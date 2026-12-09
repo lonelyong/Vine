@@ -76,7 +76,19 @@ std::vector<vn::appfw::CommandParameterSet> SetJointCommand::parameterSets() con
     upper.kind        = CommandParameterKind::Double;
     upper.description = vn::appfw::translate(u8"robotstudio", u8"Upper joint limit (same unit as the lower limit)");
 
-    set.parameters = { joint, axis, offset, rotation, lower, upper };
+    CommandParameter velocity;
+    velocity.name        = u8"velocity";
+    velocity.kind        = CommandParameterKind::Double;
+    velocity.description = vn::appfw::translate(
+      u8"robotstudio", u8"Maximum joint velocity (radians/s for a revolute joint, millimetres/s for a prismatic one)");
+
+    CommandParameter acceleration;
+    acceleration.name        = u8"acceleration";
+    acceleration.kind        = CommandParameterKind::Double;
+    acceleration.description = vn::appfw::translate(
+      u8"robotstudio", u8"Maximum joint acceleration (the velocity unit per second, squared)");
+
+    set.parameters = { joint, axis, offset, rotation, lower, upper, velocity, acceleration };
     return { set };
 }
 
@@ -123,12 +135,16 @@ vn::async::Task<vn::appfw::CommandResult> SetJointCommand::execute(vn::appfw::Co
     const std::optional<vn::math::Point3d> rotation = context->arguments().value<vn::math::Point3d>(u8"rotation");
     const std::optional<double>            lower    = context->arguments().value<double>(u8"lower");
     const std::optional<double>            upper    = context->arguments().value<double>(u8"upper");
+    const std::optional<double>            velocity = context->arguments().value<double>(u8"velocity");
+    const std::optional<double>            acceleration = context->arguments().value<double>(u8"acceleration");
 
-    if (!axis.has_value() && !offset.has_value() && !rotation.has_value() && !lower.has_value() && !upper.has_value()) {
+    if (!axis.has_value() && !offset.has_value() && !rotation.has_value() && !lower.has_value() && !upper.has_value() &&
+        !velocity.has_value() && !acceleration.has_value()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
                                            vn::appfw::translate(u8"robotstudio", u8"set_joint needs at least one value to change"));
     }
-    if (joint->dofInfos().empty() && (axis.has_value() || lower.has_value() || upper.has_value())) {
+    if (joint->dofInfos().empty() &&
+        (axis.has_value() || lower.has_value() || upper.has_value() || velocity.has_value() || acceleration.has_value())) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate(u8"robotstudio", u8"The joint has no degree of freedom"));
     }
@@ -148,6 +164,12 @@ vn::async::Task<vn::appfw::CommandResult> SetJointCommand::execute(vn::appfw::Co
     }
     if (upper.has_value()) {
         spec.upper = *upper;
+    }
+    if (velocity.has_value()) {
+        spec.velocity_limit = *velocity;
+    }
+    if (acceleration.has_value()) {
+        spec.acceleration_limit = *acceleration;
     }
 
     co_return detail::commandResultOf(document->applyDefinitionEdit(

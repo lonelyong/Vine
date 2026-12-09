@@ -340,20 +340,20 @@
         <translation>关节</translation>
     </message>
     <message>
-        <source>Joint · revolute</source>
-        <translation>关节 · 旋转</translation>
+        <source>Revolute</source>
+        <translation>旋转</translation>
     </message>
     <message>
-        <source>Joint · prismatic</source>
-        <translation>关节 · 移动</translation>
+        <source>Prismatic</source>
+        <translation>移动</translation>
     </message>
     <message>
-        <source>Joint · planar</source>
-        <translation>关节 · 平面</translation>
+        <source>Planar</source>
+        <translation>平面</translation>
     </message>
     <message>
-        <source>Joint · fixed</source>
-        <translation>关节 · 固定</translation>
+        <source>Fixed</source>
+        <translation>固定</translation>
     </message>
     <message>
         <source>— (nothing selected)</source>
@@ -496,10 +496,6 @@
         <translation>当前文档不是设备定义</translation>
     </message>
     <message>
-        <source>General</source>
-        <translation>常规</translation>
-    </message>
-    <message>
         <source>Geometry</source>
         <translation>几何</translation>
     </message>
@@ -520,16 +516,8 @@
         <translation>移除碰撞体</translation>
     </message>
     <message>
-        <source>Replace collision body</source>
-        <translation>替换碰撞体</translation>
-    </message>
-    <message>
         <source>Collision</source>
         <translation>碰撞</translation>
-    </message>
-    <message>
-        <source>Apply material</source>
-        <translation>应用材质</translation>
     </message>
     <message>
         <source>Add visual</source>
@@ -538,10 +526,6 @@
     <message>
         <source>Remove visual</source>
         <translation>移除可视形状</translation>
-    </message>
-    <message>
-        <source>Replace visual</source>
-        <translation>替换可视形状</translation>
     </message>
     <message>
         <source>Base frame</source>
@@ -566,10 +550,6 @@
     <message>
         <source>Axis</source>
         <translation>轴</translation>
-    </message>
-    <message>
-        <source>Apply parent</source>
-        <translation>应用父连杆</translation>
     </message>
     <message>
         <source>Limits</source>
@@ -604,20 +584,36 @@
         <translation>删除连杆</translation>
     </message>
     <message>
-        <source>Rename</source>
-        <translation>重命名</translation>
+        <source>Pose</source>
+        <translation>位姿</translation>
     </message>
     <message>
-        <source>Apply joint</source>
-        <translation>应用关节</translation>
+        <source>Roll</source>
+        <translation>横滚</translation>
     </message>
     <message>
-        <source>Origin position</source>
-        <translation>原点位置</translation>
+        <source>Pitch</source>
+        <translation>俯仰</translation>
     </message>
     <message>
-        <source>Origin rotation</source>
-        <translation>原点旋转</translation>
+        <source>Yaw</source>
+        <translation>偏航</translation>
+    </message>
+    <message>
+        <source>Lower limit</source>
+        <translation>下限</translation>
+    </message>
+    <message>
+        <source>Upper limit</source>
+        <translation>上限</translation>
+    </message>
+    <message>
+        <source>Dynamic limits</source>
+        <translation>动态限值</translation>
+    </message>
+    <message>
+        <source>Placement</source>
+        <translation>位置与姿态</translation>
     </message>
     <message>
         <source>Rename a link of the device definition</source>
@@ -678,6 +674,22 @@
     <message>
         <source>Upper joint limit (same unit as the lower limit)</source>
         <translation>关节上限（单位与下限相同）</translation>
+    </message>
+    <message>
+        <source>Velocity limit</source>
+        <translation>速度上限</translation>
+    </message>
+    <message>
+        <source>Acceleration limit</source>
+        <translation>加速度上限</translation>
+    </message>
+    <message>
+        <source>Maximum joint velocity (radians/s for a revolute joint, millimetres/s for a prismatic one)</source>
+        <translation>最大关节速度（旋转关节为弧度/秒，移动关节为毫米/秒）</translation>
+    </message>
+    <message>
+        <source>Maximum joint acceleration (the velocity unit per second, squared)</source>
+        <translation>最大关节加速度（速度单位每秒的平方）</translation>
     </message>
     <message>
         <source>Select a link whose joint you want to edit</source>
@@ -749,19 +761,19 @@
     </message>
     <message>
         <source>Red channel</source>
-        <translation>红色通道，0..255</translation>
+        <translation>红色通道</translation>
     </message>
     <message>
         <source>Green channel</source>
-        <translation>绿色通道，0..255</translation>
+        <translation>绿色通道</translation>
     </message>
     <message>
         <source>Blue channel</source>
-        <translation>蓝色通道，0..255</translation>
+        <translation>蓝色通道</translation>
     </message>
     <message>
         <source>Alpha channel</source>
-        <translation>透明通道，0..255</translation>
+        <translation>透明通道</translation>
     </message>
     <message>
         <source>Remove an unused material from the device definition</source>
@@ -992,10 +1004,6 @@
         <translation>碰撞体在主体中的序号（0 为第一个）</translation>
     </message>
     <message>
-        <source>Collision bodies</source>
-        <translation>碰撞体</translation>
-    </message>
-    <message>
         <source>Add collision body</source>
         <translation>添加碰撞体</translation>
     </message>
@@ -1020,14 +1028,6 @@
         <translation>文件</translation>
     </message>
     <message>
-        <source>Offset</source>
-        <translation>偏移</translation>
-    </message>
-    <message>
-        <source>Rotation</source>
-        <translation>旋转</translation>
-    </message>
-    <message>
         <source>Geometry files</source>
         <translation>几何文件</translation>
     </message>
@@ -1038,6 +1038,10 @@
     <message>
         <source>Size (mm)</source>
         <translation>尺寸（毫米）</translation>
+    </message>
+    <message>
+        <source>Basic</source>
+        <translation>基本</translation>
     </message>
     <message>
         <source>Offset (mm)</source>
@@ -1058,10 +1062,6 @@
     <message>
         <source>Width (mm)</source>
         <translation>宽度（毫米）</translation>
-    </message>
-    <message>
-        <source>Add geometry</source>
-        <translation>添加几何</translation>
     </message>
     <message>
         <source>Depth (mm)</source>

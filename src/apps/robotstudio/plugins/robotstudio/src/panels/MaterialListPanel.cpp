@@ -31,6 +31,7 @@
 #include <vine/robotics/workcell/Device.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 
+#include "MaterialSwatch.hpp"
 #include "PanelBase.hpp"
 #include "ProductText.hpp"
 
@@ -289,28 +290,6 @@ void MaterialListPanel::showContextMenu(const QPoint& position)
     else if (chosen == remove_action) {
         removeSelected();
     }
-}
-
-QColor MaterialListPanel::screenColor(const vn::Colorf& color)
-{
-    const vn::Color encoded = color.toColor();
-    return QColor(encoded.r, encoded.g, encoded.b, encoded.a);
-}
-
-QIcon MaterialListPanel::swatchIcon(const QColor& color)
-{
-    QPixmap pixmap(12, 12);
-    pixmap.fill(color);
-    QPainter painter(&pixmap);
-    painter.setPen(QColor(60, 60, 60));
-    painter.drawRect(0, 0, pixmap.width() - 1, pixmap.height() - 1);
-    painter.end();
-    return QIcon(pixmap);
-}
-
-QString MaterialListPanel::colorText(const QColor& color)
-{
-    return QStringLiteral("R %1, G %2, B %3, A %4").arg(color.red()).arg(color.green()).arg(color.blue()).arg(color.alpha());
 }
 
 } // namespace robotstudio

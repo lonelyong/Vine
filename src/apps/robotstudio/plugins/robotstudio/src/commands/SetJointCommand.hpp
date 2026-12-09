@@ -10,7 +10,7 @@ namespace robotstudio
 {
 
 /**
- * @brief Replaces one joint's axis, limits and fixed transform in a device document's definition.
+ * @brief Replaces one joint's axis, travel and dynamic limits and fixed transform in a device document's definition.
  *
  * @details
  * - The command is the edit; the panels only read (`C8`). It starts from the joint's current state
@@ -18,7 +18,8 @@ namespace robotstudio
  * - `joint` names the joint; when it is absent the joint that carries the picture's selected link is used.
  * - `axis` is a direction (normalized by the kit), `offset` is millimetres in the parent link's base frame, and
  *   `rotation` is degrees, extrinsic XYZ. `lower` / `upper` are in the variable's own unit; the untouched pair keeps
- *   the model's unbounded sentinel.
+ *   the model's unbounded sentinel. `velocity` / `acceleration` are the degree of freedom's dynamic limits in that unit
+ *   per second (and per second squared); zero is the model's "unset".
  * - The joint's TYPE is not an argument: the reference builder shows it read-only, and changing it would change the
  *   degree-of-freedom count, which is a different edit with its own rules.
  */

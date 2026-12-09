@@ -36,11 +36,21 @@ QString productText(const vn::String& text);
 vn::String commandText(const QString& text);
 
 /**
- * @brief The kind column of one joint: its motion type, not its name.
+ * @brief The kind of one joint: its motion type, not its name.
  *
  * @details
  * - One spelling for every surface that names a joint kind (the structure tree, the link info panel): two copies of
  *   this mapping would answer the same question differently the moment a frame type is added (`G1`).
+ * - A surface that holds the TYPE rather than a frame - a field that lists the kinds creation offers - reads the same
+ *   mapping through this overload, so the three words are never written twice (`G6`).
+ *
+ * @param type The joint's motion type.
+ * @return The translated joint type.
+ */
+QString jointKindText(vn::robotics::kinematics::FrameType type);
+
+/**
+ * @brief The kind of one joint, read from the joint itself.
  *
  * @param joint The joint to name.
  * @return The translated joint type.

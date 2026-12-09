@@ -1835,7 +1835,7 @@ TEST(RobotStudioTest, ANewDeviceStartsWithOneBaseLinkAndTheLinkPanelsFollowIt)
     list.follow(documents, window);
     info.follow(documents, window);
     EXPECT_EQ(0, list.rowCount()) << "no current document, no chain";
-    EXPECT_EQ(QStringLiteral("— (no current document)"), info.valueText("Name"));
+    EXPECT_EQ(QStringLiteral("— (no current document)"), info.emptyText());
 
     auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
     ASSERT_NE(nullptr, document) << "the device type's create factory builds a new definition";
@@ -1849,7 +1849,7 @@ TEST(RobotStudioTest, ANewDeviceStartsWithOneBaseLinkAndTheLinkPanelsFollowIt)
     EXPECT_EQ(QStringLiteral("base"), list.rowText(0));
     EXPECT_EQ(QStringLiteral("Link"), list.rowKind(0));
     EXPECT_EQ(0, list.selectedRow()) << "a definition names its base link while nothing is picked";
-    EXPECT_EQ(QStringLiteral("base"), info.valueText("Name"));
+    EXPECT_EQ(QStringLiteral("base"), info.nameField());
     EXPECT_EQ(robotstudio::productText(document->title()), info.valueText("Device"));
     EXPECT_FALSE(info.fieldVisible("Parent joint")) << "the base link hangs on no joint";
     EXPECT_EQ(QStringLiteral("Yes"), info.valueText("Virtual"));
@@ -1915,16 +1915,60 @@ TEST(RobotStudioTest, TheAddLinkCommandGrowsTheDefinitionAndThePanelsSeeTheNewLi
     EXPECT_EQ(QStringLiteral("Link"), list.rowKind(1)) << "the kind column states what the link IS, not the joint type";
     EXPECT_EQ(1, list.selectedRow()) << "the command selects the link it just created";
 
-    EXPECT_EQ(QStringLiteral("shoulder"), info.valueText("Name"));
-    EXPECT_EQ(QStringLiteral("base"), info.valueText("Parent link"));
+    EXPECT_EQ(QStringLiteral("shoulder"), info.nameField());
+    EXPECT_EQ(QStringLiteral("base"), info.valueText("Parent link"))
+      << "the parent is stated at creation and read as a fact on the Joint page";
     EXPECT_EQ(QStringLiteral("joint_shoulder"), info.valueText("Parent joint"));
-    EXPECT_EQ(QStringLiteral("Joint · revolute"), info.valueText("Type"));
+    EXPECT_EQ(QStringLiteral("Revolute"), info.valueText("Type"));
     EXPECT_EQ(QStringLiteral("(0, 0, 1)"), info.valueText("Axis"))
       << "creation states identity only; the axis, limits and pose are the Joint page's facts (3.15)";
     EXPECT_EQ(QStringLiteral("unbounded"), info.valueText("Limits"));
     EXPECT_EQ(QStringLiteral("0.000 °"), info.valueText("Current value"))
       << "the Joint page states a revolute joint in degrees, the unit the form below it uses";
     EXPECT_EQ(1u, view->selectedLink());
+}
+
+// The CONTENT of a name is the declaration's fact, not the body's (appfw-command-constraints.md F8): the parameter
+// says `min_length = 1`, so an empty name is refused by the funnel with the generated sentence, before the command
+// exists, and the body no longer re-asks.
+TEST(RobotStudioTest, AnEmptyLinkNameIsRefusedByTheDeclaration)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<robotstudio::AddLinkCommand>(vn::String(u8"add_link")));
+
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    target.view     = view;
+
+    const auto result = commands.executeCommandAndWait(
+      vn::String(u8"add_link"),
+      vn::appfw::CommandArguments::fromValues({ { vn::String(u8"name"), vn::appfw::CommandValue(u8"") } }),
+      target);
+
+    EXPECT_EQ(vn::appfw::CommandStatus::InvalidArguments, result.status());
+    EXPECT_NE(result.message().as_std_str().find("parameter --name expects text of at least 1 character"), std::string::npos)
+      << result.message().as_std_str();
+    EXPECT_EQ(1u, document->device()->links().size()) << "a refused value never reached the body: the base link is all there is";
+    EXPECT_FALSE(document->isDirty()) << "a refused call is not an edit";
 }
 
 TEST(RobotStudioTest, TheLinkPanelsFollowThePictureSelection)
@@ -1974,7 +2018,7 @@ TEST(RobotStudioTest, TheLinkPanelsFollowThePictureSelection)
     view->selectLink(device, 2);
     const QString selected = list.rowText(list.selectedRow());
     EXPECT_EQ(robotstudio::productText(links[2]->name()), selected);
-    EXPECT_EQ(robotstudio::productText(links[2]->name()), info.valueText("Name"));
+    EXPECT_EQ(robotstudio::productText(links[2]->name()), info.nameField());
     EXPECT_TRUE(info.fieldVisible("Parent joint"));
     EXPECT_TRUE(info.fieldVisible("Type"));
     EXPECT_TRUE(info.fieldVisible("Current value"));
@@ -1982,7 +2026,7 @@ TEST(RobotStudioTest, TheLinkPanelsFollowThePictureSelection)
     // A picked DEVICE names its base link, which is what the info panel shows and what the list marks.
     view->selectObject(device);
     EXPECT_EQ(0, list.selectedRow());
-    EXPECT_EQ(robotstudio::productText(links.front()->name()), info.valueText("Name"));
+    EXPECT_EQ(robotstudio::productText(links.front()->name()), info.nameField());
     EXPECT_FALSE(info.fieldVisible("Parent joint")) << "the base link hangs on no joint";
 }
 
@@ -2082,21 +2126,21 @@ TEST(RobotStudioTest, TheLinkInfoPanelRenamesThroughTheCommandAndRevertsARefusal
     auto* device = document->device();
     ASSERT_GT(device->links().size(), 2u);
     view->selectLink(device, 2);
-    ASSERT_EQ(robotstudio::productText(device->links()[2]->name()), info.valueText("Name"));
+    ASSERT_EQ(robotstudio::productText(device->links()[2]->name()), info.nameField());
 
     info.renameTo(QStringLiteral("panel_renamed"));
     ASSERT_FALSE(device->links().empty());
     EXPECT_TRUE(vn::String(u8"panel_renamed") == device->links()[2]->name());
     EXPECT_TRUE(document->isDirty());
-    EXPECT_EQ(QStringLiteral("panel_renamed"), info.valueText("Name"));
+    EXPECT_EQ(QStringLiteral("panel_renamed"), info.nameField());
 
     // A taken name is refused by the kit; the panel must put the definition's name back into its field and row.
     info.renameTo(robotstudio::productText(device->links().front()->name()));
     EXPECT_TRUE(vn::String(u8"panel_renamed") == device->links()[2]->name());
-    EXPECT_EQ(QStringLiteral("panel_renamed"), info.valueText("Name"));
+    EXPECT_EQ(QStringLiteral("panel_renamed"), info.nameField());
 }
 
-TEST(RobotStudioTest, TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle)
+TEST(RobotStudioTest, TheSetLinkParentCommandReparentsAndRevertsACycle)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -2139,14 +2183,6 @@ TEST(RobotStudioTest, TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle
     ASSERT_NE(nullptr, parent) << "the fixture is a serial chain with an intermediate parent";
     ASSERT_NE(nullptr, child);
 
-    const auto index_of = [&links](const vn::robotics::workcell::Link* link) {
-        for (std::uint32_t index = 0; index < links.size(); ++index) {
-            if (links[index] == link) {
-                return index;
-            }
-        }
-        return robotstudio::kNoLink;
-    };
     const vn::String parent_name = parent->name();
     const vn::String child_name  = child->name();
     const vn::String base_name   = links.front()->name();
@@ -2161,16 +2197,20 @@ TEST(RobotStudioTest, TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle
     }
     ASSERT_FALSE(parent_parent_name.empty());
 
-    robotstudio::LinkInfoPanel info;
-    info.follow(documents, window);
+    vn::appfw::CommandTarget target;
+    target.document = document;
+    target.view     = view;
 
-    // The form offers the shown link's current parent.
-    view->selectLink(device, index_of(child));
-    EXPECT_EQ(robotstudio::productText(parent_name), info.parentChoice());
-
-    // A cycle is refused by the kit: the definition keeps its chain and the document never turns dirty.
-    view->selectLink(device, index_of(parent));
-    info.reparentTo(robotstudio::productText(child_name));
+    // The link information panel states a parent as a fact and dispatches nothing: creation fixes it, and the command
+    // is the one path that moves a link. A cycle is refused by the kit, so the chain closes nowhere and the document
+    // never turns dirty.
+    const auto refused = commands->executeCommandAndWait(
+      vn::String(u8"set_link_parent"),
+      vn::appfw::CommandArguments::fromValues({ { vn::String(u8"link"), vn::appfw::CommandValue(parent_name) },
+                                                { vn::String(u8"parent"), vn::appfw::CommandValue(child_name) } }),
+      target);
+    EXPECT_EQ(vn::appfw::CommandStatus::Failed, refused.status());
+    EXPECT_FALSE(refused.message().empty()) << "the refusal names the cycle";
     EXPECT_FALSE(document->isDirty());
     for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device->joints()) {
         if (joint != nullptr && joint->childLink() != nullptr && joint->childLink()->name() == parent_name) {
@@ -2180,25 +2220,23 @@ TEST(RobotStudioTest, TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle
     }
 
     // A legal move installs once: the child now hangs from the base link and the carrier joint kept its name.
-    view->selectLink(device, index_of(child));
-    info.reparentTo(robotstudio::productText(base_name));
+    const auto moved = commands->executeCommandAndWait(
+      vn::String(u8"set_link_parent"),
+      vn::appfw::CommandArguments::fromValues({ { vn::String(u8"link"), vn::appfw::CommandValue(child_name) },
+                                                { vn::String(u8"parent"), vn::appfw::CommandValue(base_name) } }),
+      target);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, moved.status()) << moved.message().as_std_str();
     EXPECT_TRUE(document->isDirty());
 
-    const vn::robotics::workcell::Joint* moved = nullptr;
+    const vn::robotics::workcell::Joint* carrier = nullptr;
     for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device->joints()) {
         if (joint != nullptr && joint->childLink() != nullptr && joint->childLink()->name() == child_name) {
-            moved = joint;
+            carrier = joint;
         }
     }
-    ASSERT_NE(nullptr, moved);
-    ASSERT_NE(nullptr, moved->parentLink());
-    EXPECT_TRUE(vn::String(base_name) == moved->parentLink()->name());
-
-    // The base link has no parent to change, so the row is disabled and the commit does nothing.
-    view->selectLink(device, 0);
-    EXPECT_FALSE(info.parentEditable());
-    EXPECT_TRUE(info.parentChoice().isEmpty());
-    info.reparentTo(robotstudio::productText(child_name));
+    ASSERT_NE(nullptr, carrier);
+    ASSERT_NE(nullptr, carrier->parentLink());
+    EXPECT_TRUE(vn::String(base_name) == carrier->parentLink()->name());
 }
 
 TEST(RobotStudioTest, TheTeachingPanelGivesAnUnboundedJointTheEditorsRange)
@@ -2929,6 +2967,19 @@ TEST(RobotStudioTest, TheLinkFactsAndTheLinkFormStateOneJointInOneUnit)
     EXPECT_TRUE(joint->dofInfos().front().isBounded()) << "a stated interval never becomes 'unbounded'";
     EXPECT_NEAR(-33.0 * kDegToRad, joint->dofInfos().front().lower, 1.0e-12);
     EXPECT_NEAR(33.0 * kDegToRad, joint->dofInfos().front().upper, 1.0e-12);
+
+    // The dynamic limits are stated in the same unit: a velocity typed in degrees/s is stored in radians/s.
+    info.putJointVelocity(90.0);
+    info.putJointAcceleration(180.0);
+    info.applyJointEdit();
+
+    links = device->links();
+    ASSERT_GT(links.size(), index);
+    joint = robotstudio::kit::carrierJoint(*device, *links[index]);
+    ASSERT_NE(nullptr, joint);
+    ASSERT_EQ(1u, joint->dofInfos().size());
+    EXPECT_NEAR(90.0 * kDegToRad, joint->dofInfos().front().velocity_limit, 1.0e-9);
+    EXPECT_NEAR(180.0 * kDegToRad, joint->dofInfos().front().acceleration_limit, 1.0e-9);
 }
 
 TEST(RobotStudioTest, TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges)
@@ -2962,7 +3013,7 @@ TEST(RobotStudioTest, TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges)
     auto* device = document->device();
     ASSERT_GT(device->links().size(), 2u);
     view->selectLink(device, 2);
-    ASSERT_EQ(robotstudio::productText(device->links()[2]->name()), info.valueText("Name"));
+    ASSERT_EQ(robotstudio::productText(device->links()[2]->name()), info.nameField());
 
     info.putNameText(QStringLiteral("typed_but_not_committed"));
 
@@ -2977,8 +3028,6 @@ TEST(RobotStudioTest, TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges)
 
     EXPECT_EQ(QStringLiteral("typed_but_not_committed"), info.nameField())
       << "a content change moves the baseline; it does not throw away a draft (2.31)";
-    EXPECT_EQ(robotstudio::productText(device->links()[2]->name()), info.valueText("Name"))
-      << "the fact row still states what the definition holds";
 }
 
 TEST(RobotStudioTest, RemovingALinkRefusesAParentAndDropsAStaleSelection)
@@ -3703,19 +3752,26 @@ TEST(RobotStudioTest, TheLinkInfoPanelCreatesAndRemovesCollisionBodies)
     ASSERT_TRUE(info.collisionEditable()) << "a device document is the definition";
 
     const int before = info.collisionRowCount();
-    info.setCollisionSource(vn::String(u8"box"));
-    info.putCollisionSize(120.0, 60.0, 30.0);
-    info.putCollisionPose(5.0, 0.0, -2.0, 0.0, 0.0, 90.0);
+    // Add appends the product's default geometry and selects it; the fields then edit that row, so a parameter change
+    // is one install and the row follows without a Replace verb (2.34, 2.37).
     ASSERT_TRUE(info.addCollision());
 
     EXPECT_TRUE(document->isDirty()) << "a definition edit is content";
     ASSERT_EQ(static_cast<std::size_t>(before) + 1u, device->links()[2]->collisions().size());
     ASSERT_EQ(before + 1, info.collisionRowCount());
     EXPECT_EQ(QStringLiteral("Box"), info.collisionRowText(before, 1));
+    EXPECT_EQ(QStringLiteral("100 × 100 × 100"), info.collisionRowText(before, 2))
+      << "a new body starts at the product's default size";
+    EXPECT_EQ(QString::number(before + 1), info.valueText("Collisions")) << "the fact row follows the installed definition";
+
+    // The added body is the selected row, so the fields state it and every edit rewrites it in place.
+    info.applyCollisionSize(120.0, 60.0, 30.0);
+    info.applyCollisionPose(5.0, 0.0, -2.0, 0.0, 0.0, 90.0);
     EXPECT_EQ(QStringLiteral("120 × 60 × 30"), info.collisionRowText(before, 2));
     EXPECT_EQ(QStringLiteral("5, 0, -2"), info.collisionRowText(before, 3));
     EXPECT_EQ(QStringLiteral("0, 0, 90"), info.collisionRowText(before, 4));
-    EXPECT_EQ(QString::number(before + 1), info.valueText("Collisions")) << "the fact row follows the installed definition";
+    ASSERT_EQ(static_cast<std::size_t>(before) + 1u, device->links()[2]->collisions().size())
+      << "a parameter edit rewrites the row instead of appending one";
 
     // The added body is the selected row, so Remove names what the user just created.
     info.selectCollisionRow(before);
@@ -3759,14 +3815,20 @@ TEST(RobotStudioTest, TheVisualPageAddsAndRemovesAGeometryThroughTheSameForm)
     ASSERT_TRUE(info.visualEditable());
 
     const int before = info.visualRowCount();
-    info.setVisualSource(vn::String(u8"box"));
-    info.putVisualSize(80.0, 40.0, 20.0);
-    info.putVisualPose(1.0, 2.0, 3.0, 0.0, 0.0, 90.0);
-    ASSERT_TRUE(info.addVisual()) << "the Visual page states its geometry through the same form the Collision page uses";
-
+    // Add appends the default geometry and selects it; the fields are that row's editor (2.34, 2.37).
+    ASSERT_TRUE(info.addVisual()) << "the Visual page adds a new geometry the way the Collision page does";
     EXPECT_TRUE(document->isDirty());
     ASSERT_EQ(static_cast<std::size_t>(before) + 1u, device->links()[2]->visuals().size());
     EXPECT_EQ(before + 1, info.visualRowCount());
+
+    info.selectVisualRow(before);
+    info.applyVisualSize(80.0, 40.0, 20.0);
+    info.applyVisualPose(1.0, 2.0, 3.0, 0.0, 0.0, 90.0);
+    ASSERT_EQ(static_cast<std::size_t>(before) + 1u, device->links()[2]->visuals().size())
+      << "a parameter edit keeps the row count";
+    const std::optional<vn::math::Vec3d> size = robotstudio::kit::geometrySize(*device->links()[2]->visuals()[before].shape());
+    ASSERT_TRUE(size.has_value());
+    EXPECT_NEAR(80.0, size->x, 1.0e-6);
 
     info.selectVisualRow(before);
     ASSERT_TRUE(info.removeSelectedVisual());
@@ -3774,7 +3836,7 @@ TEST(RobotStudioTest, TheVisualPageAddsAndRemovesAGeometryThroughTheSameForm)
     EXPECT_EQ(before, info.visualRowCount());
 }
 
-TEST(RobotStudioTest, TheCollisionPageReplacesTheSelectedRowsGeometry)
+TEST(RobotStudioTest, TheCollisionPageEditsTheSelectedRowInPlace)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -3808,27 +3870,34 @@ TEST(RobotStudioTest, TheCollisionPageReplacesTheSelectedRowsGeometry)
     ASSERT_TRUE(info.collisionEditable());
 
     const int before = info.collisionRowCount();
-    info.setCollisionSource(vn::String(u8"box"));
-    info.putCollisionSize(80.0, 40.0, 20.0);
-    info.putCollisionPose(1.0, 2.0, 3.0, 0.0, 0.0, 0.0);
-    ASSERT_TRUE(info.addCollision()) << "the Collision page states its geometry through the form";
+    ASSERT_TRUE(info.addCollision());
     ASSERT_EQ(static_cast<std::size_t>(before) + 1u, device->links()[2]->collisions().size());
 
-    // Selecting the new row states it in the form, so the Replace button rewrites that row instead of appending one.
+    // Selecting a row states it in the fields, and a parameter edit rewrites THAT row: the list keeps its order, so the
+    // index a script addresses is the row a surface lists (2.37).
     const QString size_before = info.collisionRowText(before, 2);
     info.selectCollisionRow(before);
-    info.putCollisionSize(120.0, 30.0, 10.0);
-    ASSERT_TRUE(info.replaceSelectedCollision());
+    info.applyCollisionSize(120.0, 30.0, 10.0);
 
     const std::vector<vn::robotics::workcell::Collision>& bodies = device->links()[2]->collisions();
-    ASSERT_EQ(static_cast<std::size_t>(before) + 1u, bodies.size()) << "a replacement does not append";
+    ASSERT_EQ(static_cast<std::size_t>(before) + 1u, bodies.size()) << "a parameter edit does not append";
     const std::optional<vn::math::Vec3d> size = robotstudio::kit::geometrySize(*bodies[before].shape());
     ASSERT_TRUE(size.has_value());
     EXPECT_NEAR(120.0, size->x, 1.0e-6);
     EXPECT_NEAR(30.0, size->y, 1.0e-6);
     EXPECT_NEAR(10.0, size->z, 1.0e-6);
     EXPECT_EQ(before + 1, info.collisionRowCount());
-    EXPECT_NE(size_before, info.collisionRowText(before, 2)) << "the table follows the replaced geometry";
+    EXPECT_NE(size_before, info.collisionRowText(before, 2)) << "the table follows the edited geometry";
+
+    // The kind is a property like any other: picking another one converts the row and keeps its index.
+    info.applyCollisionKind(vn::String(u8"cylinder"));
+    info.selectCollisionRow(before);
+    const robotstudio::kit::GeometryTypeInfo* const kind =
+      robotstudio::kit::geometryTypeOfShape(*device->links()[2]->collisions()[before].shape());
+    ASSERT_NE(nullptr, kind);
+    EXPECT_TRUE(kind->token == vn::String(u8"cylinder")) << "the row's kind follows the pick";
+    EXPECT_EQ(QStringLiteral("Cylinder"), info.collisionRowText(before, 1));
+    EXPECT_EQ(before + 1, info.collisionRowCount());
 }
 
 TEST(RobotStudioTest, TheCollisionCommandEditsBothDocumentTypes)
@@ -3962,7 +4031,7 @@ TEST(RobotStudioTest, TheMaterialPanelsAreReadOnlyForASceneInstance)
     // reason and its Add button changes nothing.
     EXPECT_FALSE(info.collisionEditable());
     const auto collisions_before = device->links().front()->collisions().size();
-    info.putCollisionSize(10.0, 10.0, 10.0);
+    info.applyCollisionSize(10.0, 10.0, 10.0);
     EXPECT_FALSE(info.addCollision());
     EXPECT_EQ(collisions_before, device->links().front()->collisions().size());
     EXPECT_FALSE(document->isDirty());

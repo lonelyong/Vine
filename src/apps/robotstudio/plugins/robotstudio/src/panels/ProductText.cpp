@@ -23,19 +23,24 @@ vn::String commandText(const QString& text)
     return vn::String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
 }
 
-QString jointKindText(const vn::robotics::kinematics::Frame& joint)
+QString jointKindText(vn::robotics::kinematics::FrameType type)
 {
-    switch (joint.frameType()) {
+    switch (type) {
         case vn::robotics::kinematics::FrameType::RevoluteJoint:
-            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · revolute"));
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Revolute"));
         case vn::robotics::kinematics::FrameType::PrismaticJoint:
-            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · prismatic"));
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Prismatic"));
         case vn::robotics::kinematics::FrameType::PlanarJoint:
-            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · planar"));
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Planar"));
         case vn::robotics::kinematics::FrameType::Fixed:
         default:
-            return productText(vn::appfw::translate(u8"robotstudio", u8"Joint · fixed"));
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Fixed"));
     }
+}
+
+QString jointKindText(const vn::robotics::kinematics::Frame& joint)
+{
+    return jointKindText(joint.frameType());
 }
 
 QString deviceKindText(vn::robotics::workcell::DeviceKind kind)

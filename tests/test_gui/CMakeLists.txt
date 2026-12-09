@@ -15,6 +15,9 @@ find_package(Qt6 CONFIG REQUIRED COMPONENTS Core Gui Widgets)
 
 add_executable(${TEST_NAME} ${SRC_FILE_LIST})
 set_target_properties(${TEST_NAME} PROPERTIES FOLDER test)
+# The RobotStudio plugin's translation units above include the `ui_*.h` headers their `.ui` files generate, so this
+# target runs uic exactly as the plugin's own does; the `.ui` files sit beside their `.cpp`, which is where uic looks.
+set_property(TARGET ${TEST_NAME} PROPERTY AUTOUIC ON)
 # The product's ribbon names its icons by resource path; compiling the same qrc here keeps those paths resolvable
 # (and a renamed file then fails beside the case that names it, instead of only in the plugin's window).
 set_property(TARGET ${TEST_NAME} PROPERTY AUTORCC ON)

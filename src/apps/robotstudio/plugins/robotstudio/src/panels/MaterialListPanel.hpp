@@ -182,15 +182,6 @@ class MaterialListPanel final : public PanelBase {
     /// The context menu: the same two edits, acting on the row under the cursor.
     void showContextMenu(const QPoint& position);
 
-    /// Converts a model colour (linear) to the 8-bit sRGB value a swatch and a field show.
-    static QColor screenColor(const vn::Colorf& color);
-
-    /// A small colour swatch; the outline keeps white visible on a white surface.
-    static QIcon swatchIcon(const QColor& color);
-
-    /// The swatch's tooltip: the channels in the panel's own 0..255 spelling.
-    static QString colorText(const QColor& color);
-
   private:
     QTreeWidget* list_{ nullptr };
     QLineEdit*   name_{ nullptr };

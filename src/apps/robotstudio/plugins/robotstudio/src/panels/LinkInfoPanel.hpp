@@ -1,55 +1,37 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
-#include <vector>
 
-#include <QAbstractItemView>
 #include <QComboBox>
-#include <QFont>
-#include <QFrame>
-#include <QGridLayout>
-#include <QHBoxLayout>
-#include <QHeaderView>
-#include <QLabel>
-#include <QLocale>
-#include <QPushButton>
-#include <QSignalBlocker>
 #include <QString>
-#include <QStringList>
-#include <QTabWidget>
 #include <QTreeWidget>
-#include <QTreeWidgetItem>
-#include <QVBoxLayout>
 #include <QWidget>
 
 #include <vine/String.hpp>
-#include <vine/appfw/Translation.hpp>
-#include <vine/math/Point3.hpp>
-#include <vine/math/Vector3.hpp>
-#include <vine/robotics/kinematics/DofInfo.hpp>
-#include <vine/robotics/kinematics/Q.hpp>
 #include <vine/robotics/kinematics/State.hpp>
-#include <vine/robotics/workcell/Collision.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Joint.hpp>
 #include <vine/robotics/workcell/Link.hpp>
-#include <vine/robotics/workcell/Visual.hpp>
 #include <robotstudio/kit/Chain.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 
-#include "GeometryEditForm.hpp"
 #include "FactRow.hpp"
-#include "JointEditForm.hpp"
-#include "JointUnits.hpp"
-#include "LinkIdentityForm.hpp"
+#include "LinkInfoGeometryPage.hpp"
+#include "LinkInfoJointPage.hpp"
 #include "PanelBase.hpp"
-#include "ProductText.hpp"
-#include "SceneRenderView.hpp"
+
+QT_BEGIN_NAMESPACE
+namespace Ui
+{
+class LinkInfoPanel;
+}
+QT_END_NAMESPACE
+
+class QLineEdit;
 
 namespace robotstudio
 {
@@ -61,38 +43,62 @@ namespace robotstudio
  * - ONE LINK, ASKED EVERY TIME: the link is `PanelBase::builderLink()` of `builderDevice()` - the picked link, else
  *   the base link - so the panel needs no selection state of its own and the list, the picture and this panel agree
  *   (`2.9`, `G1`).
- * - IDENTITY STAYS ABOVE THE PAGES: a link's name and the link it hangs from are what every other surface addresses,
- *   so they sit in one strip that is always visible, not in a page or a form at the bottom (`2.34`, `G3`, `G12`).
- * - THE PAGES ARE THE SUBJECTS, AND EACH EDIT SITS BESIDE ITS FACTS: General (identity and the chain around the
- *   link), Joint (the joint's facts and the form that edits them), Visual (the link's visual geometries, the library
- *   entry each draws with, and the form that appends one) and Collision (the link's collision geometries and the form
- *   that appends one). A page is named for the SLOT it shows; the editor is the same `GeometryEditForm` on both,
- *   because a visual and a collision are the same geometry in two slots (`2.33`, `G1`).
- * - THE FACTS ARE READ-ONLY; THE FORMS ARE THE EDIT: `LinkIdentityForm` states a name and a parent, `JointEditForm`
- *   states the joint's axis, limits and pose, `GeometryEditForm` states a new geometry, and the Visual page states
- *   which library entry one visual draws with. Each verb dispatches `rename_link` / `set_link_parent` / `set_joint` /
- *   `assign_visual_material` / `add_visual` / `remove_visual` / `add_collision` / `remove_collision` with those values,
- *   so the definition is still written by one command path and never by a widget (`C8`, `2.17`, `2.21`, `2.33`).
- * - ONLY A DEFINITION IS EDITABLE: a scene document shows a device it does not own, so every form is disabled and the
- *   panel says why once, above the pages (`2.34`).
- * - A REFRESH HAS TWO REASONS AND ONE FORM: `rebuild()` (the document's content changed) restates the facts and moves
- *   each form's baseline, so a draft survives an edit another panel commits; `onViewStateChanged()` (the selection or
- *   the pose moved) restates what moved and never touches a field. The SUBJECT - device, link name, editable - is
- *   resolved on every call and compared, so a different link fills the forms while the same link with a new pose does
- *   not (`2.31`, `G3`, `G11`).
- * - A REFRESH REWRITES TEXT, NOT THE TABLES: every label row is created once and `refresh()` hides the ones without a
- *   fact; the visual and collision tables keep their rows while the same link with the same count is shown, so a pose
- *   change only rewrites cells and a signal can never tear down the widget that emitted it (`C17`, `P8`). An empty
- *   table states that it is empty instead of leaving a blank frame.
+ * - NOTHING SITS ABOVE THE PAGES: the panel is one tab widget and four pages, so every fact and every field has a page
+ *   that names it. What a link IS (its name and the facts of the device it belongs to) is the `Basic` page, because a
+ *   name is basic information and not a header; the joint that carries the link is the `Joint` page's subject; the two
+ *   geometry slots are the `Visual` and `Collision` pages (`2.34`, `G3`, `G12`).
+ * - THREE CLASSES, THREE SUBJECTS: `LinkInfoJointPage` (`JointPage` inside this class) owns the Joint page - its two
+ *   disabled choices and its fields - while `LinkInfoGeometryPage` (`GeometryPage`) owns one geometry page and is
+ *   instantiated twice, because a visual and a collision are different subjects with one reading. This class owns what
+ *   the three share: the resolved subject, the read-only facts, the document and the verbs that write it
+ *   (`2.34`, `2.35`, `G1`, `G12`).
+ * - A NAME APPLIES WHEN IT IS COMMITTED, AND THE PARENT AND THE KIND ARE FIXED: the name field is the `rename_link`
+ *   request itself - Enter or the focus leaving the field dispatches it - and a refusal puts the definition's name
+ *   back. A link's parent and the kind of the joint that carries it are stated at creation (`add_link`) and never
+ *   edited here, so the `Joint` page states them as two DISABLED choices: the widget says which value the fact holds
+ *   and which values the vocabulary offers, and no edit path exists behind it (`2.34`, `C8`, `G4`).
+ * - EACH PAGE HOLDS ITS OWN TREE, AND ONE WIDGET IS SHARED: the arrangement is `LinkInfoPanel.ui`, and the two geometry
+ *   pages each own the fields of their slot - a visual and a collision are different subjects (an approximation, a
+ *   surface with a library entry), so a form shared between them would tie two pages to one layout. The one thing the
+ *   pages share is `PlacementEdit`, the six X/Y/Z + roll/pitch/yaw boxes whose meaning and input rule are identical
+ *   wherever they appear (`2.34`, `G5`, `G8`).
+ * - THE FACTS ARE READ-ONLY; THE FIELDS ARE THE EDIT: every field the pages own dispatches one command (`rename_link` /
+ *   `set_joint` / `assign_visual_material` / `add_visual` / `set_visual` / `remove_visual` / `add_collision` /
+ *   `set_collision` / `remove_collision`) with the values the page states, so the definition is still written by one
+ *   command path and never by a widget (`C8`, `2.17`, `2.21`, `2.33`).
+ * - ONLY A DEFINITION IS EDITABLE: a scene document shows a device it does not own, so every page states its fields
+ *   read-only and the panel says why once, below the pages (`2.34`).
+ * - A REFRESH HAS TWO REASONS AND ONE PATH: `rebuild()` (the document's content changed) restates the facts and moves
+ *   each baseline, so a draft survives an edit another panel commits; `onViewStateChanged()` (the selection or the pose
+ *   moved) restates what moved and never touches a field. The SUBJECT - device, link name, editable - is resolved on
+ *   every call and compared, so a different link fills the fields while the same link with a new pose does not
+ *   (`2.31`, `G3`, `G11`).
+ * - ONE REFRESH IS FIVE NAMED STEPS IN ONE ORDER: `showNothing()` answers when there is nothing to show; otherwise
+ *   `showPages()` says which pages the subject has, `stateFacts()` rewrites the captions' values,
+ *   `stateFields()` decides what each editable field may keep, and the two pages state their own tables and fields. A
+ *   reader can name the step that answered a question, instead of reconstructing which half of one long function ran
+ *   (`G3`, `G11`).
+ * - A REFRESH REWRITES TEXT, NOT THE TABLES: every label row is created once and a refresh hides the ones without a
+ *   fact; the pages keep their rows while the same link shows the same count, so a pose change only rewrites cells and
+ *   a signal can never tear down the widget that emitted it (`C17`, `P8`).
  */
 class LinkInfoPanel final : public PanelBase {
+  private:
+    /// The two page classes carry the panel's name in their files; these aliases are how this class names them.
+    using GeometryPage = LinkInfoGeometryPage;
+    /// The Joint page's class.
+    using JointPage = LinkInfoJointPage;
+
   public:
     /**
-     * @brief Builds the panel.
+     * @brief Builds the pages from `LinkInfoPanel.ui`; nothing is shown until `follow()` names a document.
      *
      * @param parent Passed to the panel's widget; a dock re-parents it when it takes the panel over.
      */
     explicit LinkInfoPanel(QWidget* parent = nullptr);
+
+    /// Releases the widget tree the .ui file builds.
+    ~LinkInfoPanel() override;
 
   public:
     /**
@@ -101,11 +107,7 @@ class LinkInfoPanel final : public PanelBase {
      * @param caption The English source caption (`"Name"`, `"Parent joint"`, ...).
      * @return The value's text; empty when the row is hidden or the caption is unknown.
      */
-    QString valueText(const char* caption) const
-    {
-        const FactRow* row = findFact(fields_, caption);
-        return row != nullptr ? factText(*row) : QString();
-    }
+    [[nodiscard]] QString valueText(const char* caption) const;
 
     /**
      * @brief Whether one row carries a fact right now.
@@ -113,153 +115,149 @@ class LinkInfoPanel final : public PanelBase {
      * @param caption The English source caption.
      * @return true when the row is shown.
      */
-    bool fieldVisible(const char* caption) const
-    {
-        const FactRow* row = findFact(fields_, caption);
-        return row != nullptr && factVisible(*row);
-    }
+    [[nodiscard]] bool fieldVisible(const char* caption) const;
+
+    /// The sentence shown instead of the pages when no link is shown; empty while a link is shown.
+    [[nodiscard]] QString emptyText() const;
 
     /**
-     * @brief Renames the shown link through `rename_link`, as its Rename button does.
+     * @brief Renames the shown link through `rename_link`, as committing the name field does.
      *
      * @param name The new name; an empty or taken one is rejected by the path and the shown name is restored.
      */
-    void renameTo(const QString& name)
-    {
-        identity_->setNameText(name);
-        commitName();
-    }
+    void renameTo(const QString& name);
+
+    /// The name the field currently holds; a draft the user has not committed counts.
+    [[nodiscard]] QString nameField() const;
 
     /**
-     * @brief Commits the joint fields through `set_joint`, as its Apply button does.
-     */
-    void applyJointEdit()
-    {
-        commitJoint();
-    }
-
-    /// Whether the Joint page is offered for the shown link (a link that hangs on no joint has none).
-    bool jointPageVisible() const
-    {
-        return tabs_->isTabVisible(tabs_->indexOf(joint_page_));
-    }
-
-    /// The name the form currently holds; a draft the user has not committed counts.
-    QString nameField() const
-    {
-        return identity_->nameText();
-    }
-
-    /**
-     * @brief Puts a name into the form without committing it (a case drives the draft a user types).
+     * @brief Puts a name into the field without committing it (a case drives the draft a user types).
      *
      * @param name The name to show in the field.
      */
-    void putNameText(const QString& name)
-    {
-        identity_->setNameText(name);
-    }
+    void putNameText(const QString& name);
+
+    /// Commits the joint fields through `set_joint`, as leaving one of them does.
+    void applyJointEdit();
+
+    /// Whether the Joint page is offered for the shown link (a link that hangs on no joint has none).
+    [[nodiscard]] bool jointPageVisible() const;
 
     /**
-     * @brief Puts the joint's limits into the form without committing them; `applyJointEdit()` commits.
+     * @brief Puts the joint's limits into the fields without committing them; `applyJointEdit()` commits.
      *
      * @param lower The lower limit, in the joint's own display unit (degrees or millimetres).
      * @param upper The upper limit, in the joint's own display unit.
      */
-    void putJointLimits(double lower, double upper)
-    {
-        joint_form_->setLimits(lower, upper);
-    }
+    void putJointLimits(double lower, double upper);
 
     /**
-     * @brief Puts the joint's axis into the form without committing it; `applyJointEdit()` commits.
+     * @brief Puts the joint's velocity limit into the field without committing it; `applyJointEdit()` commits.
+     *
+     * @param value The velocity in the joint's own display unit per second (degrees/s or millimetres/s).
+     */
+    void putJointVelocity(double value);
+
+    /**
+     * @brief Puts the joint's acceleration limit into the field without committing it; `applyJointEdit()` commits.
+     *
+     * @param value The acceleration in the joint's own display unit per second squared.
+     */
+    void putJointAcceleration(double value);
+
+    /**
+     * @brief Puts the joint's axis into the fields without committing it; `applyJointEdit()` commits.
      *
      * @param x The axis' x component.
      * @param y The axis' y component.
      * @param z The axis' z component.
      */
-    void putJointAxis(double x, double y, double z)
-    {
-        joint_form_->setAxis(x, y, z);
-    }
-
-    /**
-     * @brief Re-parents the shown link through `set_link_parent`, as its Apply parent button does.
-     *
-     * @param parent The new parent link's name; a name the kit refuses leaves the definition as it is.
-     */
-    void reparentTo(const QString& parent)
-    {
-        identity_->setParentChoice(parent);
-        commitParent();
-    }
-
-    /// The parent the form currently offers for the shown link.
-    QString parentChoice() const
-    {
-        return identity_->parentChoice();
-    }
-
-    /// Whether the shown link has a parent to change (the base link does not).
-    bool parentEditable() const
-    {
-        return identity_->parentEditable();
-    }
+    void putJointAxis(double x, double y, double z);
 
   public:
-    /// The Visual tab's row count: the shown link's visuals (0 when no link is shown).
-    int visualRowCount() const
-    {
-        return visuals_->topLevelItemCount();
-    }
+    /// The Visual page's row count: the shown link's visuals (0 when no link is shown).
+    [[nodiscard]] int visualRowCount() const;
 
     /**
-     * @brief One Visual tab cell.
+     * @brief One Visual page cell.
      *
      * @param row    The visual's row (its index in the link's list).
      * @param column 0 = index, 1 = shape, 2 = material.
      * @return The cell's text; empty for a row or column that does not exist.
      */
-    QString visualRowText(int row, int column) const
-    {
-        const QTreeWidgetItem* item = visuals_->topLevelItem(row);
-        return item != nullptr && column >= 0 && column < visuals_->columnCount() ? item->text(column) : QString();
-    }
+    [[nodiscard]] QString visualRowText(int row, int column) const;
 
     /// Selects a visual row the way a click does.
-    void selectVisualRow(int row)
-    {
-        visuals_->setCurrentItem(visuals_->topLevelItem(row));
-    }
+    void selectVisualRow(int row);
 
     /// Puts one library entry into the combo; an unknown name leaves no current entry.
-    void setVisualMaterialChoice(const QString& name)
-    {
-        material_choice_->setCurrentIndex(material_choice_->findText(name));
-        updateAssignState();
-    }
+    void setVisualMaterialChoice(const QString& name);
 
     /// The library entry the combo currently offers for assignment.
-    QString visualMaterialChoice() const
-    {
-        return material_choice_->currentText();
-    }
+    [[nodiscard]] QString visualMaterialChoice() const;
 
     /// Whether this document is the definition the visual edits may install.
-    bool visualEditable() const
-    {
-        return visual_editable_;
-    }
+    [[nodiscard]] bool visualEditable() const;
 
-    /// The Apply material button's action: `assign_visual_material` for the selected row and combo entry.
+    /// The material combo's action: `assign_visual_material` for the selected row and the picked entry.
     bool applyVisualMaterial();
 
+    /// The Visual page's Add action: appends the default geometry and selects it.
+    bool addVisual();
+
+    /**
+     * @brief Appends the product's default geometry to one page's slot and selects it.
+     *
+     * @details
+     * - ADD IS NOT A DRAFT: the list is the subject and the fields edit the row the table selected, so a new entry is
+     *   the table's first kind at the product's default size, and the user then edits it live (`2.34`, `G3`).
+     *
+     * @param slot Which page appends the row.
+     * @return true when the document installed the new geometry.
+     */
+    bool appendDefaultGeometry(GeometryPage::Slot slot);
+
+    /// The Visual page's Remove action: `removeVisual` for the selected row.
+    bool removeSelectedVisual();
+
+    /**
+     * @brief Changes the selected visual's kind and commits it, as picking one does.
+     *
+     * @param token The row's stable token (`box`, `mesh`, ...); an unknown token does nothing.
+     */
+    void applyVisualKind(const vn::String& token);
+
+    /**
+     * @brief States the selected visual's file path and commits it, as finishing the field does.
+     *
+     * @param file The path the command will read.
+     */
+    void applyVisualFile(const vn::String& file);
+
+    /**
+     * @brief States the selected visual's dimensions and commits them, as finishing a field does.
+     *
+     * @param x Width (a box), radius (a cylinder or a sphere).
+     * @param y Height (a box or a cylinder).
+     * @param z Depth (a box).
+     */
+    void applyVisualSize(double x, double y, double z);
+
+    /**
+     * @brief States the selected visual's placement and commits it, as finishing a field does.
+     *
+     * @param ox Offset x, millimetres.
+     * @param oy Offset y, millimetres.
+     * @param oz Offset z, millimetres.
+     * @param rx Rotation about X, degrees.
+     * @param ry Rotation about Y, degrees.
+     * @param rz Rotation about Z, degrees.
+     */
+    void applyVisualPose(double ox, double oy, double oz, double rx, double ry, double rz);
+
   public:
-    /// The Geometry page's collision row count: the shown link's bodies (0 when no link is shown).
-    int collisionRowCount() const
-    {
-        return collisions_->topLevelItemCount();
-    }
+    /// The Collision page's row count: the shown link's bodies (0 when no link is shown).
+    [[nodiscard]] int collisionRowCount() const;
 
     /**
      * @brief One collision table cell.
@@ -268,48 +266,36 @@ class LinkInfoPanel final : public PanelBase {
      * @param column 0 = index, 1 = shape, 2 = size, 3 = offset, 4 = rotation.
      * @return The cell's text; empty for a row or column that does not exist.
      */
-    QString collisionRowText(int row, int column) const
-    {
-        const QTreeWidgetItem* item = collisions_->topLevelItem(row);
-        return item != nullptr && column >= 0 && column < collisions_->columnCount() ? item->text(column) : QString();
-    }
+    [[nodiscard]] QString collisionRowText(int row, int column) const;
 
     /// Selects a collision row the way a click does.
-    void selectCollisionRow(int row)
-    {
-        collisions_->setCurrentItem(collisions_->topLevelItem(row));
-    }
-
-    /// Chooses the geometry source the collision form states.
-    void setCollisionSource(const vn::String& token)
-    {
-        collision_form_->setSource(token);
-    }
+    void selectCollisionRow(int row);
 
     /**
-     * @brief Puts the new body's file path into the form without committing it.
+     * @brief Changes the selected body's kind and commits it, as picking one does.
+     *
+     * @param token The row's stable token (`box`, `mesh`, ...); an unknown token does nothing.
+     */
+    void applyCollisionKind(const vn::String& token);
+
+    /**
+     * @brief States the selected body's file path and commits it, as finishing the field does.
      *
      * @param file The path the command will read.
      */
-    void setCollisionFile(const vn::String& file)
-    {
-        collision_form_->setFile(file);
-    }
+    void applyCollisionFile(const vn::String& file);
 
     /**
-     * @brief Puts the new body's dimensions into the form without committing them.
+     * @brief States the selected body's dimensions and commits them, as finishing a field does.
      *
      * @param x Width (a box), radius (a cylinder or a sphere).
      * @param y Height (a box or a cylinder).
      * @param z Depth (a box).
      */
-    void putCollisionSize(double x, double y, double z)
-    {
-        collision_form_->setSize(x, y, z);
-    }
+    void applyCollisionSize(double x, double y, double z);
 
     /**
-     * @brief Puts the new body's placement into the form without committing it.
+     * @brief States the selected body's placement and commits it, as finishing a field does.
      *
      * @param ox Offset x, millimetres.
      * @param oy Offset y, millimetres.
@@ -318,79 +304,16 @@ class LinkInfoPanel final : public PanelBase {
      * @param ry Rotation about Y, degrees.
      * @param rz Rotation about Z, degrees.
      */
-    void putCollisionPose(double ox, double oy, double oz, double rx, double ry, double rz)
-    {
-        collision_form_->setOffset(ox, oy, oz);
-        collision_form_->setRotation(rx, ry, rz);
-    }
+    void applyCollisionPose(double ox, double oy, double oz, double rx, double ry, double rz);
 
     /// Whether this document is the definition the collision edits may install.
-    bool collisionEditable() const
-    {
-        return collision_editable_;
-    }
+    [[nodiscard]] bool collisionEditable() const;
 
-    /// The Add body button's action: `add_collision` with the form's source and placement.
+    /// The Collision page's Add action: appends the default geometry and selects it.
     bool addCollision();
 
-    /// The Remove body button's action: `remove_collision` for the selected row.
+    /// The Collision page's Remove action: `removeCollision` for the selected row.
     bool removeSelectedCollision();
-
-    /// The Replace body button's action: `set_collision` for the selected row with the form's geometry.
-    bool replaceSelectedCollision();
-
-    /// The Visual page's Add action: `add_visual` with the form's source and placement.
-    bool addVisual();
-
-    /// The Visual page's Remove action: `remove_visual` for the selected row.
-    bool removeSelectedVisual();
-
-    /// The Visual page's Replace action: `set_visual` for the selected row with the form's geometry.
-    bool replaceSelectedVisual();
-
-    /// Chooses the geometry source the visual form states.
-    void setVisualSource(const vn::String& token)
-    {
-        visual_form_->setSource(token);
-    }
-
-    /**
-     * @brief Puts the new visual's file path into the form without committing it.
-     *
-     * @param file The path the command will read.
-     */
-    void setVisualFile(const vn::String& file)
-    {
-        visual_form_->setFile(file);
-    }
-
-    /**
-     * @brief Puts the new visual's dimensions into the form without committing them.
-     *
-     * @param x Width (a box), radius (a cylinder or a sphere).
-     * @param y Height (a box or a cylinder).
-     * @param z Depth (a box).
-     */
-    void putVisualSize(double x, double y, double z)
-    {
-        visual_form_->setSize(x, y, z);
-    }
-
-    /**
-     * @brief Puts the new visual's placement into the form without committing it.
-     *
-     * @param ox Offset x, millimetres.
-     * @param oy Offset y, millimetres.
-     * @param oz Offset z, millimetres.
-     * @param rx Rotation about X, degrees.
-     * @param ry Rotation about Y, degrees.
-     * @param rz Rotation about Z, degrees.
-     */
-    void putVisualPose(double ox, double oy, double oz, double rx, double ry, double rz)
-    {
-        visual_form_->setOffset(ox, oy, oz);
-        visual_form_->setRotation(rx, ry, rz);
-    }
 
   protected:
     void rebuild() override;
@@ -402,7 +325,7 @@ class LinkInfoPanel final : public PanelBase {
     enum class Refresh {
         /// The document's content changed (this panel's edit, another panel's, or a reload).
         Content,
-        /// The selection or the pose moved; the facts follow, the forms' fields do not.
+        /// The selection or the pose moved; the facts follow, the fields do not.
         ViewState,
     };
 
@@ -423,7 +346,7 @@ class LinkInfoPanel final : public PanelBase {
          * @brief Whether two resolutions name the same link of the same device.
          *
          * @param other The resolution to compare with.
-         * @return true when the forms would state the same subject.
+         * @return true when the pages would state the same subject.
          */
         [[nodiscard]] bool operator==(const Subject& other) const
         {
@@ -432,25 +355,65 @@ class LinkInfoPanel final : public PanelBase {
         }
     };
 
-    /// Every row this panel can show; the page each belongs to is fixed in the constructor.
+    /// Every fact row this panel shows; the page each belongs to is fixed in the constructor.
     enum class Field : std::size_t
     {
-        Name,
         Device,
         BaseFrame,
-        ParentLink,
-        ParentJoint,
         Virtual,
-        Visuals,
-        Collisions,
-        Materials,
-        Joint,
-        Type,
+        ParentJoint,
         Axis,
         Limits,
         Value,
+        Visuals,
+        Materials,
+        Collisions,
         Count,
     };
+
+    /**
+     * @brief One geometry page, by slot.
+     *
+     * @param slot Which page.
+     * @return The page; both exist once the .ui file's widgets have been handed over.
+     */
+    [[nodiscard]] GeometryPage& page(GeometryPage::Slot slot);
+
+    /**
+     * @brief One geometry page, by slot, read-only.
+     *
+     * @param slot Which page.
+     * @return The page.
+     */
+    [[nodiscard]] const GeometryPage& page(GeometryPage::Slot slot) const;
+
+    /// The Joint page.
+    [[nodiscard]] JointPage& jointPage();
+
+    /// The Joint page, read-only.
+    [[nodiscard]] const JointPage& jointPage() const;
+
+    /**
+     * @brief Writes every word the pages show and mutes the sentences that explain a field.
+     *
+     * @details
+     * - The `.ui` file holds the arrangement and NO text, so every literal here goes through `vn::appfw::translate()`
+     *   with the `robotstudio` context - the one context the build extracts (`2.34`, `appfw-translation.md`).
+     * - A symbol is not a word: the axis letters are written as they read in every catalogue.
+     */
+    void buildVocabulary();
+
+    /// Hands the .ui file's widgets to the three pages, which create the one widget each owns.
+    void buildPages();
+
+    /// Creates every page's fact rows, which only their values change afterwards (`C17`).
+    void buildFactPages();
+
+    /// Gives the two geometry tables their headers, their look and their column rules.
+    void buildTables();
+
+    /// Connects the name field and binds each page's one action to the panel's write path.
+    void connectActions();
 
     /**
      * @brief Creates one page's fact rows.
@@ -459,23 +422,6 @@ class LinkInfoPanel final : public PanelBase {
      * @param fields The rows this page shows, in order.
      */
     void addPage(QWidget* page, std::initializer_list<Field> fields);
-
-    /**
-     * @brief Creates a section heading for a table.
-     *
-     * @param caption The translated heading.
-     * @param parent  The widget the label belongs to.
-     * @return The label, created once and never replaced.
-     */
-    static QLabel* makeSectionLabel(const vn::String& caption, QWidget* parent);
-
-    /**
-     * @brief Creates the sentence an empty table shows.
-     *
-     * @param parent The widget the label belongs to.
-     * @return The label, hidden until the table it explains is empty.
-     */
-    static QLabel* makeEmptyLabel(QWidget* parent);
 
     /**
      * @brief States the look both tables share, once.
@@ -491,10 +437,65 @@ class LinkInfoPanel final : public PanelBase {
      * - It never replaces a widget, so both hooks call it (`C17`).
      *
      * @param kind   Whether the document's content moved or only the view's state.
-     * @param reseed true to fill the forms from the definition even when the subject did not change - the answer after
+     * @param reseed true to fill the fields from the definition even when the subject did not change - the answer after
      *               an edit this panel just stated, whose install may have normalized what the fields hold.
      */
     void refresh(Refresh kind = Refresh::Content, bool reseed = false);
+
+    /**
+     * @brief Answers a refresh that has nothing to show: no current document, or no link picked.
+     *
+     * @details
+     * - It is the one place that says WHY there is nothing, and the one place that empties the pages: a page that kept
+     *   a device pointer while showing the sentence would let the next refresh believe its rows still belong to it
+     *   (`G1`, `G11`).
+     *
+     * @param document The current document; null when none is open.
+     */
+    void showNothing(RoboticsDocument* document);
+
+    /**
+     * @brief Shows the pages the subject has and says whether this document is the definition.
+     *
+     * @param subject      The link being shown.
+     * @param parent_joint The joint that carries it; null for the base link, which has no `Joint` page.
+     */
+    void showPages(const Subject& subject, const vn::robotics::workcell::Joint* parent_joint);
+
+    /**
+     * @brief Rewrites every fact row of the shown link and its joint.
+     *
+     * @details
+     * - A fact the document does not have is hidden, never blanked: the rows are created once and only rewritten
+     *   (`C17`). The Joint page's two disabled choices are facts of the joint, so they are stated here too.
+     *
+     * @param document     The current document (the `Current value` fact is the document's pose).
+     * @param subject      The link being shown.
+     * @param link         The link itself.
+     * @param parent_joint The joint that carries it; null leaves the joint facts hidden.
+     */
+    void stateFacts(const RoboticsDocument& document, const Subject& subject,
+                    const vn::robotics::workcell::Link& link, const vn::robotics::workcell::Joint* parent_joint);
+
+    /**
+     * @brief Fills the editable fields from the definition, keeping the drafts this refresh's reason allows.
+     *
+     * @details
+     * - A different link fills them; the same link keeps what the user typed, and a content refresh moves the baselines
+     *   under a draft so it survives an edit another panel commits (`2.31`).
+     *
+     * @param kind            Whether the document's content moved or only the view's state.
+     * @param reseed          true to state the definition even when the subject did not change - the answer after this
+     *                        panel's own edit, whose install may have normalized what the fields hold.
+     * @param subject_changed Whether the refresh resolved a different link.
+     * @param link            The link being shown.
+     * @param parent_joint    The joint that carries it; null for the base link.
+     * @param device          The device owning the link.
+     * @param editable        Whether this document IS the definition.
+     */
+    void stateFields(Refresh kind, bool reseed, bool subject_changed, const vn::robotics::workcell::Link& link,
+                     const vn::robotics::workcell::Joint* parent_joint, const vn::robotics::workcell::Device& device,
+                     bool editable);
 
     /**
      * @brief The device, link and editability this panel would show right now.
@@ -509,126 +510,68 @@ class LinkInfoPanel final : public PanelBase {
     /// Commits the joint fields as `set_joint`; a refusal puts the shown values back.
     void commitJoint();
 
-    /// Commits the parent field as `set_link_parent`; a refusal puts the shown parent back.
-    void commitParent();
-
     /**
-     * @brief Fills the Visual tab: the link's visuals, the library the combo offers and what the document allows.
+     * @brief Fills the name field from the link, keeping a draft the user typed when asked to.
      *
-     * @details
-     * - The rows are kept while the same link (by name, which a definition install preserves) shows the same number of
-     *   visuals, so a pose change rewrites cells only and an assignment does not drop the selected row. The selected
-     *   row index is the tab's one state and survives the rebuild a different link forces.
-     *
-     * @param device   The device owning the link.
-     * @param link     The link whose visuals are listed.
-     * @param editable Whether this document IS the definition (a scene's device is shown, never edited).
+     * @param link       The link the builder surfaces name.
+     * @param keep_edits true to leave a name the user changed alone.
      */
-    void refreshVisuals(const vn::robotics::workcell::Device& device, const vn::robotics::workcell::Link& link,
-                        bool editable);
+    void applyNameBaseline(const vn::robotics::workcell::Link& link, bool keep_edits);
 
     /**
-     * @brief Fills the Geometry page's collision table from the shown link.
+     * @brief Writes the geometry one page's fields state to the row its table selects.
      *
      * @details
-     * - The rows are kept under the same rule as the Visual tab's: same device, same link, same count (`C17`, `P8`), so
-     *   adding a body appends one row and removing one drops it, while a pose change only rewrites cells.
+     * - ONE APPLY FOR EVERY FIELD: a kind, a dimension, a file and a placement are the same question - what geometry
+     *   does this row state - so every commit runs this one function, which asks the page what moved and writes only
+     *   when something did (`G1`, `G3`).
+     * - IT WRITES THE ROW'S OWN SHAPE WHEN THE SOURCE DID NOT MOVE: a placement edit of a mesh, a BREP or a point cloud
+     *   needs no file and no rebuild, because the stored shape is already in hand (`2.36`, `N17`).
+     * - A FILE SOURCE TRAVELS AS THE COMMAND: reading a mesh on the application thread would freeze the product, so the
+     *   one edit that reads a file is dispatched through `set_visual` / `set_collision`, which owns the worker read
+     *   (`2.37`).
+     * - A REFUSAL IS STATED ONCE AND THE FIELDS GO BACK TO THE DEFINITION: the document answers the kit's sentence and
+     *   `report()` shows it, so a field never stands for a value the definition does not hold (`2.13`, `G11`).
      *
-     * @param device   The device owning the link.
-     * @param link     The link whose bodies are listed.
-     * @param editable Whether this document IS the definition.
+     * @param fields The page whose row is written.
+     * @return true when the document installed a change.
      */
-    void refreshCollisions(const vn::robotics::workcell::Device& device, const vn::robotics::workcell::Link& link,
-                           bool editable);
+    bool applyGeometry(GeometryPage& fields);
 
     /**
-     * @brief Dispatches one geometry command with the geometry the form states.
+     * @brief Dispatches the one geometry command left, with the geometry a page states.
      *
      * @details
-     * - ONE DISPATCH FOR FOUR COMMANDS: `add_collision` / `set_collision` / `add_visual` / `set_visual` state the same
-     *   geometry and differ only in which list receives it and whether it replaces a row, so the values a form
-     *   produces become one call here (`2.37`, `G1`).
      * - THE ROW THE CHOSEN KIND READS IS STATED, NOT BOTH: a primitive reads `size` and a mesh reads `input`, and the
      *   declaration cannot express that choice, so the panel states the one the row reads (`G4`).
-     * - A FILE SOURCE IS DISPATCHED DETACHED: the command reads it on a worker, and waiting on the application thread
-     *   would deadlock the main-thread hop; a primitive completes without suspension, so its row appears at once.
+     * - IT IS DISPATCHED DETACHED: the command reads the file on a worker, and waiting on the application thread would
+     *   deadlock the main-thread hop.
      *
-     * @param command The command name (`add_collision`, `set_collision`, `add_visual`, `set_visual`).
-     * @param spec    The geometry the form states.
-     * @param row     The geometry to replace - its parameter name and its row - or nothing to append one.
+     * @param fields The page whose row is replaced.
+     * @param row    The row to replace.
      * @return true when a call was dispatched; false when nothing could name an owner or a source.
      */
-    bool dispatchGeometry(const vn::String& command, const robotstudio::kit::GeometrySpec& spec,
-                          const std::optional<std::pair<vn::String, int>>& row);
-
-    /// The link the tables show, or null when no link is shown.
-    [[nodiscard]] const vn::robotics::workcell::Link* shownLink() const;
+    bool dispatchGeometry(const GeometryPage& fields, int row);
 
     /**
-     * @brief Puts the geometry of one row of the shown link into its page's form.
+     * @brief Removes the row one page's table has selected, through that page's slot verb.
+     *
+     * @param slot Which page removes the row.
+     * @return true when the document removed the row.
+     */
+    bool removeGeometry(GeometryPage::Slot slot);
+
+    /**
+     * @brief Whether one page's verbs may write the link they show right now.
      *
      * @details
-     * - A CLICK STATES THE ROW: the form is the page's one editor, so selecting a row fills it with what the row holds
-     *   and the Replace button rewrites that geometry instead of appending another (`2.37`, `G3`).
-     * - A STORED SHAPE NOT THIS BUILD MAKES STATES NOTHING: a BREP or a point cloud has no row in `geometryTypes()`,
-     *   so there is no source to state and no replacement this build could build (`2.36`, `RS19`).
-     * - A STORED MESH HAS NO PATH: the model's mesh carries none, so the file field is cleared and the user states the
-     *   file again when a mesh is replaced (`2.36`).
+     * - One answer for the verbs that ask it (add, remove, apply, assign): a current document, a link it resolves, and
+     *   a document that IS the definition - a scene's device is shown, never written (`C8`, `2.34`).
      *
-     * @param form   The page's geometry form.
-     * @param link   The link the tables show.
-     * @param row    The row's index in the slot's list; a row outside it does nothing.
-     * @param visual true reads the visual slot, false the collision slot.
+     * @param slot Which page asks.
+     * @return true when the page's verbs may install an edit.
      */
-    static void putRowInForm(GeometryEditForm& form, const vn::robotics::workcell::Link& link, int row, bool visual);
-
-    /// Empties the Visual tab: there is no link to show.
-    void clearVisuals();
-
-    /// Empties the collision table and the creation form: there is no link to show.
-    void clearCollisions();
-
-    /**
-     * @brief A user picked a visual row.
-     *
-     * @param current The new current item; null when there is none.
-     */
-    void onVisualSelectionChanged(QTreeWidgetItem* current);
-
-    /**
-     * @brief A user picked a collision row.
-     *
-     * @param current The new current item; null when there is none.
-     */
-    void onCollisionSelectionChanged(QTreeWidgetItem* current);
-
-    /// Enables the material combo and the Apply button the current document and row allow.
-    void updateAssignState();
-
-    /// Enables the collision verbs and states which tables are empty.
-    void updateCollisionState();
-
-    /// Hides every row: the next write shows the ones that carry a fact.
-    void hideAll()
-    {
-        hideFacts(fields_);
-    }
-
-    /// Shows one row with its value; an empty one leaves the row hidden, like every fact row.
-    void setField(Field field, const QString& text)
-    {
-        showFact(fields_[static_cast<std::size_t>(field)], text);
-    }
-
-    void setField(Field field, const vn::String& text)
-    {
-        showFact(fields_[static_cast<std::size_t>(field)], text);
-    }
-
-    void setField(Field field, std::size_t count)
-    {
-        showFact(fields_[static_cast<std::size_t>(field)], count);
-    }
+    [[nodiscard]] bool geometryEditable(GeometryPage::Slot slot) const;
 
     /**
      * @brief The translated caption of one row.
@@ -637,44 +580,6 @@ class LinkInfoPanel final : public PanelBase {
      * @return Its caption.
      */
     static vn::String captionOf(Field field);
-
-    /**
-     * @brief One visual's shape name, as the shape carries it.
-     *
-     * @param visual The visual.
-     * @return The shape's name; empty when the visual has no shape or the shape is unnamed.
-     */
-    static QString shapeText(const vn::robotics::workcell::Visual& visual);
-
-    /**
-     * @brief One collision body's shape, stated as the primitive it is.
-     *
-     * @details
-     * - A body this product can create is named by the primitive's own word; a body a package carries as a mesh, a BREP
-     *   or a point cloud is named by its family, because pretending it is a box would misreport geometry the check uses
-     *   (`G4`).
-     *
-     * @param collision The collision body.
-     * @return The shape's name; a dash when the body carries no shape.
-     */
-    static QString collisionShapeText(const vn::robotics::workcell::Collision& collision);
-
-    /**
-     * @brief One collision body's own dimensions, in the primitive's own reading.
-     *
-     * @param collision The collision body.
-     * @return `width × height × depth`, `r, h` or `r`; a dash for a body no spec can state.
-     */
-    static QString collisionSizeText(const vn::robotics::workcell::Collision& collision);
-
-    /**
-     * @brief A body's placement as one triple.
-     *
-     * @param collision The collision body.
-     * @param rotation  true to state the extrinsic-XYZ rotation in degrees, false the offset in millimetres.
-     * @return `x, y, z`; a dash for a body no spec can state.
-     */
-    static QString collisionPoseText(const vn::robotics::workcell::Collision& collision, bool rotation);
 
     /**
      * @brief One joint's axes as `(x, y, z)` triples, one per degree of freedom.
@@ -701,46 +606,44 @@ class LinkInfoPanel final : public PanelBase {
      */
     static QString valueText(const vn::robotics::workcell::Joint& joint, const vn::robotics::kinematics::State* state);
 
+    /// Hides every row: the next write shows the ones that carry a fact.
+    void hideAll()
+    {
+        hideFacts(fields_);
+    }
+
+    /// Shows one row with its value; an empty one leaves the row hidden, like every fact row.
+    void setField(Field field, const QString& text)
+    {
+        showFact(fields_[static_cast<std::size_t>(field)], text);
+    }
+
+    void setField(Field field, const vn::String& text)
+    {
+        showFact(fields_[static_cast<std::size_t>(field)], text);
+    }
+
+    void setField(Field field, std::size_t count)
+    {
+        showFact(fields_[static_cast<std::size_t>(field)], count);
+    }
+
   private:
-    LinkIdentityForm*                                                 identity_{ nullptr };
-    /// The sentence a scene instance shows once; hidden while the document is the definition.
-    QLabel*                                                           read_only_{ nullptr };
-    QTabWidget*                                                       tabs_{ nullptr };
-    QWidget*                                                          joint_page_{ nullptr };
-    QTreeWidget*                                                      visuals_{ nullptr };
-    QLabel*                                                           visual_empty_{ nullptr };
-    QComboBox*                                                        material_choice_{ nullptr };
-    QPushButton*                                                      assign_{ nullptr };
-    QTreeWidget*                                                      collisions_{ nullptr };
-    QLabel*                                                           collision_empty_{ nullptr };
-    QPushButton*                                                      remove_collision_{ nullptr };
-    QPushButton*                                                      replace_collision_{ nullptr };
-    QPushButton*                                                      remove_visual_{ nullptr };
-    QPushButton*                                                      replace_visual_{ nullptr };
-    GeometryEditForm*                                                 visual_form_{ nullptr };
-    GeometryEditForm*                                                 collision_form_{ nullptr };
-    JointEditForm*                                                    joint_form_{ nullptr };
-    std::array<FactRow, static_cast<std::size_t>(Field::Count)>       fields_{};
+    /// The widget tree `LinkInfoPanel.ui` describes: the arrangement is the file's, the words are this class's.
+    Ui::LinkInfoPanel* const    ui_;
+    /// The Visual page; it exists once the .ui file has built its widgets.
+    std::optional<GeometryPage> visual_page_;
+    /// The Collision page.
+    std::optional<GeometryPage> collision_page_;
+    /// The Joint page.
+    std::optional<JointPage>    joint_page_;
+    /// The fact rows, created once and only rewritten afterwards (`C17`).
+    std::array<FactRow, static_cast<std::size_t>(Field::Count)> fields_{};
 
-    /// The subject the facts and the forms currently state; a resolution that differs fills the forms again (`2.31`).
+    /// The subject the facts and the fields currently state; a resolution that differs fills them again (`2.31`).
     Subject subject_;
-
-    /// The device and link the visual rows were built for: identity is by pointer and name, because a definition
-    /// install replaces the links while the device object and the names survive.
-    const vn::robotics::workcell::Device* shown_device_{ nullptr };
-    QString                               shown_link_name_;
-    std::size_t                           shown_visual_count_{ 0 };
-    std::size_t                           shown_collision_count_{ 0 };
-    /// The row the user picked (0 when none): each table's one carried state.
-    int                                   selected_visual_{ 0 };
-    int                                   selected_collision_{ 0 };
-    /// Whether the shown document is the definition the visual / collision edits may install.
-    bool                                  visual_editable_{ false };
-    bool                                  collision_editable_{ false };
+    /// The name the field was last filled from; a field that differs from it holds a draft.
+    QString shown_name_baseline_;
 };
-
-
-
-
 
 } // namespace robotstudio
