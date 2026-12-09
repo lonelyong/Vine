@@ -98,13 +98,16 @@ class DeviceDocument final : public RoboticsDocument {
      * @details
      * - `.rsdev` stores the definition, not a joint configuration, so a pose is view state: it fires `poseChanged`
      *   and never `changed`, and the document stays clean.
+     * - Both flavours answer the same here - a preview and a release are one kind of change for this format - so the
+     *   parameter is ignored rather than branching (`2.11`).
      *
      * @param device The device to pose; must be this document's own device.
      * @param q      The joint values, one per degree of freedom.
+     * @param write  Whether the hand is still moving; both flavours pose the view only.
      * @return Whether the state changed, and why not.
      */
     [[nodiscard]] kit::EditResult applyJointValues(const vn::robotics::workcell::MotionDevice& device,
-                                                   const vn::robotics::kinematics::Q& q) override;
+                                                   const vn::robotics::kinematics::Q& q, JointWrite write) override;
 
     /**lies one kit definition edit to the definition this document owns and installs the result.
      *

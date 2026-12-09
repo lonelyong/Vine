@@ -964,16 +964,16 @@
         <translation>—（没有来源）</translation>
     </message>
     <message>
-        <source>” is in its own window</source>
-        <translation>” 在独立窗口中</translation>
+        <source>“%1” is in its own window</source>
+        <translation>“%1” 在独立窗口中</translation>
     </message>
     <message>
-        <source>” was refused by the view factory for its type</source>
-        <translation>” 类型的视图工厂拒绝了这份文档</translation>
+        <source>“%1” was refused by the view factory for its type</source>
+        <translation>“%1” 类型的视图工厂拒绝了这份文档</translation>
     </message>
     <message>
-        <source>” — no view is registered for this type</source>
-        <translation>” 类型没有注册视图</translation>
+        <source>“%1” — no view is registered for this type</source>
+        <translation>“%1” 类型没有注册视图</translation>
     </message>
     <message>
         <source>Required, click to set</source>

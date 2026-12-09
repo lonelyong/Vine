@@ -193,7 +193,7 @@ class PanelBase : public vn::appfw::gui::Control {
     void report(const vn::String& sentence);
 
     /**
-     * @brief Opens the declared parameter form of a command (the GUI's interactive entry).
+     * @brief Opens a command's input form: the product's own when one is registered, else the generated dialog.
      *
      * @param command Registered command name.
      */

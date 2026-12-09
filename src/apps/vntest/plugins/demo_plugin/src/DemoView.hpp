@@ -136,7 +136,7 @@ inline void DemoView::deactivate()
  * @brief 视图工厂：登记给 `"demo"` 类型。
  *
  * @param document 要呈现的文档。
- * @return 新的视图（宿主拥有），或 nullptr（不是演示文档）。
+ * @return 新的视图（所有权交给调用方），或 nullptr（不是演示文档）。
  */
 inline vn::appfw::gui::DocumentView* createDemoView(vn::appfw::Document& document)
 {

@@ -16,8 +16,8 @@ namespace robotstudio
  * - THE SCENE'S MISSING HALF: a scene could import parts (`add_rigid_object`) but not the robots it assembles, because
  *   nothing placed a device definition into a workcell. A device read from its package IS a `SceneObject`, so this is
  *   the same edit as a part's: read, then install through the document's structure edit (`2.38`, `G1`).
- * - `input` is the device package and `parent` names the object to mount on; an empty `parent` is the world frame. The
- *   device keeps the name its package states, and a name the scene already uses is refused with a sentence.
+ * - `input` is the device package, `name` is the instance's name (empty keeps the package's) and `parent` names the
+ *   object to mount on; an empty `parent` is the world frame. A name the scene already uses is refused with a sentence.
  * - The read is the long part, so it runs on a worker with the command's progress; the workcell edit runs back on the
  *   document's thread, and the added device is selected so the other panels show it.
  * - The device's link and joint frames join the scene's frame tree, so the edit is a STRUCTURE edit: the state is

@@ -2,10 +2,10 @@
 
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleValidator>
 #include <QFileDialog>
 #include <QGridLayout>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
@@ -15,7 +15,6 @@
 #include <QStringList>
 #include <QVBoxLayout>
 
-#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -37,9 +36,9 @@ struct ParameterRow {
     QWidget*                editor     = nullptr; ///< The field widget; owned by the form's container.
     QLineEdit*              text       = nullptr; ///< Set for a kind edited as text, a path row's inner edit included.
     QSpinBox*               spin       = nullptr; ///< Set for an integer row.
-    QComboBox*              choice     = nullptr; ///< Set for a choice row.
+    QComboBox*              choice     = nullptr; ///< Set for a choice row, and for a named-object row the host could list.
     QPushButton*            browse     = nullptr; ///< Set for a path row: the button that opens the picker.
-    bool                    has_unset  = false;   ///< Whether the choice row offers "not set" (optional, no default).
+    bool                    has_unset  = false;   ///< Whether the drop-down offers "not set" (optional, with no default).
 };
 
 /**
@@ -88,13 +87,20 @@ QString initialPathFilter(const CommandParameter& parameter)
 }
 
 /**
- * @brief The text a row shows as its label: the declaration's description, else the parameter's own name.
+ * @brief The text a row shows as its caption: the declaration's label, else its description, else the parameter's name.
+ *
+ * @details
+ * - A CAPTION IS A WORD AND A DESCRIPTION A SENTENCE, so the declaration may state both: a row that showed the
+ *   sentence in the label column would wrap it there instead of using it where it explains the field.
  *
  * @param parameter Parameter the row edits.
- * @return The label.
+ * @return The caption.
  */
 QString rowLabel(const CommandParameter& parameter)
 {
+    if (!parameter.label.empty()) {
+        return Convert::toQString(parameter.label);
+    }
     return Convert::toQString(parameter.description.empty() ? parameter.name : parameter.description);
 }
 
@@ -121,8 +127,29 @@ QString defaultText(const CommandParameter& parameter)
     return parameter.default_value.has_value() ? Convert::toQString(parameter.default_value->toString()) : QString();
 }
 
-/// The smallest width an OK / Cancel button keeps, so the pair lines up as one block.
-constexpr int kButtonWidth = 88;
+/**
+ * @brief Builds the text field one row edits: its default as the text, its description as the placeholder.
+ *
+ * @details
+ * - THE PLACEHOLDER CARRIES WHAT AN EMPTY FIELD MEANS, and only a row that already shows a caption has a reason to
+ *   explain it: without a caption the description IS the caption, and a field would show the same sentence twice.
+ *
+ * @param parent    Parent widget of the field.
+ * @param parameter Parameter the row edits.
+ * @return The field, pre-filled from the declaration.
+ */
+QLineEdit* newTextEdit(QWidget* parent, const CommandParameter& parameter)
+{
+    auto* edit = new QLineEdit(parent);
+    edit->setText(defaultText(parameter));
+    if (!parameter.label.empty() && !parameter.description.empty()) {
+        edit->setPlaceholderText(Convert::toQString(parameter.description));
+    }
+    return edit;
+}
+
+/// The smallest width a path row's picker keeps, so that row's field ends where every other row's field ends.
+constexpr int kBrowseWidth = 88;
 
 /**
  * @brief Deletes every cell of the grid from `first_row` down, leaving the rows above it alone.
@@ -167,12 +194,11 @@ void clearRowsFrom(QGridLayout& grid, int first_row)
  */
 void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& editor, QLineEdit*& text, QPushButton*& browse_out)
 {
-    auto* edit = new QLineEdit(parent);
-    edit->setText(defaultText(parameter));
+    QLineEdit* edit = newTextEdit(parent, parameter);
 
     auto* browse = new QPushButton(translate("appfw", "Browse…"), parent);
     browse->setAutoDefault(false);
-    browse->setMinimumWidth(kButtonWidth);
+    browse->setMinimumWidth(kBrowseWidth);
     // The current name filter lives on the button, so a linked choice can update it after the rows are built without a
     // second structure to keep in step.
     browse->setProperty("vn_filter", initialPathFilter(parameter));
@@ -206,19 +232,48 @@ void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& 
 /**
  * @brief Builds the row of one parameter: the widget its kind names, pre-filled from its default.
  *
- * @param parent    Parent widget of the row.
- * @param parameter Parameter the row edits.
+ * @details
+ * - A `String` that NAMES ONE OF THE TARGET'S OBJECTS is a drop-down of those names when the host supplied any, and a
+ *   text field when it supplied none: a host that cannot enumerate the target asks for a name exactly as the console
+ *   does, so the command's own resolution stays the one rule (`objectNames()`).
+ *
+ * @param parent       Parent widget of the row.
+ * @param parameter    Parameter the row edits.
+ * @param object_names The target's own names, offered by a `names_object` row; empty when the host names none.
  * @return The row, with the editor fields it uses set.
  */
-ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter)
+ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter, const std::vector<String>& object_names)
 {
     ParameterRow row;
     row.parameter = &parameter;
 
     switch (parameter.kind) {
     case CommandParameterKind::String: {
-        auto* edit = new QLineEdit(parent);
-        edit->setText(defaultText(parameter));
+        if (parameter.names_object && !object_names.empty()) {
+            auto* combo = new QComboBox(parent);
+            // An optional row keeps "absent" expressible, the same entry a Choice row offers: the command then applies
+            // its own rule for a missing parent instead of receiving the first object in the list.
+            if (!parameter.required) {
+                combo->addItem(translate("appfw", "(Not set)"));
+                row.has_unset = true;
+            }
+            for (const String& name : object_names) {
+                combo->addItem(Convert::toQString(name));
+            }
+            // A required row starts UNCHOSEN: the declaration states no default name, and the first object of a list is
+            // not a default - a form may not answer a name the user never picked. An optional row starts on "not set",
+            // which is the answer that leaves the choice to the command.
+            combo->setCurrentIndex(parameter.required ? -1 : 0);
+            // The description states what an empty answer means HERE (the world frame, the selected link), which a
+            // drop-down cannot show as a placeholder.
+            if (!parameter.description.empty()) {
+                combo->setToolTip(Convert::toQString(parameter.description));
+            }
+            row.choice = combo;
+            row.editor = combo;
+            break;
+        }
+        auto* edit = newTextEdit(parent, parameter);
         row.text   = edit;
         row.editor = edit;
         break;
@@ -405,12 +460,12 @@ CommandParameterDialog::CommandParameterDialog(Window* owner)
 {
     auto* root = impl<QDialog>();
     root->setWindowTitle(translate("appfw", "Parameters"));
-    root->setMinimumWidth(460);
+    root->setMinimumWidth(440);
 
     auto* data             = dptr();
     data->root_layout      = new QVBoxLayout(root);
-    data->root_layout->setContentsMargins(14, 14, 14, 12);
-    data->root_layout->setSpacing(10);
+    data->root_layout->setContentsMargins(16, 16, 16, 12);
+    data->root_layout->setSpacing(12);
 
     // Three columns, so every row shares one seam: labels end at the same x, fields start and end at the same x, and a
     // path row's Browse button sits outside the field instead of shortening both it and the rows next to it.
@@ -424,28 +479,23 @@ CommandParameterDialog::CommandParameterDialog(Window* owner)
     data->message = new QLabel(root);
     data->message->setWordWrap(true);
 
-    auto* buttons = new QHBoxLayout();
-    buttons->setSpacing(8);
-    auto* ok     = new QPushButton(translate("appfw", "OK"), root);
-    auto* cancel = new QPushButton(translate("appfw", "Cancel"), root);
-    ok->setDefault(true);
-    cancel->setAutoDefault(false);
-    const int button_width = std::max({ kButtonWidth, ok->sizeHint().width(), cancel->sizeHint().width() });
-    ok->setMinimumWidth(button_width);
-    cancel->setMinimumWidth(button_width);
-    buttons->addStretch();
-    buttons->addWidget(ok);
-    buttons->addWidget(cancel);
+    // The platform's own pair: role-based, so a style that orders Cancel first keeps doing so, and a form that is one
+    // dialog among many looks like the rest of the host's dialogs.
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, root);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, root, [this] { confirm(); });
+    QObject::connect(buttons, &QDialogButtonBox::rejected, root, [root = impl<QDialog>()] { root->reject(); });
+    if (QPushButton* accept = buttons->button(QDialogButtonBox::Ok); accept != nullptr) {
+        // Return answers the form, which is what a dialog with one answer means; Tab still reaches the other controls.
+        accept->setDefault(true);
+    }
 
     // The gap goes between the form and its message, so a taller dialog grows in the middle instead of pulling the
     // rows of the form apart.
     data->root_layout->addLayout(data->grid);
     data->root_layout->addStretch(1);
     data->root_layout->addWidget(data->message);
-    data->root_layout->addLayout(buttons);
+    data->root_layout->addWidget(buttons);
 
-    QObject::connect(ok, &QPushButton::clicked, root, [this] { confirm(); });
-    QObject::connect(cancel, &QPushButton::clicked, root, [this] { impl<QDialog>()->reject(); });
     // OK, Cancel and the title bar's close button all end the same way. One finish path means the caller's handler is
     // invoked once whichever way the user leaves the form, and a close triggered by the collector cannot answer twice.
     QObject::connect(root, &QDialog::finished, root, [this](int result) { onFinished(result); });
@@ -520,6 +570,13 @@ void CommandParameterDialog::setDeclaration(const String& title, std::vector<Com
     rebuild();
 }
 
+std::vector<vn::String> CommandParameterDialog::objectNames() const
+{
+    // A host that knows no target names asks for the value as text, which is what the console does with the same
+    // declaration; a product overrides this to enumerate the open document's objects.
+    return {};
+}
+
 void CommandParameterDialog::askModeless(AnswerHandler handler)
 {
     Impl* data = dptr();
@@ -562,10 +619,21 @@ void CommandParameterDialog::rebuild()
     if (!data->sets.empty()) {
         auto*                      root = impl<QDialog>();
         const CommandParameterSet& set  = data->sets[static_cast<std::size_t>(data->set_index)];
+
+        // ONE ANSWER PER REBUILD: every row of this set sees the same list, read while the rows are built - a form lives
+        // for one read, so the names describe the target as it is now and are never cached across reads.
+        std::vector<String> object_names;
+        for (const CommandParameter& parameter : set.parameters) {
+            if (parameter.names_object) {
+                object_names = objectNames();
+                break;
+            }
+        }
+
         data->rows.reserve(set.parameters.size());
         int row_index = data->first_parameter_row;
         for (const CommandParameter& parameter : set.parameters) {
-            const ParameterRow row = buildRow(root, parameter);
+            const ParameterRow row = buildRow(root, parameter, object_names);
 
             // Right-aligned labels against a growing field column: the platform style decides the font and the
             // spacing, and the seam between the two columns is what makes a form readable at a glance.

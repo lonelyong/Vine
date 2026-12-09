@@ -127,7 +127,7 @@ the writer's branch for that kind adds no element. Every other type is described
 - **Constraints** (C3): the mapping table is the contract; a new field needs a default or a version rule.
 - **Requirements** (R3): a quaternion round-trips losslessly; `Q2Str` separates with spaces.
 - **Acceptance** (T3): a round trip compared field by field.
-- **Caveats** (N3): `iksolver` is a metadata string (None/Pieper/Jacobian).
+- **Caveats** (N3): `iksolver` is a metadata string (`None` / `Pieper` / `Iterative`). It records a PREFERENCE: the loader applies it, and when the analytic solver reports itself invalid for the chain it falls back to `Iterative` once, with a load warning, because a chain the analytic solver cannot model must still be solvable. The live `ikSolverType()` therefore states the solver in use, not only the file's word.
 
 ### 3.1.4 F4 VFS / packaging
 

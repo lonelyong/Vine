@@ -308,6 +308,90 @@ class TwoPaneView final : public vn::appfw::gui::DocumentView, public vn::appfw:
     int                            active_ = 0;
 };
 
+/**
+ * @brief 记录一段操作里变成顶层窗口的控件，以及其中当时仍然可见的那些。
+ *
+ * @details
+ * - 页面在中央栈与浮动窗口之间搬家必然要脱一次父（Qt 没有原地换父）；脱父本身不是缺陷，**可见时脱父**才是：
+ *   一个屏幕上的控件会立刻被映射成顶层窗口，同一轮里再挂回去时那一帧已经死了（`appfw-dock-panels.md` 2.9 的
+ *   黑框；宿主现在先 hide 再脱父）。
+ * - 挂在应用对象上，事件过滤器在投递前看到每一个事件。
+ */
+class WindowFlashWatch : public QObject {
+  public:
+    /// 一次顶层化：控件类型与当时的窗口标题（空表示无标题）。
+    struct Record {
+        QString type;
+        QString title;
+    };
+
+    /// 被监视的这段时间里变成顶层窗口的每一个控件（无论是否可见）。
+    QList<Record> detaches;
+    /// 顶层化当时没有隐藏的那些——窗口系统可能已经把它们画出来了。
+    QList<Record> flashes;
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::ParentChange) {
+            auto* widget = qobject_cast<QWidget*>(watched);
+            if (widget == nullptr || !widget->isWindow() || widget->parentWidget() != nullptr) {
+                return QObject::eventFilter(watched, event);
+            }
+
+            const Record record{ QString::fromLatin1(widget->metaObject()->className()), widget->windowTitle() };
+            detaches.append(record);
+            if (!widget->isHidden()) {
+                flashes.append(record);
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+    /**
+     * @brief 把记录拼成一句失败信息。
+     *
+     * @param records 记录列表。
+     * @return 每个记录一行 `Type "title"`；空列表返回空串。
+     */
+    static QString text(const QList<Record>& records)
+    {
+        QStringList lines;
+        for (const Record& record : records) {
+            lines << QStringLiteral("%1 \"%2\"").arg(record.type, record.title);
+        }
+        return lines.join(QStringLiteral(", "));
+    }
+};
+
+/**
+ * @brief 用例期间在应用对象上装一个事件过滤器，无论断言怎么退出都摘掉。
+ */
+class EventFilterGuard {
+  public:
+    /**
+     * @param target 接收过滤器的对象（这里总是 `qApp`）。
+     * @param filter 本用例的监视器。
+     */
+    EventFilterGuard(QObject& target, QObject& filter)
+      : target_(&target)
+      , filter_(&filter)
+    {
+        target_->installEventFilter(filter_);
+    }
+
+    ~EventFilterGuard()
+    {
+        target_->removeEventFilter(filter_);
+    }
+
+    EventFilterGuard(const EventFilterGuard&)            = delete;
+    EventFilterGuard& operator=(const EventFilterGuard&) = delete;
+
+  private:
+    QObject* target_ = nullptr;
+    QObject* filter_ = nullptr;
+};
+
 } // namespace
 
 /**
@@ -827,6 +911,65 @@ TEST(DocumentViewTest, ADocumentFloatsIntoItsOwnWindowAndDocksBackIntoItsTab)
     EXPECT_EQ(host.currentView(), view);
     EXPECT_EQ(host.shownContent(), view->content()) << "停回来，中央区重新显示它的页";
     EXPECT_EQ(book.destroyed, 0) << "浮动/停回都不是销毁";
+}
+
+TEST(DocumentViewTest, MovingAPageBetweenTabAndWindowNeverShowsItAsAWindow)
+{
+    // 页面在中央栈与浮动窗口之间搬家、或者在浮动中被关掉时，都要脱一次父。脱父那一刻它必须**已经隐藏**，否则一个
+    // 屏幕上的控件（3D 页里还有原生子窗口）会被映射成顶层窗口，再挂回去/销毁时那一帧已经死了——
+    // 就是 appfw-dock-panels.md 2.9 的黑框。停靠库的同一个门只管面板，这条门管文档页。
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    ViewBook book;
+    ASSERT_TRUE(registerType(documents, kShownType));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    // 窗口真的在屏幕上：只有可见的页才谈得上“被映射成窗口”，隐藏窗口里的页什么也证明不了。
+    window.show();
+    QCoreApplication::processEvents();
+
+    vn::appfw::Document* document = openDocument(documents, kShownType);
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(documents.setCurrent(document));
+    QCoreApplication::processEvents(); // the host installs into the shown window in setCurrent()
+
+    TestView* view = shownView(host);
+    ASSERT_NE(view, nullptr);
+    QWidget* const page = view->content()->impl<QWidget>();
+    ASSERT_NE(page, nullptr);
+    ASSERT_TRUE(page->isVisible()) << "当前文档的页必须真的在屏幕上，否则这条门测的是空气";
+
+    WindowFlashWatch watch;
+    EventFilterGuard guard(*qApp, watch);
+
+    // 浮出去、停回来：两个方向都只搬家，不能让页在可见时成为窗口。
+    host.setFloating(*document, true);
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(host.isFloating(*document));
+
+    host.setFloating(*document, false);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(host.shownContent(), view->content()) << "停回来，中央区重新显示它的页";
+
+    // 在浮动窗口里关掉文档：removeTab()/析构走的是同一个 takePage()。
+    host.setFloating(*document, true);
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(host.isFloating(*document));
+
+    ASSERT_TRUE(documents.close(document).isClosed());
+    QCoreApplication::processEvents();
+
+    // 这条门的另一半：确实观察到页变成了顶层（否则什么也没测到），而每一次都发生在它已经隐藏之后。
+    EXPECT_FALSE(watch.detaches.isEmpty()) << "页面确实换过父：这条门应该观察到至少一次顶层化";
+    EXPECT_TRUE(watch.flashes.isEmpty()) << "搬动文档页时显示了 " << watch.flashes.size()
+                                         << " 个窗口: " << WindowFlashWatch::text(watch.flashes).toStdString();
 }
 
 TEST(DocumentViewTest, TheCentralAreaOnlyEverShowsTheCurrentDocument)

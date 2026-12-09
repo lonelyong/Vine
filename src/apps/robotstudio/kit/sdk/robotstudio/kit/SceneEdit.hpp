@@ -313,4 +313,20 @@ ROBOTSTUDIO_KIT_API EditResult applyQ(vn::robotics::workcell::MotionDevice& devi
  */
 ROBOTSTUDIO_KIT_API EditResult applyHome(vn::robotics::workcell::MotionDevice& device, vn::robotics::kinematics::State& state);
 
+/**
+ * @brief Stores one device's joint values as the home configuration a scene package writes.
+ *
+ * @details
+ * - HOME IS SCENE CONTENT: a workcell package carries each device's `home` attribute (2.7), so this edit is the content
+ *   side of `applyHome()` - the pose a "go home" returns to, stated once in the package rather than held by a surface
+ *   (`G1`).
+ * - A device with no joint values has nothing to store, and a value set the device already holds is a no-op: a
+ *   command that re-applies its own form must not dirty the scene (`G4`).
+ *
+ * @param device The motion device whose home is written.
+ * @param q      The joint values, one per degree of freedom, in `Device::joints()` order.
+ * @return `changed == true` when the home was replaced, or the sentence that refused it.
+ */
+ROBOTSTUDIO_KIT_API EditResult setHome(vn::robotics::workcell::MotionDevice& device, const vn::robotics::kinematics::Q& q);
+
 } // namespace robotstudio::kit

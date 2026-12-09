@@ -44,18 +44,20 @@ std::vector<vn::appfw::CommandParameterSet> SetLinkParentCommand::parameterSets(
     set.description = description();
 
     CommandParameter parent;
-    parent.name        = u8"parent";
-    parent.kind        = CommandParameterKind::String;
-    parent.position    = 0;
-    parent.required    = true;
-    parent.description = vn::appfw::translate(u8"robotstudio", u8"New parent link");
+    parent.name         = u8"parent";
+    parent.kind         = CommandParameterKind::String;
+    parent.position     = 0;
+    parent.required     = true;
+    parent.names_object = true;
+    parent.description  = vn::appfw::translate(u8"robotstudio", u8"New parent link");
 
     // The link is optional because the picture's selection already names it; an explicit name wins so a script can
     // address a link without touching the view.
     CommandParameter link;
-    link.name        = u8"link";
-    link.kind        = CommandParameterKind::String;
-    link.description = vn::appfw::translate(u8"robotstudio", u8"Link to re-parent; empty uses the selected link");
+    link.name         = u8"link";
+    link.kind         = CommandParameterKind::String;
+    link.names_object = true;
+    link.description  = vn::appfw::translate(u8"robotstudio", u8"Link to re-parent; empty uses the selected link");
 
     set.parameters = { parent, link };
     return { set };

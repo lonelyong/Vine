@@ -25,8 +25,10 @@
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
 
 #include "ControlData.hpp"
+#include "Format.hpp"
 #include "GuiText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
@@ -209,6 +211,14 @@ class FloatingDocumentWindow final : public QWidget {
 
     /**
      * @brief Detaches the page and leaves it parentless.
+     *
+     * @details
+     * - THE PAGE MUST BE HIDDEN WHILE IT IS PARENTLESS. Qt hides a visible widget as part of `setParent()`, so a page
+     *   taken out of the stack or a floating window is never mapped as a top-level one - the black box of
+     *   `appfw-dock-panels.md` 2.9 comes from a path that SHOWS the detached widget. The gate
+     *   `DocumentViewTest.MovingAPageBetweenTabAndWindowNeverShowsItAsAWindow` observes every top-level transition of
+     *   the page and requires each to have happened while hidden, so a future `show()` between the two parents fails it.
+     * - It happens once per gesture (float, dock back, close, teardown), never on a frame path (`G14`).
      *
      * @return The page that was inside, or nullptr when there was none.
      */
@@ -783,7 +793,13 @@ CentralDocumentHost::~CentralDocumentHost()
     d->entries.clear();
     d->message.reset();
 
-    // Give the central slot back to whoever had it: a host that is thrown away must not take the shell's area with it.
+    // Stop being the window's answer first, then give the central slot back: a host that is thrown away must not take
+    // the shell's area with it.
+    if (d->docks != nullptr) {
+        if (auto* window = d->docks->window(); window != nullptr) {
+            window->adoptDocumentHost(nullptr);
+        }
+    }
     if (d->installed && d->docks != nullptr) {
         if (auto* previous = d->previous; previous != nullptr) {
             if (auto* widget = qobject_cast<QWidget*>(previous->impl()); widget != nullptr) {
@@ -841,21 +857,16 @@ void CentralDocumentHost::syncToCurrentDocument()
                 entry->window->activateWindow();
             }
 
-            String text = u8"“";
-            text.append(document->title());
-            text.append(vn::appfw::translate("appfw", "” is in its own window"));
-            d->showMessage(text);
+            d->showMessage(vn::appfw::formatQt(vn::appfw::translate("appfw", "“%1” is in its own window"), document->title()));
         }
         else if (view == nullptr) {
             // Two different reasons, two different sentences: "nothing is registered for this type" is a registration
             // gap, "the factory refused this document" is the view's own judgement (a document it cannot present).
-            const bool registered = d->views != nullptr && d->views->hasView(document->typeId());
-
-            String text = u8"“";
-            text.append(document->typeId());
-            text.append(registered ? vn::appfw::translate("appfw", "” was refused by the view factory for its type")
-                                   : vn::appfw::translate("appfw", "” — no view is registered for this type"));
-            d->showMessage(text);
+            const bool   registered = d->views != nullptr && d->views->hasView(document->typeId());
+            const String sentence   = registered
+                                          ? vn::appfw::translate("appfw", "“%1” was refused by the view factory for its type")
+                                          : vn::appfw::translate("appfw", "“%1” — no view is registered for this type");
+            d->showMessage(vn::appfw::formatQt(sentence, document->typeId()));
         }
         else if (QWidget* const page = entry != nullptr ? entry->page() : nullptr; page != nullptr) {
             d->showPage(page);
@@ -1018,18 +1029,22 @@ DocumentView* CentralDocumentHost::obtainView(vn::appfw::Document& document)
         return nullptr;
     }
 
-    DocumentView* created = d->views->create(document);
-    if (created == nullptr) {
+    std::unique_ptr<DocumentView> created = d->views->create(document);
+    if (!created) {
         return nullptr; // The factory refused this document.
     }
 
     // The container owns the page's widget, the host owns the view object: a view whose widget dies with the container
     // must not delete itself (UIElement's destroyed callback does exactly that when it owns the widget), because the
-    // host still holds the view until the document closes.
+    // host still holds the view until the document closes. The page element is the view itself in both kinds; clearing
+    // the flag on `content()` covers a view that answers with another element it owns.
     created->setOwnsImpl(false);
+    if (UIElement* page = created->content(); page != nullptr && page != created.get()) {
+        page->setOwnsImpl(false);
+    }
 
-    entry->view.reset(created);
-    return created;
+    entry->view = std::move(created);
+    return entry->view.get();
 }
 
 void CentralDocumentHost::installIntoCentralArea()
@@ -1051,6 +1066,12 @@ void CentralDocumentHost::installIntoCentralArea()
 
     d->docks->setCentralWidget(this);
     d->installed = true;
+
+    // The window answers its host from now on (MainWindow::centralDocumentHost()): adoption is the host's statement,
+    // not a cast of the central slot repeated at every call site. The manager already holds the window it docks into.
+    if (auto* window = d->docks->window(); window != nullptr) {
+        window->adoptDocumentHost(this);
+    }
 }
 
 inline auto CentralDocumentHost::dptr() -> Impl*

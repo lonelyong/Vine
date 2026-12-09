@@ -58,6 +58,7 @@ std::vector<vn::appfw::CommandParameterSet> AddRigidObjectCommand::parameterSets
     input.kind        = CommandParameterKind::File;
     input.position    = 0;
     input.required    = true;
+    input.label       = vn::appfw::translate(u8"robotstudio", u8"File");
     input.description = vn::appfw::translate(u8"robotstudio", u8"Mesh file to import");
     // The loader's own set is what it can read; the loader spells an extension with its dot, while the picker's filter
     // and `open_device`'s extensions want the bare name.
@@ -68,12 +69,15 @@ std::vector<vn::appfw::CommandParameterSet> AddRigidObjectCommand::parameterSets
     CommandParameter name;
     name.name        = u8"name";
     name.kind        = CommandParameterKind::String;
+    name.label       = vn::appfw::translate(u8"robotstudio", u8"Name");
     name.description = vn::appfw::translate(u8"robotstudio", u8"Name of the object; empty uses the file's stem");
 
     CommandParameter parent;
-    parent.name        = u8"parent";
-    parent.kind        = CommandParameterKind::String;
-    parent.description = vn::appfw::translate(u8"robotstudio", u8"Object to mount on; empty mounts on the world frame");
+    parent.name         = u8"parent";
+    parent.kind         = CommandParameterKind::String;
+    parent.names_object = true;
+    parent.label        = vn::appfw::translate(u8"robotstudio", u8"Parent");
+    parent.description  = vn::appfw::translate(u8"robotstudio", u8"Object to mount on; empty mounts on the world frame");
 
     set.parameters = { input, name, parent };
     return { set };

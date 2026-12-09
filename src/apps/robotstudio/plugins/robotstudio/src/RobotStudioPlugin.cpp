@@ -32,7 +32,7 @@
 #include "RobotStudioRibbon.hpp"
 #include "TeachingPanel.hpp"
 #include "CloseQuestion.hpp"
-#include "AddLinkForm.hpp"
+#include "ProductInputForm.hpp"
 
 namespace robotstudio
 {
@@ -50,6 +50,11 @@ constexpr const char8_t* kTeachingPanelId        = u8"robotstudio.dock.teaching"
 constexpr const char8_t* kLinkListPanelId        = u8"robotstudio.dock.links";
 constexpr const char8_t* kLinkInfoPanelId        = u8"robotstudio.dock.link_info";
 constexpr const char8_t* kMaterialListPanelId    = u8"robotstudio.dock.materials";
+
+/// The commands whose input the product presents itself. ONE list, so `load()` and `unload()` cannot disagree about
+/// what was registered - a factory left behind would name code in this module after it is unloaded.
+constexpr const char8_t* kInputFormCommands[] = { u8"add_link", u8"add_device", u8"add_rigid_object",
+                                                  u8"add_coordinate" };
 
 /**
  * @brief Docks one panel and starts it following the current document.
@@ -118,8 +123,9 @@ vn::async::Task<void> RobotStudioPlugin::load(vn::appfw::PluginLoadContext* cont
         }
         if (auto* window = vn::appfw::gui::MainWindow::current(); window != nullptr) {
             installGuiContributions(*app, *window);
-            // The product's own input form for `add_link`: the parent is a fact of the OPEN definition, not of the
-            // cached declaration. Registered only where a window exists (a form is a widget).
+            // The product's own input forms: `add_link` chooses among the OPEN DEVICE's links and the scene's three
+            // creates among the open workcell's objects, which the cached declarations cannot carry. Registered only
+            // where a window exists (a form is a widget).
             installInputForms(*app);
         }
     }
@@ -136,11 +142,13 @@ void RobotStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
         if (auto* documents = app->documentManager(); documents != nullptr) {
             documents->setCloseQuestion({});
         }
-        // The registered factory names code in this module: leaving the row behind would dispatch into an unmapped page
-        // the next time a click asks for `add_link`'s form.
+        // The registered factories name code in this module: leaving a row behind would dispatch into an unmapped page
+        // the next time a click asks for that command's input.
         if (auto* gui_app = dynamic_cast<vn::appfw::gui::GuiApplication*>(app); gui_app != nullptr) {
             if (auto* forms = gui_app->commandInputFormRegistry(); forms != nullptr) {
-                static_cast<void>(forms->unregisterForm(vn::String(u8"add_link")));
+                for (const char8_t* command : kInputFormCommands) {
+                    static_cast<void>(forms->unregisterForm(vn::String(command)));
+                }
             }
         }
     }
@@ -229,15 +237,21 @@ void RobotStudioPlugin::installInputForms(vn::appfw::Application& app)
         return;
     }
 
-    // Canonical command name: the collector resolves an alias before it asks the table, so the row is keyed by the
+    // Canonical command name: the collector resolves an alias before it asks the table, so a row is keyed by the
     // command's own name. The factory builds one form per read; the form copies whatever it keeps from the request.
-    const bool registered = forms->registerForm(
-      vn::String(u8"add_link"),
-      [](const vn::appfw::CommandInputRequest& request) -> std::unique_ptr<vn::appfw::gui::CommandInputForm> {
-          return std::make_unique<AddLinkForm>(request);
-      });
-    if (!registered) {
-        VN_LOGW("robotstudio: the input form for 'add_link' was not registered (already taken)");
+    //
+    // ONE FORM FOR EVERY COMMAND THAT NAMES A DOCUMENT OBJECT (`2.43`): the rows are the request's declaration, and the
+    // only thing the product adds is the names of the open document's objects - the scene's objects for the three
+    // creates, the definition's links for `add_link`. A command whose parent is a plain name needs no row here at all.
+    for (const char8_t* name : kInputFormCommands) {
+        const vn::String command(name);
+        const bool       registered = forms->registerForm(
+          command, [](const vn::appfw::CommandInputRequest& request) -> std::unique_ptr<vn::appfw::gui::CommandInputForm> {
+              return std::make_unique<ProductInputForm>(request);
+          });
+        if (!registered) {
+            VN_LOGW("robotstudio: the input form for '{}' was not registered (already taken)", command.as_std_str());
+        }
     }
 }
 

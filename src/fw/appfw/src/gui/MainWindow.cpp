@@ -37,6 +37,9 @@ struct MainWindow::Impl : public WindowData {
     std::unique_ptr<DockPanelManager> dock_panel_mgr;
     std::unique_ptr<Backstage>        backstage;
 
+    /// The document host that installed itself into this window's central area; borrowed, null until it does.
+    CentralDocumentHost* central_host = nullptr;
+
     ~Impl();
 };
 
@@ -163,8 +166,12 @@ raw_ptr<DockPanelManager> MainWindow::dockPanelManager() const
 
 raw_ptr<CentralDocumentHost> MainWindow::centralDocumentHost() const
 {
-    const DockPanelManager* docks = dptr()->dock_panel_mgr.get();
-    return docks != nullptr ? dynamic_cast<CentralDocumentHost*>(docks->centralWidget()) : nullptr;
+    return dptr()->central_host;
+}
+
+void MainWindow::adoptDocumentHost(CentralDocumentHost* host)
+{
+    dptr()->central_host = host;
 }
 
 void MainWindow::setBackstage(Backstage* backstage)

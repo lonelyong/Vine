@@ -8,6 +8,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -48,6 +50,7 @@
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Geometry.hpp>
@@ -57,7 +60,11 @@
 #include <vine/graphics/PositionAttitudeTransform.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
+#include <vine/math/Isometry3.hpp>
 #include <vine/math/Point3.hpp>
+#include <vine/math/Quaternion.hpp>
+#include <vine/math/Transform3.hpp>
+#include <vine/math/Vector3.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
@@ -77,7 +84,8 @@
 #include <robotstudio/kit/Load.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
-#include "AddLinkForm.hpp"
+#include "ProductText.hpp"
+#include "ProductInputForm.hpp"
 #include "DeviceDocument.hpp"
 #include "TeachingPanel.hpp"
 #include "LinkInfoPanel.hpp"
@@ -114,6 +122,7 @@
 #include "commands/SetMaterialColorCommand.hpp"
 #include "commands/SetCollisionCommand.hpp"
 #include "commands/SetVisualCommand.hpp"
+#include "commands/SetHomeCommand.hpp"
 
 #include "RoboticsDocumentTypes.hpp"
 #include "commands/CreateDeviceCommand.hpp"
@@ -247,6 +256,74 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithRobot(const char8_t*  
     return cell;
 }
 
+/// A scene holding the committed IRB six-axis robot: the fixture whose Pieper solver makes end-effector teaching exact.
+std::shared_ptr<vn::robotics::workcell::Workcell> cellWithIrbRobot()
+{
+    const std::filesystem::path asset = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
+    auto                        read  = robotstudio::kit::readDeviceFile(asset);
+    EXPECT_NE(nullptr, read.device.get()) << read.reason.as_std_str();
+
+    auto cell = std::make_shared<vn::robotics::workcell::Workcell>();
+    cell->setName(vn::String(u8"cell"));
+    if (read.device != nullptr) {
+        cell->addObject(std::move(read.device));
+    }
+    return cell;
+}
+
+/// A scene holding two one-axis motion devices: the smallest workcell whose teaching rows belong to two groups.
+std::shared_ptr<vn::robotics::workcell::Workcell> cellWithTwoRobots(const char8_t* first, const char8_t* second)
+{
+    const robotstudio::kit::DeviceKindInfo* kind = robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
+    EXPECT_NE(nullptr, kind) << "the catalogue carries a manipulator";
+
+    auto cell = std::make_shared<vn::robotics::workcell::Workcell>();
+    cell->setName(vn::String(u8"cell"));
+    if (kind == nullptr) {
+        return cell;
+    }
+    for (const char8_t* name : { first, second }) {
+        std::unique_ptr<vn::robotics::workcell::Device> device = kind->create(vn::String(name));
+        EXPECT_NE(nullptr, device.get());
+        if (device == nullptr) {
+            continue;
+        }
+        robotstudio::kit::LinkSpec spec;
+        spec.name   = vn::String(u8"arm");
+        spec.parent = vn::String(u8"base");
+        spec.joint  = robotstudio::kit::LinkJoint::Revolute;
+        robotstudio::kit::DefinitionEdit edit = robotstudio::kit::addLink(*device, spec);
+        EXPECT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+        if (edit.definition == nullptr) {
+            continue;
+        }
+        device->init(std::move(edit.definition));
+        cell->addObject(std::move(device));
+    }
+    return cell;
+}
+
+/// The first motion device of a workcell.
+vn::robotics::workcell::MotionDevice* firstMotionDevice(vn::robotics::workcell::Workcell& cell)
+{
+    for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : cell.objects()) {
+        if (auto* motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(object)) {
+            return motion;
+        }
+    }
+    return nullptr;
+}
+
+/// X, Y, Z, roll, pitch, yaw of a transform: the values an end-effector row states.
+std::array<double, 6> poseComponentsOf(const vn::math::Isometry3d& pose)
+{
+    const auto   rotation = vn::math::rotate3x3(pose.rotation);
+    const double roll     = std::atan2(rotation(2, 1), rotation(2, 2));
+    const double pitch    = std::asin(std::clamp(-rotation(2, 0), -1.0, 1.0));
+    const double yaw      = std::atan2(rotation(1, 0), rotation(0, 0));
+    return { pose.translation.x, pose.translation.y, pose.translation.z, roll, pitch, yaw };
+}
+
 /// Registers the product's definition commands on the application's manager: a builder panel dispatches through it.
 void registerDefinitionCommands(vn::appfw::CommandManager& commands)
 {
@@ -272,6 +349,7 @@ void registerSceneCommands(vn::appfw::CommandManager& commands)
     (void)commands.registerCommand<robotstudio::MountObjectCommand>(vn::String(u8"mount_object"));
     (void)commands.registerCommand<robotstudio::AddDeviceCommand>(vn::String(u8"add_device"));
     (void)commands.registerCommand<robotstudio::AddCoordinateCommand>(vn::String(u8"add_coordinate"));
+    (void)commands.registerCommand<robotstudio::SetHomeCommand>(vn::String(u8"set_home"));
 }
 
 /// Registers the product's material commands on the application's manager: the material panel and the link information
@@ -1616,7 +1694,7 @@ TEST(RobotStudioTest, AStandaloneDeviceIsPosedAsViewStateWithoutDirtyingIt)
     for (std::size_t joint = 0; joint < q.size(); ++joint) {
         q[joint] = motion->lowerBounds()[joint] + 0.37 * (motion->upperBounds()[joint] - motion->lowerBounds()[joint]);
     }
-    const auto posed_result = document->applyJointValues(*motion, q);
+    const auto posed_result = document->applyJointValues(*motion, q, robotstudio::JointWrite::Commit);
     ASSERT_TRUE(posed_result.ok) << posed_result.reason.as_std_str();
     ASSERT_TRUE(posed_result.changed);
 
@@ -1683,6 +1761,7 @@ TEST(RobotStudioTest, TheTeachingPanelTeachesOnlyAScene)
 
     EXPECT_EQ(0, panel.deviceCount()) << "a device definition stores no joint values, so building one never jogs it";
     EXPECT_EQ(0, panel.sliderCount());
+    EXPECT_FALSE(panel.controlsSeparated()) << "a document with no rows shows no rule above them";
     EXPECT_EQ(QStringLiteral("Teaching poses a scene, and a device definition stores no joint values"), panel.messageText());
 }
 
@@ -2173,6 +2252,8 @@ TEST(RobotStudioTest, TheTeachingPanelGivesAnUnboundedJointTheEditorsRange)
     ASSERT_EQ(1, panel.sliderCount()) << "one slider per degree of freedom";
     EXPECT_EQ(QString(), panel.messageText()) << "a scene with a motion device shows sliders, not a sentence";
     EXPECT_EQ(QStringLiteral("teach"), panel.deviceLabel(0));
+    EXPECT_EQ(QStringLiteral("DoF 1"), panel.jointLabel(0)) << "a row is captioned by its ordinal, not by its joint's name";
+    EXPECT_FALSE(panel.deviceSeparated(0)) << "the only device needs no rule to separate it from another";
 
     panel.setJointValue(0, 0.5);
     const vn::robotics::kinematics::Q posed = motion->getQ(document->state());
@@ -2196,6 +2277,264 @@ TEST(RobotStudioTest, TheTeachingPanelGivesAnUnboundedJointTheEditorsRange)
 
     EXPECT_EQ(0, panel.sliderCount());
     EXPECT_EQ(QStringLiteral("No motion device in this scene"), panel.messageText());
+}
+
+TEST(RobotStudioTest, TheTeachingPanelNumbersEachDevicesRowsFromOne)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    auto* document = openWorkcellDocument(documents, cellWithTwoRobots(u8"alpha", u8"beta"), vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(2, panel.deviceCount());
+    ASSERT_EQ(2, panel.sliderCount()) << "one row per degree of freedom, across both devices";
+    EXPECT_EQ(QStringLiteral("alpha"), panel.deviceLabel(0));
+    EXPECT_EQ(QStringLiteral("beta"), panel.deviceLabel(1));
+    EXPECT_EQ(QStringLiteral("DoF 1"), panel.jointLabel(0));
+    EXPECT_EQ(QStringLiteral("DoF 1"), panel.jointLabel(1)) << "each device numbers its rows from one";
+    EXPECT_TRUE(panel.deviceSeparated(0)) << "a second device's rows are separated from the first's";
+    EXPECT_TRUE(panel.deviceSeparated(1));
+}
+
+TEST(RobotStudioTest, TheTeachingPanelEndEffectorModeShowsPoseRowsPerDevice)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    auto* document = openWorkcellDocument(documents, cellWithIrbRobot(), vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(1, panel.deviceCount());
+    ASSERT_GT(panel.sliderCount(), 0);
+    EXPECT_FALSE(panel.isEndEffectorMode()) << "a scene opens in joint teaching";
+
+    panel.setEndEffectorMode(true);
+    EXPECT_TRUE(panel.isEndEffectorMode());
+    EXPECT_EQ(6, panel.sliderCount()) << "one pose group per device: X, Y, Z, RX, RY, RZ";
+    EXPECT_EQ(QStringLiteral("X"), panel.jointLabel(0));
+    EXPECT_EQ(QStringLiteral("RZ"), panel.jointLabel(5));
+    EXPECT_TRUE(panel.sliderText(0).endsWith(QStringLiteral(" mm"))) << "a position is stated in millimetres";
+    EXPECT_TRUE(panel.sliderText(3).endsWith(QStringLiteral(" °"))) << "a rotation is stated in degrees";
+    ASSERT_GT(panel.sliderValueWidth(0), 0);
+    for (int row = 1; row < panel.sliderCount(); ++row) {
+        EXPECT_EQ(panel.sliderValueWidth(0), panel.sliderValueWidth(row))
+          << "one value column for the rows on screen, so a position and a rotation line up (row " << row << ")";
+    }
+    EXPECT_TRUE(panel.controlsSeparated()) << "the mode and reference pickers are a block above the rows";
+    EXPECT_EQ(QString(), panel.messageText()) << "a scene with a device shows rows, not a sentence";
+    EXPECT_EQ(QString(), panel.deviceNote(0)) << "the IRB fixture carries a Pieper solver";
+    ASSERT_GE(panel.referenceFrameCount(), 1);
+    EXPECT_EQ(QStringLiteral("World"), panel.referenceFrameText()) << "the world frame is the default reference";
+}
+
+TEST(RobotStudioTest, TheTeachingPanelSolvesThePoseItsRowsState)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    auto  cell     = cellWithIrbRobot();
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* motion = firstMotionDevice(*cell);
+    ASSERT_NE(nullptr, motion);
+    ASSERT_NE(nullptr, motion->getEnd(0));
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    panel.setEndEffectorMode(true);
+    ASSERT_EQ(6, panel.sliderCount());
+
+    // A target the chain reaches by construction: pose the state at q1, read the end pose, and restore q0 silently.
+    const vn::robotics::kinematics::Q q0 = motion->getQ(document->state());
+    vn::robotics::kinematics::Q       q1 = q0;
+    ASSERT_FALSE(q1.empty());
+    double delta = 0.05;
+    if (q1[0] + delta > motion->upperBounds()[0]) {
+        delta = -delta;
+    }
+    q1[0] += delta;
+    ASSERT_TRUE(robotstudio::kit::applyQ(*motion, q1, document->state()).ok);
+    const std::array<double, 6> target =
+      poseComponentsOf(vn::robotics::kinematics::Frame::frameInFrame(motion->getEnd(0), cell->worldFrame(), document->state()));
+    ASSERT_TRUE(robotstudio::kit::applyQ(*motion, q0, document->state()).ok);
+    EXPECT_FALSE(document->isDirty()) << "the fixture setup writes no content";
+
+    panel.setEndPose(0, target);
+
+    EXPECT_TRUE(document->isDirty()) << "an end-effector pose is a joint write, and a scene stores it";
+    EXPECT_GE(panel.endSolutionCount(0), 1);
+    const vn::robotics::kinematics::Q reached = motion->getQ(document->state());
+    ASSERT_EQ(q1.size(), reached.size());
+    for (std::size_t joint = 0; joint < q1.size(); ++joint) {
+        EXPECT_NEAR(q1[joint], reached[joint], 1.0e-3) << "the nearest listed solution is the pose the rows state";
+    }
+    EXPECT_NEAR(target[0], panel.sliderValue(0), 1.0e-3) << "the rows move to the achieved pose";
+}
+
+TEST(RobotStudioTest, TheTeachingPanelRestatesThePoseInAnotherReferenceFrame)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    auto cell    = cellWithIrbRobot();
+    auto fixture = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"fixture"));
+    fixture->setBaseTransform(vn::math::Isometry3d(vn::math::Point3d(100.0, 0.0, 0.0), vn::math::Quatd()));
+    auto* fixture_object = cell->addObject(std::move(fixture));
+    ASSERT_NE(nullptr, fixture_object);
+
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* motion = firstMotionDevice(*cell);
+    ASSERT_NE(nullptr, motion);
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    panel.setEndEffectorMode(true);
+    ASSERT_GE(panel.referenceFrameCount(), 3) << "the world, the device and the fixture";
+
+    int fixture_index = -1;
+    for (int index = 0; index < panel.referenceFrameCount(); ++index) {
+        panel.setReferenceFrameIndex(index);
+        if (panel.referenceFrameText() == QStringLiteral("fixture")) {
+            fixture_index = index;
+            break;
+        }
+    }
+    ASSERT_GE(fixture_index, 0);
+
+    const std::array<double, 6> expected =
+      poseComponentsOf(vn::robotics::kinematics::Frame::frameInFrame(motion->getEnd(0), fixture_object->baseFrame(), document->state()));
+    EXPECT_NEAR(expected[0], panel.sliderValue(0), 1.0e-6) << "the same pose is restated in the chosen frame";
+    EXPECT_NEAR(expected[1], panel.sliderValue(1), 1.0e-6);
+    EXPECT_NEAR(expected[2], panel.sliderValue(2), 1.0e-6);
+}
+
+TEST(RobotStudioTest, TheTeachingPanelGoesHomeAndStoresAHome)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    auto  cell     = cellWithIrbRobot();
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* motion = firstMotionDevice(*cell);
+    ASSERT_NE(nullptr, motion);
+    ASSERT_FALSE(motion->homeQ().empty());
+
+    vn::appfw::CommandManager* commands = vn::appfw::Application::current()->commandManager();
+    ASSERT_NE(nullptr, commands);
+    registerSceneCommands(*commands);
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(1, panel.deviceCount());
+    view->selectObject(motion);
+
+    // A pose away from home, then the verb returns the device to the home the definition states.
+    const vn::robotics::kinematics::Q home = motion->homeQ();
+    panel.setJointValue(0, home[0] + 0.2);
+    ASSERT_NE(home[0], motion->getQ(document->state())[0]);
+
+    panel.goHome();
+    const vn::robotics::kinematics::Q went_home = motion->getQ(document->state());
+    ASSERT_EQ(home.size(), went_home.size());
+    for (std::size_t joint = 0; joint < home.size(); ++joint) {
+        EXPECT_NEAR(home[joint], went_home[joint], 1.0e-12);
+    }
+    EXPECT_TRUE(document->isDirty()) << "a home move poses the scene, and a scene stores the pose";
+
+    // The current pose becomes the home the scene stores, and a later move away returns to it.
+    panel.setJointValue(0, went_home[0] + 0.2);
+    const vn::robotics::kinematics::Q stored = motion->getQ(document->state());
+    view->selectObject(motion);
+    panel.setAsHome();
+    ASSERT_EQ(stored.size(), motion->homeQ().size());
+    EXPECT_TRUE(motion->homeQ() == stored) << "set_home stores the current configuration";
+
+    panel.setJointValue(0, stored[0] + 0.2);
+    panel.goHome();
+    const vn::robotics::kinematics::Q returned = motion->getQ(document->state());
+    for (std::size_t joint = 0; joint < stored.size(); ++joint) {
+        EXPECT_NEAR(stored[joint], returned[joint], 1.0e-12);
+    }
 }
 
 TEST(RobotStudioTest, TheTeachingPanelStatesARevoluteJointInDegrees)
@@ -2420,6 +2759,81 @@ TEST(RobotStudioTest, ATeachingKeyBurstWritesTheSceneOnce)
         QThread::msleep(5);
     }
     EXPECT_EQ(1, writes) << "one gesture is one content change (2.30)";
+}
+
+// A DRAG IS LIVE BETWEEN THE CLICKS OF THE HANDS ON IT: every move poses the picture through the document's preview
+// arm - the state moves, the scene's graph is re-posed and nothing is written - and the release is the gesture's one
+// content write. A scene that rebuilt itself and turned dirty per mouse move would be the cost the row exists to avoid
+// (2.30, `G10`).
+TEST(RobotStudioTest, ATeachingDragPosesTheSceneLiveAndWritesOnceWhenTheHandLetsGo)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::kit::LinkSpec arm;
+    arm.name   = vn::String(u8"arm");
+    arm.parent = vn::String(u8"base");
+    arm.joint  = robotstudio::kit::LinkJoint::Revolute;
+    auto cell  = cellWithRobot(u8"teach", { arm });
+
+    auto* document = openWorkcellDocument(documents, cell, vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::TeachingPanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(1, panel.sliderCount());
+
+    int writes = 0;
+    [[maybe_unused]] const vn::Connection counted =
+      document->changed.connect([&writes](vn::appfw::ContentDocument&) { ++writes; });
+
+    QSlider* slider = panel.sliderWidget(0);
+    ASSERT_NE(nullptr, slider);
+    const double before = panel.sliderValue(0);
+
+    // The hand takes the groove and moves five times; the row is never released.
+    slider->setSliderDown(true);
+    for (int step = 1; step <= 5; ++step) {
+        slider->setValue(5200 + step * 300);
+    }
+    EXPECT_NE(before, panel.sliderValue(0)) << "the row follows the hand";
+    EXPECT_FALSE(document->isDirty()) << "a preview poses the picture; the release is the content change";
+    EXPECT_EQ(0, writes) << "a preview announces poseChanged, never changed";
+
+    // The PICTURE follows too, not only the slider: the document's state holds the dragged configuration already.
+    const robotstudio::SceneSource source = document->sceneSource();
+    ASSERT_NE(nullptr, source.state);
+    const vn::robotics::workcell::MotionDevice* motion = nullptr;
+    for (const vn::raw_ptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
+        motion = dynamic_cast<const vn::robotics::workcell::MotionDevice*>(object);
+        if (motion != nullptr) {
+            break;
+        }
+    }
+    ASSERT_NE(nullptr, motion);
+    const vn::robotics::kinematics::Q dragged = motion->getQ(*source.state);
+    ASSERT_FALSE(dragged.empty());
+    EXPECT_NE(0.0, dragged.front()) << "the scene was posed live, before the release";
+
+    // Letting go is the one write the gesture makes.
+    slider->setSliderDown(false);
+    slider->sliderReleased();
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_EQ(1, writes) << "one drag is one content change (2.30)";
 }
 
 TEST(RobotStudioTest, TheBaseLinkShowsNoBlankJointPage)
@@ -2930,11 +3344,13 @@ TEST(RobotStudioTest, ImportingADeviceThroughTheCommandAddsOneRobotToTheScene)
     target.document = document;
     target.view     = view;
 
-    // The read hops to a worker, so the task is driven by the dispatcher's pump.
+    // The read hops to a worker, so the task is driven by the dispatcher's pump. The dialog's name is what the instance
+    // is called; the package names one only when no name is stated (2.43).
     const auto imported = vn::appfw::MainThreadDispatcher::runToCompletion(commands->executeCommandAsync(
       vn::String(u8"add_device"),
       vn::appfw::CommandArguments::fromValues(
         { { vn::String(u8"input"), vn::appfw::CommandValue(vn::String::fromLocal8Bit(asset.string().c_str())) },
+          { vn::String(u8"name"), vn::appfw::CommandValue(u8"robot_a") },
           { vn::String(u8"parent"), vn::appfw::CommandValue(vn::String(u8"part")) } }),
       target));
     ASSERT_EQ(vn::appfw::CommandStatus::Success, imported.status()) << imported.message().as_std_str();
@@ -2943,6 +3359,7 @@ TEST(RobotStudioTest, ImportingADeviceThroughTheCommandAddsOneRobotToTheScene)
     ASSERT_EQ(2u, document->workcell()->objects().size());
     const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(view->selectedObject());
     ASSERT_NE(nullptr, device) << "the import selects the device it added";
+    EXPECT_EQ(vn::String(u8"robot_a"), device->name()) << "the stated name is the instance's identity";
     EXPECT_EQ(document->workcell()->findObject(device->name()), device);
     EXPECT_EQ(document->workcell()->findObject(vn::String(u8"part")), device->parentObject());
     EXPECT_FALSE(device->links().empty()) << "the definition the package states came with it";
@@ -3061,7 +3478,7 @@ TEST(RobotStudioTest, ASceneStructureEditKeepsThePosedDevice)
     for (std::size_t joint = 0; joint < q.size(); ++joint) {
         q[joint] = motion->lowerBounds()[joint] + 0.37 * (motion->upperBounds()[joint] - motion->lowerBounds()[joint]);
     }
-    ASSERT_TRUE(document->applyJointValues(*motion, q).ok);
+    ASSERT_TRUE(document->applyJointValues(*motion, q, robotstudio::JointWrite::Commit).ok);
 
     vn::appfw::CommandTarget target;
     target.document = document;
@@ -3551,10 +3968,10 @@ TEST(RobotStudioTest, TheMaterialPanelsAreReadOnlyForASceneInstance)
     EXPECT_FALSE(document->isDirty());
 }
 
-// `add_link`'s form presents only the parameters the REQUEST names: the console dispatcher asks for the one parameter a
-// typed call still lacks, so a row exists only for that parameter and only its token is answered - a form that asked
-// for the name again would either send a second `--name` or refuse a field the call already filled (C16).
-TEST(RobotStudioTest, TheAddLinkFormPresentsOnlyTheParametersTheRequestNames)
+// THE FORM IS THE DECLARATION (2.43): a row exists only for a parameter the REQUEST names, because the console
+// dispatcher asks for the one parameter a typed call still lacks - a form that asked for the name again would either
+// send a second `--name` or refuse a field the call already filled (C16).
+TEST(RobotStudioTest, TheInputFormPresentsOnlyTheParametersTheRequestNames)
 {
     vn::appfw::DocumentManager documents;
     ASSERT_TRUE(registerRobotTypes(documents));
@@ -3582,8 +3999,8 @@ TEST(RobotStudioTest, TheAddLinkFormPresentsOnlyTheParametersTheRequestNames)
     request.sets            = std::span<const vn::appfw::CommandParameterSet>(&missing, 1);
     request.target.document = document;
 
-    robotstudio::AddLinkForm form(request);
-    QDialog*                 root = form.impl<QDialog>();
+    robotstudio::ProductInputForm form(request);
+    QDialog*                      root = form.impl<QDialog>();
     ASSERT_NE(nullptr, root);
     EXPECT_TRUE(root->findChildren<QLineEdit*>().isEmpty()) << "the name the call already carries is not asked again";
     EXPECT_EQ(1, root->findChildren<QComboBox*>().size()) << "only the asked parameter has a row";
@@ -3613,15 +4030,15 @@ TEST(RobotStudioTest, TheAddLinkFormPresentsOnlyTheParametersTheRequestNames)
     EXPECT_EQ(vn::String(u8"fixed"), answer->tokens()[1]);
 }
 
-// A request that names none of the parameters this form presents answers the empty call without showing a window, which
-// is the same answer the generated form gives an empty declaration - so a collector never parks on a form nobody filled.
-TEST(RobotStudioTest, TheAddLinkFormAnswersARequestThatNamesNothing)
+// A request that names no parameter answers the empty call without showing a window, which is the same answer the
+// framework's form gives an empty declaration - so a collector never parks on a form nobody filled.
+TEST(RobotStudioTest, TheInputFormAnswersARequestThatNamesNothing)
 {
     vn::appfw::CommandInputRequest request;
     request.command = vn::String(u8"add_link");
     request.title   = vn::String(u8"Add link");
 
-    robotstudio::AddLinkForm                  form(request);
+    robotstudio::ProductInputForm             form(request);
     std::optional<vn::appfw::CommandArguments> answer;
     bool                                       answered = false;
     form.askModeless([&](std::optional<vn::appfw::CommandArguments> value) {
@@ -3633,4 +4050,209 @@ TEST(RobotStudioTest, TheAddLinkFormAnswersARequestThatNamesNothing)
     ASSERT_TRUE(answer.has_value());
     EXPECT_TRUE(answer->tokens().empty());
     EXPECT_FALSE(form.impl<QDialog>()->isVisible());
+}
+
+namespace
+{
+
+/**
+ * @brief Clicks one product form's OK from the event loop and returns the answer it states.
+ *
+ * @details
+ * - The collector runs the form modelessly, so a case has to let the event loop turn between showing the form and
+ *   reading its answer; this is the same pump the cases above use, stated once for the four below.
+ *
+ * @param form The form to answer; borrowed, and its widgets must already state what the test wants to send.
+ * @return The answer, or `std::nullopt` when OK did not answer within the pump's budget.
+ */
+std::optional<vn::appfw::CommandArguments> answerByClickingOk(robotstudio::ProductInputForm& form)
+{
+    std::optional<vn::appfw::CommandArguments> answer;
+    bool                                       answered = false;
+    QDialog* const                             root     = form.impl<QDialog>();
+
+    QTimer::singleShot(0, root, [root] {
+        auto* box = root->findChild<QDialogButtonBox*>();
+        ASSERT_NE(nullptr, box);
+        box->button(QDialogButtonBox::Ok)->click();
+    });
+    form.askModeless([&](std::optional<vn::appfw::CommandArguments> value) {
+        answer   = std::move(value);
+        answered = true;
+    });
+
+    QElapsedTimer clock;
+    clock.start();
+    while (!answered && clock.elapsed() < 2000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(1);
+    }
+    EXPECT_TRUE(answered) << "OK must answer the one read";
+    return answer;
+}
+
+} // namespace
+
+// THE DECLARATION IS THE DIALOG (2.43): the rows come from the request, the mount candidates from the OPEN WORKCELL,
+// and an empty name or mount is left to the command's own rule instead of being sent as an empty value.
+TEST(RobotStudioTest, TheInputFormAsksForTheFileTheNameAndTheMount)
+{
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    auto* document = openWorkcellDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+
+    robotstudio::AddDeviceCommand                              command;
+    const std::vector<vn::appfw::CommandParameterSet>          declaration = command.parameterSets();
+    ASSERT_EQ(1u, declaration.size());
+
+    vn::appfw::CommandInputRequest request;
+    request.command         = vn::String(u8"add_device");
+    request.title           = vn::String(u8"Import device");
+    request.sets            = declaration;
+    request.target.document = document;
+
+    robotstudio::ProductInputForm form(request);
+    QDialog* const                root = form.impl<QDialog>();
+    ASSERT_NE(nullptr, root);
+
+    // One field per asking row, in declaration order: the file, then the name. The file row carries the picker's button,
+    // and the mount row lists the scene's objects under the framework's "not set" entry - an unanswered parent sends no
+    // token, so the command's "empty means the world frame" rule stays the only one.
+    const QList<QLineEdit*> edits = root->findChildren<QLineEdit*>();
+    ASSERT_EQ(2, edits.size());
+    // OK, Cancel and the file row's picker: the file row is the only other button the form builds.
+    EXPECT_EQ(3, root->findChildren<QPushButton*>().size());
+    auto* combo = root->findChild<QComboBox*>();
+    ASSERT_NE(nullptr, combo);
+    ASSERT_EQ(2, combo->count()) << "the unset entry and the scene's one object";
+    EXPECT_EQ(vn::appfw::translate(u8"appfw", u8"(Not set)"), robotstudio::commandText(combo->itemText(0)));
+    EXPECT_EQ(vn::String(u8"part"), robotstudio::commandText(combo->itemText(1)));
+    EXPECT_EQ(0, combo->currentIndex());
+
+    edits.at(0)->setText(QStringLiteral("/tmp/irb.rsdev"));
+    edits.at(1)->setText(QStringLiteral("robot_a"));
+    combo->setCurrentIndex(1);
+
+    const std::optional<vn::appfw::CommandArguments> answer = answerByClickingOk(form);
+    ASSERT_TRUE(answer.has_value());
+    const std::span<const vn::String> tokens = answer->tokens();
+    ASSERT_EQ(6u, tokens.size());
+    EXPECT_EQ(vn::String(u8"--input"), tokens[0]);
+    EXPECT_EQ(vn::String(u8"/tmp/irb.rsdev"), tokens[1]);
+    EXPECT_EQ(vn::String(u8"--name"), tokens[2]);
+    EXPECT_EQ(vn::String(u8"robot_a"), tokens[3]);
+    EXPECT_EQ(vn::String(u8"--parent"), tokens[4]);
+    EXPECT_EQ(vn::String(u8"part"), tokens[5]);
+}
+
+// A blank name and the world row send NOTHING, so the declaration's "empty uses the file's stem" and the command's
+// "empty parent is the world frame" stay the only rules - the form does not restate them as empty tokens.
+TEST(RobotStudioTest, TheInputFormLeavesBlankFieldsToTheCommand)
+{
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    auto* document = openWorkcellDocument(documents, cellWithOnePart(u8"part"), vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+
+    robotstudio::AddRigidObjectCommand                 command;
+    const std::vector<vn::appfw::CommandParameterSet>  declaration = command.parameterSets();
+    ASSERT_EQ(1u, declaration.size());
+
+    vn::appfw::CommandInputRequest request;
+    request.command         = vn::String(u8"add_rigid_object");
+    request.title           = vn::String(u8"Import rigid object");
+    request.sets            = declaration;
+    request.target.document = document;
+
+    robotstudio::ProductInputForm form(request);
+    QDialog* const                root = form.impl<QDialog>();
+    ASSERT_NE(nullptr, root);
+    const QList<QLineEdit*> edits = root->findChildren<QLineEdit*>();
+    ASSERT_EQ(2, edits.size());
+    edits.at(0)->setText(QStringLiteral("/tmp/part.stl"));
+
+    const std::optional<vn::appfw::CommandArguments> answer = answerByClickingOk(form);
+    ASSERT_TRUE(answer.has_value());
+    const std::span<const vn::String> tokens = answer->tokens();
+    ASSERT_EQ(2u, tokens.size()) << "the name and the mount keep the command's own answers";
+    EXPECT_EQ(vn::String(u8"--input"), tokens[0]);
+    EXPECT_EQ(vn::String(u8"/tmp/part.stl"), tokens[1]);
+}
+
+// The console dispatcher asks only for the parameters a typed call still lacks, so a request naming one field shows one
+// field: a form that asked for the others again would send a second `--name` or refuse a value the call already carries.
+TEST(RobotStudioTest, TheInputFormAnswersOnlyTheRowsTheRequestNames)
+{
+    robotstudio::AddRigidObjectCommand                command;
+    const std::vector<vn::appfw::CommandParameterSet> declaration = command.parameterSets();
+    ASSERT_EQ(1u, declaration.size());
+
+    vn::appfw::CommandParameterSet missing;
+    missing.is_default = true;
+    for (const vn::appfw::CommandParameter& candidate : declaration.front().parameters) {
+        if (candidate.name == vn::String(u8"name")) {
+            missing.parameters.push_back(candidate);
+        }
+    }
+    ASSERT_EQ(1u, missing.parameters.size());
+
+    vn::appfw::CommandInputRequest request;
+    request.command = vn::String(u8"add_rigid_object");
+    request.title   = vn::String(u8"Import rigid object");
+    request.sets    = std::span<const vn::appfw::CommandParameterSet>(&missing, 1);
+
+    robotstudio::ProductInputForm form(request);
+    QDialog* const                root = form.impl<QDialog>();
+    ASSERT_NE(nullptr, root);
+    EXPECT_TRUE(root->findChildren<QComboBox*>().isEmpty()) << "no mount row was asked for";
+    // OK and Cancel alone: no file row asked for its picker.
+    EXPECT_EQ(2, root->findChildren<QPushButton*>().size());
+    const QList<QLineEdit*> edits = root->findChildren<QLineEdit*>();
+    ASSERT_EQ(1, edits.size());
+    edits.front()->setText(QStringLiteral("solo"));
+
+    const std::optional<vn::appfw::CommandArguments> answer = answerByClickingOk(form);
+    ASSERT_TRUE(answer.has_value());
+    const std::span<const vn::String> tokens = answer->tokens();
+    ASSERT_EQ(2u, tokens.size());
+    EXPECT_EQ(vn::String(u8"--name"), tokens[0]);
+    EXPECT_EQ(vn::String(u8"solo"), tokens[1]);
+}
+
+// The one check the form makes itself is a required field left blank: the form stays open instead of answering a call
+// the command would refuse, and closing it is the cancellation the collector reads as "nothing was asked".
+TEST(RobotStudioTest, TheInputFormKeepsARequiredNameBlankFromAnswering)
+{
+    robotstudio::AddCoordinateCommand                 command;
+    const std::vector<vn::appfw::CommandParameterSet> declaration = command.parameterSets();
+    ASSERT_EQ(1u, declaration.size());
+
+    vn::appfw::CommandInputRequest request;
+    request.command = vn::String(u8"add_coordinate");
+    request.title   = vn::String(u8"Add coordinate");
+    request.sets    = declaration;
+
+    robotstudio::ProductInputForm form(request);
+    QDialog* const                root = form.impl<QDialog>();
+    ASSERT_NE(nullptr, root);
+
+    std::optional<vn::appfw::CommandArguments> answer;
+    bool                                       answered = false;
+    form.askModeless([&](std::optional<vn::appfw::CommandArguments> value) {
+        answer   = std::move(value);
+        answered = true;
+    });
+
+    auto* box = root->findChild<QDialogButtonBox*>();
+    ASSERT_NE(nullptr, box);
+    box->button(QDialogButtonBox::Ok)->click();
+    EXPECT_FALSE(answered) << "a required name left blank must not answer the read";
+    EXPECT_TRUE(root->isVisible()) << "the form stays open so the field can be filled";
+
+    root->reject();
+    EXPECT_TRUE(answered) << "closing the form is the one answer a cancel gives";
+    EXPECT_FALSE(answer.has_value());
 }

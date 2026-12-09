@@ -9,7 +9,7 @@ VN_APPFWGUI_NS_BEGIN
 
 struct DocumentViewRegistry::Impl {
     /// Factories by document type id; a map, so types() is ordered by id and does not depend on registration order.
-    std::map<String, std::function<DocumentView*(Document&)>> factories;
+    std::map<String, ViewFactory> factories;
 };
 
 DocumentViewRegistry::DocumentViewRegistry()
@@ -18,7 +18,7 @@ DocumentViewRegistry::DocumentViewRegistry()
 
 DocumentViewRegistry::~DocumentViewRegistry() = default;
 
-bool DocumentViewRegistry::registerView(const String& document_type_id, std::function<DocumentView*(Document&)> create)
+bool DocumentViewRegistry::registerView(const String& document_type_id, ViewFactory create)
 {
     if (document_type_id.empty() || !create) {
         return false;
@@ -49,13 +49,13 @@ std::vector<String> DocumentViewRegistry::types() const
     return result;
 }
 
-DocumentView* DocumentViewRegistry::create(Document& document) const
+std::unique_ptr<DocumentView> DocumentViewRegistry::create(Document& document) const
 {
     const auto factory = d->factories.find(document.typeId());
     if (factory == d->factories.end()) {
         return nullptr;
     }
-    return factory->second(document);
+    return std::unique_ptr<DocumentView>(factory->second(document));
 }
 
 VN_APPFWGUI_NS_END

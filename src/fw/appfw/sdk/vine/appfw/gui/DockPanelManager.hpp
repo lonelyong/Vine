@@ -38,7 +38,18 @@ class VN_APPFW_API DockPanelManager final {
      *
      * @param wnd Window element; nullptr or a non-widget is refused.
      */
-    void setWindow(UIElement* wnd);
+    void setWindow(MainWindow* wnd);
+
+    /**
+     * @brief Returns the window the panes dock into.
+     *
+     * @details
+     * - Set once by MainWindow's constructor through setWindow(); the document host asks for it to adopt the window
+     *   (`MainWindow::centralDocumentHost()`), instead of casting the central slot of the docking layout.
+     *
+     * @return The window, borrowed; nullptr while setWindow() has not succeeded.
+     */
+    raw_ptr<MainWindow> window() const;
 
     /** Set the central working-area widget (replaces the default placeholder) */
     void setCentralWidget(UIElement* widget);

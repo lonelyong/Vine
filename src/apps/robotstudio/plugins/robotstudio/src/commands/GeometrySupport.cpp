@@ -142,9 +142,10 @@ std::vector<vn::appfw::CommandParameter> geometryParameters()
     // The owner is optional because the picture's selection already names it; an explicit name wins so a script can
     // address a body without touching the view.
     CommandParameter owner;
-    owner.name        = u8"owner";
-    owner.kind        = CommandParameterKind::String;
-    owner.description = vn::appfw::translate(
+    owner.name         = u8"owner";
+    owner.kind         = CommandParameterKind::String;
+    owner.names_object = true;
+    owner.description  = vn::appfw::translate(
       u8"robotstudio", u8"Link (a device) or scene object (a scene) that receives the geometry; empty uses the selection");
 
     return { shape, size, input, offset, rotation, owner };

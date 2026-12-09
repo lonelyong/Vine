@@ -27,6 +27,10 @@ VN_APPFWGUI_NS_BEGIN
  *
  * VIEW STATE IS NOT DOCUMENT STATE: it is never saved, never makes a document dirty, and disappears with the view.
  *
+ * CURRENT IS NOT VISIBLE: the hooks below follow the document `DocumentManager::current()` names, not what the screen
+ * shows. A floating document keeps its view visible in its own window while another document is current, and that
+ * visible view is deactivated - focus, gestures and commands belong to the current one (see `CentralDocumentHost`).
+ *
  * THE VIEW IS THE COMMAND TARGET: `gui::resolveCommandTarget()` takes the host's current view as the execution's
  * presentation target, so no view publishes itself into a window-wide slot (see
  * `../decisions/ADR-2026-10-24-command-target.md`).
@@ -62,25 +66,39 @@ class VN_APPFW_API DocumentView : public UIElement {
     Document& document() const noexcept;
 
     /**
-     * @brief Returns what to show in the central area.
+     * @brief Returns what to show in the central area: this view itself, whose native object is the page.
      *
-     * @return The view itself in both kinds - a 3D view is the widget that holds its own render control (see the class
-     *         note), so the host has one page rule and never asks who is rendering. Never null.
+     * @details
+     * - A view is a `UIElement`, so the page IS the view: a 2D view is a widget of its own and a 3D view is a widget
+     *   that holds its own render control (see the class note). That is what lets the host keep one page rule and never
+     *   ask who is rendering.
+     * - THE HOST OWNS THE PAGE: it reparents the native object into the central stack or a floating window and destroys
+     *   it when the document closes, so a view must not own that object itself. The host clears the owning flag on the
+     *   returned element, which is this view in both kinds.
+     *
+     * @return The element to place; never null.
      */
     virtual UIElement* content() = 0;
 
     /**
-     * @brief Called when this view becomes the one on screen.
+     * @brief Called when this view becomes the one for the current document.
      *
-     * A 3D view builds the SceneView it holds on its own render control here; a 2D view normally does nothing.
+     * @details
+     * - A 3D view builds the `SceneView` it holds on its own render control here; a 2D view normally does nothing.
+     * - It is called once per switch to this view, including a switch back after another document was current - the
+     *   view instance (camera, selection, scroll) is kept, so only what the first show deferred is built here.
      */
     virtual void activate()
     {}
 
     /**
-     * @brief Called when this view stops being the one on screen (another view took its place, or the area went empty).
+     * @brief Called when another document becomes current (or the area went empty), while this view may stay visible.
      *
-     * A 3D view detaches what it bound in activate(); a 2D view normally does nothing.
+     * @details
+     * - It means "no longer the current one", not "taken off screen": a floating document's view stays visible in its
+     *   own window while it is deactivated, and a 3D view ends any running gesture (`FocusLost`) rather than letting a
+     *   release land on another page.
+     * - A 3D view detaches what it bound in activate(); a 2D view normally does nothing.
      */
     virtual void deactivate()
     {}

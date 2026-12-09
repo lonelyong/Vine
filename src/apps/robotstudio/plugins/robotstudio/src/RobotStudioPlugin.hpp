@@ -111,12 +111,14 @@ class RobotStudioPlugin : public vn::appfw::Plugin {
     void registerView(vn::appfw::Application& app);
 
     /**
-     * @brief Registers the product's own input form for `add_link`.
+     * @brief Registers the product's own input forms for the commands whose candidates are facts of the open document.
      *
      * @details
-     * - `add_link`'s parent is a fact of the OPEN definition (its links), which the cached declaration cannot carry, so
-     *   the product presents the command with `AddLinkForm`; the collector prefers it over the generated dialog.
-     * - GUI-only, and undone in `unload()`: the factory names code in this module.
+     * - `add_link`'s parent is a fact of the OPEN definition (its links) and the scene's three creates choose among the
+     *   open workcell's objects, which a cached declaration cannot carry (`2.12`, `2.43`). The product therefore
+     *   presents those commands with `ProductInputForm` - the framework's declaration form plus the open document's
+     *   names - and the collector prefers it over the generated dialog.
+     * - GUI-only, and undone in `unload()`: the factories name code in this module.
      *
      * @param app The host application.
      */

@@ -22,9 +22,21 @@ class DockPanelManager;
  *
  * The framework owns this, not every application: seeing the current document is what a document GUI does, and each
  * host writing its own version means each host getting the same things subtly wrong (which view, when to build it,
- * when to drop it, and what to say when there is nothing to show). What stays with the application is POLICY: whether
- * opening a document also selects it, whether tabs are shown, how many documents may be open - all of which it does
- * with `DocumentManager` and `opened`/`currentChanged`.
+ * when to drop it, and what to say when there is nothing to show).
+ *
+ * THE FRAMEWORK'S DEFAULT DOCUMENT GUI, built by `GuiApplication` for a window with a docking area. THE TAB STRIP,
+ * FLOATING AND THE MESSAGE PAGES ARE FIXED HERE, not configured: one tab per open document (the bar hides at one), a
+ * page movable into its own window, and a sentence when the area cannot show the document. WHAT STAYS WITH THE
+ * PRODUCT is the policy AROUND those surfaces - whether opening a document also selects it, how many documents may be
+ * open, what a close refuses - all done through `DocumentManager` and its events.
+ *
+ * THERE IS NO HOST FACTORY: the GUI application builds this host when a window has a docking area, and a product
+ * composes around it (its view factory, its panels, its commands). A custom document UI needs a seam designed with its
+ * first real consumer (`G8`), not an extension point kept empty.
+ *
+ * ADOPTION IS HOW THE WINDOW ANSWERS IT: when the host takes the central slot it adopts its window
+ * (`MainWindow::adoptDocumentHost()`), so `MainWindow::centralDocumentHost()` answers it directly - no layout walk, no
+ * cast - and answers nullptr again when the host is destroyed.
  *
  * ONE TRUTH, DERIVED ONCE: `DocumentManager::current()` decides which document is current; this host never keeps a
  * second answer. Everything it shows is derived from it in one place (syncToCurrentDocument()):
@@ -88,7 +100,8 @@ class VN_APPFW_API CentralDocumentHost : public Control {
      *
      * @param documents Document manager to follow; borrowed, must outlive the host.
      * @param views     View registry to look document types up in; borrowed, must outlive the host.
-     * @param docks     Docking layout whose central slot the host installs into; borrowed, must outlive the host.
+     * @param docks     Docking layout whose central slot the host installs into; borrowed, must outlive the host. Its
+     *                  window is the one that adopts the host (MainWindow::centralDocumentHost()).
      */
     CentralDocumentHost(vn::appfw::DocumentManager& documents, DocumentViewRegistry& views, DockPanelManager& docks);
     ~CentralDocumentHost() override;

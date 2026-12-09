@@ -53,16 +53,28 @@ std::vector<vn::appfw::CommandParameterSet> AddDeviceCommand::parameterSets() co
     input.kind        = CommandParameterKind::File;
     input.position    = 0;
     input.required    = true;
+    input.label       = vn::appfw::translate(u8"robotstudio", u8"File");
     input.description = vn::appfw::translate(u8"robotstudio", u8"Device package to import");
     // The opener's own list is what a device door accepts, so the picker cannot offer a format the read refuses.
     input.extensions = robotstudio::kit::deviceExtensions();
 
-    CommandParameter parent;
-    parent.name        = u8"parent";
-    parent.kind        = CommandParameterKind::String;
-    parent.description = vn::appfw::translate(u8"robotstudio", u8"Object to mount on; empty mounts on the world frame");
+    // The dialog may state the instance's name; an empty one keeps the name the package states, which is the only name
+    // this command can find without asking (`2.43`).
+    CommandParameter name;
+    name.name        = u8"name";
+    name.kind        = CommandParameterKind::String;
+    name.label       = vn::appfw::translate(u8"robotstudio", u8"Name");
+    name.description = vn::appfw::translate(u8"robotstudio", u8"Name of the device; empty keeps the package's name");
 
-    set.parameters = { input, parent };
+    // The mount names one of the OPEN scene's objects, so a form offers them instead of asking for text (`2.43`).
+    CommandParameter parent;
+    parent.name         = u8"parent";
+    parent.kind         = CommandParameterKind::String;
+    parent.names_object = true;
+    parent.label        = vn::appfw::translate(u8"robotstudio", u8"Parent");
+    parent.description  = vn::appfw::translate(u8"robotstudio", u8"Object to mount on; empty mounts on the world frame");
+
+    set.parameters = { input, name, parent };
     return { set };
 }
 
@@ -115,6 +127,13 @@ vn::async::Task<vn::appfw::CommandResult> AddDeviceCommand::execute(vn::appfw::C
     }
     if (read.device == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, read.reason);
+    }
+
+    // The dialog can state the instance's name; the package's own name is what an empty argument keeps. Naming a device
+    // the workcell does not own yet completes the READ - the workcell's uniqueness and mount rules stay `addDevice`'s.
+    if (const std::optional<vn::String> requested_name = context->arguments().value<vn::String>(u8"name");
+        requested_name.has_value() && !requested_name->empty()) {
+        read.device->setName(*requested_name);
     }
 
     // The package names the device, and that name is what the selection below finds once the workcell owns it.

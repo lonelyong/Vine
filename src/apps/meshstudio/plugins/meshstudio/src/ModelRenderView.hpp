@@ -1116,7 +1116,7 @@ inline void ModelRenderView::deactivate()
  * 每次调用给的是**新实例**（带着它自己的渲染面）—— 一个文档一个视图，没有共用控件这回事。
  *
  * @param document 要呈现的文档。
- * @return 新的视图（宿主拥有），或 nullptr。
+ * @return 新的视图（所有权交给调用方），或 nullptr。
  */
 inline vn::appfw::gui::DocumentView* createRenderView(vn::appfw::Document& document)
 {

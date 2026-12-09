@@ -30,9 +30,23 @@ class DocumentView;
  * instance to two documents would give them one camera, one selection and one owner). A type with no registration simply
  * cannot be shown - the host says so where the document would have been instead of pretending.
  *
+ * OWNERSHIP: the factory answers a NEW view whose ownership passes to the registry, and the registry hands it to the
+ * caller of create() as a `std::unique_ptr`, so a failed or discarded create cannot leak it (`G4`, `G10`).
+ *
+ * ONE REGISTRATION PER TYPE, FIRST WINS: a second registration under a taken id is refused and the factory already
+ * stored keeps answering. With two plugins registering the same type, which one wins is therefore their load order;
+ * the refusal is reported by the return value, and the in-tree registrants log it with their plugin name.
+ *
+ * LATE REGISTRATION: registering a view after a document of that type is already current does not re-sync the window;
+ * the view is used from the next `currentChanged` (switching away and back, or reopening) on. Register in `load()`.
+ *
  * THREAD AFFINITY: application (GUI) thread only, like the documents and the widgets it talks about.
  */
 class VN_APPFW_API DocumentViewRegistry {
+  public:
+    /// Builds a new view for one document; ownership of the returned view passes to the registry.
+    using ViewFactory = std::function<DocumentView*(Document&)>;
+
   public:
     DocumentViewRegistry();
     ~DocumentViewRegistry();
@@ -51,7 +65,7 @@ class VN_APPFW_API DocumentViewRegistry {
      * @param create           Factory building a view for one document; required, and called once per document.
      * @return true when the view was registered, false when the id is empty, the factory is null, or the id is taken.
      */
-    bool registerView(const String& document_type_id, std::function<DocumentView*(Document&)> create);
+    bool registerView(const String& document_type_id, ViewFactory create);
 
     /**
      * @brief Reports whether a document type can be shown.
@@ -72,9 +86,10 @@ class VN_APPFW_API DocumentViewRegistry {
      * @brief Builds a view for a document, or reports that its type cannot be shown.
      *
      * @param document Document to present.
-     * @return A new view owned by the caller, or nullptr when no view is registered for the document's type.
+     * @return The new view (owned by the caller as a `unique_ptr`), or nullptr when no view is registered for the
+     *         document's type.
      */
-    DocumentView* create(Document& document) const;
+    std::unique_ptr<DocumentView> create(Document& document) const;
 
   private:
     struct Impl;

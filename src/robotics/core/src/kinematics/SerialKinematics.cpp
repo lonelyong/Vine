@@ -77,6 +77,10 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
             fixed_accum = fixed_accum * frame->fixedTransform();
             continue;
         }
+        // A moving frame's own zero offset is part of its transform: `Joint::transform()` composes `fixedTransform()`
+        // before the dof origin, so the solver's origin must carry it too - otherwise the solver's chain is a different
+        // robot from the one the frames pose (`G1`; a fixture that stores its offsets in `<origin>` solved nothing).
+        fixed_accum = fixed_accum * frame->fixedTransform();
         for (const auto& dof : frame->dofInfos()) {
             DofInfo effective = dof;
             effective.origin  = fixed_accum * effective.origin;

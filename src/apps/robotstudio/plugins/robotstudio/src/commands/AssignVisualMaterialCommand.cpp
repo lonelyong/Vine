@@ -61,9 +61,10 @@ std::vector<vn::appfw::CommandParameterSet> AssignVisualMaterialCommand::paramet
     // The link is optional because the picture's selection already names it; an explicit name wins so a script can
     // address a link without touching the view.
     CommandParameter link;
-    link.name        = u8"link";
-    link.kind        = CommandParameterKind::String;
-    link.description = vn::appfw::translate(u8"robotstudio", u8"Link whose visual changes; empty uses the selected link");
+    link.name         = u8"link";
+    link.kind         = CommandParameterKind::String;
+    link.names_object = true;
+    link.description  = vn::appfw::translate(u8"robotstudio", u8"Link whose visual changes; empty uses the selected link");
 
     set.parameters = { visual, material, link };
     return { set };

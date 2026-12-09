@@ -79,19 +79,22 @@ class WorkcellDocument final : public RoboticsDocument {
     [[nodiscard]] SceneSource sceneSource() const override;
 
     /**
-     * @brief Poses one motion device and commits ONE content edit: the package stores joint values (2.7).
+     * @brief Poses one motion device: a `Commit` is ONE content edit (the package stores joint values), a `Preview` is none.
      *
      * @details
-     * - A scene's `q` is content - home and current values are written to the package - so the write is one
-     *   `commitChange()`: the document turns dirty and every subscriber re-reads, the view by rebuilding its scene.
+     * - A scene's `q` is content - home and current values are written to the package - so the end of a gesture is
+     *   one `commitChange()`: the document turns dirty and every subscriber re-reads, the view by rebuilding its scene.
+     * - A PREVIEW is the drag's live answer: the state moves and `poseChanged` fires, so the view re-poses the nodes it
+     *   already built, the document stays clean and no scene graph is rebuilt per mouse move (`2.30`).
      * - A device that is not part of this workcell is refused and changes nothing.
      *
      * @param device A motion device of this workcell.
      * @param q      The joint values, one per degree of freedom.
+     * @param write  Whether the hand is still moving (`Preview`) or the gesture ended (`Commit`).
      * @return Whether the state changed, and why not.
      */
     [[nodiscard]] kit::EditResult applyJointValues(const vn::robotics::workcell::MotionDevice& device,
-                                                   const vn::robotics::kinematics::Q& q) override;
+                                                   const vn::robotics::kinematics::Q& q, JointWrite write) override;
 
     /**
      * @brief Appends one collision geometry to a rigid object of this scene, committing one content change.
@@ -270,6 +273,10 @@ class WorkcellDocument final : public RoboticsDocument {
 
   private:
     std::shared_ptr<vn::robotics::workcell::Workcell> workcell_;
+
+    /// Whether a drag has posed this workcell since it was last written. A `Commit` then records the gesture even when
+    /// the state already holds its values, which is what a preview leaves behind (`2.30`).
+    bool preview_pending_{ false };
 };
 
 } // namespace robotstudio

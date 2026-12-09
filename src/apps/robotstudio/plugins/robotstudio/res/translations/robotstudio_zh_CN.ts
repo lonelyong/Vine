@@ -84,6 +84,10 @@
         <translation>要导入的设备包</translation>
     </message>
     <message>
+        <source>Name of the device; empty keeps the package&apos;s name</source>
+        <translation>设备名称；留空则沿用包内的名称</translation>
+    </message>
+    <message>
         <source>Create a coordinate (a reference frame) in the scene</source>
         <translation>在场景中创建一个坐标系（参考系）</translation>
     </message>
@@ -282,6 +286,10 @@
     <message>
         <source>Kind</source>
         <translation>种类</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>父级</translation>
     </message>
     <message>
         <source>World</source>
@@ -636,6 +644,10 @@
         <translation>要重命名的连杆；留空使用当前选中的连杆</translation>
     </message>
     <message>
+        <source>New name</source>
+        <translation>新名称</translation>
+    </message>
+    <message>
         <source>New name of the link</source>
         <translation>连杆的新名称</translation>
     </message>
@@ -900,6 +912,74 @@
         <translation>此场景中没有可动关节</translation>
     </message>
     <message>
+        <source>Mode</source>
+        <translation>模式</translation>
+    </message>
+    <message>
+        <source>Joint Teaching</source>
+        <translation>关节示教</translation>
+    </message>
+    <message>
+        <source>End-Effector Teaching</source>
+        <translation>末端示教</translation>
+    </message>
+    <message>
+        <source>Reference Frame</source>
+        <translation>参考坐标系</translation>
+    </message>
+    <message>
+        <source>IK solutions</source>
+        <translation>逆解结果</translation>
+    </message>
+    <message>
+        <source>DoF %1</source>
+        <translation>自由度%1</translation>
+    </message>
+    <message>
+        <source>Set as Home</source>
+        <translation>设为原点</translation>
+    </message>
+    <message>
+        <source>Go Home</source>
+        <translation>回原点</translation>
+    </message>
+    <message>
+        <source>Select a motion device to set its home</source>
+        <translation>请选择要设为原点的运动设备</translation>
+    </message>
+    <message>
+        <source>Select a motion device to go home</source>
+        <translation>请选择要回原点的运动设备</translation>
+    </message>
+    <message>
+        <source>This device has no home configuration</source>
+        <translation>此设备没有原点位姿</translation>
+    </message>
+    <message>
+        <source>This device has no end frame</source>
+        <translation>此设备没有末端坐标系</translation>
+    </message>
+    <message>
+        <source>This device has no inverse-kinematics solver</source>
+        <translation>此设备没有逆运动学求解器</translation>
+    </message>
+    <message>
+        <source>No inverse-kinematics solution reaches that pose</source>
+        <translation>该位姿没有可达的逆运动学解</translation>
+    </message>
+    <message>
+        <source>Store the current joint values of a device as its home configuration</source>
+        <translation>将设备的当前关节值保存为原点位姿</translation>
+    </message>
+    <message>
+        <source>Device whose home is stored; empty uses the selected motion device</source>
+        <translation>要保存原点的设备；留空使用当前选中的运动设备</translation>
+    </message>
+    <message>
+        <source>Select a motion device to set as home</source>
+        <translation>请选择要设为原点的运动设备</translation>
+    </message>
+    <message>
         <source>Create a new, empty scene</source>
         <translation>新建一个空场景</translation>
     </message>
@@ -1130,14 +1210,6 @@
     <message>
         <source>Replace the shape and the placement of a visual geometry of a link or a rigid object</source>
         <translation>替换连杆或刚体的可视几何的形状与位姿</translation>
-    </message>
-    <message>
-        <source>Selected link, else the base link</source>
-        <translation>选中的连杆，否则基准连杆</translation>
-    </message>
-    <message>
-        <source>A link name is required.</source>
-        <translation>必须填写连杆名称。</translation>
     </message>
 </context>
 </TS>

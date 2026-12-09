@@ -195,6 +195,17 @@
  * `GuiApplication::commandInputFormRegistry()` / `CommandManager::canonicalName()` are non-virtual additions.
  * Every plugin is rebuilt before it loads.
  *
+ * 30u: a parameter states how its row is drawn. `CommandParameter` gained `label` (a word for the caption) and
+ * `names_object` (the value names one of the open document's own objects, so a form may offer them), and
+ * `CommandParameterDialog` gained the protected `objectNames()` hook its subclass answers. Every declared table crosses
+ * the plugin boundary by value, so the layout change rebuilds every plugin.
+ *
+ * 31u: the document host answers through its window, and a created view is owned. `CentralDocumentHost` adopts the
+ * window it installs into, so `MainWindow::centralDocumentHost()` answers it directly (no walk of the docking layout)
+ * and `DockPanelManager::setWindow()` takes that `MainWindow*` (gained `window()`); `DocumentViewRegistry::create()`
+ * returns `std::unique_ptr<DocumentView>` (a view factory still answers a new raw view whose ownership passes to the
+ * registry). The changed exported signatures rebuild every plugin.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -204,7 +215,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 29u
+#define VN_APPFW_PLUGIN_ABI_VERSION 31u
 
 VN_APPFW_NS_BEGIN
 

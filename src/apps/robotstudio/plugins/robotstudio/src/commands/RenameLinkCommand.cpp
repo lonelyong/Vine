@@ -44,15 +44,17 @@ std::vector<vn::appfw::CommandParameterSet> RenameLinkCommand::parameterSets() c
     set.description = description();
 
     CommandParameter link;
-    link.name        = u8"link";
-    link.kind        = CommandParameterKind::String;
-    link.description = vn::appfw::translate(u8"robotstudio", u8"Link to rename; empty uses the selected link");
+    link.name         = u8"link";
+    link.kind         = CommandParameterKind::String;
+    link.names_object = true;
+    link.description  = vn::appfw::translate(u8"robotstudio", u8"Link to rename; empty uses the selected link");
 
     CommandParameter name;
     name.name        = u8"name";
     name.kind        = CommandParameterKind::String;
     name.position    = 0;
     name.required    = true;
+    name.label       = vn::appfw::translate(u8"robotstudio", u8"New name");
     name.description = vn::appfw::translate(u8"robotstudio", u8"New name of the link");
 
     set.parameters = { link, name };

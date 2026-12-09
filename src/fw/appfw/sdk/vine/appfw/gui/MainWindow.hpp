@@ -20,6 +20,7 @@ class VN_APPFW_API MainWindow : public Window {
 
     friend class RibbonBar;
     friend class StatusBar;
+    friend class CentralDocumentHost;
 
   public:
     MainWindow();
@@ -39,12 +40,12 @@ class VN_APPFW_API MainWindow : public Window {
     raw_ptr<DockPanelManager> dockPanelManager() const;
 
     /**
-     * @brief Returns the document host this window's central area shows, or nullptr when that area is not one.
+     * @brief Returns the document host this window presents its documents in, or nullptr before one has installed.
      *
      * @details
-     * - The window owns the docking layout, and the host installs itself into that layout's central slot; this is
-     *   therefore the way to reach THAT host from the window, without reproducing the layout walk (docks -> central
-     *   slot -> cast) at every call site.
+     * - A HOST ADOPTS ITS WINDOW ONCE: `CentralDocumentHost` calls this window's `adoptDocumentHost()` when it installs
+     *   into the central slot, so the answer is the host's own statement rather than a walk of the docking layout
+     *   (docks -> central slot -> cast) repeated at every call site (`G1`, `G12`).
      * - It answers the CONTAINER, not a view: which view is on screen, and which view shows a given document, stay
      *   the host's answers (`currentView()` / `findView()`); a command takes its target from
      *   `gui::resolveCommandTarget()` instead, because that answer has to belong to one execution rather than to the
@@ -52,9 +53,9 @@ class VN_APPFW_API MainWindow : public Window {
      * - A panel or a status surface that follows the current document is the non-command consumer this accessor
      *   exists for; before it, each product walked the layout itself and the same three lines existed twice.
      *
-     * @return The host, borrowed (it outlives this window); nullptr when no dock manager exists, when the central
-     *         slot holds something else, or while the host has not taken that slot yet - it leaves the shell's own
-     *         central content alone until the first document is presented (`CentralDocumentHost` contract 2).
+     * @return The host, borrowed (it outlives this window); nullptr while no host has taken the central slot yet - it
+     *         leaves the shell's own central content alone until the first document is presented
+     *         (`CentralDocumentHost` contract 2).
      */
     raw_ptr<CentralDocumentHost> centralDocumentHost() const;
 
@@ -82,6 +83,18 @@ class VN_APPFW_API MainWindow : public Window {
     // of per window. The window keeps only what it OWNS - the host it installed, whose views that host answers for.
 
   private:
+    /**
+     * @brief Records the host that installed itself into this window's central area.
+     *
+     * @details
+     * - Called by `CentralDocumentHost` when it takes the central slot, and with nullptr when it is destroyed; a
+     *   product never calls it. Adoption is one-way for the window's lifetime: the host fills the central slot once and
+     *   is not replaced (`CentralDocumentHost` contract 1).
+     *
+     * @param host Host that now presents this window's documents, or nullptr when it is going away.
+     */
+    void adoptDocumentHost(CentralDocumentHost* host);
+
     struct Impl;
     Impl*       dptr();
     const Impl* dptr() const;

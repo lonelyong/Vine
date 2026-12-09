@@ -123,19 +123,19 @@ class SceneObjectTreePanel final : public PanelBase {
         return document() != nullptr && document()->workcell() != nullptr;
     }
 
-    /// The context menu's Import entry: asks the declared form of `add_rigid_object`.
+    /// The context menu's Import entry: opens the create form of `add_rigid_object`.
     void requestImportObject()
     {
         runCommandFromUi(u8"add_rigid_object");
     }
 
-    /// The context menu's Import device entry: asks the declared form of `add_device`.
+    /// The context menu's Import device entry: opens the create form of `add_device`.
     void requestImportDevice()
     {
         runCommandFromUi(u8"add_device");
     }
 
-    /// The context menu's Add coordinate entry: asks the declared form of `add_coordinate`.
+    /// The context menu's Add coordinate entry: opens the create form of `add_coordinate`.
     void requestAddCoordinate()
     {
         runCommandFromUi(u8"add_coordinate");

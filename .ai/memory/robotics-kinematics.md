@@ -141,3 +141,18 @@ At most 8 solutions (2 shoulder × 2 elbow × 2 wrist); unreachable / out-of-lim
   `QState::setQ, joint is not registered` and no device carrying a flange could be posed at all.
 - `getQ` already behaved (appending an empty vector is a no-op), so the vector length stays the sum of the dofs.
 - Regression: `WorkcellTest.ADeviceEndingInAFixedJointIsStillPoseable`; found by `RobotStudioTest`'s device-pose case.
+
+## A moving joint's own fixed transform (2026-12-09)
+
+- `Joint::transform()` composes `fixedTransform()` before each dof origin, but `SerialKinematics::init()` used to
+  fold only `fixed_accum * dof.origin` into a moving frame's dofs. Every fixture that stores its link offsets in
+  `<joint><origin>` (the committed IRB package, `DeviceIOTest`'s robot) therefore gave the solver an identity-origin
+  chain: Pieper reported invalid and the numeric solver returned nothing.
+- `SerialKinematics::init()` now multiplies the moving frame's `fixedTransform()` into `fixed_accum` first.
+  Regression: `SerialKinematicsTest.AJointsOwnFixedTransformIsPartOfItsOrigin`.
+- `DeviceIO` applies `metadata().ik_solver_type` as a preference: a recorded analytic type whose instance reports
+  `isValid()==false` falls back to `Iterative` once (load warning), so `ikSolverType()` states the solver in use.
+  `DeviceIOTest.LoadXmlFromFolder` pins the fallback; `RobotStudioTest.TheTeachingPanelSolvesThePoseItsRowsState`
+  proves the IRB fixture now solves.
+- Residual: multi-dof joints still fold every dof against one accumulated origin; a planar joint's later dofs cannot be
+  represented that way (backlog `RS1`).

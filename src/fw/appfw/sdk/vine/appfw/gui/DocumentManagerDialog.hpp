@@ -9,11 +9,12 @@ VN_APPFWGUI_NS_BEGIN
 /**
  * @brief Document manager dialog: the registered document types, and the documents that are open right now.
  *
- * READ-ONLY ON PURPOSE, and that is the design rather than an unfinished state. The framework defines no "document
- * area", no single- versus multi-document policy and no view types (see appfw-document-model.md), so there is nothing
- * here to switch: what this dialog answers is "which types exist, who registered them, WHAT CAN THEY BE BUILT FROM,
- * and what is open" - which is exactly the question a user asks when a file will not open ("is anything registered for
- * this payload?") or a document cannot be found ("which source is it on?").
+ * READ-ONLY ON PURPOSE, and that is the design rather than an unfinished state. The document area and its views
+ * belong to the GUI application's default document host (`CentralDocumentHost`), and switching documents belongs to
+ * the tab strip and `switch_document`; this dialog is no second selector. What it answers is "which types exist, who
+ * registered them, WHAT CAN THEY BE BUILT FROM, and what is open" - which is exactly the question a user asks when a
+ * file will not open ("is anything registered for this payload?") or a document cannot be found ("which source is it
+ * on?").
  *
  * A type cannot be switched off. Whether a type is available is decided by the plugin that registers it, and that
  * plugin already has a well-defined switch (disable or skip the plugin, see PluginManager); a second enable flag on the

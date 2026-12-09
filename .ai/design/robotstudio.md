@@ -24,8 +24,8 @@ the product its close question - a dirty document asks save / discard / cancel t
 the busy gate and with a save-as for a document that has no source (`2.7`, `F28`, `C10`, `T51`); batch 45 asked the
 same question at QUIT - the window's close gate runs work first, then every unsaved document, then work again
 (`2.7`, `F28`, `F29`, `C37`, `T52`); batch 49 gives every picture its frame-rate readout (`F4`, `T53`); batch 50
-added the scene's third object kind, a coordinate (`2.42`, `F30`, `T54`))
-> **Last verified**: 2026-12-08
+added the scene's third object kind, a coordinate (`2.42`, `F30`, `T54`)); batch 51 shaped a teaching row as a dial (`F7`, `T55`), batch 52 gives the scene's three creates one shared dialog (`2.43`, `F31`, `T57`, `T58`), batch 53 lets a teaching drag pose the scene live (`2.30`, `T59`), and batch 54 made that dialog the FRAMEWORK'S declaration form plus the open document's names, one form for all four creates (`2.43`, `F31`, `T57`, `T58`))
+> **Last verified**: 2026-12-09
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
 > **Backlog**: `../backlog/robotstudio.md`
@@ -118,7 +118,7 @@ flowchart LR
 
 - **What**: `robotstudio::Kit` (`kit/sdk/robotstudio/kit/`, implementation in `kit/src/`) holds:
   - reading and saving rules with a reason (`DeviceRead`, `WorkcellRead`, `readDeviceFile`, `readWorkcellFile`, `saveDeviceFile`, `saveWorkcellFile`) and the supported-extension lists the file parameters use;
-  - scene-edit compositions: `addRigidObject`, `addRigidObjectFromFile`, `removeObject`, `renameObject`, `mountObject`, `applyHome`, `applyQ`, each answering an `EditResult {ok, changed, reason}`;
+  - scene-edit compositions: `addRigidObject`, `addRigidObjectFromFile`, `removeObject`, `renameObject`, `mountObject`, `applyHome`, `applyQ` and `setHome` (the home a scene package stores), each answering an `EditResult {ok, changed, reason}`;
   - the scene's third kind of object: `addCoordinate(cell, name, parent)` creates a coordinate - a reference frame the cell states on purpose, with no body and no attributes - and refuses an empty name, a taken one and a mount frame of another workcell (`2.42`);
   - creation: `deviceKinds()` / `findDeviceKind()` / `DeviceKindInfo` (the closed kind table a new device states its kind from) and `kBaseLinkName`;
   - definition edits: `addLink`, `renameLink`, `removeLink`, `setLinkParent`, `setJoint`, and the read side `jointSpec`; each edit answers a complete `DefinitionEdit {definition, changed, reason}` and never mutates the live definition (`2.16`, `2.18`);
@@ -158,15 +158,18 @@ flowchart LR
 
 ### 2.11 The teaching panel poses a scene, and one save rule follows (G3, G6, G10)
 
-- **What**: `RoboticsDocument::applyJointValues(device, q)` is the ONE pose write; the two documents decide what it means for their format: a scene commits one content change (its package stores joint values, 2.7), a standalone device fires `poseChanged` and stays clean. THE TEACHING PANEL IS A SCENE SURFACE: an `.rsdev` stores a definition and no joint values, so building a device never jogs it, and a device document states that reason instead of offering sliders (`3.8`). The panel writes at the END of a gesture - a drag on release, an entry when its field is finished, a keyboard burst once, a step button once - and never per drag tick or per scroll (`2.30`). A scene's write is content, so the view rebuilds; the panel's own `changed` refresh keeps the rows whose devices are unchanged and only rewrites their values (`C17`, `P8`). `SceneRenderView` answers the other arm, `poseChanged`, with `reposeScene(build, state)`: the build records every node whose pose comes from the state, so the refresh rewrites those transforms and draws one frame, with no geometry, no rebuild and no selection loss.
+- **What**: `RoboticsDocument::applyJointValues(device, q)` is the ONE pose write; the two documents decide what it means for their format: a scene commits one content change (its package stores joint values, 2.7), a standalone device fires `poseChanged` and stays clean. THE TEACHING PANEL IS A SCENE SURFACE: an `.rsdev` stores a definition and no joint values, so building a device never jogs it, and a device document states that reason instead of offering sliders (`3.8`). The panel writes at the END of a gesture - a release, an entry when its field is finished, a keyboard burst once, a step button once - and never per scroll (`2.30`). BETWEEN THOSE CLICKS THE PICTURE STILL FOLLOWS: a drag poses the device on every move through the preview arm, which re-poses the view and writes nothing, so the release is the one content change the gesture makes. END-EFFECTOR TEACHING IS THE SAME WRITE: the six pose rows (X, Y, Z, RX, RY, RZ) are stated in a chosen reference frame, `SerialKinematics::solveIK` answers the reachable configurations, and the one nearest the current state is written through `applyJointValues`; the group lists the solutions so another branch is one pick away. The home verbs are that pair read back: `Go Home` writes `MotionDevice::homeQ()` through `applyJointValues`, and `Set as Home` is the `set_home` command (`2.12`) because a stored home is content the scene package writes (`2.7`). A scene's write is content, so the view rebuilds; the panel's own `changed` refresh keeps the rows whose devices are unchanged and only rewrites their values (`C17`, `P8`). `SceneRenderView` answers the other arm, `poseChanged`, with `reposeScene(build, state)`: the build records every node whose pose comes from the state, so the refresh rewrites those transforms and draws one frame, with no geometry, no rebuild and no selection loss.
 - **Why**: a robot tool that cannot pose a joint is a viewer, and the teaching panel is the surface that proves the state plumbing works before IK arrives. What each format stores is what decides the cost and the save rule, stated once in 2.7 rather than twice in the panel (`G3`, `G6`): a scene's per-gesture cost is one committed edit and one rebuild, not one per mouse move (`G10`).
 - **Boundary**: no per-slider command and no slider-owned undo; a future `set_joint_values` command uses the same kit helper when a script consumer exists (`RS8`). A panel never writes the state directly - it asks the document, which is what keeps the dirty rule out of the panel. The device arm (`DeviceDocument::applyJointValues` -> `poseChanged` -> the view's re-pose) stays the document family's answer to what a joint write would mean for an `.rsdev`, covered by the document's own test; no product surface writes one, because teaching belongs to the scene.
 
 ### 2.12 Commands are the vocabulary; surfaces bind names (G4, G12)
 
-- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the creation verbs `create_device` (a `kind` choice from `kit::deviceKinds()`) and `create_scene`, the builder's edits `add_link`, `rename_link`, `remove_link`, `set_link_parent` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `add_coordinate` (a name plus an optional parent: a reference frame with no body, `2.42`), `rename_object`, `mount_object` and `remove_object` (a scene document; the object defaults to the picture's selection), and the material library's `add_material`, `set_material_color`, `remove_material` and `assign_visual_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved: the Edit tab's Document group binds `reload_document` only, and the product offers the write on its Backstage Save page (`2.32`, `2.40`), because only its own document types declare a save format.
+- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the creation verbs `create_device` (a `kind` choice from `kit::deviceKinds()`) and `create_scene`, the builder's edits `add_link`, `rename_link`, `remove_link`, `set_link_parent` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `add_coordinate` (a name plus an optional parent: a reference frame with no body, `2.42`), `rename_object`, `mount_object`, `remove_object` and `set_home` (a scene document; the object or device defaults to the picture's selection), and the material library's `add_material`, `set_material_color`, `remove_material` and `assign_visual_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved: the Edit tab's Document group binds `reload_document` only, and the product offers the write on its Backstage Save page (`2.32`, `2.40`), because only its own document types declare a save format.
 - **Why**: a command name is the identity a ribbon button, a Backstage item and a future script all read; a product-owned "save" would be a second policy over `Document::save()` (`G1`).
-- **Boundary**: the declared parameter set is the only GRAMMAR; `add_link` registers a product form (`AddLinkForm`, `appfw-command-arguments.md` F17) that reads the open definition's links and answers the same declaration, while a command with no form keeps the generated dialog. A command that needs a selection declares `needs_view` and answers `NotApplicable` in a host without one. A NEW document starts through `DocumentManager::create`, never through an `open` payload (`2.23`, `2.24`).
+- **Boundary**: the declared parameter set is the only GRAMMAR; the product registers ONE input form
+  (`ProductInputForm`, `2.43`) for the commands whose values name an object of the open document - it adds that
+  document's names to the declaration's rows and nothing else (`appfw-command-arguments.md` F17) - while a command
+  with no form keeps the generated dialog. A command that needs a selection declares `needs_view` and answers `NotApplicable` in a host without one. A NEW document starts through `DocumentManager::create`, never through an `open` payload (`2.23`, `2.24`).
 
 ### 2.13 Failure has one shape and one place (G4, G11)
 
@@ -317,8 +320,9 @@ flowchart LR
   number, the Joint page's `Limits` and `Current value` rows, and `JointEditForm`'s limit fields (its placement fields stay
   millimetres and degrees, because a placement is geometric whatever the joint moves about). `JointSlider` states ONE
   degree of freedom on TWO surfaces - a ten-thousand-step slider a hand moves, and a number field carrying the unit's
-  suffix and three decimals that an exact, scripted or measured value is typed into - plus a `−`/`+` step of one display
-  unit.
+  suffix and three decimals that an exact, scripted or measured value is typed into - over a `−`/`+` step of one display
+  unit on either side of the groove, the field after them as the row's readout, and the two limits above the groove's
+  ends as secondary notes.
 - **Why**: the window used to state one joint twice (`[-3.14, 3.14]` in the teaching row and the Joint page, `-180 / 180`
   in the form directly below it), and the teaching number showed three decimals its slider could not reach with no way to
   enter an exact value: a 20 m slide's step is two millimetres (`G10`). One helper means the next unit changes one
@@ -328,21 +332,27 @@ flowchart LR
   and every kit call are unchanged. The test seam `setJointValue()` takes the MODEL's value, because it stands for the
   state a user produces, not for the text a field shows.
 
-### 2.30 A numeric control edits only a gesture aimed at it, and one gesture is one write (G10, G11)
+### 2.30 A numeric control edits only a gesture aimed at it, and a drag poses live while the release is the one write (G10, G11)
 
 - **What**: `WheelGuard` swallows a wheel event over a numeric control - always for a slider, and for a spin box that does
   not hold the focus - and each panel installs it once on every such control, so scrolling a dock never changes a pose or
-  a limit draft. `JointSlider` writes at the end of a gesture: a drag on `sliderReleased`, an entry when its field is
-  finished (`setKeyboardTracking(false)`), a step click once, and a keyboard step through a short single-shot timer, so a
-  held arrow key writes once per burst. A write the document refuses is reported through `PanelBase::report()` - the one
-  user-I/O path a panel's refusals already use - and the rows re-sync to the state.
+  a limit draft. `JointSlider` states a gesture twice: a DRAG fires `on_preview` on every move, which the panel turns into
+  `applyJointValues(..., JointWrite::Preview)` - the state moves and the view re-poses the nodes it already built, the
+  document writes nothing - and the RELEASE fires `on_commit` once as a `Commit`, which is the content change a scene's
+  format stores. An entry writes when its field is finished (`setKeyboardTracking(false)`), a step click once, and a
+  keyboard step through a short single-shot timer, so a held arrow key writes once per burst. A write the document
+  refuses is reported through `PanelBase::report()` - the one user-I/O path a panel's refusals already use - and the rows
+  re-sync; a refused preview says nothing, because the release states the same write.
 - **Why**: a scroll through the teaching dock used to pose the robot, and one through the link form changed a limit a
-  later Apply wrote; a key repeat wrote once per repeat, and every write is one content change and one full scene
-  rebuild (`G10`, `2.7`). A refused write was logged and left the row standing for a value the document did not hold
-  (`G11`).
-- **Boundary**: the row fires a value and the panel decides what a write means (`commitDevice()` asks the document,
-  2.11); a definition edit still travels as a command (`C8`). The timer belongs to the row because the widget is what
-  knows a gesture ended; the panel never parses events.
+  later Apply wrote; a key repeat wrote once per repeat, and every content write is one save-worthy edit and one full
+  scene rebuild (`G10`, `2.7`). A drag that only wrote on release left the picture still while the hand moved, which is
+  the feedback the surface exists for - so the drag poses live through the arm that costs a re-pose, and the expensive
+  answer stays once per gesture (`G10`, `G14`: the per-frame path is the one that may reshape the write). A refused
+  write was logged and left the row standing for a value the document did not hold (`G11`).
+- **Boundary**: the row fires a value and the panel decides what a write means (`commitJoint()` / `previewJoint()` ask
+  the document, 2.11); a definition edit still travels as a command (`C8`). The timer belongs to the row because the
+  widget is what knows a gesture ended; the panel never parses events. An END-EFFECTOR row does not preview: its value is
+  a target pose that has to be SOLVED, and solving per move would let one drag jump between branches.
 
 ### 2.31 A refresh states its subject, and its reason decides what it may rewrite (G3, G5, G11)
 
@@ -658,6 +668,31 @@ flowchart LR
   the scene walk still gives it a node (so the nesting and a future frame gizmo have one place to hang from), its box is
   empty and a pick cannot hit it - that is the honest consequence of a body-less object (`N21`).
 
+### 2.43 A product form is the declaration plus the open document's names (G1, G4, G9, G12)
+
+- **What**: `add_device`, `add_rigid_object`, `add_coordinate` and `add_link` are presented by ONE product form,
+  `ProductInputForm`, and that form IS the framework's declaration form (`gui::CommandParameterDialog`) with one
+  override. A row exists for every parameter the request names, in declaration order, drawn by what the declaration
+  says it is: a `File` is a path field with its picker (the filter is the declared `extensions`), a `String` is a text
+  field whose placeholder is the declaration's sentence about an empty value, a `Choice` is a drop-down of the declared
+  choices, and a `String` that `names_object` is a drop-down of the OPEN document's own names - the scene's objects, or
+  the definition's links in chain order - under the framework's `(Not set)` entry while the parameter is optional.
+  `objectNames()` is the only thing the product adds to the framework's form.
+- **Why**: the verbs ask the same facts and what differs between them is already DECLARED, so a form that walked the
+  declaration itself - its own caption table, its own required check, its own `--name value` spelling, one class per
+  verb - was a second grammar beside the one the framework already draws (`G1`, `G9`). What a declaration cannot state
+  is the CANDIDATE LIST, because `CommandInfo::parameter_sets` is cached at registration and may not describe an open
+  document (`D16`); that fact reaches the form through the dispatch target, which is why these commands register a form
+  at all.
+- **Boundary**: the form is a PRESENTATION: it reads no package, no mesh and no document content, it creates nothing
+  and it dispatches nothing. An empty name and the unset row send NO token, so "empty keeps the package's name",
+  "empty asks for the file's stem" and "an empty parent is the world frame" stay the commands' rules; the form's one
+  own check is the framework's blank required field (`C38`, `appfw-command-arguments.md` `C16`). A target that is
+  neither a scene nor a definition names nothing, and a `names_object` row is then a text field - the console's own
+  answer to the same declaration. `add_device` declares an optional `name` because the dialog states the instance's
+  identity, and a stated name is written onto the device the read produced before the workcell takes it - the
+  uniqueness and mount refusals stay `kit::addDevice`'s (`2.38`).
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -670,7 +705,7 @@ flowchart LR
 | F4 | Scene source and the shared view | One `SceneRenderView` registered for both type ids; pose walk, geometry, picking, highlight and framing | landed |
 | F5 | Scene object tree panel | A scene's object tree rooted at the world row (a device document states why it has none), device → link/joint expansion, per-object visibility and a selection marker, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
-| F7 | Teaching panel | One row per DoF of the current scene's motion devices - the joint's caption, its limits and a number in the joint's own unit, a coarse slider and an exact entry - rebuilt when the device set changes, with the type's editor range for an unbounded joint; one gesture dirties the scene once, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
+| F7 | Teaching panel | One row per DoF of the current scene's motion devices, or six end-effector pose rows per device in a chosen reference frame - each row the subject's caption, its limits and a number in the subject's own unit, a coarse slider and an exact entry - rebuilt when the device set or the mode changes, with the type's editor range for an unbounded joint; an end-effector commit solves IK and applies the nearest solution, `Set as Home` / `Go Home` store and apply the home, a drag poses the picture live and dirties the scene once on release, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
 | F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `add_coordinate` / `rename_object` / `mount_object` / `remove_object`, an Edit tab after `vine.tab.render` with the Document, Link and Object groups, where the Link and Object groups hide with a document-type refusal (2.41), a Backstage New page (one entry per device kind, then the workcell), an Open page and a Save page (`save_document` / `save_document_as`), each entry carrying the product's own icon | landed |
 | F9 | Kit | Read/save rules with reasons, scene-edit compositions, summaries and the chain walk (`deviceChain` / `carrierJoint`); headless and published as `RobotStudio` | landed |
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
@@ -694,6 +729,7 @@ flowchart LR
 | F28 | A dirty close asks | The product installs the close question: a document the base rule refuses to close silently asks save / discard / cancel in the product's words, and a document with no source saves through a save-as in its own format | landed |
 | F29 | A quit asks too | The window's close gate asks in the close's order - work acting on an open document first, then every unsaved document, then work again - so closing the window cannot discard content or steal work a command still uses | landed |
 | F30 | A coordinate is a scene object with no body | `Coordinate` derives from `SceneObject` and answers `SceneObjectKind::Coordinate`; `add_coordinate` (name required, parent optional) creates one through `kit::addCoordinate` and the structure edit, the tree lists it with its own kind word, and the properties panel counts it beside the rigid objects (`2.42`) | landed |
+| F31 | The product's input form | The commands whose value names an object of the open document are presented by ONE form, which is the framework's declaration form plus that document's names: a file row filtered by the declaration's extensions, a name row whose empty state is the declaration's answer, a choice row, and a parent row listing the open scene's objects or the open definition's links under the framework's unset entry (`2.43`, `F16`, `F27`, `F30`) | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -745,10 +781,11 @@ flowchart LR
 
 ### 3.8 F7 Teaching panel
 
-- **Behaviour**: dock id `robotstudio.dock.teaching`. A scene answers one group per motion device that states a degree of freedom and one `JointSlider` per degree of freedom, bounded by that joint's own `dofInfos()` (`isBounded()`; an unbounded joint gets the range its type is taught in) and initialised from `device->getQ(state)`; the rows scroll, because a workcell may hold several devices. A row states the joint's caption, its two limits and its value in the joint's unit (degrees or millimetres, `2.29`), with a slider, an exact number field and a `−`/`+` step. The end of a gesture - a release, a finished entry, one button click, one keyboard burst - writes the device's whole `Q` through `RoboticsDocument::applyJointValues` (`2.30`); a refused write is reported and the rows re-sync. A device document answers the sentence that teaching poses a scene and a device definition stores no joint values, a scene with no motion device says so, and a scene whose devices state only fixed joints says THAT (`2.31`). A refresh that finds the same devices re-syncs the rows instead of replacing them - a scene's write is announced as `changed` from inside a row's commit - so a write cannot delete the widget whose signal is still running (`C17`, `P8`).
-- **Constraints**: `C9`, `C10`, `C13`, `C17`, `C28`, `C29`.
+- **Behaviour**: dock id `robotstudio.dock.teaching`. A scene answers one group per motion device that states a degree of freedom; the rows scroll, because a workcell may hold several devices, and there is no device picker (`D13`). Each group opens with its device's name, and once there is more than one device the name is followed by the rule that separates that group from the next. The mode and reference-frame pickers are a block of their own, closed by a rule above the rows, so they do not read as the first two rows of a device. Every row on screen states its value in ONE column width, the widest value the rows need, because a field sized by its own unit would put a pose group's millimetres beside its degrees at two widths. Two modes share one write. Joint teaching answers one `JointSlider` per degree of freedom, bounded by that joint's own `dofInfos()` (`isBounded()`; an unbounded joint gets the range its type is taught in) and initialised from `device->getQ(state)`; a row is captioned by the degree of freedom's ORDINAL inside its device (`DoF 1`, `DoF 2`, ..., each device starting at one) rather than by its joint's name, states its two limits on a line of their own over the slider's two ends, and states its value in the joint's unit (degrees or millimetres, `2.29`) in a slider whose `−` and `+` steps flank it as
+one control, with the exact number field after them. End-effector teaching answers six pose rows per device (X, Y, Z, RX, RY, RZ) in a reference frame the picker names (the world frame first, then every scene object's base frame); a commit turns the rows into the end frame's target pose, asks `SerialKinematics::solveIK` for the reachable configurations, lists them as a block of their own under the pose rows - a caption and its rule over a combo that spans the panel, because six joint values need the width and a caption beside the combo would neither fit them nor line up with the rows above - and applies the one nearest the current state. A device whose chain has no end frame or no usable IK solver states that sentence and disables its rows (`2.31`). The end of a gesture - a release, a finished entry, one button click, one keyboard burst, one pose commit - writes the device's whole `Q` through `RoboticsDocument::applyJointValues` as a `Commit` (`2.30`); a refused write is reported and the rows re-sync. A JOINT ROW FOLLOWS THE HAND: every drag move poses the device through the same call as a `Preview` - the state moves, the view re-poses the nodes it keeps and the document is not written - and the release is that gesture's one `Commit`. A refused preview stays quiet, because the release states the same write. An end-effector row does not preview: a pose is SOLVED, and a solver per mouse move would pick a branch per move. `Set as Home` dispatches `set_home` (a panel never mutates the definition, `C8`), and `Go Home` writes `MotionDevice::homeQ()` through the same pose write; both act on the picture's selected motion device, and a scene with none says why. A device document answers the sentence that teaching poses a scene and a device definition stores no joint values, a scene with no motion device says so, and a scene whose devices state only fixed joints says THAT (`2.31`). A refresh that finds the same devices in the same mode re-syncs the rows instead of replacing them - a scene's write is announced as `changed` from inside a row's commit - so a write cannot delete the widget whose signal is still running (`C17`, `P8`).
+- **Constraints**: `C8`, `C9`, `C10`, `C13`, `C17`, `C28`, `C29`.
 - **Requirements**: `R8`.
-- **Acceptance**: `T10`, `T35`, `T36`.
+- **Acceptance**: `T10`, `T35`, `T36`, `T47`, `T48`, `T49`, `T55`, `T56`, `T59`.
 - **Caveats**: `N2`, `N3`, `P8`, `P13`.
 
 ### 3.9 F8 Commands, ribbon and Backstage
@@ -811,7 +848,11 @@ flowchart LR
 
 ### 3.15 F14 Device definition edit
 
-- **Behaviour**: a definition starts from a catalogue row (`kit::deviceKinds()`, `2.23`): one `MotionDevice` of that kind, metadata `name`, and one base link named `base`; `kit::addLink(device, LinkSpec)` clones the definition, validates the name / parent / joint rules and returns a complete `DefinitionEdit`; the `add_link` command reads `name`, `parent` and `joint` and nothing else - creation states the link's identity and the kind of joint that carries it, while that joint's axis, limits and pose stay `set_joint`'s facts (`3.14`) - installs the definition through `DeviceDocument::installDefinition()` and selects the new link. An empty `parent` names the selected link, else the base link; a definition with no links accepts no parent at all and the new link becomes its base link. A refusal returns the kit's sentence and changes nothing. `add_link` is presented by the plugin's `AddLinkForm` (registered in the host's input-form table): the parent is chosen from the open definition's links in chain order, an initial row sends no `--parent` so the command's own "selected link, else the base" rule runs, and the joint choices come from the declaration. The form presents only the parameters the request names, so a call that already carries `--name` is asked for the rest alone.
+- **Behaviour**: a definition starts from a catalogue row (`kit::deviceKinds()`, `2.23`): one `MotionDevice` of that kind, metadata `name`, and one base link named `base`; `kit::addLink(device, LinkSpec)` clones the definition, validates the name / parent / joint rules and returns a complete `DefinitionEdit`; the `add_link` command reads `name`, `parent` and `joint` and nothing else - creation states the link's identity and the kind of joint that carries it, while that joint's axis, limits and pose stay `set_joint`'s facts (`3.14`) - installs the definition through `DeviceDocument::installDefinition()` and selects the new link. An empty `parent` names the selected link, else the base link; a definition with no links accepts no parent at all and the new link becomes its base link. A refusal returns the kit's sentence and changes nothing.   `add_link` is presented by the product's one input form (`ProductInputForm`, `2.43`): its `parent` parameter states
+   `names_object`, so the row lists the open definition's links in chain order, and the unset row sends no `--parent` so
+   the command's own "selected link, else the base" rule runs; the joint choices come from the declaration. The rows
+   read Name / Parent / Joint, and the declaration's sentence is the name field's placeholder (`3.32`). The form
+   presents only the parameters the request names, so a call that already carries `--name` is asked for the rest alone.
 - **Constraints**: `C8`, `C9`, `C18`.
 - **Requirements**: `R13`.
 - **Acceptance**: `T13`, `T14`, `T15`.
@@ -827,7 +868,7 @@ flowchart LR
 
 ### 3.17 F16 Scene object edit surface
 
-- **Behaviour**: the structure panel's context menu on an object row dispatches `rename_object…`, `mount_object…`, `remove_object`, and `add_rigid_object…` for the document; it also offers `add_device…` for the cell (`2.38`) and `add_coordinate…` for a reference frame (`2.42`), so a device, a part and a coordinate are created from the same place. Each command names its object by the `object` argument or the picture's selection, and `parent` names the mount target (empty is the world frame). The kit reads a mesh through `readRigidObject` (optionally on a worker), installs it with `addRigidObject`, renames and removes with `Workcell`'s rules, and mounts through `changeObjectParent`'s cycle check; `WorkcellDocument::applyStructureEdit` rebuilds the state and keeps every surviving device's pose by name, committing once.
+- **Behaviour**: the structure panel's context menu on an object row dispatches `rename_object…`, `mount_object…`, `remove_object`, and `add_rigid_object…` for the document; it also offers `add_device…` for the cell (`2.38`) and `add_coordinate…` for a reference frame (`2.42`), so a device, a part and a coordinate are created from the same place, and all three open the product's create form (`2.43`). Each command names its object by the `object` argument or the picture's selection, and `parent` names the mount target (empty is the world frame). The kit reads a mesh through `readRigidObject` (optionally on a worker), installs it with `addRigidObject`, renames and removes with `Workcell`'s rules, and mounts through `changeObjectParent`'s cycle check; `WorkcellDocument::applyStructureEdit` rebuilds the state and keeps every surviving device's pose by name, committing once.
 - **Constraints**: `C8`, `C9`, `C12`, `C19`.
 - **Requirements**: `R15`.
 - **Acceptance**: `T19`, `T20`, `T21`.
@@ -943,12 +984,13 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 
 ### 3.28 F27 A device joins a scene as an instance
 
-- **Behaviour**: `add_device` takes the device package (`input`) and the object to mount on (`parent`, empty = the world
-  frame); the read runs on a worker with the command's progress, and the install is one structure edit, so the workcell
-  owns the device, its link and joint frames join the state, and every surviving device keeps its pose. The added device
-  is selected; a name the cell already uses, a parent that is not this workcell's frame and a path the device door
-  refuses each answer their sentence. The Edit tab's `Object` group offers `Import device` and `Import rigid object`,
-  and the structure tree's menu offers `Import device…` beside `Import rigid object…`.
+- **Behaviour**: `add_device` takes the device package (`input`), the instance's name (`name`, empty = the package's
+  own) and the object to mount on (`parent`, empty = the world frame); the read runs on a worker with the command's
+  progress, and the install is one structure edit, so the workcell owns the device, its link and joint frames join the
+  state, and every surviving device keeps its pose. The added device is selected; a name the cell already uses, a
+  parent that is not this workcell's frame and a path the device door refuses each answer their sentence. The Edit
+  tab's `Object` group offers `Import device` and `Import rigid object`, and the structure tree's menu offers
+  `Import device…` beside `Import rigid object…`; all three create entries open the product's dialog (`3.32`).
 - **Constraints**: `C35`.
 - **Requirements**: `R28`.
 - **Acceptance**: `T47`.
@@ -983,11 +1025,19 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 
 ### 3.31 F30 A coordinate is a scene object with no body
 
-- **Behaviour**: `vn::robotics::workcell::Coordinate` derives from `SceneObject`, and its `kind()` is the whole of it - `SceneObjectKind::Coordinate`, a third value beside `Device` and `RigidObject` (`2.42`). `add_coordinate` declares `name` (required, the object's identity) and `parent` (optional, empty = the world frame), calls `kit::addCoordinate` through the document's structure edit, commits one change and selects the new object. The structure tree lists it with the kind word `Coordinate`, and the properties panel counts it in its own `Coordinates` row and names its kind when it is selected, with no Visuals or Collisions row invented for it.
+- **Behaviour**: `vn::robotics::workcell::Coordinate` derives from `SceneObject`, and its `kind()` is the whole of it - `SceneObjectKind::Coordinate`, a third value beside `Device` and `RigidObject` (`2.42`). `add_coordinate` declares `name` (required, the object's identity) and `parent` (optional, empty = the world frame), calls `kit::addCoordinate` through the document's structure edit, commits one change and selects the new object; its dialog is the scene creates' shared one (`3.32`). The structure tree lists it with the kind word `Coordinate`, and the properties panel counts it in its own `Coordinates` row and names its kind when it is selected, with no Visuals or Collisions row invented for it.
 - **Constraints**: `C8`, `C9`, `C12`, `C19`.
 - **Requirements**: `R31`.
 - **Acceptance**: `T54`.
 - **Caveats**: `N21`.
+
+### 3.32 F31 The product's input form
+
+- **Behaviour**: `add_device`, `add_rigid_object`, `add_coordinate` and `add_link` are presented by one product form, `ProductInputForm`, registered for those four names in the host's input-form table when a window exists. The rows ARE the request's declaration (`2.43`): a file row (its field plus the picker, filtered by the declaration's extensions), a name row whose placeholder is the declaration's sentence about an empty value, a choice row, and a parent row that lists the open document's own names under the framework's `(Not set)` entry. The captions are the declaration's short labels (File / Name / Parent / Joint) and the descriptions become the fields' placeholders or the drop-downs' tooltips. OK answers `--input`, `--name` and `--parent` in declaration order, omitting a blank optional value and the unset row; a required field left blank keeps the form open with the framework's sentence, and closing or Cancel is the cancellation the collector reads as "nothing was asked". A request that names nothing answers the empty call without a window, and a command with no registered form keeps the generated dialog.
+- **Constraints**: `C8`, `C38`.
+- **Requirements**: `R32`.
+- **Acceptance**: `T57`, `T58`.
+- **Caveats**: `N22`.
 
 ## 4. Public Interface
 
@@ -1032,7 +1082,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `setLinkCollision` / `setLinkVisual` / `setObjectCollision` / `setObjectVisual` | the owner halves of a replacement: resolve a link of a definition or a `RigidObject` of a scene, refuse an index the body lacks, and answer `changed == false` for a geometry the body already states | `robotstudio/kit/DeviceEdit.hpp`, `robotstudio/kit/SceneEdit.hpp` |
 | `addDevice` | places a device definition into a workcell at a mount frame, through the same `addObject()` rule a rigid object uses | `robotstudio/kit/SceneEdit.hpp` |
 | `addCoordinate` | creates a coordinate (a reference frame with no body) at a mount frame; an empty or taken name and a foreign frame are refused | `robotstudio/kit/SceneEdit.hpp` |
-| `add_device` | the command: the device package and the mount object, read on a worker and installed through the structure edit | commands (`commands/AddDeviceCommand.hpp`) |
+| `add_device` | the command: the device package, the instance's name (empty = the package's) and the mount object, read on a worker and installed through the structure edit | commands (`commands/AddDeviceCommand.hpp`) |
 | `add_coordinate` | the command: a required name and an optional parent, installed through the structure edit and selected | commands (`commands/AddCoordinateCommand.hpp`) |
 | `set_collision` / `set_visual` | the two edit commands: the create pair's grammar plus the row, declared for both document types | commands (`commands/SetCollisionCommand.hpp`, ...) |
 | `RoboticsDocument::workcell` | the workcell a document's content IS (null for a device definition); the scene counterpart of `definitionDevice()` | plugin-private (`RoboticsDocument.hpp`) |
@@ -1044,7 +1094,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `DeviceDocument` | type `device`; one `Device` + `State` + `changed` + `save` | plugin-private (`DeviceDocument.hpp`) |
 | `WorkcellDocument` | type `scene`; one `Workcell` + `State` + `changed` + `save` | plugin-private (`WorkcellDocument.hpp`) |
 | `SceneSource` | root frame + borrowed objects + `State`, what the view reads | plugin-private (`RoboticsDocument.hpp`) |
-| `RoboticsDocument` | the family both types derive: identity, type id, `State`, the one `save`/`saveAs`/`saveExtensions`/`reload` contract, the `sceneSource()` both answer, and the one pose write with its `poseChanged` | plugin-private (`RoboticsDocument.hpp`) |
+| `RoboticsDocument` | the family both types derive: identity, type id, `State`, the one `save`/`saveAs`/`saveExtensions`/`reload` contract, the `sceneSource()` both answer, and the one pose write with its `JointWrite` flavour (`Preview` poses the state, `Commit` is the gesture's end) and its `poseChanged` | plugin-private (`RoboticsDocument.hpp`) |
 | `SceneBuild` | `SceneSource` -> node tree + object/leaf address tables + the posed nodes (`sceneFromSource`) | plugin-private (`SceneBuild.hpp`) |
 | `reposeScene` | re-applies the recorded poses from one state: the whole cost of a joint change | plugin-private (`SceneBuild.hpp`) |
 | `SceneRenderView` | the one view, registered for both type ids; `objectBounds` answers the box it would frame | plugin-private (`SceneRenderView.hpp`) |
@@ -1063,6 +1113,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `FactRow` | one read-only caption/value row: create it, show it with a fact (or hide it when the fact is empty), find it by its English caption | plugin-private (`FactRow.hpp`) |
 | `productText` / `commandText` / `jointKindText` / `deviceKindText` | the product's two Qt/`vn::String` spellings and its two label switches - the joint-kind label and the device-kind word the New page and the properties panel share | plugin-private (`ProductText.hpp`) |
 | `CloseQuestion` / `closeQuestion()` / `askToQuit` | the product's answer to a close refusal, and the quit's use of the same question: Save / Discard / Cancel in the product's words, Save writing through `save()` or a save-as; `resolve()` answers the framework's `CloseAnswer` (a failed write states its sentence), and the answer's MEANING is separated from the dialog, so a suite drives every answer without a modal | plugin-private (`CloseQuestion.hpp`) |
+| `ProductInputForm` | the product's input form: the framework's declaration-driven dialog plus the open document's names for a `names_object` row (a scene's objects, a definition's links in chain order), registered for the commands whose values name one of them; it copies the request's sets and reads the names while the constructor builds the rows | plugin-private (`ProductInputForm.hpp`) |
 
 ### 4.3 Build contract
 
@@ -1108,15 +1159,16 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | C26 | Every product panel is docked and then collapsed at start, and the product's View page carries one toggle per panel built by `DockPanelToggles`, grouped by the subject each panel shows (2.26); a panel is hidden by its close button, never destroyed (2.26, `appfw-dock-panels.md` 2.3). |
 | C27 | A robotics document owns its format rules: the identity, the `State`, `writeSource()`, `saveFormat()` and `reload()` are stated once in `RoboticsDocument` or in the one type that owns the format; a command, panel or script never branches on a document type. `kRoboticsDocumentTypeIds` is the one type list the all-types surfaces read (2.27). |
 | C28 | A joint value is converted and formatted by `JointUnits.hpp` only: a revolute degree of freedom is stated in degrees, a prismatic one in millimetres, and no surface scales or suffixes a number itself (2.29). |
-| C29 | A numeric control edits only on a gesture aimed at it: a wheel over a slider, or over a spin box that does not hold the focus, never changes it, and one gesture is one write - a drag on release, an entry when its field is finished, one keyboard burst (2.30). |
+| C29 | A numeric control edits only on a gesture aimed at it: a wheel over a slider, or over a spin box that does not hold the focus, never changes it, and a gesture makes ONE content write - a drag poses live and writes on release, an entry when its field is finished, one keyboard burst (2.30). |
 | C30 | A refresh caused by a view-state signal rewrites facts only. Only a content change moves an edit form's baseline (keeping a field the user changed) and only a different subject fills it again (2.31). |
 | C31 | A stated joint limit pair is stored ordered, because `lower >= upper` is the model's unbounded sentinel: `(0, 0)` is the only spelling of an unbounded joint, so an inverted pair can never silently become "unbounded" (2.18). |
 | C32 | A geometry is created from a built shape and a placement in the owner's base frame; the edit never copies or edits a visual's shape or material, refuses a missing or non-positive dimension the chosen row reads and a file row with no file, and removes a geometry only by the index the panel lists (2.33, 2.36). |
 | C33 | `kit::geometryTypes()` is the only create vocabulary: every row is keyed by a model `vn::Type` descriptor, carries one stable token and one factory, and is the list the commands' `shape` choice and the form's picker read; `buildShape()` refuses a type the table does not hold (2.36). |
 | C34 | An existing geometry is replaced by the row a surface lists: the shape and the placement are written into that entry, the body's order and its neighbours are unchanged, a visual keeps its material binding, and a kind `kit::geometryTypes()` does not hold cannot be replaced at all (2.36, 2.37). |
-| C35 | A device joins a workcell through `Workcell::addObject()` like any other scene object, keeps the name its package states, and its frames join the state - so a document installs it through the structure edit, never a content edit (2.19, 2.38). |
+| C35 | A device joins a workcell through `Workcell::addObject()` like any other scene object and its frames join the state - so a document installs it through the structure edit, never a content edit; its name is the one the command states, else the one the package states (2.19, 2.38, 2.43). |
 | C36 | The close question is the application's: the product states its words, its buttons and what Save does, while whether a close is safe at all stays the document family's base rule (`C10`). The question never closes the document itself. |
 | C37 | The window's close gate asks in the close's order: work acting on an open document first (with the command named), then every document that cannot close silently, then the work again once a question ran. A cancel leaves the application open and presents nothing. |
+| C38 | Every command whose value names an object of the open document is presented by ONE form (`ProductInputForm`), which is the request's declaration plus that document's names: a row exists only for a parameter the request names, a blank optional value and the unset row send no token - so the commands' own "empty means" rules stay the only ones - and the form's only own refusal is the framework's blank required field (2.43, `appfw-command-arguments.md` C16). |
 ### 5.2 Requirements
 
 | # | Requirement |
@@ -1128,7 +1180,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | R5 | The view draws both documents and shows a device's links posed by the current joint state. |
 | R6 | A pick selects the object whose visual was hit and no overlay steals the hit; `frame_selection` frames it. |
 | R7 | The scene object tree and properties panels follow `currentChanged` and the document's `changed`, and show the selected row; the tree roots a scene at its world row (a device document states that it has no object tree). |
-| R8 | The teaching panel writes a scene's state; each row states the joint's own range in the product's unit, an entry reaches a value the slider's step cannot, one gesture is one content change, a refused write is reported and the rows follow the document, and a device document - or a scene with no movable joint - shows its own sentence (2.29, 2.30, 2.31). |
+| R8 | The teaching panel writes a scene's state; each row states the joint's own range in the product's unit, an entry reaches a value the slider's step cannot, a drag poses the picture live and one gesture is one content change, a refused write is reported and the rows follow the document, and a device document - or a scene with no movable joint - shows its own sentence (2.29, 2.30, 2.31). |
 | R9 | Every command is reachable from its declared surface, and each command that needs a document or a view answers `NotApplicable` without one; a refusal the MOMENT can remove is stated where the entry is (disabled, sentence in the tooltip), a refusal about WHICH document is open may leave the surface under the `Hide` policy (2.41), and the palette always lists the command with its refusal. |
 | R10 | The headless suite exercises the kit with no `vn::Appfw` on its link line. |
 | R11 | A failed read or save reaches the command's message with the kit's reason. |
@@ -1152,6 +1204,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | R29 | A dirty document is never discarded silently and never left unclosable: its close asks, offering a save (a save-as when it has no source), a discard and a cancel, and an unattended host refuses rather than discards (`F28`, `appfw-close-and-quit.md` `F8`, `2.12`). |
 | R30 | Closing the window asks the same question for every unsaved document and refuses while a command still acts on one, so neither a quit nor a save can discard or misdescribe work in progress (`F29`, `appfw-close-and-quit.md` `2.15`). |
 | R31 | `add_coordinate` creates one coordinate in the open scene through `kit::addCoordinate` and the structure edit, selects it and dirties the document once; an empty name, a name the scene uses and a foreign mount frame are each refused with a sentence and change nothing, and the tree and properties panel state the object as its own kind (`2.42`, `F30`). |
+| R32 | The product's input form presents the request's rows in declaration order: a file row filtered by the declaration's extensions, a name row whose empty state is the declaration's sentence, and a parent drop-down listing the open document's own names under the framework's `(Not set)` entry; a blank optional value and the unset row send no token, and a blank required field keeps the form open (`2.43`, `F31`). |
 
 ### 5.3 Invariants
 
@@ -1178,6 +1231,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | N19 | The close question runs inside the synchronous close, so its file picker is the product's own modal `QFileDialog` and not the framework's asynchronous `UserIO::getFileAsync` read (which the shell's save-as command keeps using); a host that cannot ask (`isInteractive()` false) answers Cancel, so content is never discarded on the user's behalf (2.9). |
 | N20 | The quit question covers documents, not work that named none: `isTargetBusy()` is a per-document fact, so a command with no document does not refuse a quit - the teardown drains its chain (`appfw-close-and-quit.md` `N9`). |
 | N21 | A coordinate draws nothing: the scene walk gives it a node (so the nesting and a later frame gizmo have one place to hang from), its box is empty and a pick cannot hit it - a body-less object is selectable from the tree, not from the picture (`2.42`). |
+| N22 | A form COPIES what it keeps and reads the rest while the request is alive: the request borrows its declaration AND its target, so the driver copies `sets` in its constructor and reads the open document's names there - a form that kept the span, or asked the document later, would name state the read no longer owns (`2.43`, `appfw-command-arguments.md` C18). |
 
 ## 6. Caveats and Traps
 
@@ -1286,7 +1340,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | D9 | A rigid-object role (part / fixture / attachment) carried only by the product | The model does not have the field; a product-side table would be a second classification that the IO does not round-trip (`G1`, `G13`) | backlog `RS6` |
 | D10 | A units picker per panel, as the reference tool has (degrees / radians, millimetres / metres) | No consumer has asked for one; a product default (degrees, millimetres) stated once in `jointUnits()` removes the two-unit defect, and a picker becomes a change to that one function when it is asked for (`G8`) | backlog `RS14` |
 | D11 | Refusing a limit pair stated backwards instead of ordering it | `[10, -10]` is the same interval read backwards; a refusal costs a round trip and would put a second "what is a valid interval" rule beside the model's sentinel (`G1`, `G4`) | `2.18`, `C31` |
-| D12 | Writing on every slider tick, as the reference tool does | A scene's q is content (2.7), so a tick would be a save-worthy edit and a whole scene rebuild per pixel; one gesture is one write (`G10`) | `2.30`, `C29` |
+| D12 | Writing CONTENT on every slider tick, as the reference tool does | A scene's q is content (2.7), so a tick would be a save-worthy edit and a whole scene rebuild per pixel; the adopted answer is the preview arm - every move poses the state, the release writes once (`2.30`, `C29`) | `2.30`, `C29` |
 | D13 | A device picker instead of showing every motion device | Teaching several devices side by side is the product's rule, and the rows now scroll; a picker hides what the user is not looking at (`G8`) | backlog `RS15` |
 | D14 | A joint row between two links in the link list (the shape the list had) | A joint row names one link twice - the joint and the link it carries - and turns a two-level chain into a three-level walk; the joint IS the edge between two links, and its type, axis, limits and value belong to the information panel (`G1`, `G12`) | `3.13` |
 | D15 | Asking the joint's axis and offset in the create form | Creation would state a placement before the link exists, and `set_joint` already states both facts with the rest of the joint (`3.14`), so the form would be a second answer to where a joint sits - the defect `2.29` removed from the panels (`G1`, `G8`) | `3.15` |
@@ -1348,6 +1402,9 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T44 | A document that draws no geometry (a new device's one base link, an empty scene) still shows its root frame as a view-owned coordinate-frame marker: the marker is the scene root's decoration, `geometryCount()` stays 0, and the document stays clean | GUI suite `ANewDeviceShowsItsBaseFrameInsteadOfABlankPicture`, `AWorkcellWithNoObjectsShowsItsRootFrame` |
 | T45 | Every document's picture declares the axis-gizmo overlay and the default style shows it, so the bottom-left world-orientation gizmo is part of the picture rather than something the host must remember to enable | GUI suite `ThePictureCarriesTheCornerAxisGizmo` |
 | T46 | A replacement rewrites one row of a body and leaves its neighbours in place, a visual keeps its material, the same geometry again answers `changed == false`, and the panel's Replace dispatches the selected row | kit suite `AReplacedBodyKeepsItsRowAndAVisualKeepsItsMaterial`, `ASceneObjectBodyIsReplacedInPlace`; GUI suite `TheCollisionPageReplacesTheSelectedRowsGeometry` |
+| T47 | End-effector mode answers six pose rows per device in the world frame by default, states a position in millimetres and a rotation in degrees, and restates the same pose in another scene frame | GUI suite `TheTeachingPanelEndEffectorModeShowsPoseRowsPerDevice`, `TheTeachingPanelRestatesThePoseInAnotherReferenceFrame` |
+| T48 | A pose commit solves IK, lists the solutions, applies the nearest one and dirties the scene | GUI suite `TheTeachingPanelSolvesThePoseItsRowsState` |
+| T49 | `Go Home` writes the stored home, and `set_home` stores the current configuration; both act on the selected motion device and go through the one pose write | GUI suite `TheTeachingPanelGoesHomeAndStoresAHome` |
 | T47 | A device joins a scene as an object the workcell owns and poses, a taken name is refused without changing the cell, and the command reads the package on a worker, mounts by name and selects what it added | kit suite `ADeviceJoinsASceneAndATakenNameIsRefused`; GUI suite `ImportingADeviceThroughTheCommandAddsOneRobotToTheScene`; ribbon suite `TheObjectGroupIsWhereTheSceneIsAssembled` |
 | T48 | The panel toggles live on the product's own View page, in one group per panel subject, which follows the editing tab; neither the editing tab nor the shell's render page carries them | ribbon suite `EveryPanelToggleCarriesItsPanelsPicture`, `APanelGroupWithNoPanelIsNotAdded`, `TheProductStatesItsOwnViewPageAfterTheEditingTab` |
 | T49 | The ribbon creates a link but does not remove one: creation has nothing to click yet, while removal names an existing link and stays on the link list's menu and the link information panel | ribbon suite `TheLinkGroupCreatesAndDoesNotRemove` |
@@ -1356,6 +1413,12 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T52 | A quit asks every unsaved document once and never the clean ones, a cancel keeps the application open, and a command acting on a document refuses the quit before any content question | GUI suite `AQuitAsksEveryDocumentThatCannotCloseSilently`, `ACancelledQuitQuestionKeepsTheApplicationOpen`, `AQuitRefusesWhileACommandActsOnADocument` |
 | T53 | Every document's picture declares the frame-rate readout and the default style shows it, and the chain the control builds carries that pass enabled - so the number is part of the picture, drawn per area | GUI suite `ThePictureCarriesAFrameRateReadout` |
 | T54 | A coordinate is a scene object of its own kind: `addCoordinate` mounts it on a frame, the workcell's tree answers its parent, and an empty name, a taken name and a foreign mount frame are refused without changing the scene; the command adds one, selects it, dirties the document once and the tree and properties panel state its kind; a saved workcell round-trips it through `<obj type="coordinate">` | headless kit suite `ACoordinateIsASceneObjectWithOnlyItsNameAndPose`, `ACoordinateRefusesAnEmptyNameATakenNameAndAForeignMount`; IO suite `ACoordinateRoundTripsAsASceneObjectWithNoBody`; GUI suite `CreatingACoordinateThroughTheCommandAddsAReferenceFrameToTheScene` |
+
+| T55 | A joint row is captioned by its ordinal inside its device (`DoF 1`, `DoF 2`, ...) and each device numbers its own rows from one; a scene holding more than one device gives every group the rule that separates it from the next, and a scene with one device gives none | GUI suite `TheTeachingPanelNumbersEachDevicesRowsFromOne`, `TheTeachingPanelGivesAnUnboundedJointTheEditorsRange` |
+| T56 | Every row on screen states its value in one column width, so a pose group's millimetres and its degrees line up; the mode and reference-frame pickers are closed by the rule above the rows, which a device document (no rows) does not show | GUI suite `TheTeachingPanelEndEffectorModeShowsPoseRowsPerDevice`, `TheTeachingPanelTeachesOnlyAScene` |
+| T57 | The product's input form presents the request's rows in declaration order, lists the open workcell's objects under the framework's unset entry, and answers `--input`, `--name` and `--parent` with the values on screen | GUI suite `TheInputFormAsksForTheFileTheNameAndTheMount`, `TheInputFormAnswersOnlyTheRowsTheRequestNames` |
+| T58 | A blank optional name and the unset row send no token, so the command's own "file's stem", "package's name" and "world frame" rules decide; a required name left blank keeps the form open with the framework's sentence, and closing it answers a cancel | GUI suite `TheInputFormLeavesBlankFieldsToTheCommand`, `TheInputFormKeepsARequiredNameBlankFromAnswering`, `ImportingADeviceThroughTheCommandAddsOneRobotToTheScene` |
+| T59 | A joint row's drag poses the scene on every move - the state holds the dragged configuration and the picture re-poses - while the document stays clean and announces no content change; the release is the gesture's one content change | GUI suite `ATeachingDragPosesTheSceneLiveAndWritesOnceWhenTheHandLetsGo`, `ATeachingKeyBurstWritesTheSceneOnce` |
 
 ## 9. Status and Evolution
 
@@ -1679,6 +1742,60 @@ another kind's body. The Edit tab's `Object` group and the tree's menu gained th
 word, and the properties panel counts coordinates in their own row. `SceneSummary` gained `coordinate_count`, which
 moves the kit ABI to `6u`; two kit cases, the package round trip and the GUI case pin the whole path.
 
+Batch 51 is landed: a teaching row reads as a dial rather than a line of a form (`F7`, `T55`). The two limits moved to a
+line of their own over the ends of the groove they name, the `−` and `+` steps moved to either side of it, and the
+caption became the row's ORDINAL inside its device (`DoF 1`, `DoF 2`, ...) instead of its joint's name - a sequence is
+what a user teaches, and every device now starts at one. A workcell holding several devices separates each group's name
+with a rule, so two devices' rows no longer read as one list; the IK solutions became a block of their own under the
+pose rows (caption and rule, then the combo across the panel) instead of a caption beside a combo it squeezed, and the
+mode and reference-frame pickers are closed by a rule of their own. Every row now states its value in one column width
+- the widest value the rows on screen need - so a pose group's millimetres and its degrees line up instead of each
+field taking the width of its own unit. `JointSlider` still owns the whole row shape and the panel still says only
+which device a row belongs to (`C8`).
+
+Batch 52 is landed: the scene's three creates present one dialog (`2.43`, `F31`, `T57`, `T58`). `Import device`,
+`Import rigid object` and `Add coordinate` used to open the generated parameter form, where the mount was a free-text
+field a user had to remember a name for; they now open `SceneCreateForm`, which reads the same declaration and asks
+three rows in its order - the file (its picker filtered by the extensions the command accepts), the name (a field whose
+placeholder is the declaration's own sentence about an empty value) and the mount (a combo: the world frame first,
+then the open workcell's objects). An empty name and the world row send no token, so "empty keeps the package's name",
+"empty asks for the file's stem" and "empty parent is the world frame" stay the commands' rules; the form's one own
+check is a required field left blank. `add_device` gained an optional `name` so the dialog can state an instance's
+identity - the name is written onto the device the read produced, before the workcell takes it, and the workcell's
+uniqueness and mount refusals stay the kit's. The iteration round gave both product dialogs ONE chrome
+(`ProductInputForm`): a short caption column (File / Name / Parent / Joint) instead of the declaration's sentence as a
+label, the declaration's sentence as the field's placeholder, a problem line that hides while there is none (so the
+dialog is as tall as its rows), and OK as the default button - `add_link`'s dialog reads the same way, and its
+duplicated answer bookkeeping left with the chrome. Four GUI cases
+cover the rows, the mount candidates, the omitted tokens and the cancel; the device-import case states a name and
+finds it as the instance's identity.
+
+Batch 53 is landed: a teaching row's drag poses the scene LIVE (`2.30`, `C29`, `F7`, `T59`). The row used to write only
+on release, so the picture stood still while the hand moved - the feedback the surface exists for. It now states a
+gesture twice: every move fires `on_preview`, and the release fires `on_commit` once. The two are one call with one
+argument - `RoboticsDocument::applyJointValues(device, q, JointWrite::Preview | JointWrite::Commit)` - because the
+DOCUMENT's format decides what each means: a scene's preview moves its state and fires `poseChanged`, so the view
+re-poses the nodes it already built and nothing is written; its commit is the one content change (and it records even
+when the previews already moved the state there, which `changed` alone cannot say - a `preview_pending_` flag carries
+that). A device document answers `poseChanged` either way, because a pose is view state for its format. An end-effector
+row deliberately does not preview: its value is a pose to SOLVE, and a solver per mouse move would let one drag jump
+between branches. The panel also stops syncing the row the hand holds (`isDragging()`), so a refresh cannot pull the
+handle back mid-drag, and a refused preview stays quiet because the release states the same write. The rejected option
+`D12` keeps its rejection - CONTENT per tick is still wrong - and the preview is the adopted answer.
+
+Batch 54 is landed: the product stopped owning a form (`2.43`, `F31`, `T57`, `T58`). `ProductInputForm` was a chrome
+plus two subclasses that each walked the declaration for themselves - a `RowKind` switch on the parameter's NAME, its
+own `--name value` spelling and its own three sentences for a blank field - and the framework's
+`gui::CommandParameterDialog` was already that dialog. The product form is now one override of one hook: `objectNames()`
+answers the open document's names, and the declaration supplies every other row. For that, the framework's
+`CommandParameter` gained `label` (a word for the caption, while `description` stays the sentence that becomes the
+placeholder or the drop-down's tooltip) and `names_object` (a text value that names one of the open document's own
+objects - a prompt fact, not a new `CommandParameterKind`, because the value, its conversion and its validation are a
+`String`'s; `D14`). Every declaration that names such an object states it, so a later form needs no per-command code.
+One visible consequence is deliberate: a parent drop-down's first row is the framework's `(Not set)` rather than the
+product's own word for the command's rule, so the form invents no rule and every drop-down reads the same way; the
+declaration's sentence rides on the drop-down's tooltip.
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -1774,6 +1891,19 @@ moves the kit ABI to `6u`; two kit cases, the package round trip and the GUI cas
   is the rule the kit's global header states for a struct's layout. A workcell package that holds no coordinate loads
   and writes exactly as before; an older reader refuses `type="coordinate"` with its unknown-type sentence instead of
   dropping the object, which is the one direction the new kind could not be made invisible in.
+- Batch 52 adds one declared parameter and one plugin-private form: `add_device` declares an optional `name` (a script
+  that does not pass it keeps the package's name, so nothing it wrote changes meaning), and a form presents
+  the scene's three creates. No kit signature, layout or enum width changed, so `ROBOTSTUDIO_KIT_ABI_VERSION` stays
+  `6u`; the forms are plugin-private and their registration is undone in `unload()`.
+- Batch 54 replaces that form with the framework's default one: `ProductInputForm` now derives from
+  `gui::CommandParameterDialog` and overrides one hook, and the framework's `CommandParameter` gained two optional
+  fields (`label`, `names_object`). A command's tokens, its statuses and every kit signature are unchanged - the field
+  a user sees is the same value under the same `--name` - so nothing outside the plugin recompiles for a reason other
+  than the framework's own headers (`appfw-command-arguments.md` 9.3).
+- Batch 53 changes one plugin-private virtual only: `RoboticsDocument::applyJointValues()` gained a `JointWrite`
+  argument, so the documents recompile and nothing outside the plugin does - the kit, its ABI (`6u`) and every command
+  are untouched. A caller inside the plugin states `Preview` for the pose a drag is still moving or `Commit` for the
+  gesture's end (`2.30`).
 
 ## 10. References
 
@@ -1790,11 +1920,13 @@ moves the kit ABI to `6u`; two kit cases, the package round trip and the GUI cas
   `RoboticsDocumentTypes`, `DocumentPayloads`, `DocumentOpeners`, `CloseQuestion`), `scene/` (`SceneBuild`, `SceneRenderView`),
   `panels/` (`PanelBase`, `FactRow`, `ProductText`, `JointUnits`, `PanelIcons`, `JointSlider`, `WheelGuard`,
   `SceneObjectTreePanel`, `SceneObjectInfoPanel`, `TeachingPanel`, `LinkListPanel`, `LinkInfoPanel`, `MaterialListPanel`),
-  `forms/` (`LinkIdentityForm`, `JointEditForm`, `GeometryEditForm`), `ribbon/` (`RobotStudioRibbon`,
-  `RobotStudioBackstage`) - the six docks, their one subscription and selection rule, the one fact row they are built
-  from, the one unit vocabulary a joint value is stated in, the one picture each panel offers its toggle and the one
-  wheel rule their numeric controls share; every class declares in a header and defines in its same-named `.cpp` (2.35),
-  and the layers are private include roots of the plugin and of the GUI suite (2.10, 2.17, 2.26, 2.28, 2.29, 2.30, 2.34).
+  `forms/` (`ProductInputForm`, `LinkIdentityForm`, `JointEditForm`, `GeometryEditForm`), `ribbon/`
+  (`RobotStudioRibbon`, `RobotStudioBackstage`) - the one product input form (the framework's declaration form plus the
+  open document's names), the three edit forms a builder page states its values with, the six docks, their one
+  subscription and selection rule, the one fact row they are built from, the one unit vocabulary a joint value is
+  stated in, the one picture each panel offers its toggle and the one wheel rule their numeric controls share; every
+  class declares in a header and defines in its same-named `.cpp` (2.35), and the layers are private include roots of
+  the plugin and of the GUI suite (2.10, 2.17, 2.26, 2.28, 2.29, 2.30, 2.34).
 - `src/apps/meshstudio/`, `src/apps/common`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake` — the composition contract this product follows.
 
 ### 10.2 Documents and ADRs

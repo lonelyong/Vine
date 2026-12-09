@@ -974,6 +974,7 @@ its history marker, an unfixed one states its status.
 - `vk-target-fresh-data-race.md` — vk's readback "no-wait refusal check" read the target record's fields outside any lock, racing the frame body's write of `fresh` (one TSan report); the record became a value snapshot taken under the table lock (`TargetTable::peek`) plus an atomic `fresh`, and the phase-two and frame-body read sites became atomic loads.
 - `kinematics-prismatic-fk-nonidentity-quaternion.md`
 - `kinematics-solveik-end-frame-transform-dropped.md`
+- `kinematics-joint-origin-drops-fixed-transform.md`
 - `kinematics-solveik-guess-ignored.md`
 - `kinematics-state-qstate-root-ignored.md`
 - `kinematics-pieper-joint-type-unvalidated.md`

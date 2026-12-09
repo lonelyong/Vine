@@ -192,6 +192,18 @@ EditResult applyHome(vn::robotics::workcell::MotionDevice& device, vn::robotics:
     return applyQ(device, home, state);
 }
 
+EditResult setHome(vn::robotics::workcell::MotionDevice& device, const vn::robotics::kinematics::Q& q)
+{
+    if (q.empty()) {
+        return { false, false, vn::String(u8"the device has no joint values to store as home") };
+    }
+    if (device.homeQ() == q) {
+        return { true, false, {} };
+    }
+    device.setHomeQ(q);
+    return { true, true, {} };
+}
+
 EditResult addObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
                               const vn::intrusive_ptr<vn::models::Shape>& shape,
                               const GeometryPlacement& placement)

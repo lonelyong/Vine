@@ -44,15 +44,17 @@ std::vector<vn::appfw::CommandParameterSet> RenameObjectCommand::parameterSets()
     set.description = description();
 
     CommandParameter object;
-    object.name        = u8"object";
-    object.kind        = CommandParameterKind::String;
-    object.description = vn::appfw::translate(u8"robotstudio", u8"Object to rename; empty uses the selected object");
+    object.name         = u8"object";
+    object.kind         = CommandParameterKind::String;
+    object.names_object = true;
+    object.description  = vn::appfw::translate(u8"robotstudio", u8"Object to rename; empty uses the selected object");
 
     CommandParameter name;
     name.name        = u8"name";
     name.kind        = CommandParameterKind::String;
     name.position    = 0;
     name.required    = true;
+    name.label       = vn::appfw::translate(u8"robotstudio", u8"New name");
     name.description = vn::appfw::translate(u8"robotstudio", u8"New name of the object");
 
     set.parameters = { object, name };

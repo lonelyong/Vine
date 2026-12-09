@@ -55,7 +55,7 @@ SceneSource WorkcellDocument::sceneSource() const
 }
 
 kit::EditResult WorkcellDocument::applyJointValues(const vn::robotics::workcell::MotionDevice& device,
-                                                   const vn::robotics::kinematics::Q& q)
+                                                   const vn::robotics::kinematics::Q& q, JointWrite write)
 {
     if (workcell_ != nullptr) {
         for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : workcell_->objects()) {
@@ -67,8 +67,22 @@ kit::EditResult WorkcellDocument::applyJointValues(const vn::robotics::workcell:
                 break;
             }
             kit::EditResult result = kit::applyQ(*motion, q, state_);
-            if (result.ok && result.changed) {
-                commitChange();
+            if (!result.ok) {
+                return result;
+            }
+            if (write == JointWrite::Commit) {
+                // The gesture's result is the content: a preview has already moved the state to it, so `changed` only
+                // says this call did not move it again. A gesture that changed nothing records nothing (2.30).
+                const bool gesture_changed = result.changed || preview_pending_;
+                preview_pending_            = false;
+                if (gesture_changed) {
+                    commitChange();
+                }
+            }
+            else if (result.changed) {
+                // The drag's live answer: the picture follows the hand, the document stays as it is.
+                preview_pending_ = true;
+                poseChanged.trigger(*this);
             }
             return result;
         }
@@ -127,8 +141,9 @@ kit::EditResult WorkcellDocument::setVisual(const vn::String& owner, std::size_t
 
 void WorkcellDocument::adoptSourceWorkcell(std::shared_ptr<vn::robotics::workcell::Workcell> workcell)
 {
-    workcell_ = std::move(workcell);
-    state_    = {};
+    workcell_        = std::move(workcell);
+    preview_pending_ = false; // a gesture cannot span the content it was posing
+    state_           = {};
     if (workcell_ != nullptr) {
         state_.setup(workcell_->worldFrame());
     }

@@ -699,3 +699,29 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `CloseRefusal::NotOpen`).
 - The CLI's JSON keeps its `"available"` key (computed from `isAvailable()`), so `--list-commands --json` keeps its
   shape.
+
+## The document host answers through its window (2026-12-09)
+
+- **`MainWindow::centralDocumentHost()` is adoption, not a cast.** `CentralDocumentHost` installs into the docking
+  layout's central slot and calls `MainWindow::adoptDocumentHost(*this)`; the window stores the borrowed pointer and
+  clears it in the host's destructor. Before this, the accessor `dynamic_cast`ed `docks->centralWidget()` at every
+  command dispatch - an answer derived from the layout that went null if the slot held anything else.
+- **The docking manager states its window**: `DockPanelManager::setWindow(MainWindow*)` (was `UIElement*`) stores it
+  and `window()` answers it; the host reaches adoption through that. `GuiApplication::centralDocumentHost()` still
+  answers the host the application BUILT (non-null once constructed), a different subject from the window's adopted
+  host (null before install); both are the same object after install.
+- **A page is detached while hidden, and Qt does the hiding.** `FloatingDocumentWindow::takePage()` calls
+  `setParent(nullptr)`; Qt hides a visible widget as part of that call, so the page is never mapped as a top-level
+  window and the move needs no explicit `hide()` (measured on Qt 6 with the window on screen; removing an explicit
+  `hide()` changes nothing). The `appfw-dock-panels.md` 2.9 black box comes from paths that SHOW the detached widget
+  (the docking library does), which a page move never does. Gate:
+  `DocumentViewTest.MovingAPageBetweenTabAndWindowNeverShowsItAsAWindow` - an application-level `ParentChange` watcher
+  that requires AT LEAST ONE observed detach and ZERO that were visible. The window must be SHOWN first, and the page
+  must be current/visible before the watch starts, or the gate observes nothing.
+- **No host factory exists**: `GuiApplication` builds the default host; a product composes around it
+  (`appfw-document-model.md` D10). Do not add a replacement seam without a product that needs one.
+- Layout: a host ctor still takes `(DocumentManager&, DocumentViewRegistry&, DockPanelManager&)` - 90 test call sites
+  depend on it; the window is reached through the manager instead of through a fourth argument.
+- Plugin ABI is **31u**: `DocumentViewRegistry::create()` returns `std::unique_ptr<DocumentView>`, and the
+  `DockPanelManager::setWindow` signature changed. The view factory stays `std::function<DocumentView*(Document&)>`
+  (ownership passes to the registry) so the ~18 test lambdas that `return new ...` do not change.

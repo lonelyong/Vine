@@ -49,7 +49,7 @@ The framework defines only "a document" (identity + lifetime) and the registrati
 | --- | --- |
 | core SDK (no Qt) | `Document` + `DocumentManager` (type registration with its creation declaration, `create`/`open`/`close`/`current`, three events) |
 | gui SDK | `DocumentView` + `DocumentViewRegistry` + `CentralDocumentHost` |
-| the concrete app (a shell plugin) | decides single vs multiple documents, whether to use the default host, how the areas are laid out |
+| the concrete app (a shell plugin) | composes around the GUI application's default host: whether opening selects, how many documents may be open, what a close refuses; the host itself is built by `GuiApplication` when a window has a docking area |
 | a plugin (a document type) | registers a typeId + a view factory and decides how it is displayed |
 
 One criterion: an app that only opens table documents should not pay for 3D; a multi-document app should not need N devices; a single-document app should not write tab-bar code.
@@ -58,7 +58,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 - `DocumentManager` is one per process, hung on `Application::documentManager()`, created in `initialize()` before plugins load.
 - The manager owns the documents; `current` is one of them or nullptr.
-- The view layer lives in `GuiApplication` only; a view is instantiated per document and `content()` is what goes into the central area.
+- The view layer lives in `GuiApplication` only; a view is instantiated per document and `content()` is what goes into the central area. The host ADOPTS the window whose docking area it installs into, so `MainWindow::centralDocumentHost()` answers the host directly (`2.7`); the GUI application's own accessor answers the host it built, which is the same object once it installs.
 - The central area is a single slot, and `setCentralWidget()` reparents (Qt recreates the native window) ⇒ put a container in it, install it once, and switch pages inside it with a `QStackedWidget`.
 
 ### 2.4 A content document owns the dirty fact and one broadcast (G1, G4, G5)
@@ -182,9 +182,14 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   The host gives each open document one tab (order = the order of opening or dragging, and the bar is hidden when there is only one); `setFloating()` moves the page widget into a top-level window of its own, and `setFloating(..., false)` takes it back.
   **The three places that show something have one source**: `DocumentManager::current()` ⇒ the selected tab / the central content / the view that is `activate()`d, all derived in one place, `syncToCurrentDocument()`. The central area is either the current document's page or an explanation page (no current document / the current document is in its own window / the type has no view), and it never shows a non-current document's page. The tab's context menu offers float / dock / close, and all three are only requests to the manager.
   After the current document closes, the host requests the successor tab in `closed` (a non-empty `QTabBar` cannot express "nothing selected", so this is the only way to keep the two in step).
+  The host ADOPTS its window when it installs into that window's central slot, so `MainWindow::centralDocumentHost()` answers the host itself (nil before adoption) instead of casting the docking layout at every call site (`2.7`).
+  A page that moves between the tab stack and its floating window is detached while hidden (`6.7` below): Qt hides a
+  visible widget as part of `setParent()`, so the page is never mapped as a top-level one (the black box of
+  `appfw-dock-panels.md` 2.9 comes from a path that shows the detached widget); the gate requires every observed detach
+  to have happened while hidden.
 - **Constraints** (C5, C7): a view is instantiated per document; `content()` is what goes into the central area; 2D and 3D both return themselves; a document never enters the docking tree of DockingPanes.
 - **Requirements** (R5, R7): the host owns the view objects and the floating windows, the container owns the page widgets; the tab selection and `DocumentManager`'s current are decided by the manager alone (both sides are "requests", and it selects back).
-- **Acceptance** (T5): `tests/test_gui/DocumentViewTest.cpp` (16 cases, including tabs / floating / activation / invariants / a refused close / the successor after a close / theme following).
+- **Acceptance** (T5): `tests/test_gui/DocumentViewTest.cpp` (17 cases, including tabs / floating / activation / invariants / a refused close / the successor after a close / theme following / the page-move gate).
 - **Caveat** (N5, N6, N7, N8): the central area is a single slot and `setCentralWidget()` reparents; put a container in it, install it once and switch pages inside; the central area never shows a non-current document.
 
 ### 3.1.6 F6 Type metadata / panel
@@ -256,7 +261,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | `DocumentView` | `document()` / `content()` / `activate()` / `deactivate()` | instantiated per document |
 | `DocumentViewRegistry` | type_id → factory | a duplicate / empty id / empty factory is refused |
 | `CentralDocumentHost` | the central page container + the tab bar | one current, three places agreeing; the contract is in the header |
-| `MainWindow::centralDocumentHost()` | the host this window's central area shows, or null while it has taken no area yet | the one answer to "which host belongs to this window"; a panel asks THAT host its own question (`findView(document)`) instead of walking docks → central slot → cast itself |
+| `MainWindow::centralDocumentHost()` | the host that adopted this window when it installed its central area, or null before | the one answer to "which host presents this window's documents"; `GuiApplication::centralDocumentHost()` answers the host the application built (the same object once installed), not the window's current state |
 | `documentCount()` / `documentAt(i)` | a projection of the open set (one tab per document) | order = the order after opening or dragging |
 | `isFloating(doc)` / `setFloating(doc, bool)` | float into its own top-level window / dock back into the central area | not docking: the window has no dock target |
 
@@ -302,7 +307,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | N4 | A view is instantiated per document; switching back reuses the same one and only closing destroys it. |
 | N5 | The central area is a single slot that reparents; the container is installed once. |
 | N6 | A floating window is not a dock pane: it has no dock target and cannot be dragged to an edge or an auto-hide strip; the only way back is the dock button / API / closing the document. |
-| N7 | A page moves once between the tab (`QStackedWidget`) and the floating window: two parent windows exist, never both attached, and `takePage()` detaches it first. |
+| N7 | A page moves once between the tab (`QStackedWidget`) and the floating window: two parent windows exist, never both attached, and the page is detached while hidden - Qt hides a visible widget as part of `setParent()`, and the gate requires every observed top-level transition to have happened while hidden (`appfw-dock-panels.md` 2.9). |
 | N8 | The central area always shows the current document's page or the explanation page; the tab selection, `current()` and the central content never disagree. Activating a floating window is only a `setCurrent()` request. After the current document closes, the host requests the successor tab to become current (closing a non-current document leaves `current` alone). |
 | N9 | `ContentDocument::changed` carries the document as `ContentDocument&`; a typed subscriber casts to its own type, and no type adds a second change signal. |
 | N10 | `save_document_as` asks through `UserIO` rather than a declared parameter: a console prompts, a non-interactive host answers Cancelled and writes nothing, and a script cannot pass the path until the command grows a parameter set. |
@@ -345,6 +350,21 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - How to detect it: with the current document floating, `shownContent()` is the explanation page and `currentView()` is still that document; after docking back, `shownContent()` is its page again.
 - How to prevent it: ask `shownContent()` / `currentView()` for "what is on screen"; never infer it from a tab index or from "the page shown last time".
 
+### 6.7 Moving a page detaches it
+
+- How it fails: a page that is mapped while it is a top-level one dies unpainted when it is reparented again in the
+  same turn - the black box of `appfw-dock-panels.md` 2.9. Moving a page always detaches it (`setParent(nullptr)`; Qt
+  has no reparent in place).
+- How to detect it: an application event filter recording `QEvent::ParentChange` where `isWindow()` holds,
+  `parentWidget()` is null and the widget is not hidden
+  (`DocumentViewTest.MovingAPageBetweenTabAndWindowNeverShowsItAsAWindow`, which also requires that at least one such
+  detach was observed - an empty watch proves nothing).
+- How to prevent it: a page move never SHOWS the page while it is parentless: `setParent(nullptr)` detaches it, and Qt
+  hides a visible widget as part of that call, so the page is never mapped as a window. The gate observes every
+  top-level transition and requires each to have happened while hidden - a future `show()` between the two parents
+  fails it. (An explicit `hide()` before the detach is therefore not needed; measured on Qt 6 with the window on
+  screen.)
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -358,6 +378,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | D7 | Keeping the last docked page in the central area while floating | It produces two "what is current"s: the tab selection, the central content and the command target each say something different; with an explanation page there is one answer (N8). | `../decisions/ADR-2026-10-28-central-area-shows-current-document.md` |
 | D8 | A save-as declared as a command parameter (`path`) | The declaration is static, but the filter and the suggested name are per DOCUMENT TYPE: a declaration carrying one product's suffix would either offer the wrong format or none. The command asks with the type's own answer instead (N10). | `../decisions/ADR-2026-12-07-a-save-as-is-the-document-types-and-the-shell-asks.md` |
 | D9 | `save()` returning a result carrying a sentence | It would change a published signature for a message the type already logs, and every existing type would have to move. The type logs the reason; the command reports the outcome (F8). | same |
+| D10 | A document-host factory per application (a product supplies its own host) | No consumer: the GUI application builds the one default host and both products compose around it; a product that needs another document UI is the trigger to design that seam (`G8`). | — |
 
 ## 8. Tests and Acceptance
 
@@ -367,10 +388,11 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | T2 | type registration / duplicate / empty | same |
 | T3 | opener selection / no copy | `AnOpenerBuildsADocumentFromAPayload…`, `TheFrameworkDoesNotCopyAPayload` |
 | T4 | saving / source | `DocumentTest` |
-| T5 | the view layer / the central host | `tests/test_gui/DocumentViewTest.cpp` (16 cases) |
+| T5 | the view layer / the central host | `tests/test_gui/DocumentViewTest.cpp` (17 cases) |
 | T6 | the type metadata panel | `DocumentManagerDialogTest` |
 | T7 | a content document: clean start, one commit = dirty + one announcement, adoption = clean + one announcement, a save = clean + silence | `tests/test_appfw/ContentDocumentTest.cpp` |
 | T8 | saving as a new source, a refused save-as, the format list, and the file-source spelling | `DocumentTest` (4 cases) + `CliApplicationTest` (2 cases) |
+| T9 | moving a page between the tab stack and its floating window never maps it as a window | `DocumentViewTest.MovingAPageBetweenTabAndWindowNeverShowsItAsAWindow` |
 
 ## 9. Status and Evolution
 
@@ -385,6 +407,8 @@ source only when the write succeeded, and `app_shell`'s `save_document_as` is th
 - `MeshLoader::load()` / `loadMerged()` take a path or a stream and have no `Vfs` entry ⇒ a model file addressed as `Vfs` + virtual path cannot be read.
 - With no panel registry, a plugin can only build and mount a panel itself.
 - Multiple windows are outside this design.
+- The GUI application's document host cannot be replaced: it is built with the main window and a product composes
+  around it (`D10`). The first product that needs another document UI is the trigger for that seam (`G8`).
 
 ### 9.3 Compatibility / migration
 

@@ -371,7 +371,11 @@ TEST(DeviceIOTest, LoadXmlFromFolder)
     EXPECT_EQ(r->links().size(), 3u);
     EXPECT_EQ(r->joints().size(), 2u);
     ASSERT_NE(r->kinematics(), nullptr);
-    EXPECT_EQ(r->kinematics()->ikSolverType(), IKSolverType::Pieper);
+    // The file records `iksolver="Pieper"`, but a two-joint chain cannot satisfy the analytic solver's structural
+    // preconditions: the recorded type is a preference, and the live model uses the solver that can actually solve it.
+    EXPECT_EQ(r->kinematics()->ikSolverType(), IKSolverType::Iterative);
+    ASSERT_NE(r->kinematics()->ikSolver(), nullptr);
+    EXPECT_TRUE(r->kinematics()->ikSolver()->isValid());
     EXPECT_EQ(r->lowerBounds().size(), 2u);
     EXPECT_DOUBLE_EQ(r->lowerBounds()[0], -3.14);
     EXPECT_DOUBLE_EQ(r->upperBounds()[1], 2.0);

@@ -112,11 +112,16 @@ class VN_APPFW_API GuiApplication : public Application {
     raw_ptr<CommandInputFormRegistry> commandInputFormRegistry() const;
 
     /**
-     * @brief Returns the host that shows the current document in the central client area.
+     * @brief Returns the document host this application built for its main window.
      *
-     * The framework's default document GUI behaviour, not an application's: it follows currentChanged/closed and
-     * keeps one view per document instance (see CentralDocumentHost for the contracts). What stays with the
-     * application is policy - whether opening also selects, whether there are tabs, how many documents may be open.
+     * @details
+     * - The framework's default document GUI, not an application's: it follows currentChanged/closed and keeps one
+     *   view per document instance (see CentralDocumentHost for the contracts). What stays with the application is
+     *   policy - whether opening also selects, how many documents may be open, what a close refuses.
+     * - THE APPLICATION'S FACT, not the window's: this answers the host it constructed, whether or not that host has
+     *   taken the central area yet. "Which host is this window presenting documents with right now" is
+     *   `MainWindow::centralDocumentHost()` - the same object once it installs, null before (adoption, see
+     *   MainWindow).
      *
      * @return The host, owned by this application and following its lifetime; nullptr when the main window has no dock
      *         panel manager to install the document container into (the window itself is always built).

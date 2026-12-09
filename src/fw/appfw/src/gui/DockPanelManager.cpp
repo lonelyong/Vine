@@ -8,6 +8,7 @@
 #include <QWidget>
 
 #include <vine/appfw/gui/DockPanel.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/UIElement.hpp>
 #include <vine/logging/Log.hpp>
 
@@ -76,6 +77,9 @@ struct DockPanelManager::Impl {
     std::unique_ptr<DockingPaneManager> dockingMgr;
     std::unique_ptr<UIElement>          rootElement;
 
+    /// The window panes dock into; borrowed, set by setWindow() from MainWindow's constructor.
+    MainWindow* window = nullptr;
+
     /// What was last installed through setCentralWidget(); borrowed, never deleted here.
     UIElement* central = nullptr;
 };
@@ -88,7 +92,7 @@ DockPanelManager::DockPanelManager()
 
 DockPanelManager::~DockPanelManager() = default;
 
-void DockPanelManager::setWindow(UIElement* wnd)
+void DockPanelManager::setWindow(MainWindow* wnd)
 {
     // qobject_cast, not static_cast: a UIElement whose impl is not a QWidget must not be reinterpreted as one.
     auto* widget = wnd != nullptr ? qobject_cast<QWidget*>(wnd->impl()) : nullptr;
@@ -97,7 +101,13 @@ void DockPanelManager::setWindow(UIElement* wnd)
         return;
     }
 
+    d->window = wnd;
     d->dockingMgr->setMainWindow(widget);
+}
+
+raw_ptr<MainWindow> DockPanelManager::window() const
+{
+    return d->window;
 }
 
 void DockPanelManager::setCentralWidget(UIElement* widget)

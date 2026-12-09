@@ -44,9 +44,10 @@ std::vector<vn::appfw::CommandParameterSet> RemoveLinkCommand::parameterSets() c
     set.description = description();
 
     CommandParameter link;
-    link.name        = u8"link";
-    link.kind        = CommandParameterKind::String;
-    link.description = vn::appfw::translate(u8"robotstudio", u8"Link to remove; empty uses the selected link");
+    link.name         = u8"link";
+    link.kind         = CommandParameterKind::String;
+    link.names_object = true;
+    link.description  = vn::appfw::translate(u8"robotstudio", u8"Link to remove; empty uses the selected link");
 
     set.parameters = { link };
     return { set };

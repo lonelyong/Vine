@@ -73,21 +73,25 @@ std::vector<vn::appfw::CommandParameterSet> AddLinkCommand::parameterSets() cons
     name.kind        = CommandParameterKind::String;
     name.position    = 0;
     name.required    = true;
+    name.label       = vn::appfw::translate("robotstudio", "Name");
     name.description = vn::appfw::translate("robotstudio", "Name of the new link");
 
     // Three facts, and only creation-time ones: what the link is called, which link carries it, and how that
     // connection moves. The joint's axis, limits and pose belong to `set_joint` (the Joint page and its form), so a
     // builder does not have to place a link before it exists (3.15, G1).
     CommandParameter parent;
-    parent.name        = u8"parent";
-    parent.kind        = CommandParameterKind::String;
-    parent.description = vn::appfw::translate(
+    parent.name         = u8"parent";
+    parent.kind         = CommandParameterKind::String;
+    parent.names_object = true;
+    parent.label        = vn::appfw::translate("robotstudio", "Parent");
+    parent.description  = vn::appfw::translate(
       "robotstudio", "Parent link; empty uses the selected link, else the base link");
 
     CommandParameter joint;
     joint.name          = u8"joint";
     joint.kind          = CommandParameterKind::Choice;
     joint.default_value = CommandValue(u8"fixed");
+    joint.label         = vn::appfw::translate("robotstudio", "Joint");
     joint.description   = vn::appfw::translate("robotstudio", "Joint kind the new link hangs on");
     joint.choices       = { vn::String(u8"fixed"), vn::String(u8"revolute"), vn::String(u8"prismatic") };
 

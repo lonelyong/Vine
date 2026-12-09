@@ -55,8 +55,11 @@ SceneSource DeviceDocument::sceneSource() const
 }
 
 kit::EditResult DeviceDocument::applyJointValues(const vn::robotics::workcell::MotionDevice& device,
-                                                 const vn::robotics::kinematics::Q& q)
+                                                 const vn::robotics::kinematics::Q& q, JointWrite write)
 {
+    // A device has no content a pose could change, so a drag and a release are the same answer for this format.
+    static_cast<void>(write);
+
     auto* motion = device_ != nullptr ? dynamic_cast<vn::robotics::workcell::MotionDevice*>(device_.get()) : nullptr;
     if (motion == nullptr || motion != &device) {
         return { false, false, vn::String(u8"the device is not this document's device") };

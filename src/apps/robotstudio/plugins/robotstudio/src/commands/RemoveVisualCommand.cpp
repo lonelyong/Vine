@@ -55,9 +55,10 @@ std::vector<vn::appfw::CommandParameterSet> RemoveVisualCommand::parameterSets()
     visual.description = vn::appfw::translate(u8"robotstudio", u8"Visual geometry index in the owner (0 is the first)");
 
     CommandParameter owner;
-    owner.name        = u8"owner";
-    owner.kind        = CommandParameterKind::String;
-    owner.description = vn::appfw::translate(
+    owner.name         = u8"owner";
+    owner.kind         = CommandParameterKind::String;
+    owner.names_object = true;
+    owner.description  = vn::appfw::translate(
       u8"robotstudio", u8"Link (a device) or scene object (a scene) that loses the geometry; empty uses the selection");
 
     set.parameters = { visual, owner };

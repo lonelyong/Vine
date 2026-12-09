@@ -161,14 +161,16 @@ src/apps/<id>/
 
 ### 2.6 The shared shell owns the frame; the product contributes by id and role (G2, G4, G6)
 
-- **What**: `app_shell` builds the main window, the shell's Render/Plugins/Help tabs, the Backstage, the console dock and
-  the open/save/close document commands. A product declares `app_shell` as a plugin dependency and contributes:
+- **What**: `GuiApplication` builds the main window and the default document host; `app_shell` contributes the shell's
+  Render/Plugins/Help tabs, the Backstage, the console dock and the open/save/close document commands. A product
+  declares `app_shell` as a plugin dependency and contributes:
   a ribbon tab placed after `vine.tab.render`, and Backstage pages with a role (`Open`, `Export`) and a provider name so
   `removePages(provider)` withdraws exactly its own pages.
 - **Why**: the shell is the frame every product shares; copying it would fork the menu, the document host and the
   command UI. Placement by id/role means a product never depends on load order, and a page's provider is the identity a
   reload uses to withdraw it (`appfw-backstage.md` §2.9 / F13).
-- **Boundary**: the shell owns the frame and the document host; the product owns its content. A host without a main
+- **Boundary**: the GUI application owns the frame and the default document host (`GuiApplication` builds it; the shell
+  composes its menus and panels around it); the product owns its content. A host without a main
   window builds no frame and reaches the same commands through `CommandManager`.
 
 ### 2.7 A capability decides what a plugin builds, not a window cast (G4, G6)

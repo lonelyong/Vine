@@ -13985,7 +13985,7 @@ vn::appfw::CommandParameterSet singleSet(const vn::appfw::CommandParameter& para
 /**
  * @brief A product form for the collector cases: records the request's target and answers a prepared value.
  *
- * It plays the part `robotstudio`'s `AddLinkForm` plays - a form a product registered for a command - so the collector's
+ * It plays the part `robotstudio`'s `ProductInputForm` plays - a form a product registered for a command - so the collector's
  * preference, its one answer and its release can be driven without a real command or document.
  */
 class RecordingForm final : public guifw::CommandInputForm {
@@ -14023,6 +14023,25 @@ class RecordingForm final : public guifw::CommandInputForm {
   private:
     AnswerHandler handler_;
     bool          asked_{ false };
+};
+
+/**
+ * @brief A generated form whose target states object names: the one hook a product overrides, driven by one case.
+ */
+class NamedObjectsDialog final : public guifw::CommandParameterDialog {
+    VN_OBJECT_META(NamedObjectsDialog, guifw::CommandParameterDialog)
+
+  public:
+    NamedObjectsDialog()
+      : guifw::CommandParameterDialog(nullptr)
+    {}
+
+  protected:
+    [[nodiscard]] std::vector<vn::String> objectNames() const override
+    {
+        // 目标说得出哪些名字，行里就只有哪些名字：场景给对象，定义给 link，具体是宿主的事。
+        return { vn::String(u8"base"), vn::String(u8"arm") };
+    }
 };
 
 } // namespace
@@ -14119,6 +14138,63 @@ TEST(CommandParameterDialogTest, AnOptionalChoiceWithoutADefaultCanStayUnset)
     const auto arguments = waitForAnswer(dialog);
     ASSERT_TRUE(arguments.has_value());
     EXPECT_TRUE(arguments->tokens().empty()) << "没选 = 不给这个参数";
+}
+
+// 声明同时给出 label 与 description：label 做行题，description 进输入框的占位提示——一个词、一个句子，各在其位。
+TEST(CommandParameterDialogTest, ALabelCaptionsTheRowAndTheDescriptionFillsThePlaceholder)
+{
+    vn::appfw::CommandParameter parent;
+    parent.name        = u8"parent";
+    parent.kind        = vn::appfw::CommandParameterKind::String;
+    parent.label       = u8"Parent";
+    parent.description = u8"Object to mount on; empty mounts on the world frame";
+
+    guifw::CommandParameterDialog dialog;
+    dialog.setDeclaration(u8"Mount", { singleSet(parent) });
+
+    QDialog* const root = dialog.impl<QDialog>();
+    ASSERT_NE(root, nullptr);
+
+    bool captioned = false;
+    for (QLabel* label : root->findChildren<QLabel*>()) {
+        captioned = captioned || label->text() == QStringLiteral("Parent");
+    }
+    EXPECT_TRUE(captioned) << "行题是 label，不是整句 description";
+
+    const QList<QLineEdit*> edits = root->findChildren<QLineEdit*>();
+    ASSERT_EQ(edits.size(), 1);
+    EXPECT_EQ(edits.front()->placeholderText(), QStringLiteral("Object to mount on; empty mounts on the world frame"))
+      << "空值的含义由声明给出，字段只负责显示它";
+}
+
+// `names_object` 的行列出目标自己给出的名字：候选由宿主回答，表单只负责列出来，并在可选时留一个"未设置"。
+TEST(CommandParameterDialogTest, ANamedObjectRowOffersTheNamesTheTargetStates)
+{
+    vn::appfw::CommandParameter parent;
+    parent.name         = u8"parent";
+    parent.kind         = vn::appfw::CommandParameterKind::String;
+    parent.names_object = true;
+
+    NamedObjectsDialog dialog;
+    dialog.setDeclaration(u8"Mount", { singleSet(parent) });
+
+    QDialog* const root = dialog.impl<QDialog>();
+    ASSERT_NE(root, nullptr);
+    auto* combo = root->findChild<QComboBox*>();
+    ASSERT_NE(combo, nullptr) << "目标能给出名字时，这一行是下拉而不是文本框";
+    ASSERT_EQ(combo->count(), 3) << "未设置 + 目标给出的两个名字";
+    EXPECT_EQ(fromQString(combo->itemText(0)), vn::appfw::translate("appfw", "(Not set)"));
+    EXPECT_EQ(combo->itemText(1), QStringLiteral("base"));
+    EXPECT_EQ(combo->itemText(2), QStringLiteral("arm"));
+
+    // 选中的名字照原样送出，值仍是声明说的 String：命名对象是一种取值来源，不是另一种值。
+    combo->setCurrentIndex(2);
+    clickOkWhenShown(dialog);
+    const auto arguments = waitForAnswer(dialog);
+    ASSERT_TRUE(arguments.has_value());
+    ASSERT_EQ(arguments->tokens().size(), 2u);
+    EXPECT_EQ(arguments->tokens()[0], vn::String(u8"--parent"));
+    EXPECT_EQ(arguments->tokens()[1], vn::String(u8"arm"));
 }
 
 // 多拼写：选中的那一套自己报出判别词，派发才能选中同一套去校验（fromValues 没有判别词）。

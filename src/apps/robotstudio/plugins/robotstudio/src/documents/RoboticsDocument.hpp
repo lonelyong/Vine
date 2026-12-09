@@ -43,6 +43,25 @@ struct SceneSource {
 };
 
 /**
+ * @brief What one joint write is for: the pose a hand is still moving, or the edit a finished gesture makes.
+ *
+ * @details
+ * - `Preview` is a drag's live answer: the state moves so the picture follows the hand, and the document writes
+ *   nothing - a scene stays clean and does not rebuild its scene graph per mouse move (`G10`, `2.30`).
+ * - `Commit` is the end of a gesture, and the DOCUMENT's format decides what that means: a scene's package stores
+ *   joint values, so it is content; a standalone device's does not, so it is view state (`2.7`, `2.11`).
+ * - The two are one call and one parameter because they are one write with one meaning chosen by the caller; a second
+ *   verb would be a second path to the same state (`G1`).
+ */
+enum class JointWrite
+{
+    /// Follow the hand: pose the state, keep the document as it is.
+    Preview,
+    /// The gesture ended: the document's own format decides what the write changes.
+    Commit,
+};
+
+/**
  * @brief A document whose content is a posed robot scene.
  *
  * @details
@@ -97,21 +116,24 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      * @brief Poses one motion device of this document, and announces what this document's FORMAT makes of the write.
      *
      * @details
-     * - A SCENE'S JOINT VALUES ARE CONTENT: its package stores home and current q, so the write marks the scene dirty
+     * - A SCENE'S JOINT VALUES ARE CONTENT: its package stores home and current q, so a `Commit` marks the scene dirty
      *   and fires `changed` once - "what changed is what a save writes" decided in one place (2.7).
-     * - A STANDALONE DEVICE'S JOINT VALUES ARE VIEW STATE: `.rsdev` stores the definition only, so the write leaves
-     *   the document clean and fires `poseChanged` instead. A view answers that by re-posing the nodes it already
-     *   built (`reposeScene`), which is what makes dragging a slider cheap (`G10`).
+     * - A PREVIEW NEVER WRITES: it poses the state and fires `poseChanged`, so a drag moves the picture without
+     *   rebuilding it or dirtying the document; the release is the one `Commit` that gesture makes (2.30, `G10`).
+     * - A STANDALONE DEVICE'S JOINT VALUES ARE VIEW STATE: `.rsdev` stores the definition only, so both flavours leave
+     *   the document clean and fire `poseChanged` - a view answers that by re-posing the nodes it already built
+     *   (`reposeScene`).
      * - The count check, the bounds and the "same values" answer belong to `kit::applyQ`; this class only decides what
      *   the result means for the document (`G1`, `G6`).
      *
      * @param device A motion device of this document's scene, taken from `sceneSource().objects`; one that belongs to
      *               another document is refused and changes nothing.
      * @param q      The joint values, one per degree of freedom, in `Device::joints()` order.
+     * @param write  Whether the hand is still moving (`Preview`) or the gesture ended (`Commit`).
      * @return Whether the state changed, and the sentence to show when it did not.
      */
     [[nodiscard]] virtual kit::EditResult applyJointValues(const vn::robotics::workcell::MotionDevice& device,
-                                                          const vn::robotics::kinematics::Q& q) = 0;
+                                                          const vn::robotics::kinematics::Q& q, JointWrite write) = 0;
 
     /**
      * @brief Appends one collision body to a rigid-body owner of THIS document.

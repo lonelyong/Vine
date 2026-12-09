@@ -17,11 +17,21 @@ VN_APPFWGUI_NS_BEGIN
  *
  * @details
  * - The declaration is the form: one row per `CommandParameter` of the chosen `CommandParameterSet`, labelled by the
- *   parameter's description, pre-filled from its default, and edited with the widget its kind names - a text field
- *   for `String`, a whole-number field for `Integer`, a number field for `Double`, an `x,y,z` field for `Point3d`, a
- *   drop-down of the declared `choices` for `Choice`, and a path field with a Browse button for `File` and
- *   `Directory` - a `File` whose `require_existing` is false opens a SAVE dialog, since the command writes that path.
- *   A declaration with several sets puts a set drop-down above the rows.
+ *   parameter's `label` (else its description), pre-filled from its default, and edited with the widget its kind
+ *   names - a text field for `String`, a whole-number field for `Integer`, a number field for `Double`, an `x,y,z`
+ *   field for `Point3d`, a drop-down of the declared `choices` for `Choice`, and a path field with a Browse button for
+ *   `File` and `Directory` - a `File` whose `require_existing` is false opens a SAVE dialog, since the command writes
+ *   that path. A `String` that `names_object` is a drop-down of the target's own names when the host answers any
+ *   (`objectNames()`), and a text field otherwise. A declaration with several sets puts a set drop-down above the
+ *   rows.
+ * - ONE HOST HOOK: `objectNames()` is the only thing a host adds to the declaration's form, and it exists because the
+ *   candidate names are a fact of the OPEN document, which the declaration may not carry (`D16`). Everything else a
+ *   product's form would be tempted to restate - the fields, the tokens, the blank-required refusal, the "answer
+ *   exactly once" rule - is here, so a product form is a subclass with one override and no copy of this logic (`G1`,
+ *   `G7`).
+ * - A CAPTION IS A WORD, A DESCRIPTION A SENTENCE: a row shows `label` as its caption and, when the declaration states
+ *   both, the description as the field's placeholder - which is where "what an empty value means" belongs (a blank
+ *   name field says "empty keeps the package's name" without this form inventing a second sentence).
  * - What the form produces is a `CommandArguments` in the text entry's shape: the chosen set's discriminant (unless
  *   it is the default one) followed by `--name value` pairs, the values written with `CommandValue::toString()`.
  *   Dispatch validates that record against the same declaration, so the form adds no second grammar - it only turns
@@ -79,6 +89,24 @@ class VN_APPFW_API CommandParameterDialog : public CommandInputForm {
      * @param handler Called once with the arguments to dispatch, or `std::nullopt` when the user cancelled.
      */
     void askModeless(AnswerHandler handler) override;
+
+  protected:
+    /**
+     * @brief The names a `names_object` parameter may take: what the target document calls its own objects.
+     *
+     * @details
+     * - A SCENE OFFERS ITS OBJECTS, A DEFINITION ITS LINKS, and the document type decides - so the answer is a fact of
+     *   the TARGET, never of the declaration, which is cached at registration and may not name the state of an open
+     *   document (`D16`).
+     * - THE BASE NAMES NONE, and a form that names none asks for the value as text: the console, a headless turn and a
+     *   host that has not overridden this keep working, and the command's own resolution is what accepts or refuses a
+     *   typed name (`G4`).
+     * - The form asks this while it builds its rows, so the answer describes the document AS IT IS THEN; a form lives
+     *   for one read, and a set change rebuilds from the same declaration rather than caching a list.
+     *
+     * @return The names to offer, in the order a user reads them; empty when this form can offer none.
+     */
+    [[nodiscard]] virtual std::vector<vn::String> objectNames() const;
 
   private:
     void rebuild();

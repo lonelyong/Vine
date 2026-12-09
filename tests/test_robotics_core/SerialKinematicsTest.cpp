@@ -242,6 +242,37 @@ TEST(SerialKinematicsTest, InterspersedFixedFrameAccumulatesIntoOrigin)
     EXPECT_EQ(solver_dofs[1].axis, (Vec3d{ 0.0, 0.0, 1.0 }));
 }
 
+TEST(SerialKinematicsTest, AJointsOwnFixedTransformIsPartOfItsOrigin)
+{
+    Frame     base;
+    TestJoint joint(1);
+    Frame     tool;
+    base.addChild(&joint);
+    joint.addChild(&tool);
+
+    // A joint's `<origin>` is its zero offset: `Joint::transform()` composes it before the dof origin, so the solver's
+    // chain must carry it too. A fixture that stores its offsets here used to solve nothing at all.
+    Isometry3d joint_tf;
+    joint_tf.translation = Point3d{ 0.0, 0.0, 100.0 };
+    joint.setFixedTransform(joint_tf);
+
+    SerialKinematics kin(&base, &tool);
+    ASSERT_EQ(kin.dof(), 1u);
+    ASSERT_NE(kin.ikSolver(), nullptr);
+    const auto& solver_dofs = kin.ikSolver()->dofs();
+    ASSERT_EQ(solver_dofs.size(), 1u);
+    expectNear(solver_dofs[0].origin, joint_tf);
+
+    // The round trip is the proof: the solver's chain is the chain the frames pose.
+    State state;
+    state.setup(&base);
+    const Q q_known{ 0.7 };
+    kin.setQ(q_known, state);
+    const Isometry3d     target    = Frame::frameInWorld(&tool, state);
+    const std::vector<Q> solutions = kin.solveIK(target);
+    ASSERT_FALSE(solutions.empty());
+}
+
 TEST(SerialKinematicsTest, FixedToolFrameAfterTheLastJointIsCompensated)
 {
     Frame     base;

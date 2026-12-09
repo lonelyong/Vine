@@ -66,7 +66,11 @@ enum class CommandParameterKind : std::uint8_t
  * - `required` means every call must provide it; a required parameter has no default, and registration
  *   refuses the pair.
  * - For `File` / `Directory`, `extensions` and `require_existing` describe the picker a host shows; they never
- *   change validation (the command still decides whether the answer is usable).
+ *   change validation (the command still decides whether the answer is usable). `names_object` is that same kind of
+ *   fact for a text value that names something the target document owns (2.14's sibling).
+ * - A field is DISPLAY DATA unless it says otherwise: `label`, `description`, `choices`, `extensions`,
+ *   `require_existing` and `names_object` are what a host draws and offers, and no two of them may disagree with the
+ *   value's kind or with the command body's rule.
  */
 struct CommandParameter
 {
@@ -91,6 +95,14 @@ struct CommandParameter
     /// Human-readable text: the prompt of a generated prompt and the usage line.
     String description;
 
+    /// The short caption a form puts beside the field ("Name", "Parent"); empty = the description.
+    ///
+    /// A caption is a word and a description is a sentence, so one value cannot serve both: a form that showed the
+    /// description as its caption would wrap a sentence into a label column. A host shows the caption as the row's
+    /// label and, when both are stated, the description as the field's placeholder, which is where "what an empty
+    /// value means" belongs.
+    String label;
+
     /// Accepted spellings for CommandParameterKind::Choice, in canonical order; empty otherwise.
     std::vector<String> choices;
 
@@ -103,6 +115,15 @@ struct CommandParameter
     /// not demand the file be there, an open dialog does) and to name the value in the usage line. The framework
     /// never checks it, exactly like `extensions`; a path the command writes is a `File` like any other.
     bool require_existing{ true };
+
+    /// Whether the value is the NAME of one of the target document's own objects (a scene's objects, a definition's
+    /// links), so a host may offer those names instead of asking for text.
+    ///
+    /// The value stays a `String` in the grammar and in the record: what this field adds is the set a form can
+    /// enumerate, which the declaration cannot carry because it is a fact of the OPEN document (`D16`). A host that
+    /// knows no names asks for text, which is what the console and a headless turn do. The framework never checks the
+    /// name against the document; the command resolves it and refuses one the document does not carry.
+    bool names_object{ false };
 };
 
 /**

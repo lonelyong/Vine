@@ -48,12 +48,15 @@ std::vector<vn::appfw::CommandParameterSet> AddCoordinateCommand::parameterSets(
     name.kind        = CommandParameterKind::String;
     name.position    = 0;
     name.required    = true;
+    name.label       = vn::appfw::translate(u8"robotstudio", u8"Name");
     name.description = vn::appfw::translate(u8"robotstudio", u8"Name of the coordinate; it is the object's identity");
 
     CommandParameter parent;
-    parent.name        = u8"parent";
-    parent.kind        = CommandParameterKind::String;
-    parent.description = vn::appfw::translate(u8"robotstudio", u8"Object to mount on; empty mounts on the world frame");
+    parent.name         = u8"parent";
+    parent.kind         = CommandParameterKind::String;
+    parent.names_object = true;
+    parent.label        = vn::appfw::translate(u8"robotstudio", u8"Parent");
+    parent.description  = vn::appfw::translate(u8"robotstudio", u8"Object to mount on; empty mounts on the world frame");
 
     set.parameters = { name, parent };
     return { set };

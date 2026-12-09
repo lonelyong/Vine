@@ -44,10 +44,11 @@ std::vector<vn::appfw::CommandParameterSet> RemoveObjectCommand::parameterSets()
     set.description = description();
 
     CommandParameter object;
-    object.name        = u8"object";
-    object.kind        = CommandParameterKind::String;
-    object.position    = 0;
-    object.description = vn::appfw::translate(u8"robotstudio", u8"Object to remove; empty uses the selected object");
+    object.name         = u8"object";
+    object.kind         = CommandParameterKind::String;
+    object.position     = 0;
+    object.names_object = true;
+    object.description  = vn::appfw::translate(u8"robotstudio", u8"Object to remove; empty uses the selected object");
 
     set.parameters = { object };
     return { set };
