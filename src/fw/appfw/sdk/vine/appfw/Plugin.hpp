@@ -207,11 +207,11 @@
  * registry). The changed exported signatures rebuild every plugin.
  *
  * 32u: a parameter declares the values it accepts. `CommandParameter` gained `constraint`, an optional
- * `ParameterConstraint` carrying a `TextConstraint` (grapheme length, whole-value pattern) or a `NumberInterval`
- * (bounds with excluded ends), with `NumberBound` beside them. Dispatch checks it once on the converted value, a
- * declaration that contradicts its kind or its default is refused at registration, and usage, help and the generated
- * form read it. Every declared table crosses the boundary by value, so every plugin is rebuilt; a command that states
- * no constraint behaves exactly as before.
+ * `CommandParameterConstraint` carrying a `CommandTextConstraint` (grapheme length, whole-value pattern) or a
+ * `CommandNumberInterval` (bounds with excluded ends), with `CommandNumberBound` beside them. Dispatch checks it once
+ * on the converted value, a declaration that contradicts its kind or its default is refused at registration, and
+ * usage, help and the generated form read it. Every declared table crosses the boundary by value, so every plugin is
+ * rebuilt; a command that states no constraint behaves exactly as before.
  *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about

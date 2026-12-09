@@ -126,7 +126,7 @@ namespace
  * @param interval Declared interval.
  * @return The complement; empty when the interval admits every value, which is nothing to append.
  */
-String intervalPhrase(const NumberInterval& interval)
+String intervalPhrase(const CommandNumberInterval& interval)
 {
     const auto numberText = [](double value) { return vn::format(u8"{}", value); };
     if (interval.lower.has_value() && interval.upper.has_value()) {
@@ -152,7 +152,7 @@ String intervalPhrase(const NumberInterval& interval)
  * @param constraint Declared text shape.
  * @return The complement; empty when it admits every text, which is nothing to append.
  */
-String lengthPhrase(const TextConstraint& constraint)
+String lengthPhrase(const CommandTextConstraint& constraint)
 {
     const auto countText = [](int value) { return String::fromUtf8(std::to_string(value)); };
     String     text;
@@ -182,14 +182,14 @@ String parameterExpectation(const CommandParameter& parameter)
     if (!parameter.constraint.has_value()) {
         return text;
     }
-    if (const auto* text_constraint = std::get_if<TextConstraint>(&*parameter.constraint)) {
+    if (const auto* text_constraint = std::get_if<CommandTextConstraint>(&*parameter.constraint)) {
         const String phrase = lengthPhrase(*text_constraint);
         if (!phrase.empty()) {
             text += String(u8" ") + phrase;
         }
         return text;
     }
-    const String phrase = intervalPhrase(std::get<NumberInterval>(*parameter.constraint));
+    const String phrase = intervalPhrase(std::get<CommandNumberInterval>(*parameter.constraint));
     if (!phrase.empty()) {
         text += String(u8" ") + phrase;
     }
@@ -203,7 +203,7 @@ String constraintProblem(const CommandParameter& parameter, const CommandValue& 
     }
 
     bool fits = true;
-    if (const auto* text_constraint = std::get_if<TextConstraint>(&*parameter.constraint)) {
+    if (const auto* text_constraint = std::get_if<CommandTextConstraint>(&*parameter.constraint)) {
         if (const String* text = value.stringValue()) {
             if (text_constraint->min_length.has_value() || text_constraint->max_length.has_value()) {
                 const int count = graphemeCount(*text);
@@ -218,7 +218,7 @@ String constraintProblem(const CommandParameter& parameter, const CommandValue& 
         }
     }
     else {
-        const NumberInterval& interval = std::get<NumberInterval>(*parameter.constraint);
+        const CommandNumberInterval& interval = std::get<CommandNumberInterval>(*parameter.constraint);
         double                number   = 0.0;
         bool                  numeric  = false;
         if (const int* integer = value.integerValue()) {
@@ -231,11 +231,11 @@ String constraintProblem(const CommandParameter& parameter, const CommandValue& 
         }
         if (numeric) {
             if (interval.lower.has_value()) {
-                const NumberBound& lower = *interval.lower;
+                const CommandNumberBound& lower = *interval.lower;
                 fits                     = lower.excluded ? number > lower.value : number >= lower.value;
             }
             if (fits && interval.upper.has_value()) {
-                const NumberBound& upper = *interval.upper;
+                const CommandNumberBound& upper = *interval.upper;
                 fits                     = upper.excluded ? number < upper.value : number <= upper.value;
             }
         }
@@ -439,7 +439,7 @@ String constraintDeclarationProblem(const CommandParameter& parameter)
     if (!parameter.constraint.has_value()) {
         return {};
     }
-    if (const auto* text_constraint = std::get_if<TextConstraint>(&*parameter.constraint)) {
+    if (const auto* text_constraint = std::get_if<CommandTextConstraint>(&*parameter.constraint)) {
         if (parameter.kind != CommandParameterKind::String) {
             return String(u8"parameter '") + parameter.name + u8"' declares a text constraint but is not a String";
         }
@@ -459,11 +459,11 @@ String constraintDeclarationProblem(const CommandParameter& parameter)
         return {};
     }
 
-    const NumberInterval& interval = std::get<NumberInterval>(*parameter.constraint);
+    const CommandNumberInterval& interval = std::get<CommandNumberInterval>(*parameter.constraint);
     if (parameter.kind != CommandParameterKind::Integer && parameter.kind != CommandParameterKind::Double) {
         return String(u8"parameter '") + parameter.name + u8"' declares a numeric interval but is not numeric";
     }
-    const auto boundProblem = [&parameter](const NumberBound& bound, const char* side) -> String {
+    const auto boundProblem = [&parameter](const CommandNumberBound& bound, const char* side) -> String {
         if (!std::isfinite(bound.value)) {
             return String(u8"parameter '") + parameter.name + u8"' declares a non-finite " + String::fromUtf8(side) + u8" bound";
         }

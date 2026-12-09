@@ -1119,8 +1119,8 @@ TEST(DocumentTest, CreationValuesObeyTheDeclaredConstraint)
       .name       = u8"count",
       .kind       = vn::appfw::CommandParameterKind::Integer,
       .required   = true,
-      .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 1.0, false },
-                                               .upper = vn::appfw::NumberBound{ 4.0, false } },
+      .constraint = vn::appfw::CommandNumberInterval{ .lower = vn::appfw::CommandNumberBound{ 1.0, false },
+                                               .upper = vn::appfw::CommandNumberBound{ 4.0, false } },
     });
     registration.create = [&made](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
         ++made;

@@ -236,42 +236,42 @@ class InvalidDeclarationCommand : public vn::appfw::Command {
         case 6: // A text constraint on a parameter that is not a String.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
                                                                            .kind       = CommandParameterKind::Integer,
-                                                                           .constraint = vn::appfw::TextConstraint{ .min_length = 1 } } } } };
+                                                                           .constraint = vn::appfw::CommandTextConstraint{ .min_length = 1 } } } } };
         case 7: // A numeric interval on a String parameter.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
                                                                            .kind       = CommandParameterKind::String,
-                                                                           .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 0.0 } } } } } };
+                                                                           .constraint = vn::appfw::CommandNumberInterval{ .lower = vn::appfw::CommandNumberBound{ 0.0 } } } } } };
         case 8: // A lower bound above its upper bound.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
                                                                            .kind       = CommandParameterKind::Double,
-                                                                           .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 2.0 },
-                                                                                                                     .upper = vn::appfw::NumberBound{ 1.0 } } } } } };
+                                                                           .constraint = vn::appfw::CommandNumberInterval{ .lower = vn::appfw::CommandNumberBound{ 2.0 },
+                                                                                                                     .upper = vn::appfw::CommandNumberBound{ 1.0 } } } } } };
         case 9: // Both bounds excluded at the same value: an empty interval.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
                                                                            .kind       = CommandParameterKind::Double,
-                                                                           .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 1.0, true },
-                                                                                                                     .upper = vn::appfw::NumberBound{ 1.0, true } } } } } };
+                                                                           .constraint = vn::appfw::CommandNumberInterval{ .lower = vn::appfw::CommandNumberBound{ 1.0, true },
+                                                                                                                     .upper = vn::appfw::CommandNumberBound{ 1.0, true } } } } } };
         case 10: // A pattern that does not compile.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
                                                                             .kind       = CommandParameterKind::String,
-                                                                            .constraint = vn::appfw::TextConstraint{ .pattern = u8"[" } } } } };
+                                                                            .constraint = vn::appfw::CommandTextConstraint{ .pattern = u8"[" } } } } };
         case 11: // A length range whose maximum is below its minimum.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
                                                                             .kind       = CommandParameterKind::String,
-                                                                            .constraint = vn::appfw::TextConstraint{ .min_length = 5, .max_length = 2 } } } } };
+                                                                            .constraint = vn::appfw::CommandTextConstraint{ .min_length = 5, .max_length = 2 } } } } };
         case 12: // A fractional bound on an Integer parameter.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
                                                                             .kind       = CommandParameterKind::Integer,
-                                                                            .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 1.5 } } } } } };
+                                                                            .constraint = vn::appfw::CommandNumberInterval{ .lower = vn::appfw::CommandNumberBound{ 1.5 } } } } } };
         case 13: // A default outside the declared constraint.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name          = u8"x",
                                                                             .kind          = CommandParameterKind::Double,
                                                                             .default_value = CommandValue(0.0),
-                                                                            .constraint    = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 0.0, true } } } } } };
+                                                                            .constraint    = vn::appfw::CommandNumberInterval{ .lower = vn::appfw::CommandNumberBound{ 0.0, true } } } } } };
         case 14: // A numeric interval on a Point3d parameter.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
                                                                             .kind       = CommandParameterKind::Point3d,
-                                                                            .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 0.0 } } } } } };
+                                                                            .constraint = vn::appfw::CommandNumberInterval{ .lower = vn::appfw::CommandNumberBound{ 0.0 } } } } } };
         default: // Duplicate positions in one set.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .kind = CommandParameterKind::Double, .position = 0 },
                                                             CommandParameter{ .name = u8"y", .kind = CommandParameterKind::Double, .position = 0 } } } };
@@ -315,9 +315,9 @@ class ConstrainedProbeCommand : public vn::appfw::Command {
         using vn::appfw::CommandParameter;
         using vn::appfw::CommandParameterKind;
         using vn::appfw::CommandParameterSet;
-        using vn::appfw::NumberBound;
-        using vn::appfw::NumberInterval;
-        using vn::appfw::TextConstraint;
+        using vn::appfw::CommandNumberBound;
+        using vn::appfw::CommandNumberInterval;
+        using vn::appfw::CommandTextConstraint;
 
         return {
             CommandParameterSet{ .parameters = {
@@ -325,18 +325,18 @@ class ConstrainedProbeCommand : public vn::appfw::Command {
                                                        .kind       = CommandParameterKind::Double,
                                                        .position   = 0,
                                                        .required   = true,
-                                                       .constraint = NumberInterval{ .lower = NumberBound{ 0.0, true },
-                                                                                     .upper = NumberBound{ 1.0, false } } },
+                                                       .constraint = CommandNumberInterval{ .lower = CommandNumberBound{ 0.0, true },
+                                                                                            .upper = CommandNumberBound{ 1.0, false } } },
                                      CommandParameter{ .name       = u8"name",
                                                        .kind       = CommandParameterKind::String,
-                                                       .constraint = TextConstraint{ .min_length = 1, .max_length = 8 } },
+                                                       .constraint = CommandTextConstraint{ .min_length = 1, .max_length = 8 } },
                                      CommandParameter{ .name       = u8"count",
                                                        .kind       = CommandParameterKind::Integer,
-                                                       .constraint = NumberInterval{ .lower = NumberBound{ 1.0, false },
-                                                                                     .upper = NumberBound{ 4.0, false } } },
+                                                       .constraint = CommandNumberInterval{ .lower = CommandNumberBound{ 1.0, false },
+                                                                                            .upper = CommandNumberBound{ 4.0, false } } },
                                      CommandParameter{ .name       = u8"code",
                                                        .kind       = CommandParameterKind::String,
-                                                       .constraint = TextConstraint{ .pattern = u8"^[A-Z][A-Z0-9_]*$" } },
+                                                       .constraint = CommandTextConstraint{ .pattern = u8"^[A-Z][A-Z0-9_]*$" } },
                                  } },
         };
     }

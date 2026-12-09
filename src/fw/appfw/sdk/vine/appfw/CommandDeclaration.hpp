@@ -64,7 +64,7 @@ enum class CommandParameterKind : std::uint8_t
  * - `value` is exact for an Integer parameter: every int is representable in a double, and an Integer parameter's
  *   bounds are required to be integral at registration.
  */
-struct NumberBound
+struct CommandNumberBound
 {
     /// The bound itself; rendered with the same spelling a value of that number has (`CommandValue::toString()`).
     double value{ 0.0 };
@@ -81,13 +81,13 @@ struct NumberBound
  * - The interval describes a value of the parameter's own kind: a Double parameter may state an int-valued bound, and an
  *   Integer parameter may not state a fraction (registration refuses it).
  */
-struct NumberInterval
+struct CommandNumberInterval
 {
     /// Lower end, inclusive unless it is excluded; nullopt = unbounded below.
-    std::optional<NumberBound> lower;
+    std::optional<CommandNumberBound> lower;
 
     /// Upper end, inclusive unless it is excluded; nullopt = unbounded above.
-    std::optional<NumberBound> upper;
+    std::optional<CommandNumberBound> upper;
 };
 
 /**
@@ -101,7 +101,7 @@ struct NumberInterval
  * - Every field absent is a constraint that admits every String, which is a different declaration from stating none
  *   (`CommandParameter::constraint`).
  */
-struct TextConstraint
+struct CommandTextConstraint
 {
     /// Inclusive minimum grapheme count; nullopt = no lower bound.
     std::optional<int> min_length;
@@ -125,7 +125,7 @@ struct TextConstraint
  * - A constraint cannot read the open document, another parameter or the command. A rule that needs one of those is not
  *   a constraint and stays in the command body (see `.ai/design/appfw-command-constraints.md` `C3`).
  */
-using ParameterConstraint = std::variant<TextConstraint, NumberInterval>;
+using CommandParameterConstraint = std::variant<CommandTextConstraint, CommandNumberInterval>;
 
 /**
  * @brief One parameter a command declares.
@@ -205,7 +205,7 @@ struct CommandParameter
     /// Checked once, at dispatch, on the converted value: it never parses text and never rewrites a value. It is
     /// registration data, fixed for the process lifetime, so it cannot describe the open document — `extensions`,
     /// `require_existing` and `names_object` beside it stay picker facts the framework never checks.
-    std::optional<ParameterConstraint> constraint;
+    std::optional<CommandParameterConstraint> constraint;
 };
 
 /**

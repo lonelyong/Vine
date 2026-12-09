@@ -44,7 +44,7 @@ The framework already owns the vocabulary for exactly these constraints — for 
 
 ## 2. Design Points
 
-2.1 **The value domain is DECLARATION data, not a callback**: `CommandParameter` gains one optional `ParameterConstraint`, and every consumer that asks "what fits here" reads that value.
+2.1 **The value domain is DECLARATION data, not a callback**: `CommandParameter` gains one optional `CommandParameterConstraint`, and every consumer that asks "what fits here" reads that value.
 Why: three readers ask the same question — dispatch (to refuse), the generated text (usage, help, listing, CLI), and the generated form (to narrow a widget) — and only data can answer all three (`G1`, `G4`). The declaration is cached at registration and read by listings that never instantiate a command (`appfw-command-arguments.md` 2.9), so a closure stored there would point into the declaring plugin's module: 6.12 of that page records the trap and `R15` the lifetime duty, and nothing in the framework could revoke a row it cannot see.
 Paying: `G10` — the constraint is carried by value inside every declaration table, so the plugin ABI moves once (§9.3). `G7` — dispatch grows a check that commands used to write; that is the transfer this design intends, and it is one check instead of one per command.
 Boundary: the constraint is data the framework executes; a rule that needs code is not entered as code, it stays in the command (§2.10).
@@ -54,7 +54,7 @@ Why: `G1` and `G4` — the kind already answers "is this text this type" (`conve
 Paying: `G7` — a caller must convert before checking; that is already the order of both entries, so nothing new is asked of them.
 Boundary: "fits" is admission, never sanitation. Qt's `QValidator` mutates its input and answers `Intermediate` while a user types; dispatch receives a complete answer, so neither behaviour has a meaning here (`D3`).
 
-2.3 **The constraint is a closed variant keyed by kind, so a contradictory declaration cannot be written**: `std::variant<TextConstraint, NumberInterval>`, with only the arms a kind allows.
+2.3 **The constraint is a closed variant keyed by kind, so a contradictory declaration cannot be written**: `std::variant<CommandTextConstraint, CommandNumberInterval>`, with only the arms a kind allows.
 Why: the header already carries the hazard in prose ("no two of them may disagree with the value's kind"). A flat set of optional fields multiplies that hazard by the number of constraints and needs a sentinel for "unset" — and `0` is a legitimate minimum length, so the sentinel would be a lie (`G4`). A variant makes `Integer` + `pattern` unrepresentable and keeps the remaining illegal pair (an arm that does not match the kind) to one registration sentence (`G1`, `G12`).
 Paying: `G10` — a `std::variant` crosses the plugin boundary; the precedent is `CommandValue`, which already does, so the cost is a layout the ABI batch pays once.
 Boundary: `std::optional` around the variant states "no constraint", which is a different fact from "the constraint admits everything" (`N5`); `CommandValue` uses `std::monostate` for the other meaning — "a value is present but empty" — and the two spellings must not be merged.
@@ -74,7 +74,7 @@ Why: `G11` and `G6` — a declaration is the one artifact that can be wrong befo
 Paying: `G7` — an author meets the rule at load time, with the declaration named, instead of at the first call.
 Boundary: a *default* is checked here and not at dispatch, because it comes from the declaration and never from the caller — one owner per question (`C11`). A supplied value is checked only at dispatch.
 
-2.7 **A numeric bound is a number of the declaration, not a `CommandValue`**: `NumberBound { double value; bool excluded; }`.
+2.7 **A numeric bound is a number of the declaration, not a `CommandValue`**: `CommandNumberBound { double value; bool excluded; }`.
 Why: `G14` decides by what a value describes and how long it lives. `CommandValue` is a value a CALL carries — a converted token, a typed input, a produced output; a bound is grammar, fixed at registration. A `CommandValue` bound also admits `String` and `Point3d`, which is the illegal state §2.3 exists to remove, and it carries a heap string arm into a struct that is copied with every declaration table (`G10`). An earlier draft of this page used `CommandValue` for exactly the surface symmetry with `default_value`; that symmetry compares the wrong two things. `int` is exact in `double`, and the one place the distinction matters — an `Integer` parameter with a fractional bound — is a registration sentence (§2.6), not a runtime case.
 Paying: `G4` — the bound's *type* no longer says "of the parameter's kind", so registration checks integrality for `Integer`; the alternative, `std::variant<int, double>`, was rejected because it buys that one sentence at the price of an authoring rule (a `Double` bound would need `0.0`, or a widening rule of its own).
 Boundary: the rendered spelling of a bound is the value spelling (`vn::format(u8"{}", x)`, the same text `CommandValue::toString()` produces for a double), so help, the usage default and the canonical record agree to the character.
@@ -99,10 +99,10 @@ Why: `G6` and `G8` — each of those already has an owner and a rule, and a cons
 Paying: nothing — this point removes capability rather than adding it, and each removal is a rejected option in §7.
 Boundary: the constraint does not appear in a `CommandRequirements`, a `CommandFlags`, or a `CommandAvailabilityReason`.
 
-2.12 **The names say which question they answer, and no existing word is reused**: `ParameterConstraint` / `TextConstraint` / `NumberInterval` / `NumberBound` on the declaration, `constraintProblem` and `parameterExpectation` in the mechanism.
-Why: `G4` and `G6` — `Problem` is the repo's word for "what is wrong, in one sentence; empty when valid" (`declarationProblem`, `CheckedArguments::problem`), so the new checker joins that vocabulary instead of introducing a third shape. `Constraint` is the word the repository already uses for this rule in prose; `domain` and `shape` are taken (a curve's parameter domain, a product's geometry shape), and `admission` is the availability value's word in this very framework — a reused word would be a false friend (`G1`).
-Paying: `G8` — two new mechanism names and four declaration types; nothing is renamed.
-Boundary: a name that answers "may this run" is never spelled with `constraint`; a name that answers "does this value fit" is never spelled with `available`.
+2.12 **The names say which question they answer, and no existing word is reused**: `CommandParameterConstraint` (a closed `CommandTextConstraint` / `CommandNumberInterval`, with `CommandNumberBound` as the interval's end) on the declaration, `constraintProblem` and `parameterExpectation` in the mechanism.
+Why: `G4`, `G6` and `G12` — `Problem` is the repo's word for "what is wrong, in one sentence; empty when valid" (`declarationProblem`, `CheckedArguments::problem`), so the new checker joins that vocabulary instead of introducing a third shape. The declaration types carry the `Command` family word for the reason `CommandParameterKind` does: they are read under the `vn::appfw::` qualifier beside `ProgressHost` and `Document`, and a bare `NumberInterval` there reads as a framework-wide numeric concept that it is not — `CloseAnswer` and `CreationResult` stay bare because their names already say which act they answer.
+Paying: `G8` — two new mechanism names and four declaration types; the four are header-only aggregates reached through one field, so this naming costs no ABI change of its own.
+Boundary: a name that answers "may this run" is never spelled with `constraint`, and a name that answers "does this value fit" is never spelled with `available`. The mechanism names stay unqualified because `detail::` already states their home — `detail::constraintProblem` reads beside the existing `detail::declarationProblem`.
 
 2.13 **Placement follows the declaration's own boundary: the SDK states what an author writes, the mechanism states what the framework does with it**: the four types enter `CommandDeclaration.hpp`; `constraintProblem` and `parameterExpectation` live in `CommandGrammar.hpp`; no `CommandManager` query is added.
 Why: `appfw-command-arguments.md` 2.19 states the rule and the reason — a name enters the SDK because a consumer outside appfw needs it, and the five operations on a declaration already live in the private header. A form may not call the checker (`C16`), help reaches the phrase through the usage it already prints, and `commandUsage()` already answers "what may I type", so a `commandConstraint()` query would be the same question at a second address (`G2`, `G8`).
@@ -133,7 +133,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
-| F1 | The declared constraint | `CommandParameter::constraint` carries a closed `TextConstraint` / `NumberInterval`; the declaration stays the one grammar | landed |
+| F1 | The declared constraint | `CommandParameter::constraint` carries a closed `CommandTextConstraint` / `CommandNumberInterval`; the declaration stays the one grammar | landed |
 | F2 | Admission at dispatch | one check in `detail::assembleCall`, declaration order, before defaults; every carrier reaches it | landed |
 | F3 | Registration-refused declarations | arm/kind, bound order, equal-and-excluded, length order, uncompilable pattern, out-of-range default | landed |
 | F4 | The expectation phrase | `parameterExpectation` renders usage, help, listing, CLI report and every refusal sentence | landed |
@@ -144,7 +144,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 ### 3.1.1 F1 The Declared Constraint
 
-- **Behaviour**: a declaration states `std::optional<ParameterConstraint>`; `TextConstraint` carries `min_length` / `max_length` as grapheme counts and a `pattern`; `NumberInterval` carries an optional `NumberBound` on each side, a bound being a `double` and an `excluded` flag. A parameter that states none is exactly what it is today.
+- **Behaviour**: a declaration states `std::optional<CommandParameterConstraint>`; `CommandTextConstraint` carries `min_length` / `max_length` as grapheme counts and a `pattern`; `CommandNumberInterval` carries an optional `CommandNumberBound` on each side, a bound being a `double` and an `excluded` flag. A parameter that states none is exactly what it is today.
 - **Constraints** (C1, C2, C4, C5, C6): a constraint describes converted values only; it is immutable declaration data; only the arm its kind allows is legal; text lengths count grapheme clusters and a pattern matches the whole value.
 - **Requirements** (R5): an undeclared constraint costs nothing — the value parses, converts and records as before.
 - **Acceptance** (T1, T2, T11): see §8.
@@ -196,7 +196,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 - **Constraints** (C1): a kind's own invariant is enforced by the kind's converter, not by a constraint.
 - **Requirements** (R6): the canonical record of a finite value is unchanged.
 - **Acceptance** (T13): see §8.
-- **Caveats** (§6.9): a `NumberInterval` is not the place for finiteness — a value with no declared interval must still be finite.
+- **Caveats** (§6.9): a `CommandNumberInterval` is not the place for finiteness — a value with no declared interval must still be finite.
 
 ### 3.1.8 F8 The Non-empty Name Rule
 
@@ -212,10 +212,10 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `NumberBound` | One end of an interval: `double value`, `bool excluded` | the spelling is the value spelling (§2.7) |
-| `NumberInterval` | An optional `lower` and `upper` bound; an absent end is unbounded | an empty interval is refused at registration |
-| `TextConstraint` | `min_length` / `max_length` as grapheme counts, `pattern` as a whole-string dialect | empty fields constrain nothing |
-| `ParameterConstraint` | `std::variant<TextConstraint, NumberInterval>`; the arm must fit the parameter's kind | `std::optional` on the parameter states "no constraint" |
+| `CommandNumberBound` | One end of an interval: `double value`, `bool excluded` | the spelling is the value spelling (§2.7) |
+| `CommandNumberInterval` | An optional `lower` and `upper` bound; an absent end is unbounded | an empty interval is refused at registration |
+| `CommandTextConstraint` | `min_length` / `max_length` as grapheme counts, `pattern` as a whole-string dialect | empty fields constrain nothing |
+| `CommandParameterConstraint` | `std::variant<CommandTextConstraint, CommandNumberInterval>`; the arm must fit the parameter's kind | `std::optional` on the parameter states "no constraint" |
 | `CommandParameter::constraint` | What a value must satisfy beyond its kind; `nullopt` = the kind is the whole rule | display fields keep their own contract |
 
 ### 4.2 The Mechanism (`src/CommandGrammar.hpp`, private)
@@ -245,8 +245,8 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | C1 | A constraint judges a CONVERTED value: it never parses text, never sees a token and never rewrites or normalizes the value. A kind's own invariant (a finite `Double`, a finite `Point3d`) is the converter's, not a constraint's. |
 | C2 | A constraint is immutable declaration data cached at registration; dispatch, usage and the form read it. It is not re-consulted per keystroke by the framework, and no consumer mutates it. |
 | C3 | A constraint cannot read the open document, another parameter, the command instance or the availability context. If the rule needs one of those it is not a constraint (§2.10). |
-| C4 | Only the arm its kind allows is legal: `String` takes `TextConstraint`; `Integer` and `Double` take `NumberInterval`; `Point3d`, `File`, `Directory` and `Choice` take neither, because a path's shape is `extensions` (picker policy, 2.14 there) and a `Choice`'s set is `choices`. |
-| C5 | Every `NumberInterval` bound is finite; an `Integer` parameter's bounds are integral and within `int`; `lower <= upper`, and an equal pair is excluded on at most one side. |
+| C4 | Only the arm its kind allows is legal: `String` takes `CommandTextConstraint`; `Integer` and `Double` take `CommandNumberInterval`; `Point3d`, `File`, `Directory` and `Choice` take neither, because a path's shape is `extensions` (picker policy, 2.14 there) and a `Choice`'s set is `choices`. |
+| C5 | Every `CommandNumberInterval` bound is finite; an `Integer` parameter's bounds are integral and within `int`; `lower <= upper`, and an equal pair is excluded on at most one side. |
 | C6 | A text length counts grapheme clusters; a pattern matches the WHOLE value; `min_length <= max_length` and neither is negative. |
 | C7 | The pattern dialect is the one configuration already declares (`ConfigItem::regularExpression()`, `appfw-config.md` F7) and is compiled by the same helper; an empty pattern is unconstrained. |
 | C8 | `detail::assembleCall` checks the supplied values in declaration order, after conversion and before defaults and the missing report; the first offender refuses the call. |
@@ -275,7 +275,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | N2 | Every declaration that reached the registry has a constraint whose arm fits its kind — the illegal pair exists only between an author's edit and the registration that refuses it. |
 | N3 | A refusal never depends on the order a caller supplied its values. |
 | N4 | The check runs after conversion and before the canonical record, so the record never contains a value the constraint refuses. |
-| N5 | "No constraint" (the optional is empty) and "a constraint that admits everything" (an empty `TextConstraint`) are different declarations with the same effect; only the first says nothing. |
+| N5 | "No constraint" (the optional is empty) and "a constraint that admits everything" (an empty `CommandTextConstraint`) are different declarations with the same effect; only the first says nothing. |
 | N6 | The first refused parameter can be located from the sentence alone: it names the parameter and the admitted set. |
 | N7 | A form refuses nothing dispatch would accept, and dispatch refuses nothing a form showed as legal without saying why. |
 | N8 | A description states intent; the numbers live in the constraint and reach the user only through the expectation phrase. |
@@ -350,7 +350,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | D8 | A textual rule grammar (a JSON-schema-like string) | The declaration is C++, not a wire format; a grammar would need its own parser, validator and error messages (`G8`, `G7`). | none |
 | D9 | A constraint on `CommandOutput` | A produced value is the command's own and is checked against its kind exactly (2.13 there); there is no caller to refuse. | none |
 | D10 | Folding `choices` into the constraint variant | `Choice` canonicalizes the spelling and selects a drop-down; moving the set would rewrite conversion, prompting and completion for no behaviour change (`G10`). | none |
-| D11 | A `TextConstraint` on `File` / `Directory` | A path's shape is `extensions`, which the framework deliberately never checks (2.14 there); a pattern would be a second answer to that question (`G1`). | none |
+| D11 | A `CommandTextConstraint` on `File` / `Directory` | A path's shape is `extensions`, which the framework deliberately never checks (2.14 there); a pattern would be a second answer to that question (`G1`). | none |
 | D12 | A `Point3d` box now | No consumer; adding an arm later is one alternative, two `switch` cases and one registration rule, so nothing is lost by waiting (`G8`, `G9`). | none |
 
 ## 8. Tests and Acceptance

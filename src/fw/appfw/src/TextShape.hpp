@@ -17,7 +17,7 @@ namespace detail
  * @details
  * - A combining sequence and a joined emoji count as ONE character, which is what a declared minimum or maximum length
  *   means; bytes and UTF-16 code units both answer a different question.
- * - One implementation serves the command declaration (`TextConstraint`) and the configuration description
+ * - One implementation serves the command declaration (`CommandTextConstraint`) and the configuration description
  *   (`ConfigItem`), so the two cannot measure the same text differently (`G1`).
  *
  * @param text Text to measure.

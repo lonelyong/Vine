@@ -165,7 +165,7 @@ constexpr int kBrowseWidth = 88;
  * @param lower    Receives the inclusive lower end; the whole `int` range when the interval is unbounded below.
  * @param upper    Receives the inclusive upper end; the whole `int` range when the interval is unbounded above.
  */
-void integerRangeOf(const NumberInterval& interval, int& lower, int& upper)
+void integerRangeOf(const CommandNumberInterval& interval, int& lower, int& upper)
 {
     lower = std::numeric_limits<int>::min();
     upper = std::numeric_limits<int>::max();
@@ -192,7 +192,7 @@ void integerRangeOf(const NumberInterval& interval, int& lower, int& upper)
  * @param lower    Receives the inclusive lower end.
  * @param upper    Receives the inclusive upper end.
  */
-void doubleRangeOf(const NumberInterval& interval, double& lower, double& upper)
+void doubleRangeOf(const CommandNumberInterval& interval, double& lower, double& upper)
 {
     lower = -std::numeric_limits<double>::max();
     upper = std::numeric_limits<double>::max();
@@ -328,7 +328,7 @@ ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter, const 
         }
         auto* edit = newTextEdit(parent, parameter);
         if (parameter.constraint.has_value()) {
-            if (const auto* text_constraint = std::get_if<TextConstraint>(&*parameter.constraint)) {
+            if (const auto* text_constraint = std::get_if<CommandTextConstraint>(&*parameter.constraint)) {
                 if (!text_constraint->pattern.empty()) {
                     const QRegularExpression pattern = detail::compileWholeStringPattern(text_constraint->pattern);
                     if (pattern.isValid()) {
@@ -346,7 +346,7 @@ ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter, const 
         int   lower = std::numeric_limits<int>::min();
         int   upper = std::numeric_limits<int>::max();
         if (parameter.constraint.has_value()) {
-            if (const auto* interval = std::get_if<NumberInterval>(&*parameter.constraint)) {
+            if (const auto* interval = std::get_if<CommandNumberInterval>(&*parameter.constraint)) {
                 integerRangeOf(*interval, lower, upper);
             }
         }
@@ -370,7 +370,7 @@ ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter, const 
         double lower = -std::numeric_limits<double>::max();
         double upper = std::numeric_limits<double>::max();
         if (parameter.constraint.has_value()) {
-            if (const auto* interval = std::get_if<NumberInterval>(&*parameter.constraint)) {
+            if (const auto* interval = std::get_if<CommandNumberInterval>(&*parameter.constraint)) {
                 doubleRangeOf(*interval, lower, upper);
             }
         }
