@@ -13,7 +13,7 @@ namespace robotstudio
  * @brief Re-parents one scene object onto another object's base frame, or onto the world.
  *
  * @details
- * - The command is the edit; the structure panel only names the row (`C8`). It asks
+ * - The command is the edit; the object tree panel only names the row (`C8`). It asks
  *   `robotstudio::kit::mountObject`, which decides through `Workcell::changeObjectParent`: the frame must belong to the
  *   workcell and must not be the object's own frame or one inside its subtree, so a mount can never make a cycle.
  * - `object` names what moves (absent uses the picture's selection); `parent` names what it mounts on, and an empty

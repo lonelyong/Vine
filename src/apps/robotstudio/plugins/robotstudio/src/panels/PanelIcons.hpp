@@ -13,7 +13,7 @@
 namespace robotstudio
 {
 
-/// The structure panel: the document's object tree.
+/// The scene object tree panel: the scene's object tree.
 inline constexpr const char8_t* kStructurePanelIcon = u8":/robotstudio/icons/structure.svg";
 
 /// The properties panel: the selected object's facts.

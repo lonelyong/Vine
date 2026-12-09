@@ -232,15 +232,15 @@ PanelGroups RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::ap
         return groups;
     }
 
-    // THE LISTS ARE THE PANEL'S SUBJECT, which is what the View page's groups name (2.26): the first two report the
-    // open document itself, the next three show ONE device (a definition, or a scene's selected instance), and
-    // Teaching poses the scene's motion. A document type does not decide the list - five panels serve both types.
-    groups.document.push_back(installPanel<SceneObjectTreePanel>(*docks, *documents, window, kSceneObjectTreePanelId,
-                                                                 vn::appfw::translate(u8"robotstudio", u8"Structure"),
-                                                                 kStructurePanelIcon));
+    // THE LISTS ARE THE PANEL'S SUBJECT, which is what the View page's groups name (2.26): Properties reports the open
+    // document itself, the three device panels show ONE device (a definition, or a scene's selected instance), and the
+    // object tree and Teaching are the scene's - its objects, its motion. A document type does not decide the list.
     groups.document.push_back(installPanel<SceneObjectInfoPanel>(*docks, *documents, window, kSceneObjectInfoPanelId,
                                                            vn::appfw::translate(u8"robotstudio", u8"Properties"),
                                                            kPropertiesPanelIcon));
+    groups.scene.push_back(installPanel<SceneObjectTreePanel>(*docks, *documents, window, kSceneObjectTreePanelId,
+                                                              vn::appfw::translate(u8"robotstudio", u8"Scene Object Tree"),
+                                                              kStructurePanelIcon));
     groups.scene.push_back(installPanel<TeachingPanel>(*docks, *documents, window, kTeachingPanelId,
                                                        vn::appfw::translate(u8"robotstudio", u8"Teaching"),
                                                        kTeachingPanelIcon));

@@ -6,9 +6,8 @@
 #include <utility>
 #include <vector>
 
-#include <QGridLayout>
 #include <QHeaderView>
-#include <QLocale>
+#include <QLabel>
 #include <QMenu>
 #include <QPoint>
 #include <QString>
@@ -20,9 +19,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/Translation.hpp>
-#include <vine/geom/spatial/Aabb.hpp>
-#include <vine/math/Isometry3.hpp>
-#include <vine/robotics/kinematics/State.hpp>
+#include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Joint.hpp>
 #include <vine/robotics/workcell/Link.hpp>
@@ -30,7 +27,6 @@
 
 #include <robotstudio/kit/Chain.hpp>
 
-#include "FactRow.hpp"
 #include "PanelBase.hpp"
 #include "SceneBuild.hpp"
 #include "SceneRenderView.hpp"
@@ -43,6 +39,12 @@ SceneObjectTreePanel::SceneObjectTreePanel(QWidget* parent)
 {
     auto* root = new QVBoxLayout(impl<QWidget>());
 
+    // The tree is a scene's: with no current document, or a device document (one definition, no workcell), the tree has
+    // no rows and this line states why instead of leaving an empty dock (`G4`, `G11`).
+    message_ = new QLabel(impl<QWidget>());
+    message_->setWordWrap(true);
+    root->addWidget(message_);
+
     tree_ = new QTreeWidget(impl<QWidget>());
     tree_->setColumnCount(2);
     tree_->setHeaderLabels({ productText(vn::appfw::translate(u8"robotstudio", u8"Name")),
@@ -53,16 +55,6 @@ SceneObjectTreePanel::SceneObjectTreePanel(QWidget* parent)
     tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     root->addWidget(tree_, 1);
-
-    auto* readout = new QWidget(impl<QWidget>());
-    auto* grid    = new QGridLayout(readout);
-    grid->setContentsMargins(8, 0, 8, 8);
-    grid->setHorizontalSpacing(12);
-    grid->setVerticalSpacing(6);
-    selected_ = addFactRow(readout, *grid, 0, vn::appfw::translate(u8"robotstudio", u8"Selected"));
-    pose_     = addFactRow(readout, *grid, 1, vn::appfw::translate(u8"robotstudio", u8"Pose"));
-    size_     = addFactRow(readout, *grid, 2, vn::appfw::translate(u8"robotstudio", u8"Size"));
-    root->addWidget(readout, 0);
 
     // A click selects what the row names; a check box shows or hides the object. Both are the view's state (2.9),
     // so this class only forwards the gesture.
@@ -95,10 +87,16 @@ QString SceneObjectTreePanel::objectKindText(const vn::robotics::workcell::Scene
     return {};
 }
 
-QString SceneObjectTreePanel::tripleText(double x, double y, double z)
+QString SceneObjectTreePanel::rootText(const vn::robotics::kinematics::Frame& root)
 {
-    const QLocale locale;
-    return QStringLiteral("%1, %2, %3").arg(locale.toString(x, 'g', 4), locale.toString(y, 'g', 4), locale.toString(z, 'g', 4));
+    const QString name = productText(root.name());
+    return name.isEmpty() ? productText(vn::appfw::translate(u8"robotstudio", u8"World")) : name;
+}
+
+void SceneObjectTreePanel::showMessage(const vn::String& sentence)
+{
+    message_->setText(productText(sentence));
+    message_->show();
 }
 
 void SceneObjectTreePanel::rebuild()
@@ -107,18 +105,39 @@ void SceneObjectTreePanel::rebuild()
     tree_->clear();
     rows_.clear();
 
-    RoboticsDocument*      document = this->document();
-    const SceneRenderView* view     = this->view();
-    const SceneSource      source   = document != nullptr ? document->sceneSource() : SceneSource{};
+    RoboticsDocument* document = this->document();
 
-    if (document == nullptr || source.objects.empty()) {
+    // THE TREE IS A SCENE'S: a device document is one definition and owns no workcell, so it has no object tree. The
+    // panel states the reason instead of leaving an empty dock that reads as a failed load (`G4`, `G11`).
+    if (document == nullptr || document->workcell() == nullptr) {
+        showMessage(document == nullptr
+                      ? vn::appfw::translate(u8"robotstudio", u8"— (no current document)")
+                      : vn::appfw::translate(
+                          u8"robotstudio", u8"The object tree belongs to a scene, and a device definition holds no scene objects"));
+        rebuilding_ = false;
+        syncSelection();
+        return;
+    }
+    message_->hide();
+
+    const SceneRenderView* view   = this->view();
+    const SceneSource      source = document->sceneSource();
+    if (source.root == nullptr) {
         rebuilding_ = false;
         syncSelection();
         return;
     }
 
+    // THE WORLD IS THE ROOT ROW: every object hangs from the world frame through the frame tree, so this row is the one
+    // row every scene has and a top-level object is its child (`G1`, `G3`). It is not a scene object, so it carries no
+    // check box and a click on it selects nothing (`G13`).
+    QTreeWidgetItem* const world_row =
+      addRow(nullptr, rootText(*source.root), productText(vn::appfw::translate(u8"robotstudio", u8"World")), nullptr,
+             kNoLink, false, true);
+    world_row->setExpanded(true);
+
     // The nesting is the document's: an object hangs under the object that owns the frame its base frame is mounted on,
-    // and an object mounted outside this scene (a device document's own base, a parent not in the list) is a root.
+    // and an object whose parent is not in the list is a child of the world row - the same root the frame tree has.
     std::unordered_map<const vn::robotics::workcell::SceneObject*, std::size_t> indices;
     indices.reserve(source.objects.size());
     for (std::size_t index = 0; index < source.objects.size(); ++index) {
@@ -144,7 +163,7 @@ void SceneObjectTreePanel::rebuild()
     }
 
     for (const std::size_t root : roots) {
-        addObjectRow(nullptr, source, view, root, children);
+        addObjectRow(world_row, source, view, root, children);
     }
 
     rebuilding_ = false;
@@ -242,55 +261,6 @@ void SceneObjectTreePanel::syncSelection()
             chosen->setSelected(true);
             tree_->scrollToItem(chosen);
         }
-    }
-    updateReadout();
-}
-
-void SceneObjectTreePanel::updateReadout()
-{
-    const SceneRenderView* view     = this->view();
-    RoboticsDocument*      document = this->document();
-    const auto             object   = view != nullptr ? view->selectedObject() : nullptr;
-    if (document == nullptr || view == nullptr || object == nullptr) {
-        const QString none = productText(vn::appfw::translate(u8"robotstudio", u8"— (nothing selected)"));
-        showFact(selected_, none);
-        showFact(pose_, QStringLiteral("—"));
-        showFact(size_, QStringLiteral("—"));
-        return;
-    }
-
-    const SceneSource source = document->sceneSource();
-
-    // The selected element: the link when a leaf was picked, the object otherwise. Its pose is asked the one way a
-    // pose is asked in this product.
-    const vn::robotics::kinematics::Frame* frame = object->baseFrame();
-    QString                                name  = productText(object->name());
-    const auto*                            device = dynamic_cast<const vn::robotics::workcell::Device*>(object);
-    if (device != nullptr && view->selectedLink() != kNoLink) {
-        const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
-        if (view->selectedLink() < links.size() && links[view->selectedLink()] != nullptr) {
-            frame = links[view->selectedLink()]->baseFrame();
-            name  = productText(links[view->selectedLink()]->name());
-        }
-    }
-    showFact(selected_, name);
-
-    if (frame != nullptr && source.root != nullptr && source.state != nullptr) {
-        const vn::math::Isometry3d pose =
-          vn::robotics::kinematics::Frame::frameInFrame(frame, source.root, *source.state);
-        showFact(pose_, tripleText(pose.translation.x, pose.translation.y, pose.translation.z));
-    }
-    else {
-        showFact(pose_, QStringLiteral("—"));
-    }
-
-    vn::geom::spatial::Aabbd box;
-    if (view->objectBounds(object, box)) {
-        const vn::math::Vec3d size = box.size();
-        showFact(size_, tripleText(size.x, size.y, size.z));
-    }
-    else {
-        showFact(size_, QStringLiteral("—"));
     }
 }
 

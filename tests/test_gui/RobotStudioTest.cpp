@@ -813,13 +813,17 @@ TEST(RobotStudioTest, TheSceneObjectTreePanelListsTheSceneAndDrivesTheView)
     ASSERT_NE(nullptr, view);
     view->activate();
 
-    // The tree is the document's: the mounted part is a child of the object that owns the frame it hangs on.
-    ASSERT_EQ(2, panel.rowCount());
-    EXPECT_EQ(QStringLiteral("table"), panel.rowText(0));
-    EXPECT_EQ(QStringLiteral("Rigid object"), panel.rowKind(0));
-    EXPECT_EQ(QStringLiteral("part"), panel.rowText(1));
-    EXPECT_TRUE(panel.rowChecked(0) && panel.rowChecked(1));
-    EXPECT_EQ(QStringLiteral("— (nothing selected)"), panel.selectedText());
+    // The tree is the scene's: the world frame is its root row, and the mounted part hangs under the object that owns
+    // the frame it is mounted on.
+    ASSERT_EQ(3, panel.rowCount());
+    EXPECT_EQ(QStringLiteral("world"), panel.rowText(0));
+    EXPECT_EQ(QStringLiteral("World"), panel.rowKind(0));
+    EXPECT_FALSE(panel.rowChecked(0)) << "the world frame is not a scene object to hide";
+    EXPECT_EQ(QStringLiteral("table"), panel.rowText(1));
+    EXPECT_EQ(QStringLiteral("Rigid object"), panel.rowKind(1));
+    EXPECT_EQ(QStringLiteral("part"), panel.rowText(2));
+    EXPECT_TRUE(panel.rowChecked(1) && panel.rowChecked(2));
+    EXPECT_EQ(QString(), panel.messageText()) << "a scene's tree speaks for itself";
 
     auto* part  = document->workcell()->findObject(vn::String(u8"part"));
     auto* table = document->workcell()->findObject(vn::String(u8"table"));
@@ -827,27 +831,59 @@ TEST(RobotStudioTest, TheSceneObjectTreePanelListsTheSceneAndDrivesTheView)
     ASSERT_NE(nullptr, table);
 
     // A row click is a selection request: the view keeps the selection, the panel follows it.
-    panel.clickRow(1);
+    panel.clickRow(2);
     EXPECT_EQ(part, view->selectedObject());
-    EXPECT_TRUE(panel.rowSelected(1));
-    EXPECT_FALSE(panel.rowSelected(0));
-    EXPECT_EQ(QStringLiteral("part"), panel.selectedText());
+    EXPECT_TRUE(panel.rowSelected(2));
+    EXPECT_FALSE(panel.rowSelected(1));
 
-    // The readouts are answers, not placeholders: a pose in the document's root frame and the box the view frames.
-    EXPECT_NE(QStringLiteral("—"), panel.poseText());
-    EXPECT_NE(QStringLiteral("—"), panel.sizeText());
+    // The world row is the tree's root, not an object: clicking it names nothing to select.
+    panel.clickRow(0);
+    EXPECT_EQ(part, view->selectedObject()) << "the world row is not a pickable object";
 
     // The other direction: a selection made in the picture moves the marker, without rebuilding the rows.
     view->selectObject(table);
-    EXPECT_TRUE(panel.rowSelected(0));
-    EXPECT_FALSE(panel.rowSelected(1));
-    EXPECT_EQ(QStringLiteral("table"), panel.selectedText());
+    EXPECT_TRUE(panel.rowSelected(1));
+    EXPECT_FALSE(panel.rowSelected(2));
 
     // A check box is the view's visibility decision, and view state never dirties the document.
-    panel.toggleRow(1, false);
+    panel.toggleRow(2, false);
     EXPECT_FALSE(view->isObjectVisible(part));
     EXPECT_TRUE(view->isObjectVisible(table));
     EXPECT_FALSE(document->isDirty());
+}
+
+TEST(RobotStudioTest, TheStructurePanelIsASceneSurface)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::SceneObjectTreePanel panel;
+    panel.follow(documents, window);
+    EXPECT_EQ(0, panel.rowCount()) << "no current document, no rows";
+    EXPECT_EQ(QStringLiteral("— (no current document)"), panel.messageText());
+
+    auto* document = openFixtureDevice(documents, "robotstudio-structure-device.rsdev");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    // A device definition owns no workcell, so it has no object tree: the panel states that instead of listing a chain
+    // the link list already shows.
+    EXPECT_EQ(0, panel.rowCount());
+    EXPECT_EQ(QStringLiteral("The object tree belongs to a scene, and a device definition holds no scene objects"),
+              panel.messageText());
 }
 
 TEST(RobotStudioTest, TheSceneObjectInfoPanelReadsTheDocumentAndTheSelection)
@@ -2653,7 +2689,7 @@ TEST(RobotStudioTest, TheStructurePanelRenamesAnObjectThroughTheCommandAndKeepsA
     EXPECT_NE(nullptr, document->workcell()->findObject(vn::String(u8"fixture")));
     EXPECT_EQ(nullptr, document->workcell()->findObject(vn::String(u8"part")));
     EXPECT_TRUE(document->isDirty());
-    EXPECT_EQ(QStringLiteral("fixture"), panel.rowText(1));
+    EXPECT_EQ(QStringLiteral("fixture"), panel.rowText(2));
 
     // A name another object holds is refused and changes nothing.
     const auto refused = commands->executeCommandAndWait(
@@ -2662,7 +2698,7 @@ TEST(RobotStudioTest, TheStructurePanelRenamesAnObjectThroughTheCommandAndKeepsA
     EXPECT_EQ(vn::appfw::CommandStatus::Failed, refused.status());
     EXPECT_FALSE(refused.message().empty());
     EXPECT_NE(nullptr, document->workcell()->findObject(vn::String(u8"fixture")));
-    EXPECT_EQ(QStringLiteral("fixture"), panel.rowText(1));
+    EXPECT_EQ(QStringLiteral("fixture"), panel.rowText(2));
 }
 
 TEST(RobotStudioTest, TheStructurePanelRemovesTheRowItWasAskedAndDropsTheSelection)
@@ -2696,15 +2732,15 @@ TEST(RobotStudioTest, TheStructurePanelRemovesTheRowItWasAskedAndDropsTheSelecti
 
     auto* part = document->workcell()->findObject(vn::String(u8"part"));
     ASSERT_NE(nullptr, part);
-    panel.clickRow(1);
+    panel.clickRow(2);
     ASSERT_EQ(part, view->selectedObject());
 
     // The context menu's Remove entry for the same row: the panel dispatches `remove_object` with the row's name.
-    ASSERT_TRUE(panel.removeObjectRow(1));
+    ASSERT_TRUE(panel.removeObjectRow(2));
 
     EXPECT_EQ(nullptr, document->workcell()->findObject(vn::String(u8"part"))) << "the object and its subtree are gone";
     EXPECT_NE(nullptr, document->workcell()->findObject(vn::String(u8"table")));
-    EXPECT_EQ(1, panel.rowCount());
+    EXPECT_EQ(2, panel.rowCount()) << "the world row and the surviving object";
     EXPECT_EQ(nullptr, view->selectedObject()) << "a selection whose object was removed cannot stay";
     EXPECT_TRUE(document->isDirty());
 }
@@ -2762,8 +2798,10 @@ TEST(RobotStudioTest, TheMountCommandReParentsTheSelectedObjectAndRefusesACycle)
       vn::appfw::CommandArguments::fromValues({ { vn::String(u8"parent"), vn::appfw::CommandValue(vn::String(u8"table")) } }), target);
     ASSERT_EQ(vn::appfw::CommandStatus::Success, onto_table.status()) << onto_table.message().as_std_str();
     EXPECT_EQ(table, part->parentObject());
-    EXPECT_EQ(QStringLiteral("table"), panel.rowText(0));
-    EXPECT_EQ(QStringLiteral("part"), panel.rowText(1));
+    ASSERT_EQ(3, panel.rowCount());
+    EXPECT_EQ(QStringLiteral("world"), panel.rowText(0));
+    EXPECT_EQ(QStringLiteral("table"), panel.rowText(1));
+    EXPECT_EQ(QStringLiteral("part"), panel.rowText(2));
 
     // Repeating the same mount changes nothing and says so.
     const auto repeated = commands->executeCommandAndWait(
@@ -2844,7 +2882,7 @@ TEST(RobotStudioTest, ImportingAMeshThroughTheCommandAddsOneRigidObject)
     ASSERT_NE(nullptr, added);
     EXPECT_EQ(1u, added->visuals().size());
     EXPECT_EQ(document->workcell()->findObject(vn::String(u8"table")), added->parentObject());
-    EXPECT_EQ(3, panel.rowCount());
+    EXPECT_EQ(4, panel.rowCount()) << "the world row, the table, the part and the imported bracket";
     EXPECT_EQ(added, view->selectedObject()) << "the import selects what it added";
     EXPECT_TRUE(document->isDirty());
 
@@ -2951,9 +2989,9 @@ TEST(RobotStudioTest, CreatingACoordinateThroughTheCommandAddsAReferenceFrameToT
     EXPECT_EQ(document->workcell()->findObject(vn::String(u8"part")), coordinate->parentObject());
     EXPECT_EQ(coordinate, view->selectedObject()) << "the creation selects what it added";
     EXPECT_TRUE(document->isDirty()) << "a coordinate's frame is scene content";
-    ASSERT_EQ(2, panel.rowCount());
-    EXPECT_EQ(QStringLiteral("pedestal"), panel.rowText(1));
-    EXPECT_EQ(QStringLiteral("Coordinate"), panel.rowKind(1)) << "the row names its own kind (G12)";
+    ASSERT_EQ(3, panel.rowCount()) << "the world row, the part and the coordinate";
+    EXPECT_EQ(QStringLiteral("pedestal"), panel.rowText(2));
+    EXPECT_EQ(QStringLiteral("Coordinate"), panel.rowKind(2)) << "the row names its own kind (G12)";
 
     // A name the scene already uses is refused, and nothing is added.
     const auto refused = commands->executeCommandAndWait(

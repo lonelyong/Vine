@@ -6,9 +6,8 @@
 #include <utility>
 #include <vector>
 
-#include <QGridLayout>
 #include <QHeaderView>
-#include <QLocale>
+#include <QLabel>
 #include <QMenu>
 #include <QPoint>
 #include <QString>
@@ -19,9 +18,7 @@
 
 #include <vine/String.hpp>
 #include <vine/appfw/Translation.hpp>
-#include <vine/geom/spatial/Aabb.hpp>
-#include <vine/math/Isometry3.hpp>
-#include <vine/robotics/kinematics/State.hpp>
+#include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Joint.hpp>
 #include <vine/robotics/workcell/Link.hpp>
@@ -29,7 +26,6 @@
 
 #include <robotstudio/kit/Chain.hpp>
 
-#include "FactRow.hpp"
 #include "PanelBase.hpp"
 #include "SceneRenderView.hpp"
 #include "SceneBuild.hpp"
@@ -38,20 +34,20 @@ namespace robotstudio
 {
 
 /**
- * @brief `robotstudio.dock.structure`: the current document's objects as rows, with visibility and a selection readout.
+ * @brief `robotstudio.dock.structure`: the current scene's object tree as rows, with per-object visibility and a selection marker.
  *
  * @details
- * - ROWS ARE THE DOCUMENT'S OWN TREE (2.10): for a scene, every object in frame-tree order (the world frame excluded,
- *   because it is not a row the user can pick); under a device, the link/joint chain it is built from. Nothing is
- *   cached: every content change clears and rebuilds the rows, which is what keeps a removed object from leaving a row
- *   behind (`P6`).
+ * - THE TREE IS A SCENE'S (2.10, `F5`): its root row is the workcell's world frame, every object hangs under the object
+ *   that owns the frame it is mounted on (a top-level object under the world row), and a device row expands to the
+ *   link/joint chain it is built from. A device document owns no workcell and therefore no object tree, so the panel
+ *   states that instead of listing a definition the link list already shows.
+ * - NOTHING IS CACHED: every content change clears and rebuilds the rows, which is what keeps a removed object from
+ *   leaving a row behind (`P6`).
  * - THE PANEL OWNS NO STATE: the check box writes `SceneRenderView::setObjectVisible` and the row click calls
  *   `selectObject`; both live in the view, so the document stays clean and a rebuild of the picture keeps them (`2.9`).
  * - A SELECTION IS FOLLOWED BOTH WAYS: picking in the picture selects the row (and the link row when a leaf was picked),
- *   and clicking a row selects in the picture. `onViewStateChanged()` only moves the selection marker and refreshes the
- *   readout - it never rebuilds rows, so the user's expanded branches survive.
- * - The readout answers in the document's frame: the pose comes from `Frame::frameInFrame(object, source.root, state)`
- *   and the size from the box the view itself would frame, so the numbers match what is on screen.
+ *   and clicking a row selects in the picture. `onViewStateChanged()` only moves the selection marker - it never
+ *   rebuilds rows, so the user's expanded branches survive.
  * - The row's context menu is the scene's edit surface, and it binds names only: Import, Add coordinate, Rename, Mount
  *   and Remove dispatch `add_rigid_object`, `add_device`, `add_coordinate`, `rename_object`, `mount_object` and
  *   `remove_object`, so the panel has one writer and every surface (the ribbon, a script) reaches the same rule
@@ -80,14 +76,14 @@ class SceneObjectTreePanel final : public PanelBase {
         return item != nullptr ? item->text(0) : QString();
     }
 
-    /// The row's kind column ("Device", "Rigid object", "Link", or the joint type).
+    /// The row's kind column ("World", "Device", "Rigid object", "Coordinate", "Link", or the joint type).
     QString rowKind(int row) const
     {
         const QTreeWidgetItem* item = itemAt(row);
         return item != nullptr ? item->text(1) : QString();
     }
 
-    /// Whether the row's check box is on; a link/joint row is never checkable and answers false.
+    /// Whether the row's check box is on; the world and link/joint rows are never checkable and answer false.
     bool rowChecked(int row) const
     {
         const QTreeWidgetItem* item = itemAt(row);
@@ -99,6 +95,12 @@ class SceneObjectTreePanel final : public PanelBase {
     {
         const QTreeWidgetItem* item = itemAt(row);
         return item != nullptr && item->isSelected();
+    }
+
+    /// The sentence shown instead of the tree; empty while the panel shows rows.
+    QString messageText() const
+    {
+        return message_->isHidden() ? QString() : message_->text();
     }
 
     /// Clicks a row the way a mouse click does: the view takes the selection, the panel follows it.
@@ -113,24 +115,6 @@ class SceneObjectTreePanel final : public PanelBase {
         if (QTreeWidgetItem* item = itemAt(row)) {
             item->setCheckState(0, visible ? Qt::Checked : Qt::Unchecked); // goes through itemChanged
         }
-    }
-
-    /// The "Selected" readout.
-    QString selectedText() const
-    {
-        return factText(selected_);
-    }
-
-    /// The "Pose" readout (translation in the document's root frame).
-    QString poseText() const
-    {
-        return factText(pose_);
-    }
-
-    /// The "Size" readout (the box the view would frame).
-    QString sizeText() const
-    {
-        return factText(size_);
     }
 
     /// Whether the current document is a scene whose objects these verbs can edit.
@@ -198,7 +182,7 @@ class SceneObjectTreePanel final : public PanelBase {
     /**
      * @brief Adds one object row and its children.
      *
-     * @param parent   The parent row, or null for a top-level object.
+     * @param parent   The parent row: the world row for an object mounted on it, else the owning object's row.
      * @param source   The document's scene (borrowed for the call).
      * @param view     The view, or null when the document is not presented.
      * @param index    Index of the object in `source.objects`.
@@ -237,11 +221,11 @@ class SceneObjectTreePanel final : public PanelBase {
                             vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link,
                             bool checkable, bool checked);
 
-    /// Moves the selection marker to the view's selection and refreshes the readout.
+    /// Moves the selection marker to the view's selection.
     void syncSelection();
 
-    /// Writes the readout for the view's selection.
-    void updateReadout();
+    /// Shows one sentence instead of the tree: no document, or a document that is not a scene.
+    void showMessage(const vn::String& sentence);
 
     /// Forwards a row click to the view as a selection.
     void clickItem(QTreeWidgetItem* item);
@@ -276,6 +260,14 @@ class SceneObjectTreePanel final : public PanelBase {
     }
 
     /**
+     * @brief The world row's name: the root frame's own name, or the product's word for it when the frame states none.
+     *
+     * @param root The scene's root frame.
+     * @return The frame's name, or the translated word.
+     */
+    static QString rootText(const vn::robotics::kinematics::Frame& root);
+
+    /**
      * @brief The kind column of one scene object.
      *
      * @param object The object to name.
@@ -283,23 +275,11 @@ class SceneObjectTreePanel final : public PanelBase {
      */
     static QString objectKindText(const vn::robotics::workcell::SceneObject& object);
 
-    /**
-     * @brief Formats three doubles for a readout.
-     *
-     * @param x X component.
-     * @param y Y component.
-     * @param z Z component.
-     * @return The three values, locale formatted.
-     */
-    static QString tripleText(double x, double y, double z);
-
   private:
+    QLabel*               message_{ nullptr };
     QTreeWidget*          tree_{ nullptr };
-    FactRow                selected_;
-    FactRow                pose_;
-    FactRow                size_;
     std::vector<RowInfo>  rows_;
-    /// Set while the rows are being built or the readout is rewritten: a programmatic change is not a user's.
+    /// Set while the rows are being built: a programmatic change is not a user's.
     bool                  rebuilding_{ false };
 };
 

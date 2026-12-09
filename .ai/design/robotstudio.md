@@ -49,7 +49,7 @@ What is missing is the product: `src/apps/robotstudio/` is an empty root. MeshSt
 - Two document types: `device` — one `Device` definition, opened from its `.rsdev` package; `scene` — one `Workcell`, opened from its `.rspkg` package.
 - Both documents open, edit in memory, announce one change, save back to the source they were opened from, and state truthfully what a save writes.
 - One 3D view for both documents that draws the actual link geometry, picks an object and frames it.
-- A structure panel, a properties panel, a teaching panel, a link list, a link's information panel and a material list; the builder surfaces rename/remove/append/re-parent a link and edit a joint through commands, the link information panel binds a library material to one of a link's visuals, the structure tree adds, renames, mounts and removes scene objects through commands, and the material list adds/recolours/removes a device's named materials; a Robot ribbon tab; an Open Backstage page; every surface binds a command name.
+- A scene object tree panel, a properties panel, a teaching panel, a link list, a link's information panel and a material list; the builder surfaces rename/remove/append/re-parent a link and edit a joint through commands, the link information panel binds a library material to one of a link's visuals, the object tree adds, renames, mounts and removes scene objects through commands, and the material list adds/recolours/removes a device's named materials; a Robot ribbon tab; an Open Backstage page; every surface binds a command name.
 - A headless library that holds the business (read/save rules, scene edits, summaries) with no `vn::Appfw` and no `vn::Graphics` on its link line.
 
 ### 1.3 Non-goals
@@ -154,7 +154,7 @@ flowchart LR
 
 - **What**: six dock panels, ids `robotstudio.dock.structure`, `robotstudio.dock.properties`, `robotstudio.dock.teaching`, `robotstudio.dock.links`, `robotstudio.dock.link_info` and `robotstudio.dock.materials`, built on one plugin-private base `PanelBase`. The base owns the subscription shape: `DocumentManager::currentChanged`, the current document's `changed` and `poseChanged`, and the current view's `selectionChanged`. It resolves "the view that shows this document" through the window's document host on every event (`MainWindow::centralDocumentHost()`, then `CentralDocumentHost::findView(document)`, which answers the view built for THAT document - a question the command target cannot answer, because it names the view on screen now) and calls one of two hooks: `rebuild()` (another document, or new content - the panel may replace its widgets) and `onViewStateChanged()` (selection or pose moved - text and markers only).
 - **Why**: a panel that cached a document copy or a snapshot of the tree would answer from a second truth (`G1`), and a panel that looked the document up on every paint would be an implicit refresh. One subscription shape shared by five panels keeps the panels honest and keeps the "which view shows this document" rule in one place (`G5`, `G11`).
-- **Boundary**: the properties panel is read-only in this round; the structure panel toggles visibility (view state) and selects a row; the teaching panel writes the state of a scene's device (2.11) and nothing else; the material panel states library edits (2.20) and the link information panel's Visual tab states one visual's material binding (2.21); both are read-only for a scene instance. No panel keeps a document pointer across a `currentChanged`, and none deletes widgets from a view-state hook (`C17`, `P8`).
+- **Boundary**: the properties panel is read-only in this round; the object tree panel toggles visibility (view state) and selects a row; the teaching panel writes the state of a scene's device (2.11) and nothing else; the material panel states library edits (2.20) and the link information panel's Visual tab states one visual's material binding (2.21); both are read-only for a scene instance. No panel keeps a document pointer across a `currentChanged`, and none deletes widgets from a view-state hook (`C17`, `P8`).
 
 ### 2.11 The teaching panel poses a scene, and one save rule follows (G3, G6, G10)
 
@@ -197,7 +197,7 @@ flowchart LR
 
 - **What**: the panels are named after what they show (`SceneObjectTreePanel`, `SceneObjectInfoPanel`, `TeachingPanel`, `LinkListPanel`, `LinkInfoPanel`, `MaterialListPanel`), and the builder surfaces ask one resolver on `PanelBase`: `builderDevice()` (a device document's own definition, else the picture's selected device) and `builderLink(device)` (the picked link, else the base link). A row click is forwarded as a view selection. The link list states links, one row each, with the joint that carries a link as its nesting edge (`3.13`), and it carries the reference builder's context actions (Add link, Remove link), while the link information panel carries its own editable fields (link name; parent link; joint axis, limits and pose) plus its Visual tab's material binding (2.21).
 - **Why**: the reference tool names its device-builder panels `VLinkListPanel` / `VLinkInfoPanel` and speaks of devices, links and joints; a `Robot*Panel` prefix names the product on every class instead of naming the subject (`G12`), and the mechanical suite shows the cost - two products' private headers must not share a file name. One selection rule shared by the list, the picture and the information panel is what keeps them naming the same link (`G1`).
-- **Boundary**: a panel **states** an edit; it never performs one. The context action and the forms dispatch `add_link` / `remove_link` / `rename_link` / `set_link_parent` / `set_joint` / `assign_visual_material` with the values on screen (`PanelBase::runEdit`), so the command layer stays the one write path a script and a click share. The structure panel's scene menu does the same with `add_rigid_object` / `rename_object` / `mount_object` / `remove_object` (2.19). No panel keeps a document or device pointer of its own; `builderDevice()` / `builderLink()` are the only path.
+- **Boundary**: a panel **states** an edit; it never performs one. The context action and the forms dispatch `add_link` / `remove_link` / `rename_link` / `set_link_parent` / `set_joint` / `assign_visual_material` with the values on screen (`PanelBase::runEdit`), so the command layer stays the one write path a script and a click share. The object tree panel's scene menu does the same with `add_rigid_object` / `rename_object` / `mount_object` / `remove_object` (2.19). No panel keeps a document or device pointer of its own; `builderDevice()` / `builderLink()` are the only path.
 
 ### 2.18 A link edit follows the reference builder's rules (G4, G10, G11)
 
@@ -254,12 +254,12 @@ flowchart LR
   page (`robotstudio.tab.view`, `2.39`) carries the toggles built with `DockPanelToggles` (`appfw-dock-panels.md`
   2.6) - one checked toggle per panel, checked while the panel is on screen, labelled with the panel's title and
   showing the panel's own picture (`DockPanel::setIcon()`; the six paths are `PanelIcons.hpp`). THE TOGGLES ARE GROUPED
-  BY WHAT THE PANEL SHOWS (`PanelGroups`): `Document` (Structure, Properties), `Device` (Link List, Link Information,
-  Materials) and `Scene` (Teaching) - a group names its entries' subject (`2.32`, `2.41`), and a subject with no panel
-  gets no group. Closing a panel with its X hides it too, and the toggle follows, so a panel is never lost. Neither the
-  product's editing tab nor the shell's render page carries a group (`2.32`, `2.39`).
+  BY WHAT THE PANEL SHOWS (`PanelGroups`): `Document` (Properties), `Device` (Link List, Link Information,
+  Materials) and `Scene` (Scene Object Tree, Teaching) - a group names its entries' subject (`2.32`, `2.41`), and a
+  subject with no panel gets no group. Closing a panel with its X hides it too, and the toggle follows, so a panel is
+  never lost. Neither the product's editing tab nor the shell's render page carries a group (`2.32`, `2.39`).
 - **Why**: the panels are surfaces OF a document (2.10). With none open each of them shows the same sentence as the others ("no current document"), which is six empty docks taking the picture's width - the one thing a start has no document for. The start state is therefore the hidden one, and the way back is asked for by name (`G7`: the window does not guess which panel the user wants next).
-- **Boundary**: the panels are still installed and still follow the document while hidden, so opening one shows the current document immediately; nothing here filters which panels a document type has (that stays the panel's own `rebuild()` rule), and the grouping is the panel's SUBJECT, never its document type: five of the six panels serve a device document AND a scene, so a type-based split would be a surface table (`D17`) the panels do not hold. The start state is the PRODUCT's statement (`appfw-dock-panels.md` 3.8), not a framework default, so another product keeps its panels visible.
+- **Boundary**: the panels are still installed and still follow the document while hidden, so opening one shows the current document immediately; nothing here filters which panels a document type has (that stays the panel's own `rebuild()` rule), and the grouping is the panel's SUBJECT, never its document type: four of the six panels show content for a device document AND a scene, so a type-based split would be a surface table (`D17`) the panels do not hold. The start state is the PRODUCT's statement (`appfw-dock-panels.md` 3.8), not a framework default, so another product keeps its panels visible.
 
 ### 2.27 A document type owns its format rules; the product's type set is one list (G1, G5, G9, G12)
 
@@ -294,12 +294,12 @@ flowchart LR
 - **What**: `FactRow` (`FactRow.hpp`) is the product's one definition of the caption/value pair a fact panel is made
   of: `addFactRow()` creates it hidden, `showFact()` shows it with a fact or hides it when the fact is empty,
   `hideFacts()` clears a panel, and `findFact()` maps an English caption to its row so a test seam works in every
-  language. `SceneObjectInfoPanel`, `LinkInfoPanel` and the structure panel's pose/size readout are built from it;
-  none of them keeps its own copy of the hide/show rule or its own caption lookup.
+  language. `SceneObjectInfoPanel` and `LinkInfoPanel` are built from it; neither keeps its own copy of the hide/show
+  rule or its own caption lookup.
 - **Why**: the two fact panels had grown identical `Field`-to-label machinery (`FieldLabels`, `hideAll`, three
-  `setField` overloads, a translated-caption `find`) plus the same two test seams, and the structure readout a third
-  construction. Three copies of "hide a row that carries nothing, never delete it" are three answers to one question,
-  and the copy that changes last is the one a user sees (`G1`, `G6`).
+  `setField` overloads, a translated-caption `find`) plus the same two test seams. Two copies of "hide a row that
+  carries nothing, never delete it" are two answers to one question, and the copy that changes last is the one a user
+  sees (`G1`, `G6`).
 - **Boundary**: the helper owns the ROW, not the vocabulary: each panel keeps its own `Field` enum and `captionOf()`
   switch, because those are the facts that panel reports on. A widget with its own contract gets its own header: the
   link panel's forms live in `LinkIdentityForm.hpp`, `JointEditForm.hpp` and `GeometryEditForm.hpp`, one class per
@@ -668,7 +668,7 @@ flowchart LR
 | F2 | `device` document | One `Device` from its `.rsdev` package, its own `State`, change signal and save back to that package | landed |
 | F3 | `scene` document | One `Workcell` from its `.rspkg` package, its own `State`, change signal and save back to that package | landed |
 | F4 | Scene source and the shared view | One `SceneRenderView` registered for both type ids; pose walk, geometry, picking, highlight and framing | landed |
-| F5 | Structure panel | Object → link/joint tree, per-object visibility and a selection readout, following the current document | landed |
+| F5 | Scene object tree panel | A scene's object tree rooted at the world row (a device document states why it has none), device → link/joint expansion, per-object visibility and a selection marker, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
 | F7 | Teaching panel | One row per DoF of the current scene's motion devices - the joint's caption, its limits and a number in the joint's own unit, a coarse slider and an exact entry - rebuilt when the device set changes, with the type's editor range for an unbounded joint; one gesture dirties the scene once, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
 | F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `add_coordinate` / `rename_object` / `mount_object` / `remove_object`, an Edit tab after `vine.tab.render` with the Document, Link and Object groups, where the Link and Object groups hide with a document-type refusal (2.41), a Backstage New page (one entry per device kind, then the workcell), an Open page and a Save page (`save_document` / `save_document_as`), each entry carrying the product's own icon | landed |
@@ -727,9 +727,9 @@ flowchart LR
 - **Acceptance**: `T7`, `T8`, `T44`, `T45`, `T53`.
 - **Caveats**: `N1`, `P5`.
 
-### 3.6 F5 Structure panel
+### 3.6 F5 Scene object tree panel
 
-- **Behaviour**: dock id `robotstudio.dock.structure`, two columns (name, kind). Rows are the document's own objects, nested by `SceneObject::parentObject()` (the world frame is a root, not a row); a device row expands to its link/joint chain - the base link first, then each joint and the link it carries - so a joint is shown where it sits between two links. Only object rows carry a check box, because visibility is a `SceneObject` decision and a link is not one; a row click asks the view to select the object the row belongs to (a joint row selects its device). The readout shows the selected element's pose in the source's root frame (`Frame::frameInFrame`) and the box the view itself would frame. Rows are rebuilt on a content change; a selection change only moves the marker (`C17`).
+- **Behaviour**: dock id `robotstudio.dock.structure`, titled `Scene Object Tree`, two columns (name, kind). THE TREE IS A SCENE'S: its root row is the workcell's world frame (named by the frame itself, kind `World`), a top-level object hangs under the world row, every other object under the object that owns the frame it is mounted on, and a device row expands to its link/joint chain - the base link first, then each joint and the link it carries - so a joint is shown where it sits between two links. A device document owns no workcell and therefore no object tree: the panel shows the sentence that the tree belongs to a scene instead of listing the definition the link list already shows. Only object rows carry a check box, because visibility is a `SceneObject` decision and neither the world frame nor a link is one; a row click asks the view to select the object the row belongs to (a joint row selects its device, the world row selects nothing). Rows are rebuilt on a content change; a selection change only moves the marker (`C17`).
 - **Constraints**: `C8`, `C13`, `C17`.
 - **Requirements**: `R7`.
 - **Acceptance**: `T9`.
@@ -1127,7 +1127,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | R4 | `reload_document` reads the recorded source, replaces the content in the same document, clears dirty and broadcasts once; a failed read leaves the document untouched. |
 | R5 | The view draws both documents and shows a device's links posed by the current joint state. |
 | R6 | A pick selects the object whose visual was hit and no overlay steals the hit; `frame_selection` frames it. |
-| R7 | The structure and properties panels follow `currentChanged` and the document's `changed`, and show the selected row. |
+| R7 | The scene object tree and properties panels follow `currentChanged` and the document's `changed`, and show the selected row; the tree roots a scene at its world row (a device document states that it has no object tree). |
 | R8 | The teaching panel writes a scene's state; each row states the joint's own range in the product's unit, an entry reaches a value the slider's step cannot, one gesture is one content change, a refused write is reported and the rows follow the document, and a device document - or a scene with no movable joint - shows its own sentence (2.29, 2.30, 2.31). |
 | R9 | Every command is reachable from its declared surface, and each command that needs a document or a view answers `NotApplicable` without one; a refusal the MOMENT can remove is stated where the entry is (disabled, sentence in the tooltip), a refusal about WHICH document is open may leave the surface under the `Hide` policy (2.41), and the palette always lists the command with its refusal. |
 | R10 | The headless suite exercises the kit with no `vn::Appfw` on its link line. |
@@ -1213,7 +1213,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 
 ### 6.6 P6 A panel that caches the tree
 
-- **How it fails**: the structure panel builds rows once, the document changes through a command, and the panel keeps showing a removed object; clicking it selects an object that no longer exists.
+- **How it fails**: the object tree panel builds rows once, the document changes through a command, and the panel keeps showing a removed object; clicking it selects an object that no longer exists.
 - **How to detect it**: remove an object and look at the panel; the row survives, or a selection names a dead pointer.
 - **How to prevent it**: rebuild from the document on every `currentChanged` and `changed`, and clear a selection whose object is gone (`C13`).
 
@@ -1309,7 +1309,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T6 | Mounting onto an invalid or cyclic frame is refused with a reason and changes nothing | headless kit suite |
 | T7 | The view draws a device and a scene, and the links are posed by the document's state | GUI suite `RobotStudioTest`: object/leaf rows, one node per object, and a link-pose readout against `frameInFrame` |
 | T8 | Picking selects the hit object and the highlight does not steal the pick | GUI suite, the MeshStudio overlay shape |
-| T9 | The structure and scene-object-info panels follow `currentChanged`, `changed` and `selectionChanged`, list the document's objects with the selected row, and read the document's counts | GUI suite `TheSceneObjectTreePanelListsTheSceneAndDrivesTheView`, `TheSceneObjectInfoPanelReadsTheDocumentAndTheSelection` |
+| T9 | The scene object tree and scene-object-info panels follow `currentChanged`, `changed` and `selectionChanged`, list a scene's objects under the world root row with the selected row (a device document states that it has no object tree), and read the document's counts | GUI suite `TheSceneObjectTreePanelListsTheSceneAndDrivesTheView`, `TheStructurePanelIsASceneSurface`, `TheSceneObjectInfoPanelReadsTheDocumentAndTheSelection` |
 | T10 | A scene joint release dirties once; a device document shows why it has no joint values, and its document write stays view state and re-poses the nodes it already had | GUI suite `TheTeachingPanelTeachesOnlyAScene`, `TheTeachingPanelDirtiesASceneBecauseItsPackageStoresThePose`, `AStandaloneDeviceIsPosedAsViewStateWithoutDirtyingIt` |
 | T11 | Ribbon and Backstage bind the declared command names only | GUI suite ribbon/Backstage policy test |
 | T12 | The installed layout is `RobotStudio` + `plugins/vine/robotstudio` + the `RobotStudio` package | CTest installed-layout smoke |
@@ -1320,7 +1320,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T17 | A joint edit rewrites axis, limits and the XYZ/RPY pose, refuses a zero axis and a multi-DoF joint, and detects a no-op | kit suite `AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp`, `AJointWithTwoDegreesOfFreedomCannotBeStatedByOneSpec` |
 | T18 | A definition install keeps the surviving joints' pose; the teaching panel gives an unbounded joint its type's range in a scene and drops the rows of a device that leaves it; the information panel's rename reverts a refusal; a dirty document with a source refuses to close | GUI suite `RenamingALinkKeepsThePosedJoints`, `TheLinkInfoPanelRenamesThroughTheCommandAndRevertsARefusal`, `TheTeachingPanelGivesAnUnboundedJointTheEditorsRange`, `RemovingALinkRefusesAParentAndDropsAStaleSelection` |
 | T19 | `mountObject` reads a null frame as the world, answers `changed == false` for the same parent and refuses a cycle; `readRigidObject` answers the object (argument name or file stem) or a reason | headless kit suite `MountingReadsTheWorldFrameAndDetectsANoOpAndACycle`, `ReadingAMeshFileNamesTheObjectOrAnswersWhyNot` |
-| T20 | The structure panel renames, mounts and removes through the commands: a selection names the object, a taken name is refused, a removed object drops its row and selection, and Import adds one rigid object under the named parent | GUI suite `TheStructurePanelRenamesAnObjectThroughTheCommandAndKeepsARefusal`, `TheStructurePanelRemovesTheRowItWasAskedAndDropsTheSelection`, `TheMountCommandReParentsTheSelectedObjectAndRefusesACycle`, `ImportingAMeshThroughTheCommandAddsOneRigidObject` |
+| T20 | The object tree panel renames, mounts and removes through the commands: a selection names the object, a taken name is refused, a removed object drops its row and selection, and Import adds one rigid object under the named parent | GUI suite `TheStructurePanelRenamesAnObjectThroughTheCommandAndKeepsARefusal`, `TheStructurePanelRemovesTheRowItWasAskedAndDropsTheSelection`, `TheMountCommandReParentsTheSelectedObjectAndRefusesACycle`, `ImportingAMeshThroughTheCommandAddsOneRigidObject` |
 | T21 | Removing an object rebuilds the scene state and a surviving device keeps its pose | GUI suite `ASceneStructureEditKeepsThePosedDevice` |
 | T22 | A used material is refused for removal and an unused one is removed; a taken/empty/out-of-range add is refused; recolouring replaces the shared object, rebinds its visuals and leaves the live material untouched; a non-colour material is refused | headless kit suite `AUsedMaterialIsNotRemovedAndAnUnusedOneIs`, `AMaterialIsAddedWithItsNameColourAndUniqueName`, `RecolouringReplacesTheSharedMaterialAndRebindsItsVisuals`, `RecolouringAMaterialThatIsNotAColourMaterialIsRefused` |
 | T23 | The material panel lists the fixture's library with usages and swatches, adds, recolours and removes through the commands, refuses a used removal, and stays read-only for a scene instance | GUI suite `TheMaterialPanelAddsRecoloursAndRemovesThroughTheCommands`, `TheMaterialPanelsAreReadOnlyForASceneInstance` |

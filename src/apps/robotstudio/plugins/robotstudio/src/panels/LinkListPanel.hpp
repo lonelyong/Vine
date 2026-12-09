@@ -33,7 +33,7 @@ namespace robotstudio
  * @brief `robotstudio.dock.links`: the kinematic chain of the device the builder surfaces name, as rows.
  *
  * @details
- * - THE CHAIN, NOT THE SCENE: the structure panel shows the document's object tree; this panel shows one device's
+ * - THE CHAIN, NOT THE SCENE: the object tree panel shows the scene's objects; this panel shows one device's
  *   definition - one row per link, the base link at the root and every other link under the link that carries it,
  *   with its kind and its visual/collision counts. That is the view a device builder needs while `add_link` grows the
  *   chain (`2.17`, `3.13`).

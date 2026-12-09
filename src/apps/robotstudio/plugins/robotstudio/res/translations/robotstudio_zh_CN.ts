@@ -284,12 +284,8 @@
         <translation>种类</translation>
     </message>
     <message>
-        <source>Selected</source>
-        <translation>选中</translation>
-    </message>
-    <message>
-        <source>Pose</source>
-        <translation>位姿</translation>
+        <source>World</source>
+        <translation>世界</translation>
     </message>
     <message>
         <source>Size</source>
@@ -318,6 +314,10 @@
     <message>
         <source>Remove object</source>
         <translation>移除对象</translation>
+    </message>
+    <message>
+        <source>The object tree belongs to a scene, and a device definition holds no scene objects</source>
+        <translation>对象树属于场景，设备定义不包含场景对象</translation>
     </message>
     <message>
         <source>Rigid object</source>
@@ -456,8 +456,8 @@
         <translation>其他</translation>
     </message>
     <message>
-        <source>Structure</source>
-        <translation>结构</translation>
+        <source>Scene Object Tree</source>
+        <translation>场景对象树</translation>
     </message>
     <message>
         <source>Properties</source>

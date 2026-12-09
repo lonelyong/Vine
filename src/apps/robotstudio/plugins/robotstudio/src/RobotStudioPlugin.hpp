@@ -119,8 +119,8 @@ class RobotStudioPlugin : public vn::appfw::Plugin {
     void installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /**
-     * @brief Docks the structure, properties, teaching, link-list, link-information and material-list panels, each
-     *        following the current document by itself, and starts every one of them hidden.
+     * @brief Docks the scene object tree, properties, teaching, link-list, link-information and material-list panels,
+     *        each following the current document by itself, and starts every one of them hidden.
      *
      * @details A panel's subject is the current document: with none open it has nothing to show, so the window opens
      * with the picture alone and the View page's panel groups bring a panel back when it is asked for (`2.26`). The

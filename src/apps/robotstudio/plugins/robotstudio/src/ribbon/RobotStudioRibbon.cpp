@@ -108,8 +108,8 @@ installRobotStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Co
     // modes, so the toggles get a page of their own, after the editing tab. Every product panel starts collapsed
     // (`2.26`), so this page is the one place a panel is asked for.
     //
-    // ONE GROUP NAMES ONE SUBJECT (`2.32`, `2.41`): the six panels do not show the same thing - Structure and
-    // Properties report the open document, the three device panels show ONE device, Teaching poses the scene's motion -
+    // ONE GROUP NAMES ONE SUBJECT (`2.32`, `2.41`): the six panels do not show the same thing - Properties reports the
+    // open document, the three device panels show ONE device, the Scene Object Tree and Teaching belong to the scene -
     // so the page reads Document / Device / Scene instead of one band of six buttons whose subjects differ (`G12`).
     // A group whose panels all failed to dock is not added: docking refuses a taken id or a window without a dock area.
     if (!panels.document.empty() || !panels.device.empty() || !panels.scene.empty()) {

@@ -13,7 +13,7 @@ namespace robotstudio
  * @brief Imports a mesh file as one rigid object of a scene document's workcell.
  *
  * @details
- * - The command is the edit; the structure panel only offers the file (`C8`). The mesh is read by
+ * - The command is the edit; the object tree panel only offers the file (`C8`). The mesh is read by
  *   `robotstudio::kit::readRigidObject` before the workcell is touched, so a missing or unsupported file cannot leave a
  *   half-added object behind; `robotstudio::kit::addRigidObject` then installs it and the document commits once.
  * - `input` is the mesh file and `name` is the new object's name (empty asks for the file's stem). `parent` names the

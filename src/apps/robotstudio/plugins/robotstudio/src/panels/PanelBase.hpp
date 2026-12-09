@@ -42,8 +42,8 @@ namespace robotstudio
  *   picked up and a closed document leaves no pointer behind. The host is reached through the window that owns it
  *   (`MainWindow::centralDocumentHost()`), never by walking the docking layout here.
  * - TWO HOOKS, TWO REASONS: `rebuild()` for "what the panel lists may differ" (another document, or its content
- *   changed) and `onViewStateChanged()` for "the view's state moved" (selection, pose). A structure panel rebuilds its
- *   rows only for the first, because a rebuild would collapse the rows a user opened (`P6`).
+ *   changed) and `onViewStateChanged()` for "the view's state moved" (selection, pose). An object tree panel rebuilds
+ *   its rows only for the first, because a rebuild would collapse the rows a user opened (`P6`).
  * - A DERIVED PANEL NEVER DELETES WIDGETS FROM `onViewStateChanged()`: that hook can run inside a slider's own signal,
  *   and tearing down the emitting widget there is the one Qt trap this base exists to keep out of reach. `rebuild()`
  *   IS REACHED FROM A SLIDER'S SIGNAL TOO: a scene's joint write commits content (2.7), so the document announces
