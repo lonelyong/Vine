@@ -18,15 +18,21 @@
 #include <utility>
 #include <vector>
 
+#include <QComboBox>
 #include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QPoint>
 #include <QPointF>
+#include <QPushButton>
 #include <QSlider>
 #include <QString>
 #include <QThread>
+#include <QTimer>
 #include <QWheelEvent>
 
 #include <vine/Color.hpp>
@@ -71,6 +77,7 @@
 #include <robotstudio/kit/Load.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
+#include "AddLinkForm.hpp"
 #include "DeviceDocument.hpp"
 #include "TeachingPanel.hpp"
 #include "LinkInfoPanel.hpp"
@@ -3544,3 +3551,86 @@ TEST(RobotStudioTest, TheMaterialPanelsAreReadOnlyForASceneInstance)
     EXPECT_FALSE(document->isDirty());
 }
 
+// `add_link`'s form presents only the parameters the REQUEST names: the console dispatcher asks for the one parameter a
+// typed call still lacks, so a row exists only for that parameter and only its token is answered - a form that asked
+// for the name again would either send a second `--name` or refuse a field the call already filled (C16).
+TEST(RobotStudioTest, TheAddLinkFormPresentsOnlyTheParametersTheRequestNames)
+{
+    vn::appfw::DocumentManager documents;
+    ASSERT_TRUE(registerRobotTypes(documents));
+    auto* document = dynamic_cast<robotstudio::DeviceDocument*>(documents.create(kDeviceType));
+    ASSERT_NE(nullptr, document);
+    ASSERT_NE(nullptr, document->device());
+
+    robotstudio::AddLinkCommand command;
+    const std::vector<vn::appfw::CommandParameterSet> declaration = command.parameterSets();
+    ASSERT_EQ(1u, declaration.size());
+
+    // What `add_link --name arm` still lacks: the joint alone.
+    vn::appfw::CommandParameterSet missing;
+    missing.is_default = true;
+    for (const vn::appfw::CommandParameter& candidate : declaration.front().parameters) {
+        if (candidate.name == vn::String(u8"joint")) {
+            missing.parameters.push_back(candidate);
+        }
+    }
+    ASSERT_EQ(1u, missing.parameters.size());
+
+    vn::appfw::CommandInputRequest request;
+    request.command         = vn::String(u8"add_link");
+    request.title           = vn::String(u8"Add link");
+    request.sets            = std::span<const vn::appfw::CommandParameterSet>(&missing, 1);
+    request.target.document = document;
+
+    robotstudio::AddLinkForm form(request);
+    QDialog*                 root = form.impl<QDialog>();
+    ASSERT_NE(nullptr, root);
+    EXPECT_TRUE(root->findChildren<QLineEdit*>().isEmpty()) << "the name the call already carries is not asked again";
+    EXPECT_EQ(1, root->findChildren<QComboBox*>().size()) << "only the asked parameter has a row";
+
+    std::optional<vn::appfw::CommandArguments> answer;
+    bool                                       answered = false;
+    QTimer::singleShot(0, root, [root] {
+        auto* box = root->findChild<QDialogButtonBox*>();
+        ASSERT_NE(nullptr, box);
+        box->button(QDialogButtonBox::Ok)->click();
+    });
+    form.askModeless([&](std::optional<vn::appfw::CommandArguments> value) {
+        answer   = std::move(value);
+        answered = true;
+    });
+
+    QElapsedTimer clock;
+    clock.start();
+    while (!answered && clock.elapsed() < 2000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(1);
+    }
+    ASSERT_TRUE(answered) << "OK must answer the one read";
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_EQ(2u, answer->tokens().size()) << "only the asked parameter reaches the call";
+    EXPECT_EQ(vn::String(u8"--joint"), answer->tokens()[0]);
+    EXPECT_EQ(vn::String(u8"fixed"), answer->tokens()[1]);
+}
+
+// A request that names none of the parameters this form presents answers the empty call without showing a window, which
+// is the same answer the generated form gives an empty declaration - so a collector never parks on a form nobody filled.
+TEST(RobotStudioTest, TheAddLinkFormAnswersARequestThatNamesNothing)
+{
+    vn::appfw::CommandInputRequest request;
+    request.command = vn::String(u8"add_link");
+    request.title   = vn::String(u8"Add link");
+
+    robotstudio::AddLinkForm                  form(request);
+    std::optional<vn::appfw::CommandArguments> answer;
+    bool                                       answered = false;
+    form.askModeless([&](std::optional<vn::appfw::CommandArguments> value) {
+        answer   = std::move(value);
+        answered = true;
+    });
+
+    ASSERT_TRUE(answered) << "an empty request must be answered immediately, or the collector waits forever";
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_TRUE(answer->tokens().empty());
+    EXPECT_FALSE(form.impl<QDialog>()->isVisible());
+}

@@ -111,6 +111,18 @@ class RobotStudioPlugin : public vn::appfw::Plugin {
     void registerView(vn::appfw::Application& app);
 
     /**
+     * @brief Registers the product's own input form for `add_link`.
+     *
+     * @details
+     * - `add_link`'s parent is a fact of the OPEN definition (its links), which the cached declaration cannot carry, so
+     *   the product presents the command with `AddLinkForm`; the collector prefers it over the generated dialog.
+     * - GUI-only, and undone in `unload()`: the factory names code in this module.
+     *
+     * @param app The host application.
+     */
+    void installInputForms(vn::appfw::Application& app);
+
+    /**
      * @brief Installs the product's widget contributions on the window the load resolved.
      *
      * @param app    The host application.

@@ -13,6 +13,7 @@
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DockPanelToggles.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
+#include <vine/appfw/gui/CommandInputFormRegistry.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
@@ -31,6 +32,7 @@
 #include "RobotStudioRibbon.hpp"
 #include "TeachingPanel.hpp"
 #include "CloseQuestion.hpp"
+#include "AddLinkForm.hpp"
 
 namespace robotstudio
 {
@@ -116,6 +118,9 @@ vn::async::Task<void> RobotStudioPlugin::load(vn::appfw::PluginLoadContext* cont
         }
         if (auto* window = vn::appfw::gui::MainWindow::current(); window != nullptr) {
             installGuiContributions(*app, *window);
+            // The product's own input form for `add_link`: the parent is a fact of the OPEN definition, not of the
+            // cached declaration. Registered only where a window exists (a form is a widget).
+            installInputForms(*app);
         }
     }
 
@@ -130,6 +135,13 @@ void RobotStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
     if (auto* app = vn::appfw::Application::current(); app != nullptr) {
         if (auto* documents = app->documentManager(); documents != nullptr) {
             documents->setCloseQuestion({});
+        }
+        // The registered factory names code in this module: leaving the row behind would dispatch into an unmapped page
+        // the next time a click asks for `add_link`'s form.
+        if (auto* gui_app = dynamic_cast<vn::appfw::gui::GuiApplication*>(app); gui_app != nullptr) {
+            if (auto* forms = gui_app->commandInputFormRegistry(); forms != nullptr) {
+                static_cast<void>(forms->unregisterForm(vn::String(u8"add_link")));
+            }
         }
     }
     if (auto* window = vn::appfw::gui::MainWindow::current(); window != nullptr) {
@@ -202,6 +214,30 @@ void RobotStudioPlugin::registerView(vn::appfw::Application& app)
             VN_LOGW("robotstudio: the view for '{}' was not registered (taken, or empty id)",
                     vn::String(type_id).as_std_str());
         }
+    }
+}
+
+void RobotStudioPlugin::installInputForms(vn::appfw::Application& app)
+{
+    // The form table is GUI-only: a headless host has none, and a console never consults one.
+    auto* gui_app = dynamic_cast<vn::appfw::gui::GuiApplication*>(&app);
+    if (gui_app == nullptr) {
+        return;
+    }
+    auto* forms = gui_app->commandInputFormRegistry();
+    if (forms == nullptr) {
+        return;
+    }
+
+    // Canonical command name: the collector resolves an alias before it asks the table, so the row is keyed by the
+    // command's own name. The factory builds one form per read; the form copies whatever it keeps from the request.
+    const bool registered = forms->registerForm(
+      vn::String(u8"add_link"),
+      [](const vn::appfw::CommandInputRequest& request) -> std::unique_ptr<vn::appfw::gui::CommandInputForm> {
+          return std::make_unique<AddLinkForm>(request);
+      });
+    if (!registered) {
+        VN_LOGW("robotstudio: the input form for 'add_link' was not registered (already taken)");
     }
 }
 

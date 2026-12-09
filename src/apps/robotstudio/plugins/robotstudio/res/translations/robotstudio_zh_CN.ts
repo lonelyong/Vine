@@ -1131,5 +1131,13 @@
         <source>Replace the shape and the placement of a visual geometry of a link or a rigid object</source>
         <translation>替换连杆或刚体的可视几何的形状与位姿</translation>
     </message>
+    <message>
+        <source>Selected link, else the base link</source>
+        <translation>选中的连杆，否则基准连杆</translation>
+    </message>
+    <message>
+        <source>A link name is required.</source>
+        <translation>必须填写连杆名称。</translation>
+    </message>
 </context>
 </TS>
