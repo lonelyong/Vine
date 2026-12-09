@@ -1105,6 +1105,42 @@ TEST(DocumentTest, CreationValuesThatDoNotFitAreRefusedWithASentence)
     EXPECT_TRUE(manager.documents().empty());
 }
 
+// A creation set is checked by the same funnel a command's arguments go through, so a declared constraint applies to a
+// document's creation values exactly as it applies to a call.
+TEST(DocumentTest, CreationValuesObeyTheDeclaredConstraint)
+{
+    vn::appfw::DocumentManager manager;
+
+    int made = 0;
+
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = u8"constrained_creation";
+    registration.creation.parameters.push_back(vn::appfw::CommandParameter{
+      .name       = u8"count",
+      .kind       = vn::appfw::CommandParameterKind::Integer,
+      .required   = true,
+      .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 1.0, false },
+                                               .upper = vn::appfw::NumberBound{ 4.0, false } },
+    });
+    registration.create = [&made](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
+        ++made;
+        return new TestDocument(u8"constrained_creation", false, nullptr);
+    };
+    ASSERT_TRUE(manager.registerType(registration));
+
+    const vn::appfw::CreationResult refused = manager.create(vn::appfw::DocumentCreation{
+      u8"constrained_creation", vn::appfw::CommandArguments::fromValues({ { vn::String(u8"count"), vn::appfw::CommandValue(7) } }) });
+    EXPECT_EQ(refused.document, nullptr);
+    EXPECT_NE(refused.reason.find(vn::String(u8"parameter --count expects integer in [1, 4]")), vn::String::npos)
+      << refused.reason.as_std_str();
+    EXPECT_EQ(made, 0) << "a value the declaration refuses never reaches the factory";
+
+    const vn::appfw::CreationResult created = manager.create(vn::appfw::DocumentCreation{
+      u8"constrained_creation", vn::appfw::CommandArguments::fromValues({ { vn::String(u8"count"), vn::appfw::CommandValue(3) } }) });
+    EXPECT_NE(created.document, nullptr) << created.reason.as_std_str();
+    EXPECT_EQ(made, 1);
+}
+
 // A declaration is registration data: the same rule a command's parameter table passes at registration also checks a
 // document type's creation set, so a table no call could ever satisfy is refused where it enters, not at create().
 TEST(DocumentTest, AnInvalidCreationDeclarationIsRefusedAtRegistration)

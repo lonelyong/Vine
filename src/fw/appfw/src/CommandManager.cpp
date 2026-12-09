@@ -556,7 +556,7 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
             }
             CommandValue converted;
             if (!convertToken(word.value(argument_tokens), *word.parameter, converted)) {
-                return reject(String(u8"parameter --") + word.parameter->name + u8" expects " + detail::parameterTypeLabel(*word.parameter));
+                return reject(String(u8"parameter --") + word.parameter->name + u8" expects " + detail::parameterExpectation(*word.parameter));
             }
             provided.push_back({ word.parameter, converted });
             continue;
@@ -567,7 +567,7 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
         }
         CommandValue converted;
         if (!convertToken(token, *word.parameter, converted)) {
-            return reject(String(u8"parameter --") + word.parameter->name + u8" expects " + detail::parameterTypeLabel(*word.parameter));
+            return reject(String(u8"parameter --") + word.parameter->name + u8" expects " + detail::parameterExpectation(*word.parameter));
         }
         provided.push_back({ word.parameter, converted });
     }

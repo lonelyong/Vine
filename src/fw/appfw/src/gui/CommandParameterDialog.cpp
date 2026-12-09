@@ -10,17 +10,20 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPushButton>
+#include <QRegularExpressionValidator>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStringList>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
 
 #include "Convert.hpp"
 #include "GuiText.hpp"
+#include "TextShape.hpp"
 #include "WindowData.hpp"
 
 VN_APPFWGUI_NS_BEGIN
@@ -152,6 +155,56 @@ QLineEdit* newTextEdit(QWidget* parent, const CommandParameter& parameter)
 constexpr int kBrowseWidth = 88;
 
 /**
+ * @brief The closed integer range a spin box can enforce for a declared interval.
+ *
+ * @details
+ * - An Integer interval's excluded end is exactly one step away, so `x > 0` becomes `x >= 1`: no rounding is invented,
+ *   which is what lets the widget state the declared rule instead of approximating it.
+ *
+ * @param interval Declared interval.
+ * @param lower    Receives the inclusive lower end; the whole `int` range when the interval is unbounded below.
+ * @param upper    Receives the inclusive upper end; the whole `int` range when the interval is unbounded above.
+ */
+void integerRangeOf(const NumberInterval& interval, int& lower, int& upper)
+{
+    lower = std::numeric_limits<int>::min();
+    upper = std::numeric_limits<int>::max();
+    const auto clampToInt = [](double value) {
+        return static_cast<int>(std::clamp(value, static_cast<double>(std::numeric_limits<int>::min()),
+                                           static_cast<double>(std::numeric_limits<int>::max())));
+    };
+    if (interval.lower.has_value()) {
+        lower = clampToInt(interval.lower->value + (interval.lower->excluded ? 1.0 : 0.0));
+    }
+    if (interval.upper.has_value()) {
+        upper = clampToInt(interval.upper->value - (interval.upper->excluded ? 1.0 : 0.0));
+    }
+}
+
+/**
+ * @brief The closed double range a validator can enforce for a declared interval.
+ *
+ * @details
+ * - A double validator states a closed range only: an excluded end keeps the widget's end open and leaves the endpoint
+ *   to dispatch, because a form narrows a widget only where it can say the fact exactly.
+ *
+ * @param interval Declared interval.
+ * @param lower    Receives the inclusive lower end.
+ * @param upper    Receives the inclusive upper end.
+ */
+void doubleRangeOf(const NumberInterval& interval, double& lower, double& upper)
+{
+    lower = -std::numeric_limits<double>::max();
+    upper = std::numeric_limits<double>::max();
+    if (interval.lower.has_value() && !interval.lower->excluded) {
+        lower = interval.lower->value;
+    }
+    if (interval.upper.has_value() && !interval.upper->excluded) {
+        upper = interval.upper->value;
+    }
+}
+
+/**
  * @brief Deletes every cell of the grid from `first_row` down, leaving the rows above it alone.
  *
  * @details
@@ -274,13 +327,30 @@ ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter, const 
             break;
         }
         auto* edit = newTextEdit(parent, parameter);
+        if (parameter.constraint.has_value()) {
+            if (const auto* text_constraint = std::get_if<TextConstraint>(&*parameter.constraint)) {
+                if (!text_constraint->pattern.empty()) {
+                    const QRegularExpression pattern = detail::compileWholeStringPattern(text_constraint->pattern);
+                    if (pattern.isValid()) {
+                        edit->setValidator(new QRegularExpressionValidator(pattern, edit));
+                    }
+                }
+            }
+        }
         row.text   = edit;
         row.editor = edit;
         break;
     }
     case CommandParameterKind::Integer: {
         auto* spin = new QSpinBox(parent);
-        spin->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
+        int   lower = std::numeric_limits<int>::min();
+        int   upper = std::numeric_limits<int>::max();
+        if (parameter.constraint.has_value()) {
+            if (const auto* interval = std::get_if<NumberInterval>(&*parameter.constraint)) {
+                integerRangeOf(*interval, lower, upper);
+            }
+        }
+        spin->setRange(lower, upper);
         if (parameter.default_value.has_value()) {
             if (const int* number = parameter.default_value->integerValue()) {
                 spin->setValue(*number);
@@ -297,7 +367,14 @@ ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter, const 
         // which is the "C" locale, so a locale-aware validator would refuse the very text that reader accepts.
         validator->setLocale(QLocale::c());
         validator->setNotation(QDoubleValidator::ScientificNotation);
-        validator->setRange(-std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), 17);
+        double lower = -std::numeric_limits<double>::max();
+        double upper = std::numeric_limits<double>::max();
+        if (parameter.constraint.has_value()) {
+            if (const auto* interval = std::get_if<NumberInterval>(&*parameter.constraint)) {
+                doubleRangeOf(*interval, lower, upper);
+            }
+        }
+        validator->setRange(lower, upper, 17);
         edit->setValidator(validator);
         edit->setText(defaultText(parameter));
         row.text   = edit;

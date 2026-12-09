@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <variant>
 #include <vector>
 
 #include <vine/String.hpp>
@@ -55,6 +56,78 @@ enum class CommandParameterKind : std::uint8_t
 };
 
 /**
+ * @brief One end of a numeric interval: the number and whether the number itself is admitted.
+ *
+ * @details
+ * - A bound is DECLARATION data, not a value a call carries: it is fixed at registration and states the grammar, while
+ *   CommandValue states what one invocation supplies. That is why it holds a plain number.
+ * - `value` is exact for an Integer parameter: every int is representable in a double, and an Integer parameter's
+ *   bounds are required to be integral at registration.
+ */
+struct NumberBound
+{
+    /// The bound itself; rendered with the same spelling a value of that number has (`CommandValue::toString()`).
+    double value{ 0.0 };
+
+    /// Whether the bound itself is admitted: false is closed (`a >= value`), true is open (`a > value`).
+    bool excluded{ false };
+};
+
+/**
+ * @brief The interval a numeric parameter's value must lie in.
+ *
+ * @details
+ * - An absent end is unbounded on that side; both absent is an interval every value of the kind satisfies.
+ * - The interval describes a value of the parameter's own kind: a Double parameter may state an int-valued bound, and an
+ *   Integer parameter may not state a fraction (registration refuses it).
+ */
+struct NumberInterval
+{
+    /// Lower end, inclusive unless it is excluded; nullopt = unbounded below.
+    std::optional<NumberBound> lower;
+
+    /// Upper end, inclusive unless it is excluded; nullopt = unbounded above.
+    std::optional<NumberBound> upper;
+};
+
+/**
+ * @brief What a String parameter's value must look like.
+ *
+ * @details
+ * - A length counts USER-PERCEIVED CHARACTERS (Unicode grapheme clusters): a combining sequence and a joined emoji count
+ *   as one, the rule a String configuration description already states.
+ * - `pattern` must match the WHOLE value and uses the dialect `ConfigItem::regularExpression()` states; the two share
+ *   one compile step. An empty pattern is unconstrained.
+ * - Every field absent is a constraint that admits every String, which is a different declaration from stating none
+ *   (`CommandParameter::constraint`).
+ */
+struct TextConstraint
+{
+    /// Inclusive minimum grapheme count; nullopt = no lower bound.
+    std::optional<int> min_length;
+
+    /// Inclusive maximum grapheme count; nullopt = no upper bound.
+    std::optional<int> max_length;
+
+    /// Whole-value pattern; empty = unconstrained.
+    String pattern;
+};
+
+/**
+ * @brief What values a declared parameter accepts beyond its kind.
+ *
+ * @details
+ * - The kind is the PARSER (what a token converts to); a constraint is the ADMISSION rule a converted value must pass.
+ *   The type is a closed variant, so a contradiction cannot be written: a number carries no pattern and a text carries
+ *   no interval.
+ * - A text applies to `String` only, an interval to `Integer` and `Double`; `Point3d`, `File`, `Directory` and `Choice`
+ *   declare none (a path's shape is `extensions`, a choice's set is `choices`). Registration refuses the rest.
+ * - A constraint cannot read the open document, another parameter or the command. A rule that needs one of those is not
+ *   a constraint and stays in the command body (see `.ai/design/appfw-command-constraints.md` `C3`).
+ */
+using ParameterConstraint = std::variant<TextConstraint, NumberInterval>;
+
+/**
  * @brief One parameter a command declares.
  *
  * @details
@@ -71,6 +144,8 @@ enum class CommandParameterKind : std::uint8_t
  * - A field is DISPLAY DATA unless it says otherwise: `label`, `description`, `choices`, `extensions`,
  *   `require_existing` and `names_object` are what a host draws and offers, and no two of them may disagree with the
  *   value's kind or with the command body's rule.
+ * - `constraint` is the one field the FRAMEWORK enforces beyond the kind: dispatch refuses a converted value that does
+ *   not satisfy it, usage and every refusal sentence describe it, and a host narrows a widget from it.
  */
 struct CommandParameter
 {
@@ -124,6 +199,13 @@ struct CommandParameter
     /// knows no names asks for text, which is what the console and a headless turn do. The framework never checks the
     /// name against the document; the command resolves it and refuses one the document does not carry.
     bool names_object{ false };
+
+    /// What a value must satisfy beyond its kind; nullopt = the kind is the whole rule.
+    ///
+    /// Checked once, at dispatch, on the converted value: it never parses text and never rewrites a value. It is
+    /// registration data, fixed for the process lifetime, so it cannot describe the open document — `extensions`,
+    /// `require_existing` and `names_object` beside it stay picker facts the framework never checks.
+    std::optional<ParameterConstraint> constraint;
 };
 
 /**

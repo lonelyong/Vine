@@ -1,7 +1,14 @@
 #include "CommandGrammar.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <string>
 #include <utility>
+
+#include <vine/Format.hpp>
+
+#include "TextShape.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -44,10 +51,10 @@ String parameterUsage(const CommandParameter& parameter)
 {
     String text;
     if (parameter.position >= 0) {
-        text = String(u8"<") + parameter.name + u8":" + detail::parameterTypeLabel(parameter) + u8">";
+        text = String(u8"<") + parameter.name + u8":" + detail::parameterExpectation(parameter) + u8">";
     }
     else {
-        text = String(u8"--") + parameter.name + u8" <" + detail::parameterTypeLabel(parameter) + u8">";
+        text = String(u8"--") + parameter.name + u8" <" + detail::parameterExpectation(parameter) + u8">";
     }
     if (parameter.kind == CommandParameterKind::Choice && !parameter.choices.empty()) {
         String choices;
@@ -103,6 +110,140 @@ String parameterTypeLabel(const CommandParameter& parameter)
         return String(u8"output file");
     }
     return kindLabel(parameter.kind);
+}
+
+namespace
+{
+
+/**
+ * @brief The admitted values of a numeric interval, as the complement of "the parameter expects ...".
+ *
+ * @details
+ * - Two bounds are written as the interval they are; one bound is written as the comparison it means, because
+ *   "number in at least 0" is not a sentence. The spelling of a bound is the value spelling, so usage, the refusal and
+ *   the canonical record agree to the character.
+ *
+ * @param interval Declared interval.
+ * @return The complement; empty when the interval admits every value, which is nothing to append.
+ */
+String intervalPhrase(const NumberInterval& interval)
+{
+    const auto numberText = [](double value) { return vn::format(u8"{}", value); };
+    if (interval.lower.has_value() && interval.upper.has_value()) {
+        String text = interval.lower->excluded ? String(u8"in (") : String(u8"in [");
+        text += numberText(interval.lower->value);
+        text += u8", ";
+        text += numberText(interval.upper->value);
+        text += interval.upper->excluded ? u8")" : u8"]";
+        return text;
+    }
+    if (interval.lower.has_value()) {
+        return (interval.lower->excluded ? String(u8"greater than ") : String(u8"at least ")) + numberText(interval.lower->value);
+    }
+    if (interval.upper.has_value()) {
+        return (interval.upper->excluded ? String(u8"less than ") : String(u8"at most ")) + numberText(interval.upper->value);
+    }
+    return {};
+}
+
+/**
+ * @brief The admitted values of a text shape, as the complement of "the parameter expects ...".
+ *
+ * @param constraint Declared text shape.
+ * @return The complement; empty when it admits every text, which is nothing to append.
+ */
+String lengthPhrase(const TextConstraint& constraint)
+{
+    const auto countText = [](int value) { return String::fromUtf8(std::to_string(value)); };
+    String     text;
+    if (constraint.min_length.has_value() && constraint.max_length.has_value()) {
+        text = String(u8"of ") + countText(*constraint.min_length) + u8".." + countText(*constraint.max_length) + u8" characters";
+    }
+    else if (constraint.min_length.has_value()) {
+        text = String(u8"of at least ") + countText(*constraint.min_length) + (*constraint.min_length == 1 ? u8" character" : u8" characters");
+    }
+    else if (constraint.max_length.has_value()) {
+        text = String(u8"of at most ") + countText(*constraint.max_length) + (*constraint.max_length == 1 ? u8" character" : u8" characters");
+    }
+    if (!constraint.pattern.empty()) {
+        if (!text.empty()) {
+            text += u8" ";
+        }
+        text += String(u8"matching ") + constraint.pattern;
+    }
+    return text;
+}
+
+} // namespace
+
+String parameterExpectation(const CommandParameter& parameter)
+{
+    String text = parameterTypeLabel(parameter);
+    if (!parameter.constraint.has_value()) {
+        return text;
+    }
+    if (const auto* text_constraint = std::get_if<TextConstraint>(&*parameter.constraint)) {
+        const String phrase = lengthPhrase(*text_constraint);
+        if (!phrase.empty()) {
+            text += String(u8" ") + phrase;
+        }
+        return text;
+    }
+    const String phrase = intervalPhrase(std::get<NumberInterval>(*parameter.constraint));
+    if (!phrase.empty()) {
+        text += String(u8" ") + phrase;
+    }
+    return text;
+}
+
+String constraintProblem(const CommandParameter& parameter, const CommandValue& value)
+{
+    if (!parameter.constraint.has_value()) {
+        return {};
+    }
+
+    bool fits = true;
+    if (const auto* text_constraint = std::get_if<TextConstraint>(&*parameter.constraint)) {
+        if (const String* text = value.stringValue()) {
+            if (text_constraint->min_length.has_value() || text_constraint->max_length.has_value()) {
+                const int count = graphemeCount(*text);
+                fits            = !(text_constraint->min_length.has_value() && count < *text_constraint->min_length)
+                       && !(text_constraint->max_length.has_value() && count > *text_constraint->max_length);
+            }
+            if (fits && !text_constraint->pattern.empty()) {
+                const QRegularExpression pattern = compileWholeStringPattern(text_constraint->pattern);
+                // A pattern that does not compile is a declaration defect registration refuses; it admits here.
+                fits = !pattern.isValid() || matchesWholeString(pattern, *text);
+            }
+        }
+    }
+    else {
+        const NumberInterval& interval = std::get<NumberInterval>(*parameter.constraint);
+        double                number   = 0.0;
+        bool                  numeric  = false;
+        if (const int* integer = value.integerValue()) {
+            number  = static_cast<double>(*integer);
+            numeric = true;
+        }
+        else if (const double* real = value.doubleValue()) {
+            number  = *real;
+            numeric = true;
+        }
+        if (numeric) {
+            if (interval.lower.has_value()) {
+                const NumberBound& lower = *interval.lower;
+                fits                     = lower.excluded ? number > lower.value : number >= lower.value;
+            }
+            if (fits && interval.upper.has_value()) {
+                const NumberBound& upper = *interval.upper;
+                fits                     = upper.excluded ? number < upper.value : number <= upper.value;
+            }
+        }
+    }
+    if (fits) {
+        return {};
+    }
+    return String(u8"parameter --") + parameter.name + u8" expects " + parameterExpectation(parameter);
 }
 
 bool convertTypedValue(const CommandValue& input, const CommandParameter& parameter, CommandValue& value)
@@ -168,6 +309,20 @@ AssembledCall assembleCall(const CommandParameterSet& declaration, std::span<con
         }
         return nullptr;
     };
+
+    // A value the caller supplied must fit its parameter's declared constraint BEFORE defaults are filled: the
+    // interactive entry prompts for whatever is still missing, so a present-but-wrong value has to be refused first
+    // (C5 in appfw-command-arguments.md, and appfw-command-constraints.md 2.4).
+    for (const CommandParameter& parameter : declaration.parameters) {
+        const CommandValue* value = valueFor(parameter);
+        if (value == nullptr) {
+            continue;
+        }
+        if (String problem = constraintProblem(parameter, *value); !problem.empty()) {
+            result.problem = std::move(problem);
+            return result;
+        }
+    }
 
     // Fill defaults, then report whatever required parameter is still missing.
     for (const CommandParameter& parameter : declaration.parameters) {
@@ -263,6 +418,87 @@ CheckedArguments checkArguments(const CommandParameterSet& declaration, const Co
     return result;
 }
 
+namespace
+{
+
+/**
+ * @brief What is wrong with one parameter's declared constraint, in one sentence, or empty when nothing is.
+ *
+ * @details
+ * - A declaration is checked where it enters the process, so every one of these is decided without a call: the arm
+ *   must fit the kind, a bound must be finite (and integral for an Integer parameter), the two ends must not invert,
+ *   an equal pair must not be excluded on both sides, a length range must be non-negative and ordered, and a pattern
+ *   must compile.
+ * - The value-side twin is constraintProblem(); this function never looks at a value.
+ *
+ * @param parameter Parameter whose declaration is checked.
+ * @return The sentence naming the parameter and the defect; empty when the declaration is legal.
+ */
+String constraintDeclarationProblem(const CommandParameter& parameter)
+{
+    if (!parameter.constraint.has_value()) {
+        return {};
+    }
+    if (const auto* text_constraint = std::get_if<TextConstraint>(&*parameter.constraint)) {
+        if (parameter.kind != CommandParameterKind::String) {
+            return String(u8"parameter '") + parameter.name + u8"' declares a text constraint but is not a String";
+        }
+        if (text_constraint->min_length.has_value() && *text_constraint->min_length < 0) {
+            return String(u8"parameter '") + parameter.name + u8"' declares a negative minimum length";
+        }
+        if (text_constraint->max_length.has_value() && *text_constraint->max_length < 0) {
+            return String(u8"parameter '") + parameter.name + u8"' declares a negative maximum length";
+        }
+        if (text_constraint->min_length.has_value() && text_constraint->max_length.has_value()
+            && *text_constraint->max_length < *text_constraint->min_length) {
+            return String(u8"parameter '") + parameter.name + u8"' declares a length range whose maximum is below its minimum";
+        }
+        if (!text_constraint->pattern.empty() && !detail::compileWholeStringPattern(text_constraint->pattern).isValid()) {
+            return String(u8"parameter '") + parameter.name + u8"' declares a pattern that does not compile";
+        }
+        return {};
+    }
+
+    const NumberInterval& interval = std::get<NumberInterval>(*parameter.constraint);
+    if (parameter.kind != CommandParameterKind::Integer && parameter.kind != CommandParameterKind::Double) {
+        return String(u8"parameter '") + parameter.name + u8"' declares a numeric interval but is not numeric";
+    }
+    const auto boundProblem = [&parameter](const NumberBound& bound, const char* side) -> String {
+        if (!std::isfinite(bound.value)) {
+            return String(u8"parameter '") + parameter.name + u8"' declares a non-finite " + String::fromUtf8(side) + u8" bound";
+        }
+        if (parameter.kind == CommandParameterKind::Integer
+            && (bound.value != std::trunc(bound.value)
+                || bound.value < static_cast<double>(std::numeric_limits<int>::min())
+                || bound.value > static_cast<double>(std::numeric_limits<int>::max()))) {
+            return String(u8"parameter '") + parameter.name + u8"' declares a fractional " + String::fromUtf8(side)
+                   + u8" bound but is an Integer";
+        }
+        return {};
+    };
+    if (interval.lower.has_value()) {
+        if (String problem = boundProblem(*interval.lower, "lower"); !problem.empty()) {
+            return problem;
+        }
+    }
+    if (interval.upper.has_value()) {
+        if (String problem = boundProblem(*interval.upper, "upper"); !problem.empty()) {
+            return problem;
+        }
+    }
+    if (interval.lower.has_value() && interval.upper.has_value()) {
+        if (interval.lower->value > interval.upper->value) {
+            return String(u8"parameter '") + parameter.name + u8"' declares a lower bound above its upper bound";
+        }
+        if (interval.lower->value == interval.upper->value && interval.lower->excluded && interval.upper->excluded) {
+            return String(u8"parameter '") + parameter.name + u8"' declares an empty interval";
+        }
+    }
+    return {};
+}
+
+} // namespace
+
 String declarationProblem(std::span<const CommandParameterSet> sets)
 {
     std::size_t         default_count = 0;
@@ -321,10 +557,16 @@ String declarationProblem(std::span<const CommandParameterSet> sets)
             if (parameter.required && parameter.default_value.has_value()) {
                 return String(u8"required parameter '") + parameter.name + u8"' cannot have a default";
             }
+            if (const String problem = constraintDeclarationProblem(parameter); !problem.empty()) {
+                return problem;
+            }
             if (parameter.default_value.has_value()) {
                 CommandValue converted;
                 if (!detail::convertTypedValue(*parameter.default_value, parameter, converted)) {
                     return String(u8"default of parameter '") + parameter.name + u8"' does not match its kind";
+                }
+                if (!detail::constraintProblem(parameter, converted).empty()) {
+                    return String(u8"default of parameter '") + parameter.name + u8"' is outside its constraint";
                 }
             }
             if (parameter.kind == CommandParameterKind::Choice) {

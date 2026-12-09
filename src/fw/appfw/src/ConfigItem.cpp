@@ -9,38 +9,23 @@
 #include <variant>
 
 #include <QRegularExpression>
-#include <QString>
-#include <QTextBoundaryFinder>
+
+#include "TextShape.hpp"
 
 VN_APPFW_NS_BEGIN
 
 namespace
 {
 
-QString toQString(const String& value)
-{
-    return QString::fromStdU16String(value.toUtf16());
-}
-
-int graphemeCount(const QString& text)
-{
-    QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, text);
-    int count = 0;
-    while (finder.toNextBoundary() >= 0)
-        ++count;
-    return count;
-}
-
 bool matchesString(const String& value, const std::optional<QRegularExpression>& expression, const std::optional<int>& min,
                    const std::optional<int>& max, bool required)
 {
-    const QString text = toQString(value);
-    if (text.isEmpty())
+    if (value.empty())
         return !required;
-    const int     size = graphemeCount(text);
+    const int size = detail::graphemeCount(value);
     if ((min && size < *min) || (max && size > *max))
         return false;
-    return !expression || expression->match(text).hasMatch();
+    return !expression || detail::matchesWholeString(*expression, value);
 }
 
 } // namespace
@@ -307,7 +292,7 @@ ConfigItem& ConfigItem::regularExpression(const String& expression)
 
     std::optional<QRegularExpression> compiled;
     if (!expression.empty()) {
-        compiled.emplace(QRegularExpression::anchoredPattern(toQString(expression)));
+        compiled.emplace(detail::compileWholeStringPattern(expression));
         if (!compiled->isValid())
             throw std::invalid_argument("regularExpression() requires a valid Qt regular expression");
     }

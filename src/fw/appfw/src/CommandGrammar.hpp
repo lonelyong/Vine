@@ -296,10 +296,44 @@ String kindLabel(CommandParameterKind kind);
 /**
  * @brief The text a usage line and an error message use for a parameter: its kind, plus the direction of a path.
  *
+ * @details
+ * - This is the KIND half of parameterExpectation(); a caller that has a declaration to render asks for the whole
+ *   expectation instead, so the constraint's numbers are stated by one function (`G6`).
+ *
  * @param parameter Parameter to name.
  * @return A lowercase label; `output file` for a `File` the command writes.
  */
 String parameterTypeLabel(const CommandParameter& parameter);
+
+/**
+ * @brief What a value of this parameter must be, as one noun phrase a usage line and a refusal sentence both read.
+ *
+ * @details
+ * - The phrase is the kind (plus a path's direction) and, when the parameter declares a constraint, the admitted set:
+ *   `number in (0, 1]`, `integer at least 1`, `text of 1..64 characters matching ^[A-Z_]+$`, `output file`.
+ * - Usage writes it inside `<...>`, a refusal writes `expects <phrase>`; generating both from one function is what
+ *   keeps help and the refusal from naming the same rule two ways (`G1`, `G12`).
+ *
+ * @param parameter Parameter to describe.
+ * @return The phrase; never empty.
+ */
+String parameterExpectation(const CommandParameter& parameter);
+
+/**
+ * @brief Why a converted value does not fit its parameter's declared constraint, or empty when it fits.
+ *
+ * @details
+ * - The answer is the sentence a call is refused with, so the funnel forwards it unchanged; registration asks the same
+ *   function about a default value and only reads whether it is empty.
+ * - A value of another kind than the constraint's is left to the kind's own conversion: this function never reports a
+ *   kind mismatch (`appfw-command-constraints.md` `C1`).
+ * - A parameter that declares no constraint admits everything, which is the answer an undeclared command already gets.
+ *
+ * @param parameter Declaration the value is read against.
+ * @param value     The converted value.
+ * @return The sentence naming the parameter and what it expects; empty when the value fits.
+ */
+String constraintProblem(const CommandParameter& parameter, const CommandValue& value);
 
 /**
  * @brief Converts a caller-supplied typed value into the declared kind (an integer widens to a number).
@@ -331,7 +365,8 @@ struct AssembledCall
     /// Required parameters the call does not provide, in declaration order; empty when the call is complete.
     std::vector<String> missing_required;
 
-    /// The sentence naming the missing parameters, in one spelling for every entry; empty when nothing is missing.
+    /// The sentence that refused the call: the first value outside its parameter's constraint, or the missing
+    /// parameters; empty when the call is complete.
     String problem;
 };
 

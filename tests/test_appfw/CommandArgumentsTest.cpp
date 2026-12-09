@@ -230,6 +230,48 @@ class InvalidDeclarationCommand : public vn::appfw::Command {
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .kind = CommandParameterKind::String, .default_value = CommandValue(1.0) } } } };
         case 4: // A choice parameter without choices.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .kind = CommandParameterKind::Choice } } } };
+        case 5: // Duplicate positions in one set.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .kind = CommandParameterKind::Double, .position = 0 },
+                                                            CommandParameter{ .name = u8"y", .kind = CommandParameterKind::Double, .position = 0 } } } };
+        case 6: // A text constraint on a parameter that is not a String.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
+                                                                           .kind       = CommandParameterKind::Integer,
+                                                                           .constraint = vn::appfw::TextConstraint{ .min_length = 1 } } } } };
+        case 7: // A numeric interval on a String parameter.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
+                                                                           .kind       = CommandParameterKind::String,
+                                                                           .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 0.0 } } } } } };
+        case 8: // A lower bound above its upper bound.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
+                                                                           .kind       = CommandParameterKind::Double,
+                                                                           .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 2.0 },
+                                                                                                                     .upper = vn::appfw::NumberBound{ 1.0 } } } } } };
+        case 9: // Both bounds excluded at the same value: an empty interval.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
+                                                                           .kind       = CommandParameterKind::Double,
+                                                                           .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 1.0, true },
+                                                                                                                     .upper = vn::appfw::NumberBound{ 1.0, true } } } } } };
+        case 10: // A pattern that does not compile.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
+                                                                            .kind       = CommandParameterKind::String,
+                                                                            .constraint = vn::appfw::TextConstraint{ .pattern = u8"[" } } } } };
+        case 11: // A length range whose maximum is below its minimum.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
+                                                                            .kind       = CommandParameterKind::String,
+                                                                            .constraint = vn::appfw::TextConstraint{ .min_length = 5, .max_length = 2 } } } } };
+        case 12: // A fractional bound on an Integer parameter.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
+                                                                            .kind       = CommandParameterKind::Integer,
+                                                                            .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 1.5 } } } } } };
+        case 13: // A default outside the declared constraint.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name          = u8"x",
+                                                                            .kind          = CommandParameterKind::Double,
+                                                                            .default_value = CommandValue(0.0),
+                                                                            .constraint    = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 0.0, true } } } } } };
+        case 14: // A numeric interval on a Point3d parameter.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
+                                                                            .kind       = CommandParameterKind::Point3d,
+                                                                            .constraint = vn::appfw::NumberInterval{ .lower = vn::appfw::NumberBound{ 0.0 } } } } } };
         default: // Duplicate positions in one set.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .kind = CommandParameterKind::Double, .position = 0 },
                                                             CommandParameter{ .name = u8"y", .kind = CommandParameterKind::Double, .position = 0 } } } };
@@ -243,6 +285,74 @@ class InvalidDeclarationCommand : public vn::appfw::Command {
 
     /// Which rule the declaration breaks; set before a registration attempt.
     inline static int s_variant = 0;
+};
+
+/**
+ * @brief A command that declares what its values must be: one open lower bound, one length range, one integer interval
+ *   and one whole-value pattern. It records whether the body ran and what it read.
+ */
+class ConstrainedProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"constrained_probe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandParameterSet> parameterSets() const override
+    {
+        using vn::appfw::CommandParameter;
+        using vn::appfw::CommandParameterKind;
+        using vn::appfw::CommandParameterSet;
+        using vn::appfw::NumberBound;
+        using vn::appfw::NumberInterval;
+        using vn::appfw::TextConstraint;
+
+        return {
+            CommandParameterSet{ .parameters = {
+                                     CommandParameter{ .name       = u8"ratio",
+                                                       .kind       = CommandParameterKind::Double,
+                                                       .position   = 0,
+                                                       .required   = true,
+                                                       .constraint = NumberInterval{ .lower = NumberBound{ 0.0, true },
+                                                                                     .upper = NumberBound{ 1.0, false } } },
+                                     CommandParameter{ .name       = u8"name",
+                                                       .kind       = CommandParameterKind::String,
+                                                       .constraint = TextConstraint{ .min_length = 1, .max_length = 8 } },
+                                     CommandParameter{ .name       = u8"count",
+                                                       .kind       = CommandParameterKind::Integer,
+                                                       .constraint = NumberInterval{ .lower = NumberBound{ 1.0, false },
+                                                                                     .upper = NumberBound{ 4.0, false } } },
+                                     CommandParameter{ .name       = u8"code",
+                                                       .kind       = CommandParameterKind::String,
+                                                       .constraint = TextConstraint{ .pattern = u8"^[A-Z][A-Z0-9_]*$" } },
+                                 } },
+        };
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        s_ran   = true;
+        s_ratio = context->arguments().value<double>(u8"ratio");
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+
+    /// Whether the body ran.
+    inline static bool s_ran = false;
+
+    /// The `ratio` the body read.
+    inline static std::optional<double> s_ratio;
 };
 
 /**
@@ -521,6 +631,7 @@ class OutputRelayCommand : public vn::appfw::Command {
 
 VN_OBJECT_META_IMPL(ArgsProbeCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(DeclaredProbeCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(ConstrainedProbeCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(InvalidDeclarationCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(CountingProbeCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(ChildParentCommand, vn::appfw::Command)
@@ -619,6 +730,7 @@ class CommandArgumentsManagerTest : public ::testing::Test {
         ASSERT_NE(manager, nullptr);
         ASSERT_TRUE(manager->registerCommand<ArgsProbeCommand>(u8"args_probe"));
         ASSERT_TRUE(manager->registerCommand<DeclaredProbeCommand>(u8"declared_probe"));
+        ASSERT_TRUE(manager->registerCommand<ConstrainedProbeCommand>(u8"constrained_probe"));
         ASSERT_TRUE(manager->registerCommand<ChildParentCommand>(u8"child_parent"));
         ASSERT_TRUE(manager->registerCommand<TypedSelfNestingCommand>(u8"typed_self_nesting"));
         ASSERT_TRUE(manager->registerCommand<OutputProbeCommand>(u8"output_probe"));
@@ -634,6 +746,8 @@ class CommandArgumentsManagerTest : public ::testing::Test {
         DeclaredProbeCommand::s_length.reset();
         DeclaredProbeCommand::s_unit = String{};
         DeclaredProbeCommand::s_first.reset();
+        ConstrainedProbeCommand::s_ran = false;
+        ConstrainedProbeCommand::s_ratio.reset();
         OutputProbeCommand::s_variant             = 0;
         InvalidOutputDeclarationCommand::s_variant = 0;
     }
@@ -916,11 +1030,117 @@ TEST_F(CommandArgumentsManagerTest, InstanceEntryBypassesValidationAndFillsNoDef
 
 TEST_F(CommandArgumentsManagerTest, AnInvalidDeclarationIsRefusedAtRegistration)
 {
-    for (int variant = 0; variant < 6; ++variant) {
+    for (int variant = 0; variant < 15; ++variant) {
         InvalidDeclarationCommand::s_variant = variant;
         EXPECT_FALSE(manager->registerCommand<InvalidDeclarationCommand>(vn::format(u8"invalid_decl_{}", variant))) << "variant " << variant;
     }
     InvalidDeclarationCommand::s_variant = 0;
+}
+
+TEST_F(CommandArgumentsManagerTest, AValueOutsideItsConstraintIsRefusedWithTheExpectation)
+{
+    ConstrainedProbeCommand::s_ran = false;
+
+    const auto result = manager->executeCommandLineAsync(u8"constrained_probe 0").result();
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(result.message().as_std_str().find("parameter --ratio expects number in (0, 1]"), std::string::npos)
+      << result.message().as_std_str();
+    EXPECT_NE(result.message().as_std_str().find("usage: constrained_probe"), std::string::npos);
+    EXPECT_FALSE(ConstrainedProbeCommand::s_ran) << "a refused value never reaches the body";
+    EXPECT_EQ(manager->historyCount(), 0) << "a refused value is not an execution";
+    // A present-but-wrong value is an answer, not a hint: the refusal must not read as a missing parameter the entry
+    // could ask for (C5 in appfw-command-arguments.md).
+    EXPECT_EQ(result.message().as_std_str().find("missing required"), std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, AValueInsideEveryConstraintRuns)
+{
+    const auto result = manager->executeCommandLineAsync(u8"constrained_probe 0.5 --name Box_1 --count 4 --code A1").result();
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success) << result.message().as_std_str();
+    ASSERT_TRUE(ConstrainedProbeCommand::s_ratio.has_value());
+    EXPECT_DOUBLE_EQ(*ConstrainedProbeCommand::s_ratio, 0.5);
+}
+
+TEST_F(CommandArgumentsManagerTest, TheTypedEntryObeysTheSameConstraint)
+{
+    const auto result = manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 1.5 } }));
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(result.message().as_std_str().find("parameter --ratio expects number in (0, 1]"), std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, AChildObeysItsOwnConstraint)
+{
+    ChildParentCommand::s_child = u8"constrained_probe";
+    ChildParentCommand::s_args  = CommandArguments::fromValues({ { u8"ratio", 2.0 } });
+
+    const auto result = manager->executeCommandAndWait(u8"child_parent");
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(result.message().as_std_str().find("parameter --ratio expects number in (0, 1]"), std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, AnOpenBoundExcludesItsValueAndAClosedOneAdmitsIt)
+{
+    const auto lower_excluded = manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 0.0 } }));
+    EXPECT_EQ(lower_excluded.status(), vn::appfw::CommandStatus::InvalidArguments);
+
+    const auto upper_closed = manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 1.0 } }));
+    EXPECT_EQ(upper_closed.status(), vn::appfw::CommandStatus::Success);
+}
+
+TEST_F(CommandArgumentsManagerTest, AnIntegerIntervalAdmitsItsEndpointsOnly)
+{
+    const auto at_lower = manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 0.5 }, { u8"count", 1 } }));
+    EXPECT_EQ(at_lower.status(), vn::appfw::CommandStatus::Success);
+
+    const auto at_upper = manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 0.5 }, { u8"count", 4 } }));
+    EXPECT_EQ(at_upper.status(), vn::appfw::CommandStatus::Success);
+
+    const auto over = manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 0.5 }, { u8"count", 5 } }));
+    EXPECT_EQ(over.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(over.message().as_std_str().find("parameter --count expects integer in [1, 4]"), std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, ADeclaredLengthCountsUserPerceivedCharacters)
+{
+    vn::String eight;
+    for (int index = 0; index < 8; ++index) {
+        eight += u8"e\u0301"; // a base letter plus a combining accent: ONE user-perceived character, two code units
+    }
+    const auto fits =
+      manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 0.5 }, { u8"name", eight } }));
+    EXPECT_EQ(fits.status(), vn::appfw::CommandStatus::Success) << "eight characters are sixteen UTF-16 code units";
+
+    const auto over =
+      manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 0.5 }, { u8"name", eight + u8"e\u0301" } }));
+    EXPECT_EQ(over.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(over.message().as_std_str().find("parameter --name expects text of 1..8 characters"), std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, ADeclaredPatternMatchesTheWholeValue)
+{
+    const auto lowercase = manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 0.5 }, { u8"code", u8"abc" } }));
+    EXPECT_EQ(lowercase.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(lowercase.message().as_std_str().find("parameter --code expects text matching ^[A-Z][A-Z0-9_]*$"), std::string::npos);
+
+    // The pattern is anchored: a text that merely CONTAINS a match is still refused.
+    const auto trailing = manager->executeCommandAndWait(u8"constrained_probe", CommandArguments::fromValues({ { u8"ratio", 0.5 }, { u8"code", u8"A1 x" } }));
+    EXPECT_EQ(trailing.status(), vn::appfw::CommandStatus::InvalidArguments);
+}
+
+TEST_F(CommandArgumentsManagerTest, TheUsageStatesTheDeclaredConstraint)
+{
+    const std::optional<String> usage = manager->commandUsage(u8"constrained_probe");
+    ASSERT_TRUE(usage.has_value());
+
+    const std::string text = usage->as_std_str();
+    EXPECT_NE(text.find("<ratio:number in (0, 1]>"), std::string::npos) << text;
+    EXPECT_NE(text.find("--name <text of 1..8 characters>"), std::string::npos) << text;
+    EXPECT_NE(text.find("--count <integer in [1, 4]>"), std::string::npos) << text;
+    EXPECT_NE(text.find("--code <text matching ^[A-Z][A-Z0-9_]*$>"), std::string::npos) << text;
 }
 
 TEST_F(CommandArgumentsManagerTest, TheProgrammaticEntryRefusesMissingParametersInsteadOfAsking)
