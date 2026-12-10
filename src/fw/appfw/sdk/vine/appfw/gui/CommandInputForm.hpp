@@ -29,8 +29,10 @@ VN_APPFWGUI_NS_BEGIN
  * @warning
  * - Ask once: the handler must be invoked exactly once, on the application thread. `std::nullopt` means the user
  *   cancelled or closed the form; an empty `CommandArguments` is a real answer (nothing to ask, the command still runs).
- * - A derived form must not be parented to a widget that can die before the read ends; the collector keeps it
- *   parentless for that reason.
+ * - A form's widget may be an owned window of the host window (the generated dialog is): the wrapper then deletes
+ *   itself WITH that widget when the window destroys it, so the collector releases a form only while its widget is
+ *   alive. A form therefore presents a widget it owns - the `owns = false` spelling would split a pair the collector
+ *   relies on.
  *
  * @note Application (GUI) thread only.
  */

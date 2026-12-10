@@ -43,6 +43,10 @@ VN_APPFWGUI_NS_BEGIN
  * - The form is MODELESS: `askModeless()` shows it and returns, so the rest of the window stays usable while the user
  *   fills it in. The answer arrives exactly once through the handler, on accept, cancel or window close. The caller
  *   owns the form and decides when to destroy it; the form never deletes itself.
+ * - It is an OWNED WINDOW of the window it is given: it stays above that window and is destroyed with it, and it is
+ *   never the application's primary window - closing the main window still ends the application (the shutdown then
+ *   cancels the read and releases the form). A dialog that was nobody's child would be a second primary window, and
+ *   the main window's close would leave it on screen.
  *
  * @note Application (GUI) thread only. The form holds no command state and never dispatches anything.
  */
@@ -53,9 +57,10 @@ class VN_APPFW_API CommandParameterDialog : public CommandInputForm {
     /**
      * @brief Constructs an empty form.
      *
-     * @param owner Owner window the dialog is centred on; may be null for a parentless dialog. A collector that keeps
-     *              the form alive across the owner's lifetime passes null on purpose: Qt would otherwise delete the
-     *              widget - and with it this wrapper - while the read is still waiting.
+     * @param owner Window that OWNS the dialog; may be null for a parentless one. The dialog is centred on it, stays
+     *              above it, and is destroyed with it - a form is a window of the window that asked. The wrapper keeps
+     *              presenting the widget: when the owner destroys it, the wrapper deletes itself with it, which is why
+     *              the collector holds a `QPointer` and releases the form only while the widget is alive.
      */
     explicit CommandParameterDialog(Window* owner = nullptr);
     ~CommandParameterDialog() override;

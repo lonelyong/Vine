@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -332,22 +333,28 @@ vn::intrusive_ptr<vn::models::Model> makeTwoNodeModel()
  * @brief The numeric interval one product command declares for @p name, so a case can read a declaration against the
  *   kit's own domain.
  *
+ * @details
+ * - The answer is a COPY: every case hands in a temporary (`Command::parameterSets()`), and a pointer into it would
+ *   dangle as soon as the full expression ended.
+ *
  * @param declaration Parameter sets a command states.
  * @param name        Parameter to find.
- * @return The declared interval; nullptr when the parameter declares none or declares another arm.
+ * @return The declared interval; empty when the parameter declares none or declares another arm.
  */
-const vn::appfw::CommandNumberInterval* declaredInterval(const std::vector<vn::appfw::CommandParameterSet>& declaration,
-                                                         const vn::String&                                  name)
+std::optional<vn::appfw::CommandNumberInterval> declaredInterval(const std::vector<vn::appfw::CommandParameterSet>& declaration,
+                                                                const vn::String&                                  name)
 {
     for (const vn::appfw::CommandParameterSet& set : declaration) {
         for (const vn::appfw::CommandParameter& parameter : set.parameters) {
             if (parameter.name != name || !parameter.constraint.has_value()) {
                 continue;
             }
-            return std::get_if<vn::appfw::CommandNumberInterval>(&*parameter.constraint);
+            if (const auto* interval = std::get_if<vn::appfw::CommandNumberInterval>(&*parameter.constraint)) {
+                return *interval;
+            }
         }
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 } // namespace
@@ -1868,8 +1875,9 @@ TEST(MeshStudioTest, ACommandScaleKeepsItsInstallStageBelowTheWorkerStage)
 // commands name those constants, so only a hand-typed number could drift, and this case is where it would show.
 TEST(MeshStudioTest, TheRatioDeclarationStatesTheKitsDomain)
 {
-    const vn::appfw::CommandNumberInterval* in_place = declaredInterval(meshstudio::SimplifyCommand().parameterSets(), u8"ratio");
-    ASSERT_NE(nullptr, in_place) << "simplify declares the ratio as an interval";
+    const std::optional<vn::appfw::CommandNumberInterval> in_place =
+        declaredInterval(meshstudio::SimplifyCommand().parameterSets(), u8"ratio");
+    ASSERT_TRUE(in_place.has_value()) << "simplify declares the ratio as an interval";
 
     ASSERT_TRUE(in_place->lower.has_value());
     EXPECT_DOUBLE_EQ(in_place->lower->value, meshstudio::kit::kMinimumTriangleRatio);
@@ -1878,8 +1886,9 @@ TEST(MeshStudioTest, TheRatioDeclarationStatesTheKitsDomain)
     EXPECT_DOUBLE_EQ(in_place->upper->value, meshstudio::kit::kMaximumTriangleRatio);
     EXPECT_FALSE(in_place->upper->excluded) << "keeping every triangle is a legal target";
 
-    const vn::appfw::CommandNumberInterval* batch = declaredInterval(meshstudio::ConvertCommand().parameterSets(), u8"simplify");
-    ASSERT_NE(nullptr, batch) << "the batch composition states the same domain as the in-place command";
+    const std::optional<vn::appfw::CommandNumberInterval> batch =
+        declaredInterval(meshstudio::ConvertCommand().parameterSets(), u8"simplify");
+    ASSERT_TRUE(batch.has_value()) << "the batch composition states the same domain as the in-place command";
     ASSERT_TRUE(batch->lower.has_value());
     ASSERT_TRUE(batch->upper.has_value());
     EXPECT_DOUBLE_EQ(batch->lower->value, in_place->lower->value);

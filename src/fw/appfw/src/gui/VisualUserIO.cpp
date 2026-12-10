@@ -180,6 +180,17 @@ struct VisualUserIO::Impl {
     void showPrompt(const ReadUi& ui);
 
     /**
+     * @brief Releases the form of the previous read: the wrapper and, while it is still alive, the widget it presents.
+     *
+     * @details
+     * - A form is an owned window of the main window, so that window can destroy the widget first - and then the
+     *   wrapper deletes itself with it (`UIElement` owns what it presents). `arguments_form_alive` is the one fact that
+     *   tells the two apart, so this never deletes a wrapper the framework already deleted.
+     * - Called when the next read starts and when the I/O is destroyed; never from inside a form's own answer.
+     */
+    void dismissArgumentsForm();
+
+    /**
      * @brief Waits for the answer of one read; std::nullopt when the read was cancelled.
      *
      * @details
@@ -318,10 +329,18 @@ struct VisualUserIO::Impl {
     std::optional<PathList>              paths_result;
     std::optional<CommandArguments>      arguments_result;
 
-    /// The input form of the read being collected (a registered product form or the generated dialog). Owned here, one
-    /// per read, and released when the NEXT read starts or when the IO is destroyed - a cancellation may end a read on a
-    /// worker thread, where Qt must not destroy a widget, so nothing here is deleted inline. Application thread only.
-    std::unique_ptr<CommandInputForm> arguments_form;
+    /// The input form of the read being collected (a registered product form or the generated dialog). One per read,
+    /// released when the NEXT read starts or when the IO is destroyed - a cancellation may end a read on a worker
+    /// thread, where Qt must not destroy a widget, so nothing here is deleted inline. Application thread only.
+    ///
+    /// The generated form is an OWNED WINDOW of the main window, so that window can destroy the widget first; a form's
+    /// wrapper deletes itself with the widget it presents (`UIElement`'s ownership rule), which is why this pointer is
+    /// only dereferenced while `arguments_form_alive` says the pair is still there.
+    CommandInputForm* arguments_form{ nullptr };
+
+    /// Liveness of `arguments_form`: the wrapper and the widget it presents die together, so this is valid exactly
+    /// while the pointer above may be used. Application thread only.
+    QPointer<QWidget> arguments_form_alive;
 
     /// Weak handle to the form's widget for a close posted from the thread that cancelled the read. Shared so the
     /// posted call can check it after this object is gone; guarded by read_mutex.
@@ -384,6 +403,10 @@ VisualUserIO::~VisualUserIO()
     // Draining the command that was waiting stays the host's job (Application::shutdown() does it before
     // it destroys the IO); this only makes the destruction itself well-defined.
     d->close();
+
+    // The form of the last read is a child of the main window, so it may already be gone with it; releasing the wrapper
+    // here is the collector's half of the pair's lifetime (the widget's half is the window's).
+    d->dismissArgumentsForm();
 }
 
 void VisualUserIO::setConsolePanel(ConsolePanel* console)
@@ -695,6 +718,17 @@ void VisualUserIO::Impl::showArgumentsForm(const CommandInputRequest& request)
       }));
 }
 
+void VisualUserIO::Impl::dismissArgumentsForm()
+{
+    // The wrapper and its widget die together: while `arguments_form_alive` holds a widget the wrapper is still there,
+    // and a wrapper the owner window already deleted with that widget must not be deleted a second time.
+    if (arguments_form != nullptr && arguments_form_alive != nullptr) {
+        delete arguments_form;
+    }
+    arguments_form       = nullptr;
+    arguments_form_alive = nullptr;
+}
+
 void VisualUserIO::Impl::showArgumentsFormNow(const String& command, const String& title,
                                               std::vector<CommandParameterSet> sets, CommandTarget target)
 {
@@ -707,8 +741,12 @@ void VisualUserIO::Impl::showArgumentsFormNow(const String& command, const Strin
         }
     }
 
+    // A form is per read: the one the previous read left behind is released here, on the application thread, before the
+    // new one exists - so two forms are never alive at once.
+    dismissArgumentsForm();
+
     // A product form when one is registered for the command; the generated dialog otherwise. The form is built here, on
-    // the application thread, and the previous one is released here too - a form is per read, never reused.
+    // the application thread.
     std::unique_ptr<CommandInputForm> form;
     if (form_registry != nullptr && !command.empty()) {
         CommandInputRequest request;
@@ -725,18 +763,31 @@ void VisualUserIO::Impl::showArgumentsFormNow(const String& command, const Strin
             complete(PendingRead::Arguments, &Impl::arguments_result, CommandArguments{});
             return;
         }
-        auto dialog = std::make_unique<CommandParameterDialog>(nullptr);
+        // The generated form is an OWNED WINDOW of the main window that showed it: it stays above that window and is
+        // destroyed with it - the way a dialog behaves. A parentless form would be a second PRIMARY window, so closing
+        // the main window would leave the form on screen and the application would not even quit
+        // (`QApplication::quitOnLastWindowClosed`). When no window is current it stays parentless, and the attribute
+        // below is what keeps it from ever becoming the window that holds the process open.
+        auto dialog = std::make_unique<CommandParameterDialog>(MainWindow::current());
         dialog->setDeclaration(title, sets);
         form = std::move(dialog);
     }
 
-    // No Qt parent on purpose: the host window may be destroyed while the read is pending, and Qt would take the wrapper
-    // down with it. Replacing the previous form here is what releases it - on the application thread, never inline from
-    // a cancellation.
-    arguments_form = std::move(form);
-    CommandInputForm* active = arguments_form.get();
+    // The collector owns the wrapper, one per read. The pair lives and dies together: the wrapper deletes itself with
+    // its widget, so `arguments_form_alive` is what says the pointer may still be used.
+    arguments_form           = form.release();
+    CommandInputForm* active = arguments_form;
+    QWidget*          native = active->impl<QWidget>();
 
-    auto widget = std::make_shared<QPointer<QWidget>>(active->impl<QWidget>());
+    // A parameter form is a secondary window whatever its owner: closing the last PRIMARY window ends the application,
+    // and the shutdown then cancels this read and releases the form (`cancelInteraction()`). Without the attribute a
+    // parentless form (no current window) would keep the process alive after its window is gone.
+    if (native != nullptr) {
+        native->setAttribute(Qt::WA_QuitOnClose, false);
+    }
+    arguments_form_alive = native;
+
+    auto widget = std::make_shared<QPointer<QWidget>>(native);
     {
         const std::lock_guard lock(read_mutex);
         if (pending != PendingRead::Arguments) {

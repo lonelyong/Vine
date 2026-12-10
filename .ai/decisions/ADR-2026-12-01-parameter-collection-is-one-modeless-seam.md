@@ -97,3 +97,22 @@ is in the tree, but no command needs a point picked in the view, so the producer
 - `src/fw/appfw/src/gui/SurfaceWindow.cpp`: `observePresentRecord()` aims pointer queries with `presentedCamera()`.
 - `src/fw/appfw/sdk/vine/appfw/Command.hpp`: `CommandParameterKind::Point3d` and the parameter-set declaration.
 - `.ai/design/appfw-command-arguments.md` §2.5 and §2.11: the undeclared-command fallback and the one-collector rule.
+
+## Correction (2026-12-10)
+
+- **The collector no longer passes null.** The cost note above said the modeless form "has no Qt parent, is owned by
+  `VisualUserIO`, and is dismissed through a QPointer-guarded post". In use that made the form a PRIMARY window: a
+  parentless top-level `QDialog` keeps `QApplication::quitOnLastWindowClosed` waiting, so closing the main window left
+  the form on screen over a window that was gone and the process never quit.
+- The generated dialog is now constructed with `MainWindow::current()` as its owner (`CommandParameterDialog(owner)`
+  already supported a parent) and `VisualUserIO` clears `Qt::WA_QuitOnClose` on every form widget. A form is an owned
+  window of the window that asked - never a primary window: destroying the window destroys it, and closing the last
+  primary window still ends the application, whose shutdown cancels the read and releases the form.
+- The lifetime duty the parentless rule was avoiding is now stated instead of implied: the wrapper deletes itself
+  with the widget it presents (`UIElement` ownership), so the collector holds `arguments_form` as a raw pointer used
+  only while `arguments_form_alive` (a `QPointer`) says the pair is alive, and `dismissArgumentsForm()` never deletes
+  a wrapper Qt already deleted.
+- Residual (platform): `QWidget::close()` on the owner does not hide a child window - Qt leaves owned windows to the
+  window manager, and the offscreen test platform does nothing - so the form goes when the application exits, not at
+  the instant the owner hides. `GuiTest.TheParameterFormIsAnOwnedWindowOfTheMainWindow` pins the ownership, the
+  attribute and the destruction; `appfw-command-arguments.md` 6.13 states the trap.

@@ -478,6 +478,11 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   Traps: `QDoubleValidator` defaults to the system locale while the row is read with `QString::toDouble()` (C
   locale) - pin `setLocale(QLocale::c())`; the set drop-down must live outside the rebuilt content, or changing it
   deletes the sender mid-signal.
+- A parameter form is an OWNED WINDOW of `MainWindow::current()` and carries `Qt::WA_QuitOnClose = false`
+  (`showArgumentsFormNow`): a parentless form is a PRIMARY window, so closing the main window neither closed it nor
+  quit the application. The collector's `arguments_form` is a raw pointer, released only while
+  `arguments_form_alive` (a `QPointer`) holds the widget, because the wrapper deletes itself with its widget
+  (`appfw-command-arguments.md` 6.13, `ADR-2026-12-01-parameter-collection-is-one-modeless-seam.md` correction).
 - **A command is an entry point, not the home of the domain** (`appfw-command-manager.md` 2.10): the body owns the
   declaration, identity, host words (progress / cancel / worker hop / target / `UserIO` / children) and the mapping
   to `CommandResult`; the algorithm, format rule or edit rule lives in an image every consumer can link (a framework

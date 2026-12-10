@@ -8921,7 +8921,9 @@ TEST_F(GuiTest, CommandManager_ResolvesAliasChains)
     ASSERT_TRUE(cm->registerAlias(loop_a, loop_b));
     EXPECT_FALSE(cm->registerAlias(loop_b, loop_a)) << "反向边成环，注册即拒绝";
     EXPECT_FALSE(cm->isCommandEnabled(loop_a)) << "挂着一个未注册的名字，解析不到命令";
-    EXPECT_EQ(cm->executeCommandAndWait(loop_a).status(), vn::appfw::CommandStatus::Failed);
+    // A name that resolves to nothing is a malformed CALL, not a command that ran and failed: every entry answers
+    // `InvalidArguments` (`app-vntest-cli.md` 2.6), and the process entry maps it to the usage exit code.
+    EXPECT_EQ(cm->executeCommandAndWait(loop_a).status(), vn::appfw::CommandStatus::InvalidArguments);
 
     cm->unregisterAlias(first);
     cm->unregisterAlias(second);
@@ -14434,6 +14436,49 @@ TEST_F(GuiTest, CancellingPendingInputReleasesTheCollector)
 
     cm->unregisterCommand(name);
     cm->clearHistory();
+}
+
+// A parameter form is an OWNED WINDOW of the main window: it is never the application's primary window, so closing
+// the main window still ends the application (whose shutdown cancels the read and releases the form), and destroying
+// the window destroys the form with it. The form used to be parentless - a second primary window - so the main
+// window's close left it on screen and the process did not even quit.
+TEST_F(GuiTest, TheParameterFormIsAnOwnedWindowOfTheMainWindow)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* io = vn::obj_cast<guifw::VisualUserIO>(app->userIO());
+    ASSERT_NE(io, nullptr);
+
+    auto window = std::make_unique<guifw::MainWindow>();
+    window->show();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(guifw::MainWindow::current(), window.get());
+
+    vn::appfw::CommandParameter label;
+    label.name          = u8"label";
+    label.kind          = vn::appfw::CommandParameterKind::String;
+    label.default_value = vn::appfw::CommandValue(u8"x");
+    std::vector<vn::appfw::CommandParameterSet> sets{ singleSet(label) };
+
+    bool done = false;
+    [&]() -> vn::async::DetachedTask {
+        static_cast<void>(co_await io->readInputAsync(u8"probe", u8"Probe", sets));
+        done = true;
+    }();
+    QDialog* form = findParameterForm();
+    ASSERT_NE(form, nullptr);
+    EXPECT_EQ(form->parentWidget(), window->impl<QWidget>()) << "the form is an owned window of the window that asked";
+    EXPECT_FALSE(form->testAttribute(Qt::WA_QuitOnClose)) << "a form is never the application's primary window";
+    EXPECT_EQ(form->windowModality(), Qt::NonModal) << "owned, but modeless: the window stays usable";
+
+    // The read ends the way the shutdown ends it, then the window goes: the form is its child window, so it goes too.
+    io->cancelPendingInput();
+    pumpUntil([&] { return done; });
+    EXPECT_FALSE(form->isVisible()) << "a cancelled read takes its form down";
+
+    QPointer<QDialog> owned = form;
+    window.reset();
+    EXPECT_TRUE(owned.isNull()) << "the window owns the form's widget: destroying the window destroys it";
 }
 
 // 表单还开着时敲命令：必须在输入行就拦下并说明原因，不能让命令启动后自己的读取被同一个槽拒绝。
