@@ -1,6 +1,11 @@
 #include "MeshStudioPlugin.hpp"
 
+#include <filesystem>
+#include <utility>
+#include <vector>
+
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/PluginLoadContext.hpp>
 #include <vine/appfw/StartupProgress.hpp>
@@ -9,8 +14,10 @@
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
+#include <vine/appfw/gui/GuiOptions.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
+#include <vine/async/DetachedTask.hpp>
 #include <vine/logging/Log.hpp>
 
 #include "MeshFileOpener.hpp"
@@ -20,6 +27,7 @@
 #include "ModelInfoPanel.hpp"
 #include "ModelPayload.hpp"
 #include "ModelRenderView.hpp"
+#include "StartupFiles.hpp"
 #include "StructurePanel.hpp"
 
 namespace meshstudio
@@ -62,6 +70,8 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
         if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
             installGuiContributions(*app, *wnd);
         }
+        // The files this process was launched with are opened once the boot is over (see subscribeStartupFiles).
+        subscribeStartupFiles(*app);
     }
 
     co_return;
@@ -70,6 +80,11 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
 void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
 {
     static_cast<void>(context);
+
+    // The boot notification is one shot, but a reloaded plugin must add its own instead of leaving a connection that
+    // names this instance's state.
+    boot_finished_.disconnect();
+
     if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
         removeMeshStudioBackstage(*wnd, backstage_pages_);
     }
@@ -80,6 +95,33 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
         backstage_pages_.open_item.reset();
         backstage_pages_.export_item.reset();
     }
+}
+
+void MeshStudioPlugin::subscribeStartupFiles(vn::appfw::Application& app)
+{
+    // A console host loads this plugin too, and its own command line names the file as a command argument
+    // (`meshstudio-cli open_mesh x.stl`). Reading it here as well would open the file twice, so the GUI invocation is
+    // only meaningful where the host is windowed.
+    if (!app.hasCapability(vn::appfw::HostCapability::Widgets)) {
+        return;
+    }
+
+    boot_finished_ = app.bootFinished().connect([](vn::appfw::Application& started_app, vn::EventArgs&) {
+        // The GUI command line has one parser, and it is not this handler's: `parseGuiInvocation()` separates
+        // `--open`'s value and the options Qt already consumed from the file arguments, so no option reaches the
+        // opener as a path.
+        vn::appfw::gui::GuiInvocation invocation = vn::appfw::gui::parseGuiInvocation();
+        if (invocation.files.empty()) {
+            return;
+        }
+
+        // Detached on purpose: this handler runs from the boot driver, the application is already serving, and the
+        // files are opened by their own coroutine (one `open_mesh` per file, with the command's progress and cancel)
+        // rather than by holding the boot open.
+        [](vn::appfw::Application& app, std::vector<std::filesystem::path> files) -> vn::async::DetachedTask {
+            co_await openStartupFiles(app, files);
+        }(started_app, std::move(invocation.files));
+    });
 }
 
 void MeshStudioPlugin::registerView(vn::appfw::Application& app)

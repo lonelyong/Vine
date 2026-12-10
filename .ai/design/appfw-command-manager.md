@@ -1,7 +1,7 @@
 # appfw's CommandManager
 
 > **Status**: current
-> **Last verified**: 2026-12-08
+> **Last verified**: 2026-12-10
 > **Scope**: command registration, the execution chain, the serialisation gate and the busy policy (a foreground slot, the background role, the close/quit guard and the worker rule), history, disabling, the result status, carrying arguments, and the boundary between a command and the library that owns its domain work; the dialog and the input / output are in `appfw-userio.md`.
 > **Sources**: `CommandManager.hpp`, `Command.hpp`, `CommandArguments.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`.
 > **Backlog**: `../backlog/appfw-command-manager.md`
@@ -253,7 +253,21 @@ The system in one table - the four questions a command name can answer, and who 
   `InvalidArguments` (`meshstudio.md` 2.14); the library refuses invalid input with a reason of its own either
   way. A command whose whole work is one library call is the correct shape, and a host-only command (`about`,
   `clear`, `show_help`) has no domain to move.
+### 2.11 A programmatic run's answer has one presentation (G1, G6, G11)
 
+- **What**: `presentCommandResult(const CommandResult&)` shows a run's answer to the person who caused it: `Failed` and
+  `InvalidArguments` carry the command's sentence (or "The command failed" when it wrote none), `NotApplicable` passes
+  its explanation on, `Cancelled` and `Success` show nothing. The message is marshalled to the application thread through
+  `MainThreadDispatcher`, and the live application is asked at delivery time (`Application::current()`), never a captured
+  owner. `executeDetached()` calls it, and so does a caller that awaits `executeCommandAsync()` and has to show the answer
+  itself (a plugin running a sequence of commands at boot).
+- **Why**: the rule already existed, but only inside `executeDetached()`'s local lambda, so the second programmatic caller
+  would have written it again and the two would drift on the first status added (`G1`). It mirrors `presentCloseRefusal()`,
+  which is the same shape for a close outcome (`G6`), and it keeps a command's answer out of the log alone, where a person
+  never reads it (`G11`).
+- **Boundary**: it PRESENTS, it does not decide. The status was classified by dispatch, the sentence is the command's; this
+  function adds only the one rule "which statuses are shown to a person and with which fallback". A caller that wants a
+  different surface (a modal, a page) still gets the `CommandResult` and presents it itself.
 ## 3. Features
 
 ### 3.1 Feature index
@@ -271,6 +285,7 @@ The system in one table - the four questions a command name can answer, and who 
 | F9 | Product command policy | `AppConfig::commands`: `excluded` refuses registration, `hidden` keeps a command off generated items | landed |
 | F10 | Busy admission policy | document-target commands wait, view/file-only commands are admitted; a non-document `LongRunning` admitted while the slot is held runs as a background task | landed |
 | F11 | Close / quit guard | the target document cannot close while its chain runs; quitting drains via `cancelAllAndWait()` | landed |
+| F12 | One presentation of a result | `presentCommandResult()` is the one rule for showing a programmatic run's non-success answer; `executeDetached()` and a boot-time command sequence share it | landed |
 
 ### 3.1.1 F1 Top-level execution
 
@@ -372,6 +387,18 @@ The system in one table - the four questions a command name can answer, and who 
 - **Acceptance** (`T11`).
 - **Caveats** (`P9`).
 
+### 3.1.12 F12 One presentation of a result
+
+- **Behaviour**: `presentCommandResult(result)` shows a programmatic run's answer: `Failed` / `InvalidArguments` with the
+  command's sentence (or "The command failed"), `NotApplicable` as its own explanation, `Cancelled` and `Success` silently.
+  The message is marshalled to the application thread and delivered to the live application's `UserIO`. `executeDetached()`
+  calls it; a plugin that awaits `executeCommandAsync()` for a sequence of runs calls it on each answer.
+- **Constraints** (`C13`).
+- **Requirements** (`R12`).
+- **Acceptance** (`T14`).
+- **Caveats** (`6.4`): the delivery asks `Application::current()` instead of a captured owner, so a message that arrives
+  after the application is gone reaches nobody.
+
 ## 4. Public Interface
 
 ### 4.1 `CommandManager`
@@ -382,7 +409,8 @@ The system in one table - the four questions a command name can answer, and who 
 | `executeCommandAsync(name, args, target)` / `executeCommandAndWait(name, args, target)` / `executeDetached(name, args, target)` | the name entries carrying arguments | arguments are only carried |
 | `executeCommandLineAsync(line, target)` | the text entry | the only place that calls `tokenizeCommandLine` |
 | `executeCommandAndWait(...)` | blocking | tools / tests |
-| `executeDetached(...)` | fire-and-forget | a failure goes to `UserIO` |
+| `executeDetached(...)` | fire-and-forget | a failure goes to `UserIO` through `presentCommandResult()` |
+| `presentCommandResult(result)` | the one presentation of a programmatic run's answer | free function in `CommandManager.hpp`; silent on `Success` and `Cancelled`, an explanation for `NotApplicable`, an error for the rest; marshals to the application thread |
 | `cancelCurrent()` / `cancelAll()` / `cancelAllAndWait(timeout)` | cancellation | chains are independent |
 | `registerCommand<T>()` / `unregisterCommand()` | registration | the factory is probed once; a name the product excludes, or a spelling an alias already owns, is refused before the probe |
 | `registerAlias()` / `unregisterAlias()` | a second spelling of a name | a spelling has one meaning; an excluded spelling or target is refused; the target may register later |
@@ -424,6 +452,7 @@ The system in one table - the four questions a command name can answer, and who 
 | C10 | The gate's boot half refuses every top-level command; its command half refuses exactly the commands that declare a document target (`needs_document` or a non-empty `document_types`). |
 | C11 | A background task does not claim `foreground_busy`, never pushes the foreground stack (its nested `LongRunning` children included), is never promoted, and never drives the main bar; `holds_gate` means "this frame claimed the slot". |
 | C12 | The target document cannot close while its chain is live; the answer comes from one close gate composed by the application, checked before `canClose()`; quitting drains before destruction. |
+| C13 | `presentCommandResult()` is the only rule for showing a programmatic run's answer; it presents the status dispatch classified and never rewrites it. |
 
 ### 5.2 Requirements (R#)
 
@@ -440,6 +469,7 @@ The system in one table - the four questions a command name can answer, and who 
 | R9 | A hidden command stays registered, listed and executable; an excluded name cannot be reached through an alias; the user's disable preference is independent of both policy lists. |
 | R10 | `commandAvailability()` answers the busy fact for a document-target command (never `Exclusive`) after the declared requirements, so "no document open" keeps its reason; `availabilityChanged` fires at claim and release and when a foreground host no command chain explains arrives or leaves, outside the manager's lock. |
 | R11 | A `LongRunning` body does no heavy synchronous work on the application thread; progress and cancellation are observed on the worker. |
+| R12 | A programmatic caller that does not use `executeDetached()` shows a non-success answer through `presentCommandResult()`; the call is safe from any thread. |
 
 ### 5.3 Invariants (N#)
 
@@ -454,6 +484,7 @@ The system in one table - the four questions a command name can answer, and who 
 | N7 | `AppConfig::commands` is fixed for the process lifetime; no setter changes it. |
 | N8 | One foreground slot per process; the foreground stack is depth (nested children), not occupancy; background hosts are outside it. |
 | N9 | A refused command is refused, never queued; a background task is never promoted when the slot frees. |
+| N10 | A command outcome is presented once: a fire-and-forget run and an awaiting run reach the person through the same rule. |
 
 ## 6. Caveats and Traps
 
@@ -531,6 +562,7 @@ The system in one table - the four questions a command name can answer, and who 
 | D9 | A command-level foreground/background mark | The role is dynamic (the same command takes the slot when it is free), so a static mark lies (`G4`); the static fact is the document declaration | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D10 | The execution owning the document (`intrusive_ptr` in `CommandTarget`) | It changes the ownership vocabulary every command reads and must answer `commitChange()` after the open-set entry is gone (`G10`); the close gate is smaller | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D11 | The next task automatically taking over | It silently discards running work; `Exclusive` already declares an intentional takeover and reports the bounded drain (`G4`) | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
+| D12 | Each caller writes its own "how to show a result" rule (or logs it and shows nothing) | The same answer is presented two ways and drifts; a person never reads a log line (`G1`, `G11`) | `../decisions/ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md` |
 
 ## 8. Tests and Acceptance
 
@@ -548,6 +580,7 @@ The system in one table - the four questions a command name can answer, and who 
 | T11 | the close gate refuses the running task's document and allows another; the answer comes from `isTargetBusy()` | the close-gate half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (the application wires the gate in its constructor); quitting drains via `Application::shutdown()`'s `cancelAllAndWait()`, covered by the shutdown cases |
 | T12 | the availability answer includes the busy fact and fires one `availabilityChanged` at claim and one at release; an item built while a foreground host no command chain explains is current recovers when that host leaves | the query half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld`; `CommandManager_AvailabilityChangedBracketsTheBusyInterval`; `CommandItemsRecoverWhenTheBootHostLeavesTheForeground` |
 | T13 | a task body's progress advances while the application thread stays responsive | not automated end to end: the body-under-test is meshstudio's `SimplifyCommand`, which needs the meshstudio plugin loaded, and `test_gui` loads none. The seam it depends on is covered by `MeshOperationsContextTest.*` (`test_meshstudio`), and the host/worker rule by `async-design.md` F4 (`runOn`) |
+| T14 | a programmatic run's failure is shown once and a cancelled one is silent; `NotApplicable` is an explanation; `Success` shows nothing | `test_gui`'s command cases (`DetachedNotApplicableIsExplained...`); the boot sequence's failure path is covered by `MeshStudioStartupFilesTest.AFailedFileDoesNotStopTheRest` |
 
 ## 9. Status and Evolution
 
@@ -561,6 +594,10 @@ and refuses everything; a held bar refuses exactly the commands that declare a d
 re-asks through `availabilityChanged` at claim and release, chains record their target document, and `Application`
 composes `isTargetBusy()` as `DocumentManager`'s close gate. The decision, its rejected options and its triggers are
 `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`.
+
+F12 landed 2026-12-10: `presentCommandResult()` is the one presentation of a programmatic run's answer, used by
+`executeDetached()` and by the plugin that runs `open_mesh` once per file the GUI process was launched with. The
+decision behind it and its rejected alternatives are `../decisions/ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md`.
 
 ### 9.2 Known gaps / backlog
 

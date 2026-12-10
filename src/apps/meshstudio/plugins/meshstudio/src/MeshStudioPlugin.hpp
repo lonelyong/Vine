@@ -1,5 +1,6 @@
 #pragma once
 
+#include <vine/Signal.hpp>
 #include <vine/appfw/Plugin.hpp>
 
 #include "MeshStudioBackstage.hpp"
@@ -120,8 +121,27 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
      */
     void installBackstage(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
+    /**
+     * @brief Keeps the files this GUI process was launched with, to be opened once the boot is over.
+     *
+     * @details
+     * - The boot's serving beat is where a top-level command is first admitted (`Application::bootFinished()`), and
+     *   a launched file is opened by dispatching the product's own `open_mesh` command - so the launch gets the
+     *   command's progress bar, cancel button, history entry and failure sentence instead of a second reading path.
+     * - Only a windowed host is served: the console front end loads this plugin too and names its file on its own
+     *   command line, so subscribing there would open the same file twice.
+     * - The handler starts a detached coroutine that holds no plugin state (`openStartupFiles()`, `StartupFiles.hpp`),
+     *   so the work survives the plugin being disabled mid-run and needs no bookkeeping beyond the connection.
+     *
+     * @param app The application whose boot is observed; borrowed for the connection's lifetime.
+     */
+    void subscribeStartupFiles(vn::appfw::Application& app);
+
     /// Backstage 页的拥有者；页 widget 由 Backstage 持有，这里持有包装对象直到卸载。
     MeshStudioBackstage backstage_pages_;
+
+    /// The connection to `Application::bootFinished()`; cancelled in unload() so a reloaded plugin adds its own.
+    vn::Connection boot_finished_;
 };
 
 } // namespace meshstudio

@@ -30,3 +30,13 @@
   two-argument overload's announcement is `ModelDocument::commitChange()`. `generate_normals` and `delete_triangles`
   use it as-is; `simplify` (the install band opens BEFORE the commit) and `merge` (the produced node is selected
   AFTER the rebuild) pass their own `announce` instead of copying the mapping (`meshstudio.md` 2.5 / T29).
+
+- **A launched file is opened by `open_mesh`, after the boot**: `MeshStudioPlugin::subscribeStartupFiles()`
+  connects to `Application::bootFinished()` (only with `HostCapability::Widgets`), and the handler starts
+  `openStartupFiles()` (`StartupFiles.hpp`, header-only so `test_gui` drives it): one awaited
+  `executeCommandAsync("open_mesh", {input})` per path in command-line order, each answer shown through
+  `presentCommandResult()`. A failed file continues, a `Cancelled` run stops the sequence, and the last file
+  that opened is current. The point is the command's worker read, progress bar, cancel and history - there is
+  no second reader (`meshstudio.md` 2.19 / F17).
+- The arguments come from `appfw::gui::parseGuiInvocation()` (`QCoreApplication::arguments()`, not `argv()`);
+  the CLI host must not use them, because `meshstudio-cli open_mesh x.stl` would open the file twice.

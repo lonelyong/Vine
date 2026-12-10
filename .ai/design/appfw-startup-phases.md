@@ -1,7 +1,7 @@
 # appfw's startup beats, the serving beat and the startup work thread
 
 > **Status**: current
-> **Last verified**: 2026-11-29
+> **Last verified**: 2026-12-10
 > **Scope**: the four beats (`startupStart()` → `startup()` → `startupEnd()` → `started()`), the thread contract, failure / cancellation / exit; the splash is in `appfw-startup-splash.md`.
 > **Sources**: `Application.hpp`, `PluginManager.hpp`, `CliApplication.cpp`, `tests/test_appfw`, `tests/test_cli`.
 > **Backlog**: `../backlog/appfw-startup.md`
@@ -21,6 +21,7 @@ Measured, "cold start to a drawable main window" splits into: splash on screen �
 - A startup exception is fatal and a cancellation is not a failure; progress updates per phase.
 - The application thread's longest continuous occupancy has a gate (150 ms by default).
 - A command-driven host serves in a beat where the boot's foreground progress slot is already closed, so its commands are admitted.
+- The end of the boot is an observable fact, so a plugin's first top-level command needs no guessed timer and no `isBusy()` poll.
 
 ### 1.3 Non-goals
 
@@ -109,6 +110,20 @@ released, but the log says "cancelled", not "failed".
 the rest of the process.
 - The framework has no startup wrap-up wait; `shutdown()` does not manage the host's own background work.
 
+### 2.4 The serving beat is observable (G1, G4, G11)
+
+- **What**: `Application::bootFinished()` is a signal fired once by `startupSequence()`, after `endStartupProgress()` and before
+  `co_await started()`. Its handler runs on the application thread, with the main window already shown (`startupEnd()` ran) and the
+  serialization gate open, which is exactly the window N6 names.
+- **Why**: the serving beat was a HOST virtual, so a plugin could not observe it. Without that fact every product that has post-boot
+  work - open the files the process was launched with, restore a session, connect a device - would guess with a posted timer or a
+  `0 ms` `QTimer`, and every guess races the startup sink and is refused by the gate (`6.4`). One framework fact replaces N guesses
+  (`G1`, `G7`).
+- **Boundary**: it says WHEN, never WHAT. It carries no arguments and names no product behaviour; the subscriber reads the command
+  line, the document set or its own configuration itself. It fires on the successful path only - a cancelled, failed or abandoned
+  boot has no window and no serving phase - and a handler's exception is contained (logged, boot continues) like every manager
+  event, because a plugin bug must not be classified as a failed startup.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -122,6 +137,7 @@ the rest of the process.
 | F5 | The occupancy gate | `VN_GATE_BOOT_OCCUPANCY_MS`, 150 ms by default | landed |
 | F6 | Synchronous init | `RenderControl::init()` is paid once on the application thread | landed |
 | F7 | The serving beat | `started()` runs after the progress sink is closed, so a command-driven host's commands are admitted | landed |
+| F8 | The boot-over notification | `bootFinished()` fires once per successful boot, between `endStartupProgress()` and `started()` | landed |
 
 ### 3.1.1 F1 Driving the four beats
 
@@ -175,6 +191,22 @@ the rest of the process.
 - **Acceptance** (T6): `RenderControlTest.InitAsyncCompletesWithoutSuspending`.
 - **Caveat** (N6): attach reads the scene graph, so the host must not change the scene from another thread while attach is running.
 
+### 3.1.7 F7 The serving beat
+
+- **Behaviour**: `started()` runs after `endStartupProgress()`, so a command-driven host's top-level commands are admitted; the CLI serves its one command or its REPL there.
+- **Constraints** (C8): the serving beat is a HOST virtual; a GUI host leaves the default (nothing) and keeps serving through its event loop.
+- **Requirements** (R7): a command-driven host does its serving work in the override, not in `startup()`.
+- **Acceptance** (T9): `test_cli`'s command-dispatch cases.
+- **Caveat** (N6): the first admitted command is the beat's own, so a dispatch attempted from `startup()` is refused (`6.4`).
+
+### 3.1.8 F8 The boot-over notification
+
+- **Behaviour**: `bootFinished()` fires once per successful boot, on the application thread, after `startupEnd()` has shown the main window and after the reporting door closed, and before `co_await started()`. A connected handler may start its first top-level command.
+- **Constraints** (C9): firing is the driver's; a host cannot fire, skip or reorder it. The announcement carries nothing but the application (`EventArgs`), and it is contained: a handler's exception is logged and the boot continues.
+- **Requirements** (R8): a subscriber that has long work starts its own coroutine from the handler and returns; it never awaits the work in the slot.
+- **Acceptance** (T10): `HeadlessBootTest.TheServingBeatIsAnnouncedOnceAndAdmitsATopLevelCommand`.
+- **Caveat** (N7): a boot that was cancelled, failed or abandoned never fires it; a plugin loaded after the boot sees nothing, because the fact is one-shot.
+
 ## 4. Public Interface
 
 ### 4.1 `Application`
@@ -185,6 +217,7 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 | --- | --- | --- |
 | `run()` | the startup loop + the four beats | blocks until exit; one run per Application |
 | `startupStart()` / `startup()` / `startupEnd()` / `started()` | the hooks a leaf overrides | protected, declared at the end of the class |
+| `bootFinished()` | the boot-over signal | fires once, between `endStartupProgress()` and `started()`; a handler may start a top-level command |
 
 ### 4.2 `MainThreadDispatcher`
 
@@ -208,6 +241,8 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 | C5 | The occupancy gate defaults to 150 ms; moving work back onto the application thread goes red outright. |
 | C6 | `initAsync()` neither suspends nor goes to the pool. |
 | C7 | A cancellation that arrives as `TaskCancelledException` is a cancellation: it takes `cancelStartup()`, never `failStartup()`. |
+| C8 | `started()` is the serving beat; the boot's sink is closed before it, so it is the first point a top-level command is admitted. |
+| C9 | `bootFinished()` is fired by the driver only, once per successful boot, after the sink closes; a handler's exception is logged and the boot continues. |
 
 ### 5.2 Requirements (R#)
 
@@ -219,6 +254,8 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 | R4 | A plugin takes the same stop token; one outside startup gets a token that never stops. |
 | R5 | A missing gate log line counts as red too. |
 | R6 | During attach the host must not change the scene from another thread. |
+| R7 | A command-driven host serves from `started()`, never from `startup()`. |
+| R8 | A long piece of work started from a `bootFinished()` handler runs in its own coroutine; the handler returns instead of awaiting it. |
 
 ### 5.3 Invariants (N#)
 
@@ -230,6 +267,7 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 | N4 | The main thread never blocks waiting for a worker. |
 | N5 | A boot the loop abandoned closes its reporting door in `shutdown()` and runs none of its remaining phases. |
 | N6 | `started()` runs with the progress sink already closed: this is the first point where a top-level command is admitted. |
+| N7 | `bootFinished()` fires once, on the successful path only, after the main window is up and before `started()`; a plugin loaded after the boot never sees it. |
 
 ## 6. Caveats and Traps
 
@@ -263,8 +301,8 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 - How to detect it: a command driven from a startup override returns a serialization-gate refusal; `--list-commands` works
   because it does not execute a command.
 - How to prevent it: do command dispatch in `started()`, which runs after `endStartupProgress()`. The CLI is the consumer: its
-  one-shot run and its REPL live there. Do not work around it by posting twice or by checking `isBusy()` - the rule is the beat,
-  not the timing.
+  one-shot run and its REPL live there. A plugin that has post-boot work subscribes to `bootFinished()`, which fires at the same
+  moment; do not work around the rule by posting twice or by polling `isBusy()` - the rule is the beat, not the timing.
 
 ## 7. Rejected Options
 
@@ -274,6 +312,7 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 | D2 | moving the startup driver to a new thread + animation | most of the application thread's occupancy is the plugin block, which must be on the application thread; no animation can be bought that way. | — |
 | D3 | putting `render_control->init()` on the pool | attach needs handles and sessions, and running it concurrently with content assembly is complicated; not now. | — |
 | D4 | `Task::result()` on the synchronous door | it blocks without dispatching, so a hook coming back to the main thread deadlocks. | — |
+| D5 | a plugin guesses the serving beat (a posted call, a `0 ms` timer, polling `isBusy()`) | the startup sink is current while those run, so the command is refused; the guess is a second answer to "is the boot over", one per product (G1, G7). | `../decisions/ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md` |
 
 ## 8. Tests and Acceptance
 
@@ -288,12 +327,14 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 | T7 | a cancellation delivered as `TaskCancelledException` exits 0 and skips the last phase | `HeadlessBootTest.ACancelledWaitEndsTheBootWithoutCallingItAFailure` |
 | T8 | a loop stop during a phase closes the door and skips the rest | `HeadlessBootTest.ALoopStopDuringAPhaseLeavesNoReportingDoorAndSkipsTheRest` |
 | T9 | a command-driven host serves after the sink is closed | `test_cli` command-dispatch cases |
+| T10 | the boot-over announcement is once-only, ordered after `startupEnd()` and before `started()`, and a top-level command is admitted in its handler | `HeadlessBootTest.TheServingBeatIsAnnouncedOnceAndAdmitsATopLevelCommand` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-The four beats, the asynchronous plugin door, cancellation, the occupancy gate and the synchronous init are all landed.
+The four beats, the asynchronous plugin door, cancellation, the occupancy gate and the synchronous init are all landed; the
+serving beat is observable through `bootFinished()` (F8).
 
 ### 9.2 Known gaps / backlog
 

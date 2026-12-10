@@ -45,6 +45,8 @@
 #include <vine/async/ThreadPoolScheduler.hpp>
 
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/ConfigManager.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/EventBus.hpp>
@@ -54,6 +56,8 @@
 #include <vine/appfw/UserIO.hpp>
 
 #include <vine/Exception.hpp>
+
+#include <vine/Signal.hpp>
 
 #include <vine/logging/Log.hpp>
 #include <vine/logging/LogSink.hpp>
@@ -885,6 +889,124 @@ TEST(HeadlessBootTest, ARegisteredDocumentTypeRecordsTheRegistrationOwnerTag)
     EXPECT_TRUE(types[0].owner.empty());
     ASSERT_EQ(types[1].type_id, u8"plugin_type");
     EXPECT_EQ(types[1].owner, u8"some_plugin") << "注册时读的是 Application 上的那一个标签";
+}
+
+/**
+ * @brief A host that observes the serving beat: the boot-over notification, and where it sits among the beats.
+ *
+ * `startupEnd()` and `started()` are overridden only to stamp the ORDER - the notification must arrive after the
+ * former (the main window is up and the startup sink is closed) and before the latter (a command-driven host serves
+ * and exits inside it).
+ */
+class ServingProbeApplication : public vn::appfw::Application {
+  public:
+    using Application::Application;
+
+    vn::async::Task<void> startupEnd() override
+    {
+        co_await Application::startupEnd();
+        end_ran = true;
+        co_return;
+    }
+
+    vn::async::Task<void> started() override
+    {
+        started_ran = true;
+        co_await Application::started();
+        co_return;
+    }
+
+    bool end_ran     = false;
+    bool started_ran = false;
+};
+
+/**
+ * @brief A command that only counts its runs, so "the serving beat admits a top-level execution" is one number.
+ */
+class BootProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"boot_probe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        ++s_runs;
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+
+    /// Number of executions since the case last reset it.
+    inline static int s_runs = 0;
+};
+
+VN_OBJECT_META_IMPL(BootProbeCommand, vn::appfw::Command)
+
+/**
+ * @brief 收尾那一拍（`bootFinished()`）既能被观察、也只发一次：它落在 startupEnd() 之后、started() 之前，而那一刻
+ *   序列化门已经开了，所以订阅者可以在这里起自己的第一条顶层命令。
+ */
+TEST(HeadlessBootTest, TheServingBeatIsAnnouncedOnceAndAdmitsATopLevelCommand)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    static char  arg0[] = "test_appfw";
+    static char* argv[] = { arg0, nullptr };
+
+    vn::appfw::AppConfig config;
+    config.name               = u8"test_appfw_serving";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false; // 这一拍与插件无关：通知必须在没有任何插件时也发
+    vn::appfw::PluginManager::setBuiltInPluginDirectory(freshPluginDirectory("vn_test_appfw_serving"));
+
+    auto  app     = std::make_unique<ServingProbeApplication>(config, 1, argv);
+    auto* manager = app->commandManager();
+    ASSERT_NE(manager, nullptr);
+    ASSERT_TRUE(manager->registerCommand<BootProbeCommand>(u8"boot_probe"));
+    BootProbeCommand::s_runs = 0;
+
+    int                     notifications          = 0;
+    bool                    end_ran_when_announced = false;
+    bool                    started_before_notice  = true;
+    bool                    busy_when_announced    = true;
+    vn::appfw::CommandStatus probe_status           = vn::appfw::CommandStatus::Failed;
+
+    [[maybe_unused]] vn::Connection boot_connection = app->bootFinished().connect([&](vn::appfw::Application& started_app, vn::EventArgs&) {
+        ++notifications;
+        end_ran_when_announced = app->end_ran;
+        started_before_notice  = app->started_ran;
+        busy_when_announced    = started_app.isBusy();
+
+        // The claim under test: a top-level command started here is ADMITTED (it would be refused inside startup()).
+        const vn::appfw::CommandResult probe = started_app.commandManager()->executeCommandAndWait(u8"boot_probe");
+        probe_status                         = probe.status();
+
+        started_app.exit(0);
+    });
+    const int code = app->run();
+
+    EXPECT_EQ(code, 0);
+    EXPECT_EQ(notifications, 1) << "the boot is announced exactly once per successful boot";
+    EXPECT_TRUE(end_ran_when_announced) << "the main window is already up (startupEnd() ran) when the announcement arrives";
+    EXPECT_FALSE(started_before_notice) << "the announcement precedes the serving beat, which a command-driven host exits in";
+    EXPECT_FALSE(busy_when_announced) << "the startup progress sink is closed, so the serialization gate is open";
+    EXPECT_EQ(probe_status, vn::appfw::CommandStatus::Success) << "a top-level command is admitted in the handler";
+    EXPECT_EQ(BootProbeCommand::s_runs, 1);
+
+    // 画完那条顺序的另一半：started() 在通知之后照常跑到。
+    EXPECT_TRUE(app->started_ran);
 }
 
 } // namespace

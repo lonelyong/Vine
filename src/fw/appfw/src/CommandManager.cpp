@@ -2661,52 +2661,77 @@ void CommandManager::executeDetached(const String& name, const CommandArguments&
     // for instance) is swallowed here with a log.
     //
     // The trigger is a UI element (a ribbon button or action) and nobody waits for
-    // the outcome, so a refusal or a failure has to be reported here or it would be
-    // invisible. Commands entered in the console are started through
-    // executeCommandAsync() and report themselves, so they are not reported twice.
-    Application* owner = d->app;
-    try {
+    // the outcome, so a refusal or a failure has to be shown to the person who
+    // clicked: presentCommandResult() is that one rule. Commands entered in the
+    // console are started through executeCommandAsync() and report themselves, so
+    // they are not reported twice.
+    try
+    {
         // Starting the task can fail too (copying the name, allocating the coroutine
         // frame), and that happens before the wrapper exists, so it needs this catch
         // as well: a fire-and-forget entry point must not throw at its caller.
-        [](Application* app, vn::async::Task<CommandResult> task) -> vn::async::DetachedTask {
+        [](vn::async::Task<CommandResult> task) -> vn::async::DetachedTask {
             CommandResult result{ CommandStatus::Failed };
-            try {
+            try
+            {
                 result = co_await std::move(task);
             }
-            catch (const std::exception& e) {
+            catch (const std::exception& e)
+            {
                 VN_LOGE("Detached command failed: {}", e.what());
                 co_return;
             }
-            catch (...) {
+            catch (...)
+            {
                 VN_LOGE("Detached command failed with a non-standard exception");
                 co_return;
             }
 
-            if (result.succeeded() || app == nullptr) {
-                co_return;
-            }
-
-            // "Does not apply here" is not a failure: the command explained what the
-            // context was missing, so pass that on as it is - and say nothing at all when
-            // it did not explain, because inventing "the command failed" would report a
-            // fault that did not happen.
-            if (result.status() == CommandStatus::NotApplicable) {
-                reportToUser(*app, result.message());
-                co_return;
-            }
-
-            // The command most likely ran to its end on another thread (a timer or an
-            // asynchronous read completes it), so this must not touch userIO() directly:
-            // the GUI one writes to a QWidget.
-            reportToUser(*app, result.message().empty() ? translate("appfw", "The command failed") : result.message());
-        }(owner, executeCommandAsync(name, args, target));
+            // The command most likely ran to its end on another thread (a timer or an asynchronous read completes it),
+            // so the presentation is what marshals the sentence to the application thread.
+            presentCommandResult(result);
+        }(executeCommandAsync(name, args, target));
     }
-    catch (const std::exception& e) {
+    catch (const std::exception& e)
+    {
         VN_LOGE("Detached command could not be started: {}", e.what());
     }
-    catch (...) {
+    catch (...)
+    {
         VN_LOGE("Detached command could not be started");
+    }
+}
+
+void presentCommandResult(const CommandResult& result)
+{
+    if (result.succeeded())
+    {
+        return;
+    }
+
+    // The live application is asked instead of a captured owner: a fire-and-forget run can finish after the
+    // application began tearing down, and Application::current() is cleared before its UserIO is released.
+    Application* app = Application::current();
+    if (app == nullptr)
+    {
+        return;
+    }
+
+    switch (result.status())
+    {
+    case CommandStatus::Cancelled:
+        // The people who asked for the run asked for the stop; there is nothing to explain.
+        return;
+
+    case CommandStatus::NotApplicable:
+        // "Does not apply here" is an explanation, not a failure: pass the command's sentence on, and say nothing at
+        // all when it did not explain - inventing "the command failed" would report a fault that did not happen.
+        reportToUser(*app, result.message());
+        return;
+
+    default:
+        reportToUser(*app, result.message().empty() ? translate("appfw", "The command failed") : result.message());
+        return;
     }
 }
 

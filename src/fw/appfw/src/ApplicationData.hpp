@@ -7,6 +7,8 @@
 
 #include <QElapsedTimer>
 
+#include <vine/Events.hpp>
+
 #include <vine/appfw/AppInfo.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/ConfigManager.hpp>
@@ -26,6 +28,7 @@ class QCoreApplication;
 
 VN_APPFW_NS_BEGIN
 
+class Application;
 class StartupProgress;
 
 struct ApplicationData {
@@ -73,6 +76,11 @@ struct ApplicationData {
     /// Startup progress sink of this boot; created just before the first phase and destroyed right after the last one
     /// (both by Application::startupSequence(), which owns the boot).
     std::unique_ptr<StartupProgress> startup_progress;
+
+    /// The boot-over notification (see Application::bootFinished()): fired after the sink above is gone and before the
+    /// host serves, so a plugin's first top-level command is admitted. Declared beside the sink because it is the same
+    /// fact's other half - "the boot is over" said to whoever listens.
+    Event<Application, EventArgs> boot_finished;
 
     /// When the host asked the application to run (run()), for the diagnostic that says how long the boot took to reach
     /// the point where the startup work may start. The reader is a subobject that runs from inside the loop, so a local

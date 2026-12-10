@@ -3,7 +3,7 @@
 > **Status**: current (open, simplify, generate_normals, export and convert work; triangle selection/deletion and
 > part merging work; the GUI carries editing and reload on an Edit ribbon tab and file operations on the shell's
 > Backstage)
-> **Last verified**: 2026-12-05
+> **Last verified**: 2026-12-10
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
 > (`meshstudio::Kit`) they link, the Edit ribbon tab and the Open/Export Backstage pages, the document-centric commands (`open_mesh`,
 > `simplify`, `generate_normals`, `export`), and the headless `convert` with its processing chain. It excludes mesh
@@ -382,6 +382,24 @@ the headless `convert` chain - run the same operations.**
   opener picks a policy of its own, and a cache that could hand out a model without aliasing (a parsed-scene cache)
   would change that one line rather than the chain.
 
+### 2.19 A launched file is opened by the open command, after the boot (G1, G3, G6, G11)
+
+- **What**: the GUI process's positional arguments are opened by dispatching `open_mesh` once per file, in
+  command-line order, after the boot ended. `MeshStudioPlugin::subscribeStartupFiles()` connects to
+  `Application::bootFinished()` in a windowed host; the handler reads `parseGuiInvocation().files` and starts
+  `openStartupFiles()` (`StartupFiles.hpp`), a coroutine that awaits each `executeCommandAsync(u8"open_mesh", {input})`
+  and shows a non-success answer through `presentCommandResult()`. The last file that opened stays current; a failed
+  file does not stop the rest; a cancelled run does.
+- **Why**: a launched file must get what a click in the Open page gets - the worker read, the two-stage progress bar,
+  the cancel button, the history entry and the failure sentence - and those are the command's (`2.17`, `F16`), not a
+  second reading path's (`G1`, `G6`). The boot's progress sink is closed and the main window is up at
+  `bootFinished()`, which is the first moment a top-level command is admitted (`appfw-startup-phases.md` F8, N6), so
+  the file is read while the window paints instead of holding the boot (`G3`, `G10`).
+- **Boundary**: the product decides WHICH command opens a file and which parameter names it; the framework contributes
+  the beat and the command line grammar (`appfw-app-hosts.md` 2.18). A console host is never served: its own command
+  line already says `open_mesh <input>`, so the handler is subscribed only under `HostCapability::Widgets`. The
+  startup file has no separate "recent files" or single-instance behaviour - a second launch is a second process.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -404,6 +422,7 @@ the headless `convert` chain - run the same operations.**
 | F14 | Composable operations | `kit::Operation` and its four concrete classes hold their parameters and apply the free functions; `kit::runOperations` runs an ordered list and names the step that refused | in place |
 | F15 | Simplification progress and cancellation | `simplify` reports per-mesh/per-pass progress and honours the ambient host's cancel token; `SimplifyCommand` is `LongRunning` | landed |
 | F16 | Opening progress | `open_mesh` reads on a worker into the first stage of one scale (loader, validation, normals) and installs the document, its scene and the first frame in the second, so the bar reaches 100 % with the picture; the document is created back on the application thread from `LoadedModelPayload` | landed |
+| F17 | Files launched with the process | the GUI opens each positional file by running `open_mesh` once, in order, from `Application::bootFinished()`; the command supplies progress, cancel, history and the failure sentence | landed |
 
 ### 3.2 F1 Console front end
 
@@ -574,6 +593,18 @@ the headless `convert` chain - run the same operations.**
 - **Acceptance**: `T27`, `T28`.
 - **Caveats**: `N11`, `N12`.
 
+### 3.17 F17 Files launched with the process
+
+- **Behaviour**: in a windowed host the plugin connects to `Application::bootFinished()`. The handler parses the GUI
+  command line (`parseGuiInvocation()`), and for each file starts `openStartupFiles()`, which awaits one
+  `executeCommandAsync("open_mesh", {input = <path>})` per file in argument order, shows a non-success answer through
+  `presentCommandResult()`, and returns when the list ends or a run is cancelled. Each successful open already makes
+  its document current, so the last file opened is the one on screen.
+- **Constraints**: `C18`.
+- **Requirements**: `R20`.
+- **Acceptance**: `T30`, `T31`.
+- **Caveats**: `N14`.
+
 ## 4. Public Interface
 
 ### 4.1 Algorithm kit (`meshstudio/kit/`, in `meshstudio::Kit`)
@@ -696,6 +727,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `C17` Opening reads on a worker and creates the document on the application thread: after the hop the body awaits
   `MainThreadDispatcher::resumeOnMainThread()` before it touches the document manager, and `readModelFile()` stays
   the one read rule (the loaded payload carries its result and identity, never a second parse).
+- `C18` A launched file is opened by the `open_mesh` command, one top-level run per file in argument order, started
+  from `Application::bootFinished()`; the product adds no second reader, no second progress surface and no
+  single-instance forwarding. The handler is subscribed only in a host with `HostCapability::Widgets`.
 
 ### 5.2 Requirements
 
@@ -730,6 +764,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `R19` `open_mesh` is `LongRunning`, reports its read as real byte progress inside the worker stage (then validation
   and normals inside the same stage), answers `Cancelled` when the range's cancellation was requested even mid-read or
   mid-build, and leaves the open set unchanged on every refusal or cancellation.
+- `R20` Each file named on the GUI command line becomes exactly one `open_mesh` run; a failed file does not stop the
+  rest, a cancelled run stops the sequence, and the last file that opened is the current document.
 
 ### 5.3 Invariants
 
@@ -767,6 +803,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `N13` A read answers a model of its own: the product's loader keeps no content cache (`2.18`), so two opens of one
   file are two models and an edit to either cannot reach the other. Object identity is not a handle to the file's
   content, and a cache hit's aliasing is meshio's contract, not the viewer's.
+- `N14` The launch files are opened after the boot, so a second launch while the first process runs opens its own
+  process and its own documents; there is no single-instance hand-off. The files are read while the window paints,
+  not before it is shown (no off-screen pre-warm for a launched file - that is `--open`'s).
 
 ## 6. Caveats and Traps
 
@@ -895,6 +934,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T27 | reading a model reports byte-level progress between the endpoints and answers `Cancelled` when stopped before the read, during it or during the build | `MeshOperationsTest.LoadingABinaryStlReportsByteLevelProgress`, `MeshOperationsTest.CancellingALoadAnswersCancelledAndReturnsNoModel`, `MeshOperationsTest.CancellingALoadMidReadStopsBeforeTheWholeFileIsRead`, `MeshOperationsTest.CancellingALoadDuringTheBuildAnswersCancelledAndReturnsNoModel` (`test_meshstudio`); the command half is not automated for the T26 reason |
 | T28 | one command's scale reserves its install stage: the worker stage closes at `kWorkerStageShare`, the install stage takes the scale to 1.0, and both are inert when there is no host | `MeshStudioTest.ACommandScaleKeepsItsInstallStageBelowTheWorkerStage` |
 | T29 | an in-place edit's four outcomes answer from one place, and a model that changed is announced exactly once while a no-op is not announced at all | `MeshStudioTest.AModelEditAnswersAndAnnouncesFromOnePlace` |
+| T30 | every launched file becomes one `open_mesh` run in argument order; a failed file does not stop the rest; a cancelled run stops the sequence | `MeshStudioStartupFilesTest.*` (`test_gui`) |
+| T31 | the launch handler is subscribed only in a windowed host, so a console run's `open_mesh <file>` command line is not read as files | `MeshStudioPlugin` (`subscribeStartupFiles()` guards on `Widgets`); the console front end is covered by `test_cli` |
 
 ## 9. Status and Evolution
 

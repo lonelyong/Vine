@@ -1,7 +1,6 @@
 ﻿#include "AppShellPlugin.hpp"
 
 #include <cstdlib>
-#include <cstring>
 #include <string_view>
 
 #include <vine/String.hpp>
@@ -14,6 +13,7 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
+#include <vine/appfw/gui/GuiOptions.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/ProgressPresenter.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
@@ -56,35 +56,23 @@ void chooseRenderBackend()
 }
 
 /**
- * @brief Opens the document named on the command line (`--open <type-id>`), if one was asked for.
+ * @brief Opens the document type named on the command line (`--open <type-id>`), if one was asked for.
  *
  * Goes through the SAME path the user's own command goes through (`DocumentManager::create`), not through anything
  * shell-specific, so a type that has no create factory simply is not openable this way. The host follows the
  * document manager's `currentChanged`, so the window takes no part in the open.
+ *
+ * The grammar is not read here: `parseGuiInvocation()` owns the GUI command line (it also tells a file argument from
+ * an option, which is why the shell does not scan `argv` itself any more).
  */
 void openDocumentFromCommandLine()
 {
-    const char* const* argv = vn::appfw::Application::current() != nullptr ? vn::appfw::Application::current()->argv() : nullptr;
-    if (argv == nullptr) {
-        return;
-    }
-
-    // `--open <type-id>`：找第一个出现在参数里的那个（值在下一个参数里）。值缺失时什么都不做。
-    vn::String type_id;
-    for (const char* const* it = argv; *it != nullptr; ++it) {
-        if (std::strcmp(*it, "--open") == 0) {
-            const char* value = *(it + 1);
-            if (value != nullptr) {
-                type_id = vn::String::fromUtf8(value);
-            }
-            break;
-        }
-    }
+    const vn::String type_id = vn::appfw::gui::parseGuiInvocation().open_type_id;
     if (type_id.empty()) {
         return;
     }
 
-    auto* app = vn::appfw::Application::current();
+    auto* app       = vn::appfw::Application::current();
     auto* documents = app != nullptr ? app->documentManager() : nullptr;
     if (documents == nullptr) {
         return;

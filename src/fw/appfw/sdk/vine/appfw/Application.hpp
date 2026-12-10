@@ -9,6 +9,7 @@
 #include <vine/async/DetachedTask.hpp>
 #include <vine/async/Task.hpp>
 
+#include <vine/Events.hpp>
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/raw_ptr.hpp>
@@ -595,6 +596,30 @@ class VN_APPFW_API Application : public Object {
      */
     bool isBusy() const;
 
+    /**
+     * @brief The boot-over notification: fired once, after the boot has ended and before the host serves.
+     *
+     * @details
+     * - This is the serving beat made observable (`appfw-startup-phases.md` F8). It fires after `startupEnd()` has put
+     *   the main window on screen, after the startup progress sink has been closed, and before `started()` runs, which
+     *   is exactly the window in which a top-level command is admitted (N6) and a command-driven host has not served
+     *   yet. A subscriber may therefore start its first top-level execution from the handler.
+     * - It fires ONCE per successful boot, on the application thread, synchronously. A boot that was cancelled, failed
+     *   or abandoned never fires it: there is no window and no serving phase in that process.
+     * - It is a fact about the APPLICATION, not about one plugin's feature: a product whose startup work is a command
+     *   (open the files the process was launched with, restore a session) asks here instead of guessing a beat with a
+     *   posted timer - a timer would race the startup sink and be refused by the serialization gate.
+     * - A handler is user code that runs from the boot driver: an exception out of it is logged and the boot goes on,
+     *   the same rule the manager events follow.
+     *
+     * @warning
+     * - The handler runs while the boot driver is still on its frame, so it must hand long work to its own coroutine
+     *   rather than await it: the application is already serving through the loop.
+     *
+     * @return The signal to connect to; the connection is cancelled by the returned handle's destruction.
+     */
+    Event<Application, EventArgs>& bootFinished();
+
   public:
     /**
      * @brief Gets the process's Application, or null when none exists.
@@ -832,6 +857,15 @@ class VN_APPFW_API Application : public Object {
      *   that succeeded it runs **after** startupEnd().
      */
     void endStartupProgress();
+
+    /**
+     * @brief Fires bootFinished() into a contained call: a subscriber's exception is logged and the boot goes on.
+     *
+     * A handler is user code (a plugin registering post-boot work), and `Signal::trigger()` does not contain
+     * exceptions; letting one reach the boot driver would turn a plugin bug into a failed startup. The wrapper is the
+     * same one the manager events use (`DocumentManager.cpp`'s `fireEvent()`).
+     */
+    void fireBootFinished();
 };
 
 VN_APPFW_NS_END

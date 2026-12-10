@@ -207,6 +207,20 @@ The resolved profiles today and next:
   (`CameraManipulator::preferredMode()`, `graphics-navigation.md` 2.13), which every manipulator reads and follows, and
   the shell states it as a configuration item rather than as a control.
 
+### 2.18 The GUI invocation is a grammar too (G1, G4, G6, G12)
+
+- What: `appfw::gui::parseGuiInvocation()` is the GUI front end's one parser, the counterpart of `appfw::cli::parseCliInvocation()`:
+  `GuiInvocation{ open_type_id, files }` read from `QCoreApplication::arguments()`. `--open` consumes the next token as a type
+  id, `--` ends option parsing, any other token starting with `-` is an option this grammar does not know, and every remaining
+  token is a file, in order. `app_shell` reads `open_type_id` (it no longer scans `argv` itself) and a product reads `files`.
+- Why: the shell already hand-scanned `argv` for `--open`; the moment a product also wants "the files I was launched with",
+  the same line would be parsed in two places and the two answers would disagree at the first option value. One grammar (`G1`),
+  sourced from the arguments Qt has already consumed (`G4`), shaped like the console front end's (`G6`).
+- Boundary: it says what the process was ASKED to show, never whether it can be shown - no existence check, no command name,
+  no document type. `--open`'s value is a type id for `DocumentManager::create`; a file is opened by the product's own command
+  after the boot (`meshstudio.md` 2.19, `appfw-startup-phases.md` F8). A console host's command line is NOT read with this
+  grammar - its form is the command line - which is why a product guards its use on `HostCapability::Widgets`.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -223,6 +237,7 @@ The resolved profiles today and next:
 | F8 | Product/build contract | `vn_add_product`; layout-based plugin directory; shared product identity | implemented |
 | F9 | Conditional contributions | `app_shell` / `demo_plugin` load everywhere; `meshstudio` loads in its product; GUI parts guarded by capability | implemented |
 | F10 | Plugin domains | Shared root for cross-app plugins; product root for one product; deterministic precedence and shadowing | implemented |
+| F11 | GUI invocation grammar | `parseGuiInvocation()` parses `--open <type-id>` and the positional files once, from `QCoreApplication::arguments()` | implemented |
 
 ### 3.1.1 F1 Host profile
 
@@ -320,6 +335,14 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 - **Acceptance** (T23, T24, T25, T26, T27, T28).
 - **Caveats** (N12, N13, N14): a product id is path-safe and must match the build id; a shared plugin cannot depend on a product plugin; a shadowed copy is listed, not loaded.
 
+### 3.1.11 F11 GUI invocation grammar
+
+- **Behaviour**: `parseGuiInvocation()` yields `GuiInvocation{ open_type_id, files }`; the pure overload takes the tokens after the program name, the argv overload reads `QCoreApplication::arguments()` and drops `[0]`. `app_shell` creates the `--open` type in `postLoad()`; a product opens its files from `bootFinished()` (F8 of `appfw-startup-phases.md`).
+- **Constraints** (C15): the arguments come from Qt, never from the raw `argv()` (whose consumed options would return as paths); the parser states syntax only - no filesystem probe, no command resolution.
+- **Requirements** (R26): a GUI product acts on `files` only under `hasCapability(Widgets)`; a console host's command line is never read with this grammar.
+- **Acceptance** (T36): `test_appfw` `GuiOptionsTest`; `test_gui` `MeshStudioStartupFilesTest`.
+- **Caveats** (N16): `--open`'s value and Qt's own options are not files; a path that starts with `-` is passed after `--`.
+
 ## 4. Public Interface
 
 ### 4.1 Existing types this design extends
@@ -328,6 +351,7 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 | --- | --- | --- |
 | `AppConfig` | Product manifest | adds `host`, `plugins`, `commands`, `config_persistence`, `product_id`; removes `load_plugins` and `persist_config` |
 | `Application` | Host and managers | adds `host()`, `hasCapability()`, `pluginPolicy()`, `commandPolicy()`, `configPersistence()`, `productId()`, and `started()` (the serving beat after the boot's progress sink is closed) |
+| `GuiInvocation` / `parseGuiInvocation()` | GUI front end's parsed command line and its one parser | `vine/appfw/gui/GuiOptions.hpp`; the pure overload is the tested grammar, the argv overload reads `QCoreApplication::arguments()` |
 | `GuiApplication` | Windowed leaf | the builder ensures `Widgets` |
 | `PluginEntry` | Listing row | replaces `enabled` / `loaded` / `skipped` with `state`; adds `blocked_by`, `detail`, `domain`, `product_id`, `shadowed_by` |
 | `PluginRegistration` | installed.d row | adds `domain` and `product_id` |
@@ -539,6 +563,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **C12** A dynamic condition - including a target ability the declared facts cannot name - lives in `Command::availability()` or the command body and refuses with `NotApplicable` and a `detail`; an `availability()` override may also name a `CommandAvailabilityReason`.
 - **C13** A plugin's domain is its discovery root; `PluginInfo` carries no app list and no product id.
 - **C14** A shared plugin resolves dependencies only in the shared domain; a product plugin resolves product first, then shared.
+- **C15** The GUI invocation is parsed from `QCoreApplication::arguments()` (never the raw `argv()`); the parser states syntax only, with no filesystem probe and no command resolution.
 
 ### 5.2 Requirements (R#)
 
@@ -567,6 +592,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **R23** `--list-plugins` reports each candidate's domain, install scope, product and `shadowed_by` (when shadowed).
 - **R24** A command's dynamic availability is asked before the click: `CommandManager::commandAvailability()` evaluates the declaration and then the command's own `availability()`, and `CommandManager::availabilityChanged` (raised by `notifyAvailabilityChanged()`) makes every bound item re-ask it. A listing keeps using `declaredCommandAvailability()`.
 - **R25** The user's plugin preference has two scopes that both record DISABLED names: `plugins.disabled` and `plugins.disabled.<product_id>`, answered as a union. `setPluginEnabledForProduct()` writes the narrow one and is refused without a product id, for a BuiltIn plugin, and for an enable the wide key overrides.
+- **R26** A GUI product acts on `GuiInvocation::files` only under `hasCapability(Widgets)`, so a console host's own command line is never read with the GUI grammar.
 
 ### 5.3 Invariants (N#)
 
@@ -585,6 +611,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **N13** `PluginEntry.domain` is derived from the root, never declared by the plugin.
 - **N14** A `Shadowed` copy is listed but never loaded; a shared plugin blocked by a product-only dependency reports `BlockedByDependency` with a cross-domain detail.
 - **N15** Moving a plugin between domains does not delete the old artefact; an existing build or install tree keeps discovering the old copy until it is removed (see §6.20).
+- **N16** `--open`'s value and every option Qt already consumed are not files; a path that starts with `-` is passed after `--`.
 
 ## 6. Caveats and Traps
 
@@ -753,6 +780,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | D25 | Reference the owning product by target (`PRODUCT_OF VnTest`) instead of by directory | Fixes the literal but leaves a product's content in a layer directory, so the composition is still invisible to a reader; a renamed or removed target breaks the reference at a distance (G5, G12) | `../decisions/ADR-2026-11-30-a-products-plugins-live-in-its-directory.md` |
 | D26 | Rename the `apps` directory to `products` | `src/apps` already *is* the product axis (the helper, the gate, three design pages); a rename is churn that adds no fact (G6, G8) | `../decisions/ADR-2026-11-30-a-products-plugins-live-in-its-directory.md` |
 | D27 | Register the shell's commands from the framework (`appfw`) so every host gets them without the plugin | Commands are product vocabulary: the framework would own the names, groups, texts and UX, every fixture and future product would inherit them, and the shell's job would move into the framework (G1, G7, G8, G12) | none |
+| D28 | Let each product (and the shell) scan `argv` for its own option/paths | The same line is parsed twice and the two answers disagree at the first option value; the raw `argv()` also returns Qt's consumed options as paths (G1, G4) | `../decisions/ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md` |
 
 ## 8. Tests and Acceptance
 
@@ -793,6 +821,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | T33 | `meshstudio` deploys under `plugins/vine/meshstudio`, the product executable is named `meshstudio`, and `app_shell` stays in the shared root | CTest `meshstudio_product_layout`: asserts the build-tree paths of `meshstudio`, `MeshStudio` and `app_shell` |
 | T34 | A product's id is stated by the build only | CTest `check_product_ids`, three rules: an id the build declares must not appear as a literal in a front end's own sources and every `.product_id` assignment there must name `apps::kProductId`; and no CMakeLists under `src/` may hand `PRODUCT <id>` to `vn_add_plugin` for an id a product root in this tree declares (the ownership is the directory) |
 | T35 | The navigation preference is stored under `general.behavior.navigation_mode` and the stored and live values follow each other; an unknown stored value falls back to the default, and the link lets go with its owner | `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther` |
+| T36 | `--open`'s value, Qt's consumed options and unknown options are not files; `--` makes everything after it a file; order is kept; a non-ASCII path survives | `GuiOptionsTest.*`; `MeshStudioStartupFilesTest.*` for the product side |
 
 ## 9. Status and Evolution
 

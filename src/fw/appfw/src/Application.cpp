@@ -549,6 +549,12 @@ vn::async::DetachedTask Application::startupSequence()
         // ProgressHost, and a top-level command would be refused by the serialization gate while it is current - which
         // is exactly the work a command-driven host (the CLI) does in the beat below.
         endStartupProgress();
+
+        // The same moment, said to whoever listens: the main window is up (startupEnd() ran), the reporting door is
+        // closed, and a top-level command is admitted. Fired BEFORE the serving beat rather than after it, because a
+        // command-driven host serves and exits inside `started()` (Application::started()).
+        fireBootFinished();
+
         co_await started();
         co_await MainThreadDispatcher::resumeOnMainThread();
     }
@@ -887,6 +893,31 @@ raw_ptr<MainThreadDispatcher> Application::mainThreadDispatcher() const
 raw_ptr<UserIO> Application::userIO() const
 {
     return dptr()->user_io.get();
+}
+
+Event<Application, EventArgs>& Application::bootFinished()
+{
+    return dptr()->boot_finished;
+}
+
+void Application::fireBootFinished()
+{
+    // A handler is user code, and Signal::trigger() does not contain exceptions: one reaching this frame would be
+    // classified as a failed boot and take the whole application down for a plugin bug. Same containment rule the
+    // manager events apply (see DocumentManager.cpp's fireEvent()).
+    EventArgs args;
+    try
+    {
+        dptr()->boot_finished.trigger(*this, args);
+    }
+    catch (const std::exception& e)
+    {
+        VN_LOGE("bootFinished handler threw: {}", e.what());
+    }
+    catch (...)
+    {
+        VN_LOGE("bootFinished handler threw");
+    }
 }
 
 raw_ptr<Application> Application::current()

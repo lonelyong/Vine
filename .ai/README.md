@@ -113,6 +113,7 @@ One ADR records one decision: background, options, decision, consequences, evide
 replaces one whole, the replaced file is deleted and its successor states what it replaced - git
 keeps the old argument.
 
+- `ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md` — **a file launched with the GUI is opened by the product's own command, after the boot**: `Application::bootFinished()` makes the serving beat observable (fired once, after the main window is up and the progress sink closed, before `started()`), `appfw::gui::parseGuiInvocation()` is the GUI front end's one command-line grammar (read from `QCoreApplication::arguments()`, so Qt's consumed options never return as paths), `presentCommandResult()` is the one presentation of a programmatic run's answer, and Mesh Studio dispatches one `open_mesh` per file in order from the notification - so a launch gets the command's worker read, progress bar, cancel, history and failure sentence instead of a second reader. Rejects a synchronous `postLoad` read (no progress, frozen splash), a posted timer or `isBusy()` poll (races the boot gate), `DocumentManager::openSource` (a second open mechanism with no second consumer yet) and a command name in `AppConfig` (grammar in the product manifest). Implemented with `appfw-startup-phases.md` F8, `appfw-app-hosts.md` 2.18 / F11, `appfw-command-manager.md` 2.11 / F12 and `meshstudio.md` 2.19 / F17.
 - `ADR-2026-12-09-a-parameter-constraint-is-declared-data.md` — **a command parameter's value domain is declared data, not a callback** (accepted, plugin ABI 32u): `CommandParameter::constraint` carries a closed `CommandTextConstraint` (grapheme length, whole-value pattern) or `CommandNumberInterval`; one checker refuses the first offending value at the funnel, one phrase renders the admitted set into the usage and every refusal, registration refuses a self-contradicting declaration or a default outside it, and the generated form narrows a widget from the same fact. Rejects a predicate field (a process-lifetime closure into plugin code), flat optional fields, a rule grammar, a kind-discriminated parameter and a `CommandValue` bound; a rule that needs the document or the algorithm stays in the command body. Implemented with `appfw-command-constraints.md` and `appfw-command-arguments.md` 2.24.
 - `ADR-2026-12-08-hiding-is-for-document-scope-refusals.md` — **hiding is for refusals about which document is open, and the surface says which**: a command item states how a refusal is presented - `CommandRefusalPolicy::Disable` (grey with the reason; the default), `Hide` (off the surface) or `Ignore` (the surface owns its state) - while the framework decides which refusals may be hidden: only those about WHICH document is open (`NeedsDocument`, `WrongDocumentType`), because the user's next New / Open / switch settles them, including staying away while the window is empty; the busy gate, a selection and a missing view keep greying because the moment removes them. A group states it once for its entries and hides itself with its last hidden item, so a title band never outlives its buttons. The judgement stays the command's declaration (`CommandRequirements`), never a document-type table on the surface. Narrows `robotstudio.md` `D17` to its two surviving clauses (no surface-level type table, no tab per document type) and replaces the blanket "hiding is wrong"; a same-day correction widened the list from `WrongDocumentType` alone after the product owner reported the greyed start-up ribbon. Implemented with design pages `appfw-command-binding.md` 2.12 / `appfw-ribbon.md` 2.10 and `robotstudio.md` 2.41.
 - `ADR-2026-12-06-robotstudio-is-one-front-end-and-two-documents.md` — **RobotStudio is one GUI front end with two document types, not two applications**: the reference tool's device builder and scene builder become one product because the robotics module already owns both subjects (`Device` with immutable `DeviceData`; `Workcell` owning its objects) and both formats; `device` and `scene` are registered document types (not a mode flag, not a one-object workcell), both answer one plugin-private `SceneSource` to one view, the robotics-to-graphics walk lives in the plugin because graphics and robotics must not learn each other, and the business is the headless `robotstudio::Kit` (no Appfw, no Graphics). A scene's joint values are document content while a device's pose is view state (the device package does not store it). Rejects two executables, a mode flag, an embedded one-object workcell, the walk in graphics/robotics, business in the plugin, a console front end now, and device-definition editing or undo in the first round. Design only.
@@ -823,6 +824,34 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   that lives only in `graphics-navigation.md 9.2`. Also withdraws one chat claim (a truncated grep said
   `setBackgroundMap` had no consumer; the demo and a case call it) and records what held (the seam, the single
   `writesTarget()` predicate, the depth-promotion key, the T74 stream shape). Batch plan `R42-1`-`R42-4`.
+- `graphics-2026-12-10-review-43-content-updates-and-residency-granularity.md` — the forty-third pass, on the five
+  transitions a dynamic scene makes to a geometry/buffer (geometry revision, buffer revision, buffer replacement,
+  buffer removal, buffer destruction) and the granularity of the update and reclamation they drive. States the machine
+  as built (identity → announcement → rebuild → end → cost) and the caller's obligation table; records what holds
+  (not-drawing is not releasing, the geometries-before-streams sweep, the borrow rule, the box refresh for byte
+  edits, one upload per revision) and nine findings: **F1** the four sweeps' holder probe cannot subtract a second
+  `RenderDevice`'s entry, so a host that drops content drawn by two devices leaks both entries (and the buffers the
+  descriptions hold); **F2** `releaseContent(Geometry)` drops vertex/index uploads but not instance-transform uploads,
+  against its own comment and `vk-backend.md`; **F3** that same verb BUILDS a description to find its key (and is
+  documented "any thread" above, "between frames" below); **F4** a stale binding still counts as a reader, so an
+  edited-then-not-redrawn geometry keeps its superseded upload; **F5** one refused fill poisons the geometry's
+  revision until `releaseContent`; **F6** a geometry release walks the table once per channel + primitive; **F7** the
+  whole-buffer upload and whole-entry copy are stated costs; **F8** three sentences that no longer match the code
+  (`setInstanceTransforms`' per-frame re-upload claim, `hostHoldsLiveCopy`'s "host" wording, the two release threading
+  contracts); **F9** `removeBuffer` does not remove the attribute from the drawn shape until `bumpRevision`. Test gaps
+  listed (no `removeBuffer` case, no primitive-carried instance stream in a release, no two-device case). Backlog
+  `T97`–`T103`.
+- `graphics-2026-12-10-residency-lifetime-proposal.md` — the design proposal that supersedes review 43 §9's group as
+  the primary shape: **liveness by announcement, validity by hold, readers by bindings**. A cache entry stops HOLDING
+  its key and WATCHES it: `detail::DeathNotice` on the three graphics values (`GeometryDescription`,
+  `ShaderProgramDescription`, `Texture` - never `Buffer`, so `base/core` is untouched) fires the subscribers when the
+  last holder drops, and each device revokes its key and parks its handles in that instant. `N11` /
+  `ADR-2026-11-09` are superseded (an address stays safe because death is announced before it can be reused); the
+  four sweeps collapse to ONE (streams, table-last only - no host-share arm, no census); a geometry entry records the
+  instance slice as a binding, so release and death cannot forget it; `releaseContent` reads the cached value (never
+  builds). Closes `F1`/`F2`/`F3`/`F6` by construction, leaves `F4`/`F5`/`F7`; three batches (B1 notice, B2 release +
+  bindings, B3 truth sweep + ADR); rejected: group/count, ids + registry, weak `RefCounted`, `shared_ptr` values,
+  `releaseAllContent`, OSG's live rendering. Design only - no code changed.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

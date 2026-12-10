@@ -179,6 +179,24 @@ struct CommandHistoryEntry {
 };
 
 /**
+ * @brief Shows one programmatic command run's answer to the user, when it is not a success.
+ *
+ * @details
+ * - THE ONE PRESENTATION OF A COMMAND OUTCOME, beside `presentCloseRefusal()` for a close: a fire-and-forget
+ *   dispatch (`executeDetached()`) and a caller that awaits `executeCommandAsync()` and shows the answer itself
+ *   (a plugin running a sequence of commands at boot) reach the user through the same rule (`G1`, `G6`).
+ * - What is shown: `Failed` and `InvalidArguments` carry the command's own sentence, with "The command failed" when
+ *   it wrote none; `NotApplicable` is an explanation, not a fault, so it passes the command's sentence on and says
+ *   nothing when there is none; `Cancelled` is silent - the person who asked for the stop needs no explanation;
+ *   `Success` shows nothing.
+ * - A message is handed to `Application::mainThreadDispatcher()`, so a run that finished on a worker thread reaches
+ *   a widget-owning UserIO on the application thread; with no application, or no UserIO, nothing is shown.
+ *
+ * @param result The run's answer; an empty message is not shown.
+ */
+VN_APPFW_API void presentCommandResult(const CommandResult& result);
+
+/**
  * @brief Single entry point for running and managing Commands.
  *
  * The CommandManager owns the command execution chains (each chain carries its
