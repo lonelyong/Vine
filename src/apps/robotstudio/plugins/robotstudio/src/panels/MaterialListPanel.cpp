@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <optional>
 
 #include <QAction>
 #include <QColor>
@@ -37,6 +38,31 @@
 
 namespace robotstudio
 {
+
+namespace
+{
+
+/**
+ * @brief The screen colour one library entry draws with, or nothing for an entry whose material is another kind.
+ *
+ * @details
+ * - ONE SPELLING FOR A MATERIAL'S COLOUR: the row's swatch, the fields a selection loads and the Apply gate all ask
+ *   this question, so a colour material is recognised in one place instead of three `dynamic_cast`s (`G1`, `G6`).
+ * - A null material object and a non-colour material both answer nothing; the caller that draws the row separates
+ *   them because only the second states "not a colour material" (`P12`).
+ *
+ * @param entry The library entry.
+ * @return The colour the entry states, or nothing.
+ */
+std::optional<QColor> entryColor(const vn::robotics::workcell::DeviceMaterial& entry)
+{
+    if (const auto* color = dynamic_cast<const vn::models::ColorMaterial*>(entry.material.get()); color != nullptr) {
+        return screenColor(color->color());
+    }
+    return std::nullopt;
+}
+
+} // namespace
 
 MaterialListPanel::MaterialListPanel(QWidget* parent)
   : PanelBase(new QWidget(parent))
@@ -146,10 +172,9 @@ void MaterialListPanel::rebuild()
             item->setText(0, productText(entry.name));
             item->setText(1, QString::number(robotstudio::kit::materialUseCount(*device, entry.name)));
             item->setData(0, Qt::UserRole, productText(entry.name));
-            if (const auto* color = dynamic_cast<const vn::models::ColorMaterial*>(entry.material.get()); color != nullptr) {
-                const QColor shown = screenColor(color->color());
-                item->setIcon(0, swatchIcon(shown));
-                item->setToolTip(0, colorText(shown));
+            if (const std::optional<QColor> shown = entryColor(entry)) {
+                item->setIcon(0, swatchIcon(*shown));
+                item->setToolTip(0, colorText(*shown));
             }
             else if (entry.material != nullptr) {
                 item->setToolTip(0, productText(vn::appfw::translate(u8"robotstudio", u8"Not a colour material")));
@@ -181,12 +206,11 @@ void MaterialListPanel::onSelectionChanged(QTreeWidgetItem* current)
     selected_name_ = current != nullptr ? current->text(0) : QString();
 
     if (const vn::robotics::workcell::DeviceMaterial* entry = selectedMaterial(); entry != nullptr) {
-        if (const auto* color = dynamic_cast<const vn::models::ColorMaterial*>(entry->material.get()); color != nullptr) {
-            const QColor shown = screenColor(color->color());
-            red_->setValue(shown.red());
-            green_->setValue(shown.green());
-            blue_->setValue(shown.blue());
-            alpha_->setValue(shown.alpha());
+        if (const std::optional<QColor> shown = entryColor(*entry)) {
+            red_->setValue(shown->red());
+            green_->setValue(shown->green());
+            blue_->setValue(shown->blue());
+            alpha_->setValue(shown->alpha());
         }
     }
     updateFormState();
@@ -253,7 +277,7 @@ const vn::robotics::workcell::DeviceMaterial* MaterialListPanel::selectedMateria
 bool MaterialListPanel::selectedIsColor()
 {
     const vn::robotics::workcell::DeviceMaterial* entry = selectedMaterial();
-    return entry != nullptr && dynamic_cast<const vn::models::ColorMaterial*>(entry->material.get()) != nullptr;
+    return entry != nullptr && entryColor(*entry).has_value();
 }
 
 vn::appfw::CommandArguments MaterialListPanel::colorArguments(const QString& name, bool adding) const
