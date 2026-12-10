@@ -24,8 +24,8 @@ the product its close question - a dirty document asks save / discard / cancel t
 the busy gate and with a save-as for a document that has no source (`2.7`, `F28`, `C10`, `T51`); batch 45 asked the
 same question at QUIT - the window's close gate runs work first, then every unsaved document, then work again
 (`2.7`, `F28`, `F29`, `C37`, `T52`); batch 49 gives every picture its frame-rate readout (`F4`, `T53`); batch 50
-added the scene's third object kind, a coordinate (`2.42`, `F30`, `T54`)); batch 51 shaped a teaching row as a dial (`F7`, `T55`), batch 52 gives the scene's three creates one shared dialog (`2.43`, `F31`, `T57`, `T58`), batch 53 lets a teaching drag pose the scene live (`2.30`, `T59`), and batch 54 made that dialog the FRAMEWORK'S declaration form plus the open document's names, one form for all four creates (`2.43`, `F31`, `T57`, `T58`), and batch 55 gave the teaching panel's fixed shell a `.ui` file (`F7`, `2.34`))
-> **Last verified**: 2026-12-09
+added the scene's third object kind, a coordinate (`2.42`, `F30`, `T54`)); batch 51 shaped a teaching row as a dial (`F7`, `T55`), batch 52 gives the scene's three creates one shared dialog (`2.43`, `F31`, `T57`, `T58`), batch 53 lets a teaching drag pose the scene live (`2.30`, `T59`), and batch 54 made that dialog the FRAMEWORK'S declaration form plus the open document's names, one form for all four creates (`2.43`, `F31`, `T57`, `T58`), batch 55 gave the teaching panel's fixed shell a `.ui` file (`F7`, `2.34`), and batch 56 docked the two list panels on the left and every fact/edit surface on the right (`2.26`))
+> **Last verified**: 2026-12-10
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
 > **Backlog**: `../backlog/robotstudio.md`
@@ -261,6 +261,10 @@ flowchart LR
   Materials) and `Scene` (Scene Object Tree, Teaching) - a group names its entries' subject (`2.32`, `2.41`), and a
   subject with no panel gets no group. Closing a panel with its X hides it too, and the toggle follows, so a panel is
   never lost. Neither the product's editing tab nor the shell's render page carries a group (`2.32`, `2.39`).
+- **The default side states the panel's job**: the two LIST surfaces - the scene object tree and the link list - dock
+  on the LEFT, and every fact or edit surface - Properties, Link Information, Materials, Teaching - docks on the RIGHT.
+  A list is what a user picks FROM; the surfaces beside it are what a pick is shown IN. `installPanel()` takes the
+  area as an argument, so a panel's side is stated at the one place the panel is named, not by a second table.
 - **Why**: the panels are surfaces OF a document (2.10). With none open each of them shows the same sentence as the others ("no current document"), which is six empty docks taking the picture's width - the one thing a start has no document for. The start state is therefore the hidden one, and the way back is asked for by name (`G7`: the window does not guess which panel the user wants next).
 - **Boundary**: the panels are still installed and still follow the document while hidden, so opening one shows the current document immediately; nothing here filters which panels a document type has (that stays the panel's own `rebuild()` rule), and the grouping is the panel's SUBJECT, never its document type: four of the six panels show content for a device document AND a scene, so a type-based split would be a surface table (`D17`) the panels do not hold. The start state is the PRODUCT's statement (`appfw-dock-panels.md` 3.8), not a framework default, so another product keeps its panels visible.
 
@@ -1851,6 +1855,14 @@ under the form's own context. The same pass removed two second spellings the pan
 read through `RoboticsDocument::state()` everywhere instead of also through `SceneSource::state` (which is always the
 same object, so the pointer's null checks were unreachable), and the panel's own caption is the builder's, not a
 mirror kept beside the widget.
+
+Batch 56 is landed: a panel's default side states its job (`2.26`). The two lists dock on the LEFT - the scene object
+tree (the structure of a workcell) and the link list (the chain a device definition grows) - and every fact or edit
+surface docks on the RIGHT: Properties (the document and the selection), Link Information (one link's facts and
+fields), Materials (the library the builder edits) and Teaching (the scene's joints and pose). `installPanel()` gained
+the area as its last argument, and each call passes it beside the id and the title it already names the panel by, so
+no second side table exists. `DockAreas` keeps its framework meaning; the product only chooses which side a list and
+a fact read from, and a user may drag either afterwards.
 
 ### 9.2 Known Gaps and Backlog
 

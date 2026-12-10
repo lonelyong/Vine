@@ -69,16 +69,17 @@ constexpr const char8_t* kInputFormCommands[] = { u8"add_link", u8"add_device", 
  * @param id        The panel's identity.
  * @param title     The pane title.
  * @param icon      The picture the panel's ribbon toggle shows (`PanelIcons.hpp`).
+ * @param area      The side the panel docks on by default: a list on the left, a fact or edit surface on the right.
  * @return The docked panel, or nullptr when the manager refused it.
  */
 template <typename Panel>
 vn::appfw::gui::DockPanel* installPanel(vn::appfw::gui::DockPanelManager& docks,
                                         vn::appfw::DocumentManager& documents, vn::appfw::gui::MainWindow& window,
-                                        const char8_t* id, const vn::String& title, const char8_t* icon)
+                                        const char8_t* id, const vn::String& title, const char8_t* icon,
+                                        vn::appfw::gui::DockAreas area)
 {
     auto* panel = new Panel();
-    vn::appfw::gui::DockPanel* docked =
-      docks.createPanel(id, title, panel, vn::appfw::gui::DockAreas::Right);
+    vn::appfw::gui::DockPanel* docked = docks.createPanel(id, title, panel, area);
     if (docked == nullptr) {
         delete panel;
         VN_LOGW("robotstudio: the '{}' panel was not installed (its id is taken, or the window has no dock area)",
@@ -285,29 +286,34 @@ PanelGroups RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::ap
     // THE LISTS ARE THE PANEL'S SUBJECT, which is what the View page's groups name (2.26): Properties reports the open
     // document itself, the three device panels show ONE device (a definition, or a scene's selected instance), and the
     // object tree and Teaching are the scene's - its objects, its motion. A document type does not decide the list.
-    groups.document.push_back(installPanel<SceneObjectInfoPanel>(*docks, *documents, window, kSceneObjectInfoPanelId,
-                                                           vn::appfw::translate(u8"robotstudio", u8"Properties"),
-                                                           kPropertiesPanelIcon));
-    groups.scene.push_back(installPanel<SceneObjectTreePanel>(*docks, *documents, window, kSceneObjectTreePanelId,
-                                                              vn::appfw::translate(u8"robotstudio", u8"Scene Object Tree"),
-                                                              kStructurePanelIcon));
+    // A LIST READS ON THE LEFT, A FACT OR EDIT SURFACE ON THE RIGHT: the two chain surfaces (the object tree and the
+    // link list) are the things a user picks FROM, while the properties, one link's facts, the materials and teaching
+    // are what a pick is shown IN. The side states that job beside the subject, so a returned window reads the same
+    // way the first time.
+    groups.document.push_back(installPanel<SceneObjectInfoPanel>(
+      *docks, *documents, window, kSceneObjectInfoPanelId,
+      vn::appfw::translate(u8"robotstudio", u8"Properties"), kPropertiesPanelIcon, vn::appfw::gui::DockAreas::Right));
+    groups.scene.push_back(installPanel<SceneObjectTreePanel>(
+      *docks, *documents, window, kSceneObjectTreePanelId,
+      vn::appfw::translate(u8"robotstudio", u8"Scene Object Tree"), kStructurePanelIcon,
+      vn::appfw::gui::DockAreas::Left));
     groups.scene.push_back(installPanel<TeachingPanel>(*docks, *documents, window, kTeachingPanelId,
                                                        vn::appfw::translate(u8"robotstudio", u8"Teaching"),
-                                                       kTeachingPanelIcon));
+                                                       kTeachingPanelIcon, vn::appfw::gui::DockAreas::Right));
     // The builder's two surfaces: the chain it grows and the facts of the link it names. They read the same document
     // and the same view selection as the other panels, so a link picked in the picture moves all three. The titles are
     // the reference tool's own words for these two surfaces: a link list, and one link's information.
     groups.device.push_back(installPanel<LinkListPanel>(*docks, *documents, window, kLinkListPanelId,
                                                         vn::appfw::translate(u8"robotstudio", u8"Link List"),
-                                                        kLinkListPanelIcon));
+                                                        kLinkListPanelIcon, vn::appfw::gui::DockAreas::Left));
     groups.device.push_back(installPanel<LinkInfoPanel>(*docks, *documents, window, kLinkInfoPanelId,
                                                         vn::appfw::translate(u8"robotstudio", u8"Link Information"),
-                                                        kLinkInfoPanelIcon));
+                                                        kLinkInfoPanelIcon, vn::appfw::gui::DockAreas::Right));
     // The material library the builder edits: a device's named materials, their colours and how many link visuals use
     // each. It is a definition surface, so it is read-only for a scene instance (2.20).
     groups.device.push_back(installPanel<MaterialListPanel>(*docks, *documents, window, kMaterialListPanelId,
                                                             vn::appfw::translate(u8"robotstudio", u8"Materials"),
-                                                            kMaterialListPanelIcon));
+                                                            kMaterialListPanelIcon, vn::appfw::gui::DockAreas::Right));
 
     // EVERY PANEL STARTS HIDDEN, and they are hidden together: a panel's subject is the current document, so with none
     // open it has nothing to show (2.26). Docking first and hiding afterwards keeps the one tab group the side holds -
