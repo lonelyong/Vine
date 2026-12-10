@@ -842,6 +842,20 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   contracts); **F9** `removeBuffer` does not remove the attribute from the drawn shape until `bumpRevision`. Test gaps
   listed (no `removeBuffer` case, no primitive-carried instance stream in a release, no two-device case). Backlog
   `T97`–`T103`.
+- `graphics-2026-12-10-a-key-names-an-identity.md` — the follow-up proposal to the residency-lifetime plan, after
+  `B3` closed the liveness half: **a key names an identity, a lease says it ended**. The backend's three residency
+  tables still key by ADDRESS while the content half names every value by `ContentRef{id, revision}`, so every lookup
+  carries a guard ("is this row really my value, or a predecessor at my address?") that exists only because the key is
+  not an identity. Geometry needs nothing minted - `Geometry` is a `Node`, so its `NodeId` IS its identity, and the
+  description will carry it (the `.ai/memory` note already says "do not invent a `GeometryId`"); the program table
+  needs the `ProgramId` its description already has; `Texture` mints a `TextureId`, the last content kind that cannot
+  name itself. Then the guard class is DELETED (not documented), `C8` becomes the key, the frame's resolution map and
+  `ResidencyClaims` follow, and the two smaller defects in the same module are closed: `~RenderEngine` announces its
+  end after `teardown()` today (against the rule `Lease` states) and a gate keeps every owner in line, and
+  `TargetTable::Lease` (a frame's exclusivity claim) is renamed `Claims` so `Lease` means one thing. Also states the
+  two-dialect rule - a cell where the object mints one, `weak_ptr` where a `shared_ptr` control block already exists.
+  Rejects a new `GeometryId`, a cell-address key, a registry-liveness key, an announcement mixin, and deleting
+  `cachedDescription()`. Batches `B4`-`B7`; design only.
 - `graphics-2026-12-10-residency-lifetime-proposal.md` — the design proposal that supersedes review 43 §9's group as
   the primary shape, now in its fourth revision: **a death the value states, a framework lease that carries it,
   bindings that count the readers**. A cache entry stops HOLDING its key and holds a `Lease` of it: the four values a
