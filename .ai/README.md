@@ -842,16 +842,46 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   listed (no `removeBuffer` case, no primitive-carried instance stream in a release, no two-device case). Backlog
   `T97`–`T103`.
 - `graphics-2026-12-10-residency-lifetime-proposal.md` — the design proposal that supersedes review 43 §9's group as
-  the primary shape: **liveness by announcement, validity by hold, readers by bindings**. A cache entry stops HOLDING
-  its key and WATCHES it: `detail::DeathNotice` on the three graphics values (`GeometryDescription`,
-  `ShaderProgramDescription`, `Texture` - never `Buffer`, so `base/core` is untouched) fires the subscribers when the
-  last holder drops, and each device revokes its key and parks its handles in that instant. `N11` /
-  `ADR-2026-11-09` are superseded (an address stays safe because death is announced before it can be reused); the
-  four sweeps collapse to ONE (streams, table-last only - no host-share arm, no census); a geometry entry records the
-  instance slice as a binding, so release and death cannot forget it; `releaseContent` reads the cached value (never
-  builds). Closes `F1`/`F2`/`F3`/`F6` by construction, leaves `F4`/`F5`/`F7`; three batches (B1 notice, B2 release +
-  bindings, B3 truth sweep + ADR); rejected: group/count, ids + registry, weak `RefCounted`, `shared_ptr` values,
-  `releaseAllContent`, OSG's live rendering. Design only - no code changed.
+  the primary shape, now in its fourth revision: **a death the value states, a framework lease that carries it,
+  bindings that count the readers**. A cache entry stops HOLDING its key and holds a `Lease` of it: the four values a
+  table is keyed by (`GeometryDescription`, `ShaderProgramDescription`, `Texture`, and - the one place the backend
+  reaches below `graphics` - `Buffer`) announce their own end from their destructor body into the
+  `detail::LeaseCell` they own, which is the framework's existing answer (`base/core/sdk/vine/Lease.hpp`, already
+  minted by `RenderEngine` and held by `OutputRegistry`/`PassRegistry`/`SceneView`/`DiagnosticsHandle`). The death is
+  **one release store and nothing else**: no callback, no queue, no lock, no list - N holders are N handles over ONE
+  cell, so there is no registration to forget and an entry that ends for a non-death reason simply drops its handle;
+  a notifying destructor would instead re-enter the device cache lock the frame head holds (`Device.cpp:1949`,
+  `ContentCaches.cpp:1544`/`:1660`) or form an ABBA pair with the content mutex. Reclamation is the four existing
+  frame-end walks asking whether the lease is empty (plus one staleness comparison for streams), with
+  `hostHoldsLiveCopy` and the census deleted; `N11` / `ADR-2026-11-09` are superseded; the instance slice is
+  deliberately NOT a geometry binding (a draw argument - `D13`) and lives with its buffer; `releaseContent` reads the
+  cached value (never builds). The framework half is **implemented**: the cell's target is atomic behind the
+  owner-side verbs `announceAlive`/`announceDead`, and `LeaseTest` grew the multi-holder, destructor-order and
+  cross-thread cases (8/8, ThreadSanitizer clean). Closes `F1`/`F2`/`F3`/`F6` by construction, leaves
+  `F4`/`F5`/`F7`; §2.2.1 counts what is leased (four values - the other 22 types pay nothing at all, because the cell
+  is the watched types' own member and not the counter's); §2.8 puts the announcement in the destructor body and
+  prices the base/mixin alternatives (`D16`). Four batches (B0 framework, done; B1 values + walks; B2 release +
+  staleness; B3 truth sweep + ADR); rejected: group/count, ids + registry (the liveness query is the global registry
+  lock), weak `RefCounted` handles, `shared_ptr` values, a verb on `RefCounted` (`D8`), an observer list or a
+  lock-free subscription stack (`D15`), an owner-side mixin (`D16`), an `InstanceBinding`, the notify-on-death queue
+  (`D14`), `releaseAllContent`, OSG's live rendering. **§9.4 lists the six questions a review session should argue**
+  (the `Buffer` cell's allocation first).
+- `graphics-2026-12-10-review-44-residency-design-critique.md` — the audit of that proposal, and the reason it exists
+  in its revised form. States the decision frame the draft was missing (observation has exactly three homes - in the
+  object, in a side table, in the identity - and a counter cannot be repaired because it necessarily contains the
+  cache's own shares), then records thirteen findings: **A3** is fatal - `C6` lets the last release run inside
+  `DescriptionCache::get()` under the content mutex while the frame head holds the cache lock (`Device.cpp:1949`,
+  `ContentCaches.cpp:1544`/`:1660`), so a reclaiming callback deadlocks on the same thread and forms an ABBA pair
+  across two; **A5** the instance slice cannot be a binding on a revision-keyed entry; **A2**/**A6** `D4` and `D3`
+  argued against the wrong artifacts (a weak reference CAN express the event; the repo already has `ContentRef` and
+  a generational registry - the real blockers are per-object cost and the registry's global lock); plus the layout
+  cost of a notice, `Texture` being an object not a value, the per-device release asymmetry, `T6` not being able to
+  fail as claimed, and two sentences that contradicted the code. Adds backlog `T104`/`T105` (two keys for one
+  program identity; `GeometryDescription` names no id). Its §5.1 records the third revision: the reclamation moved out
+  of every destructor (flags only), `Buffer` joined as a watched value, and the capability landed in `RefCounted` - one
+  pointer, block on first `watch` - after a separate `Watchable` base was priced and set aside (`D8`). Its §5.2 records
+  the fourth: the capability is the framework's own `Lease` (`base/core/sdk/vine/Lease.hpp`), the atomic cell is
+  implemented, `D8` is reversed and `D15`/`D16` price the observer list and the owner-side mixin.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

@@ -43,7 +43,7 @@ RenderEngine::RenderEngine()
     // The validity bit every lease reads (see lease): alive from here on, and cleared in the destructor before
     // anything the engine owns goes away.
     lease_cell_              = std::make_shared<vn::detail::LeaseCell<RenderEngine>>();
-    lease_cell_->target      = this;
+    lease_cell_->announceAlive(this);
     // No implicit chain: the engine starts empty. The caller registers the
     // scene passes explicitly (addPass()) or through BuiltinPipeline::build;
     // the primary interactive view (camera + content + navigation) lives in a
@@ -84,7 +84,7 @@ RenderEngine::~RenderEngine()
     // that outlives the engine (a pipeline a host kept) then has nothing to call into, instead of a pointer into
     // freed memory.
     if (lease_cell_ != nullptr) {
-        lease_cell_->target = nullptr;
+        lease_cell_->announceDead();
     }
     // THE FRAME DRIVER GOES BACK FIRST: the device owns it (RenderDevice::createFrameDriver) and may destroy its
     // machinery at once, so the borrowed reference must not outlive this engine.
