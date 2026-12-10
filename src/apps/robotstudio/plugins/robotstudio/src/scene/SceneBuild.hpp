@@ -14,7 +14,7 @@
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 
-#include "RoboticsDocument.hpp"
+#include "SceneSource.hpp"
 
 namespace robotstudio
 {

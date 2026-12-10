@@ -1083,6 +1083,7 @@ TEST(RobotStudioTest, ThePosePanelPlacesTheSelectedObjectInAReferenceFrame)
 
     // One finished field is one content edit; the kit composes the stated pose through the reference into the parent.
     panel.setPlacement(vn::math::Vec3d(10.0, 20.0, 0.0), vn::math::Vec3d());
+    EXPECT_EQ(table_index, panel.referenceFrameIndex()) << "the content change refilled the list and kept the frame";
     EXPECT_NEAR(10.0, part->baseFrame()->fixedTransform().translation.x, 1.0e-9);
     const vn::math::Isometry3d part_world = vn::robotics::kinematics::Frame::frameInWorld(part->baseFrame(), document->state());
     EXPECT_NEAR(80.0, part_world.translation.x, 1.0e-9) << "the table is at 100 mm and turned 90 degrees about Z";

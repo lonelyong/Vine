@@ -11,6 +11,7 @@
 #include <vine/robotics/workcell/Visual.hpp>
 
 #include "GeometryBuild.hpp"
+#include "PoseConvention.hpp"
 
 namespace robotstudio::kit
 {
@@ -19,42 +20,13 @@ namespace
 {
 
 /**
- * @brief The rigid object a collision edit names, or the sentence that refused the name.
+ * @brief The scene object a name resolves to, or the sentence that refused the name.
  *
  * @details
- * - ONE OWNER RULE for the two scene collision edits: an unknown name and a name that is not a `RigidObject` are the
- *   two ways a scene cannot state a body, and both answer the sentence a command shows.
- * - A device is a scene object but its links' bodies are its DEFINITION's; editing them here would leave the package
- *   and the scene disagreeing about who owns the geometry (`G1`, `G13`).
- *
- * @param cell        The workcell being edited.
- * @param object_name The name to resolve.
- * @param reason      Receives the refusal; empty when the object is returned.
- * @return The object, or null with @p reason set.
- */
-vn::robotics::workcell::RigidObject* rigidObjectOf(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
-                                                   vn::String& reason)
-{
-    vn::robotics::workcell::SceneObject* const object = cell.findObject(object_name);
-    if (object == nullptr) {
-        reason = vn::String(u8"no object named '") + object_name + vn::String(u8"' exists");
-        return nullptr;
-    }
-    auto* const rigid = dynamic_cast<vn::robotics::workcell::RigidObject*>(object);
-    if (rigid == nullptr) {
-        reason = vn::String(u8"'") + object_name +
-                 vn::String(u8"' is not a rigid object; a device's link bodies are edited in its definition");
-        return nullptr;
-    }
-    return rigid;
-}
-
-/**
- * @brief The scene object a placement names, or the sentence that refused the name.
- *
- * @details
- * - A placement moves ANY scene object's base frame - a device, a body or a coordinate - so it resolves the one class
- *   all three share, unlike a body edit that must narrow to `RigidObject` (`2.42`, `G1`).
+ * - ONE NAME RULE FOR EVERY SCENE EDIT: an unknown name is the first way an edit cannot act, and its sentence is
+ *   written here once, so a placement and a body edit cannot answer the same miss differently (`G1`, `G6`).
+ * - The class is the one all scene objects share: a placement moves a device, a body or a coordinate, while a body
+ *   edit narrows the answer afterwards (`2.42`, `G1`).
  *
  * @param cell        The workcell being edited.
  * @param object_name The name to resolve.
@@ -69,6 +41,36 @@ vn::robotics::workcell::SceneObject* sceneObjectOf(vn::robotics::workcell::Workc
         reason = vn::String(u8"no object named '") + object_name + vn::String(u8"' exists");
     }
     return object;
+}
+
+/**
+ * @brief The rigid object a collision edit names, or the sentence that refused the name.
+ *
+ * @details
+ * - ONE OWNER RULE for the scene collision edits: the name is resolved by `sceneObjectOf()`, and the one thing left to
+ *   state is that the body must be a `RigidObject`.
+ * - A device is a scene object but its links' bodies are its DEFINITION's; editing them here would leave the package
+ *   and the scene disagreeing about who owns the geometry (`G1`, `G13`).
+ *
+ * @param cell        The workcell being edited.
+ * @param object_name The name to resolve.
+ * @param reason      Receives the refusal; empty when the object is returned.
+ * @return The object, or null with @p reason set.
+ */
+vn::robotics::workcell::RigidObject* rigidObjectOf(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                                   vn::String& reason)
+{
+    vn::robotics::workcell::SceneObject* const object = sceneObjectOf(cell, object_name, reason);
+    if (object == nullptr) {
+        return nullptr;
+    }
+    auto* const rigid = dynamic_cast<vn::robotics::workcell::RigidObject*>(object);
+    if (rigid == nullptr) {
+        reason = vn::String(u8"'") + object_name +
+                 vn::String(u8"' is not a rigid object; a device's link bodies are edited in its definition");
+        return nullptr;
+    }
+    return rigid;
 }
 
 } // namespace

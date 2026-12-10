@@ -1062,6 +1062,61 @@ TEST(RobotStudioKitTest, ASceneObjectIsPlacedInAReferenceFrame)
     EXPECT_FALSE(foreign.reason.empty());
 }
 
+TEST(RobotStudioKitTest, APoseStatedInAMovingFrameIsReadAtTheCurrentState)
+{
+    auto device = newRobot(vn::String(u8"robot"));
+    ASSERT_NE(nullptr, device.get());
+    // The catalogue starts a motion kind with a base link and no joint; one revolute joint gives the definition a
+    // frame that moves with the scene's state.
+    auto grown = robotstudio::kit::addLink(*device, { .name = vn::String(u8"arm"),
+                                                     .parent = vn::String(u8"base"),
+                                                     .joint_name = vn::String(u8"joint_arm"),
+                                                     .joint = robotstudio::kit::LinkJoint::Revolute,
+                                                     .axis = { 0.0, 1.0, 0.0 },
+                                                     .offset = { 0.0, 0.0, 100.0 },
+                                                     .lower = -1.0,
+                                                     .upper = 1.0 });
+    ASSERT_NE(nullptr, grown.definition.get()) << grown.reason.as_std_str();
+    device->init(std::move(grown.definition));
+
+    vn::robotics::workcell::Workcell cell;
+    ASSERT_TRUE(robotstudio::kit::addDevice(cell, std::move(device)).ok);
+    auto* const motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(cell.findObject(vn::String(u8"robot")));
+    ASSERT_NE(nullptr, motion);
+    ASSERT_FALSE(motion->joints().empty());
+    const vn::raw_ptr<vn::robotics::workcell::Joint> joint = motion->joints().front();
+
+    ASSERT_TRUE(
+      robotstudio::kit::addRigidObject(cell, std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"part"))).ok);
+    vn::robotics::workcell::SceneObject* const part = cell.findObject(vn::String(u8"part"));
+    ASSERT_NE(nullptr, part);
+
+    vn::robotics::kinematics::State state;
+    state.setup(cell.worldFrame());
+
+    // The part sits on the world's X axis, away from the joint that hangs 100 mm up the robot.
+    robotstudio::kit::ObjectPose on_world;
+    on_world.reference = cell.worldFrame();
+    on_world.offset_mm = { 100.0, 0.0, 0.0 };
+    ASSERT_TRUE(robotstudio::kit::setObjectPose(cell, vn::String(u8"part"), on_world, state).ok);
+
+    const robotstudio::kit::ObjectPose before = robotstudio::kit::objectPose(*part, joint, state);
+
+    // Turning the joint turns the frame the pose is stated in, so the same object states other numbers at the new state.
+    vn::robotics::kinematics::Q q = motion->getQ(state);
+    ASSERT_EQ(1u, q.size());
+    q[0] = 0.5;
+    const auto moved = robotstudio::kit::applyQ(*motion, q, state);
+    ASSERT_TRUE(moved.ok) << moved.reason.as_std_str();
+    ASSERT_TRUE(moved.changed);
+
+    const robotstudio::kit::ObjectPose after = robotstudio::kit::objectPose(*part, joint, state);
+    EXPECT_GT((before.offset_mm - after.offset_mm).length(), 1.0)
+      << "the joint turned, so the pose read in its frame is not the one read before";
+    EXPECT_NEAR(before.offset_mm.length(), after.offset_mm.length(), 1.0e-9)
+      << "a rotation about the frame's own origin keeps the distance to it";
+}
+
 TEST(RobotStudioKitTest, ReadingAMeshFileNamesTheObjectOrAnswersWhyNot)
 {
     const std::filesystem::path path = tempFile("robotstudio-read-object.stl");

@@ -40,8 +40,8 @@ DefinitionEdit refuse(vn::String reason)
     return { nullptr, false, std::move(reason) };
 }
 
-/// The conversion between the UI's degrees and the model's radians, the pose tolerance and the finiteness checks are
-/// the shared private half of a body edit (`GeometryBuild.hpp`): a joint and a geometry read one set of them.
+/// The kit's pose convention and finiteness checks are the shared private half of a body edit (`PoseConvention.hpp`,
+/// `GeometryBuild.hpp`): a joint and a geometry read one set of them.
 using detail::isFinite;
 
 /**

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 #include <QComboBox>
@@ -235,7 +236,7 @@ class TeachingPanel final : public PanelBase {
     /// The reference frames the scene offers (the world frame first).
     int referenceFrameCount() const
     {
-        return static_cast<int>(reference_frames_.size());
+        return reference_picker_->count();
     }
 
     /// Selects one reference frame by index, as the picker does.
@@ -446,9 +447,6 @@ class TeachingPanel final : public PanelBase {
      */
     void fillSolutions(int device, const std::vector<vn::robotics::kinematics::Q>& solutions);
 
-    /// Repopulates the reference-frame picker, keeping the selected frame when it still exists.
-    void rebuildReferenceFrames(const SceneSource& source);
-
     /// Writes the shell's fixed words; the `.ui` file holds the arrangement and no text, and the row words belong to
     /// their builders (`2.34`).
     void buildVocabulary();
@@ -479,9 +477,6 @@ class TeachingPanel final : public PanelBase {
 
     /// The selected motion device of this document's scene, or null when the picture selects none.
     [[nodiscard]] const vn::robotics::workcell::MotionDevice* selectedMotionDevice();
-
-    /// The frame the end-effector rows are stated in, or null when the picker has none.
-    [[nodiscard]] const vn::robotics::kinematics::Frame* currentReferenceFrame() const;
 
     /**
      * @brief The device one group shows.
@@ -540,8 +535,8 @@ class TeachingPanel final : public PanelBase {
 
     std::vector<Group>   groups_;
     std::vector<RowInfo> rows_shown_;
-    /// The frames the reference picker lists, in its order; borrowed from the scene.
-    std::vector<ReferenceFrame> reference_frames_;
+    /// The frames the reference picker offers; created once `setupUi()` has made its combo, entries borrowed.
+    std::unique_ptr<ReferenceFramePicker> reference_picker_;
 
     /// The mode the user picked; the rows follow it on the next rebuild.
     Mode mode_{ Mode::Joint };

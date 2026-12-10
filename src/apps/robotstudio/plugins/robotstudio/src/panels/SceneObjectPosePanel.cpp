@@ -1,14 +1,11 @@
 #include "SceneObjectPosePanel.hpp"
 
-#include <cstddef>
-#include <utility>
-#include <vector>
+#include <memory>
 
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QSignalBlocker>
 #include <QString>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -45,7 +42,8 @@ SceneObjectPosePanel::SceneObjectPosePanel(QWidget* parent)
     auto* frame_row = new QHBoxLayout();
     frame_row->addWidget(
       new QLabel(productText(vn::appfw::translate(u8"robotstudio", u8"Reference Frame")), impl<QWidget>()));
-    reference_ = new QComboBox(impl<QWidget>());
+    reference_        = new QComboBox(impl<QWidget>());
+    reference_picker_ = std::make_unique<ReferenceFramePicker>(*reference_);
     frame_row->addWidget(reference_, 1);
     root->addLayout(frame_row);
 
@@ -78,19 +76,22 @@ QString SceneObjectPosePanel::subjectText() const
 
 int SceneObjectPosePanel::referenceFrameCount() const
 {
-    return static_cast<int>(reference_frames_.size());
+    return reference_picker_->count();
 }
 
 QString SceneObjectPosePanel::referenceFrameText(int index) const
 {
-    return index >= 0 && index < referenceFrameCount() ? reference_frames_[static_cast<std::size_t>(index)].label : QString();
+    return reference_picker_->label(index);
+}
+
+int SceneObjectPosePanel::referenceFrameIndex() const
+{
+    return reference_picker_->index();
 }
 
 void SceneObjectPosePanel::setReferenceFrameIndex(int index)
 {
-    if (index >= 0 && index < reference_->count()) {
-        reference_->setCurrentIndex(index);
-    }
+    reference_picker_->setCurrent(index);
 }
 
 vn::math::Vec3d SceneObjectPosePanel::placementOffset() const
@@ -112,6 +113,9 @@ void SceneObjectPosePanel::setPlacement(const vn::math::Vec3d& offset_mm, const 
 
 void SceneObjectPosePanel::acceptPlacement()
 {
+    // Ok accepts what the FIELDS state: an entry that was not yet committed becomes the pose, and then the baseline.
+    commitFields();
+
     RoboticsDocument*                    document = this->document();
     const vn::raw_ptr<vn::robotics::workcell::Workcell> cell = document != nullptr ? document->workcell() : nullptr;
     if (document == nullptr || cell == nullptr || shown_object_ == nullptr) {
@@ -139,22 +143,20 @@ void SceneObjectPosePanel::rebuild()
     if (document == nullptr || document->workcell() == nullptr) {
         shown_object_ = nullptr;
         baseline_     = {};
-        reference_frames_.clear();
-        const QSignalBlocker blocker(reference_);
-        reference_->clear();
+        reference_picker_->setScene(SceneSource{});
     }
     else {
-        rebuildReferences();
+        reference_picker_->setScene(document->sceneSource());
     }
-    show();
+    refreshSubject();
 }
 
 void SceneObjectPosePanel::onViewStateChanged()
 {
-    show(); // the selection moved: the subject and the numbers change, the widgets stay (`C17`)
+    refreshSubject(); // the selection moved: the subject and the numbers change, the widgets stay (`C17`)
 }
 
-void SceneObjectPosePanel::show()
+void SceneObjectPosePanel::refreshSubject()
 {
     RoboticsDocument*                                    document = this->document();
     const vn::raw_ptr<vn::robotics::workcell::Workcell> cell     = document != nullptr ? document->workcell() : nullptr;
@@ -193,45 +195,20 @@ void SceneObjectPosePanel::show()
     setEditable(true);
 }
 
-void SceneObjectPosePanel::rebuildReferences()
-{
-    RoboticsDocument* document = this->document();
-    const vn::raw_ptr<const vn::robotics::kinematics::Frame> previous = currentReference();
-
-    const QSignalBlocker blocker(reference_);
-    reference_->clear();
-    reference_frames_.clear();
-    if (document != nullptr && document->workcell() != nullptr) {
-        reference_frames_ = referenceFrames(document->sceneSource());
-    }
-    for (const ReferenceFrame& entry : reference_frames_) {
-        reference_->addItem(entry.label);
-    }
-
-    int selected = 0;
-    for (int index = 0; index < referenceFrameCount(); ++index) {
-        if (reference_frames_[static_cast<std::size_t>(index)].frame == previous) {
-            selected = index;
-            break;
-        }
-    }
-    if (!reference_frames_.empty()) {
-        reference_->setCurrentIndex(selected);
-    }
-}
-
 void SceneObjectPosePanel::commitFields()
 {
-    RoboticsDocument*                                  document  = this->document();
-    const vn::raw_ptr<const vn::robotics::kinematics::Frame> reference = currentReference();
-    if (document == nullptr || shown_object_ == nullptr || reference == nullptr) {
+    RoboticsDocument* const document = this->document();
+    if (document == nullptr || shown_object_ == nullptr) {
         return;
     }
 
     kit::ObjectPose pose;
-    pose.reference    = reference;
+    pose.reference    = reference_picker_->current();
     pose.offset_mm    = placement_->offset();
     pose.rotation_deg = placement_->rotation();
+    if (pose.reference == nullptr) {
+        return;
+    }
 
     const kit::EditResult result = document->setObjectPose(shown_object_->name(), pose);
     if (!result.ok) {
@@ -243,9 +220,12 @@ void SceneObjectPosePanel::commitFields()
 
 void SceneObjectPosePanel::restateFields()
 {
-    RoboticsDocument*                                  document  = this->document();
-    const vn::raw_ptr<const vn::robotics::kinematics::Frame> reference = currentReference();
-    if (document == nullptr || shown_object_ == nullptr || reference == nullptr) {
+    RoboticsDocument* const document = this->document();
+    if (document == nullptr || shown_object_ == nullptr) {
+        return;
+    }
+    const vn::robotics::kinematics::Frame* const reference = reference_picker_->current();
+    if (reference == nullptr) {
         return;
     }
 
@@ -261,12 +241,6 @@ void SceneObjectPosePanel::setEditable(bool editable)
     placement_->setEditable(editable);
     accept_->setEnabled(editable);
     reset_->setEnabled(editable);
-}
-
-vn::raw_ptr<const vn::robotics::kinematics::Frame> SceneObjectPosePanel::currentReference() const
-{
-    const int index = reference_->currentIndex();
-    return index >= 0 && index < referenceFrameCount() ? reference_frames_[static_cast<std::size_t>(index)].frame : nullptr;
 }
 
 } // namespace robotstudio

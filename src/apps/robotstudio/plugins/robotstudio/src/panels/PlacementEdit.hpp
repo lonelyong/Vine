@@ -77,7 +77,11 @@ class PlacementEdit final : public QWidget {
     /**
      * @brief Lets the user edit the six fields, or makes them a read-only statement.
      *
-     * @param editable true when the shown document IS the definition.
+     * @details
+     * - A READ-ONLY `PlacementEdit` IS A STATEMENT: a surface that shows a placement it cannot write (a scene
+     *   instance's geometry) still states the numbers, and only the edit is refused (`G4`).
+     *
+     * @param editable true when the subject accepts an edit; false makes the fields state values without writing.
      */
     void setEditable(bool editable);
 

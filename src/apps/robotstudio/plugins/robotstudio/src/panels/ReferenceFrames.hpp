@@ -7,7 +7,9 @@
 #include <vine/raw_ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
-#include "RoboticsDocument.hpp"
+#include "SceneSource.hpp"
+
+class QComboBox;
 
 namespace robotstudio
 {
@@ -43,5 +45,65 @@ struct ReferenceFrame {
  * @return The frames, in document order, with the world frame first when the scene has a root.
  */
 std::vector<ReferenceFrame> referenceFrames(const SceneSource& source);
+
+/**
+ * @brief One combo that offers a scene's reference frames, and answers which frame it states.
+ *
+ * @details
+ * - ONE PICKER, TWO PANELS: both surfaces that state a six-number pose against a frame ask this one class, so the
+ *   list, the fill and the "which frame is picked" lookup are stated once instead of once per panel (`G1`, `G5`).
+ * - A REFILL NEVER ANNOUNCES: the combo's signals are blocked while it is refilled, so a collection change cannot be
+ *   mistaken for a user's pick.
+ * - THE SHOWN FRAME SURVIVES WHEN IT CAN: a refill keeps the frame the combo showed while the scene still offers it,
+ *   otherwise it falls back to the first entry (the world frame), so a content refresh does not silently re-state a
+ *   pose against the world (`G4`).
+ * - IT OWNS NO FRAME: the entries are borrowed from the scene the combo was filled from, exactly like the list the
+ *   walk answers (`C15`); the combo itself is the panel's, and must outlive the picker.
+ */
+class ReferenceFramePicker {
+  public:
+    /**
+     * @brief Offers @p combo's entries.
+     *
+     * @param combo The combo the picker fills; borrowed, must outlive the picker (a panel's own child is).
+     */
+    explicit ReferenceFramePicker(QComboBox& combo);
+
+  public:
+    /**
+     * @brief Re-reads the scene's frames into the combo, keeping the frame it showed when it survives.
+     *
+     * @param source The scene to read; an empty scene offers the world frame and nothing else.
+     */
+    void setScene(const SceneSource& source);
+
+    /// The frame the combo states; null when it lists nothing.
+    [[nodiscard]] vn::raw_ptr<const vn::robotics::kinematics::Frame> current() const;
+
+    /// How many frames the combo lists.
+    [[nodiscard]] int count() const;
+
+    /// The index of the entry the combo states; -1 when it lists nothing.
+    [[nodiscard]] int index() const;
+
+    /**
+     * @brief One entry's label.
+     *
+     * @param index The entry's index.
+     * @return The label, or an empty string outside the list.
+     */
+    [[nodiscard]] QString label(int index) const;
+
+    /**
+     * @brief Picks one entry, as a click in the combo does.
+     *
+     * @param index The entry's index; an index outside the list is ignored.
+     */
+    void setCurrent(int index);
+
+  private:
+    QComboBox&                  combo_;
+    std::vector<ReferenceFrame> frames_;
+};
 
 } // namespace robotstudio

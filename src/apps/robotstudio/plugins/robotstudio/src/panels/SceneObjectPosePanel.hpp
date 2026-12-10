@@ -1,7 +1,6 @@
 #pragma once
 
-#include <cstddef>
-#include <vector>
+#include <memory>
 
 #include <QString>
 #include <QWidget>
@@ -38,9 +37,9 @@ class PlacementEdit;
  *   composes it into the object's parent frame, so a reference that moves (another object) is one pick away (`G4`).
  * - A LIVE FIELD WRITES THE DOCUMENT VERB: each finished field calls `RoboticsDocument::setObjectPose()`, which is the
  *   scene's one content edit for a pose (`C8`, `2.17`); the panel never mutates the workcell itself.
- * - OK AND RESET ARE ONE BASELINE: selecting an object records its pose in the world frame, Ok records the current pose
- *   as the new baseline, and Reset writes the baseline back - a scratch gesture for "put it back", never a second copy
- *   of the document's truth (`G1`).
+ * - OK AND RESET ARE ONE BASELINE: selecting an object records its pose in the world frame, Ok writes the fields and
+ *   records that pose as the baseline, and Reset writes the baseline back - a scratch gesture for "put it back",
+ *   never a second copy of the document's truth (`G1`).
  * - A REFRESH RESTATES, NEVER REPLACES: a selection or content change re-reads the pose and rewrites the numbers while
  *   the widgets stay, so the panel may run inside the spin box's own commit (`C17`, `P8`).
  * - A DEVICE DEFINITION HAS NO SCENE OBJECT: the panel states that reason instead of showing fields that could not
@@ -69,6 +68,9 @@ class SceneObjectPosePanel final : public PanelBase {
      * @return The label, or an empty string outside the list.
      */
     [[nodiscard]] QString referenceFrameText(int index) const;
+
+    /// The index of the frame the picker states; -1 when it lists nothing.
+    [[nodiscard]] int referenceFrameIndex() const;
 
     /**
      * @brief Picks one reference frame.
@@ -113,11 +115,8 @@ class SceneObjectPosePanel final : public PanelBase {
     void onViewStateChanged() override;
 
   private:
-    /// Re-reads the current subject, the frame list and the numbers from the document and the view.
-    void show();
-
-    /// Fills the picker with the scene's reference frames, keeping the frame it showed when it is still there.
-    void rebuildReferences();
+    /// Re-reads the subject and the numbers from the document and the view; the frame list is the rebuild's.
+    void refreshSubject();
 
     /// Writes the fields' numbers to the document as the pose in the chosen frame.
     void commitFields();
@@ -128,9 +127,6 @@ class SceneObjectPosePanel final : public PanelBase {
     /// Lets the fields edit, or makes them a read-only statement.
     void setEditable(bool editable);
 
-    /// The frame the picker states; null when there is none.
-    [[nodiscard]] vn::raw_ptr<const vn::robotics::kinematics::Frame> currentReference() const;
-
   private:
     QLabel*        subject_;
     QComboBox*     reference_;
@@ -138,8 +134,8 @@ class SceneObjectPosePanel final : public PanelBase {
     QPushButton*   accept_;
     QPushButton*   reset_;
 
-    /// The frames the picker lists, in its order; borrowed from the shown scene.
-    std::vector<ReferenceFrame> reference_frames_;
+    /// The picker over `reference_`: the frames the shown scene offers and the one it states; created with the combo.
+    std::unique_ptr<ReferenceFramePicker> reference_picker_;
     /// The object this panel states; identity is the workcell's own pointer (`2.9`).
     vn::raw_ptr<const vn::robotics::workcell::SceneObject> shown_object_;
     /// The pose Reset writes back, in the workcell's world frame; captured on a new subject or by Ok.

@@ -263,7 +263,7 @@ vn::String addCollisionBody(vn::robotics::workcell::IRigidBody& body,
 
     vn::robotics::workcell::Collision collision;
     collision.setShape(shape);
-    collision.setTf(detail::poseTransform(placement.offset_mm, placement.rotation_deg));
+    collision.setTf(detail::poseTransform(placement));
     body.collisions().push_back(std::move(collision));
     return {};
 }
@@ -280,7 +280,7 @@ vn::String addVisualBody(vn::robotics::workcell::IRigidBody& body,
 
     vn::robotics::workcell::Visual visual;
     visual.setShape(shape);
-    visual.setTf(detail::poseTransform(placement.offset_mm, placement.rotation_deg));
+    visual.setTf(detail::poseTransform(placement));
     body.visuals().push_back(std::move(visual));
     return {};
 }
@@ -326,7 +326,7 @@ vn::String setCollisionBody(vn::robotics::workcell::IRigidBody& body, std::size_
 
     vn::robotics::workcell::Collision& collision = collisions[collision_index];
     collision.setShape(shape);
-    collision.setTf(detail::poseTransform(placement.offset_mm, placement.rotation_deg));
+    collision.setTf(detail::poseTransform(placement));
     return {};
 }
 
@@ -349,7 +349,7 @@ vn::String setVisualBody(vn::robotics::workcell::IRigidBody& body, std::size_t v
     // (`G1`, `G6`).
     vn::robotics::workcell::Visual& visual = visuals[visual_index];
     visual.setShape(shape);
-    visual.setTf(detail::poseTransform(placement.offset_mm, placement.rotation_deg));
+    visual.setTf(detail::poseTransform(placement));
     return {};
 }
 

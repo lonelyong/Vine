@@ -182,6 +182,8 @@ TeachingPanel::TeachingPanel(QWidget* parent)
   , ui_(new Ui::TeachingPanel)
 {
     ui_->setupUi(impl<QWidget>());
+    // The picker wraps the .ui combo: one owner of "which frames are offered and which one is shown" (`2.44`).
+    reference_picker_ = std::make_unique<ReferenceFramePicker>(*ui_->ReferenceCombo);
 
     // The construction reads as its parts: the words, the picker entries, the signals, and the first refresh.
     buildVocabulary();
@@ -203,6 +205,8 @@ TeachingPanel::TeachingPanel(QWidget* parent)
 
 TeachingPanel::~TeachingPanel()
 {
+    // The picker names the .ui combo, so it goes before the widget tree it was built over.
+    reference_picker_.reset();
     delete ui_;
 }
 
@@ -283,9 +287,7 @@ void TeachingPanel::selectEndSolution(int device, int solution)
 
 void TeachingPanel::setReferenceFrameIndex(int index)
 {
-    if (index >= 0 && index < ui_->ReferenceCombo->count()) {
-        ui_->ReferenceCombo->setCurrentIndex(index);
-    }
+    reference_picker_->setCurrent(index);
 }
 
 void TeachingPanel::setAsHome()
@@ -601,7 +603,7 @@ void TeachingPanel::commitEnd(int device)
     }
     const vn::robotics::kinematics::State&     state  = document->state();
     const vn::robotics::kinematics::Frame*     end    = target->getEnd(0);
-    const vn::robotics::kinematics::Frame*     ref    = currentReferenceFrame();
+    const vn::robotics::kinematics::Frame*     ref    = reference_picker_->current();
     const vn::raw_ptr<const vn::robotics::kinematics::SerialKinematics> kinematics = target->kinematics();
     if (end == nullptr || ref == nullptr || kinematics == nullptr) {
         return;
@@ -679,7 +681,7 @@ void TeachingPanel::syncEndRows(int device, const vn::robotics::kinematics::Stat
 {
     const vn::robotics::workcell::MotionDevice* device_entry = groupDevice(device);
     const vn::robotics::kinematics::Frame*      end          = device_entry != nullptr ? device_entry->getEnd(0) : nullptr;
-    const vn::robotics::kinematics::Frame*      ref          = currentReferenceFrame();
+    const vn::robotics::kinematics::Frame*      ref          = reference_picker_->current();
     if (device_entry == nullptr || end == nullptr || ref == nullptr) {
         return;
     }
@@ -720,30 +722,6 @@ void TeachingPanel::fillSolutions(int device, const std::vector<vn::robotics::ki
     }
     group.solutions->setCurrentIndex(static_cast<int>(nearestIndex(solutions, current)));
     group.solution_row->show();
-}
-
-void TeachingPanel::rebuildReferenceFrames(const SceneSource& source)
-{
-    const vn::raw_ptr<const vn::robotics::kinematics::Frame> previous = currentReferenceFrame();
-    const std::vector<ReferenceFrame>                         frames   = referenceFrames(source);
-
-    const QSignalBlocker blocker(ui_->ReferenceCombo);
-    ui_->ReferenceCombo->clear();
-    for (const ReferenceFrame& entry : frames) {
-        ui_->ReferenceCombo->addItem(entry.label);
-    }
-    reference_frames_ = frames;
-
-    int selected = 0;
-    for (int index = 0; index < static_cast<int>(reference_frames_.size()); ++index) {
-        if (reference_frames_[static_cast<std::size_t>(index)].frame == previous) {
-            selected = index;
-            break;
-        }
-    }
-    if (!reference_frames_.empty()) {
-        ui_->ReferenceCombo->setCurrentIndex(selected);
-    }
 }
 
 vn::String TeachingPanel::noRowsReason(const RoboticsDocument* document, bool is_scene,
@@ -811,14 +789,6 @@ const vn::robotics::workcell::MotionDevice* TeachingPanel::selectedMotionDevice(
     return nullptr;
 }
 
-const vn::robotics::kinematics::Frame* TeachingPanel::currentReferenceFrame() const
-{
-    const int index = ui_->ReferenceCombo->currentIndex();
-    return index >= 0 && index < static_cast<int>(reference_frames_.size())
-             ? reference_frames_[static_cast<std::size_t>(index)].frame
-             : nullptr;
-}
-
 void TeachingPanel::rebuild()
 {
     RoboticsDocument* document = this->document();
@@ -834,7 +804,7 @@ void TeachingPanel::rebuild()
     const std::vector<const vn::robotics::workcell::MotionDevice*> movable = movableDevicesOf(devices);
 
     updateSceneControls(is_scene);
-    rebuildReferenceFrames(source);
+    reference_picker_->setScene(source);
 
     // The scene's own write announces `changed` from inside a row's commit; the same devices in the same mode must not
     // replace the row that is emitting, so only a different device set (or mode) rebuilds the rows (`C17`, `P8`).
