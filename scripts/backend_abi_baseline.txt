@@ -32,3 +32,8 @@
 #     `RenderDevice::createSurfaceTarget` and `WindowPresentTarget::setWindowHandle` / `nativeHandle`
 #     (`windowing-design.md` 2.7; the bump the batch that landed the handle had missed).
 9 faf9a717ea8ab7cba590503fe95687c8ccd0349949e93e55294d02b3d0b8f0d7
+# 10 - `GeometryDescription`, `ShaderProgramDescription` and `Texture` gained their lease cell (`Lease.hpp`), a data
+#      member each: the three layouts a backend reads by value grew. The extractor was widened in the same commit - a
+#      field whose braced initialiser calls something (`T x_{ make() };`) used to read as a method, so the surface had
+#      been moving at an unchanged revision since `Buffer`'s cell landed.
+10 5dd569daf98bb91e9173645f4f680f38c7385603eac5bb77bf324d5b966c3657

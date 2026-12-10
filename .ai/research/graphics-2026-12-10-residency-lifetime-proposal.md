@@ -415,7 +415,7 @@ names on a `detail` cell that already existed.
 | P4 | A buffer dropped from a shape loses its upload | re-binding re-uploads once; a host that expected a cache hit pays it | a residency row that drops on re-bind | document it; the row is no longer a leak, because the buffer's death collects it |
 | P5 | A refused fill | unchanged; it must not look like a lifetime bug | the refusal episode + `T101` | keep `F5`'s policy separate from lifetime |
 | P6 | Whole-buffer upload | unchanged (`F7`) | `T103` | out of scope |
-| P7 | The cell is one allocation per watched value, paid at construction | `Buffer` is the hot one: every buffer pays a `make_shared` even if the device never uploads it, and a modelling session builds buffers in the thousands | an allocation count around a mesh build (`T105` is the measuring item); `Buffer` is the only watched value whose population is large | measure at `B1`; if it shows, the lazy variant is a change INSIDE `Lease` (the owner holds one atomic pointer, the cell is allocated on the first `lease()`) - not a second type, and not a per-call-site workaround |
+| P7 | The cell is one allocation per watched value, paid at construction | `Buffer` is the hot one: every buffer pays a `make_shared` even if the device never uploads it, and a modelling session builds buffers in the thousands | **measured 2026-12-10**: 7-8 ns per cell, against 215-265 ns for a 48 KB `Buffer`'s construction (~3 %) and 27 ns for a 256-float one (~26 %); `Buffer` is the only watched value whose population is large | accepted as measured (`T105`); if a host profile shows it, the lazy variant is a change INSIDE `Lease` (the owner holds one atomic pointer, the cell is allocated on the first `lease()`) - not a second type, and not a per-call-site workaround |
 | P8 | Reading a lease as if it pinned the value | a non-null `get()` says "alive at the load"; another thread may destroy the value before the caller uses it, and the caller then holds a dangling pointer - the very defect `Lease` was introduced to close elsewhere | the same case that catches `P2`; TSan does not catch a use-after-free that ASan would | the sweep acts on the EMPTY answer only; a caller that must use the value holds its own strong reference (`Lease`'s `@warning`) |
 | P9 | A row that is dead but not yet collected | a host that drops content and reads a ledger between frames sees the row until the next walk | a release followed by a ledger read with no frame between | all public readers of the numbers run a walk under the same lock; the window is one frame and equals today's timing |
 
@@ -446,7 +446,7 @@ names on a `detail` cell that already existed.
 |---|---|---|
 | T1 | a value's death is read by every holder at once, and the value's count is untouched | `LeaseTest.EveryHolderOfOneCellSeesTheDeathAtOnce` (4 holders, `useCount() == 1`); `LeaseTest.GoneIsStatedBeforeTheOwnersMembersAreDestroyed` (the body rule); per-type: each watched value's own case |
 | T1b | the announcement is one store on the destroying thread: no lock, no allocation | mutation: take a mutex or allocate in `announceDead()` → the case's lock-order/allocation counter fires; `P1`'s hang is the same witness from the other side |
-| T2 | an entry ends at the walk that sees an empty lease, and a lookup before the walk rebuilds | new residency case; mutation: skip the lease check → the dead row is served |
+| T2 | an entry ends at the walk that sees an empty lease, and a lookup before the walk rebuilds | `VkResidencyTest.ARecycledTextureAddressDoesNotServeThePreviousPixels` (a texture dropped and a new one allocated at its address: the fresh texel is uploaded and drawn; red with the lookup's lease arm removed) plus `ContentTheHostNoLongerHoldsLeavesResidencyBehind` (the walk); mutation: skip the lease check → the dead row is served |
 | T3 | an upload ends with its buffer; a stale binding is cleared; a persistent instance buffer uploads once | the existing five-edit case, the not-redrawn `F4` case, and an instanced draw over N frames counting `stream_builds`; mutation: restore the host-share arm → the stale-revision row survives |
 | T4 | the instance slice is not a geometry binding | two draws of one revision with different instance buffers, one frame; mutation: store it on the entry → one draw reads the other's bytes |
 | T5 | release builds nothing | count description builds around a release; the `peek` accessor case |
@@ -460,24 +460,27 @@ names on a `detail` cell that already existed.
 
 ### 9.1 Current Status
 
-Draft, fourth revision. Two halves are **implemented and green**. `B0`: `detail::LeaseCell` is an atomic control block
+Draft, fourth revision. Three halves are **implemented and green**. `B0`: `detail::LeaseCell` is an atomic control block
 with `announceAlive` / `announceDead` / `target`, `Lease::get()` reads it with acquire, `RenderEngine` calls the verbs,
 and `test_core`'s `LeaseTest` (8 cases) passes in the normal tree and under ThreadSanitizer with 0 warnings. `B1a`:
 `Buffer` owns a cell and mints `lease()` from it, `StreamEntry` holds a lease instead of a share, `hostHoldsLiveCopy` is
 deleted, and `test_vk`'s suite is green - including the re-pinned instance-stream case and the recycled-address case,
-which now passes through the LOOKUP's stale-row withdrawal rather than the sweep. Nothing else has changed: the
-geometry, program and texture entries still hold their value and test it by share count (`B1b`). Three claims carry
-the whole design: **the death path calls nothing** (`§2.7`; without it the design deadlocks), **`Buffer` is leased too**
-(`§2.3`; without it the stream pool is a per-frame re-upload or a cross-device leak), and **the capability is the
-framework's `Lease`, not a new type** (`§2.2`, `D8`/`D15`/`D16`).
+which now passes through the LOOKUP's stale-row withdrawal rather than the sweep. `B1b`: `GeometryDescription`,
+`ShaderProgramDescription` and `Texture` own a cell and mint `lease()`, their three entries hold the lease plus the scalars
+they need (`ProgramEntry::program` is the `ContentRef` the pipelines are keyed by), `ProgramCensus` is deleted, and every
+lookup validates the lease. `test_vk` 297 cases green, TSan 23/23 with 0 warnings, the backend ABI moved to `10u` with the
+gate's extractor widened (it could not see a field whose braced initialiser calls something). Three claims carry
+the whole design: **the death path calls nothing** (`§2.7`; without it the design deadlocks), **every watched value is
+leased, `Buffer` included** (`§2.3`; without it the stream pool is a per-frame re-upload or a cross-device leak), and
+**the capability is the framework's `Lease`, not a new type** (`§2.2`, `D8`/`D15`/`D16`).
 
 ### 9.2 Known Gaps
 
-- `GeometryDescription`, `ShaderProgramDescription` and `Texture` still need their cell and `lease()`, and their entries
-  still test a share count - `B1b`. `Buffer` was the value whose population is large (`P7`); it now pays one cell
-  allocation per construction, unmeasured so far (the measurement sits beside a mesh build in `B1b`).
+- `P7` is measured (see the row): one `make_shared` per watched value, 7-8 ns, ~3 % of a mesh-sized `Buffer`'s
+  construction - so the eager cell stays and the lazy variant is not built (Q2).
 - A dead row is collected at the next walk, not at the instant of death (`P9`). Every reader of the numbers walks under
-  the same lock, so the window is invisible to a host; it is one frame and equals today's timing.
+  the same lock, so the window is invisible to a host; it is one frame and equals today's timing. A LOOKUP before the
+  walk is answered by the lease (`C8`), which is the witness `ARecycledTextureAddressDoesNotServeThePreviousPixels`.
 - `F4`'s stale-binding clear is a deliberate one-case cost, not zero; a host that edits a buffer and never redraws
   still pays one entry copy at that frame end.
 - `F5` (refused fill) and `F7` (whole-buffer upload) remain as recorded.
@@ -499,10 +502,18 @@ withdraws a stale row at the lookup, before filing the new key. Witnesses `T3` (
 `VkBuiltinProgramTest.AnInstanceStreamNamesItsBufferAndEndsWhenItDies` and `ARecycledAddressDoesNotInheritThePreviousInstanceBytes`;
 `test_vk` green.
 
-**B1b** the three remaining values (`GeometryDescription`, `ShaderProgramDescription`, `Texture`) gain a cell and
-`lease()`; their entries drop the share and keep the scalars they need (the revision, the program's `ContentRef`); the
-geometry/program/texture walks ask the lease; delete `ProgramCensus`; measure `P7` on a mesh build; witnesses
-`T2`/`T7b`/`T8`/`T9`.
+**B1b (done)** the three remaining values (`GeometryDescription`, `ShaderProgramDescription`, `Texture`) own a cell and
+mint `lease()` (announce in the constructor, `announceDead()` as the destructor body's first statement); their entries
+drop the share and keep the scalars they need (`GeometryEntry::source`, `ProgramEntry::source` + `ProgramEntry::program`,
+the texture entry's `source` + `revision`); the geometry / program / texture walks ask the lease and `ProgramCensus` is
+deleted; every lookup validates the lease (`C8`). `P7`/`Q2` measured on this machine: one cell costs 7-8 ns
+(`make_shared` + announce + read), 2.9-3.4 % of a 48 KB `Buffer`'s construction and ~26 % of a 1 KB one - accepted, the
+lazy variant is not built. The three layouts grew a member, so the backend ABI moved to `10u` (`BackendAbi.hpp`), and
+the gate's extractor was widened: it read `T x_{ make() };` as a method, so a field with a calling initialiser had been
+invisible to it since `Buffer`'s cell landed (`scripts/check_backend_abi.py`, `scripts/backend_abi_baseline.txt`).
+Witnesses `T2` (`VkResidencyTest.ARecycledTextureAddressDoesNotServeThePreviousPixels`, red with the lookup arm off),
+`T7b` (existing teardown cases), `T8` (`ASupersededShapeLeavesTheResidencyItReplaced`) and `T9`; `test_vk` green, TSan
+0 warnings.
 
 **B2** release by the cached value (`peek`) and the staleness clear; witnesses `T4`/`T5`.
 
@@ -513,10 +524,12 @@ no-callback rule); re-pin the two-device cases; backend ABI bump for the entry f
 ### 9.4 Questions to Settle
 
 - **Q1** Does an entry hold `Lease<GeometryDescription>` (16 bytes, asks the value's identity as well) or a narrower
-  handle that only answers "empty"? The narrow one would be a second type for the same question (`G1`), so the default
-  is the full lease; the question is only worth reopening if `P7`'s measurement shows the cell itself must shrink.
-- **Q2** Is the cell's eager allocation acceptable for `Buffer` (`P7`)? Measured at `B1`; if not, the lazy variant is
-  inside `Lease` and `detail::LeaseCell` - one atomic pointer in the owner - and it changes no call site.
+  handle that only answers "empty"? **Settled at `B1b`: the full lease.** The narrow one would be a second type for the
+  same question (`G1`), and `P7`'s measurement shows the cell itself is 7-8 ns - shrinking the handle would save nothing.
+- **Q2** Is the cell's eager allocation acceptable for `Buffer` (`P7`)? **Measured 2026-12-10 and accepted**: 7-8 ns per
+  cell against 215-265 ns for a mesh-sized (48 KB) buffer's construction (~3 %) and 27 ns for a 1 KB one (~26 %). The
+  population that pays it most is the small transient buffer, and even there the cell is a quarter of one allocation-free
+  object's birth; the lazy variant inside `Lease` is not built until a host shows the number on its own profile.
 - **Q3** Should `releaseContent(Geometry)` keep today's "evict the shared upload too" or adopt "drop only this
   geometry's bindings"? The first is a bigger hammer on shared arenas; the second changes an existing case (`C7`).
 - **Q4** Should the stale clear run in the stream walk, or eagerly when a frame re-points the binding? Eager is local;

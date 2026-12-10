@@ -614,6 +614,78 @@ TEST(VkResidencyTest, ReleasingATextureLowersTheImageResidency)
     backend->shutdown();
 }
 
+TEST(VkResidencyTest, ARecycledTextureAddressDoesNotServeThePreviousPixels)
+{
+    // A ROW NAMES THE TEXTURE; IT DOES NOT HOLD IT (see `StreamEntry` and `ContentImages`' entry). The address is
+    // therefore not pinned, so a row that outlived its texture must not answer a LATER texture the allocator placed at
+    // the same address - the first one's pixels would be sampled by an object that never uploaded them. The frame head
+    // looks rows up BEFORE the frame end sweeps them, so this check belongs to the LOOKUP (`C8`), not only the sweep.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    // THE PROGRAM SAMPLES THE TEXTURE (binding 1), so the pixel below is exactly the uploaded texel.
+    Content sampled = makeContent();
+    sampled.program = makeProgramWith(kTextureFragment);
+    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+
+    const auto imageIn = [](const std::uint8_t red, const std::uint8_t green, const std::uint8_t blue) {
+        auto                       image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+        const std::span<std::byte> texel = image->mipData(0);
+        texel[0]                         = static_cast<std::byte>(red);
+        texel[1]                         = static_cast<std::byte>(green);
+        texel[2]                         = static_cast<std::byte>(blue);
+        texel[3]                         = std::byte{ 255U };
+        return image;
+    };
+
+    intrusive_ptr<Texture2D> first = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    first->setImage(imageIn(0U, 0U, 255U));
+    material->setTexture(TextureSlot::BaseColor, first);
+
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(sampled, material))), PresentOutcome::Skipped);
+    const ColorReadback before = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(before.ok());
+    ASSERT_EQ(pixelAt(before.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 0, 255, 255 }))
+        << "the first texture's texel did not reach the target";
+
+    // THE HOST DROPS EVERYTHING IT HELD, and the address is asked for again at once: the row keeps no share, so the
+    // allocation may reuse the address before any frame end has collected the row. Describing the material is what
+    // makes the value the texture is named by be rebuilt (see detail::DescriptionCache): the cached description holds
+    // the slot's share until a revision replaces it.
+    const void* const first_address = first.get();
+    material->clearTexture(TextureSlot::BaseColor);
+    (void)material->description();
+    first.reset();
+
+    intrusive_ptr<Texture2D>              second;
+    std::vector<intrusive_ptr<Texture2D>> candidates;
+    for (int ask = 0; ask < 64 && second == nullptr; ++ask) {
+        candidates.push_back(intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm)));
+        if (candidates.back().get() == first_address) {
+            second = candidates.back();
+        }
+    }
+    candidates.clear();
+    if (second == nullptr) {
+        GTEST_SKIP() << "this allocator did not hand the withdrawn texture's address back";
+    }
+    second->setImage(imageIn(0U, 255U, 0U));
+    material->setTexture(TextureSlot::BaseColor, second);
+
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(sampled, material))), PresentOutcome::Skipped);
+    const ColorReadback after = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(after.ok());
+    EXPECT_EQ(pixelAt(after.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 255, 0, 255 }))
+        << "a fresh texture at a withdrawn row's address was served the previous object's pixels";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+
+    backend->shutdown();
+}
+
 TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestroyedImage)
 {
     // PREPARED, THEN RECORDED (`.ai/design/vk-backend.md` 2.23): a texture's bytes are built BEFORE the first command is

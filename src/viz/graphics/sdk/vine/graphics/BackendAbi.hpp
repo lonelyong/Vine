@@ -77,8 +77,15 @@
  *      `setWindowHandle` vtable slot takes a pointer where the host passes a structure. The batch that landed the tagged
  *      handle missed this bump; `scripts/check_backend_abi.py` caught it at 8u, and the revision moved before any module
  *      was built against the changed surface (the windowing review round, 2026-12-05).
+ * 10u - `GeometryDescription`, `ShaderProgramDescription` and `Texture` each gained their lease cell (`Lease.hpp`): the
+ *      liveness a backend's address-keyed row reads instead of a share, so the row can learn that the host let the value
+ *      go. The cell is a data member, so the three layouts grew: a module built against 9u reads the members that follow
+ *      at their old offsets. This is the same by-value/layout hazard 4u, 5u, 7u, 8u and 9u record, and the gate missed it
+ *      for one revision because a field whose initialiser CALLS something read as a method to the extractor - the
+ *      extractor now sees a braced initialiser as a member, which is what makes this the revision that closes that hole
+ *      rather than one that repeats it.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 9u
+#define VN_RENDER_BACKEND_ABI_VERSION 10u
 
 VN_GRAPHICS_NS_BEGIN
 

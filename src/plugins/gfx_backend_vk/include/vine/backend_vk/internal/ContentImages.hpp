@@ -23,9 +23,13 @@ struct RecordingTally;
  *
  * @details
  * - WHAT IT OWNS. A `VkImage`, the `MemorySlice` it is bound into and a `VkImageView` per texture REVISION (keyed by the
- *   texture's address, with a strong reference held so that address cannot be recycled by a later object), a
- *   `VkSampler` per distinct `Sampler` value, and the 1x1 white image every absent material slot is bound to. The
- *   memory itself is the device pool's (see MemoryAllocator), not this cache's.
+ *   texture's address, with a LEASE of it so an entry can learn that the texture ended), a `VkSampler` per distinct
+ *   `Sampler` value, and the 1x1 white image every absent material slot is bound to. The memory itself is the device
+ *   pool's (see MemoryAllocator), not this cache's.
+ * - IT NAMES THE TEXTURE, IT DOES NOT HOLD IT (`N11` superseded). A share would keep the texture alive for as long as
+ *   its image is cached, so the cache could never learn that the host let go - the exact silence the frame-end sweep
+ *   exists to break. The lease answers "did it end" without owning, and every lookup AND the sweep validate it, so a
+ *   later texture the allocator placed at the same address is never served the previous object's image (`C8`).
  * - THE UPLOAD IS RECORDED, NOT SUBMITTED BY THIS CACHE. A texture is copied on a command buffer the CALLER records
  *   the first time a draw samples it (or when its revision moved), because this backend records and submits one frame
  *   synchronously - there is no upload queue to hand it to. Two callers exist, and they are the same copies: the
@@ -280,20 +284,19 @@ class VN_BACKEND_VK_API ContentImages final {
     bool releaseTexture(const vn::graphics::Texture& texture);
 
     /**
-     * @brief Drops every image whose TEXTURE nobody but this cache holds any more: the texture half of the frame-end
-     *        ownership sweep.
+     * @brief Drops every image whose TEXTURE nobody holds any more: the texture half of the frame-end ownership sweep.
      *
      * @details
-     * - THE PROBE IS THE ENTRY'S OWN SHARE (see `Entry::texture`): the entry holds the texture so its address cannot be
-     *   recycled under the key, which also makes it an owner - so `useCount() == 1` means this entry is the last holder
-     *   and no host can ever ask for that image again. A material that names the texture holds a share of its own
+     * - THE PROBE IS THE ENTRY'S LEASE (see `Entry::source`): this cache holds no share of the texture, so "nobody holds it
+     *   any more" is the value's own answer - a material that names the texture holds a share of its own
      *   (`TextureSlotBinding::texture`), and a pass' imported input does too (`ImageInput::byTexture`), so live content
-     *   keeps its images without this sweep having to know which kind of content it is.
+     *   keeps its texture alive and therefore keeps its image, without this sweep having to know which kind of content it
+     *   is.
      * - WHY IT MUST EXIST. `releaseTexture` names the object, so a host that drops the last reference to a texture (a
      *   document closing, a thumbnail replaced) has no way to name it any more - and without this arm the image, its
      *   device memory and the host's own pixel data stay resident for the session.
      * - WHERE: the frame's end, once, beside the stream / geometry / program sweeps (see `ContentCaches::endFrame`).
-     *   O(#resident textures) - one share count each.
+     *   O(#resident textures) - one lease read each.
      *
      * @return How many images were withdrawn.
      */

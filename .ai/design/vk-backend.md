@@ -117,13 +117,16 @@ and every cache has a witness a test can read.**
 
 - **What it is**: geometry by `GeometryDescription`'s address + revision, textures by `Texture`'s address + revision, programs by description + variant bits,
   and uploaded bytes by `StreamKey` = the `Buffer`'s address + revision; `releaseContent` only empties the matching streams (leaving a hole) and the next frame
-  fills the holes only. Every address-keyed entry **holds** the object its key names (`StreamEntry::source`, a geometry entry's description, a program entry's
-  description, a texture entry's `Texture`), which is what makes the key an identity in both directions: no later object can be allocated at an address the
-  entry still names, and `revision` compares versions of the one object the bytes came from.
+  fills the holes only. Every address-keyed entry **names** the value its key is, through a `Lease` of it (`StreamEntry::source`, a geometry entry's source, a
+  program entry's source, a texture entry's source) and keeps only the scalars it needs beside it (`StreamEntry::revision`, `ProgramEntry::program`,
+  the texture entry's `revision`), which is what makes the key an identity in both directions: the entry can answer "that value ended", and `revision` compares
+  versions of the one object the bytes came from.
 - **Why**: `G5` (the cache key is identity, release leaves a hole, no traversal to compare) + `G10` (one release, one upload, not one rebuild).
-- **Boundary**: the key holds an `intrusive_ptr`, so an address is never reused by a later object; that is the premise that lets identity be a key
-  (`../decisions/ADR-2026-11-09-address-keys-hold-the-object.md`). A fresh `Buffer` starts at revision 0, so an entry keyed by a predecessor's address used
-  to answer for the new object's bytes **silently** - the revision check passed (review 19 `Z12`).
+- **Boundary**: the key NAMES a value rather than holding it, so an address CAN be reused by a later object - and every lookup validates the lease (`C8`), which is
+  what keeps a reused address from being answered with the predecessor's entry. `ADR-2026-11-09-address-keys-hold-the-object` is superseded on this point: holding
+  the object made the address stable, but it also made "the host let go" unobservable (a share answers "alive" for as long as the entry exists). A fresh `Buffer`
+  starts at revision 0, so an entry keyed by a predecessor's address used to answer for the new object's bytes **silently** - the revision check passed (review 19
+  `Z12`).
 - **The unit of residency is the uploaded bytes, not the reader** (`T74`, `G1` / `G6`): one `StreamEntry` per `(Buffer, revision)` owns one `VkBuffer` and the
   whole buffer's bytes; a geometry entry holds `ChannelBinding` / `IndexBinding` **shares** - where in that upload it reads (`offset`, `first_index`, counts) -
   so an edit uploads exactly the buffers whose identity moved, two geometries reading one arena copy it once, and the instance stream is one more reader of
@@ -725,16 +728,21 @@ and every cache has a witness a test can read.**
   Both mutations are recorded: answering from `window_acquired` again turns the first red, and putting the timing resets
   back inside `if (completed)` turns only the second's new assertion red.
 
-### 2.25 An entry that holds its key ends when nobody else names the key (`G1` / `G6` / `G10`)
+### 2.25 An entry that names its key ends when the value ends (`G1` / `G6` / `G10`)
 
-- **What it is**: the caches' five tables keep entries between frames, and every one of them holds the object its key is -
-  an upload holds the `Buffer` of its `(address, revision)` key, a geometry entry the `GeometryDescription` of its shape,
-  a program entry the `ShaderProgramDescription` (with the pipelines compiled for it), a texture entry the `Texture`. At a
-  frame's end `ContentCaches::endFrame` ends every entry nothing outside the table names any more
-  (`sweepUnheldGeometries` then `sweepUnheldStreams`, `sweepUnheldPrograms`, `ContentImages::sweepUnheldTextures`).
-  `useCount()` is the whole probe: naming a value requires a share, so the last share outside the cache is exactly "nobody
-  can ask for these bytes again". One withdrawal body per table serves both the host's announcement (`releaseContent`) and
-  the sweep, so "when does this entry end" has one answer.
+- **What it is**: the caches' four tables keep entries between frames, and every one of them NAMES the object its key is -
+  an upload names the `Buffer` of its `(address, revision)` key, a geometry entry the `GeometryDescription` of its shape, a
+  program entry the `ShaderProgramDescription` (with the pipelines compiled for it), a texture entry the `Texture`. The name
+  is a `Lease` (`vn::Lease`, the framework's borrowed handle), NOT a share. At a frame's end `ContentCaches::endFrame` ends
+  every entry whose lease is empty (`sweepUnheldGeometries` then `sweepUnheldStreams`, `sweepUnheldPrograms`,
+  `ContentImages::sweepUnheldTextures`). The lease is the whole probe: a value nobody holds has ended, so its entries can
+  answer no caller again. One withdrawal body per table serves both the host's announcement (`releaseContent`) and the
+  sweep, so "when does this entry end" has one answer.
+- **Why a lease and not a share** (`G1` / `G10`): a share held by the cache keeps the value alive for as long as the entry
+  exists, so the answer to "did the host let go" could never be "yes" - the old probe (`useCount()` at the sweep) could only
+  infer it by counting, and on programs that count was a census (`(description, variant)` rows times shares). The lease is
+  the value's own answer, taken once at construction and stated once in its destructor body; the entry still owns nothing, so
+  a release, a supersession and a dropped object all end at the same rule.
 - **Why holdings and not a policy**: a time window picks a number nobody can defend, and re-deriving "is this content alive"
   from the scene graph would put a second answer beside the host's own reference count (`G1`). The pin ADR
   (`ADR-2026-11-10-gpu-residency-pinned-by-content`) already says residency follows live content; this is that sentence
@@ -743,8 +751,8 @@ and every cache has a witness a test can read.**
   next description, `DescriptionCache` keeps one), so `releaseContent(Geometry)` can only ever name the CURRENT revision - a
   superseded one is unreachable from the host, and a DROPPED geometry has no object left to hand the verb at all. Ending them
   by holdings is the only spelling that a host does not have to participate in; without it, a host that regenerates a shape
-  (the in-tree one is `FpsOverlay::writePattern`) keeps one entry's streams, the description and its own `Buffer<float>` per
-  regeneration for the session's life.
+  (the in-tree one is `FpsOverlay::writePattern`) keeps one entry's streams and its own `Buffer<float>` per regeneration for the
+  session's life.
 - **What it deliberately does not end**: culling and hiding do not move a revision, so the geometry still holds its
   description and the entry stays (F27 / F28 - becoming visible again retransmits nothing). A frame that is still recording,
   a cached publication and a host-held command list all hold the description, so a sweep can never take what a submission may
@@ -752,15 +760,18 @@ and every cache has a witness a test can read.**
   Neither does a second driver: a frame end on one driver runs while the other driver is still recording, and that body's
   commands hold what they resolved, so the entry stays for the whole recording and ends at the first frame end after it
   finished (`VkMultiSessionTest.AFrameEndBesideARecordingDriverKeepsTheContentThatDriverNames`).
-- **Cost**: O(#resident entries) once per frame - one share count per entry and, for programs, a reused census vector (the
-  table is keyed by `(description, variant)`, so one revision holds one share per variant). It is the same order the stream
-  sweep already paid: a frame walks the entries that exist, never the content (§2.5's "holding is identity" argument).
+- **Cost**: O(#resident entries) once per frame - one acquire load of a cell per entry. The old program probe walked a reused
+  census vector because one revision held one share per variant; that is gone with the share, so no sweep allocates and no
+  sweep needs a second pass. It is the same order the stream sweep already paid: a frame walks the entries that exist, never
+  the content (§2.5's "holding is identity" argument).
 - **Boundary**: the sweep ends entries, it does not decide residency POLICY. `releaseContent` still exists for a host under
   memory pressure that wants to keep its objects, and nothing here reintroduces a cap or a window (§2.15, `T27`).
 - **Cases**: `VkResidencyTest.ASupersededShapeLeavesTheResidencyItReplaced` (a kept command list holds the old shape, so the
-  entry stays; dropped, the next frame's end releases it) and `VkResidencyTest.ContentTheHostNoLongerHoldsLeavesResidencyBehind`
-  (a closed document's geometry, texture and pipeline leave while the open one's stay). Both are red with the sweep arms off,
-  and each arm restores exactly its own assertion (review 21 §2.4).
+  entry stays; dropped, the next frame's end releases it), `VkResidencyTest.ContentTheHostNoLongerHoldsLeavesResidencyBehind`
+  (a closed document's geometry, texture and pipeline leave while the open one's stay) and
+  `VkResidencyTest.ARecycledTextureAddressDoesNotServeThePreviousPixels` (the lookup, not the sweep, refuses a row whose value
+  ended before a later texture took the address). Both sweep cases are red with the sweep arms off, and each arm restores
+  exactly its own assertion (review 21 §2.4).
 
 ### 2.26 The binding numbers are one table, and the shader texts are checked against it (`G1` / `G12`)
 
@@ -1327,20 +1338,20 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   frame's answer, and the record loop of `Device::executeFrame` takes no lock
   (`VkMultiSessionTest.AReleaseBetweenTheClaimAndTheRecordStillDrawsTheSampledSource`,
   `AFrameKeepsTheSourceItReadsUntilTheFrameEnds`).
-- **N11 A table entry names its key, and ends with it**: every cache table whose key is an object must stop answering for it once nobody else can name what it
-  describes, and must never answer for a later object at the same address. An entry keyed by a value a host holds (a geometry entry and the shape it describes, a
-  program entry and its revision, a texture entry and its texture) holds that value, and the share count is the test. An UPLOAD holds a **lease** instead
-  (`StreamEntry`), because that entry has to learn that the host DROPPED the buffer - a share would answer "alive" for as long as the entry exists. What replaces
-  the pinned address: the key still carries `(address, revision)`, and every lookup AND the sweep ask the lease first (`C8`), so a row whose buffer ended is never
-  served, even when a later `Buffer` is allocated at the same address. The entry ends either on the host's announcement (`releaseContent`) or **at a frame's end
-  once nothing outside the table names it** (§2.25; `sweepUnheldGeometries` runs before `sweepUnheldStreams`, so an upload whose last reader a withdrawal dropped
-  leaves in the same frame end). The property both arms protect is the same one: an entry is never left keyed by an address or an identity the caller may hand to
-  a later object, and nothing resident outlives the content that asked for it
+- **N11 A table entry names its key, and ends with it**: every cache table whose key is an object must stop answering for it once that object ended, and must never
+  answer for a later object at the same address. An entry keyed by a value (`Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture`) holds a
+  **lease** of it, not a share: a share would keep the value alive for as long as the entry exists, so the host dropping it could never be observed (and a second
+  device's entry would look like an outside holder - review 43 `F1`). The key still carries `(address, revision)`, and every lookup AND the sweep ask the lease
+  first (`C8`), so a row whose value ended is never served, even when a later object is allocated at the same address. The entry ends either on the host's
+  announcement (`releaseContent`) or **at a frame's end once the lease is empty** (§2.25; `sweepUnheldGeometries` runs before `sweepUnheldStreams`, so an upload
+  whose last reader a withdrawal dropped leaves in the same frame end). A program entry carries the `ContentRef` its pipelines were keyed by, so withdrawal never
+  reads the ended description. The property both arms protect is the same one: an entry is never left keyed by an address or an identity the caller may hand to a
+  later object, and nothing resident outlives the content that asked for it
   (`VkBuiltinProgramTest.AnInstanceStreamNamesItsBufferAndEndsWhenItDies`, `ARecycledAddressDoesNotInheritThePreviousInstanceBytes`,
-  `VkResidencyTest.ASupersededShapeLeavesTheResidencyItReplaced`, `ContentTheHostNoLongerHoldsLeavesResidencyBehind`). `../backlog/graphics.md` `T98` moves the
-  other three tables onto the same lease rule (today their share count is the test). What the sweep does NOT cover: a sampler cached by VALUE has no holder to ask
-  (`Z26`, review 21 §4), and an upload is the WHOLE buffer, so a host that fills one segment of a large arena pays for the arena (`G8`: no slice-keyed variant
-  before a host ships mostly-unused arenas).
+  `VkResidencyTest.ASupersededShapeLeavesTheResidencyItReplaced`, `ContentTheHostNoLongerHoldsLeavesResidencyBehind`,
+  `ARecycledTextureAddressDoesNotServeThePreviousPixels`). What the sweep does NOT cover: a sampler cached by VALUE has no holder to ask (`Z26`, review 21 §4),
+  and an upload is the WHOLE buffer, so a host that fills one segment of a large arena pays for the arena (`G8`: no slice-keyed variant before a host ships
+  mostly-unused arenas).
 
 ## 6. Caveats and Traps
 
@@ -1652,7 +1663,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **295 cases / 49 suites** (2026-12-03), `test_graphics` **740 / 86** (2026-12-03, `--gtest_list_tests`). The target map, the shapes and the leases are one
+- `test_vk` **298 cases / 49 suites** (2026-12-10), `test_graphics` **795 / 88** (2026-12-10, `--gtest_list_tests`). The target map, the shapes and the leases are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

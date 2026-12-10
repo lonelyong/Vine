@@ -20,11 +20,25 @@ ShaderProgramDescription::ShaderProgramDescription(ProgramId id, std::uint64_t r
   , revision_(revision)
   , name_(std::move(name))
   , stages_(std::move(stages))
-{}
+{
+    lease_cell_->announceAlive(this);
+}
+
+ShaderProgramDescription::~ShaderProgramDescription()
+{
+    // THE ANNOUNCEMENT IS THE BODY (see detail::LeaseCell): a cache that asks while this text is being destroyed
+    // reads "gone" instead of members this destructor is releasing.
+    lease_cell_->announceDead();
+}
 
 ProgramId ShaderProgramDescription::id() const noexcept
 {
     return id_;
+}
+
+Lease<ShaderProgramDescription> ShaderProgramDescription::lease() const noexcept
+{
+    return Lease<ShaderProgramDescription>(lease_cell_);
 }
 
 std::uint64_t ShaderProgramDescription::revision() const noexcept

@@ -94,7 +94,15 @@ VN_BACKEND_VK_NS_BEGIN
 class VN_BACKEND_VK_API ContentCaches final {
   public:
     /**
-     * @brief One program revision's compiled modules (the description is held so the key cannot be reused).
+     * @brief One program revision's compiled modules.
+     *
+     * @details
+     * - IT NAMES THE TEXT, IT DOES NOT HOLD IT (see `StreamEntry`): `source` is a lease, so a description the host let go
+     *   is visible to the frame-end sweep instead of being kept alive by this row - which is what makes "this revision
+     *   is nobody's any more" an answerable question.
+     * - `program` IS THE IDENTITY THE PIPELINES ARE KEYED BY (`ContentPipelineKey::identity.program`), taken when the
+     *   modules were compiled: after the description ended, withdrawal still has to release the pipelines built for it,
+     *   and reading `id()` / `revision()` off a dead value would be the one thing this row exists to avoid.
      *
      * A STAGE MAY BE ABSENT: the SDK's verbs allow any stage list (`clearStages`, a fragment-only file), so this value
      * answers what the text DID resolve and judges nothing. Whether that is enough is the pipeline's question (see
@@ -102,16 +110,17 @@ class VN_BACKEND_VK_API ContentCaches final {
      * program is a whole full-screen program and no content program at all.
      */
     struct ProgramEntry {
-        vn::graphics::ShaderProgramDescriptionPtr description;
-        VkShaderModule                            vertex{ VK_NULL_HANDLE };
-        VkShaderModule                            fragment{ VK_NULL_HANDLE };
-        std::string                               vertex_entry{ "main" };
-        std::string                               fragment_entry{ "main" };
+        vn::Lease<vn::graphics::ShaderProgramDescription> source;
+        vn::graphics::ContentRef                          program{};
+        VkShaderModule                                    vertex{ VK_NULL_HANDLE };
+        VkShaderModule                                    fragment{ VK_NULL_HANDLE };
+        std::string                                       vertex_entry{ "main" };
+        std::string                                       fragment_entry{ "main" };
         /// The vertex-input locations the compiled vertex stage declares (see SpirvModule::input_locations).
-        std::vector<std::uint32_t> vertex_locations;
+        std::vector<std::uint32_t>                        vertex_locations;
         /// Whether @c vertex_locations is the module's own answer; false keeps every geometry channel declared.
-        bool vertex_locations_known{ false };
-        bool failed{ false };
+        bool                                              vertex_locations_known{ false };
+        bool                                              failed{ false };
 
         /**
          * @brief Answers whether the vertex stage reads @p location.
@@ -155,7 +164,7 @@ class VN_BACKEND_VK_API ContentCaches final {
  * - IT HOLDS A LEASE, NOT THE BUFFER (`N11` superseded). An entry has to learn that the host dropped the buffer, and
  *   a share held here would keep that buffer alive for as long as the entry exists - so the answer could never be
  *   "gone". The lease names the buffer without owning it: the death is one store in the buffer's destructor, and
- *   `sourceExpired()` is the sweep's question.
+ *   `sourceIsStale()` is the sweep's question.
  * - WHAT REPLACES THE PINNED ADDRESS: the key still carries `(address, revision)`, and every lookup AND the sweep ask
  *   the lease first (`C8`), so a row whose buffer ended is never served - even when a later `Buffer` is allocated at
  *   the same address. A LIVE lease still proves the address belongs to that very object, because a live object cannot
@@ -241,16 +250,18 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @details
      * - IT OWNS NO GPU MEMORY ANY MORE (see `StreamEntry`): it holds shares, so a shape edit that changes one channel
      *   leaves every unchanged buffer's upload alone and the superseded shape's entry costs a few refcounts, not bytes.
+     * - IT NAMES THE SHAPE IT WAS BUILT FOR, IT DOES NOT HOLD IT: `source` is a lease, so a description nobody holds any
+     *   more is visible to the frame-end sweep instead of being kept alive by this row (`sweepUnheldGeometries`).
      * - A PUBLISHED ENTRY IS NEVER MUTATED, it is REPLACED. A frame of another driver records from the entry it resolved
      *   at its head, so a binding may only be changed by publishing a new entry and letting the old one live until every
      *   frame that named it has ended - the same discipline `releaseStreams` follows for the announced release.
      */
     struct GeometryEntry {
-        vn::graphics::GeometryDescriptionPtr description;
-        std::vector<ChannelBinding>          streams;
-        std::vector<IndexBinding>            indices;
-        std::uint32_t                        vertex_count{ 0 };
-        bool                                 failed{ false };
+        vn::Lease<vn::graphics::GeometryDescription> source;
+        std::vector<ChannelBinding>                  streams;
+        std::vector<IndexBinding>                    indices;
+        std::uint32_t                                vertex_count{ 0 };
+        bool                                         failed{ false };
     };
 
     /**
@@ -396,7 +407,7 @@ class VN_BACKEND_VK_API ContentCaches final {
          * @brief Remembers a `Copy` answer: takes ownership of @p copy and answers the entry this frame uses.
          *
          * @param description The identity the copy was built for (the frame's later commands look it up by this).
-         * @param copy        The detached entry (its `description` member keeps the identity alive).
+         * @param copy        The detached entry (its `source` names the shape; the frame's own value keeps it alive).
          * @return The entry this frame names; owned by this object until it is destroyed.
          */
         [[nodiscard]] GeometryEntry* noteCopy(const vn::graphics::GeometryDescription& description, GeometryEntry copy);

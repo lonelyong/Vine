@@ -38,11 +38,25 @@ GeometryDescription::GeometryDescription(std::uint64_t revision, std::vector<Geo
   : revision_(revision)
   , channels_(std::move(channels))
   , primitives_(std::move(primitives))
-{}
+{
+    lease_cell_->announceAlive(this);
+}
+
+GeometryDescription::~GeometryDescription()
+{
+    // THE ANNOUNCEMENT IS THE BODY (see detail::LeaseCell): a cache that asks while this value is being destroyed
+    // reads "gone" instead of members this destructor is releasing.
+    lease_cell_->announceDead();
+}
 
 std::uint64_t GeometryDescription::revision() const noexcept
 {
     return revision_;
+}
+
+Lease<GeometryDescription> GeometryDescription::lease() const noexcept
+{
+    return Lease<GeometryDescription>(lease_cell_);
 }
 
 std::span<const GeometryChannel> GeometryDescription::channels() const noexcept

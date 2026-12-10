@@ -5,8 +5,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
+#include <vine/Lease.hpp>
 #include <vine/Object.hpp>
 #include <vine/RefCounted.hpp>
 #include <vine/imaging/Image.hpp>
@@ -37,6 +39,9 @@ VN_GRAPHICS_NS_BEGIN
  *   an ImageRef (a RenderTarget plus an attachment): the two are different roots with different lifetimes,
  *   and they are not interchangeable today - a Texture is not a pass input and an ImageRef is not a material
  *   texture (see ImageRef's own note).
+ * - IT NAMES ITS OWN END. A backend that keys its uploaded image by this object's ADDRESS holds a `Lease` of it,
+ *   never a share: a share would keep the texture alive for as long as the image is cached, so the cache could never
+ *   learn that the host let go, while a lease answers that without owning (see detail::LeaseCell).
  */
 class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
     VN_OBJECT_META_DECL;
@@ -71,6 +76,16 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
      * @throws std::invalid_argument if any of the above is violated.
      */
     Texture(Kind kind, int width, int height, imaging::PixelFormat format, int mip_count = 1);
+
+  public:
+    /**
+     * @brief Destroys the texture and states its end, before its members are released.
+     *
+     * @details
+     * - THE ANNOUNCEMENT IS THE BODY, so it precedes the destruction of every member: a cache that asks during this
+     *   window reads "gone" instead of a half-destroyed texture (see detail::LeaseCell).
+     */
+    ~Texture() override;
 
   public:
     /**
@@ -197,6 +212,17 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
      */
     [[nodiscard]] raw_ptr<const imaging::Image> layer(int index) const noexcept;
 
+    /**
+     * @brief Gets the lease a cache reads to learn that this texture ended.
+     *
+     * @details
+     * - MANY ROWS, ONE CELL (`G1`): every device's image cache for this texture reads the same cell, so the death is
+     *   one store in the destructor body and dropping a `Lease` is the whole unsubscription.
+     *
+     * @return A lease of this texture; it never keeps the object alive.
+     */
+    [[nodiscard]] Lease<Texture> lease() const noexcept;
+
   private:
     std::vector<intrusive_ptr<const imaging::Image>> sources_;
     int                                              width_     = 0;
@@ -206,6 +232,7 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
     Kind                                             kind_      = Kind::D2;
     /// Atomic: the backend samples it from the frame's thread (see revision()). Fills are release.
     std::atomic<std::uint64_t>                       revision_{ 0 };
+    std::shared_ptr<vn::detail::LeaseCell<Texture>>  lease_cell_{ std::make_shared<vn::detail::LeaseCell<Texture>>() };
 };
 
 /**

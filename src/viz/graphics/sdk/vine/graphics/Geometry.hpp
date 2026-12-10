@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <vine/Buffer.hpp>
+#include <vine/Lease.hpp>
 #include <vine/RefCounted.hpp>
 #include <vine/geom/spatial/Bvh.hpp>
 #include <vine/geom/spatial/BvhBuilder.hpp>
@@ -330,6 +331,9 @@ struct VN_GRAPHICS_API GeometryChannel {
  *   the buffer's own revision and needs no new description - the same division `Geometry::revision()` states.
  * - ONE PER REVISION. `Geometry::description()` returns the cached instance for the geometry's current revision, so
  *   frames with no shape edit share one object and the backend's rows stay put; a new revision is a new value.
+ * - IT NAMES ITS OWN END. A cache that keys a row by this value's ADDRESS holds a `Lease` of it, never a share: a
+ *   lease keeps nothing alive, so a cache can learn that the value ended (and a later value at the same address is a
+ *   different revision), while a share held by the cache would answer "alive" for as long as the row exists.
  * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
  */
 class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDescription> {
@@ -343,6 +347,15 @@ class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDesc
      */
     GeometryDescription(std::uint64_t revision, std::vector<GeometryChannel> channels, std::vector<Primitive> primitives);
 
+    /**
+     * @brief Destroys the description and states its end, before its members are released.
+     *
+     * @details
+     * - THE ANNOUNCEMENT IS THE BODY, so it precedes the destruction of every member: a row that asks during this
+     *   window reads "gone" instead of a half-destroyed value (see detail::LeaseCell).
+     */
+    ~GeometryDescription();
+
     /** @brief Gets the geometry revision this shape was read at. */
     [[nodiscard]] std::uint64_t revision() const noexcept;
 
@@ -352,10 +365,22 @@ class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDesc
     /** @brief Gets the draws, in the geometry's own order. */
     [[nodiscard]] std::span<const Primitive> primitives() const noexcept;
 
+    /**
+     * @brief Gets the lease a cache reads to learn that this value ended.
+     *
+     * @details
+     * - MANY ROWS, ONE CELL (`G1`): every table that names this value by address reads the same cell, so the death is
+     *   one store in the destructor body and dropping a `Lease` is the whole unsubscription.
+     *
+     * @return A lease of this description; it never keeps the value alive.
+     */
+    [[nodiscard]] Lease<GeometryDescription> lease() const noexcept;
+
   private:
     std::uint64_t               revision_;
     std::vector<GeometryChannel> channels_;
     std::vector<Primitive>       primitives_;
+    std::shared_ptr<vn::detail::LeaseCell<GeometryDescription>> lease_cell_{ std::make_shared<vn::detail::LeaseCell<GeometryDescription>>() };
 };
 
 using GeometryDescriptionPtr = intrusive_ptr<const GeometryDescription>;

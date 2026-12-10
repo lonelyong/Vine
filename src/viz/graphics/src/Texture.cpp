@@ -55,6 +55,22 @@ Texture::Texture(Kind kind, int width, int height, imaging::PixelFormat format, 
     }
 
     sources_.resize(layerCountOf(kind));
+
+    // THE LAST LINE OF THE BODY: a constructor that refuses its arguments must not advertise a texture no caller can
+    // name (the throws above are the only exits before this point).
+    lease_cell_->announceAlive(this);
+}
+
+Texture::~Texture()
+{
+    // THE ANNOUNCEMENT IS THE BODY (see detail::LeaseCell): an image cache that asks while this texture is being
+    // destroyed reads "gone" instead of members this destructor is releasing.
+    lease_cell_->announceDead();
+}
+
+Lease<Texture> Texture::lease() const noexcept
+{
+    return Lease<Texture>(lease_cell_);
 }
 
 Texture::Kind Texture::kind() const noexcept

@@ -156,7 +156,11 @@ def is_member(statement: str) -> bool:
     if open_paren < 0:
         return True
     before = bare[:open_paren]
-    return "(*" in bare or "=" in before
+    # A braced initialiser is a member even when it CALLS something (`T x_{ make() };`): the parenthesis sits inside the
+    # initialiser, not in a parameter list. Without this arm a field whose default value is a function call read as a
+    # method and left the frozen surface, which is exactly the "field added at an unchanged revision" case 4u records
+    # (`Buffer`'s and the three descriptions' lease cell are that shape).
+    return "(*" in bare or "=" in before or "{" in before
 
 
 def surface(root: Path) -> tuple[list[str], dict[str, int], list[str]]:
