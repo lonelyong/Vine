@@ -439,21 +439,6 @@ vn::math::Isometry3d poseOf(const JointSpec& spec)
 }
 
 
-/**
- * @brief Whether two transforms state the same pose.
- *
- * @param left  One transform.
- * @param right The other.
- * @return true when translation and all three rotation axes agree within the pose tolerance.
- */
-bool samePose(const vn::math::Isometry3d& left, const vn::math::Isometry3d& right)
-{
-    return left.translation.isEqual(right.translation, detail::kPoseEpsilon) &&
-           left.axisX().isEqual(right.axisX(), detail::kPoseEpsilon) &&
-           left.axisY().isEqual(right.axisY(), detail::kPoseEpsilon) &&
-           left.axisZ().isEqual(right.axisZ(), detail::kPoseEpsilon);
-}
-
 JointSpec jointSpec(const vn::robotics::workcell::Joint& joint)
 {
     JointSpec spec;
@@ -506,7 +491,7 @@ DefinitionEdit setJoint(const vn::robotics::workcell::Device& device, const vn::
     const vn::math::Isometry3d current_pose = joint->fixedTransform();
     const vn::math::Isometry3d new_pose      = poseOf(spec);
 
-    bool changed = !samePose(current_pose, new_pose);
+    bool changed = !detail::samePose(current_pose, new_pose);
     if (dofs.size() == 1) {
         const vn::robotics::kinematics::DofInfo& old = joint->dofInfos().front();
         changed = changed || !old.axis.isEqual(dofs.front().axis, detail::kPoseEpsilon) ||

@@ -15,6 +15,7 @@
 
 #include "JointSlider.hpp"
 #include "PanelBase.hpp"
+#include "ReferenceFrames.hpp"
 
 QT_BEGIN_NAMESPACE
 namespace Ui
@@ -540,7 +541,7 @@ class TeachingPanel final : public PanelBase {
     std::vector<Group>   groups_;
     std::vector<RowInfo> rows_shown_;
     /// The frames the reference picker lists, in its order; borrowed from the scene.
-    std::vector<const vn::robotics::kinematics::Frame*> reference_frames_;
+    std::vector<ReferenceFrame> reference_frames_;
 
     /// The mode the user picked; the rows follow it on the next rebuild.
     Mode mode_{ Mode::Joint };

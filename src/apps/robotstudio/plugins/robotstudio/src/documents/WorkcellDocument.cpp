@@ -90,6 +90,12 @@ kit::EditResult WorkcellDocument::applyJointValues(const vn::robotics::workcell:
     return { false, false, vn::String(u8"the device is not part of this workcell") };
 }
 
+kit::EditResult WorkcellDocument::setObjectPose(const vn::String& owner, const kit::ObjectPose& pose)
+{
+    return applyContentEdit(
+      [this, &owner, &pose](vn::robotics::workcell::Workcell& cell) { return kit::setObjectPose(cell, owner, pose, state_); });
+}
+
 kit::EditResult WorkcellDocument::addCollision(const vn::String& owner,
                                                const vn::intrusive_ptr<vn::models::Shape>& shape,
                                                const kit::GeometryPlacement& placement)

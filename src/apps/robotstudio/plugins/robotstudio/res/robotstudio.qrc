@@ -17,6 +17,7 @@
         <file alias="structure.svg">icons/structure.svg</file>
         <file alias="properties.svg">icons/properties.svg</file>
         <file alias="teaching.svg">icons/teaching.svg</file>
+        <file alias="pose.svg">icons/pose.svg</file>
         <file alias="link_list.svg">icons/link_list.svg</file>
         <file alias="link_info.svg">icons/link_info.svg</file>
         <file alias="materials.svg">icons/materials.svg</file>

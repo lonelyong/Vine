@@ -25,6 +25,7 @@
 #include "MaterialListPanel.hpp"
 #include "PanelIcons.hpp"
 #include "SceneObjectInfoPanel.hpp"
+#include "SceneObjectPosePanel.hpp"
 #include "SceneRenderView.hpp"
 #include "RoboticsDocumentTypes.hpp"
 #include "SceneObjectTreePanel.hpp"
@@ -46,6 +47,7 @@ constexpr const char8_t* kSceneObjectTreePanelId = u8"robotstudio.dock.structure
 /// The dock id stays the user-visible word "properties": a saved layout addresses this string, so the class name
 /// (`SceneObjectInfoPanel`, the facts it shows) and the dock's title are allowed to differ (`C14`).
 constexpr const char8_t* kSceneObjectInfoPanelId = u8"robotstudio.dock.properties";
+constexpr const char8_t* kSceneObjectPosePanelId = u8"robotstudio.dock.pose";
 constexpr const char8_t* kTeachingPanelId        = u8"robotstudio.dock.teaching";
 constexpr const char8_t* kLinkListPanelId        = u8"robotstudio.dock.links";
 constexpr const char8_t* kLinkInfoPanelId        = u8"robotstudio.dock.link_info";
@@ -300,6 +302,11 @@ PanelGroups RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::ap
     groups.scene.push_back(installPanel<TeachingPanel>(*docks, *documents, window, kTeachingPanelId,
                                                        vn::appfw::translate(u8"robotstudio", u8"Teaching"),
                                                        kTeachingPanelIcon, vn::appfw::gui::DockAreas::Right));
+    // The cell's objects have no other mover: a scene states where one sits through this panel, and a device definition
+    // has no scene object to place (2.44).
+    groups.scene.push_back(installPanel<SceneObjectPosePanel>(*docks, *documents, window, kSceneObjectPosePanelId,
+                                                              vn::appfw::translate(u8"robotstudio", u8"Pose"),
+                                                              kPosePanelIcon, vn::appfw::gui::DockAreas::Right));
     // The builder's two surfaces: the chain it grows and the facts of the link it names. They read the same document
     // and the same view selection as the other panels, so a link picked in the picture moves all three. The titles are
     // the reference tool's own words for these two surfaces: a link list, and one link's information.

@@ -884,6 +884,22 @@
         <translation>参考坐标系</translation>
     </message>
     <message>
+        <source>Ok</source>
+        <translation>确定</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation>复位</translation>
+    </message>
+    <message>
+        <source>A pose belongs to a scene object, and a device definition holds none</source>
+        <translation>位姿属于场景对象，设备定义不包含场景对象</translation>
+    </message>
+    <message>
+        <source>No object selected</source>
+        <translation>未选择对象</translation>
+    </message>
+    <message>
         <source>IK solutions</source>
         <translation>逆解结果</translation>
     </message>

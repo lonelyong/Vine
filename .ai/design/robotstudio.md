@@ -24,7 +24,7 @@ the product its close question - a dirty document asks save / discard / cancel t
 the busy gate and with a save-as for a document that has no source (`2.7`, `F28`, `C10`, `T51`); batch 45 asked the
 same question at QUIT - the window's close gate runs work first, then every unsaved document, then work again
 (`2.7`, `F28`, `F29`, `C37`, `T52`); batch 49 gives every picture its frame-rate readout (`F4`, `T53`); batch 50
-added the scene's third object kind, a coordinate (`2.42`, `F30`, `T54`)); batch 51 shaped a teaching row as a dial (`F7`, `T55`), batch 52 gives the scene's three creates one shared dialog (`2.43`, `F31`, `T57`, `T58`), batch 53 lets a teaching drag pose the scene live (`2.30`, `T59`), and batch 54 made that dialog the FRAMEWORK'S declaration form plus the open document's names, one form for all four creates (`2.43`, `F31`, `T57`, `T58`), batch 55 gave the teaching panel's fixed shell a `.ui` file (`F7`, `2.34`), and batch 56 docked the two list panels on the left and every fact/edit surface on the right (`2.26`))
+added the scene's third object kind, a coordinate (`2.42`, `F30`, `T54`)); batch 51 shaped a teaching row as a dial (`F7`, `T55`), batch 52 gives the scene's three creates one shared dialog (`2.43`, `F31`, `T57`, `T58`), batch 53 lets a teaching drag pose the scene live (`2.30`, `T59`), and batch 54 made that dialog the FRAMEWORK'S declaration form plus the open document's names, one form for all four creates (`2.43`, `F31`, `T57`, `T58`), batch 55 gave the teaching panel's fixed shell a `.ui` file (`F7`, `2.34`), and batch 56 docked the two list panels on the left and every fact/edit surface on the right (`2.26`), and batch 57 gave a cell's objects a pose panel (`2.44`, `F32`, `T60`))
 > **Last verified**: 2026-12-10
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
@@ -153,9 +153,9 @@ flowchart LR
 
 ### 2.10 Panels follow the current document; they own no state (G5, G11)
 
-- **What**: six dock panels, ids `robotstudio.dock.structure`, `robotstudio.dock.properties`, `robotstudio.dock.teaching`, `robotstudio.dock.links`, `robotstudio.dock.link_info` and `robotstudio.dock.materials`, built on one plugin-private base `PanelBase`. The base owns the subscription shape: `DocumentManager::currentChanged`, the current document's `changed` and `poseChanged`, and the current view's `selectionChanged`. It resolves "the view that shows this document" through the window's document host on every event (`MainWindow::centralDocumentHost()`, then `CentralDocumentHost::findView(document)`, which answers the view built for THAT document - a question the command target cannot answer, because it names the view on screen now) and calls one of two hooks: `rebuild()` (another document, or new content - the panel may replace its widgets) and `onViewStateChanged()` (selection or pose moved - text and markers only).
+- **What**: seven dock panels, ids `robotstudio.dock.structure`, `robotstudio.dock.properties`, `robotstudio.dock.pose`, `robotstudio.dock.teaching`, `robotstudio.dock.links`, `robotstudio.dock.link_info` and `robotstudio.dock.materials`, built on one plugin-private base `PanelBase`. The base owns the subscription shape: `DocumentManager::currentChanged`, the current document's `changed` and `poseChanged`, and the current view's `selectionChanged`. It resolves "the view that shows this document" through the window's document host on every event (`MainWindow::centralDocumentHost()`, then `CentralDocumentHost::findView(document)`, which answers the view built for THAT document - a question the command target cannot answer, because it names the view on screen now) and calls one of two hooks: `rebuild()` (another document, or new content - the panel may replace its widgets) and `onViewStateChanged()` (selection or pose moved - text and markers only).
 - **Why**: a panel that cached a document copy or a snapshot of the tree would answer from a second truth (`G1`), and a panel that looked the document up on every paint would be an implicit refresh. One subscription shape shared by five panels keeps the panels honest and keeps the "which view shows this document" rule in one place (`G5`, `G11`).
-- **Boundary**: the properties panel is read-only in this round; the object tree panel toggles visibility (view state) and selects a row; the teaching panel writes the state of a scene's device (2.11) and nothing else; the material panel states library edits (2.20) and the link information panel's Visual tab states one visual's material binding (2.21); both are read-only for a scene instance. No panel keeps a document pointer across a `currentChanged`, and none deletes widgets from a view-state hook (`C17`, `P8`).
+- **Boundary**: the properties panel is read-only in this round; the object tree panel toggles visibility (view state) and selects a row; the pose panel places a scene object through the document verb (`2.44`); the teaching panel writes the state of a scene's device (2.11) and nothing else; the material panel states library edits (2.20) and the link information panel's Visual tab states one visual's material binding (2.21); both are read-only for a scene instance. No panel keeps a document pointer across a `currentChanged`, and none deletes widgets from a view-state hook (`C17`, `P8`).
 
 ### 2.11 The teaching panel poses a scene, and one save rule follows (G3, G6, G10)
 
@@ -199,7 +199,7 @@ flowchart LR
 
 ### 2.17 The builder's surfaces read a device and a link; a discrete verb is a command, a live field writes the document (G1, G4, G12)
 
-- **What**: the panels are named after what they show (`SceneObjectTreePanel`, `SceneObjectInfoPanel`, `TeachingPanel`, `LinkListPanel`, `LinkInfoPanel`, `MaterialListPanel`), and the builder surfaces ask one resolver on `PanelBase`: `builderDevice()` (a device document's own definition, else the picture's selected device) and `builderLink(device)` (the picked link, else the base link). A row click is forwarded as a view selection. The link list states links, one row each, with the joint that carries a link as its nesting edge (`3.13`), and it carries the reference builder's context actions (Add link, Remove link), while the link information panel carries its own editable fields (link name; joint axis, limits and pose; every geometry field, and the Visual tab's material binding, 2.21); the joint's kind and its parent link are stated there as disabled choices, because creation fixes both.
+- **What**: the panels are named after what they show (`SceneObjectTreePanel`, `SceneObjectInfoPanel`, `SceneObjectPosePanel`, `TeachingPanel`, `LinkListPanel`, `LinkInfoPanel`, `MaterialListPanel`), and the builder surfaces ask one resolver on `PanelBase`: `builderDevice()` (a device document's own definition, else the picture's selected device) and `builderLink(device)` (the picked link, else the base link). A row click is forwarded as a view selection. The link list states links, one row each, with the joint that carries a link as its nesting edge (`3.13`), and it carries the reference builder's context actions (Add link, Remove link), while the link information panel carries its own editable fields (link name; joint axis, limits and pose; every geometry field, and the Visual tab's material binding, 2.21); the joint's kind and its parent link are stated there as disabled choices, because creation fixes both.
 - **Why**: the reference tool names its device-builder panels `VLinkListPanel` / `VLinkInfoPanel` and speaks of devices, links and joints; a `Robot*Panel` prefix names the product on every class instead of naming the subject (`G12`), and the mechanical suite shows the cost - two products' private headers must not share a file name. One selection rule shared by the list, the picture and the information panel is what keeps them naming the same link (`G1`).
 - **Boundary**: a panel never mutates a definition itself, and which seam it writes through is decided by the edit's own shape. A DISCRETE verb - one a user asks for once - is a command, dispatched with the values on screen (`PanelBase::runEdit`): `add_link` / `remove_link` / `rename_link` / `set_joint` / `assign_visual_material`, and the object tree panel's `add_rigid_object` / `rename_object` / `mount_object` / `remove_object` (2.19). A LIVE FIELD - one that applies as soon as it is finished - writes the document verb that owns the edit (`RoboticsDocument::setVisual` / `setCollision` / `addVisual` / `removeVisual`), because a parameter edit must answer at once and its grammar is a built shape, which a command line cannot state (`2.34`, `2.37`); a live field that must read a file still travels as the command that owns the worker read. Those are not two rules: every seam ends in the same document verb, and the command is only the read in front of it (`C8`). No panel keeps a document or device pointer of its own; `builderDevice()` / `builderLink()` are the only path.
 
@@ -739,6 +739,12 @@ flowchart LR
   identity, and a stated name is written onto the device the read produced before the workcell takes it - the
   uniqueness and mount refusals stay `kit::addDevice`'s (`2.38`).
 
+### 2.44 A scene object's pose is six numbers in a reference frame (G1, G4, G13)
+
+- **What**: `kit::ObjectPose { reference, offset_mm, rotation_deg }` states a scene object's base frame as six numbers in a chosen frame - millimetres and extrinsic-XYZ degrees, the one pose convention `JointSpec` and `GeometryPlacement` already state. `kit::objectPose(object, reference, state)` is the read half (`Frame::frameInFrame(object.baseFrame(), reference, state)` decomposed) and `kit::setObjectPose(cell, object_name, pose, state)` the write: it resolves the object by NAME, refuses a reference frame that is neither the workcell's world frame nor a frame of one of its objects, composes the stated pose through the reference into the object's PARENT frame once (`frameInFrame(reference, parent, state) * poseOf(pose)`), and answers `changed == false` for the pose the object already holds. The frame tree does not change - a placement moves the object's subtree - so a document commits it through `applyContentEdit` as one content change (`2.19`). `SceneObjectPosePanel` (`robotstudio.dock.pose`, title Pose) is the surface: the selected object's name, the scene's reference frames (`referenceFrames()`: the world frame then every object's base frame - the same list the teaching panel's end-effector mode offers), the six `PlacementEdit` fields and Ok / Reset; every finished field calls `RoboticsDocument::setObjectPose()`, which is the scene's verb and the family's default refusal for a device document (`C8`).
+- **Why**: a scene could add, rename, mount and remove objects but never state WHERE one sits; the mount names a parent, and nothing else moves the object under it (`G4`). The six numbers need one convention, so the kit composes and decomposes them exactly as a joint's pose and a geometry's placement do (`G6`); the reference frame is part of the value because the same object states different numbers against the world, a table or a device frame (`G4`). Putting the composition in the kit is what lets a future `set_object_pose` command share the panel's write, exactly as `applyJointValues` waits for `set_joint_values` (`RS8`, `2.11`).
+- **Boundary**: the panel never writes the workcell: a live field is a document verb (`C8`), and the pose is content because a workcell package writes every object's `<origin>` (`2.7`). Ok and Reset are ONE baseline: selecting an object records its world pose, Ok records the current pose as the baseline, Reset writes the baseline back - a scratch gesture, never a second copy of the document. A reference pick restates the numbers and writes nothing. A device document has no scene object, so the panel states that sentence instead of offering fields (`G4`). Multi-selection and a drag gizmo stay `RS2`; a device DEFINITION's link poses are the builder's (`2.18`, `RS1`).
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -767,7 +773,7 @@ flowchart LR
 | F20 | Device kinds and creation | `kit::deviceKinds()` is the closed kind table; the `device` type declares `kind` as its creation choice and `create_device` (and the New menu) create one of that kind | landed |
 | F21 | New scene | The `scene` type has a create factory (an empty, named workcell) and `create_scene` binds it | landed |
 | F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; `save_document` / `save_document_as` are the Backstage's Save page (`2.32`), and the Edit tab's Document group binds `reload_document` | landed |
-| F23 | Panels start hidden, with a way back | The six panels are docked and collapsed at start; the product's View page (`robotstudio.tab.view`) carries one toggle group per panel subject (`Document` / `Device` / `Scene`) that toggles each panel and follows a close by the panel itself (`2.26`, `2.39`) | landed |
+| F23 | Panels start hidden, with a way back | The seven panels are docked and collapsed at start; the product's View page (`robotstudio.tab.view`) carries one toggle group per panel subject (`Document` / `Device` / `Scene`) that toggles each panel and follows a close by the panel itself (`2.26`, `2.39`) | landed |
 | F24 | Collision and visual geometries | A geometry is a shape and a placement: `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` state it against the `IRigidBody` seam, and `addCollisionBody` / `addVisualBody` and their removals append it to one of the body's two lists. `add_collision` / `remove_collision` and `add_visual` / `remove_visual` are each one command pair declared for both document types and editing a link of a device or a rigid object of a scene through the family; the owner is `owner` or the selection. The link information panel's Collision and Visual pages are live editors over the selected row, Add appends the default geometry, and a scene instance's tables and fields are read-only | landed |
 | F25 | A geometry kind is one table row | `kit::geometryTypes()` is the create vocabulary, keyed by the model's `vn::Type` descriptor: `box` / `cylinder` / `sphere` / `mesh`, each with its token, dimensions or file filters and factory; `buildShape()` refuses a kind the table does not hold, and the commands' `shape` choice, the form's picker and the size/file rows all read that one list. A stored mesh, BREP or point cloud still shows its own `ShapeType`; a kind is added by one row plus one factory | landed |
 | F26 | A geometry row is edited where it is listed | Selecting a row states its kind, dimensions and placement in the page's fields; every commit rewrites that row through `setVisual` / `setCollision` (or the file-reading command), so it keeps its index and its neighbours and a visual keeps its material. An edit that states what the body holds answers `changed == false`; a kind the create table does not hold keeps its placement editable and converts on an explicit pick; a scene instance is read-only | landed |
@@ -776,6 +782,7 @@ flowchart LR
 | F29 | A quit asks too | The window's close gate asks in the close's order - work acting on an open document first, then every unsaved document, then work again - so closing the window cannot discard content or steal work a command still uses | landed |
 | F30 | A coordinate is a scene object with no body | `Coordinate` derives from `SceneObject` and answers `SceneObjectKind::Coordinate`; `add_coordinate` (name required, parent optional) creates one through `kit::addCoordinate` and the structure edit, the tree lists it with its own kind word, and the properties panel counts it beside the rigid objects (`2.42`) | landed |
 | F31 | The product's input form | The commands whose value names an object of the open document are presented by ONE form, which is the framework's declaration form plus that document's names: a file row filtered by the declaration's extensions, a name row whose empty state is the declaration's answer, a choice row, and a parent row listing the open scene's objects or the open definition's links under the framework's unset entry (`2.43`, `F16`, `F27`, `F30`) | landed |
+| F32 | A scene object's pose panel | The selected scene object's base frame is stated as six numbers in a chosen reference frame (`2.44`): the kit's `ObjectPose` / `objectPose()` / `setObjectPose()` compose and decompose the one pose convention, `SceneObjectPosePanel` (`robotstudio.dock.pose`) writes every finished field through `RoboticsDocument::setObjectPose()`, Ok / Reset keep one baseline, and a device document states its own sentence | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -1092,6 +1099,14 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 - **Acceptance**: `T57`, `T58`.
 - **Caveats**: `N22`.
 
+### 3.33 F32 A scene object's pose panel
+
+- **Behaviour**: `SceneObjectPosePanel` is the scene's mover. It shows the selected object's name, a reference-frame picker filled by `referenceFrames(sceneSource())` - the world frame, then every object's base frame - and the six `PlacementEdit` fields; a finished field states its pose in the chosen frame and calls `RoboticsDocument::setObjectPose(owner, pose)`, the scene overriding the family's refusal. Ok records the current pose as the Reset baseline, Reset writes it back, and a reference pick only restates the numbers. A device document (no scene object) and no selection state their own sentences with the fields disabled.
+- **Constraints**: `C8`, `C9`, `C17`, `C39`.
+- **Requirements**: `R33`.
+- **Acceptance**: `T60`.
+- **Caveats**: `N23`, `P16`.
+
 ## 4. Public Interface
 
 ### 4.1 The existing surface the product builds on
@@ -1147,12 +1162,12 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `DeviceDocument` | type `device`; one `Device` + `State` + `changed` + `save` | plugin-private (`DeviceDocument.hpp`) |
 | `WorkcellDocument` | type `scene`; one `Workcell` + `State` + `changed` + `save` | plugin-private (`WorkcellDocument.hpp`) |
 | `SceneSource` | root frame + borrowed objects + `State`, what the view reads | plugin-private (`RoboticsDocument.hpp`) |
-| `RoboticsDocument` | the family both types derive: identity, type id, `State`, the one `save`/`saveAs`/`saveExtensions`/`reload` contract, the `sceneSource()` both answer, and the one pose write with its `JointWrite` flavour (`Preview` poses the state, `Commit` is the gesture's end) and its `poseChanged` | plugin-private (`RoboticsDocument.hpp`) |
+| `RoboticsDocument` | the family both types derive: identity, type id, `State`, the one `save`/`saveAs`/`saveExtensions`/`reload` contract, the `sceneSource()` both answer, the one pose write with its `JointWrite` flavour (`Preview` poses the state, `Commit` is the gesture's end) and its `poseChanged`, and the one scene-object placement (`setObjectPose()`, refused by default for a device definition) | plugin-private (`RoboticsDocument.hpp`) |
 | `SceneBuild` | `SceneSource` -> node tree + object/leaf address tables + the posed nodes (`sceneFromSource`) | plugin-private (`SceneBuild.hpp`) |
 | `reposeScene` | re-applies the recorded poses from one state: the whole cost of a joint change | plugin-private (`SceneBuild.hpp`) |
 | `SceneRenderView` | the one view, registered for both type ids; `objectBounds` answers the box it would frame | plugin-private (`SceneRenderView.hpp`) |
 | `PanelBase` | follow the current document and its view; `rebuild()` vs `onViewStateChanged()` | plugin-private (`PanelBase.hpp`) |
-| `SceneObjectTreePanel` / `SceneObjectInfoPanel` / `TeachingPanel` / `LinkListPanel` / `LinkInfoPanel` / `MaterialListPanel` | the six docks (`robotstudio.dock.structure` / `.properties` / `.teaching` / `.links` / `.link_info` / `.materials`); the class names the facts it shows, the dock keeps the user-visible word | plugin-private (`SceneObjectTreePanel.hpp`, ...) |
+| `SceneObjectTreePanel` / `SceneObjectInfoPanel` / `SceneObjectPosePanel` / `TeachingPanel` / `LinkListPanel` / `LinkInfoPanel` / `MaterialListPanel` | the seven docks (`robotstudio.dock.structure` / `.properties` / `.pose` / `.teaching` / `.links` / `.link_info` / `.materials`); the class names the facts it shows, the dock keeps the user-visible word | plugin-private (`SceneObjectTreePanel.hpp`, ...) |
 | `LinkInfoPanel`'s Visual tab | the shown link's visuals (index, shape, material) and the combo that assigns one library entry; read-only for a scene instance | plugin-private (`LinkInfoPanel.hpp`) |
 | `addLink` / `renameLink` / `removeLink` / `setLinkParent` / `setJoint` / `DefinitionEdit` | the definition edits: an appended link, a rename, a removal with its base/child rules, a re-parent and a joint's axis, travel and dynamic limits and pose; each answer is a complete definition plus `changed` or the sentence that refused it, and the live definition is untouched | `robotstudio/kit/DeviceEdit.hpp` |
 | `DeviceKindInfo` / `deviceKinds()` / `findDeviceKind()` / `kBaseLinkName` | the closed table of buildable device kinds: each row states the id a surface spells, the `DeviceKind` the definition stores and the factory that builds one base link; a kind the product cannot build is absent | `robotstudio/kit/DeviceKinds.hpp` |
@@ -1165,6 +1180,10 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `productText` / `commandText` / `jointKindText` / `deviceKindText` | the product's two Qt/`vn::String` spellings and its two label switches - the joint-kind label and the device-kind word the New page and the properties panel share | plugin-private (`ProductText.hpp`) |
 | `CloseQuestion` / `closeQuestion()` / `askToQuit` | the product's answer to a close refusal, and the quit's use of the same question: Save / Discard / Cancel in the product's words, Save writing through `save()` or a save-as; `resolve()` answers the framework's `CloseAnswer` (a failed write states its sentence), and the answer's MEANING is separated from the dialog, so a suite drives every answer without a modal | plugin-private (`CloseQuestion.hpp`) |
 | `ProductInputForm` | the product's input form: the framework's declaration-driven dialog plus the open document's names for a `names_object` row (a scene's objects, a definition's links in chain order), registered for the commands whose values name one of them; it copies the request's sets and reads the names while the constructor builds the rows | plugin-private (`ProductInputForm.hpp`) |
+| `ObjectPose` / `objectPose` / `setObjectPose` | a scene object's base frame as six numbers in a reference frame (millimetres, extrinsic-XYZ degrees); the read composes through the state, the write resolves the object by name, refuses a foreign reference and a mount-less object, composes the pose into the object's parent frame and answers `changed == false` for the pose it already holds | `robotstudio/kit/SceneEdit.hpp` |
+| `RoboticsDocument::setObjectPose` | the scene's one pose verb: the family's default refuses (a device definition holds no scene object), and `WorkcellDocument` commits the kit's answer through `applyContentEdit` | plugin-private (`RoboticsDocument.hpp`, `WorkcellDocument.hpp`) |
+| `SceneObjectPosePanel` | `robotstudio.dock.pose`: the selected object's pose in a picked reference frame, the six fields and Ok / Reset; write-through the document verb, with read-only sentences for a device document or no selection | plugin-private (`SceneObjectPosePanel.hpp`) |
+| `ReferenceFrame` / `referenceFrames` | the frames a pose may be stated in - the world frame then every object's base frame, with the label a picker shows; the one list the teaching and pose panels share | plugin-private (`ReferenceFrames.hpp`) |
 
 ### 4.3 Build contract
 
@@ -1220,6 +1239,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | C36 | The close question is the application's: the product states its words, its buttons and what Save does, while whether a close is safe at all stays the document family's base rule (`C10`). The question never closes the document itself. |
 | C37 | The window's close gate asks in the close's order: work acting on an open document first (with the command named), then every document that cannot close silently, then the work again once a question ran. A cancel leaves the application open and presents nothing. |
 | C38 | Every command whose value names an object of the open document is presented by ONE form (`ProductInputForm`), which is the request's declaration plus that document's names: a row exists only for a parameter the request names, a blank optional value and the unset row send no token - so the commands' own "empty means" rules stay the only ones - and the form's only own refusal is the framework's blank required field (2.43, `appfw-command-arguments.md` C16). |
+| C39 | A scene object is placed through `kit::setObjectPose()`: the pose is stated in a reference frame of the SAME workcell (the world frame or a frame of one of its objects), composed into the object's parent frame in one call, and a pose the object already holds answers `changed == false`; a placement never changes the frame tree, so the object keeps its parent (`2.44`). |
 ### 5.2 Requirements
 
 | # | Requirement |
@@ -1256,6 +1276,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | R30 | Closing the window asks the same question for every unsaved document and refuses while a command still acts on one, so neither a quit nor a save can discard or misdescribe work in progress (`F29`, `appfw-close-and-quit.md` `2.15`). |
 | R31 | `add_coordinate` creates one coordinate in the open scene through `kit::addCoordinate` and the structure edit, selects it and dirties the document once; an empty name, a name the scene uses and a foreign mount frame are each refused with a sentence and change nothing, and the tree and properties panel state the object as its own kind (`2.42`, `F30`). |
 | R32 | The product's input form presents the request's rows in declaration order: a file row filtered by the declaration's extensions, a name row whose empty state is the declaration's sentence, and a parent drop-down listing the open document's own names under the framework's `(Not set)` entry; a blank optional value and the unset row send no token, and a blank required field keeps the form open (`2.43`, `F31`). |
+| R33 | The Pose panel states the selected scene object's base frame in the picked reference frame, writes each finished field as one content change through `RoboticsDocument::setObjectPose()`, restates without writing when the reference changes, returns to the recorded baseline with Reset and records a new one with Ok, and states a sentence with disabled fields for a device document or no selection (`2.44`, `F32`). |
 
 ### 5.3 Invariants
 
@@ -1283,6 +1304,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | N20 | The quit question covers documents, not work that named none: `isTargetBusy()` is a per-document fact, so a command with no document does not refuse a quit - the teardown drains its chain (`appfw-close-and-quit.md` `N9`). |
 | N21 | A coordinate draws nothing: the scene walk gives it a node (so the nesting and a later frame gizmo have one place to hang from), its box is empty and a pick cannot hit it - a body-less object is selectable from the tree, not from the picture (`2.42`). |
 | N22 | A form COPIES what it keeps and reads the rest while the request is alive: the request borrows its declaration AND its target, so the driver copies `sets` in its constructor and reads the open document's names there - a form that kept the span, or asked the document later, would name state the read no longer owns (`2.43`, `appfw-command-arguments.md` C18). |
+| N23 | A placement is stated in a frame but stored in another: the object's fixed transform is written in its PARENT frame, so the numbers a surface shows change with the chosen reference while the document changes only when the object actually moves (`2.44`). |
 
 ## 6. Caveats and Traps
 
@@ -1375,6 +1397,18 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 - **How it fails**: a body created by sharing a visual's shape would be saved as renderable geometry, or a collision row edited through the Visual page would change what is drawn; the two would then disagree with what a save writes and what a collision check reads.
 - **How to detect it**: a created body and a visual share one `Shape` object, or a collision edit changes the Visual page's shape text.
 - **How to prevent it**: `LinkInfoPanel::addCollision()` builds a NEW primitive from the spec and never copies `Visual::shape()` (`2.33`, `C32`); the panel has neither a visual shape edit nor an existing collision's shape edit (`RS1`).
+
+### 6.16 P16 A pose baseline captured on every refresh
+
+- **How it fails**: the pose panel records Reset's baseline; a refresh caused by the object's own write (or another edit) passes through `rebuild()` and `show()`, and a baseline captured there would be the pose the field JUST wrote - so Reset becomes a no-op, and the selection-time pose is gone.
+- **How to detect it**: move the object with a field, then press Reset; the object stays where it is.
+- **How to prevent it**: the baseline is captured only when the SUBJECT changes (the selected object pointer) or Ok is pressed, never on a content refresh (`2.44`, `C30`).
+
+### 6.17 P17 A pose baseline recorded against a replaced workcell
+
+- **How it fails**: the baseline names the workcell's world frame; a reload replaces the workcell (and its frames), so a Reset against the recorded frame would write into a tree the object is no longer in - or dereference a stale object.
+- **How to detect it**: reload a scene with an object selected and press Reset; a reload clears the view's selection, so the panel must be disabled, not writing.
+- **How to prevent it**: the panel reads the selection from the view (`2.9`) and captures the baseline with the object identity; the view's rebuild runs before the panels' content handler and clears a selection whose object disappeared, so a reload leaves no subject and the next selection re-captures the frame (`C15`, `2.44`).
 
 ## 7. Rejected Options
 
@@ -1470,6 +1504,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T57 | The product's input form presents the request's rows in declaration order, lists the open workcell's objects under the framework's unset entry, and answers `--input`, `--name` and `--parent` with the values on screen | GUI suite `TheInputFormAsksForTheFileTheNameAndTheMount`, `TheInputFormAnswersOnlyTheRowsTheRequestNames` |
 | T58 | A blank optional name and the unset row send no token, so the command's own "file's stem", "package's name" and "world frame" rules decide; a required name left blank keeps the form open with the framework's sentence, and closing it answers a cancel | GUI suite `TheInputFormLeavesBlankFieldsToTheCommand`, `TheInputFormKeepsARequiredNameBlankFromAnswering`, `ImportingADeviceThroughTheCommandAddsOneRobotToTheScene` |
 | T59 | A joint row's drag poses the scene on every move - the state holds the dragged configuration and the picture re-poses - while the document stays clean and announces no content change; the release is the gesture's one content change | GUI suite `ATeachingDragPosesTheSceneLiveAndWritesOnceWhenTheHandLetsGo`, `ATeachingKeyBurstWritesTheSceneOnce` |
+| T60 | The Pose panel states the selected object's pose in the chosen reference frame, writes one content change per finished field with the kit composing it into the parent frame, restates without writing when the reference changes, returns to the selection-time pose with Reset and to the accepted pose after Ok, and a device document states that it has no scene object | GUI suite `ThePosePanelPlacesTheSelectedObjectInAReferenceFrame`, `ThePosePanelStatesWhyADeviceDocumentHasNoPose`; kit suite `ASceneObjectIsPlacedInAReferenceFrame` |
 
 ## 9. Status and Evolution
 
@@ -1865,6 +1900,20 @@ the area as its last argument, and each call passes it beside the id and the tit
 no second side table exists. `DockAreas` keeps its framework meaning; the product only chooses which side a list and
 a fact read from, and a user may drag either afterwards.
 
+Batch 57 is landed: a cell's objects have a mover (`2.44`, `F32`, `T60`). A scene could add, rename, mount and remove
+its objects but never state WHERE one sits, because a mount names a parent and nothing else moved the object under it.
+`kit::ObjectPose` states six numbers plus the reference frame they are read in; `kit::objectPose()` decomposes the
+object's base frame in that frame through the scene state and `kit::setObjectPose()` composes the stated pose into the
+object's parent frame once, refusing an unknown object and a reference frame of another workcell and answering
+`changed == false` for the pose the object already holds. `SceneObjectPosePanel` (`robotstudio.dock.pose`, title Pose)
+shows the selected object's name, the scene's reference frames, the six shared `PlacementEdit` fields and Ok / Reset;
+a finished field writes the document verb `RoboticsDocument::setObjectPose()` (the scene commits one content change,
+a device definition answers its sentence), a reference pick only restates the numbers, and Ok / Reset keep ONE
+baseline captured when the subject changes so a content refresh cannot turn Reset into a no-op (`P16`, `P17`). The
+reference-frame list - the world frame then every object's base frame - was extracted to `ReferenceFrames.hpp`, so the
+teaching panel's end-effector picker and this one cannot drift. Kit + GUI tests pin the path: a pose stated in a
+table's frame reaches the world through it, a no-op changes nothing, and a device document states why it has none.
+
 ### 9.2 Known Gaps and Backlog
 
 | Item | What | Trigger |
@@ -1994,6 +2043,11 @@ a fact read from, and a user may drag either afterwards.
   device, `rscell` a workcell) instead of mixing a subject and a container. The zip container and every kit signature
   are unchanged, so an existing `.rspkg` file migrates by renaming it; a `.rspkg` path is no longer accepted and
   `ROBOTSTUDIO_KIT_ABI_VERSION` stays `7u`.
+- Batch 57 adds a scene object's placement to the kit (`ObjectPose`, `objectPose()`, `setObjectPose()`) and
+  plugin-private surfaces (`SceneObjectPosePanel`, `ReferenceFrames`). A new struct and two functions change no
+  existing layout, signature or enum width, so `ROBOTSTUDIO_KIT_ABI_VERSION` stays `7u`; a saved workcell round-trips
+  unchanged because the edit writes the same `<origin>` the IO already stores. The teaching panel's reference list is
+  now built by the shared helper, and its visible list is unchanged.
 
 ## 10. References
 
@@ -2009,8 +2063,8 @@ a fact read from, and a user may drag either afterwards.
 - `src/apps/robotstudio/plugins/robotstudio/src/documents/` (`RoboticsDocument`, `DeviceDocument`, `WorkcellDocument`,
   `RoboticsDocumentTypes`, `DocumentPayloads`, `DocumentOpeners`, `CloseQuestion`), `scene/` (`SceneBuild`, `SceneRenderView`),
   `panels/` (`PanelBase`, `FactRow`, `ProductText`, `JointUnits`, `PanelIcons`, `JointSlider`, `WheelGuard`,
-  `PlacementEdit`, `SceneObjectTreePanel`, `SceneObjectInfoPanel`, `TeachingPanel`, `LinkListPanel`, `LinkInfoPanel`,
-  `MaterialListPanel`), `forms/` (`ProductInputForm`), `ribbon/`
+  `PlacementEdit`, `ReferenceFrames`, `SceneObjectTreePanel`, `SceneObjectInfoPanel`, `SceneObjectPosePanel`,
+  `TeachingPanel`, `LinkListPanel`, `LinkInfoPanel`, `MaterialListPanel`), `forms/` (`ProductInputForm`), `ribbon/`
   (`RobotStudioRibbon`, `RobotStudioBackstage`) - the one product input form (the framework's declaration form plus the
   open document's names), the six docks, their one subscription and selection rule, the one fact row they are built
   from, the one six-number placement input the joint pose and both geometry pages state, the one unit vocabulary a

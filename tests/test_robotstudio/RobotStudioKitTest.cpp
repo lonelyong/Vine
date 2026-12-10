@@ -1002,6 +1002,66 @@ TEST(RobotStudioKitTest, MountingReadsTheWorldFrameAndDetectsANoOpAndACycle)
     EXPECT_FALSE(cycle.reason.empty());
 }
 
+TEST(RobotStudioKitTest, ASceneObjectIsPlacedInAReferenceFrame)
+{
+    vn::robotics::workcell::Workcell cell;
+    ASSERT_TRUE(robotstudio::kit::addRigidObject(cell, std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"table"))).ok);
+    vn::robotics::workcell::SceneObject* table = cell.findObject(vn::String(u8"table"));
+    ASSERT_NE(nullptr, table);
+    ASSERT_TRUE(robotstudio::kit::addRigidObject(cell, std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"part")),
+                                                  table->baseFrame())
+                  .ok);
+    vn::robotics::workcell::SceneObject* part = cell.findObject(vn::String(u8"part"));
+    ASSERT_NE(nullptr, part);
+
+    vn::robotics::kinematics::State state;
+    state.setup(cell.worldFrame());
+
+    // The part hangs on the table at the table's origin; moved in the WORLD frame, the table takes its subtree with it.
+    robotstudio::kit::ObjectPose table_pose;
+    table_pose.reference    = cell.worldFrame();
+    table_pose.offset_mm    = { 100.0, 0.0, 0.0 };
+    table_pose.rotation_deg = { 0.0, 0.0, 90.0 };
+    const auto moved_table  = robotstudio::kit::setObjectPose(cell, vn::String(u8"table"), table_pose, state);
+    EXPECT_TRUE(moved_table.ok) << moved_table.reason.as_std_str();
+    EXPECT_TRUE(moved_table.changed);
+
+    const robotstudio::kit::ObjectPose part_world = robotstudio::kit::objectPose(*part, cell.worldFrame(), state);
+    EXPECT_NEAR(100.0, part_world.offset_mm.x, 1.0e-9);
+    EXPECT_NEAR(0.0, part_world.offset_mm.y, 1.0e-9);
+    EXPECT_NEAR(90.0, part_world.rotation_deg.z, 1.0e-9);
+    EXPECT_NEAR(0.0, robotstudio::kit::objectPose(*part, table->baseFrame(), state).offset_mm.x, 1.0e-9)
+      << "in the table's own frame the part still sits at its origin";
+
+    // A pose stated in the table's frame is the parent-relative transform the package stores.
+    robotstudio::kit::ObjectPose part_in_table;
+    part_in_table.reference = table->baseFrame();
+    part_in_table.offset_mm = { 10.0, 20.0, 30.0 };
+    const auto placed       = robotstudio::kit::setObjectPose(cell, vn::String(u8"part"), part_in_table, state);
+    EXPECT_TRUE(placed.ok) << placed.reason.as_std_str();
+    EXPECT_TRUE(placed.changed);
+    EXPECT_NEAR(10.0, part->baseFrame()->fixedTransform().translation.x, 1.0e-9);
+    EXPECT_EQ(table, part->parentObject()) << "a placement moves the object, it does not re-mount it";
+
+    // The same numbers again are a no-op: a surface that re-applies its field must not dirty the document.
+    const auto again = robotstudio::kit::setObjectPose(cell, vn::String(u8"part"), part_in_table, state);
+    EXPECT_TRUE(again.ok);
+    EXPECT_FALSE(again.changed);
+
+    // An unknown name and a frame of ANOTHER workcell are refused with a sentence.
+    const auto unknown = robotstudio::kit::setObjectPose(cell, vn::String(u8"nothing"), table_pose, state);
+    EXPECT_FALSE(unknown.ok);
+    EXPECT_FALSE(unknown.reason.empty());
+
+    vn::robotics::workcell::Workcell other;
+    ASSERT_TRUE(robotstudio::kit::addRigidObject(other, std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"foreign"))).ok);
+    robotstudio::kit::ObjectPose foreign_pose;
+    foreign_pose.reference = other.findObject(vn::String(u8"foreign"))->baseFrame();
+    const auto foreign     = robotstudio::kit::setObjectPose(cell, vn::String(u8"part"), foreign_pose, state);
+    EXPECT_FALSE(foreign.ok);
+    EXPECT_FALSE(foreign.reason.empty());
+}
+
 TEST(RobotStudioKitTest, ReadingAMeshFileNamesTheObjectOrAnswersWhyNot)
 {
     const std::filesystem::path path = tempFile("robotstudio-read-object.stl");

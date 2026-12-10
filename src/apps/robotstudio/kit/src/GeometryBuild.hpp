@@ -127,6 +127,25 @@ inline bool dimensionsPositive(const vn::math::Vec3d& size, std::uint8_t dimensi
 }
 
 /**
+ * @brief Whether two transforms state the same pose.
+ *
+ * @details
+ * - ONE EQUALITY RULE FOR EVERY EDIT THAT STATES A POSE: a joint edit and a scene object's placement both answer
+ *   "changed" from a posed comparison, so they ask this one function instead of each spelling the tolerance again
+ *   (`G1`). The translation and the three axes are compared, which is what an `Isometry3d` actually states.
+ *
+ * @param left  One transform.
+ * @param right The other transform.
+ * @return true when the translation and every rotation axis agree within `kPoseEpsilon`.
+ */
+inline bool samePose(const vn::math::Isometry3d& left, const vn::math::Isometry3d& right)
+{
+    return left.translation.isEqual(right.translation, kPoseEpsilon) &&
+           left.axisX().isEqual(right.axisX(), kPoseEpsilon) && left.axisY().isEqual(right.axisY(), kPoseEpsilon) &&
+           left.axisZ().isEqual(right.axisZ(), kPoseEpsilon);
+}
+
+/**
  * @brief Whether two vectors state the same numbers within the geometry tolerance.
  *
  * @details

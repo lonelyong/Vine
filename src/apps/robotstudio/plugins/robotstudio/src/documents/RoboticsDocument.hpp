@@ -136,6 +136,28 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
                                                           const vn::robotics::kinematics::Q& q, JointWrite write) = 0;
 
     /**
+     * @brief Places one scene object's base frame at a pose stated in a reference frame.
+     *
+     * @details
+     * - THE SCENE'S POSE EDIT, ONE VERB: the six numbers and the reference frame travel as the kit's `ObjectPose`, and
+     *   the kit composes them into the object's parent frame (`2.44`). A document that is not a workcell has no scene
+     *   object to place, so the family's default refuses; a scene commits one content change through its own edit rule
+     *   (`2.19`).
+     * - The pose is CONTENT for a scene (its package writes each object's origin), so this is a document verb a live
+     *   field calls, not a view-state write (`2.7`, `C8`).
+     *
+     * @param owner The scene object to place, in this document's vocabulary (a scene object's name).
+     * @param pose  The six numbers and the reference frame they are stated in.
+     * @return Whether the object moved, and the sentence to show when it did not.
+     */
+    [[nodiscard]] virtual kit::EditResult setObjectPose(const vn::String& owner, const kit::ObjectPose& pose)
+    {
+        static_cast<void>(owner);
+        static_cast<void>(pose);
+        return { false, false, vn::String(u8"this document holds no scene object to place") };
+    }
+
+    /**
      * @brief Appends one collision body to a rigid-body owner of THIS document.
      *
      * @details

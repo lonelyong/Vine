@@ -4,6 +4,8 @@
 #include <utility>
 #include <vector>
 
+#include <vine/math/Isometry3.hpp>
+#include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/workcell/Collision.hpp>
 #include <vine/robotics/workcell/Coordinate.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
@@ -45,6 +47,28 @@ vn::robotics::workcell::RigidObject* rigidObjectOf(vn::robotics::workcell::Workc
         return nullptr;
     }
     return rigid;
+}
+
+/**
+ * @brief The scene object a placement names, or the sentence that refused the name.
+ *
+ * @details
+ * - A placement moves ANY scene object's base frame - a device, a body or a coordinate - so it resolves the one class
+ *   all three share, unlike a body edit that must narrow to `RigidObject` (`2.42`, `G1`).
+ *
+ * @param cell        The workcell being edited.
+ * @param object_name The name to resolve.
+ * @param reason      Receives the refusal; empty when the object is returned.
+ * @return The object, or null with @p reason set.
+ */
+vn::robotics::workcell::SceneObject* sceneObjectOf(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                                   vn::String& reason)
+{
+    vn::robotics::workcell::SceneObject* const object = cell.findObject(object_name);
+    if (object == nullptr) {
+        reason = vn::String(u8"no object named '") + object_name + vn::String(u8"' exists");
+    }
+    return object;
 }
 
 } // namespace
@@ -158,6 +182,53 @@ EditResult mountObject(vn::robotics::workcell::Workcell& cell, vn::robotics::wor
     if (!cell.changeObjectParent(&object, target)) {
         return { false, false, vn::String(u8"the frame cannot hold this object") };
     }
+    return { true, true, {} };
+}
+
+ObjectPose objectPose(const vn::robotics::workcell::SceneObject& object,
+                      vn::raw_ptr<const vn::robotics::kinematics::Frame> reference,
+                      const vn::robotics::kinematics::State& state)
+{
+    ObjectPose pose;
+    pose.reference = reference;
+
+    const vn::math::Isometry3d tf = vn::robotics::kinematics::Frame::frameInFrame(object.baseFrame(), reference, state);
+    pose.offset_mm                = { tf.translation.x, tf.translation.y, tf.translation.z };
+    pose.rotation_deg             = detail::rotationOfPose(tf);
+    return pose;
+}
+
+EditResult setObjectPose(vn::robotics::workcell::Workcell& cell, const vn::String& object_name, const ObjectPose& pose,
+                         const vn::robotics::kinematics::State& state)
+{
+    if (pose.reference == nullptr) {
+        return { false, false, vn::String(u8"a pose needs a reference frame") };
+    }
+
+    vn::String                           reason;
+    vn::robotics::workcell::SceneObject* const object = sceneObjectOf(cell, object_name, reason);
+    if (object == nullptr) {
+        return { false, false, std::move(reason) };
+    }
+
+    // The reference is a frame of THIS workcell: the world frame answers no object, every other frame answers its owner.
+    if (pose.reference != cell.worldFrame() && cell.findObject(pose.reference) == nullptr) {
+        return { false, false, vn::String(u8"the reference frame is not part of this workcell") };
+    }
+
+    const vn::raw_ptr<vn::robotics::kinematics::Frame> parent = object->baseFrame()->parent();
+    if (parent == nullptr) {
+        return { false, false, vn::String(u8"the object has no parent frame to be placed in") };
+    }
+
+    // Stated in the reference, stored in the parent: the one composition this edit makes (`2.44`).
+    const vn::math::Isometry3d tf = vn::robotics::kinematics::Frame::frameInFrame(pose.reference, parent, state) *
+                                    detail::poseTransform(pose.offset_mm, pose.rotation_deg);
+    if (detail::samePose(object->baseFrame()->fixedTransform(), tf)) {
+        return { true, false, {} };
+    }
+
+    object->setBaseTransform(tf);
     return { true, true, {} };
 }
 

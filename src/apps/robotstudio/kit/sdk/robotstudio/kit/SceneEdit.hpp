@@ -8,6 +8,7 @@
 
 #include <vine/String.hpp>
 #include <vine/progress/ProgressRange.hpp>
+#include <vine/math/Vector3.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Device.hpp>
@@ -179,6 +180,73 @@ ROBOTSTUDIO_KIT_API EditResult renameObject(vn::robotics::workcell::Workcell& ce
  */
 ROBOTSTUDIO_KIT_API EditResult mountObject(vn::robotics::workcell::Workcell& cell, vn::robotics::workcell::SceneObject& object,
                                            vn::raw_ptr<vn::robotics::kinematics::Frame> parent);
+
+/**
+ * @brief A scene object's base frame as six numbers in a reference frame.
+ *
+ * @details
+ * - THE POSE A MOVER SHOWS: the object's base frame read in `reference`, as millimetres and an extrinsic-XYZ rotation
+ *   in degrees - the one pose convention `JointSpec` and `GeometryPlacement` state, so a mover and a joint cannot read
+ *   the same numbers differently (`G6`).
+ * - THE REFERENCE IS PART OF THE VALUE: the same object states different numbers in different frames, so a pose that
+ *   did not name its frame would be a second, undocumented convention (`G4`).
+ * - A reference is the workcell's world frame or any frame of one of its objects (a base frame, a link, a joint, a
+ *   device's end); `Workcell::worldFrame()` and `Workcell::allFrames()` are where a surface reads them.
+ */
+struct ROBOTSTUDIO_KIT_API ObjectPose {
+    /// The frame the numbers are read in and written against; never null in a value this kit produced.
+    vn::raw_ptr<const vn::robotics::kinematics::Frame> reference;
+    /// The object's base frame in `reference`, millimetres.
+    vn::math::Vec3d offset_mm{ 0.0, 0.0, 0.0 };
+    /// The object's base frame in `reference`, degrees, extrinsic XYZ (X applied first).
+    vn::math::Vec3d rotation_deg{ 0.0, 0.0, 0.0 };
+};
+
+/**
+ * @brief Reads one scene object's base frame as six numbers in a reference frame.
+ *
+ * @details
+ * - THE READ HALF of `setObjectPose()`: what a mover fills its fields with in the frame the user picked.
+ * - A reference frame that moves (a device's end frame, a joint) is composed through @p state, so the numbers are the
+ *   pose of the object's base frame in the frame AS THE SCENE CURRENTLY POSES IT (`G1`).
+ *
+ * @warning
+ * - Both frames must lie in one workcell frame tree; `Frame::frameInFrame()` refuses frames from different trees with
+ *   an exception, because a pose between two trees names no rigid motion. A caller reads `reference` from the object's
+ *   own workcell.
+ *
+ * @param object    The scene object to read; must be part of a workcell.
+ * @param reference The frame the numbers are stated in; must not be null.
+ * @param state     The scene state that poses any joint between the two frames.
+ * @return The object's base frame in @p reference, and that frame.
+ */
+ROBOTSTUDIO_KIT_API ObjectPose objectPose(const vn::robotics::workcell::SceneObject& object,
+                                          vn::raw_ptr<const vn::robotics::kinematics::Frame> reference,
+                                          const vn::robotics::kinematics::State& state);
+
+/**
+ * @brief Places one scene object's base frame at a pose stated in a reference frame.
+ *
+ * @details
+ * - ONE PLACEMENT, ONE CONTENT EDIT: the six numbers are composed through the reference frame into the object's PARENT
+ *   frame, so a surface may state a pose against the world, another object or a device frame while the workcell stores
+ *   the one transform its package writes (`G1`, `G13`).
+ * - The frame tree does not change, so a document commits one content change and the state stays as it is (`2.19`); a
+ *   move takes the object's whole subtree with it.
+ * - A pose that states what the object already holds answers `changed == false`, so a surface that re-applies its fields
+ *   does not dirty the document (`G4`).
+ * - The reference must be a frame of @p cell (the world frame or a frame of one of its objects), and the object must
+ *   belong to @p cell: a pose stated against a frame of another workcell would place the object in a tree it is not in
+ *   (`C12`).
+ *
+ * @param cell        The workcell being edited.
+ * @param object_name The scene object to place; a name no object answers is refused.
+ * @param pose        The six numbers and the reference frame they are stated in; a null reference is refused.
+ * @param state       The scene state that poses any joint between the reference and the object's parent.
+ * @return `changed == true` when the base frame moved, or the sentence that refused the placement.
+ */
+ROBOTSTUDIO_KIT_API EditResult setObjectPose(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
+                                             const ObjectPose& pose, const vn::robotics::kinematics::State& state);
 
 /**
  * @brief Appends one collision geometry to a scene rigid object's body.

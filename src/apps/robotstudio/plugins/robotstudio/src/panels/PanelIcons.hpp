@@ -22,6 +22,9 @@ inline constexpr const char8_t* kPropertiesPanelIcon = u8":/robotstudio/icons/pr
 /// The teaching panel: one joint's row, a slider and an exact value.
 inline constexpr const char8_t* kTeachingPanelIcon = u8":/robotstudio/icons/teaching.svg";
 
+/// The pose panel: the selected object's base frame in a reference frame.
+inline constexpr const char8_t* kPosePanelIcon = u8":/robotstudio/icons/pose.svg";
+
 /// The link list: the chain's links, one row each.
 inline constexpr const char8_t* kLinkListPanelIcon = u8":/robotstudio/icons/link_list.svg";
 

@@ -97,6 +97,21 @@ class WorkcellDocument final : public RoboticsDocument {
                                                    const vn::robotics::kinematics::Q& q, JointWrite write) override;
 
     /**
+     * @brief Places one scene object's base frame at a pose stated in a reference frame, committing one content change.
+     *
+     * @details
+     * - A pose changes no frame, so the state still fits the tree and this is a content edit (`2.19`); the pose is
+     *   content because the package writes every object's origin (`2.44`).
+     * - The kit resolves the object by name and refuses an unknown name, a foreign reference frame and a pose the
+     *   object already holds; this class only commits when the workcell changed.
+     *
+     * @param owner The scene object to place.
+     * @param pose  The six numbers and the reference frame they are stated in.
+     * @return The kit's answer; a change commits once.
+     */
+    [[nodiscard]] kit::EditResult setObjectPose(const vn::String& owner, const kit::ObjectPose& pose) override;
+
+    /**
      * @brief Appends one collision geometry to a rigid object of this scene, committing one content change.
      *
      * @details

@@ -95,6 +95,7 @@
 #include "DocumentOpeners.hpp"
 #include "DocumentPayloads.hpp"
 #include "SceneObjectInfoPanel.hpp"
+#include "SceneObjectPosePanel.hpp"
 #include "SceneRenderView.hpp"
 #include "SceneObjectTreePanel.hpp"
 #include "WorkcellDocument.hpp"
@@ -1016,6 +1017,128 @@ TEST(RobotStudioTest, TheSceneObjectInfoPanelReadsTheDocumentAndTheSelection)
     view->clearSelection();
     EXPECT_FALSE(panel.fieldVisible("Name"));
     EXPECT_EQ(QStringLiteral("2"), panel.valueText("Objects")) << "the document block stays";
+}
+
+TEST(RobotStudioTest, ThePosePanelPlacesTheSelectedObjectInAReferenceFrame)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::SceneObjectPosePanel panel;
+    panel.follow(documents, window);
+    EXPECT_EQ(QStringLiteral("— (no current document)"), panel.subjectText());
+    EXPECT_FALSE(panel.placementEditable());
+
+    auto* document = openWorkcellDocument(documents, cellWithMountedPart(), vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    EXPECT_EQ(QStringLiteral("No object selected"), panel.subjectText());
+    EXPECT_EQ(3, panel.referenceFrameCount()) << "the world frame and the two objects";
+    EXPECT_EQ(QStringLiteral("World"), panel.referenceFrameText(0));
+
+    auto* table = document->workcell()->findObject(vn::String(u8"table"));
+    auto* part  = document->workcell()->findObject(vn::String(u8"part"));
+    ASSERT_NE(nullptr, table);
+    ASSERT_NE(nullptr, part);
+
+    // The table placed in the world: one content change, and its subtree follows.
+    view->selectObject(table);
+    EXPECT_EQ(QStringLiteral("table"), panel.subjectText());
+    EXPECT_TRUE(panel.placementEditable());
+    ASSERT_FALSE(document->isDirty());
+    panel.setReferenceFrameIndex(0);
+    panel.setPlacement(vn::math::Vec3d(100.0, 0.0, 0.0), vn::math::Vec3d(0.0, 0.0, 90.0));
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_NEAR(100.0, vn::robotics::kinematics::Frame::frameInWorld(table->baseFrame(), document->state()).translation.x, 1.0e-9);
+    EXPECT_NEAR(100.0, vn::robotics::kinematics::Frame::frameInWorld(part->baseFrame(), document->state()).translation.x, 1.0e-9)
+      << "a placement takes the object's subtree with it";
+
+    // The selected part states its pose in the table's frame, so its numbers are not the world pose's.
+    view->selectObject(part);
+    EXPECT_EQ(QStringLiteral("part"), panel.subjectText());
+    int table_index = -1;
+    for (int index = 0; index < panel.referenceFrameCount(); ++index) {
+        if (panel.referenceFrameText(index) == QStringLiteral("table")) {
+            table_index = index;
+            break;
+        }
+    }
+    ASSERT_GE(table_index, 0);
+    panel.setReferenceFrameIndex(table_index);
+    EXPECT_NEAR(0.0, panel.placementOffset().x, 1.0e-9) << "the part sits at the table's origin";
+
+    // One finished field is one content edit; the kit composes the stated pose through the reference into the parent.
+    panel.setPlacement(vn::math::Vec3d(10.0, 20.0, 0.0), vn::math::Vec3d());
+    EXPECT_NEAR(10.0, part->baseFrame()->fixedTransform().translation.x, 1.0e-9);
+    const vn::math::Isometry3d part_world = vn::robotics::kinematics::Frame::frameInWorld(part->baseFrame(), document->state());
+    EXPECT_NEAR(80.0, part_world.translation.x, 1.0e-9) << "the table is at 100 mm and turned 90 degrees about Z";
+    EXPECT_NEAR(10.0, part_world.translation.y, 1.0e-9);
+
+    // Picking another reference restates the numbers and writes nothing.
+    const vn::math::Isometry3d stored = part->baseFrame()->fixedTransform();
+    panel.setReferenceFrameIndex(0);
+    EXPECT_TRUE(stored.translation.isEqual(part->baseFrame()->fixedTransform().translation, 1.0e-12))
+      << "a reference pick is a display choice, not an edit";
+    EXPECT_NEAR(80.0, panel.placementOffset().x, 1.0e-9) << "the same pose restated in the world frame";
+    EXPECT_NEAR(10.0, panel.placementOffset().y, 1.0e-9);
+
+    // Reset returns the object to the pose it had when it was selected - the table's origin.
+    panel.resetPlacement();
+    EXPECT_NEAR(0.0, part->baseFrame()->fixedTransform().translation.x, 1.0e-9);
+
+    // Ok records the current pose as the new baseline, so Reset returns to that pose instead.
+    panel.setPlacement(vn::math::Vec3d(5.0, 0.0, 0.0), vn::math::Vec3d());
+    EXPECT_NEAR(5.0, vn::robotics::kinematics::Frame::frameInWorld(part->baseFrame(), document->state()).translation.x, 1.0e-9);
+    panel.acceptPlacement();
+    panel.setPlacement(vn::math::Vec3d(50.0, 0.0, 0.0), vn::math::Vec3d());
+    EXPECT_NEAR(50.0, vn::robotics::kinematics::Frame::frameInWorld(part->baseFrame(), document->state()).translation.x, 1.0e-9);
+    panel.resetPlacement();
+    EXPECT_NEAR(5.0, vn::robotics::kinematics::Frame::frameInWorld(part->baseFrame(), document->state()).translation.x, 1.0e-9);
+}
+
+TEST(RobotStudioTest, ThePosePanelStatesWhyADeviceDocumentHasNoPose)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::SceneObjectPosePanel panel;
+    panel.follow(documents, window);
+
+    auto* document = openFixtureDevice(documents, "robotstudio-pose-device.rsdev");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    // A definition holds no scene object, so the panel says so instead of offering fields that could not write.
+    EXPECT_EQ(QStringLiteral("A pose belongs to a scene object, and a device definition holds none"), panel.subjectText());
+    EXPECT_FALSE(panel.placementEditable());
+    EXPECT_EQ(0, panel.referenceFrameCount());
 }
 
 TEST(RobotStudioTest, CreatingADeviceStatesItsKind)

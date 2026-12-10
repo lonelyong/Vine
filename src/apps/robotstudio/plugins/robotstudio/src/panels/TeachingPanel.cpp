@@ -724,27 +724,19 @@ void TeachingPanel::fillSolutions(int device, const std::vector<vn::robotics::ki
 
 void TeachingPanel::rebuildReferenceFrames(const SceneSource& source)
 {
-    const vn::robotics::kinematics::Frame* previous = currentReferenceFrame();
+    const vn::raw_ptr<const vn::robotics::kinematics::Frame> previous = currentReferenceFrame();
+    const std::vector<ReferenceFrame>                         frames   = referenceFrames(source);
 
     const QSignalBlocker blocker(ui_->ReferenceCombo);
     ui_->ReferenceCombo->clear();
-    reference_frames_.clear();
-
-    if (source.root != nullptr) {
-        ui_->ReferenceCombo->addItem(productText(vn::appfw::translate(u8"robotstudio", u8"World")));
-        reference_frames_.push_back(source.root);
+    for (const ReferenceFrame& entry : frames) {
+        ui_->ReferenceCombo->addItem(entry.label);
     }
-    for (const vn::raw_ptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
-        if (object == nullptr) {
-            continue;
-        }
-        ui_->ReferenceCombo->addItem(productText(object->name()));
-        reference_frames_.push_back(object->baseFrame());
-    }
+    reference_frames_ = frames;
 
     int selected = 0;
     for (int index = 0; index < static_cast<int>(reference_frames_.size()); ++index) {
-        if (reference_frames_[static_cast<std::size_t>(index)] == previous) {
+        if (reference_frames_[static_cast<std::size_t>(index)].frame == previous) {
             selected = index;
             break;
         }
@@ -823,7 +815,7 @@ const vn::robotics::kinematics::Frame* TeachingPanel::currentReferenceFrame() co
 {
     const int index = ui_->ReferenceCombo->currentIndex();
     return index >= 0 && index < static_cast<int>(reference_frames_.size())
-             ? reference_frames_[static_cast<std::size_t>(index)]
+             ? reference_frames_[static_cast<std::size_t>(index)].frame
              : nullptr;
 }
 

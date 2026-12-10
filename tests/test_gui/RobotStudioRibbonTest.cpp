@@ -400,8 +400,9 @@ TEST(RobotStudioRibbonTest, EveryPanelPictureResolves)
     // A path that no longer names a file in res/robotstudio.qrc is a toggle with a blank picture, which no case above
     // would see: it sets the icon the plugin names and the plugin's own path is what this case checks.
     for (const char8_t* path : { robotstudio::kStructurePanelIcon, robotstudio::kPropertiesPanelIcon,
-                                 robotstudio::kTeachingPanelIcon, robotstudio::kLinkListPanelIcon,
-                                 robotstudio::kLinkInfoPanelIcon, robotstudio::kMaterialListPanelIcon }) {
+                                 robotstudio::kTeachingPanelIcon, robotstudio::kPosePanelIcon,
+                                 robotstudio::kLinkListPanelIcon, robotstudio::kLinkInfoPanelIcon,
+                                 robotstudio::kMaterialListPanelIcon }) {
         const QIcon icon(QString::fromUtf8(reinterpret_cast<const char*>(path)));
         EXPECT_FALSE(icon.isNull()) << "the panel picture " << reinterpret_cast<const char*>(path)
                                     << " is not in res/robotstudio.qrc";
