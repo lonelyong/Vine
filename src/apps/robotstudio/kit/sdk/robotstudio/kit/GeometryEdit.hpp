@@ -235,8 +235,8 @@ ROBOTSTUDIO_KIT_API ShapeBuild readShapeFile(const vn::String& file, vn::progres
  * @brief Reads a stored shape's dimensions in millimetres, when its row states them.
  *
  * @param shape The stored shape; borrowed.
- * @return The full dimensions (box width/height/depth, cylinder radius/height, sphere radius), or nothing for a kind
- *         whose geometry is not a primitive this build states.
+ * @return The full dimensions (box width/height/depth, cylinder or cone radius/height, sphere radius, ellipsoid
+ *         semi-axes), or nothing for a kind whose geometry is not a primitive this build states.
  */
 ROBOTSTUDIO_KIT_API std::optional<vn::math::Vec3d> geometrySize(const vn::models::Shape& shape);
 

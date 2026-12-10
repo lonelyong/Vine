@@ -238,6 +238,45 @@ ROBOTSTUDIO_KIT_API DefinitionEdit setLinkParent(const vn::robotics::workcell::D
                                                  const vn::String& parent_name);
 
 /**
+ * @brief Replaces the definition's metadata as one value.
+ *
+ * @details
+ * - THE METADATA IS ONE VALUE, NOT A SET OF SETTERS: a caller reads `Device::metadata()`, changes the fields it edits
+ *   and states the whole struct back, so a field the caller does not know about (a timestamp, the length unit the loader
+ *   normalized) survives instead of being reset by omission (`G1`, `G4`).
+ * - Any string is accepted: the device package stores the metadata verbatim (`XmlIOBase::exportDeviceMetadata`), and
+ *   this edit does not invent an identity rule the file format does not have (`G4`). The device's DISPLAY name - the
+ *   scene object's name - is not this field and is not touched.
+ * - The recorded IK solver type travels with the metadata: `MotionDevice::init()` applies it when the edit's definition
+ *   is installed, so the choice takes effect on the installed device, not only after a re-open (`2.45`).
+ * - Stating what the definition already carries answers `changed == false`.
+ *
+ * @param device   The device whose definition is edited; borrowed and never modified.
+ * @param metadata The complete metadata to store.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit setMetadata(const vn::robotics::workcell::Device& device,
+                                               const vn::robotics::workcell::DeviceMetadata& metadata);
+
+/**
+ * @brief Replaces the definition's additional (misc) parameter map as one value.
+ *
+ * @details
+ * - The map is the file's `<additional_parameters>` block, written verbatim and never parsed: a tool or a customer
+ *   stores strings there, so the edit checks only the one thing the file format cannot represent - an empty key - and
+ *   leaves every value untouched (`G4`).
+ * - Replacing the whole map is the one rule: a second "set one key" verb would be a second way to state the same map,
+ *   and the panel that edits it already holds every row (`G1`).
+ * - Stating the map the definition already carries answers `changed == false`.
+ *
+ * @param device     The device whose definition is edited; borrowed and never modified.
+ * @param parameters The complete key/value map to store; a key must be non-empty.
+ * @return The new definition, or the sentence that refused the edit.
+ */
+ROBOTSTUDIO_KIT_API DefinitionEdit setAdditionalParameters(
+  const vn::robotics::workcell::Device& device, const vn::robotics::workcell::DeviceData::AdditionalParameters& parameters);
+
+/**
  * @brief Appends one collision geometry to a link's rigid body.
  *
  * @details

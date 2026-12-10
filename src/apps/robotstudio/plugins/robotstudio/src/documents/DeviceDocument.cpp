@@ -119,6 +119,20 @@ kit::EditResult DeviceDocument::setVisual(const vn::String& owner, std::size_t v
     });
 }
 
+kit::EditResult DeviceDocument::setMetadata(const vn::robotics::workcell::DeviceMetadata& metadata)
+{
+    return applyDefinitionEdit(
+      [&](const vn::robotics::workcell::Device& definition) { return kit::setMetadata(definition, metadata); });
+}
+
+kit::EditResult DeviceDocument::setAdditionalParameters(
+  const vn::robotics::workcell::DeviceData::AdditionalParameters& parameters)
+{
+    return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+        return kit::setAdditionalParameters(definition, parameters);
+    });
+}
+
 kit::EditResult DeviceDocument::installDefinition(std::unique_ptr<vn::robotics::workcell::DeviceData> definition)
 {
     if (device_ == nullptr || definition == nullptr) {

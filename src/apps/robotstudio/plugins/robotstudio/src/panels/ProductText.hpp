@@ -4,6 +4,7 @@
 
 #include <vine/String.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
+#include <vine/robotics/kinematics/KinematicsBase.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 
 namespace robotstudio
@@ -71,5 +72,18 @@ QString jointKindText(const vn::robotics::kinematics::Frame& joint);
  * @return The translated label; "Other" for a kind this product has no word for.
  */
 QString deviceKindText(vn::robotics::workcell::DeviceKind kind);
+
+/**
+ * @brief The product's word for one inverse-kinematics solver type.
+ *
+ * @details
+ * - ONE SPELLING PER SOLVER: the device information page lists the types a definition may record, so the entries and
+ *   any other surface that names a solver read this switch instead of writing the three words again (`G1`, `G6`).
+ * - `None` is the model's "no preference recorded", not a solver; the word says so rather than inventing a name.
+ *
+ * @param type The solver type the model stores.
+ * @return The translated label.
+ */
+QString ikSolverText(vn::robotics::kinematics::IKSolverType type);
 
 } // namespace robotstudio

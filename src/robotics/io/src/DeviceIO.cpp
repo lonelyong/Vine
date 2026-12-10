@@ -264,20 +264,15 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
         throw std::runtime_error(std::string("DeviceIO::parseDeviceInternal, failed to initialize the device: ") + e.what());
     }
 
-    // Restore the default IK solver when one is recorded in the metadata. The recorded type is a PREFERENCE: an
-    // analytic solver whose structural preconditions this chain does not meet reports itself invalid, and keeping it
-    // would leave the device with no IK at all even though the numeric solver reaches the same poses.
+    // `MotionDevice::init()` applies the metadata's recorded solver preference, so the loader only STATES when that
+    // preference could not be honoured: a warning is the loader's fact, the fallback is the model's rule.
     if (const auto motion = dynamic_cast<workcell::MotionDevice*>(dev.get())) {
         const kinematics::IKSolverType recorded = motion->metadata().ik_solver_type;
-        if (motion->kinematics() && recorded != kinematics::IKSolverType::None) {
-            motion->kinematics()->setIKSolverType(recorded);
-            const kinematics::IKSolver* solver = motion->kinematics()->ikSolver();
-            if (recorded != kinematics::IKSolverType::Iterative && (solver == nullptr || !solver->isValid())) {
-                detail::appendWarning(ctx.msgs,
-                                      "DeviceIO::parseDeviceInternal, the recorded analytic IK solver does not fit "
-                                      "the chain; using the iterative solver.");
-                motion->kinematics()->setIKSolverType(kinematics::IKSolverType::Iterative);
-            }
+        if (motion->kinematics() && recorded != kinematics::IKSolverType::None &&
+            motion->kinematics()->ikSolverType() != recorded) {
+            detail::appendWarning(ctx.msgs,
+                                  "DeviceIO::parseDeviceInternal, the recorded analytic IK solver does not fit "
+                                  "the chain; using the iterative solver.");
         }
     }
     dev->setName(dev->metadata().name);

@@ -9,7 +9,9 @@
 #include <vine/io/IoError.hpp>
 #include <vine/meshio/MeshLoader.hpp>
 #include <vine/models/Box.hpp>
+#include <vine/models/Cone.hpp>
 #include <vine/models/Cylinder.hpp>
+#include <vine/models/Ellipsoid.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/Sphere.hpp>
 #include <vine/robotics/workcell/Collision.hpp>
@@ -91,6 +93,43 @@ ShapeBuild buildSphere(const GeometrySource& source, vn::progress::ProgressRange
 }
 
 /**
+ * @brief Builds one cone from its base radius and height.
+ *
+ * @param source  The source; `size_mm.x` is the base radius and `size_mm.y` the height.
+ * @param portion Unused: a primitive reads no file.
+ * @return The cone, or the refusal.
+ */
+ShapeBuild buildCone(const GeometrySource& source, vn::progress::ProgressRange portion)
+{
+    (void)portion;
+    if (!detail::dimensionsPositive(source.size_mm, kDimensionX | kDimensionY)) {
+        return { {}, vn::String(u8"a cone needs a positive radius and height") };
+    }
+    return { vn::make_intrusive<vn::models::Cone>(static_cast<float>(source.size_mm.x),
+                                                  static_cast<float>(source.size_mm.y)),
+             {} };
+}
+
+/**
+ * @brief Builds one ellipsoid from its three semi-axes.
+ *
+ * @param source  The source; `size_mm` is the semi-axes along X, Y and Z.
+ * @param portion Unused: a primitive reads no file.
+ * @return The ellipsoid, or the refusal.
+ */
+ShapeBuild buildEllipsoid(const GeometrySource& source, vn::progress::ProgressRange portion)
+{
+    (void)portion;
+    if (!detail::dimensionsPositive(source.size_mm, kDimensionX | kDimensionY | kDimensionZ)) {
+        return { {}, vn::String(u8"an ellipsoid needs positive radii") };
+    }
+    return { vn::make_intrusive<vn::models::Ellipsoid>(static_cast<float>(source.size_mm.x),
+                                                       static_cast<float>(source.size_mm.y),
+                                                       static_cast<float>(source.size_mm.z)),
+             {} };
+}
+
+/**
  * @brief Builds one mesh from the file the source names.
  *
  * @param source  The source; `file` is read.
@@ -151,6 +190,36 @@ std::optional<vn::math::Vec3d> sizeOfSphere(const vn::models::Shape& shape)
 }
 
 /**
+ * @brief The stored dimensions of a cone, or nothing when the shape is not a cone.
+ *
+ * @param shape The stored shape.
+ * @return Base radius, height, 0; or nothing.
+ */
+std::optional<vn::math::Vec3d> sizeOfCone(const vn::models::Shape& shape)
+{
+    const auto* const cone = dynamic_cast<const vn::models::Cone*>(&shape);
+    if (cone == nullptr) {
+        return std::nullopt;
+    }
+    return vn::math::Vec3d(cone->radius(), cone->height(), 0.0);
+}
+
+/**
+ * @brief The stored dimensions of an ellipsoid, or nothing when the shape is not an ellipsoid.
+ *
+ * @param shape The stored shape.
+ * @return The three semi-axes; or nothing.
+ */
+std::optional<vn::math::Vec3d> sizeOfEllipsoid(const vn::models::Shape& shape)
+{
+    const auto* const ellipsoid = dynamic_cast<const vn::models::Ellipsoid*>(&shape);
+    if (ellipsoid == nullptr) {
+        return std::nullopt;
+    }
+    return vn::math::Vec3d(ellipsoid->radiusX(), ellipsoid->radiusY(), ellipsoid->radiusZ());
+}
+
+/**
  * @brief The one grammar table: every kind this build can create, in surface order.
  *
  * @return The rows; the storage lives for the program's lifetime.
@@ -163,6 +232,9 @@ const std::vector<GeometryTypeInfo>& table()
         { vn::models::Cylinder::desc(), vn::String(u8"cylinder"), {}, kDimensionX | kDimensionY, buildCylinder,
           sizeOfCylinder },
         { vn::models::Sphere::desc(), vn::String(u8"sphere"), {}, kDimensionX, buildSphere, sizeOfSphere },
+        { vn::models::Cone::desc(), vn::String(u8"cone"), {}, kDimensionX | kDimensionY, buildCone, sizeOfCone },
+        { vn::models::Ellipsoid::desc(), vn::String(u8"ellipsoid"), {}, kDimensionX | kDimensionY | kDimensionZ,
+          buildEllipsoid, sizeOfEllipsoid },
         { vn::models::Mesh::desc(), vn::String(u8"mesh"), std::span<const vn::String>(mesh_extensions), 0, buildMesh,
           nullptr },
     };

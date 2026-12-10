@@ -62,4 +62,17 @@ QString deviceKindText(vn::robotics::workcell::DeviceKind kind)
     }
 }
 
+QString ikSolverText(vn::robotics::kinematics::IKSolverType type)
+{
+    switch (type) {
+        case vn::robotics::kinematics::IKSolverType::Pieper:
+            return QStringLiteral("Pieper");
+        case vn::robotics::kinematics::IKSolverType::Iterative:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Iterative"));
+        case vn::robotics::kinematics::IKSolverType::None:
+        default:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"None"));
+    }
+}
+
 } // namespace robotstudio

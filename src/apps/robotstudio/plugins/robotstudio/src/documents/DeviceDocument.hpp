@@ -219,6 +219,29 @@ class DeviceDocument final : public RoboticsDocument {
                                            const kit::GeometryPlacement& placement) override;
 
     /**
+     * @brief Replaces this definition's metadata and installs the result.
+     *
+     * @details
+     * - `kit::setMetadata()` applied through `applyDefinitionEdit()`: the metadata is definition content, so the edit
+     *   produces a complete new definition and the document announces one content change (`2.16`, `2.45`).
+     * - The install also re-applies the recorded IK solver preference to the rebuilt kinematics, so a solver the panel
+     *   changes takes effect on the installed device.
+     *
+     * @param metadata The complete metadata to store.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult setMetadata(const vn::robotics::workcell::DeviceMetadata& metadata) override;
+
+    /**
+     * @brief Replaces this definition's additional parameters and installs the result.
+     *
+     * @param parameters The complete key/value map to store.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult
+    setAdditionalParameters(const vn::robotics::workcell::DeviceData::AdditionalParameters& parameters) override;
+
+    /**
      * @brief Installs a complete definition, re-poses the state and announces one content change.
      *
      * @details

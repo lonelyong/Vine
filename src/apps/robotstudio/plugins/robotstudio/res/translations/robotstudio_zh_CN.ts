@@ -392,8 +392,44 @@
         <translation>型号</translation>
     </message>
     <message>
-        <source>Identity</source>
-        <translation>标识</translation>
+        <source>Device type</source>
+        <translation>设备类型</translation>
+    </message>
+    <message>
+        <source>IK type</source>
+        <translation>IK 类型</translation>
+    </message>
+    <message>
+        <source>Created</source>
+        <translation>创建时间</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>修改时间</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>元数据</translation>
+    </message>
+    <message>
+        <source>Key</source>
+        <translation>键</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>值</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>参数</translation>
+    </message>
+    <message>
+        <source>ID</source>
+        <translation>ID</translation>
+    </message>
+    <message>
+        <source>Description</source>
+        <translation>描述</translation>
     </message>
     <message>
         <source>Serial number</source>
@@ -404,8 +440,16 @@
         <translation>制造商</translation>
     </message>
     <message>
+        <source>Author</source>
+        <translation>作者</translation>
+    </message>
+    <message>
         <source>Version</source>
         <translation>版本</translation>
+    </message>
+    <message>
+        <source>Duplicate parameter keys are not allowed.</source>
+        <translation>不允许重复的参数键。</translation>
     </message>
     <message>
         <source>Coordinate</source>
@@ -452,6 +496,14 @@
         <translation>其他</translation>
     </message>
     <message>
+        <source>Iterative</source>
+        <translation>迭代</translation>
+    </message>
+    <message>
+        <source>None</source>
+        <translation>无</translation>
+    </message>
+    <message>
         <source>Scene Object Tree</source>
         <translation>场景对象树</translation>
     </message>
@@ -470,6 +522,10 @@
     <message>
         <source>Link Information</source>
         <translation>连杆信息</translation>
+    </message>
+    <message>
+        <source>Device Information</source>
+        <translation>设备信息</translation>
     </message>
     <message>
         <source>Add link</source>
@@ -806,6 +862,10 @@
     <message>
         <source>Remove</source>
         <translation>移除</translation>
+    </message>
+    <message>
+        <source>Pick colour…</source>
+        <translation>选择颜色…</translation>
     </message>
     <message>
         <source>Not a colour material</source>

@@ -129,6 +129,27 @@ bool isUnitColor(const vn::Colorf& color)
     return in_range(color.r) && in_range(color.g) && in_range(color.b) && in_range(color.a);
 }
 
+/**
+ * @brief Whether two metadata values state the same definition facts.
+ *
+ * @details
+ * - Every field is compared, including the timestamps and the normalized length unit the caller did not edit: a
+ *   metadata edit that changes one field must not answer "unchanged" because only the edited one was tested (`G1`).
+ *
+ * @param left  One value.
+ * @param right The other value.
+ * @return true when every field is equal.
+ */
+bool sameMetadata(const vn::robotics::workcell::DeviceMetadata& left,
+                  const vn::robotics::workcell::DeviceMetadata& right)
+{
+    return left.id == right.id && left.name == right.name && left.description == right.description &&
+           left.sn == right.sn && left.manufacturer == right.manufacturer && left.model == right.model &&
+           left.author == right.author && left.version == right.version && left.create_time == right.create_time &&
+           left.modified_time == right.modified_time && left.length_unit == right.length_unit &&
+           left.ik_solver_type == right.ik_solver_type;
+}
+
 } // namespace
 
 DefinitionEdit addLink(const vn::robotics::workcell::Device& device, const LinkSpec& spec)
@@ -582,6 +603,40 @@ DefinitionEdit setLinkParent(const vn::robotics::workcell::Device& device, const
     }
 
     carrier->setParentLink(parent);
+    return draft.take();
+}
+
+DefinitionEdit setMetadata(const vn::robotics::workcell::Device& device,
+                           const vn::robotics::workcell::DeviceMetadata& metadata)
+{
+    Draft draft(device);
+    vn::robotics::workcell::DeviceData& data = draft.data();
+    if (sameMetadata(data.metadata, metadata)) {
+        return draft.unchanged();
+    }
+
+    data.metadata = metadata;
+    return draft.take();
+}
+
+DefinitionEdit setAdditionalParameters(const vn::robotics::workcell::Device& device,
+                                       const vn::robotics::workcell::DeviceData::AdditionalParameters& parameters)
+{
+    // The file format writes a parameter as `<string name="..."/>`, so an unnamed one cannot be represented; every
+    // value is stored verbatim.
+    for (const auto& entry : parameters) {
+        if (entry.first.empty()) {
+            return refuse(vn::String(u8"a parameter needs a key"));
+        }
+    }
+
+    Draft draft(device);
+    vn::robotics::workcell::DeviceData& data = draft.data();
+    if (data.additional_parameters == parameters) {
+        return draft.unchanged();
+    }
+
+    data.additional_parameters = parameters;
     return draft.take();
 }
 

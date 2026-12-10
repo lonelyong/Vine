@@ -70,16 +70,6 @@ vn::String SceneObjectInfoPanel::captionOf(Field field)
             return vn::appfw::translate(u8"robotstudio", u8"Name");
         case Field::Kind:
             return vn::appfw::translate(u8"robotstudio", u8"Kind");
-        case Field::Model:
-            return vn::appfw::translate(u8"robotstudio", u8"Model");
-        case Field::Identity:
-            return vn::appfw::translate(u8"robotstudio", u8"Identity");
-        case Field::Serial:
-            return vn::appfw::translate(u8"robotstudio", u8"Serial number");
-        case Field::Manufacturer:
-            return vn::appfw::translate(u8"robotstudio", u8"Manufacturer");
-        case Field::Version:
-            return vn::appfw::translate(u8"robotstudio", u8"Version");
         case Field::Links:
             return vn::appfw::translate(u8"robotstudio", u8"Links");
         case Field::Joints:
@@ -171,13 +161,6 @@ void SceneObjectInfoPanel::rebuild()
     if (const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(object)) {
         const kit::DeviceSummary summary = kit::deviceSummary(*device);
         setField(Field::Kind, deviceKindText(summary.kind));
-        setField(Field::Model, device->modelName());
-
-        const vn::robotics::workcell::DeviceMetadata& metadata = device->metadata();
-        setField(Field::Identity, metadata.id);
-        setField(Field::Serial, metadata.sn);
-        setField(Field::Manufacturer, metadata.manufacturer);
-        setField(Field::Version, metadata.version);
 
         setField(Field::Links, summary.link_count);
         setField(Field::Joints, summary.joint_count);

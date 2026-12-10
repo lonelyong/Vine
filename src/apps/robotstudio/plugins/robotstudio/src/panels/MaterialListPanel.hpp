@@ -54,6 +54,9 @@ namespace robotstudio
  *   colour leaves the same row selected.
  * - A row's swatch is the one way to tell colours apart at a glance; a non-colour material shows no swatch and its
  *   Apply is disabled, because one RGBA field cannot state it (`P12`).
+ * - THE COLOUR PICKER FILLS, IT DOES NOT WRITE: "Pick colour…" takes the system picker's RGBA answer into the four
+ *   fields and leaves Apply as the one write, so a picked colour a user abandons never reaches the definition and one
+ *   gesture stays one command (`G3`, `G4`).
  */
 class MaterialListPanel final : public PanelBase {
   public:

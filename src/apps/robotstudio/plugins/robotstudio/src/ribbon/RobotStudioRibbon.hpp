@@ -26,12 +26,13 @@ namespace robotstudio
  * @brief The product's panels, one list per subject they show.
  *
  * @details
- * - A panel's subject is the document (`2.26`), and the six panels do not share one: Properties reports the open
- *   document itself, Link List / Link Information / Materials show ONE DEVICE (a device document's definition, or a
- *   scene's selected instance), and the Scene Object Tree and Teaching are the scene's - its objects, its motion. The
- *   View page states that as three groups, so a band names what its buttons show (`2.32`, `G12`).
+ * - A panel's subject is the document (`2.26`), and the panels do not share one: Properties reports the open
+ *   document itself, Link List / Link Information / Materials / Device Information show ONE DEVICE (a device
+ *   document's definition, or a scene's selected instance), and the Scene Object Tree and Teaching are the scene's -
+ *   its objects, its motion. The View page states that as three groups, so a band names what its buttons show
+ *   (`2.32`, `G12`).
  * - The grouping is stated where each panel is named - the plugin - because it is the PANEL's own subject: a document
- *   type does not decide it, since four of the six panels show content for a device document AND a scene (`2.26`
+ *   type does not decide it, since five of the eight panels show content for a device document AND a scene (`2.26`
  *   boundary).
  * - A list may hold a null panel: docking refuses a taken id or a window without a dock area, and a group whose
  *   panels all failed is not added.

@@ -7,6 +7,7 @@
 
 #include <QAction>
 #include <QColor>
+#include <QColorDialog>
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QIcon>
@@ -110,6 +111,11 @@ MaterialListPanel::MaterialListPanel(QWidget* parent)
     grid->addWidget(apply_, 1, 5);
     remove_ = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Remove")), form);
     grid->addWidget(remove_, 2, 5);
+
+    // The picker only FILLS the four fields; Apply still states the colour, so one gesture is one command and a
+    // picked colour a user abandons never reaches the definition.
+    auto* pick = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Pick colour…")), form);
+    grid->addWidget(pick, 2, 1, 1, 4);
     root->addWidget(form);
 
     QObject::connect(list_, &QTreeWidget::currentItemChanged, list_,
@@ -120,6 +126,19 @@ MaterialListPanel::MaterialListPanel(QWidget* parent)
     QObject::connect(add_, &QPushButton::clicked, add_, [this] { addMaterial(); });
     QObject::connect(apply_, &QPushButton::clicked, apply_, [this] { applyColor(); });
     QObject::connect(remove_, &QPushButton::clicked, remove_, [this] { removeSelected(); });
+    QObject::connect(pick, &QPushButton::clicked, pick, [this] {
+        const QColor current(red_->value(), green_->value(), blue_->value(), alpha_->value());
+        const QColor chosen = QColorDialog::getColor(current, impl<QWidget>(),
+                                                     productText(vn::appfw::translate(u8"robotstudio", u8"Pick colour…")),
+                                                     QColorDialog::ShowAlphaChannel);
+        if (!chosen.isValid()) {
+            return;
+        }
+        red_->setValue(chosen.red());
+        green_->setValue(chosen.green());
+        blue_->setValue(chosen.blue());
+        alpha_->setValue(chosen.alpha());
+    });
 
     rebuild();
 }

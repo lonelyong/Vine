@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -13,15 +14,23 @@
 #include <vine/Colorf.hpp>
 #include <vine/String.hpp>
 #include <vine/intrusive_ptr.hpp>
+#include <vine/math/Isometry3.hpp>
+#include <vine/math/Math.hpp>
+#include <vine/math/Point3.hpp>
+#include <vine/math/Quaternion.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Cone.hpp>
 #include <vine/models/Cylinder.hpp>
+#include <vine/models/Ellipsoid.hpp>
 #include <vine/models/PhongMaterial.hpp>
+#include <vine/models/PointCloud.hpp>
 #include <vine/models/Sphere.hpp>
 #include <vine/models/TriangleMesh.hpp>
+#include <vine/robotics/kinematics/DofInfo.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
+#include <vine/robotics/kinematics/KinematicsBase.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Coordinate.hpp>
 #include <vine/robotics/workcell/Joint.hpp>
@@ -145,6 +154,70 @@ const vn::robotics::workcell::Joint* carrierOf(const vn::robotics::workcell::Dev
         }
     }
     return nullptr;
+}
+
+/**
+ * @brief Builds one revolute dof from the MDH frame `Rot_x(alpha)·Trans_x(a)·Trans_z(d)`.
+ *
+ * @details
+ * - The origin is the joint's fixed transform at zero, so a chain built from a DH table is exactly the structure
+ *   `SerialKinematics` reads and the analytic solver validates (`2.45`).
+ *
+ * @param alpha Twist about X, in radians.
+ * @param a     Link length along X.
+ * @param d     Offset along Z.
+ * @return The degree of freedom.
+ */
+vn::robotics::kinematics::DofInfo mdhDof(double alpha, double a, double d)
+{
+    vn::robotics::kinematics::DofInfo dof;
+    dof.type                    = vn::robotics::kinematics::DofType::RevoluteJoint;
+    const double sin_alpha      = std::sin(alpha);
+    const double cos_alpha      = std::cos(alpha);
+    dof.axis                    = vn::math::Vec3d(0.0, -sin_alpha, cos_alpha);
+    dof.origin                  = vn::math::Isometry3d(
+      vn::math::Point3d(a, -d * sin_alpha, d * cos_alpha),
+      vn::math::Quatd(std::sin(alpha * 0.5), 0.0, 0.0, std::cos(alpha * 0.5)));
+    dof.lower = -3.0;
+    dof.upper = 3.0;
+    return dof;
+}
+
+/// A six-revolute chain whose structure the analytic (Pieper) solver accepts: the DH table the core suite's case uses.
+std::unique_ptr<vn::robotics::workcell::MotionDevice> deviceWithSixAxes()
+{
+    struct Axis {
+        double alpha;
+        double a;
+        double d;
+    };
+    const Axis axes[6] = {
+        { 0.0, 0.0, 0.0 },
+        { -vn::math::PI_HALF, 0.15, 0.0 },
+        { 0.0, 1.0, 0.0 },
+        { -vn::math::PI_HALF, 0.0, 0.5 },
+        { vn::math::PI_HALF, 0.0, 0.0 },
+        { vn::math::PI_HALF, 0.0, 0.2 },
+    };
+    const char8_t* const names[7] = { u8"base", u8"l1", u8"l2", u8"l3", u8"l4", u8"l5", u8"l6" };
+
+    auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
+    for (const char8_t* name : names) {
+        data->links.push_back(std::make_unique<vn::robotics::workcell::Link>(vn::String(name)));
+    }
+    for (int index = 0; index < 6; ++index) {
+        auto joint =
+          std::make_unique<vn::robotics::workcell::Joint>(vn::robotics::kinematics::FrameType::RevoluteJoint);
+        joint->setName(vn::String(u8"j") + vn::String::number(index + 1));
+        joint->setParentLink(data->links[static_cast<std::size_t>(index)].get());
+        joint->setChildLink(data->links[static_cast<std::size_t>(index) + 1].get());
+        joint->setDofInfos({ mdhDof(axes[index].alpha, axes[index].a, axes[index].d) });
+        data->joints.push_back(std::move(joint));
+    }
+
+    auto device = std::make_unique<vn::robotics::workcell::MotionDevice>(vn::String(u8"six"));
+    device->init(std::move(data));
+    return device;
 }
 
 } // namespace
@@ -817,7 +890,7 @@ TEST(RobotStudioKitTest, ADeviceJoinsASceneAndATakenNameIsRefused)
 TEST(RobotStudioKitTest, EveryGeometryKindIsOneRowAndTheModelClassIsItsIdentity)
 {
     const std::span<const robotstudio::kit::GeometryTypeInfo> rows = robotstudio::kit::geometryTypes();
-    ASSERT_EQ(4u, rows.size());
+    ASSERT_EQ(6u, rows.size());
 
     for (const robotstudio::kit::GeometryTypeInfo& row : rows) {
         EXPECT_NE(nullptr, row.type) << "a row is keyed by the model's own descriptor";
@@ -831,18 +904,134 @@ TEST(RobotStudioKitTest, EveryGeometryKindIsOneRowAndTheModelClassIsItsIdentity)
     EXPECT_TRUE(rows[0].token == vn::String(u8"box"));
     EXPECT_TRUE(rows[1].token == vn::String(u8"cylinder"));
     EXPECT_TRUE(rows[2].token == vn::String(u8"sphere"));
-    EXPECT_TRUE(rows[3].token == vn::String(u8"mesh"));
-    EXPECT_FALSE(rows[3].file_extensions.empty()) << "a file row states the picker's extensions";
-    EXPECT_EQ(0u, rows[3].dimensions) << "a file row reads no size";
+    EXPECT_TRUE(rows[3].token == vn::String(u8"cone"));
+    EXPECT_TRUE(rows[4].token == vn::String(u8"ellipsoid"));
+    EXPECT_TRUE(rows[5].token == vn::String(u8"mesh"));
+    EXPECT_FALSE(rows[5].file_extensions.empty()) << "a file row states the picker's extensions";
+    EXPECT_EQ(0u, rows[5].dimensions) << "a file row reads no size";
+
+    // Every primitive row states the dimensions it creates from and reads back.
+    const auto cone = primitiveShape(vn::models::Cone::desc(), 0.25, 0.5);
+    ASSERT_NE(nullptr, cone.shape.get()) << cone.reason.as_std_str();
+    const std::optional<vn::math::Vec3d> cone_size = robotstudio::kit::geometrySize(*cone.shape);
+    ASSERT_TRUE(cone_size.has_value());
+    EXPECT_DOUBLE_EQ(0.25, cone_size->x);
+    EXPECT_DOUBLE_EQ(0.5, cone_size->y);
+
+    const auto ellipsoid = primitiveShape(vn::models::Ellipsoid::desc(), 0.1, 0.2, 0.3);
+    ASSERT_NE(nullptr, ellipsoid.shape.get()) << ellipsoid.reason.as_std_str();
+    const std::optional<vn::math::Vec3d> ellipsoid_size = robotstudio::kit::geometrySize(*ellipsoid.shape);
+    ASSERT_TRUE(ellipsoid_size.has_value());
+    // A primitive stores floats, so the read-back is compared at that precision.
+    EXPECT_NEAR(0.1, ellipsoid_size->x, 1.0e-6);
+    EXPECT_NEAR(0.2, ellipsoid_size->y, 1.0e-6);
+    EXPECT_NEAR(0.3, ellipsoid_size->z, 1.0e-6);
 
     // A stored TriangleMesh belongs to the Mesh row; a row with no dimensions states no size.
     auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
-    EXPECT_EQ(&rows[3], robotstudio::kit::geometryTypeOfShape(*mesh));
+    EXPECT_EQ(&rows[5], robotstudio::kit::geometryTypeOfShape(*mesh));
     EXPECT_FALSE(robotstudio::kit::geometrySize(*mesh).has_value());
 
     // The table is the CREATE vocabulary, not the model family: a class it cannot make has no row.
-    EXPECT_EQ(nullptr, robotstudio::kit::geometryTypeOf(vn::models::Cone::desc()));
-    EXPECT_EQ(nullptr, robotstudio::kit::geometryTypeFromToken(vn::String(u8"cone")));
+    EXPECT_EQ(nullptr, robotstudio::kit::geometryTypeOf(vn::models::PointCloud::desc()));
+    EXPECT_EQ(nullptr, robotstudio::kit::geometryTypeFromToken(vn::String(u8"point_cloud")));
+}
+
+TEST(RobotStudioKitTest, AMetadataEditStoresEveryFieldAndDetectsANoOp)
+{
+    auto device = newRobot(vn::String(u8"robot"));
+
+    vn::robotics::workcell::DeviceMetadata metadata = device->metadata();
+    metadata.id                 = vn::String(u8"0f8fad5b-d9cb-469f-a165-70867728950e");
+    metadata.name               = vn::String(u8"R-2000");
+    metadata.description        = vn::String(u8"a test definition");
+    metadata.sn                 = vn::String(u8"SN-1");
+    metadata.manufacturer       = vn::String(u8"Vine");
+    metadata.author             = vn::String(u8"dev@vine.example");
+    metadata.model              = vn::String(u8"R-2000/6");
+    metadata.version            = vn::String(u8"3");
+    metadata.create_time        = vn::String(u8"2026-12-10T09:00:00Z");
+    metadata.modified_time      = vn::String(u8"2026-12-10T10:00:00Z");
+    metadata.ik_solver_type     = vn::robotics::kinematics::IKSolverType::None;
+
+    robotstudio::kit::DefinitionEdit edit = robotstudio::kit::setMetadata(*device, metadata);
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    EXPECT_TRUE(edit.changed);
+    device->init(std::move(edit.definition));
+
+    const vn::robotics::workcell::DeviceMetadata& stored = device->metadata();
+    EXPECT_TRUE(stored.id == metadata.id);
+    EXPECT_TRUE(stored.name == metadata.name);
+    EXPECT_TRUE(stored.description == metadata.description);
+    EXPECT_TRUE(stored.sn == metadata.sn);
+    EXPECT_TRUE(stored.manufacturer == metadata.manufacturer);
+    EXPECT_TRUE(stored.author == metadata.author);
+    EXPECT_TRUE(stored.model == metadata.model);
+    EXPECT_TRUE(stored.version == metadata.version);
+    EXPECT_TRUE(stored.create_time == metadata.create_time);
+    EXPECT_TRUE(stored.modified_time == metadata.modified_time) << "a timestamp the caller states is content too";
+    EXPECT_EQ(vn::robotics::kinematics::IKSolverType::None, stored.ik_solver_type);
+
+    const robotstudio::kit::DefinitionEdit again = robotstudio::kit::setMetadata(*device, metadata);
+    ASSERT_NE(nullptr, again.definition.get()) << again.reason.as_std_str();
+    EXPECT_FALSE(again.changed) << "re-stating the metadata is not an edit";
+}
+
+TEST(RobotStudioKitTest, ARecordedIkSolverIsAppliedWhenADefinitionIsInstalled)
+{
+    auto device = deviceWithSixAxes();
+    ASSERT_NE(nullptr, device->kinematics());
+    EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Iterative, device->kinematics()->ikSolverType())
+      << "a fresh definition states the default";
+
+    vn::robotics::workcell::DeviceMetadata metadata = device->metadata();
+    metadata.ik_solver_type                         = vn::robotics::kinematics::IKSolverType::Pieper;
+    robotstudio::kit::DefinitionEdit edit           = robotstudio::kit::setMetadata(*device, metadata);
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    device->init(std::move(edit.definition));
+
+    ASSERT_NE(nullptr, device->kinematics());
+    EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Pieper, device->kinematics()->ikSolverType())
+      << "the installed definition answers the solver it records, not the default";
+    ASSERT_NE(nullptr, device->kinematics()->ikSolver());
+    EXPECT_TRUE(device->kinematics()->ikSolver()->isValid());
+
+    // A chain the analytic solver cannot solve is not left without IK: the recorded type is a preference, and the
+    // iterative solver is the model's answer (the same rule the loader has always applied).
+    auto fixed = deviceWithChain();
+    metadata.ik_solver_type = vn::robotics::kinematics::IKSolverType::Pieper;
+    robotstudio::kit::DefinitionEdit fallback = robotstudio::kit::setMetadata(*fixed, metadata);
+    ASSERT_NE(nullptr, fallback.definition.get()) << fallback.reason.as_std_str();
+    fixed->init(std::move(fallback.definition));
+    ASSERT_NE(nullptr, fixed->kinematics());
+    EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Iterative, fixed->kinematics()->ikSolverType());
+}
+
+TEST(RobotStudioKitTest, AdditionalParametersAreWrittenAsOneMapAndAnEmptyKeyIsRefused)
+{
+    auto device = newRobot(vn::String(u8"robot"));
+
+    vn::robotics::workcell::DeviceData::AdditionalParameters parameters{
+        { vn::String(u8"vendor"), vn::String(u8"acme") },
+        { vn::String(u8"calibration_date"), vn::String(u8"2026-12-10") },
+    };
+    robotstudio::kit::DefinitionEdit edit = robotstudio::kit::setAdditionalParameters(*device, parameters);
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    EXPECT_TRUE(edit.changed);
+    device->init(std::move(edit.definition));
+    ASSERT_EQ(2u, device->additionalParameters().size());
+    EXPECT_TRUE(device->additionalParameters().at(vn::String(u8"vendor")) == vn::String(u8"acme"));
+
+    const robotstudio::kit::DefinitionEdit again = robotstudio::kit::setAdditionalParameters(*device, parameters);
+    ASSERT_NE(nullptr, again.definition.get()) << again.reason.as_std_str();
+    EXPECT_FALSE(again.changed) << "re-stating the map is not an edit";
+
+    // The file writes each entry as `<string name="..."/>`, so an unnamed one cannot be represented.
+    vn::robotics::workcell::DeviceData::AdditionalParameters unnamed{ { vn::String{}, vn::String(u8"value") } };
+    const robotstudio::kit::DefinitionEdit refusal = robotstudio::kit::setAdditionalParameters(*device, unnamed);
+    EXPECT_EQ(nullptr, refusal.definition.get());
+    EXPECT_FALSE(refusal.reason.empty());
+    EXPECT_EQ(2u, device->additionalParameters().size()) << "a refused edit changes nothing";
 }
 
 TEST(RobotStudioKitTest, AJointEditRewritesPoseAxisAndLimitsAndDetectsANoOp)

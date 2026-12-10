@@ -87,6 +87,7 @@
 #include "ProductText.hpp"
 #include "ProductInputForm.hpp"
 #include "DeviceDocument.hpp"
+#include "DeviceMetadataPanel.hpp"
 #include "TeachingPanel.hpp"
 #include "LinkInfoPanel.hpp"
 #include "LinkListPanel.hpp"
@@ -1012,11 +1013,119 @@ TEST(RobotStudioTest, TheSceneObjectInfoPanelReadsTheDocumentAndTheSelection)
     EXPECT_EQ(QStringLiteral("Rigid object"), panel.valueText("Kind"));
     EXPECT_EQ(QStringLiteral("1"), panel.valueText("Visuals"));
     EXPECT_EQ(QStringLiteral("0"), panel.valueText("Collisions"));
-    EXPECT_FALSE(panel.fieldVisible("Model")) << "a part carries no device metadata";
 
     view->clearSelection();
     EXPECT_FALSE(panel.fieldVisible("Name"));
     EXPECT_EQ(QStringLiteral("2"), panel.valueText("Objects")) << "the document block stays";
+}
+
+TEST(RobotStudioTest, TheDeviceInformationPanelEditsTheDefinitionThroughTheDocument)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::DeviceMetadataPanel panel;
+    panel.follow(documents, window);
+    EXPECT_FALSE(panel.editable()) << "no document, no definition to edit";
+    EXPECT_TRUE(panel.fieldText("Name").isEmpty());
+
+    auto* document = openFixtureDevice(documents, "robotstudio-metadata-device.rsdev");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+    ASSERT_NE(nullptr, document->device());
+    auto* motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(document->device());
+    ASSERT_NE(nullptr, motion);
+
+    // The page states the definition's own facts; the ID and the recorded solver are the fixture's.
+    EXPECT_TRUE(panel.editable());
+    EXPECT_EQ(robotstudio::productText(document->device()->metadata().name), panel.fieldText("Name"));
+    EXPECT_TRUE(panel.ikFieldVisible()) << "a motion device records a solver preference";
+    EXPECT_EQ(static_cast<int>(vn::robotics::kinematics::IKSolverType::Pieper), panel.ikTypeIndex());
+
+    // A finished field is one definition install: the document carries the edit and becomes dirty.
+    panel.putFieldText("Name", QStringLiteral("R-2000"));
+    panel.putFieldText("Version", QStringLiteral("7"));
+    panel.commitFields();
+    EXPECT_TRUE(document->device()->metadata().name == vn::String(u8"R-2000"));
+    EXPECT_TRUE(document->device()->metadata().version == vn::String(u8"7"));
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_EQ(QStringLiteral("R-2000"), panel.fieldText("Name")) << "the page re-reads the installed definition";
+    // A field the page does not show survives the edit: the fixture's serial number is untouched.
+    EXPECT_TRUE(document->device()->metadata().sn == vn::String(u8"113246"));
+
+    // The recorded solver reaches the installed device's kinematics. The fixture's chain does not satisfy the analytic
+    // solver's structural preconditions, so the recorded preference falls back to the iterative solver - the same
+    // rule the loader applies, now applied by the install itself (2.45).
+    panel.selectIkType(2);
+    EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Iterative, motion->metadata().ik_solver_type);
+    ASSERT_NE(nullptr, motion->kinematics());
+    EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Iterative, motion->kinematics()->ikSolverType());
+    panel.selectIkType(1);
+    EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Pieper, motion->metadata().ik_solver_type)
+      << "the definition stores what the page states";
+    ASSERT_NE(nullptr, motion->kinematics());
+    EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Iterative, motion->kinematics()->ikSolverType())
+      << "an analytic preference this chain cannot use falls back instead of leaving no IK";
+
+    // The misc parameters are one map the page edits row by row.
+    panel.addParameterRow();
+    panel.setParameterCell(0, 0, QStringLiteral("vendor"));
+    panel.setParameterCell(0, 1, QStringLiteral("acme"));
+    ASSERT_EQ(1u, document->device()->additionalParameters().size());
+    EXPECT_TRUE(document->device()->additionalParameters().at(vn::String(u8"vendor")) == vn::String(u8"acme"));
+    EXPECT_EQ(1, panel.parameterCount());
+
+    // Two rows stating one key are refused: the table goes back to what the definition holds.
+    panel.addParameterRow();
+    panel.setParameterCell(1, 0, QStringLiteral("vendor"));
+    EXPECT_EQ(1u, document->device()->additionalParameters().size());
+    EXPECT_EQ(1, panel.parameterCount()) << "a duplicate key is not stored and the table is restated";
+}
+
+TEST(RobotStudioTest, TheDeviceInformationPanelIsReadOnlyForASceneInstance)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::DeviceMetadataPanel panel;
+    panel.follow(documents, window);
+
+    auto* document = openWorkcellDocument(documents, cellWithIrbRobot(), vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    auto* motion = firstMotionDevice(*document->workcell());
+    ASSERT_NE(nullptr, motion);
+    view->selectObject(motion);
+
+    EXPECT_FALSE(panel.editable()) << "a scene instance has no definition to install";
+    EXPECT_EQ(robotstudio::productText(motion->metadata().name), panel.fieldText("Name"));
+
+    // The values are shown and cannot be written: a finished edit of a read-only field changes nothing.
+    panel.putFieldText("Name", QStringLiteral("attempt"));
+    panel.commitFields();
+    EXPECT_TRUE(motion->metadata().name != vn::String(u8"attempt"));
+    EXPECT_FALSE(document->isDirty());
 }
 
 TEST(RobotStudioTest, ThePosePanelPlacesTheSelectedObjectInAReferenceFrame)

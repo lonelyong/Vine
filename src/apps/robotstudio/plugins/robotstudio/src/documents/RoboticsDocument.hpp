@@ -236,6 +236,42 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
                                                   const vn::intrusive_ptr<vn::models::Shape>& shape,
                                                   const kit::GeometryPlacement& placement) = 0;
 
+    /**
+     * @brief Replaces the metadata of the device definition this document holds.
+     *
+     * @details
+     * - A DEFINITION'S METADATA IS DEFINITION CONTENT: the device panel edits its fields in place, and each finished
+     *   edit is one clone-and-install through the kit (`2.16`, `2.45`). A document that is not a definition has no
+     *   metadata to write, so the family's default refuses and a scene's selected instance stays read-only.
+     * - One verb for the whole metadata, not one per field: the kit states it as one value, and a field the panel does
+     *   not show (a timestamp) must survive the edit (`G1`).
+     *
+     * @param metadata The complete metadata to store.
+     * @return Whether the definition was installed, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult setMetadata(const vn::robotics::workcell::DeviceMetadata& metadata)
+    {
+        static_cast<void>(metadata);
+        return { false, false, vn::String(u8"this document holds no device definition to edit") };
+    }
+
+    /**
+     * @brief Replaces the additional (misc) parameters of the device definition this document holds.
+     *
+     * @details
+     * - The same rule as `setMetadata()`: definition content, one clone-and-install, and a family default that refuses
+     *   for a document that is not a definition. The map is stored verbatim; the kit checks only an empty key.
+     *
+     * @param parameters The complete key/value map to store.
+     * @return Whether the definition was installed, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult
+    setAdditionalParameters(const vn::robotics::workcell::DeviceData::AdditionalParameters& parameters)
+    {
+        static_cast<void>(parameters);
+        return { false, false, vn::String(u8"this document holds no device definition to edit") };
+    }
+
     /// Fired when the drawn pose changed but the content did not: a subscriber re-poses, it does not rebuild.
     vn::Signal<RoboticsDocument&> poseChanged;
 
