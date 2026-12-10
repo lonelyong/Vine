@@ -1,5 +1,6 @@
 #include "DeviceInfoPanel.hpp"
 
+#include <array>
 #include <cstddef>
 #include <utility>
 
@@ -38,6 +39,28 @@ constexpr vn::robotics::kinematics::IKSolverType kIkSolvers[] = {
     vn::robotics::kinematics::IKSolverType::Pieper,
     vn::robotics::kinematics::IKSolverType::Iterative,
 };
+
+/**
+ * @brief The volume's three planes in the order the page states them: near, best, far.
+ *
+ * @param parameters The volume to read the planes from.
+ * @return The planes as mutable pointers, in display order.
+ */
+auto planesOf(vn::robotics::workcell::Scanner::MeasurementParameters& parameters)
+{
+    return std::array{ &parameters.near_plane, &parameters.best_plane, &parameters.far_plane };
+}
+
+/**
+ * @brief The volume's three planes in the order the page states them: near, best, far.
+ *
+ * @param parameters The volume to read the planes from.
+ * @return The planes as read-only pointers, in display order.
+ */
+auto planesOf(const vn::robotics::workcell::Scanner::MeasurementParameters& parameters)
+{
+    return std::array{ &parameters.near_plane, &parameters.best_plane, &parameters.far_plane };
+}
 
 } // namespace
 
@@ -564,15 +587,12 @@ void DeviceInfoPanel::commitMeasurement()
     // the origin frame it shows, with the bound pointer left to the install (2.46).
     vn::robotics::workcell::Scanner::MeasurementParameters parameters = kit::measurementParameters(*device);
     parameters.origin_frame_name = commandText(origin_->currentData().toString());
-    auto set_plane = [this](std::size_t row,
-                            vn::robotics::workcell::Scanner::MeasurementParameters::ViewPlane& plane) {
-        plane.width    = planes_[row][0] != nullptr ? planes_[row][0]->value() : plane.width;
-        plane.height   = planes_[row][1] != nullptr ? planes_[row][1]->value() : plane.height;
-        plane.distance = planes_[row][2] != nullptr ? planes_[row][2]->value() : plane.distance;
-    };
-    set_plane(0, parameters.near_plane);
-    set_plane(1, parameters.best_plane);
-    set_plane(2, parameters.far_plane);
+    const auto planes = planesOf(parameters);
+    for (std::size_t row = 0; row < planes.size(); ++row) {
+        planes[row]->width    = planes_[row][0]->value();
+        planes[row]->height   = planes_[row][1]->value();
+        planes[row]->distance = planes_[row][2]->value();
+    }
 
     const kit::EditResult result = document->setMeasurementParameters(parameters);
     if (!result.ok) {
@@ -608,12 +628,8 @@ void DeviceInfoPanel::stateMeasurement(const vn::robotics::workcell::Device* dev
     }
     origin_->setEnabled(editable);
 
-    const vn::robotics::workcell::Scanner::MeasurementParameters::ViewPlane* const stated[kPlaneCount] = {
-        &parameters.near_plane,
-        &parameters.best_plane,
-        &parameters.far_plane,
-    };
-    for (std::size_t row = 0; row < kPlaneCount; ++row) {
+    const auto stated = planesOf(parameters);
+    for (std::size_t row = 0; row < stated.size(); ++row) {
         planes_[row][0]->setValue(stated[row]->width);
         planes_[row][1]->setValue(stated[row]->height);
         planes_[row][2]->setValue(stated[row]->distance);

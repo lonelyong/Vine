@@ -1233,6 +1233,16 @@ TEST(RobotStudioTest, TheOpticsPageGivesAScannerLinkACameraRoleAndItsNumbers)
     EXPECT_DOUBLE_EQ(2500.0, stored->far_plane);
     EXPECT_DOUBLE_EQ(1280.0, panel.opticsNumber(0)) << "the page restates what the definition holds";
 
+    // A switch to the other kind keeps what the page states: correcting the role is not a reset (2.46).
+    panel.selectOpticsRole(2);
+    EXPECT_EQ(static_cast<int>(robotstudio::kit::LinkRole::Projector),
+              static_cast<int>(robotstudio::kit::linkRole(*device, vn::String(u8"camera_mount"))));
+    EXPECT_TRUE(panel.opticsNumbersEnabled());
+    EXPECT_EQ(2, panel.opticsRoleIndex());
+    EXPECT_DOUBLE_EQ(1280.0, panel.opticsNumber(0)) << "the numbers follow the kind";
+    EXPECT_DOUBLE_EQ(300.0, panel.opticsNumber(6));
+    EXPECT_EQ(QStringLiteral("Projector"), list.rowKind(1));
+
     // Clearing the role removes the part and locks the numbers again.
     panel.selectOpticsRole(0);
     EXPECT_EQ(static_cast<int>(robotstudio::kit::LinkRole::None),
@@ -1242,6 +1252,7 @@ TEST(RobotStudioTest, TheOpticsPageGivesAScannerLinkACameraRoleAndItsNumbers)
     const auto* scanner = dynamic_cast<const vn::robotics::workcell::Scanner*>(device);
     ASSERT_NE(nullptr, scanner);
     EXPECT_TRUE(scanner->cameras().empty());
+    EXPECT_TRUE(scanner->projectors().empty());
 }
 
 TEST(RobotStudioTest, TheOpticsPageIsNotOfferedForADeviceThatIsNotAScanner)

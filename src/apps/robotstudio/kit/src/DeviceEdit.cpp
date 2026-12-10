@@ -30,20 +30,12 @@ namespace robotstudio::kit
 namespace
 {
 
-/**
- * @brief Answers a refused edit with its sentence.
- *
- * @param reason The complete sentence to show.
- * @return A result carrying no definition.
- */
-DefinitionEdit refuse(vn::String reason)
-{
-    return { nullptr, false, std::move(reason) };
-}
-
 /// The kit's pose convention and finiteness checks are the shared private half of a body edit (`PoseConvention.hpp`,
 /// `GeometryBuild.hpp`): a joint and a geometry read one set of them.
 using detail::isFinite;
+
+/// The refusal every verb answers, and the clone they all edit (`DefinitionDraft.hpp`).
+using detail::refuse;
 
 /// The clone every definition edit works on, and the "a visual uses this entry" predicate it rebinds through
 /// (`DefinitionDraft.hpp`): the device-structure and the scanner verbs share one draft (`G1`, `G10`).
@@ -156,20 +148,8 @@ DefinitionEdit addLink(const vn::robotics::workcell::Device& device, const LinkS
         return refuse(vn::String(u8"a movable joint needs a non-zero axis"));
     }
 
-    const vn::robotics::workcell::DeviceData* const current = device.data();
-    std::unique_ptr<vn::robotics::workcell::DeviceData> definition =
-      current != nullptr ? current->clone() : std::make_unique<vn::robotics::workcell::DeviceData>();
-
-    const auto link_named = [&definition](const vn::String& name) -> vn::robotics::workcell::Link* {
-        for (const auto& link : definition->links) {
-            if (link != nullptr && link->name() == name) {
-                return link.get();
-            }
-        }
-        return nullptr;
-    };
-
-    if (link_named(spec.name) != nullptr) {
+    Draft draft(device);
+    if (draft.link(spec.name) != nullptr) {
         return refuse(vn::String(u8"a link named '") + spec.name + vn::String(u8"' already exists"));
     }
 
@@ -178,24 +158,22 @@ DefinitionEdit addLink(const vn::robotics::workcell::Device& device, const LinkS
     if (spec.parent.empty()) {
         // An empty parent names the base link, which only a definition without links can accept: anything else would
         // create a second root and fail Device::init()'s "multiple base links" check.
-        if (!definition->links.empty()) {
+        if (!draft.data().links.empty()) {
             return refuse(vn::String(u8"a definition with links needs a parent link"));
         }
-        definition->links.push_back(std::move(link));
-        return { std::move(definition), true, {} };
+        draft.data().links.push_back(std::move(link));
+        return draft.take();
     }
 
-    vn::robotics::workcell::Link* const parent = link_named(spec.parent);
+    vn::robotics::workcell::Link* const parent = draft.link(spec.parent);
     if (parent == nullptr) {
         return refuse(vn::String(u8"no link named '") + spec.parent + vn::String(u8"' exists"));
     }
 
     const vn::String joint_name =
       !spec.joint_name.empty() ? spec.joint_name : vn::String(u8"joint_") + spec.name;
-    for (const auto& joint : definition->joints) {
-        if (joint != nullptr && joint->name() == joint_name) {
-            return refuse(vn::String(u8"a joint named '") + joint_name + vn::String(u8"' already exists"));
-        }
+    if (draft.joint(joint_name) != nullptr) {
+        return refuse(vn::String(u8"a joint named '") + joint_name + vn::String(u8"' already exists"));
     }
 
     auto joint = std::make_unique<vn::robotics::workcell::Joint>(frameTypeOf(spec.joint));
@@ -217,9 +195,9 @@ DefinitionEdit addLink(const vn::robotics::workcell::Device& device, const LinkS
     joint->setParentLink(parent);
     joint->setChildLink(link.get());
 
-    definition->links.push_back(std::move(link));
-    definition->joints.push_back(std::move(joint));
-    return { std::move(definition), true, {} };
+    draft.data().links.push_back(std::move(link));
+    draft.data().joints.push_back(std::move(joint));
+    return draft.take();
 }
 
 

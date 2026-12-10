@@ -103,8 +103,13 @@ ROBOTSTUDIO_KIT_API LinkRole linkRole(const vn::robotics::workcell::Device& devi
  * - Clearing and switching are one edit because the file stores at most one part per frame: the link's existing
  *   camera or projector is removed first, and the asked role installs its own part naming the carrier joint's frame
  *   (`2.46`).
- * - A new part states no numbers: the model's zeros are "not configured yet", and inventing a resolution or a focal
- *   length would make the definition claim a calibration nobody entered (`G4`).
+ * - SWITCHING KEEPS THE NUMBERS: a camera and a projector are both pinhole parts, so a link that becomes the other
+ *   kind inherits the resolution, the clip planes and both intrinsic sets the frame already stated. A switch corrects
+ *   the KIND, not the lens, and this product has no undo (`RS1`), so dropping eight typed numbers on a mis-click would
+ *   be unrecoverable (`G4`).
+ * - A frame that carried no part starts empty: the model's zeros are "not configured yet", and inventing a resolution
+ *   or a focal length would make the definition claim a calibration nobody entered (`G4`). Clearing a role removes the
+ *   part, and the numbers live on the part, so `None` has nowhere in the file to keep them.
  * - Refused: a definition that is not a scanner, an unknown link, the base link (no carrier joint to name), and a
  *   joint whose name is empty (a part identifies its frame by name, `N25`). Asking for the role the link already has
  *   answers `changed == false`.

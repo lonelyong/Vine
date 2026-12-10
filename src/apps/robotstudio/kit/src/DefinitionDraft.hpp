@@ -47,6 +47,21 @@ inline bool visualReferences(const vn::robotics::workcell::Visual& visual, const
 }
 
 /**
+ * @brief Answers a refused edit with its sentence.
+ *
+ * @details
+ * - A refusal is the same value in every verb - no definition, no change, one sentence - so its constructor is stated
+ *   once, beside `Draft::take()` / `Draft::unchanged()`, which build the two answers an edit can give instead (`G1`).
+ *
+ * @param reason The complete sentence to show.
+ * @return A result carrying no definition.
+ */
+inline DefinitionEdit refuse(vn::String reason)
+{
+    return { nullptr, false, std::move(reason) };
+}
+
+/**
  * @brief One edit's private draft: a deep clone plus the name/relationship lookups every verb needs.
  *
  * @details

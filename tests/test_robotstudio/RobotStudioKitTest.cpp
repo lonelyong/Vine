@@ -1826,6 +1826,64 @@ TEST(RobotStudioKitTest, APinholeSpecIsOneValueAndANoOpStaysUnchanged)
     EXPECT_EQ(nullptr, robotstudio::kit::setPinhole(*robot, vn::String(u8"base"), spec).definition.get());
 }
 
+TEST(RobotStudioKitTest, ARoleSwitchKeepsTheNumbersTheFrameAlreadyStated)
+{
+    auto device = newScanner(vn::String(u8"eye"));
+    ASSERT_NE(nullptr, device.get());
+    appendMount(*device, vn::String(u8"camera_mount"));
+
+    auto role =
+      robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::Camera);
+    ASSERT_NE(nullptr, role.definition.get()) << role.reason.as_std_str();
+    device->init(std::move(role.definition));
+
+    const robotstudio::kit::PinholeSpec spec{
+        .width             = 2048,
+        .height            = 1536,
+        .near_plane        = 250.0,
+        .far_plane         = 3000.0,
+        .design_intrinsics = vn::robotics::workcell::Scanner::PinholeIntrinsics{ .focal_x  = 1600.0,
+                                                                                 .focal_y  = 1590.0,
+                                                                                 .center_x = 1024.0,
+                                                                                 .center_y = 768.0 },
+    };
+    auto edited = robotstudio::kit::setPinhole(*device, vn::String(u8"camera_mount"), spec);
+    ASSERT_NE(nullptr, edited.definition.get()) << edited.reason.as_std_str();
+    device->init(std::move(edited.definition));
+
+    // A switch corrects the KIND, so the part of the other kind inherits exactly what the frame stated: a camera and a
+    // projector are both pinhole parts, and there is no undo to bring eight typed numbers back (2.46).
+    auto switched =
+      robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::Projector);
+    ASSERT_NE(nullptr, switched.definition.get()) << switched.reason.as_std_str();
+    EXPECT_TRUE(switched.changed);
+    device->init(std::move(switched.definition));
+
+    const std::optional<robotstudio::kit::PinholeSpec> carried =
+      robotstudio::kit::pinholeSpec(*device, vn::String(u8"camera_mount"));
+    ASSERT_TRUE(carried.has_value());
+    EXPECT_EQ(spec.width, carried->width);
+    EXPECT_EQ(spec.height, carried->height);
+    EXPECT_DOUBLE_EQ(spec.near_plane, carried->near_plane);
+    EXPECT_DOUBLE_EQ(spec.far_plane, carried->far_plane);
+    EXPECT_DOUBLE_EQ(spec.design_intrinsics.focal_x, carried->design_intrinsics.focal_x);
+    EXPECT_DOUBLE_EQ(spec.design_intrinsics.center_y, carried->design_intrinsics.center_y);
+
+    // Clearing removes the part, and the numbers live on the part, so the next role starts from the model's zeros.
+    auto cleared =
+      robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::None);
+    ASSERT_NE(nullptr, cleared.definition.get()) << cleared.reason.as_std_str();
+    device->init(std::move(cleared.definition));
+    auto fresh =
+      robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::Camera);
+    ASSERT_NE(nullptr, fresh.definition.get()) << fresh.reason.as_std_str();
+    device->init(std::move(fresh.definition));
+    const std::optional<robotstudio::kit::PinholeSpec> empty =
+      robotstudio::kit::pinholeSpec(*device, vn::String(u8"camera_mount"));
+    ASSERT_TRUE(empty.has_value());
+    EXPECT_EQ(0, empty->width) << "a cleared role has no part to keep the numbers on";
+}
+
 TEST(RobotStudioKitTest, AScannerMeasurementVolumeIsOneValueWithANamedOriginFrame)
 {
     auto device = newScanner(vn::String(u8"eye"));

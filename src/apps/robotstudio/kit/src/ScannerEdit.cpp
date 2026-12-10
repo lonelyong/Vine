@@ -1,6 +1,7 @@
 #include <robotstudio/kit/ScannerEdit.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <type_traits>
@@ -21,23 +22,13 @@ namespace robotstudio::kit
 namespace
 {
 
-/// The clone every definition edit works on (`DefinitionDraft.hpp`): the device-structure and the scanner verbs
-/// share one draft (`G1`, `G10`).
+/// The clone every definition edit works on and the refusal they all answer (`DefinitionDraft.hpp`): the
+/// device-structure and the scanner verbs share one pair (`G1`, `G10`).
 using detail::Draft;
+using detail::refuse;
 
 /// The tolerance two pinhole numbers or two plane lengths are compared at: the model's own 1e-6 (`2.37`).
 constexpr double kNumberTolerance = 1e-6;
-
-/**
- * @brief Answers a refused edit with its sentence.
- *
- * @param reason The complete sentence to show.
- * @return A result carrying no definition.
- */
-DefinitionEdit refuse(vn::String reason)
-{
-    return { nullptr, false, std::move(reason) };
-}
 
 /**
  * @brief The link one role edit names, and the joint that carries it.
@@ -71,30 +62,47 @@ CarriedLink carriedLink(const vn::robotics::workcell::Device& device, const vn::
 }
 
 /**
- * @brief The pinhole part one frame names, camera first (a frame carries at most one part).
+ * @brief The pinhole part one frame names, and the role it gives the link that hangs on it.
  *
- * @tparam Data A `ScannerData`, const or not; the answer is const exactly when the input is.
+ * @details
+ * - A part IS the role (`2.46`), so one walk answers both questions a surface asks about a link: which part is
+ *   mounted on its frame, and therefore whether that link is a camera or a projector (`G1`).
+ *
+ * @tparam Data `ScannerData`, const or not; `part` is const exactly when the data is.
+ */
+template <typename Data>
+struct OpticalPart {
+    /// The part naming the frame; null when the frame carries none.
+    std::conditional_t<std::is_const_v<Data>, const vn::robotics::workcell::Scanner::PinholeDevice*,
+                       vn::robotics::workcell::Scanner::PinholeDevice*>
+      part{ nullptr };
+    /// The role the part gives its link; `None` when `part` is null.
+    LinkRole role{ LinkRole::None };
+};
+
+/**
+ * @brief Finds the camera or projector that names one frame (a frame carries at most one part).
+ *
+ * @tparam Data `ScannerData`, const or not; the answer is const exactly when the input is.
  *
  * @param data       The definition data.
  * @param frame_name The frame the part must name.
- * @return The part, or null when no part names that frame.
+ * @return The part and its role; both empty when no part names that frame.
  */
 template <typename Data>
-std::conditional_t<std::is_const_v<Data>, const vn::robotics::workcell::Scanner::PinholeDevice*,
-                   vn::robotics::workcell::Scanner::PinholeDevice*>
-pinholeOf(Data& data, const vn::String& frame_name)
+OpticalPart<Data> opticalPart(Data& data, const vn::String& frame_name)
 {
     for (const auto& camera : data.cameras) {
         if (camera != nullptr && camera->frame_name == frame_name) {
-            return camera.get();
+            return { camera.get(), LinkRole::Camera };
         }
     }
     for (const auto& projector : data.projectors) {
         if (projector != nullptr && projector->frame_name == frame_name) {
-            return projector.get();
+            return { projector.get(), LinkRole::Projector };
         }
     }
-    return nullptr;
+    return {};
 }
 
 /**
@@ -173,6 +181,83 @@ bool statesSamePlane(const vn::robotics::workcell::Scanner::MeasurementParameter
 }
 
 /**
+ * @brief Removes every part of one container that names a frame.
+ *
+ * @details
+ * - A role is the part that names the frame (`2.46`), so clearing or switching it removes from BOTH containers: one
+ *   walk per container, spelled once instead of once per verb (`G1`).
+ *
+ * @tparam Parts The owning part list: `ScannerData::cameras` or `ScannerData::projectors`.
+ *
+ * @param parts      The container to remove from.
+ * @param frame_name The frame the removed parts name.
+ */
+template <typename Parts>
+void erasePartAt(Parts& parts, const vn::String& frame_name)
+{
+    parts.erase(std::remove_if(parts.begin(), parts.end(),
+                               [&frame_name](const auto& part) {
+                                   return part != nullptr && part->frame_name == frame_name;
+                               }),
+                parts.end());
+}
+
+/**
+ * @brief Copies the pinhole numbers one part states onto another.
+ *
+ * @details
+ * - Only the NUMBERS move: the frame is the caller's to state, because the part that receives them names the same
+ *   frame the part that gave them did (`G13`).
+ *
+ * @param from The part whose numbers are read.
+ * @param to   The part that receives them.
+ */
+void adoptNumbers(const vn::robotics::workcell::Scanner::PinholeDevice& from,
+                  vn::robotics::workcell::Scanner::PinholeDevice&       to)
+{
+    to.width                 = from.width;
+    to.height                = from.height;
+    to.near_plane            = from.near_plane;
+    to.far_plane             = from.far_plane;
+    to.design_intrinsics     = from.design_intrinsics;
+    to.calibrated_intrinsics = from.calibrated_intrinsics;
+}
+
+/**
+ * @brief The volume's three planes in the order every surface states them: near, best, far.
+ *
+ * @details
+ * - A volume writes its planes in a fixed order and compares them one against the other, so the order is stated once
+ *   here instead of once per caller (`G1`).
+ *
+ * @tparam Parameters `MeasurementParameters`, const or not; the pointers are const exactly when they must be.
+ *
+ * @param parameters The volume to read the planes from.
+ * @return The near, best and far plane, in that order.
+ */
+template <typename Parameters>
+auto planesOf(Parameters& parameters)
+{
+    return std::array{ &parameters.near_plane, &parameters.best_plane, &parameters.far_plane };
+}
+
+/**
+ * @brief Whether every number of every plane of one volume is finite.
+ *
+ * @param parameters The volume to check.
+ * @return true when the three planes are finite.
+ */
+bool isFiniteVolume(const vn::robotics::workcell::Scanner::MeasurementParameters& parameters)
+{
+    for (const auto* plane : planesOf(parameters)) {
+        if (!isFinitePlane(*plane)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
  * @brief Whether a volume and the caller's value state the same measurement.
  *
  * @param stored The definition's volume.
@@ -182,8 +267,17 @@ bool statesSamePlane(const vn::robotics::workcell::Scanner::MeasurementParameter
 bool statesSameVolume(const vn::robotics::workcell::Scanner::MeasurementParameters& stored,
                       const vn::robotics::workcell::Scanner::MeasurementParameters& asked)
 {
-    return stored.origin_frame_name == asked.origin_frame_name && statesSamePlane(stored.near_plane, asked.near_plane) &&
-           statesSamePlane(stored.best_plane, asked.best_plane) && statesSamePlane(stored.far_plane, asked.far_plane);
+    if (!(stored.origin_frame_name == asked.origin_frame_name)) {
+        return false;
+    }
+    const auto stored_planes = planesOf(stored);
+    const auto asked_planes  = planesOf(asked);
+    for (std::size_t index = 0; index < stored_planes.size(); ++index) {
+        if (!statesSamePlane(*stored_planes[index], *asked_planes[index])) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -205,18 +299,7 @@ LinkRole linkRole(const vn::robotics::workcell::Device& device, const vn::String
         return LinkRole::None;
     }
 
-    const vn::String& frame_name = carried.joint->name();
-    for (const auto& camera : data->cameras) {
-        if (camera != nullptr && camera->frame_name == frame_name) {
-            return LinkRole::Camera;
-        }
-    }
-    for (const auto& projector : data->projectors) {
-        if (projector != nullptr && projector->frame_name == frame_name) {
-            return LinkRole::Projector;
-        }
-    }
-    return LinkRole::None;
+    return opticalPart(*data, carried.joint->name()).role;
 }
 
 DefinitionEdit setLinkRole(const vn::robotics::workcell::Device& device, const vn::String& link_name, LinkRole role)
@@ -248,26 +331,36 @@ DefinitionEdit setLinkRole(const vn::robotics::workcell::Device& device, const v
         return draft.unchanged();
     }
 
-    // A role IS the part that names the frame, so switching clears whatever named it and installs the asked part.
-    data->cameras.erase(std::remove_if(data->cameras.begin(), data->cameras.end(),
-                                       [&frame_name](const auto& camera) {
-                                           return camera != nullptr && camera->frame_name == frame_name;
-                                       }),
-                        data->cameras.end());
-    data->projectors.erase(std::remove_if(data->projectors.begin(), data->projectors.end(),
-                                          [&frame_name](const auto& projector) {
-                                              return projector != nullptr && projector->frame_name == frame_name;
-                                          }),
-                           data->projectors.end());
+    // The numbers the frame states today, read before the erase below invalidates the part (`2.46`).
+    const auto* const current = opticalPart(*data, frame_name).part;
 
+    // A role IS the part that names the frame, so switching clears whatever named it and installs the asked part. The
+    // new part KEEPS the numbers the frame already stated: a switch corrects the KIND, not the lens, and a typed spec
+    // is not recoverable once dropped (`G4`, `RS1`). A frame that carried no part starts empty, because there is no
+    // number to keep.
+    std::unique_ptr<vn::robotics::workcell::Scanner::Camera>    camera;
+    std::unique_ptr<vn::robotics::workcell::Scanner::Projector> projector;
     if (role == LinkRole::Camera) {
-        auto camera         = std::make_unique<vn::robotics::workcell::Scanner::Camera>();
+        camera = std::make_unique<vn::robotics::workcell::Scanner::Camera>();
+        if (current != nullptr) {
+            adoptNumbers(*current, *camera);
+        }
         camera->frame_name = frame_name;
-        data->cameras.push_back(std::move(camera));
     }
     else if (role == LinkRole::Projector) {
-        auto projector         = std::make_unique<vn::robotics::workcell::Scanner::Projector>();
+        projector = std::make_unique<vn::robotics::workcell::Scanner::Projector>();
+        if (current != nullptr) {
+            adoptNumbers(*current, *projector);
+        }
         projector->frame_name = frame_name;
+    }
+
+    erasePartAt(data->cameras, frame_name);
+    erasePartAt(data->projectors, frame_name);
+    if (camera != nullptr) {
+        data->cameras.push_back(std::move(camera));
+    }
+    else if (projector != nullptr) {
         data->projectors.push_back(std::move(projector));
     }
     return draft.take();
@@ -281,7 +374,7 @@ std::optional<PinholeSpec> pinholeSpec(const vn::robotics::workcell::Device& dev
         return std::nullopt;
     }
 
-    const auto* const part = pinholeOf(*data, carried.joint->name());
+    const auto* const part = opticalPart(*data, carried.joint->name()).part;
     if (part == nullptr) {
         return std::nullopt;
     }
@@ -321,7 +414,7 @@ DefinitionEdit setPinhole(const vn::robotics::workcell::Device& device, const vn
     Draft draft(device);
     auto* const data = dynamic_cast<vn::robotics::workcell::ScannerData*>(&draft.data());
     vn::robotics::workcell::Scanner::PinholeDevice* const part =
-      data != nullptr ? pinholeOf(*data, carried.joint->name()) : nullptr;
+      data != nullptr ? opticalPart(*data, carried.joint->name()).part : nullptr;
     if (part == nullptr) {
         return refuse(vn::String(u8"the link '") + link_name + vn::String(u8"' carries no camera and no projector"));
     }
@@ -357,8 +450,7 @@ DefinitionEdit setMeasurementParameters(const vn::robotics::workcell::Device& de
     if (!parameters.origin_frame_name.empty() && !namesAFrame(device, parameters.origin_frame_name)) {
         return refuse(vn::String(u8"no frame named '") + parameters.origin_frame_name + vn::String(u8"' exists"));
     }
-    if (!isFinitePlane(parameters.near_plane) || !isFinitePlane(parameters.best_plane) ||
-        !isFinitePlane(parameters.far_plane)) {
+    if (!isFiniteVolume(parameters)) {
         return refuse(vn::String(u8"the view plane numbers must be finite"));
     }
 

@@ -169,6 +169,17 @@ void LinkInfoOpticsPage::state(const vn::robotics::workcell::Device& device,
     role_->setEnabled(editable && !base);
     const bool restate = !(stated == stated_);
     stated_            = stated;
+
+    // WHAT THE PAGE OFFERS IS DERIVED ON EVERY CALL: an editability change must reach the controls even when the stored
+    // numbers did not move, or a document that stopped owning the definition would leave a field that still dispatches
+    // an edit (`G11`). Only the VALUES below are protected by the comparison (`P16`).
+    const bool has_role = stated.role != kit::LinkRole::None;
+    role_hint_->setVisible(base);
+    empty_->setVisible(!has_role);
+    pinhole_group_->setVisible(has_role);
+    pinhole_group_->setEnabled(editable);
+    numbers_enabled_ = editable && has_role;
+
     if (!restate) {
         return;
     }
@@ -180,22 +191,17 @@ void LinkInfoOpticsPage::state(const vn::robotics::workcell::Device& device,
         const int index = role_->findData(static_cast<int>(stated.role));
         role_->setCurrentIndex(index >= 0 ? index : 0);
     }
-    role_hint_->setVisible(base);
-    empty_->setVisible(stated.role == kit::LinkRole::None);
-    pinhole_group_->setVisible(stated.role != kit::LinkRole::None);
-    pinhole_group_->setEnabled(editable);
 
     const kit::PinholeSpec numbers = spec.value_or(kit::PinholeSpec{});
-    pixels_[0]->setValue(numbers.width);
-    pixels_[1]->setValue(numbers.height);
-    numbers_[0]->setValue(numbers.design_intrinsics.focal_x);
-    numbers_[1]->setValue(numbers.design_intrinsics.focal_y);
-    numbers_[2]->setValue(numbers.design_intrinsics.center_x);
-    numbers_[3]->setValue(numbers.design_intrinsics.center_y);
-    numbers_[4]->setValue(numbers.near_plane);
-    numbers_[5]->setValue(numbers.far_plane);
-    numbers_enabled_ = editable && stated.role != kit::LinkRole::None;
-    updating_        = false;
+    setValue(Number::Width, numbers.width);
+    setValue(Number::Height, numbers.height);
+    setValue(Number::FocalX, numbers.design_intrinsics.focal_x);
+    setValue(Number::FocalY, numbers.design_intrinsics.focal_y);
+    setValue(Number::CenterX, numbers.design_intrinsics.center_x);
+    setValue(Number::CenterY, numbers.design_intrinsics.center_y);
+    setValue(Number::NearPlane, numbers.near_plane);
+    setValue(Number::FarPlane, numbers.far_plane);
+    updating_ = false;
 }
 
 void LinkInfoOpticsPage::clear()
@@ -217,15 +223,15 @@ void LinkInfoOpticsPage::clear()
 kit::PinholeSpec LinkInfoOpticsPage::spec() const
 {
     return kit::PinholeSpec{
-        .width             = pixels_[0]->value(),
-        .height            = pixels_[1]->value(),
-        .near_plane        = numbers_[4]->value(),
-        .far_plane         = numbers_[5]->value(),
+        .width             = static_cast<int>(value(Number::Width)),
+        .height            = static_cast<int>(value(Number::Height)),
+        .near_plane        = value(Number::NearPlane),
+        .far_plane         = value(Number::FarPlane),
         .design_intrinsics = vn::robotics::workcell::Scanner::PinholeIntrinsics{
-            .focal_x  = numbers_[0]->value(),
-            .focal_y  = numbers_[1]->value(),
-            .center_x = numbers_[2]->value(),
-            .center_y = numbers_[3]->value(),
+            .focal_x  = value(Number::FocalX),
+            .focal_y  = value(Number::FocalY),
+            .center_x = value(Number::CenterX),
+            .center_y = value(Number::CenterY),
         },
     };
 }
@@ -263,7 +269,25 @@ bool LinkInfoOpticsPage::numbersEnabled() const
 
 double LinkInfoOpticsPage::number(int index) const
 {
-    switch (static_cast<Number>(index)) {
+    return index >= 0 ? value(static_cast<Number>(index)) : 0.0;
+}
+
+void LinkInfoOpticsPage::putNumber(int index, double stated)
+{
+    if (index < 0) {
+        return;
+    }
+    const Number number = static_cast<Number>(index);
+    if (number == Number::Count) {
+        return;
+    }
+    setValue(number, stated);
+    commitNumbers();
+}
+
+double LinkInfoOpticsPage::value(Number number) const
+{
+    switch (number) {
         case Number::Width:
             return pixels_[0]->value();
         case Number::Height:
@@ -286,38 +310,37 @@ double LinkInfoOpticsPage::number(int index) const
     }
 }
 
-void LinkInfoOpticsPage::putNumber(int index, double value)
+void LinkInfoOpticsPage::setValue(Number number, double stated)
 {
-    switch (static_cast<Number>(index)) {
+    switch (number) {
         case Number::Width:
-            pixels_[0]->setValue(static_cast<int>(value));
+            pixels_[0]->setValue(static_cast<int>(stated));
             break;
         case Number::Height:
-            pixels_[1]->setValue(static_cast<int>(value));
+            pixels_[1]->setValue(static_cast<int>(stated));
             break;
         case Number::FocalX:
-            numbers_[0]->setValue(value);
+            numbers_[0]->setValue(stated);
             break;
         case Number::FocalY:
-            numbers_[1]->setValue(value);
+            numbers_[1]->setValue(stated);
             break;
         case Number::CenterX:
-            numbers_[2]->setValue(value);
+            numbers_[2]->setValue(stated);
             break;
         case Number::CenterY:
-            numbers_[3]->setValue(value);
+            numbers_[3]->setValue(stated);
             break;
         case Number::NearPlane:
-            numbers_[4]->setValue(value);
+            numbers_[4]->setValue(stated);
             break;
         case Number::FarPlane:
-            numbers_[5]->setValue(value);
+            numbers_[5]->setValue(stated);
             break;
         case Number::Count:
         default:
-            return;
+            break;
     }
-    commitNumbers();
 }
 
 void LinkInfoOpticsPage::commitNumbers()

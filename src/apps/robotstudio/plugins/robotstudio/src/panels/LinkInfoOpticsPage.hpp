@@ -31,8 +31,10 @@ namespace robotstudio
  *   owns the document, calls `setLinkRole` / `setPinhole` and restates the page (`C8`, the geometry pages' rule).
  * - THE BASE LINK TAKES NO ROLE: it hangs on the device base frame, which a part cannot name, so the choice is
  *   disabled there and the sentence below the numbers says why (`2.46`).
- * - A REFRESH DOES NOT CLOBBER A TYPED VALUE: the page restates itself only when the subject or the stored numbers
- *   changed, so a pose refresh keeps the number a user is mid-way through (`P16`'s rule for a page of fields).
+ * - WHAT THE PAGE OFFERS FOLLOWS EVERY CALL; ITS VALUES FOLLOW A CHANGE: the choice, the hint and the numbers'
+ *   enabled state are derived from the subject on every `state()`, so a document that stops owning the definition
+ *   cannot leave a field that still dispatches an edit (`G11`). Only the VALUES are compared, so a pose refresh
+ *   keeps the number a user is mid-way through (`P16`'s rule for a page of fields).
  */
 class LinkInfoOpticsPage {
   public:
@@ -125,7 +127,7 @@ class LinkInfoOpticsPage {
         Count,
     };
 
-    /// What the page currently states: a changed subject or a changed stored value is what a restate is for.
+    /// What the page currently states: a changed subject or a changed stored value is what a VALUE restate is for.
     struct Stated {
         /// The device the values were read from.
         const vn::robotics::workcell::Device* device{ nullptr };
@@ -151,6 +153,22 @@ class LinkInfoOpticsPage {
      * @brief Builds the page's widget and its fields.
      */
     void build();
+
+    /**
+     * @brief The value one number field states.
+     *
+     * @param number The number to read.
+     * @return Its value; 0 for `Number::Count`, which no field states.
+     */
+    [[nodiscard]] double value(Number number) const;
+
+    /**
+     * @brief Writes one number field.
+     *
+     * @param number The number to write.
+     * @param stated The value to show.
+     */
+    void setValue(Number number, double stated);
 
     QWidget*    widget_{ nullptr };
     QComboBox*  role_{ nullptr };
