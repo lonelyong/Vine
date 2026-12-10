@@ -12,6 +12,14 @@
 namespace meshstudio::kit
 {
 
+namespace
+{
+
+/// The one sentence a stopped conversion reports: the run's stop is the fact, and this is its diagnostic.
+constexpr const char8_t kCancelledMessage[] = u8"the operation was cancelled";
+
+} // namespace
+
 vn::meshio::MeshFormat resolveFormat(const ConvertOptions& options)
 {
     return options.format != vn::meshio::MeshFormat::Unknown ? options.format : vn::meshio::formatFromPath(options.output);
@@ -47,7 +55,7 @@ OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRan
         result.ok      = false;
         result.changed = false;
         if (loaded.error() == vn::io::IoError::Cancelled) {
-            result.message = vn::String(u8"the operation was cancelled");
+            result.message = vn::String(kCancelledMessage);
             return result;
         }
         result.message = vn::String(u8"could not read ") + pathText(options.input) + vn::String(u8" (") +
@@ -80,10 +88,14 @@ OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRan
         result.message = vn::String(u8"could not process the model: ") + processed.message;
         return result;
     }
-    if (processed.message == vn::String(u8"the operation was cancelled")) {
+    // The run's own stop, read from the scope this call opened over the caller's range - never from a step's message:
+    // prose is data, not the fact (`G4`; ADR-2026-12-05 `D14` leaves cancellation to the stop source the caller owns,
+    // and the range this function was handed is where it reaches the kit). A stop that arrived after the last pass
+    // still leaves the chain incomplete, so the file is not written.
+    if (scope.isCancelled()) {
         result.ok      = false;
         result.changed = false;
-        result.message = processed.message;
+        result.message = vn::String(kCancelledMessage);
         return result;
     }
 

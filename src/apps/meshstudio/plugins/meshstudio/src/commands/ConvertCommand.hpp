@@ -22,6 +22,8 @@ namespace meshstudio
  *   commands: they run the SAME operations, in the fixed order simplify then normals, on the loaded model.
  * - The success result names what it wrote: `output` (the path) and `format` (the format the run resolved,
  *   which is the extension's answer when `--format` is omitted).
+ * - A run the execution stopped answers `Cancelled` (the CLI's exit 130), not `Failed`: the command reads its own
+ *   stop source after the kit returns, so a stop the user asked for is never reported as a broken conversion.
  * - It declares no target requirement, so it is available in a console host with no document open.
  */
 class ConvertCommand : public vn::appfw::Command

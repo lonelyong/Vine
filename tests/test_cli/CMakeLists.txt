@@ -91,9 +91,12 @@ add_test(NAME meshstudio_cli_list_commands COMMAND $<TARGET_FILE:MeshStudioCli> 
 set_tests_properties(meshstudio_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "convert")
 
 # A processing command declares the document it acts on: one-shot `simplify` has no current document, so the
-# dispatcher refuses it before the body (NotApplicable, exit 3) and the message says so.
-add_test(NAME meshstudio_cli_simplify_needs_document COMMAND $<TARGET_FILE:MeshStudioCli> simplify)
-set_tests_properties(meshstudio_cli_simplify_needs_document PROPERTIES PASS_REGULAR_EXPRESSION "document")
+# dispatcher refuses it before the body (NotApplicable, exit 3). The script asserts the exit code and the --json
+# status document; it cannot grep the sentence, because the sentence is translated into the user's UI language.
+add_test(NAME meshstudio_cli_simplify_needs_document
+    COMMAND ${CMAKE_COMMAND}
+        -DCLI=$<TARGET_FILE:MeshStudioCli>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioNeedsDocument.cmake)
 
 # The conversion itself, end to end: write a triangle OBJ, convert it to an ASCII STL, and check the
 # output is a real STL. The script drives the installed command contract, not an internal helper.

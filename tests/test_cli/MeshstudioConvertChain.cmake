@@ -21,7 +21,7 @@ endforeach()
 file(WRITE "${IN_OBJ}" "${obj}")
 
 execute_process(
-    COMMAND "${CLI}" convert "${IN_OBJ}" "${OUT_STL}" --simplify 0.5 --normals smooth --encoding text
+    COMMAND "${CLI}" --no-config convert "${IN_OBJ}" "${OUT_STL}" --simplify 0.5 --normals smooth --encoding text
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error)

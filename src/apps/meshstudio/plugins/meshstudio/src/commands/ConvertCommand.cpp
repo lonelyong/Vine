@@ -155,6 +155,13 @@ vn::async::Task<vn::appfw::CommandResult> ConvertCommand::execute(vn::appfw::Com
     const vn::appfw::OperationProgress progress = context->progress();
     const kit::OperationResult         result   = kit::convert(options, progress.range());
     if (!result.ok) {
+        // A stop is a status of the run, not a failure of the conversion: the command reads its OWN stop source after
+        // the call (`C16`, the rule `SimplifyCommand` applies too), so a run the caller stopped answers `Cancelled` -
+        // the CLI's exit 130 - instead of the `Failed` the kit's not-ok answer would otherwise become. A completed
+        // conversion stays `Success` even when a stop arrived afterwards: `ok` says the file exists, and it does.
+        if (context->isCancelled()) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled, result.message);
+        }
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
     }
 

@@ -83,7 +83,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 - What: `Success` → 0, `Failed` → 1, usage error → 2, `NotApplicable` → 3, `Cancelled` → 130. A command line that does not match the command's declaration answers `InvalidArguments`, which maps to 2 like the CLI's own grammar errors, so a malformed invocation never reads as a command that ran. The mapping is explicit code, not the `CommandStatus` value.
 - Why: scripts read the number; an enum value is not a process ABI, and `NotApplicable` must not look like a failure or like success.
-- Boundary: the CLI maps a command result; a command does not know process exit codes.
+- Boundary: the CLI maps a command result; a command does not know process exit codes. A TEST of the CLI asserts this number and, where a sentence would be the only evidence, the `--json` document's `status` - never the human sentence itself: the sentence follows the user's UI language, so a case that greps its English words passes only on an English machine.
 
 ### 2.7 Read-only configuration by default (G4, G10)
 
@@ -454,6 +454,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T31 | `--list-commands --json` is versioned (`schema`) and carries each command's `parameter_sets` (kind, position, required, typed default, choices, constraint) and `outputs` | `CliOutputTest.CommandJsonCarriesRequirementsAndAvailability`, `test_cli` schema case |
 | T32 | `--json <command>` prints one document on stdout for every status (declared outputs, declared kinds); a command's `putString` text goes to stderr | `CliOutputTest.ResultJsonUsesTheDeclaredKindsAndOrder`, `meshstudio_cli_convert` JSON case |
 | T33 | An unknown name is `InvalidArguments` at every entry (command, `help <command>`, policy-excluded name), never `Failed` | `CliApplicationTest.UnknownCommandIsAUsageError`, `CommandPolicyTest.*`, `CommandArgumentsManagerTest.HelpLineAnswersTheUsageOrTheIndex` |
+| T34 | A process-level CLI case asserts the exit code and (where a sentence would be the only evidence) the `--json` status, so it passes whatever UI language the machine runs in | `meshstudio_cli_simplify_needs_document` (`MeshstudioNeedsDocument.cmake`: exit 3 plus `"status":"not_applicable"`), the refusal case of `meshstudio_cli_convert` (exit 2 plus `"status":"invalid_arguments"`) |
 
 ## 9. Status and Evolution
 

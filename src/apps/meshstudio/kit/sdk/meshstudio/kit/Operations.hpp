@@ -465,10 +465,14 @@ MESHSTUDIO_KIT_API vn::meshio::MeshFormat resolveFormat(const ConvertOptions& op
  * - The run's progress is a three-band scale: the load owns `[0, 0.1]`, the processing chain owns `[0.1, 0.9]` and
  *   the export owns the last `[0.9, 1.0]`, closed after the write returns. Cancellation is observed through the same
  *   range, so a stopped chain stops before the export.
+ * - A run the caller stops writes nothing and answers `ok == false` with a message saying so. Unlike an in-place edit
+ *   - whose stopped run leaves the model exactly as it was, which is a vacuous success - the postcondition here IS the
+ *   written file, so a stopped run cannot claim one. The fact is read from the range's own cancellation and not from
+ *   the message, so a caller holding the stop source tells a stop from a broken input without comparing prose.
  *
  * @param options  Input, output, format, encoding and the optional processing steps.
  * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
- * @return `ok` on success; otherwise the diagnostic naming what failed.
+ * @return `ok` when the file was written; otherwise the diagnostic naming what failed, or that the run was stopped.
  */
 MESHSTUDIO_KIT_API OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRange progress);
 

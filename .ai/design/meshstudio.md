@@ -478,10 +478,12 @@ the headless `convert` chain - run the same operations.**
   order simplify then normals. The format is `--format`, else the output extension (`kit::resolveFormat()`); a path
   that names neither is `InvalidArguments` before any work starts, and `--encoding text` for a format without a text
   variant is refused the same way. The success result declares `output` and `format`, so a caller learns what the
-  bytes are even when the extension chose the format.
-- **Constraints**: `C5`, `C9`.
+  bytes are even when the extension chose the format. A run the execution stops writes no file: the kit answers
+  not-ok with the cancellation message and the command reads its own stop source, so a stop answers `Cancelled`
+  (exit 130) instead of `Failed` (`C16`).
+- **Constraints**: `C5`, `C9`, `C16`.
 - **Requirements**: `R6`, `R9`, `R12`.
-- **Acceptance**: `T3`, `T8`, `T14`, `T15`.
+- **Acceptance**: `T3`, `T8`, `T14`, `T15`, `T32`.
 
 ### 3.7 F7 Content-change broadcast
 
@@ -739,6 +741,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `C16` A kit algorithm reads progress and cancellation only through the `vn::progress::ProgressRange` it is handed
   (consumed by the call); the kit never includes appfw or graphics and never requests a stop (it observes the
   range's cancellation), and a command maps cancellation by reading its own stop source after the call.
+  `convert()` is I/O, so a run the caller stops writes nothing and answers `ok == false` with a message - its
+  postcondition is the file, unlike an in-place edit whose stopped run leaves the model exactly as it was - and the
+  fact is read from the range's own cancellation, never from a step's message.
 - `C17` Opening reads on a worker and creates the document on the application thread: after the hop the body awaits
   `MainThreadDispatcher::resumeOnMainThread()` before it touches the document manager, and `readModelFile()` stays
   the one read rule (the loaded payload carries its result and identity, never a second parse).
@@ -953,6 +958,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T29 | an in-place edit's four outcomes answer from one place, and a model that changed is announced exactly once while a no-op is not announced at all | `MeshStudioTest.AModelEditAnswersAndAnnouncesFromOnePlace` |
 | T30 | every launched file becomes one `open_mesh` run in argument order; a failed file does not stop the rest; a cancelled run stops the sequence | `MeshStudioLaunchedFilesTest.*` (`test_gui`) |
 | T31 | the launch subscription is made only in a windowed host, so a console run's `open_mesh <file>` command line is not read as files | `MeshStudioPlugin::load()` (`subscribeLaunchedFiles()` is called only inside its `Widgets` branch); the console front end is covered by `test_cli` |
+| T32 | a conversion the caller stops writes no output, answers not-ok with the cancellation message, and reads that fact from the run's range rather than from a step's message | `MeshOperationsTest.CancellingAConversionWritesNothingAndAnswersNotOk` |
 
 ## 9. Status and Evolution
 
@@ -964,7 +970,8 @@ product-owned Edit tab beside the shell's View tab for editing commands - includ
 `Document` group - and Open/Export pages on the shell's Backstage for file commands, and the
 console front end is installed as `meshstudio-cli`. The camera's metaphor is not here: the shell states it as an
 application preference (`graphics-navigation.md` 2.13).
-`convert` runs the same operations as the document commands, in the fixed order simplify then normals.
+`convert` runs the same operations as the document commands, in the fixed order simplify then normals, and a run the
+caller stops writes no file and answers not-ok, which the command reports as `Cancelled`.
 `convert` and a C++ consumer compose through `kit::runOperations()` over `Operation` objects (§2.15); the free
 functions remain the algorithms.
 The algorithms those commands call are the library `meshstudio::Kit` (§2.11); `ModelDocument` is the plugin's own

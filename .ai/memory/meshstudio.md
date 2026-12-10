@@ -47,3 +47,7 @@
   `InvalidArguments`, refused before any work. `--json convert` prints one document `{schema,status,message,outputs}`;
   a text command's `putString` goes to stderr under `--json`. The kit's own "no format" diagnostic names no command
   flag - the command adds "pass --format" (`meshstudio.md` 2.4 / F6 / C4).
+- A conversion the caller stops writes NO file: `kit::convert()` reads the stop from the `ProgressScope` it opened
+  over the caller's range (never from a step's message, per ADR-2026-12-05 `D14`) and answers not-ok, and the command
+  maps its own `context->isCancelled()` to `Cancelled` (exit 130) before the failure mapping
+  (`meshstudio.md` C16 / T32).

@@ -1142,6 +1142,51 @@ TEST(MeshOperationsContextTest, AnAlreadyCancelledNormalsRunDoesNothing)
     EXPECT_TRUE(firstMesh(*model)->normals().empty()) << "a run cancelled before it started authors nothing";
 }
 
+// A conversion's postcondition is the WRITTEN FILE, so a run the caller stops must answer not-ok and write nothing -
+// and it must say "stopped", not "broken": the fact is read from the run's own range, never from a step's message
+// (ADR-2026-12-05 D14; meshstudio.md C16 / T32).
+TEST_F(MeshOperationsTest, CancellingAConversionWritesNothingAndAnswersNotOk)
+{
+    // A 12x12-cell grid OBJ (288 triangles in one mesh), so the simplify step reports several passes - which is where
+    // the stop below lands: after the load band ([0, 0.1]) and inside the processing band ([0.1, 0.9]).
+    const std::filesystem::path input = root_ / "cancel_grid.obj";
+    {
+        constexpr std::size_t cells = 12u;
+        std::ofstream         out(input);
+        for (std::size_t z = 0; z <= cells; ++z) {
+            for (std::size_t x = 0; x <= cells; ++x) {
+                out << "v " << x << " 0 " << z << "\n";
+            }
+        }
+        const auto index = [cells](std::size_t x, std::size_t z) { return z * (cells + 1u) + x + 1u; };
+        for (std::size_t z = 0; z < cells; ++z) {
+            for (std::size_t x = 0; x < cells; ++x) {
+                out << "f " << index(x, z) << " " << index(x, z + 1u) << " " << index(x + 1u, z) << "\n";
+                out << "f " << index(x + 1u, z) << " " << index(x, z + 1u) << " " << index(x + 1u, z + 1u) << "\n";
+            }
+        }
+    }
+
+    const std::filesystem::path output = root_ / "cancelled.stl";
+
+    kit::ConvertOptions options;
+    options.input    = input;
+    options.output   = output;
+    options.text     = true;
+    options.simplify = 0.5;
+
+    ProgressTrace trace;
+    trace.stopAt(0.15); // past the load's share, so the read itself succeeded and the stop hits the chain
+
+    const kit::OperationResult result = kit::convert(options, trace.start());
+
+    ASSERT_FALSE(trace.positions().empty());
+    EXPECT_GE(trace.positions().back(), 0.15) << "the stop landed after the load band, inside the processing chain";
+    EXPECT_FALSE(result.ok) << "a stopped conversion did not reach its postcondition";
+    EXPECT_NE(result.message.as_std_str().find("cancelled"), std::string::npos) << result.message.as_std_str();
+    EXPECT_FALSE(std::filesystem::exists(output)) << "a stopped conversion must not write the output file";
+}
+
 // The loader now has a byte-level seam of its own, so a read reports BETWEEN the endpoints rather than only at the end:
 // a fresh loader is used so the cache cannot short-circuit the read.
 TEST_F(MeshOperationsTest, LoadingABinaryStlReportsByteLevelProgress)
