@@ -178,6 +178,11 @@ stateDiagram-v2
   presented picture, and offers `picker()` built from them. A tool that wants its own picker (another mask, a
   handle query first) can therefore state all four - which is what keeps a second picker from silently aiming with a
   picture nobody saw (`G4`).
+- THE QUERY IS A DERIVED VALUE, NOT A FIFTH VIRTUAL: `picker()` is one non-virtual method on `ToolContext` that
+  constructs `Picker` from the four virtuals, so an implementation overrides facts only and cannot turn one picture
+  into two answers. The defect the old member `picker()` allowed - a context whose own picker ignored the presented
+  snapshot or the extent - cannot be expressed (`G1`, working example: `SceneView`'s adapter and the test context both
+  dropped their overrides).
 - The pick ORDER is the tool's, not the framework's: a tool that draws handles picks them first with its own mask
   and falls back to the content mask. A handle is geometry because `RayIntersection` hits triangles only
   (`graphics-scene.md` §3.5); a screen-constant reach is sized by the tool from the camera distance, and a
@@ -343,7 +348,7 @@ The contract of each type lives in its header; this table is the index a reader 
 | Interface | Contract | Note |
 |---|---|---|
 | `Tool` | activation, one gesture, one terminal; a `Claim` per press (`None` / `OnPress` / `OnRelease`); no result type | the owner injects the result channel and the redraw; hover arrives on `onMove` with no button |
-| `ToolContext` | live queries: camera, scene, pixel extent, presented picture, picker | answered by `SceneView`'s private adapter; no stored copy |
+| `ToolContext` | live facts: camera, scene, pixel extent, presented picture; `picker()` is the one derived, non-virtual query built from them | answered by `SceneView`'s private adapter; no stored copy |
 | `Picker` | value; `pick(x, y, layer_mask)` in the events' own unit to `RayIntersectionResult` | built per call; the presented snapshot wins when present |
 
 ### 4.2 Existing types this page changes or relies on
@@ -490,6 +495,9 @@ UI in `meshstudio-editing.md`), because one word with two owners is two concepts
 - `InputRouter` gained a tool slot, the arbitration state and `activateTool` / `deactivateTool` / `cancelGesture`, and
   `SceneView` embeds the adapter that answers `ToolContext`: source-compatible for a host that only navigates,
   binary-incompatible for an out-of-tree host, so the graphics release notes must state the rebuild.
+- `ToolContext::picker()` is now a NON-VIRTUAL derivation of the four facts (one virtual fewer). A context
+  implementation deletes its own `picker()` override; the four facts are the whole contract, and a host that built
+  its own context must rebuild (the vtable shrank, so this is binary-incompatible beside the `InputRouter` rebuild).
 - Behaviour change: with a press-claiming tool active, its claimed button no longer navigates. With the
   release-claiming tool (today's UX), left-drag still orbits.
 - `SurfaceWindow` reports focus loss (`focusOutEvent`) so a gesture whose release will never arrive is cancelled

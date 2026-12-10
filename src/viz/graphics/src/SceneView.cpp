@@ -399,13 +399,6 @@ class SceneView::ToolAdapter final : public ToolContext {
         return vn::math::Vec2i(view_->areaWidth(), view_->areaHeight());
     }
 
-    [[nodiscard]] Picker picker() const override
-    {
-        // Built per call from the live facts (`N4`): no stored copy can disagree with a camera that moved, a scene
-        // that was rebuilt or a size that changed. The presented picture wins when this view has one (`C6`).
-        return Picker(view_->camera(), view_->scene_.get(), pixelExtent(), presentedCamera());
-    }
-
     [[nodiscard]] const CameraSnapshot& presentedCamera() const override
     {
         return view_->presented_camera_;

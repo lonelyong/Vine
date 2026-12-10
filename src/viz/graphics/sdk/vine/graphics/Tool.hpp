@@ -29,12 +29,13 @@ class Scene;
  *   rebuild, and the round-trip that refreshes it is exactly where a pick aims one frame off.
  * - FIVE QUERIES, FOUR FACTS: the camera (to build rays - READING only, because the viewpoint stays navigation's,
  *   `graphics-navigation.md` §2.1), the scene (PRESENTATION only - the document belongs to the owner, `G13`), the
- *   pixel extent, and the picture the user is looking at - plus `picker()`, which is those four turned into the one
- *   pointer query. The four facts are exposed because a tool needs them for its OWN geometry (a handle kept a
- *   constant size ON SCREEN needs its distance to the camera) and because a tool that builds its own `Picker` must be
- *   able to state all four - otherwise that second picker silently aims with a different picture (`G4`). A tool that
- *   needs anything else (snap settings, the selection, a command) is given it by its owner when it is created: the
- *   protocol invents no product vocabulary.
+ *   pixel extent, and the picture the user is looking at - plus `picker()`, those four turned into the one pointer
+ *   query. THE DERIVATION IS THIS CLASS'S, NOT AN IMPLEMENTATION'S: a context overrides the four facts and inherits
+ *   `picker()`, so no two contexts can turn one picture into two answers (`G1`). The four facts are exposed because a
+ *   tool needs them for its OWN geometry (a handle kept a constant size ON SCREEN needs its distance to the camera)
+ *   and because a tool that builds its own `Picker` must be able to state all four - otherwise that second picker
+ *   silently aims with a different picture (`G4`). A tool that needs anything else (snap settings, the selection, a
+ *   command) is given it by its owner when it is created: the protocol invents no product vocabulary.
  * - THE EXTENT IS THE EVENTS' UNIT: it is the same number `CameraManipulator::onResize` was told, so a pick and the
  *   camera answer about one picture. The framework neither knows nor converts a device pixel ratio here - a host
  *   whose events are logical pixels states logical pixels.
@@ -72,8 +73,21 @@ class VN_GRAPHICS_API ToolContext {
      */
     [[nodiscard]] virtual const CameraSnapshot& presentedCamera() const = 0;
 
-    /** @brief Answers a picker built from this context's four facts - valid for the call that asked. */
-    [[nodiscard]] virtual Picker picker() const = 0;
+    /**
+     * @brief Answers a picker built from this context's four facts - valid for the call that asked.
+     *
+     * @details
+     * - THE DERIVATION LIVES HERE (`G1` `G4`): a context states its camera, scene, extent and presented picture, and
+     *   this one expression turns them into the pointer query. An implementation therefore cannot aim with a picture
+     *   nobody saw or a second extent - the two facts that would let a context and its caller disagree about what a
+     *   pixel sampled.
+     *
+     * @return A picker over the four facts above, borrowing them for the call.
+     */
+    [[nodiscard]] Picker picker() const
+    {
+        return Picker(camera(), scene(), pixelExtent(), presentedCamera());
+    }
 };
 
 /**

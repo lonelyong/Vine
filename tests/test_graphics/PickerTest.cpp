@@ -16,6 +16,7 @@
 #include <vine/graphics/Primitive.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/StateNode.hpp>
+#include <vine/graphics/Tool.hpp>
 #include <vine/graphics/Topology.hpp>
 
 namespace
@@ -79,6 +80,47 @@ intrusive_ptr<vn::graphics::Camera> makeCamera(const Vec3d& target, double dista
     camera->setAspect(1.0);
     return camera;
 }
+
+/**
+ * @brief A ToolContext that states ONLY the four facts: its picker is the base class's derivation (`Tool.hpp`).
+ */
+class FactsOnlyContext final : public vn::graphics::ToolContext {
+  public:
+    FactsOnlyContext(vn::raw_ptr<vn::graphics::Camera> camera, vn::raw_ptr<vn::graphics::Scene> scene, Vec2i extent,
+                     vn::graphics::CameraSnapshot presented) noexcept
+      : camera_(camera)
+      , scene_(scene)
+      , extent_(extent)
+      , presented_(presented)
+    {}
+
+  public:
+    [[nodiscard]] vn::raw_ptr<vn::graphics::Camera> camera() const override
+    {
+        return camera_;
+    }
+
+    [[nodiscard]] vn::raw_ptr<vn::graphics::Scene> scene() const override
+    {
+        return scene_;
+    }
+
+    [[nodiscard]] Vec2i pixelExtent() const override
+    {
+        return extent_;
+    }
+
+    [[nodiscard]] const vn::graphics::CameraSnapshot& presentedCamera() const override
+    {
+        return presented_;
+    }
+
+  private:
+    vn::raw_ptr<vn::graphics::Camera> camera_;
+    vn::raw_ptr<vn::graphics::Scene>  scene_;
+    Vec2i                             extent_;
+    vn::graphics::CameraSnapshot      presented_;
+};
 
 /// The pixel whose sample is the picture's centre, for an @p width x @p height picture.
 constexpr double centreX(int width)
@@ -186,6 +228,27 @@ TEST(PickerTest, APickUsesThePresentedPicture)
     const vn::graphics::RayIntersectionResult live_hit = vn::graphics::Picker(live.get(), &scene, Vec2i(800, 600)).pick(centreX(800), centreY(600));
     ASSERT_TRUE(live_hit.hit);
     EXPECT_EQ(live_hit.geometry->name(), u8"left");
+}
+
+// The picker is DERIVED from a context's four facts, not implemented beside them: a context that states only those
+// four aims with the presented picture and the extent it names, because the base class builds the one picker.
+TEST(PickerTest, AContextDerivesItsPickerFromTheFourFacts)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    scene.setRoot(root);
+    root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"left"));
+    root->addChild(makeQuad(2.0, 3.0, 0.0, 1.0, u8"right"));
+
+    auto live    = makeCamera(Vec3d(0.6, 0.4, 0.0)); // the camera has moved on: it frames the left quad
+    auto picture = makeCamera(Vec3d(2.6, 0.4, 0.0)); // the picture on screen framed the right quad
+
+    const FactsOnlyContext context(live.get(), &scene, Vec2i(800, 600), vn::graphics::CameraSnapshot::of(*picture));
+    const vn::graphics::RayIntersectionResult hit = context.picker().pick(centreX(800), centreY(600));
+
+    ASSERT_TRUE(hit.hit);
+    EXPECT_EQ(hit.geometry->name(), u8"right")
+      << "the base derives the picker, presented picture and extent included";
 }
 
 // A dead input answers a miss: an extent nobody announced (a view that was never sized) has no pixel to ask about.

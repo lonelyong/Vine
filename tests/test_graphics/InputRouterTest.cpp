@@ -10,7 +10,6 @@
 
 #include <vine/graphics/CameraManipulator.hpp>
 #include <vine/graphics/InputRouter.hpp>
-#include <vine/graphics/Picker.hpp>
 #include <vine/graphics/Tool.hpp>
 
 namespace
@@ -213,11 +212,6 @@ class NullContext final : public vn::graphics::ToolContext {
     [[nodiscard]] const vn::graphics::CameraSnapshot& presentedCamera() const override
     {
         return presented_;
-    }
-
-    [[nodiscard]] vn::graphics::Picker picker() const override
-    {
-        return vn::graphics::Picker(nullptr, nullptr, pixelExtent());
     }
 
   private:
