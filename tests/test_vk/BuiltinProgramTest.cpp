@@ -384,7 +384,7 @@ TEST(VkBuiltinProgramTest, EveryInstanceIsDrawnWhereItsMatrixPlacesIt)
     backend->shutdown();
 }
 
-TEST(VkBuiltinProgramTest, AnInstanceStreamHoldsItsBufferAndEndsWhenNobodyElseDoes)
+TEST(VkBuiltinProgramTest, AnInstanceStreamNamesItsBufferAndEndsWhenItDies)
 {
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
@@ -409,15 +409,15 @@ TEST(VkBuiltinProgramTest, AnInstanceStreamHoldsItsBufferAndEndsWhenNobodyElseDo
     const std::uint32_t resident = streamsLive(backend->frameReport());
     ASSERT_GE(resident, 3U) << "positions, indices and the instance stream are three live streams";
 
-    // THE ENTRY HOLDS THE BUFFER ITS KEY IS THE ADDRESS OF (see ContentCaches' InstanceStream): once the command list and
-    // this test's own copy of it are gone, two references are left - this one and the cache's - and the cache's is what
-    // stops a later `Buffer` from being allocated at the key.
+    // THE ENTRY NAMES THE BUFFER, IT DOES NOT HOLD IT (see ContentCaches' StreamEntry): a share held here would keep
+    // the buffer alive for as long as the entry exists, so the cache could never learn that the host let go. The lease
+    // answers without owning, which leaves the count at this test's own reference.
     frame                       = FrameDescription{};
     command.instance_transforms = BufferSlice<float>{};
-    EXPECT_EQ(instances->useCount(), 2U) << "the instance stream is keyed by this buffer's address without holding it";
+    EXPECT_EQ(instances->useCount(), 1U) << "the instance stream names this buffer's address without keeping it alive";
 
     // THE HOST LETS GO, AND NOTHING ANNOUNCES A RELEASE: a frame's end is where the cache withdraws a stream whose
-    // buffer is its own alone (see ContentCaches::endFrame).
+    // buffer died (see ContentCaches::endFrame and StreamEntry::sourceIsStale).
     instances.reset();
     backend->executeFrame(
         frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ commandOf(geometry, program, material) })),

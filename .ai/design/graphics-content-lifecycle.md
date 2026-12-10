@@ -60,10 +60,11 @@ The cost: the backend must keep a batch's staging alive until that batch's submi
      ends at the frame end where nothing outside the table names it, and the uploads its bindings shared leave in the SAME frame end when no other reader or
      host hold names them; a **superseded** revision ends the same way, because a shape edit builds a NEW identity `releaseContent` can never name - it
      uploads only the buffers whose identity moved (`T74`).
-   - **Instance streams**: keyed by the `Buffer`'s address + revision and holding it (2.5). The host's hold is what pins a reader-less upload, and only
-     while it is the buffer's live revision (`ContentCaches::hostHoldsLiveCopy`), so a host that edits its instance buffer every frame leaves ONE upload
-     rather than one per revision; a host's release or the frame-end sweep ends the entry. Hiding or culling does not move the revision, so the buffer
-     stays named and coming back **retransmits nothing**.
+   - **Instance streams**: keyed by the `Buffer`'s address + revision and holding a **lease** of it, not a share (2.5): the entry names the buffer
+     without keeping it alive, so the host dropping the buffer is what ends the upload, and a buffer that moved past the entry's revision ends the
+     superseded copy (`ContentCaches::StreamEntry::sourceIsStale`). That is what lets a reader-less upload be collected - its reader is a command that
+     lives one frame - and what keeps a host that edits its instance buffer every frame leaving ONE upload rather than one per revision; a host's release
+     or the frame-end sweep ends the entry. Hiding or culling does not move the revision, so the buffer stays named and coming back **retransmits nothing**.
    - **Textures**: an entry holds the `Texture`. A live material's slot and a pass' imported input hold the texture, so a hidden / culled material keeps its image; the
      entry ends when the last outside share goes (`ContentImages::sweepUnheldTextures`).
    - **Compiled programs and pipelines**: a program entry holds the description and the modules and pipelines compiled for it; it ends when the last outside share goes,

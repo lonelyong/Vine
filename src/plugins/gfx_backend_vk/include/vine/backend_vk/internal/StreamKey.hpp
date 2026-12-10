@@ -20,11 +20,13 @@ VN_BACKEND_VK_NS_BEGIN
  *   upload per channel - an arena ("one buffer, one segment per geometry") would upload the same bytes once per
  *   segment, and two segments of one revision would need two bind spellings. So the key names the bytes and the
  *   reader keeps the offsets: this type has no field a reader could disagree about.
- * - WHY `(source, revision)` IS SOUND. The entry that holds this key also HOLDS the `Buffer` (`N11`,
- *   `ADR-2026-11-09-address-keys-hold-the-object`), so the address cannot be recycled while the entry exists, and the
- *   revision belongs to the very object the bytes came from. A `Buffer` starts at revision 0, so a fresh object at a
- *   released address can never read as an older object's bytes: the older entry still occupies the address, and a new
- *   revision is a new key by construction (`Buffer::setRevision`).
+ * - WHY `(source, revision)` IS SOUND. The entry that holds this key holds a LEASE of the `Buffer`, not a share (see
+ *   `ContentCaches`' `StreamEntry`), so the address CAN be recycled once that buffer ends - which is why the entry is
+ *   never trusted for it: `sourceIsStale()` answers "the buffer ended, or it moved past this revision", every lookup
+ *   asks that before serving a row, and the sweep ends what is left at the frame's end. A LIVE lease still proves the
+ *   address belongs to that very object (a live object cannot share its address with another), and the revision
+ *   belongs to it by construction (`Buffer::setRevision`). For the uploads table this supersedes `N11` /
+ *   `ADR-2026-11-09-address-keys-hold-the-object`.
  * - ONE FACT, ONE SPELLING. `streamKeyOf` is how a key is made and `==` is what compares two; an entry answers its own
  *   key through the same function, so "the same bytes" and "the same key" cannot drift apart.
  *
@@ -33,7 +35,7 @@ VN_BACKEND_VK_NS_BEGIN
  *       the element type decides anything).
  */
 struct StreamKey {
-    /// The `Buffer` object the bytes belong to (its address; the entry that holds the key holds the object).
+    /// The `Buffer` object the bytes belong to (its address; the entry names it with a lease, never a share).
     const void* source{ nullptr };
     /// The `Buffer::revision()` the bytes were copied at.
     std::uint64_t revision{ 0 };

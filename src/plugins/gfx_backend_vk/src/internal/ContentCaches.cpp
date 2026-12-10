@@ -387,12 +387,19 @@ struct ContentCaches::Impl {
         }
         const auto found = streams.find(key);
         if (found != streams.end()) {
-            return found->second != nullptr && !found->second->failed ? found->second : nullptr;
+            if (found->second == nullptr || found->second->sourceIsStale()) {
+                // A STALE ROW: the buffer it named ended (or moved past its revision), and another object may now be
+                // allocated at the same address - so the bytes leave before this key is filed again (see StreamEntry).
+                (void)withdrawStream(found);
+            }
+            else {
+                return found->second->failed ? nullptr : found->second;
+            }
         }
         // THE ENTRY IS PUBLISHED EVEN WHEN THE UPLOAD FAILS: remembering the refusal is what makes the next frame pay
         // nothing, and `failed` is what keeps it from being handed to a reader.
         auto entry      = std::make_shared<StreamEntry>();
-        entry->source   = source;
+        entry->source   = source->lease();
         entry->revision = key.revision;
         if (!upload(bytes, StreamUsage<T>::value, entry->buffer, entry->memory)) {
             entry->failed = true;
@@ -435,19 +442,23 @@ struct ContentCaches::Impl {
     }
 
     /**
-     * @brief Ends every uploaded stream that NOTHING OUTSIDE THE TABLE names any more.
+     * @brief Ends every uploaded stream whose bytes nothing can ask for any more and that no reader still names.
      *
      * @details
-     * - TWO HOLDERS COUNT, AND THE TABLE'S OWN SHARE IS NEITHER (`G10`). A READER binds the entry (a geometry's
-     *   `ChannelBinding` / `IndexBinding`, or a frame that borrowed the entry it resolved); and the HOST's own `Buffer`
-     *   share pins the one kind of upload that has no binding - an INSTANCE stream, read by a command that lives one
-     *   frame - and only while it is that buffer's live revision (see `hostHoldsLiveCopy`). When neither names the
-     *   entry, nobody can ever ask for the key again and the bytes go.
-     * - WHY THE CACHE MUST ASK AT ALL: holding the buffer is what makes the key an identity, and it also makes the
-     *   cache an owner - without this sweep an entry would keep the host's bytes AND a VkBuffer for the session's life.
-     *   The announcement (`releaseContent(Buffer)`, `releaseContent(Geometry)`) ends an entry at once and remains how a
-     *   host that KEEPS the object says "not resident"; this is the arm for the host that stopped holding it - the
-     *   shape a host that rebuilds its buffer every frame has, and has no verb to announce.
+     * - TWO INDEPENDENT QUESTIONS, AND NEITHER IS A COUNT OF THE OTHER (`G1`). Does a READER still name these bytes?
+     *   That is the entry's own share count: the table holds one, and a geometry's `ChannelBinding` / `IndexBinding` or
+     *   a frame that borrowed the entry holds another. Can anything still ASK for these bytes? That is the buffer's
+     *   answer (`StreamEntry::sourceIsStale`): it ended, or it moved past this revision. The first question is about
+     *   the entry, the second about the bytes, and both are facts - where the old host probe was arithmetic over a
+     *   count that a SECOND DEVICE's entry also contributed to (review 43 `F1`).
+     * - WHY THE BUFFER ANSWERS IT: the entry holds a LEASE, not a share (`StreamEntry`), so the host dropping the
+     *   buffer is visible here. The instance stream - read by a one-frame command, bound by nobody - is exactly the
+     *   case that needed it; a host that edits its instance buffer every frame leaves no row per revision either,
+     *   because the previous revision is stale by the same test.
+     * - WHY THE CACHE MUST ASK AT ALL: without this sweep an entry would keep a VkBuffer for the session's life once
+     *   the host was done with the bytes. The announcement (`releaseContent(Buffer)`, `releaseContent(Geometry)`)
+     *   ends an entry at once and remains how a host that KEEPS the buffer says "not resident"; this is the arm for
+     *   the host that dropped it - the shape of a host that rebuilds one every frame, and has no verb to announce.
      * - WHERE: a frame's end, once, AFTER the geometry sweep (`ContentCaches::endFrame`): withdrawing a geometry entry
      *   drops its bindings, which is what lets an upload whose only reader left be collected in the same frame end.
      * - WHAT IT DOES NOT COVER: this backend's OTHER tables, each of which has its own sweep for its own key (a
@@ -460,31 +471,11 @@ struct ContentCaches::Impl {
             ++next;
             const std::shared_ptr<StreamEntry>& upload       = entry->second;
             const bool                          reader_holds = upload == nullptr || upload.use_count() > 1U;
-            if (!reader_holds && !hostHoldsLiveCopy(*upload)) {
+            if (!reader_holds && upload->sourceIsStale()) {
                 (void)withdrawStream(entry);
             }
             entry = next;
         }
-    }
-
-    /**
-     * @brief Whether the HOST still names @p entry's bytes AND they are still that buffer's CURRENT content.
-     *
-     * @details
-     * - TWO FACTS, BECAUSE A READER-LESS UPLOAD HAS NO BINDING TO HOLD IT: an instance stream's reader is a command that
-     *   lives one frame, so what keeps it is the host's own `Buffer` (see `resolveInstanceStream`). `useCount() > 1` is
-     *   that share - the entry's own hold is the 1.
-     * - THE REVISION MATCH IS WHAT KEEPS A REGENERATED BUFFER FROM ACCUMULATING: a command always reads the revision the
-     *   buffer has NOW, so an older copy of a buffer nobody binds can never be asked for again - and a host that edits
-     *   its instance buffer once per frame would otherwise leave one upload per revision in the table.
-     *
-     * @param entry The upload to judge.
-     * @return true when a host share of the source exists and the entry is that source's live revision.
-     */
-    [[nodiscard]] static bool hostHoldsLiveCopy(const StreamEntry& entry) noexcept
-    {
-        return std::visit([&entry](const auto& source) { return source != nullptr && source->useCount() > 1U && source->revision() == entry.revision; },
-                          entry.source);
     }
 
     /**

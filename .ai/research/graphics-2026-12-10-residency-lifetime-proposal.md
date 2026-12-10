@@ -1,7 +1,7 @@
 # Residency lifetime: a death the value states, a framework lease that carries it, bindings that count the readers
 
-> **Status**: draft, fourth revision. The framework half of it is implemented (`detail::LeaseCell` + `Lease`, see `§9.3` `B0`);
-> no backend file was changed.
+> **Status**: draft, fourth revision. `B0` (the atomic cell in `Lease`) and `B1a` (`Buffer` + the stream table) are
+> implemented and green; the geometry / program / texture half is `B1b`.
 > **Last verified**: 2026-12-10; every code line cited was read at this tree state, and the `Lease` cases named in `§8` run.
 > **Scope**: the lifetime and identity half of GPU residency in the `graphics` module and `gfx_backend_vk`: when a
 > cached entry ends, how a value's end is learned, and how readers are counted. It does **not** change the
@@ -133,7 +133,7 @@ leased. Every candidate in the module, checked against the table it would serve:
 | `GeometryDescription` | `geometries`, by `const GeometryDescription*` (`ContentCaches.cpp:221`) | **yes** | the entry's key is the value; and `Geometry`'s death destroys its cached value, so one event covers "revision superseded" and "object gone" - the geometry itself needs none |
 | `ShaderProgramDescription` | `programs`, by `ProgramKey` (`:219`); its pipelines by `ContentRef` (`:244`) | **yes** | same shape; the pipelines can no longer be found once the description is gone |
 | `Texture` | `textures`, by `const Texture*` (`ContentImages.cpp:694`) | **yes** | an `Object`, one entry per revision, and nothing stands between the key and the object |
-| `Buffer` | `streams`, by `StreamKey{address, revision}` (`:240`) | **yes** | the entry holds its buffer for identity, so the buffer is the only thing that can say "nobody can ask for these bytes again" (`§2.3`) |
+| `Buffer` | `streams`, by `StreamKey{address, revision}` (`:240`) | **yes** | the entry holds a **lease** of it: the buffer is the only thing that can say "nobody can ask for these bytes again", and it must not be kept alive in order to ask (`§2.3`) |
 | `MaterialValues` / `MaterialDescription` | no table | **no** | values are packed into each draw's uniform buffer; the `MaterialValues` arm of `Device::releaseContent` drops nothing |
 | `Geometry`, `ShaderProgram`, `Node`, `Scene`, `Object`, `Window`, `Camera`, the three engines | no table | **no** | an object is not a key; the value it produces is, and that value carries the cell. `RenderEngine` already mints a lease for a different reason (its handles outlive it) |
 | `RenderTarget` | `TargetTable` | **no**, and out of scope | it has its own handle rule and a frame gate, and no host-drop sweep to replace |
@@ -148,9 +148,13 @@ not per type: each table entry gains one lease field.
 - **What it is**: a stream entry ends on exactly four facts: **its buffer's lease answers nothing**, **the buffer's
   revision moved past the entry's** (`entry.revision != source->revision()`), **a host release** of the buffer or of a
   geometry that bound it, or **its geometry entry being revoked**. `use_count()` is never consulted:
-  `hostHoldsLiveCopy` is deleted, and the stream walk becomes a staleness comparison (`§2.5`). The entry still **holds**
-  its buffer, because its key is that buffer's address and the hold is what makes the address an identity (`N11`); the
-  hold is no longer read as a count.
+  `hostHoldsLiveCopy` is deleted, and the stream walk becomes a staleness comparison (`§2.5`). **The entry holds a
+  lease, not the buffer** - a share would keep the buffer alive for as long as the entry exists, so "the host dropped it"
+  could never be observed, which is exactly what the deleted arm had to infer from a count. `N11` is superseded: the
+  address is no longer pinned by the entry, and what replaces the pin is the lease plus `C8` - every lookup and the
+  sweep ask it, so a row whose buffer ended is never served even when a later `Buffer` sits at the same address
+  (`VkBuiltinProgramTest.ARecycledAddressDoesNotInheritThePreviousInstanceBytes` is the witness, and it passes through
+  the lookup's stale-row withdrawal, before any sweep).
 - **Why**: `G10`/`G1`. The arm being deleted is a *cache policy* ("keep the bytes while the buffer they mirror is
   alive"), and the policy is right - what is wrong is that a counter cannot subtract another device's entry. Both
   substitutes fail, and that is the load-bearing comparison: dropping the arm without a replacement re-uploads every
@@ -377,8 +381,9 @@ names on a `detail` cell that already existed.
   no allocation, no lock. It runs as the first statement of the destructor body.
 - **C2** The cell is shared by the value's own leases and by nothing else; there is no unsubscribe, so no destructor
   unregisters anything, and an entry that ends for a non-death reason just drops its handle.
-- **C3** An entry keeps no strong share of a watched value; it keeps the `Buffer` its bytes came from and its own
-  device handles.
+- **C3** An entry keeps no strong share of a watched value - not the description, not the `Texture`, not the `Buffer` -
+  because that share is what would make the lease answer "alive" for as long as the entry exists. It keeps the lease,
+  the scalar facts its key and its bindings need (the revision), and its own device handles.
 - **C4** No liveness decision reads a count; the stream walk compares the entry's revision with the held buffer's.
 - **C5** Release reads a cached value; it never builds one.
 - **C6** No cross-device accounting of any kind.
@@ -455,17 +460,22 @@ names on a `detail` cell that already existed.
 
 ### 9.1 Current Status
 
-Draft, fourth revision. The framework half is **implemented and green**: `detail::LeaseCell` is an atomic control block
+Draft, fourth revision. Two halves are **implemented and green**. `B0`: `detail::LeaseCell` is an atomic control block
 with `announceAlive` / `announceDead` / `target`, `Lease::get()` reads it with acquire, `RenderEngine` calls the verbs,
-and `test_core`'s `LeaseTest` (8 cases) passes in the normal tree and under ThreadSanitizer with 0 warnings. Nothing
-in the backend or in the four content types has changed yet. Three claims carry the whole design: **the death path calls
-nothing** (`§2.7`; without it the design deadlocks), **`Buffer` is leased too** (`§2.3`; without it the stream pool is a
-per-frame re-upload or a cross-device leak), and **the capability is the framework's `Lease`, not a new type**
-(`§2.2`, `D8`/`D15`/`D16`) - which is what makes it a lifetime fact the tree already knew how to carry.
+and `test_core`'s `LeaseTest` (8 cases) passes in the normal tree and under ThreadSanitizer with 0 warnings. `B1a`:
+`Buffer` owns a cell and mints `lease()` from it, `StreamEntry` holds a lease instead of a share, `hostHoldsLiveCopy` is
+deleted, and `test_vk`'s suite is green - including the re-pinned instance-stream case and the recycled-address case,
+which now passes through the LOOKUP's stale-row withdrawal rather than the sweep. Nothing else has changed: the
+geometry, program and texture entries still hold their value and test it by share count (`B1b`). Three claims carry
+the whole design: **the death path calls nothing** (`§2.7`; without it the design deadlocks), **`Buffer` is leased too**
+(`§2.3`; without it the stream pool is a per-frame re-upload or a cross-device leak), and **the capability is the
+framework's `Lease`, not a new type** (`§2.2`, `D8`/`D15`/`D16`).
 
 ### 9.2 Known Gaps
 
-- The four watched values still need their cell and `lease()`; `Buffer` is the one whose population is large (`P7`).
+- `GeometryDescription`, `ShaderProgramDescription` and `Texture` still need their cell and `lease()`, and their entries
+  still test a share count - `B1b`. `Buffer` was the value whose population is large (`P7`); it now pays one cell
+  allocation per construction, unmeasured so far (the measurement sits beside a mesh build in `B1b`).
 - A dead row is collected at the next walk, not at the instant of death (`P9`). Every reader of the numbers walks under
   the same lock, so the window is invisible to a host; it is one frame and equals today's timing.
 - `F4`'s stale-binding clear is a deliberate one-case cost, not zero; a host that edits a buffer and never redraws
@@ -482,8 +492,17 @@ Four batches, one revertable commit each:
 `Lease::get()` reads with acquire; `RenderEngine` migrates to the verbs; `LeaseTest` gains the holder, ordering and
 cross-thread cases (`T1`, `T1b`, `T7`); `test_core` 8/8 and TSan 0 warnings.
 
-**B1** the four watched values gain a cell and `lease()`; each table entry holds one lease; the four walks ask it;
-delete `ProgramCensus` and `hostHoldsLiveCopy`; measure `P7` on a mesh build; witnesses `T2`/`T3`/`T7b`/`T8`/`T9`.
+**B1a (done)** `Buffer` owns a cell and mints `lease()`; `StreamEntry` holds one lease per buffer kind instead of a
+share (the variant keeps the two element types erased); `sourceIsStale()` answers "the buffer ended, or it moved past
+this revision"; `sweepUnheldStreams` asks the reader count and the lease and `hostHoldsLiveCopy` is deleted; `ensureStream`
+withdraws a stale row at the lookup, before filing the new key. Witnesses `T3` (`VkResidencyTest`),
+`VkBuiltinProgramTest.AnInstanceStreamNamesItsBufferAndEndsWhenItDies` and `ARecycledAddressDoesNotInheritThePreviousInstanceBytes`;
+`test_vk` green.
+
+**B1b** the three remaining values (`GeometryDescription`, `ShaderProgramDescription`, `Texture`) gain a cell and
+`lease()`; their entries drop the share and keep the scalars they need (the revision, the program's `ContentRef`); the
+geometry/program/texture walks ask the lease; delete `ProgramCensus`; measure `P7` on a mesh build; witnesses
+`T2`/`T7b`/`T8`/`T9`.
 
 **B2** release by the cached value (`peek`) and the staleness clear; witnesses `T4`/`T5`.
 

@@ -855,9 +855,10 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   frame-end walks asking whether the lease is empty (plus one staleness comparison for streams), with
   `hostHoldsLiveCopy` and the census deleted; `N11` / `ADR-2026-11-09` are superseded; the instance slice is
   deliberately NOT a geometry binding (a draw argument - `D13`) and lives with its buffer; `releaseContent` reads the
-  cached value (never builds). The framework half is **implemented**: the cell's target is atomic behind the
-  owner-side verbs `announceAlive`/`announceDead`, and `LeaseTest` grew the multi-holder, destructor-order and
-  cross-thread cases (8/8, ThreadSanitizer clean). Closes `F1`/`F2`/`F3`/`F6` by construction, leaves
+  cached value (never builds). The framework half and the stream pool are **implemented**: the cell's target is atomic
+  behind the owner-side verbs `announceAlive`/`announceDead` (`LeaseTest` 8/8, ThreadSanitizer clean), `Buffer` mints a
+  lease, `StreamEntry` holds it instead of a share, and `hostHoldsLiveCopy` is gone (`test_vk` green, with the
+  recycled-address case now passing through the lookup's stale-row withdrawal). Closes `F1`/`F2`/`F3`/`F6` by construction, leaves
   `F4`/`F5`/`F7`; §2.2.1 counts what is leased (four values - the other 22 types pay nothing at all, because the cell
   is the watched types' own member and not the counter's); §2.8 puts the announcement in the destructor body and
   prices the base/mixin alternatives (`D16`). Four batches (B0 framework, done; B1 values + walks; B2 release +

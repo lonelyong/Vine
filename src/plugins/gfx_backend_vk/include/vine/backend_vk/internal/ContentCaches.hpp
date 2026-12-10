@@ -17,6 +17,7 @@
 #include <volk.h>
 
 #include <vine/Buffer.hpp>
+#include <vine/Lease.hpp>
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
@@ -151,29 +152,46 @@ class VN_BACKEND_VK_API ContentCaches final {
      *   shape edit re-uploaded every channel and two geometries reading one arena uploaded it twice. The table that
      *   holds these entries is keyed by `StreamKey`, so the same bytes are copied once however many readers slice them;
      *   what a reader decides (location, bind offset, index span) lives on its binding, not here.
-     * - THE ENTRY HOLDS THE BUFFER ITS KEY NAMES (`N11`, `ADR-2026-11-09-address-keys-hold-the-object`): a share held
-     *   here is what makes the address an IDENTITY - no later object can be allocated at it while the entry exists -
-     *   and what makes @ref revision a version of bytes the entry really holds. The obligation that comes with it: the
-     *   cache owns the host's bytes, so an entry whose source nobody else holds is WITHDRAWN (`sweepUnheldStreams`).
-     * - THE HOLD IS TYPED ON PURPOSE (`G4`). `RefCounted<Derived>` is CRTP and has no common base, so the honest
-     *   spelling of "a share of one of the two buffer kinds" is a variant of the two typed holds - not a type-erased
+ * - IT HOLDS A LEASE, NOT THE BUFFER (`N11` superseded). An entry has to learn that the host dropped the buffer, and
+ *   a share held here would keep that buffer alive for as long as the entry exists - so the answer could never be
+ *   "gone". The lease names the buffer without owning it: the death is one store in the buffer's destructor, and
+ *   `sourceExpired()` is the sweep's question.
+ * - WHAT REPLACES THE PINNED ADDRESS: the key still carries `(address, revision)`, and every lookup AND the sweep ask
+ *   the lease first (`C8`), so a row whose buffer ended is never served - even when a later `Buffer` is allocated at
+ *   the same address. A LIVE lease still proves the address belongs to that very object, because a live object cannot
+ *   share its address with another one.
+ * - THE HOLD IS TYPED ON PURPOSE (`G4`). `RefCounted<Derived>` is CRTP and has no common base, so the honest
+ *   spelling of "a lease of one of the two buffer kinds" is a variant of the two typed leases - not a type-erased
      *   pointer that would have to be cast back at every use.
      * - A REFUSED UPLOAD IS REMEMBERED (@ref failed), keyed by the revision it failed at: a broken upload costs one
      *   report, and a NEW revision is new bytes and therefore retries.
      */
     struct StreamEntry {
-        /// The buffer the bytes came from, held (see the type's note).
-        std::variant<vn::intrusive_ptr<const vn::Buffer<float>>, vn::intrusive_ptr<const vn::Buffer<std::uint32_t>>> source;
+        /// The buffer the bytes came from, as a LEASE: the entry names it and never keeps it alive (see the type's
+        /// note). A hold here would answer "the buffer is alive" for as long as the entry exists, so the entry
+        /// could never learn that the host dropped it.
+        std::variant<vn::Lease<vn::Buffer<float>>, vn::Lease<vn::Buffer<std::uint32_t>>> source;
         VkBuffer      buffer{ VK_NULL_HANDLE };
         MemorySlice   memory{};
         std::uint64_t revision{ 0 }; ///< The `source` revision these bytes are (see `StreamKey`).
         std::uint64_t bytes{ 0 };    ///< Bytes copied in (the entry's residency weight).
         bool          failed{ false };
 
-        /** @brief Gets the address of the buffer this entry holds (its key's source; null for an empty variant). */
+        /** @brief Gets the address of the buffer these bytes came from (its key's source; null once it is gone). */
         [[nodiscard]] const void* sourceAddress() const noexcept
         {
-            return std::visit([](const auto& held) { return static_cast<const void*>(held.get()); }, source);
+            return std::visit([](const auto& leased) { return static_cast<const void*>(leased.get()); }, source);
+        }
+
+        /** @brief Gets whether nothing can ask for these bytes again - the buffer ended, or it moved past this revision. */
+        [[nodiscard]] bool sourceIsStale() const noexcept
+        {
+            return std::visit(
+                [this](const auto& leased) {
+                    const auto* buffer = leased.get();
+                    return buffer == nullptr || buffer->revision() != revision;
+                },
+                source);
         }
 
         /** @brief Gets the identity these bytes were uploaded for (see `StreamKey`). */

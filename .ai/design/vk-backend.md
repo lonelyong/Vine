@@ -129,11 +129,13 @@ and every cache has a witness a test can read.**
   so an edit uploads exactly the buffers whose identity moved, two geometries reading one arena copy it once, and the instance stream is one more reader of
   the same table rather than a second mechanism. The slice is NOT part of the key: it is the reader's view, and keying by it would upload one arena once per
   segment (`VkResidencyTest.TwoGeometriesReadingOneBufferShareOneUpload`, `AnArenaSlicesOneUpload`, `AShapeEditPaysOnlyForTheBufferThatChanged`).
-- **Withdrawal**: holding the key's buffer makes the cache an owner, so an entry ends two ways - the host's announcement (`releaseContent(Buffer)`, and
+- **Withdrawal**: an entry ends two ways - the host's announcement (`releaseContent(Buffer)`, and
   `releaseContent(Geometry)`, which names the buffers its shape reads), and the frame end at which nothing **outside the table** names it
-  (`sweepUnheldStreams`, called from `endFrame` after `sweepUnheldGeometries` dropped the bindings). "Outside the table" is two holders: a READER binds the
-  entry (a geometry's binding, a frame's borrow), or the HOST still holds the `Buffer` **and the entry is that buffer's live revision**
-  (`ContentCaches::hostHoldsLiveCopy`). The second arm is the only one an instance stream has - its reader is a command that lives one frame - and the
+  (`sweepUnheldStreams`, called from `endFrame` after `sweepUnheldGeometries` dropped the bindings). "Outside the table" is two INDEPENDENT questions, and neither is a
+  count of the other: a READER names the entry (a geometry's binding, a frame's borrow - the entry's own share count), and anything that could still ASK for these
+  bytes (`StreamEntry::sourceIsStale`: the buffer ended, or it moved past the entry's revision). The second question is why an upload holds a **lease** of the
+  buffer and not a share: a share would keep the buffer alive for as long as the entry exists, so "the host let go" could never be observed, and a second device's
+  entry would look like an outside holder (review 43 `F1`). It is the only arm an instance stream has - its reader is a command that lives one frame - and the
   revision half is what keeps a host that edits its instance buffer every frame from leaving one upload per revision behind
   (`VkResidencyTest.AnInstanceBufferEditedEveryFrameLeavesOneUpload`). Cost: one walk of the stream table per frame, O(entries), under the lock `endFrame`
   already takes (`../decisions/ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md`).
@@ -1325,18 +1327,20 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   frame's answer, and the record loop of `Device::executeFrame` takes no lock
   (`VkMultiSessionTest.AReleaseBetweenTheClaimAndTheRecordStillDrawsTheSampledSource`,
   `AFrameKeepsTheSourceItReadsUntilTheFrameEnds`).
-- **N11 A table entry holds its key, and ends with it**: every cache table whose key is an object holds that object, because
-  naming an entry must be impossible once nobody else can name what it describes - an upload holds the `Buffer` of its key,
-  a geometry entry the shape it describes, a program entry its revision (with the pipelines compiled for it), a
-  texture entry its texture. The entry ends either on the host's announcement (`releaseContent`) or **at a frame's end once
-  nothing outside the table names it** (§2.25; `sweepUnheldGeometries` runs before `sweepUnheldStreams`, so an upload whose
-  last reader a withdrawal dropped leaves in the same frame end). The property both arms protect is the same one: an entry
-  is never left keyed by an address or an identity the caller may hand to a later object, and nothing resident outlives
-  the content that asked for it (`VkBuiltinProgramTest.AnInstanceStreamHoldsItsBufferAndEndsWhenNobodyElseDoes`,
-  `ARecycledAddressDoesNotInheritThePreviousInstanceBytes`, `VkResidencyTest.ASupersededShapeLeavesTheResidencyItReplaced`,
-  `ContentTheHostNoLongerHoldsLeavesResidencyBehind`). What the sweep does NOT cover: a sampler cached by VALUE has no
-  holder to ask (`Z26`, review 21 §4), and an upload is the WHOLE buffer, so a host that fills one segment of a large
-  arena pays for the arena (`G8`: no slice-keyed variant before a host ships mostly-unused arenas).
+- **N11 A table entry names its key, and ends with it**: every cache table whose key is an object must stop answering for it once nobody else can name what it
+  describes, and must never answer for a later object at the same address. An entry keyed by a value a host holds (a geometry entry and the shape it describes, a
+  program entry and its revision, a texture entry and its texture) holds that value, and the share count is the test. An UPLOAD holds a **lease** instead
+  (`StreamEntry`), because that entry has to learn that the host DROPPED the buffer - a share would answer "alive" for as long as the entry exists. What replaces
+  the pinned address: the key still carries `(address, revision)`, and every lookup AND the sweep ask the lease first (`C8`), so a row whose buffer ended is never
+  served, even when a later `Buffer` is allocated at the same address. The entry ends either on the host's announcement (`releaseContent`) or **at a frame's end
+  once nothing outside the table names it** (§2.25; `sweepUnheldGeometries` runs before `sweepUnheldStreams`, so an upload whose last reader a withdrawal dropped
+  leaves in the same frame end). The property both arms protect is the same one: an entry is never left keyed by an address or an identity the caller may hand to
+  a later object, and nothing resident outlives the content that asked for it
+  (`VkBuiltinProgramTest.AnInstanceStreamNamesItsBufferAndEndsWhenItDies`, `ARecycledAddressDoesNotInheritThePreviousInstanceBytes`,
+  `VkResidencyTest.ASupersededShapeLeavesTheResidencyItReplaced`, `ContentTheHostNoLongerHoldsLeavesResidencyBehind`). `../backlog/graphics.md` `T98` moves the
+  other three tables onto the same lease rule (today their share count is the test). What the sweep does NOT cover: a sampler cached by VALUE has no holder to ask
+  (`Z26`, review 21 §4), and an upload is the WHOLE buffer, so a host that fills one segment of a large arena pays for the arena (`G8`: no slice-keyed variant
+  before a host ships mostly-unused arenas).
 
 ## 6. Caveats and Traps
 
@@ -1620,7 +1624,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T8 | mutations are load-bearing | recorded in `../memory/graphics.md`: the ring / set, pool and cache-file mutations each turn only their own cases red |
 | T9 | readback | `OffscreenClearTest`, `ContentTargetTest`, `VkMemoryPoolTest.AReadbackGivesItsStagingBytesBack` |
 | T10 | content is resident only when its fill is proven | `VkPrepareUploadTest.APrepareWhoseSubmitFailsPublishesNothingAndTheNextFrameUploadsAgain` (a refused submit through `Device::refuseNextSubmit`; the mutation that publishes at record time turns it red - §2.21, §6.19) |
-| T11 | a table entry holds its key and ends when nobody else holds it | `VkBuiltinProgramTest.AnInstanceStreamHoldsItsBufferAndEndsWhenNobodyElseDoes` (the cache's share shows in `useCount`; the stream leaves at a frame end with no announcement), `ARecycledAddressDoesNotInheritThePreviousInstanceBytes` (the picture is the fresh buffer's; under the old rule the previous matrices were drawn at the previous position - verified by reverting the share and the sweep) and `VkResidencyTest.AnInstanceBufferEditedEveryFrameLeavesOneUpload` (five revisions of one host-held instance buffer leave ONE upload - verified by dropping the live-revision half of `hostHoldsLiveCopy`, which turns the count red) |
+| T11 | a table entry names its key and ends when nobody can ask for it any more | `VkBuiltinProgramTest.AnInstanceStreamNamesItsBufferAndEndsWhenItDies` (the entry holds no share - `useCount` shows only the test's own reference - and the stream leaves at a frame end with no announcement), `ARecycledAddressDoesNotInheritThePreviousInstanceBytes` (the picture is the fresh buffer's; the stale row is withdrawn at the lookup, before any sweep - verified by reverting the lease check in `ensureStream`) and `VkResidencyTest.AnInstanceBufferEditedEveryFrameLeavesOneUpload` (five revisions of one host-held instance buffer leave ONE upload - verified by dropping the revision half of `sourceIsStale`, which turns the count red) |
 | T12 | a pipeline never states a stage without a module, and an incomplete program is reported as a program fault (never as a state the driver refused) | `VkContentDrawTest.AProgramWithNoVertexStageIsRefusedAsAProgramFault` (the code, the sentence naming the stage, the clear picture), `AComputeStageIsRefusedRatherThanDropped`, `AFragmentOnlyProgramIsAWholeFullScreenProgram` (the same program is complete for a full-screen pass - §2.22) |
 | T13 | a refused fill is not retried | `VkResidenceWireTest.ARefusedInstanceUploadIsRememberedInsteadOfRetriedEveryFrame` (with block creation refused, the second frame does not reach `vkAllocateMemory`, and a new revision retries) |
 | T14 | an unready presenter names its own cause | `VkWindowPresentTest.ADetachedPresenterAnswersItsOwnReasonInsteadOfAccusingTheHost` (`presentationState() == Detached`; the frame reports `vk.window.not_ready`, never `presenter_missing`) |

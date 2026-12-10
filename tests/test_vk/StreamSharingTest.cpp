@@ -413,10 +413,10 @@ TEST(VkResidencyTest, AShapeEditPaysOnlyForTheBufferThatChanged)
 TEST(VkResidencyTest, AnInstanceBufferEditedEveryFrameLeavesOneUpload)
 {
     // T74 B2's qualifier, and the case that needed it. An INSTANCE stream has no binding to hold it - its reader is a
-    // command that lives one frame - so the HOST's own buffer is what keeps it resident (see
-    // `ContentCaches::hostHoldsLiveCopy`). That rule needs one more fact or a regenerating host leaks: a command always
-    // reads the revision the buffer has NOW, so an older copy of a buffer nobody binds can never be asked for again. The
-    // witness: five edits, five frames, ONE instance upload - not one per revision.
+    // command that lives one frame - so the buffer's own end is what ends it (see `StreamEntry::sourceIsStale`). That rule
+    // needs the revision half or a regenerating host leaks: a command always reads the revision the buffer has NOW, so an
+    // older copy of a buffer nobody binds can never be asked for again. The witness: five edits, five frames, ONE
+    // instance upload - not one per revision.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
     if (!backend->initialize()) {
