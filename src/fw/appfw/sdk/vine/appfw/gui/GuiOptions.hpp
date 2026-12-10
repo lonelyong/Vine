@@ -40,6 +40,10 @@ struct GuiInvocation
  * - The grammar, in one pass: `--open` consumes the next token as @ref GuiInvocation::open_type_id and is not a file;
  *   `--` ends option parsing, so every token after it is a file even when it starts with `-`; any other token starting
  *   with `-` is an option this grammar does not know and is skipped; every remaining token is a file, in order.
+ * - An unknown option is SKIPPED, not refused: a platform launcher passes options this grammar does not own (macOS'
+ *   `-psn_<n>` process-serial-number argument, a shell wrapper's own flags), and refusing the launch over one would keep
+ *   the product from starting at all. The cost is stated rather than hidden: the VALUE of a misspelled option looks
+ *   like a path (`--opne model` tries to open `model`), so that file fails with the opener's own sentence.
  * - A leading `-` cannot be told apart from an option without the filesystem, so a path that starts with one is
  *   passed after `--` or as `./-name.stl`.
  * - The parser is the pure half on purpose: the argv overload converts and delegates, so the grammar has one

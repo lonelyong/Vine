@@ -261,6 +261,12 @@ The system in one table - the four questions a command name can answer, and who 
   `MainThreadDispatcher`, and the live application is asked at delivery time (`Application::current()`), never a captured
   owner. `executeDetached()` calls it, and so does a caller that awaits `executeCommandAsync()` and has to show the answer
   itself (a plugin running a sequence of commands at boot).
+- **No status inherits another's presentation**: the dispatch carries one case per `CommandStatus` and no `default:`, so
+  a status added later has to state here whether a person hears about it. The failure sentence is therefore never the
+  quiet default for an outcome nobody classified.
+- **A detached run says something even when it threw**: `executeDetached()` presents whatever the run ended as, including
+  the `Failed` it defaults to when the framework's own exception (allocation, a throwing copy) escaped before dispatch
+  could classify anything - a fire-and-forget failure is logged AND shown, not only logged.
 - **Why**: the rule already existed, but only inside `executeDetached()`'s local lambda, so the second programmatic caller
   would have written it again and the two would drift on the first status added (`G1`). It mirrors `presentCloseRefusal()`,
   which is the same shape for a close outcome (`G6`), and it keeps a command's answer out of the log alone, where a person
@@ -392,7 +398,10 @@ The system in one table - the four questions a command name can answer, and who 
 - **Behaviour**: `presentCommandResult(result)` shows a programmatic run's answer: `Failed` / `InvalidArguments` with the
   command's sentence (or "The command failed"), `NotApplicable` as its own explanation, `Cancelled` and `Success` silently.
   The message is marshalled to the application thread and delivered to the live application's `UserIO`. `executeDetached()`
-  calls it; a plugin that awaits `executeCommandAsync()` for a sequence of runs calls it on each answer.
+  calls it; a plugin that awaits `executeCommandAsync()` for a sequence of runs calls it on each answer. `executeDetached()`
+  presents every outcome it can end with, including the `Failed` it defaults to when a framework-level exception escaped
+  before dispatch classified anything, and the dispatch itself carries one case per `CommandStatus` with no `default:`, so
+  a new status has to state its presentation instead of inheriting the failure sentence.
 - **Constraints** (`C13`).
 - **Requirements** (`R12`).
 - **Acceptance** (`T14`).
@@ -580,7 +589,7 @@ The system in one table - the four questions a command name can answer, and who 
 | T11 | the close gate refuses the running task's document and allows another; the answer comes from `isTargetBusy()` | the close-gate half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (the application wires the gate in its constructor); quitting drains via `Application::shutdown()`'s `cancelAllAndWait()`, covered by the shutdown cases |
 | T12 | the availability answer includes the busy fact and fires one `availabilityChanged` at claim and one at release; an item built while a foreground host no command chain explains is current recovers when that host leaves | the query half of `CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld`; `CommandManager_AvailabilityChangedBracketsTheBusyInterval`; `CommandItemsRecoverWhenTheBootHostLeavesTheForeground` |
 | T13 | a task body's progress advances while the application thread stays responsive | not automated end to end: the body-under-test is meshstudio's `SimplifyCommand`, which needs the meshstudio plugin loaded, and `test_gui` loads none. The seam it depends on is covered by `MeshOperationsContextTest.*` (`test_meshstudio`), and the host/worker rule by `async-design.md` F4 (`runOn`) |
-| T14 | a programmatic run's failure is shown once and a cancelled one is silent; `NotApplicable` is an explanation; `Success` shows nothing | `test_gui`'s command cases (`DetachedNotApplicableIsExplained...`); the boot sequence's failure path is covered by `MeshStudioStartupFilesTest.AFailedFileDoesNotStopTheRest` |
+| T14 | a programmatic run's failure is shown once and a cancelled one is silent; `NotApplicable` is an explanation; `Success` shows nothing; a run that threw before dispatch classified it still reaches the person who triggered it | `test_gui`'s command cases (`DetachedNotApplicableIsExplained...`); the boot sequence's failure path is covered by `MeshStudioLaunchedFilesTest.AFailedFileDoesNotStopTheRest` |
 
 ## 9. Status and Evolution
 

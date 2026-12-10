@@ -5,7 +5,7 @@
 - Related: `../design/appfw-startup-phases.md` (F8), `../design/appfw-app-hosts.md` (2.18, F11),
   `../design/appfw-command-manager.md` (2.11, F12), `../design/meshstudio.md` (2.19, F17);
   `tests/test_appfw/HeadlessBootTest.cpp`, `tests/test_appfw/GuiOptionsTest.cpp`,
-  `tests/test_gui/MeshStudioStartupFilesTest.cpp`
+  `tests/test_gui/MeshStudioLaunchedFilesTest.cpp`
 
 ## Background
 
@@ -72,6 +72,6 @@ Option C.
   command started there answers `Success`.
 - `GuiOptionsTest.*`: the option value and the unknown options are not files, `--` makes the rest files,
   order is kept, a non-ASCII path survives.
-- `MeshStudioStartupFilesTest.*`: one command per file in order, a failed file does not stop the rest, a
+- `MeshStudioLaunchedFilesTest.*`: one command per file in order, a failed file does not stop the rest, a
   cancelled run stops the sequence.
 - `scripts/check_*` gates green (design, cross-reference, API style, public docs, diagnostics).

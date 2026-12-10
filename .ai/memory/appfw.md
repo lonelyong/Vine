@@ -726,8 +726,9 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `DockPanelManager::setWindow` signature changed. The view factory stays `std::function<DocumentView*(Document&)>`
   (ownership passes to the registry) so the ~18 test lambdas that `return new ...` do not change.
 
-- **The serving beat is observable**: `Application::bootFinished()` (`Event<Application, EventArgs>&`) fires
-  once, in `startupSequence()` between `endStartupProgress()` and `co_await started()`. That is the first
+- **The end of the boot is observable**: `Application::bootFinished()` (`Event<Application, EventArgs>&`) fires
+  once, in `startupSequence()` between `endStartupProgress()` and `co_await started()` (so the boot's own work is
+  over and the serving beat has not run). That is the first
   moment a top-level command is admitted AND the main window is already up (`startupEnd()` ran); a handler's
   exception is logged and the boot continues. A plugin uses it instead of a posted timer / `isBusy()` poll -
   those run while the startup sink is current and are refused by the serialization gate
@@ -736,8 +737,9 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   (`sdk/vine/appfw/gui/GuiOptions.hpp`) reads `QCoreApplication::arguments()`, NOT `Application::argv()`
   (the raw vector still holds options Qt consumed, e.g. `-platform offscreen`). `--open` consumes its value
   as a type id; `--` makes every token after it a file; another `-` token is an unknown option; the rest are
-  `files`, in order. `app_shell` reads `open_type_id`; a product reads `files` and must guard on
-  `HostCapability::Widgets` (a CLI host's own command line is a command line, not a GUI invocation).
+  `files`, in order. `app_shell` reads `open_type_id`; a product reads `files` and subscribes only in a windowed host
+  (a CLI host's own command line is a command line, not a GUI invocation: MeshStudio subscribes from `load()`'s
+  `Widgets` branch).
 - **A programmatic run's answer is presented once**: `presentCommandResult(const CommandResult&)`
   (`CommandManager.hpp`) is the rule `executeDetached()` uses - `Failed`/`InvalidArguments` with the
   command's sentence (or "The command failed"), `NotApplicable` as its explanation, `Cancelled`/`Success`

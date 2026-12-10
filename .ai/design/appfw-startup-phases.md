@@ -110,12 +110,14 @@ released, but the log says "cancelled", not "failed".
 the rest of the process.
 - The framework has no startup wrap-up wait; `shutdown()` does not manage the host's own background work.
 
-### 2.4 The serving beat is observable (G1, G4, G11)
+### 2.4 The end of the boot is observable (G1, G4, G11)
 
 - **What**: `Application::bootFinished()` is a signal fired once by `startupSequence()`, after `endStartupProgress()` and before
-  `co_await started()`. Its handler runs on the application thread, with the main window already shown (`startupEnd()` ran) and the
-  serialization gate open, which is exactly the window N6 names.
-- **Why**: the serving beat was a HOST virtual, so a plugin could not observe it. Without that fact every product that has post-boot
+  `co_await started()`. The boot's own work is over at that point and the host has not served yet; the handler runs on the
+  application thread, with the main window already shown (`startupEnd()` ran) and the serialization gate open, which is exactly
+  the window N6 names. The serving beat (`started()`) follows the notification.
+- **Why**: the beat a plugin needs - the application is up and about to serve - was a HOST virtual, so a plugin could not
+  observe it. Without that fact every product that has post-boot
   work - open the files the process was launched with, restore a session, connect a device - would guess with a posted timer or a
   `0 ms` `QTimer`, and every guess races the startup sink and is refused by the gate (`6.4`). One framework fact replaces N guesses
   (`G1`, `G7`).
@@ -334,7 +336,7 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 ### 9.1 Current status
 
 The four beats, the asynchronous plugin door, cancellation, the occupancy gate and the synchronous init are all landed; the
-serving beat is observable through `bootFinished()` (F8).
+end of the boot is observable through `bootFinished()` (F8), which fires just before the serving beat.
 
 ### 9.2 Known gaps / backlog
 

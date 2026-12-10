@@ -27,7 +27,7 @@
 #include "ModelInfoPanel.hpp"
 #include "ModelPayload.hpp"
 #include "ModelRenderView.hpp"
-#include "StartupFiles.hpp"
+#include "LaunchedFiles.hpp"
 #include "StructurePanel.hpp"
 
 namespace meshstudio
@@ -70,8 +70,8 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
         if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
             installGuiContributions(*app, *wnd);
         }
-        // The files this process was launched with are opened once the boot is over (see subscribeStartupFiles).
-        subscribeStartupFiles(*app);
+        // The files this process was launched with are opened once the boot is over (see subscribeLaunchedFiles).
+        subscribeLaunchedFiles(*app);
     }
 
     co_return;
@@ -97,15 +97,8 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
     }
 }
 
-void MeshStudioPlugin::subscribeStartupFiles(vn::appfw::Application& app)
+void MeshStudioPlugin::subscribeLaunchedFiles(vn::appfw::Application& app)
 {
-    // A console host loads this plugin too, and its own command line names the file as a command argument
-    // (`meshstudio-cli open_mesh x.stl`). Reading it here as well would open the file twice, so the GUI invocation is
-    // only meaningful where the host is windowed.
-    if (!app.hasCapability(vn::appfw::HostCapability::Widgets)) {
-        return;
-    }
-
     boot_finished_ = app.bootFinished().connect([](vn::appfw::Application& started_app, vn::EventArgs&) {
         // The GUI command line has one parser, and it is not this handler's: `parseGuiInvocation()` separates
         // `--open`'s value and the options Qt already consumed from the file arguments, so no option reaches the
@@ -119,7 +112,7 @@ void MeshStudioPlugin::subscribeStartupFiles(vn::appfw::Application& app)
         // files are opened by their own coroutine (one `open_mesh` per file, with the command's progress and cancel)
         // rather than by holding the boot open.
         [](vn::appfw::Application& app, std::vector<std::filesystem::path> files) -> vn::async::DetachedTask {
-            co_await openStartupFiles(app, files);
+            co_await openLaunchedFiles(app, files);
         }(started_app, std::move(invocation.files));
     });
 }

@@ -188,9 +188,10 @@ class VN_APPFW_API Application : public Object {
      * The whole startup phase happens inside the loop, because the window system needs it: a window is on screen only
      * once the loop has dispatched the notification that says so, and what depends on a window being on screen - the
      * plugin load, an embedded render surface - can only run after that. So run() posts one step and starts the loop;
-     * that step walks the boot's beats in order (startupStart(), startup(), startupEnd(), then the serving beat
-     * started()), each of them deciding on the main thread when the next one may run. A host without a window walks the
-     * same beats, which is what makes the two differ only in what goes on screen.
+     * that step walks the boot's beats in order (startupStart(), startup(), startupEnd()), announces the boot-over
+     * notification, then runs the serving beat (started()), each of them deciding on the main thread when the next one
+     * may run. A host without a window walks the same beats, which is what makes the two differ only in what goes on
+     * screen.
      *
      * The loop keeps turning for the whole boot except where a phase has to block it: the plugin load runs on the main
      * thread (a plugin's load() builds windows and views) - so what the boot reports, and anything the user does, stays
@@ -600,10 +601,10 @@ class VN_APPFW_API Application : public Object {
      * @brief The boot-over notification: fired once, after the boot has ended and before the host serves.
      *
      * @details
-     * - This is the serving beat made observable (`appfw-startup-phases.md` F8). It fires after `startupEnd()` has put
-     *   the main window on screen, after the startup progress sink has been closed, and before `started()` runs, which
-     *   is exactly the window in which a top-level command is admitted (N6) and a command-driven host has not served
-     *   yet. A subscriber may therefore start its first top-level execution from the handler.
+     * - It fires after `startupEnd()` has put the main window on screen, after the startup progress sink has been
+     *   closed, and before `started()` runs: the boot's own work is over, the host's serving body is next, and this is
+     *   exactly the window in which a top-level command is admitted (N6). A subscriber may therefore start its first
+     *   top-level execution from the handler (`appfw-startup-phases.md` F8).
      * - It fires ONCE per successful boot, on the application thread, synchronously. A boot that was cancelled, failed
      *   or abandoned never fires it: there is no window and no serving phase in that process.
      * - It is a fact about the APPLICATION, not about one plugin's feature: a product whose startup work is a command
@@ -730,14 +731,14 @@ class VN_APPFW_API Application : public Object {
     virtual vn::async::Task<void> startupEnd();
 
     /**
-     * @brief Beat four: the boot is over and the host serves.
+     * @brief The serving beat: the boot is over and the host serves.
      *
      * @details
-     * - Called once, after the startup progress sink is closed: it is the first point where a host may run a top-level
-     *   command, because the boot's sink is a foreground ProgressHost and the serialization gate refuses ordinary
-     *   commands while it is current. A host whose whole job begins when the boot is over - the CLI's command dispatch
-     *   and REPL - does its work here and calls exit() when it is done; the GUI, whose work is the running window, leaves
-     *   the default (nothing) and keeps serving through its event loop.
+     * - Called once, after the startup progress sink is closed and after `bootFinished()` has been fired: it is the
+     *   first point where a host may run a top-level command, because the boot's sink is a foreground ProgressHost and
+     *   the serialization gate refuses ordinary commands while it is current. A host whose whole job begins when the
+     *   boot is over - the CLI's command dispatch and REPL - does its work here and calls exit() when it is done; the
+     *   GUI, whose work is the running window, leaves the default (nothing) and keeps serving through its event loop.
      * - A host that needs the boot's reporting while it works still does that work in startup(); this beat is for work
      *   that must not hold the boot's foreground slot.
      * - An exception here is a failure of the host's serving phase: the application exits with the startup-failure code.
@@ -748,8 +749,10 @@ class VN_APPFW_API Application : public Object {
 
   private:
     /**
-     * @brief Walks the boot's beats (startupStart() -> startup() -> startupEnd(), then the serving beat started()); the order lives in this one place and it is
-     *   flat: each beat followed by a return to the application thread reads as a sequence under a single `try`.
+     * @brief Walks the boot's beats, announces the boot-over notification, then runs the serving beat.
+     *
+     * The order - startupStart() -> startup() -> startupEnd() -> bootFinished() -> started() - lives in this one place
+     * and it is flat: each beat followed by a return to the application thread reads as a sequence under a single `try`.
      *
      * The phases cannot be bare calls: a phase returning is not a phase being done (the first one waits for what
      * the boot puts up to be really on screen), and in an ordinary function "the next statement" means "after the

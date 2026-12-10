@@ -191,6 +191,8 @@ struct CommandHistoryEntry {
  *   `Success` shows nothing.
  * - A message is handed to `Application::mainThreadDispatcher()`, so a run that finished on a worker thread reaches
  *   a widget-owning UserIO on the application thread; with no application, or no UserIO, nothing is shown.
+ * - Every `CommandStatus` has a stated presentation here, so a status added later cannot fall into the failure
+ *   sentence by default.
  *
  * @param result The run's answer; an empty message is not shown.
  */

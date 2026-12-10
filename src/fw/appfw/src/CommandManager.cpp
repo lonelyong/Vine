@@ -2671,6 +2671,10 @@ void CommandManager::executeDetached(const String& name, const CommandArguments&
         // frame), and that happens before the wrapper exists, so it needs this catch
         // as well: a fire-and-forget entry point must not throw at its caller.
         [](vn::async::Task<CommandResult> task) -> vn::async::DetachedTask {
+            // Whatever the run ends as, the person who clicked gets one sentence: the status the manager classified, or
+            // the failed default when the run threw before dispatch could classify anything (the entry points contain
+            // a command's own exceptions, so what reaches this catch is the framework's - allocation, a throwing copy).
+            // presentCommandResult() decides what is actually shown, so the two paths do not choose differently.
             CommandResult result{ CommandStatus::Failed };
             try
             {
@@ -2679,12 +2683,10 @@ void CommandManager::executeDetached(const String& name, const CommandArguments&
             catch (const std::exception& e)
             {
                 VN_LOGE("Detached command failed: {}", e.what());
-                co_return;
             }
             catch (...)
             {
                 VN_LOGE("Detached command failed with a non-standard exception");
-                co_return;
             }
 
             // The command most likely ran to its end on another thread (a timer or an asynchronous read completes it),
@@ -2704,23 +2706,20 @@ void CommandManager::executeDetached(const String& name, const CommandArguments&
 
 void presentCommandResult(const CommandResult& result)
 {
-    if (result.succeeded())
-    {
-        return;
-    }
-
     // The live application is asked instead of a captured owner: a fire-and-forget run can finish after the
     // application began tearing down, and Application::current() is cleared before its UserIO is released.
     Application* app = Application::current();
-    if (app == nullptr)
-    {
+    if (app == nullptr) {
         return;
     }
 
+    // One case per status, and no default: a status added later has to state HERE whether a person hears about it,
+    // instead of silently inheriting the failure sentence.
     switch (result.status())
     {
+    case CommandStatus::Success:
     case CommandStatus::Cancelled:
-        // The people who asked for the run asked for the stop; there is nothing to explain.
+        // A run that did what it was asked needs no sentence, and the person who pressed Cancel needs no explanation.
         return;
 
     case CommandStatus::NotApplicable:
@@ -2729,7 +2728,8 @@ void presentCommandResult(const CommandResult& result)
         reportToUser(*app, result.message());
         return;
 
-    default:
+    case CommandStatus::Failed:
+    case CommandStatus::InvalidArguments:
         reportToUser(*app, result.message().empty() ? translate("appfw", "The command failed") : result.message());
         return;
     }

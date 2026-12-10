@@ -13,7 +13,7 @@ namespace meshstudio
 {
 
 /**
- * @brief Opens the files named on the GUI command line, one `open_mesh` command per file, in order.
+ * @brief Opens the files this process was launched with, one `open_mesh` command per file, in order.
  *
  * @details
  * - The files are opened by the product's ONE open command, not by a second reading path: the boot dispatches
@@ -33,7 +33,7 @@ namespace meshstudio
  * @param files Paths to open, in the order they were given.
  * @return A task that completes once every file was tried, or when a run was cancelled.
  */
-inline vn::async::Task<void> openStartupFiles(vn::appfw::Application& app, std::span<const std::filesystem::path> files)
+inline vn::async::Task<void> openLaunchedFiles(vn::appfw::Application& app, std::span<const std::filesystem::path> files)
 {
     vn::appfw::CommandManager* commands = app.commandManager();
 

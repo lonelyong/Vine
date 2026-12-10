@@ -340,7 +340,7 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 - **Behaviour**: `parseGuiInvocation()` yields `GuiInvocation{ open_type_id, files }`; the pure overload takes the tokens after the program name, the argv overload reads `QCoreApplication::arguments()` and drops `[0]`. `app_shell` creates the `--open` type in `postLoad()`; a product opens its files from `bootFinished()` (F8 of `appfw-startup-phases.md`).
 - **Constraints** (C15): the arguments come from Qt, never from the raw `argv()` (whose consumed options would return as paths); the parser states syntax only - no filesystem probe, no command resolution.
 - **Requirements** (R26): a GUI product acts on `files` only under `hasCapability(Widgets)`; a console host's command line is never read with this grammar.
-- **Acceptance** (T36): `test_appfw` `GuiOptionsTest`; `test_gui` `MeshStudioStartupFilesTest`.
+- **Acceptance** (T36): `test_appfw` `GuiOptionsTest`; `test_gui` `MeshStudioLaunchedFilesTest`.
 - **Caveats** (N16): `--open`'s value and Qt's own options are not files; a path that starts with `-` is passed after `--`.
 
 ## 4. Public Interface
@@ -821,7 +821,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | T33 | `meshstudio` deploys under `plugins/vine/meshstudio`, the product executable is named `meshstudio`, and `app_shell` stays in the shared root | CTest `meshstudio_product_layout`: asserts the build-tree paths of `meshstudio`, `MeshStudio` and `app_shell` |
 | T34 | A product's id is stated by the build only | CTest `check_product_ids`, three rules: an id the build declares must not appear as a literal in a front end's own sources and every `.product_id` assignment there must name `apps::kProductId`; and no CMakeLists under `src/` may hand `PRODUCT <id>` to `vn_add_plugin` for an id a product root in this tree declares (the ownership is the directory) |
 | T35 | The navigation preference is stored under `general.behavior.navigation_mode` and the stored and live values follow each other; an unknown stored value falls back to the default, and the link lets go with its owner | `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther` |
-| T36 | `--open`'s value, Qt's consumed options and unknown options are not files; `--` makes everything after it a file; order is kept; a non-ASCII path survives | `GuiOptionsTest.*`; `MeshStudioStartupFilesTest.*` for the product side |
+| T36 | `--open`'s value, Qt's consumed options and unknown options are not files; `--` makes everything after it a file; order is kept; a non-ASCII path survives | `GuiOptionsTest.*`; `MeshStudioLaunchedFilesTest.*` for the product side |
 
 ## 9. Status and Evolution
 
