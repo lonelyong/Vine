@@ -4285,3 +4285,29 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   (`MeshStudioTest.SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding`).
 - Tests: `test_graphics` gained `InputRouterTest` (17 cases), `PickerTest` (5), `SceneViewToolTest` (6); the two
   MeshStudio selection tests now push through `SceneView::pushEvent`. Full ctest 64/64.
+
+## 2026-12-10 - the router's state is one owner per button
+
+- The review found two real defects in `InputRouter`: (1) a navigation drag's release was swallowed while a tool
+  gesture was in flight (`onRelease` returned early on "another button's release"), so `navigating_buttons_` stayed
+  set and the camera kept steering on hover after the user let go; (2) `cancelGesture()` returned after ending the
+  tool's gesture and never ended navigation's drag, so a lost surface left the camera steering. Both were products
+  of four fields describing one fact: `gesture_`, `gesture_button_`, `navigating_buttons_`, `buttons_down_`.
+- Fix (same day): the state is ONE per-button ownership table - `ButtonOwner { Up, Nobody, Navigation, ToolPending,
+  ToolCaptured }` in a `std::array` indexed by `MouseButton`. Ownership is assigned at the press and a release goes
+  back to it, so the invariant "the release reaches whoever was told about the press" is structural, not remembered
+  per branch. `Gesture`, `gesture_button_`, `navigating_buttons_` and `buttons_down_` are deleted. Consequences kept
+  on purpose: a press nobody accepted is `Nobody` (still down, so never hover); a press of another button during a
+  tool gesture is `Nobody` (the tool holds one gesture); `Replaced` / `Deactivated` leave the armed button `Nobody`
+  (still down), while `cancelGesture()` clears every slot to `Up` and hands navigation a synthetic release at the
+  last pointer position.
+- `InputRouter::activateTool` / `SceneView::activateTool` now return `bool` (true = the router holds the activation,
+  the already-active no-op included; false = null tool or null context, which is the request not taken). The old
+  void signature made a null context a silent no-op (`G4`).
+- Tests: `InputRouterTest` 21 cases - new `NavigationsReleaseArrivesWhileAToolClickIsArmed`,
+  `NavigationsReleaseArrivesWhileAToolGestureIsCaptured`, `FocusLossEndsBothAToolGestureAndANavigationDrag`,
+  `APressOfAnotherButtonDuringAToolGestureBelongsToNobody`; `RecordingTool` gained an optional `claims_button`
+  (a real tool names its button; the old helper claimed every button, which is why the coexistence case had to be
+  written with a left-only tool). `test_graphics` and `test_gui` green.
+- Docs: `graphics-interaction.md` 2.3 now states ownership per button and the per-button state diagram; the two
+  remaining gaps are backlog `T95` (no click count in `MouseEvent`) and `T96` (no hover-leave terminal).

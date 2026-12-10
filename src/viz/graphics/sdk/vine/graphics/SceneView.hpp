@@ -333,8 +333,9 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      *   owner deactivates it before either dies (`N2`).
      *
      * @param tool Tool to activate (borrowed), or null to deactivate.
+     * @return true when this view now holds the activation; false when @p tool is null (nothing is active afterwards).
      */
-    void activateTool(raw_ptr<Tool> tool);
+    bool activateTool(raw_ptr<Tool> tool);
 
     /** @brief Deactivates the active tool, cancelling its running gesture first (`Deactivated`). */
     void deactivateTool();
@@ -347,6 +348,8 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      * @details
      * - The host states focus loss here, because there is no focus event in `vn::windowing`: a surface that lost the
      *   pointer would otherwise leave the tool waiting for a release that never arrives.
+     * - It ends BOTH kinds of drag: the tool's gesture (with @p reason) and any navigation drag (a synthetic release
+     *   at the last pointer position), because a host that lost the pointer knows neither.
      *
      * @param reason Why the gesture ended; `FocusLost` is the host's default.
      */

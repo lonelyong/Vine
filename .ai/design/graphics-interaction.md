@@ -106,38 +106,55 @@ it for scene picks - a request its console backend cannot answer.
   the page that replaced it). `ToolContext` exposes the camera for READING (rays, projection); it offers no
   viewpoint verb, because navigation remains the only writer of the viewpoint (`graphics-navigation.md` §2.1).
 
-### 2.3 **The press decides the owner, and the router owns the capture** (`G1` `G4` `G10`)
+### 2.3 **The press decides the owner, per button, and the router owns the capture** (`G1` `G4` `G10` `G12`)
 
 - What: a press is offered to the active tool first; `onPress` answers with a `Claim`, which includes the BUTTON
   - a tool that claims a press of a button it does not handle takes a drag away from navigation. The claim decides
-  the rest:
-  - `Claim::OnPress`: the press is captured. The tool receives every move, the release, and the wheel while it
-    is captured; navigation receives nothing until the release (a tool that ignores the wheel means no zoom
-    mid-gesture - the gesture has one owner). A press of another button during a captured gesture is ignored
-    until the captured button releases (one gesture, one owner).
-  - `Claim::OnRelease`: the press is provisional. A release within the slop is the tool's click; the first move
+  the owner OF THAT BUTTON for the whole press:
+  - `Claim::OnPress`: the button is captured. The tool receives every move, the release, and the wheel while it
+    is captured; navigation receives nothing until the gesture ends (a tool that ignores the wheel means no zoom
+    mid-gesture - the gesture has one owner).
+  - `Claim::OnRelease`: the button is provisional. A release within the slop is the tool's click; the first move
     beyond the slop cancels the pending gesture (`onCancel(Abandoned)`) and hands the drag to navigation,
     replayed from the press pixel.
-  - `Claim::None`: the press is navigation's immediately.
-  - No button: not a gesture - an uncaptured move is hover, offered to the tool and then to navigation (`2.10`).
+  - `Claim::None`: the button is navigation's immediately - `Nobody`'s when no manipulator is installed, because
+    a held button is a drag either way.
+- **OWNERSHIP IS PER BUTTON, NOT PER ROUTER**: the router records, for every held button, who was told about its
+  press (`Up` / `Nobody` / `Navigation` / `ToolPending` / `ToolCaptured`), and a release returns to that owner.
+  A navigation drag on one button and a tool gesture on another therefore run at the same time without either
+  swallowing the other's release - the defect that made a right-drag orbit keep steering after it was let go
+  because a left click was armed meanwhile. A press of another button while the tool holds a gesture belongs to
+  `Nobody` (the tool holds one gesture; navigation is not owed a drag nobody asked for), and a held button is
+  never hover. At most one button is the tool's.
+- `cancelGesture(reason)` is the one door that ends BOTH kinds of drag: the tool's gesture (with the reason) and
+  every navigation drag (synthetic release at the last pointer position). A host that lost the pointer does not
+  leave one half steering.
 - Why: "a drag is not a click" is a routing rule, not a business rule, and it is the same rule for every
   click-like tool. `OrbitCameraManipulator` reads absolute positions (`event.x - last_x_`), so replaying the
   press and then the current move reproduces exactly the drag the user made - no synthetic delta is invented.
 - Boundary: the slop is one constant in the router (`InputRouter::kClickSlopPixels`). A tool never
   sees an event before the router, and never calls the router from inside a callback: a gesture ends by
-  returning, not by re-entering. The arbitration is a small state value with no camera, scene or tool that the
-  router applies - which is what lets T1-T5 run without a view.
+  returning, not by re-entering. The arbitration is one small ownership table (one owner per held button) with no
+  camera, scene or tool that the router applies - which is what lets T1-T5 run without a view.
 
 ```mermaid
 stateDiagram-v2
-    Idle --> Pending: press, Claim::OnRelease
-    Idle --> Captured: press, Claim::OnPress
-    Idle --> Navigated: press, Claim::None
-    Pending --> Idle: release within the slop (commit)
-    Pending --> Navigated: move beyond the slop (cancel, then navigate)
-    Captured --> Idle: release (commit)
-    Captured --> Idle: Escape or cancel reason
-    Navigated --> Idle: release
+    state "one button" as Button {
+        Up --> Pending: press, Claim::OnRelease
+        Up --> Captured: press, Claim::OnPress
+        Up --> Navigation: press, Claim::None (manipulator installed)
+        Up --> Nobody: press, Claim::None (no manipulator)
+        Pending --> Up: release within the slop (commit)
+        Pending --> Navigation: move beyond the slop (cancel, then replay)
+        Captured --> Up: release (commit) / Escape / cancel reason
+        Navigation --> Up: release / cancelGesture (synthetic release)
+        Nobody --> Up: release / cancelGesture
+    }
+    note right of Captured
+        At most one button is Pending/Captured:
+        the tool holds one gesture. A navigation
+        drag on another button runs beside it.
+    end note
 ```
 
 ### 2.4 **A gesture ends exactly once, and cancel never commits** (`G3` `G4`)

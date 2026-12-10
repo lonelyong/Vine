@@ -409,17 +409,17 @@ class SceneView::ToolAdapter final : public ToolContext {
     SceneView* view_ = nullptr;
 };
 
-void SceneView::activateTool(raw_ptr<Tool> tool)
+bool SceneView::activateTool(raw_ptr<Tool> tool)
 {
     if (tool == nullptr) {
         deactivateTool();
-        return;
+        return false;
     }
     if (tool_adapter_ == nullptr) {
         tool_adapter_ = std::make_unique<ToolAdapter>(*this);
     }
     // The router holds the slot and calls the lifecycle; this view only supplies the live context (`2.4`).
-    input_router_.activateTool(tool, tool_adapter_.get());
+    return input_router_.activateTool(tool, tool_adapter_.get());
 }
 
 void SceneView::deactivateTool()

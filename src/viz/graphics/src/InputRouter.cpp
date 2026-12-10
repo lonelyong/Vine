@@ -1,7 +1,7 @@
 #include <vine/graphics/InputRouter.hpp>
 
 #include <cmath>
-#include <cstdint>
+#include <cstddef>
 
 #include <vine/graphics/CameraManipulator.hpp>
 #include <vine/windowing/InputEvent.hpp>
@@ -9,34 +9,54 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-namespace
+InputRouter::ButtonOwner InputRouter::owner(vn::windowing::MouseButton button) const noexcept
 {
-/// The bit a button owns: None (0) owns none, Left owns the first bit - the same rule the Qt host applies.
-std::uint32_t bitFor(vn::windowing::MouseButton button) noexcept
-{
-    const auto index = static_cast<std::uint32_t>(button);
-    return index == 0u ? 0u : 1u << (index - 1u);
+    return buttons_[static_cast<std::size_t>(button)];
 }
 
-/// The buttons this router can be told about, by value (MouseButton::None .. MouseButton::XButton2).
-constexpr std::uint32_t kMouseButtonCount = 6u;
-} // namespace
+void InputRouter::setOwner(vn::windowing::MouseButton button, ButtonOwner owner) noexcept
+{
+    buttons_[static_cast<std::size_t>(button)] = owner;
+}
 
-void InputRouter::activateTool(raw_ptr<Tool> tool, raw_ptr<ToolContext> context)
+vn::windowing::MouseButton InputRouter::toolButton() const noexcept
+{
+    for (std::size_t index = 1; index < buttons_.size(); ++index) {
+        const ButtonOwner held_by = buttons_[index];
+        if (held_by == ButtonOwner::ToolPending || held_by == ButtonOwner::ToolCaptured) {
+            return static_cast<vn::windowing::MouseButton>(index);
+        }
+    }
+    return vn::windowing::MouseButton::None;
+}
+
+bool InputRouter::anyButtonDown() const noexcept
+{
+    for (std::size_t index = 1; index < buttons_.size(); ++index) {
+        if (buttons_[index] != ButtonOwner::Up) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool InputRouter::activateTool(raw_ptr<Tool> tool, raw_ptr<ToolContext> context)
 {
     if (tool == nullptr) {
         deactivateTool(); // "no tool" is one request, however a host spells it
-        return;
+        return false;
     }
     if (context == nullptr) {
-        return; // a tool that could answer nothing is not an activation (`N7`)
+        // A tool that could answer nothing is not an activation (`N7`); the answer says the router did not take it.
+        return false;
     }
     if (tool_ == tool && context_ == context) {
-        return; // already this activation: reporting a deactivation and an activation would be two answers
+        return true; // already this activation: reporting a deactivation and an activation would be two answers
     }
 
     // ONE ACTIVATION AT A TIME (`C1` `C5`): end the gesture on the old tool, deactivate it, and only then activate
-    // the new one - no moment exists in which two tools believe they are active.
+    // the new one - no moment exists in which two tools believe they are active. The armed button stays DOWN and
+    // unowned, so the swap does not turn a held pointer into a hover.
     endToolGesture(Tool::CancelReason::Replaced);
     if (tool_ != nullptr) {
         tool_->onDeactivate();
@@ -44,9 +64,8 @@ void InputRouter::activateTool(raw_ptr<Tool> tool, raw_ptr<ToolContext> context)
 
     tool_    = tool;
     context_ = context;
-    if (tool_ != nullptr) {
-        tool_->onActivate(*context_);
-    }
+    tool_->onActivate(*context_);
+    return true;
 }
 
 void InputRouter::deactivateTool()
@@ -63,45 +82,46 @@ void InputRouter::deactivateTool()
 
 void InputRouter::endToolGesture(Tool::CancelReason reason)
 {
-    if (gesture_ == Gesture::None) {
+    const vn::windowing::MouseButton button = toolButton();
+    if (button == vn::windowing::MouseButton::None) {
         return;
     }
-    gesture_        = Gesture::None;
-    gesture_button_ = vn::windowing::MouseButton::None;
+    // The button stays DOWN and owned by nobody: the pointer is still held, so its motion is not a hover, and its
+    // release belongs to no one - the same state a press nobody accepted is in.
+    setOwner(button, ButtonOwner::Nobody);
     if (tool_ != nullptr) {
         tool_->onCancel(reason); // the one terminal call: nothing was committed
     }
 }
 
-void InputRouter::cancelGesture(Tool::CancelReason reason)
+void InputRouter::endNavigationDrags()
 {
-    // A cancel says the host no longer knows what the pointer is doing, so hover is not left switched off waiting for
-    // a release that may never come.
-    buttons_down_ = 0u;
-
-    if (gesture_ != Gesture::None) {
-        endToolGesture(reason);
-        return;
-    }
-
-    // No tool gesture: a surface that lost the pointer still has to end navigation's drag, or the manipulator keeps
-    // steering on later hover moves (the release it expects will never arrive).
-    if (navigating_buttons_ == 0u || manipulator_ == nullptr) {
-        return;
-    }
-    for (std::uint32_t index = 1u; index < kMouseButtonCount; ++index) {
-        const auto button = static_cast<vn::windowing::MouseButton>(index);
-        if ((navigating_buttons_ & bitFor(button)) == 0u) {
+    for (std::size_t index = 1; index < buttons_.size(); ++index) {
+        if (buttons_[index] != ButtonOwner::Navigation) {
             continue;
         }
+        buttons_[index] = ButtonOwner::Up;
+        if (manipulator_ == nullptr) {
+            continue;
+        }
+        // The release it will never receive, at the last known position.
         vn::windowing::MouseEvent release;
-        release.button  = button;
+        release.button  = static_cast<vn::windowing::MouseButton>(index);
         release.x       = last_x_;
         release.y       = last_y_;
         release.pressed = false;
         manipulator_->onMouseRelease(release);
     }
-    navigating_buttons_ = 0u;
+}
+
+void InputRouter::cancelGesture(Tool::CancelReason reason)
+{
+    // A cancel says the host no longer knows what the pointer is doing: end BOTH kinds of drag. Ending only the
+    // tool's gesture would leave a navigation drag steering the camera with no release ever coming.
+    endToolGesture(reason);
+    endNavigationDrags();
+    // A press nobody owned is over too: nothing is down as far as this router knows, so hover works again.
+    buttons_.fill(ButtonOwner::Up);
 }
 
 bool InputRouter::beyondSlop(double x, double y) const noexcept
@@ -115,100 +135,92 @@ void InputRouter::pushEvent(const vn::windowing::MouseEvent& event)
     last_y_ = event.y;
 
     if (event.button == vn::windowing::MouseButton::None) {
-        // A move: the captured gesture's motion, an armed press's travel, or hover.
-        switch (gesture_) {
-        case Gesture::Captured:
-            if (tool_ != nullptr) {
-                tool_->onMove(event);
-            }
-            return;
-        case Gesture::Pending:
+        onMove(event); // no button: an armed click's travel, a captured gesture's motion, or hover
+        return;
+    }
+    if (event.pressed) {
+        onPress(event);
+        return;
+    }
+    onRelease(event);
+}
+
+void InputRouter::onMove(const vn::windowing::MouseEvent& event)
+{
+    const vn::windowing::MouseButton tool_button = toolButton();
+    if (tool_button != vn::windowing::MouseButton::None) {
+        const ButtonOwner held_by = owner(tool_button);
+        if (held_by == ButtonOwner::ToolPending) {
             // The armed click sees no motion: it does not own the drag until the router says so, and a tool that has
             // committed nothing must not be able to paint one.
             if (beyondSlop(event.x, event.y)) {
                 abandonPending(event);
             }
             return;
-        case Gesture::None: break;
         }
-
-        // HOVER: the tool first (a handle-shaped tool must know what the cursor is over before any press), then
-        // navigation. A button down is a drag somebody owns - even when that is nobody - so it is not a hover.
-        if (buttons_down_ == 0u && tool_ != nullptr) {
+        if (held_by == ButtonOwner::ToolCaptured && tool_ != nullptr) {
             tool_->onMove(event);
-        }
-        if (manipulator_ != nullptr) {
-            manipulator_->onMouseMove(event);
         }
         return;
     }
 
-    if (event.pressed) {
-        onPress(event);
+    // NO TOOL GESTURE: hover is the tool first (a handle-shaped tool must know what the cursor is over before any
+    // press), then navigation. A button down is a drag somebody owns - even when that is nobody - so it is not hover.
+    if (!anyButtonDown() && tool_ != nullptr) {
+        tool_->onMove(event);
     }
-    else {
-        onRelease(event);
+    if (manipulator_ != nullptr) {
+        manipulator_->onMouseMove(event);
     }
 }
 
 void InputRouter::onPress(const vn::windowing::MouseEvent& event)
 {
-    // The pointer now holds a button, whoever ends up owning the press: that is what turns a later move from hover
-    // into motion (`C10`).
-    buttons_down_ |= bitFor(event.button);
-
-    // ONE GESTURE, ONE OWNER: a press of another button while a gesture is in flight is ignored until that one ends.
-    if (gesture_ != Gesture::None) {
+    // A TOOL HOLDS ONE GESTURE: a press of another button while one is in flight is not offered to the tool, and
+    // navigation is not owed a drag the user did not ask for. The button is still DOWN, so its motion is not hover.
+    if (toolButton() != vn::windowing::MouseButton::None) {
+        setOwner(event.button, ButtonOwner::Nobody);
         return;
     }
 
     if (tool_ != nullptr && context_ != nullptr) {
         switch (tool_->onPress(event)) {
         case Tool::Claim::OnPress:
-            gesture_        = Gesture::Captured;
-            gesture_button_ = event.button;
-            press_          = event;
+            setOwner(event.button, ButtonOwner::ToolCaptured);
+            press_ = event;
             return;
         case Tool::Claim::OnRelease:
-            gesture_        = Gesture::Pending;
-            gesture_button_ = event.button;
-            press_          = event;
+            setOwner(event.button, ButtonOwner::ToolPending);
+            press_ = event;
             return;
         case Tool::Claim::None: break;
         }
     }
 
     if (manipulator_ != nullptr) {
-        navigating_buttons_ |= bitFor(event.button);
+        setOwner(event.button, ButtonOwner::Navigation); // told about the press, so it gets the release back
         manipulator_->onMousePress(event);
+        return;
     }
+    // Down, and nobody's: still a drag, so a tool that paints on hover does not paint under a held button (`C10`).
+    setOwner(event.button, ButtonOwner::Nobody);
 }
 
 void InputRouter::onRelease(const vn::windowing::MouseEvent& event)
 {
-    // The pointer let the button go, whichever handler was told about the press - so hover becomes possible again.
-    buttons_down_ &= ~bitFor(event.button);
+    const ButtonOwner held_by = owner(event.button);
+    setOwner(event.button, ButtonOwner::Up);
 
-    if (gesture_ == Gesture::Captured) {
-        if (event.button != gesture_button_) {
-            return; // another button's release cannot end the captured gesture
-        }
-        gesture_        = Gesture::None;
-        gesture_button_ = vn::windowing::MouseButton::None;
+    // THE RELEASE GOES TO WHOEVER WAS TOLD ABOUT THE PRESS (`G4`), whatever other button is in flight: a navigation
+    // drag ends when its own button is let go even if a tool gesture is armed or captured meanwhile.
+    switch (held_by) {
+    case ButtonOwner::ToolCaptured:
         if (tool_ != nullptr) {
             tool_->onRelease(event); // the commit, and the only terminal of this gesture
         }
         return;
-    }
-
-    if (gesture_ == Gesture::Pending) {
-        if (event.button != gesture_button_) {
-            return;
-        }
-        const bool travelled = beyondSlop(event.x, event.y);
-        gesture_             = Gesture::None;
-        gesture_button_      = vn::windowing::MouseButton::None;
-        if (travelled) {
+    case ButtonOwner::ToolPending:
+        if (beyondSlop(event.x, event.y)) {
             // A drag nobody sent a move for: it is navigation's, stated the way the user made it.
             if (manipulator_ != nullptr) {
                 manipulator_->onMousePress(press_);
@@ -217,49 +229,49 @@ void InputRouter::onRelease(const vn::windowing::MouseEvent& event)
             return;
         }
         if (tool_ != nullptr) {
-            tool_->onRelease(event);
+            tool_->onRelease(event); // the click the tool armed
         }
         return;
-    }
-
-    // Navigation's own release, and only for a button it was told about - a release whose press a tool claimed is
-    // the tail of a gesture navigation never had.
-    if ((navigating_buttons_ & bitFor(event.button)) != 0u) {
-        navigating_buttons_ &= ~bitFor(event.button);
+    case ButtonOwner::Navigation:
         if (manipulator_ != nullptr) {
             manipulator_->onMouseRelease(event);
         }
+        return;
+    case ButtonOwner::Nobody:
+    case ButtonOwner::Up:
+        return; // the press was never delivered, so its release is dropped
     }
 }
 
 void InputRouter::abandonPending(const vn::windowing::MouseEvent& event)
 {
-    gesture_        = Gesture::None;
-    gesture_button_ = vn::windowing::MouseButton::None;
+    const vn::windowing::MouseButton button = toolButton();
+    if (button == vn::windowing::MouseButton::None) {
+        return;
+    }
     if (tool_ != nullptr) {
         tool_->onCancel(Tool::CancelReason::Abandoned); // the click produced nothing
     }
 
     if (manipulator_ == nullptr) {
+        setOwner(button, ButtonOwner::Nobody); // still down, still nobody's
         return;
     }
     // REPLAYED FROM THE PRESS PIXEL: OrbitCameraManipulator reads absolute positions, so press-then-move is exactly
     // the drag the user made - no synthetic delta is invented.
-    navigating_buttons_ |= bitFor(press_.button);
+    setOwner(button, ButtonOwner::Navigation);
     manipulator_->onMousePress(press_);
     manipulator_->onMouseMove(event);
 }
 
 void InputRouter::pushEvent(const vn::windowing::ScrollEvent& event)
 {
-    if (gesture_ == Gesture::Captured) {
-        if (tool_ != nullptr) {
+    const vn::windowing::MouseButton tool_button = toolButton();
+    if (tool_button != vn::windowing::MouseButton::None) {
+        if (owner(tool_button) == ButtonOwner::ToolCaptured && tool_ != nullptr) {
             tool_->onScroll(event); // the gesture has one owner, so no zoom mid-gesture
         }
-        return;
-    }
-    if (gesture_ == Gesture::Pending) {
-        return; // an armed click owns the gesture until it ends
+        return; // an armed click owns the gesture too: the wheel neither zooms nor reaches the tool
     }
     if (manipulator_ != nullptr) {
         manipulator_->onScroll(event);
@@ -273,7 +285,7 @@ void InputRouter::pushEvent(const vn::windowing::KeyEvent& event)
     }
 
     // ESCAPE IS THE ROUTER'S: it terminates the gesture this type is holding. A tool that wanted it said so above.
-    if (event.pressed && event.code == vn::windowing::KeyCode::Escape && gesture_ != Gesture::None) {
+    if (event.pressed && event.code == vn::windowing::KeyCode::Escape && toolButton() != vn::windowing::MouseButton::None) {
         cancelGesture(Tool::CancelReason::Escape);
         return;
     }

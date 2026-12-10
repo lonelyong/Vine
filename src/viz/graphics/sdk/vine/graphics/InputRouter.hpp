@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 
 #include <vine/raw_ptr.hpp>
@@ -21,17 +23,22 @@ class CameraManipulator;
  *   a press belongs to, and therefore which one receives the rest of the gesture); a `Tool` says what a gesture
  *   MEANS; `Picker` answers what is under a pixel. The view owns the result and any selection. Those change for
  *   different reasons, and only the last two are the product's business.
- * - ARBITRATION IS ONE SMALL STATE VALUE (`G3` `G10`): a press is offered to the active tool first, its `Tool::Claim`
- *   decides the owner, and the router then applies the same rule for every click-like tool instead of each one
- *   copying a distance test:
- *   - `Claim::OnPress`: the press is captured. The tool receives every move, the release and the wheel; navigation
- *     receives nothing until that button releases (one gesture, one owner). A press of another button meanwhile is
- *     ignored.
- *   - `Claim::OnRelease`: the press is provisional. A release within #kClickSlopPixels of it is the tool's click; the
+ * - OWNERSHIP IS PER BUTTON (`G1` `G3` `G12`): every press is handed to exactly one handler, and that button's
+ *   release - with the motion of the gesture it belongs to - returns to the same handler. A press is offered to the
+ *   active tool first, its `Tool::Claim` decides the owner, and the router then applies the same rule for every
+ *   click-like tool instead of each one copying a distance test:
+ *   - `Claim::OnPress`: the button is captured. The tool receives every move, the release and the wheel; navigation
+ *     receives nothing until that gesture ends (one gesture, one owner).
+ *   - `Claim::OnRelease`: the button is provisional. A release within #kClickSlopPixels of it is the tool's click; the
  *     first move beyond that distance cancels the pending gesture (`Tool::CancelReason::Abandoned`) and hands the
  *     drag to navigation, replayed from the press pixel - so the gesture the user made is exactly the one navigation
  *     sees (`OrbitCameraManipulator` reads absolute positions).
- *   - `Claim::None`: the press is navigation's immediately.
+ *   - `Claim::None`: the button is navigation's immediately - and `Nobody`'s when there is no manipulator, because a
+ *     held button is a drag either way.
+ * - A PRESS AND ITS RELEASE NEVER CROSS OWNERS (`G4`): the owner is recorded PER BUTTON, so a navigation drag on one
+ *   button and a tool gesture on another can be in flight together, and each release goes back to the handler that was
+ *   told about its press - neither swallows the other's release. A press nobody accepted is still a held button, so it
+ *   is never offered to the tool as hover. `cancelGesture()` is the one door that ends both kinds of drag.
  * - THE SLOP LIVES HERE (`G1`): "a drag is not a click" is a routing rule every click-like tool shares, so it is one
  *   constant beside the arbitration instead of a number copied into each tool.
  * - THE MANIPULATOR IS BORROWED AND MAY BE NULL: null is "nobody navigates", which is what a view without a
@@ -101,15 +108,18 @@ class VN_GRAPHICS_API InputRouter {
      * @details
      * - ORDER IS THE RULE (`C1` `C5`): a gesture running on the previous tool is cancelled
      *   (`Tool::CancelReason::Replaced`), the previous tool is deactivated, and only then is @p tool activated - so no
-     *   moment exists in which two tools believe they are active.
+     *   moment exists in which two tools believe they are active. The button that armed the old gesture stays DOWN and
+     *   owned by nobody, so the swap does not turn a held pointer into a hover.
      * - Activating the pair that is already active is a no-op, so an owner may call it on every rebuild.
-     * - A tool needs the live context it reads (`N7`); a null @p tool deactivates whatever is active, and a null
-     *   @p context is ignored rather than activating a tool that could answer nothing.
+     * - A tool needs the live context it reads (`N7`); a null @p tool deactivates whatever is active.
      *
      * @param tool    Tool to activate (borrowed; it outlives the activation - see `N2`).
      * @param context Live queries answered by the view that owns @p tool (borrowed; valid for the activation).
+     * @return true when this router now holds the requested activation (the no-op case included); false when the
+     *         request was not taken - @p tool is null (nothing is active afterwards), or @p context is null (a tool that
+     *         could answer nothing is not activated, and an earlier activation is left alone).
      */
-    void activateTool(raw_ptr<Tool> tool, raw_ptr<ToolContext> context);
+    bool activateTool(raw_ptr<Tool> tool, raw_ptr<ToolContext> context);
 
     /**
      * @brief Deactivates the active tool, cancelling a running gesture first (`Tool::CancelReason::Deactivated`).
@@ -145,7 +155,7 @@ class VN_GRAPHICS_API InputRouter {
     /** @brief Gets whether a tool gesture is in flight (captured, or armed as a click). */
     [[nodiscard]] bool isGestureRunning() const noexcept
     {
-        return gesture_ != Gesture::None;
+        return toolButton() != vn::windowing::MouseButton::None;
     }
 
   public:
@@ -168,27 +178,60 @@ class VN_GRAPHICS_API InputRouter {
     void pushEvent(const vn::windowing::KeyEvent& event);
 
   private:
-    /// Which handler owns the press in flight. Navigation's press is not a state here: it is "no gesture, buttons down".
-    enum class Gesture : std::uint8_t
+    /**
+     * @brief Which handler owns one button from its press until its release.
+     *
+     * @details
+     * - OWNERSHIP IS PER BUTTON (`G1` `G12`): a press is handed to exactly one handler, and that button's release and
+     *   the motion of its gesture return to the same handler. A navigation drag and a tool gesture therefore run
+     *   together on different buttons without one swallowing the other's release.
+     * - `Up` is "no press outstanding", so a held button always has an owner - `Nobody` included, because a press
+     *   neither the tool nor navigation was told about is still a drag, never a hover (`C10`).
+     * - At most ONE button is a `ToolPending` / `ToolCaptured`: the tool holds one gesture at a time.
+     */
+    enum class ButtonOwner : std::uint8_t
     {
-        None,     ///< No tool gesture: a press is arbitrated, hover is offered, navigation steers its own drag.
-        Pending,  ///< A release-claimed press: still a click until it travels beyond the slop.
-        Captured, ///< A press-claimed gesture: the tool receives every move and the release.
+        Up,           ///< No press outstanding.
+        Nobody,       ///< Down, and neither the tool nor navigation was told: a drag nobody steers.
+        Navigation,   ///< The manipulator was told the press and will be told its release.
+        ToolPending,  ///< The tool armed a click: a release within #kClickSlopPixels is its click, travel is navigation's.
+        ToolCaptured, ///< The tool owns the whole gesture: every move, the wheel and the release are its.
     };
+
+    /// The buttons the ownership table holds (MouseButton::None .. XButton2); None's slot is never assigned.
+    static constexpr std::size_t kButtonSlots = static_cast<std::size_t>(vn::windowing::MouseButton::XButton2) + 1u;
+
+    /** @brief Gets the owner recorded for @p button (a button the pointer is not holding answers `Up`). */
+    [[nodiscard]] ButtonOwner owner(vn::windowing::MouseButton button) const noexcept;
+
+    /** @brief Records @p owner for @p button. */
+    void setOwner(vn::windowing::MouseButton button, ButtonOwner owner) noexcept;
+
+    /** @brief Gets the button the tool's gesture runs on, or `MouseButton::None` when it holds no gesture. */
+    [[nodiscard]] vn::windowing::MouseButton toolButton() const noexcept;
+
+    /** @brief Gets whether any button is held down, whoever owns it. */
+    [[nodiscard]] bool anyButtonDown() const noexcept;
 
     /** @brief Arbitrates a press: the tool first (its claim decides), then the fallback manipulator. */
     void onPress(const vn::windowing::MouseEvent& event);
 
-    /** @brief Delivers a release to whoever owns the press it belongs to, or drops it (nobody was told about it). */
+    /** @brief Delivers a release to the owner of its press, or drops it (nobody was told about that press). */
     void onRelease(const vn::windowing::MouseEvent& event);
+
+    /** @brief Routes one button-less move: an armed click's travel, a captured gesture's motion, or hover. */
+    void onMove(const vn::windowing::MouseEvent& event);
 
     /** @brief Ends the TOOL's gesture (if one is running) with @p reason; navigation is untouched. */
     void endToolGesture(Tool::CancelReason reason);
 
+    /** @brief Hands navigation the release it will never receive, for every button it owns. */
+    void endNavigationDrags();
+
     /** @brief Turns an armed click into navigation's drag: cancel the tool, then replay press and move. */
     void abandonPending(const vn::windowing::MouseEvent& event);
 
-    /** @brief Gets whether (@p x, @p y) lies beyond #kClickSlopPixels from the press that armed the gesture. */
+    /** @brief Gets whether (@p x, @p y) lies beyond #kClickSlopPixels from the press that armed the tool's gesture. */
     [[nodiscard]] bool beyondSlop(double x, double y) const noexcept;
 
     /// The manipulator navigation's presses go to; borrowed, and it may be null (see N3).
@@ -197,17 +240,10 @@ class VN_GRAPHICS_API InputRouter {
     raw_ptr<Tool> tool_ = nullptr;
     /// The live context the active tool reads; borrowed, valid for the activation (see N7).
     raw_ptr<ToolContext> context_ = nullptr;
-    /// Which handler owns the press in flight (see Gesture).
-    Gesture gesture_ = Gesture::None;
-    /// The button whose press armed the gesture in flight: the only one that may end it.
-    vn::windowing::MouseButton gesture_button_ = vn::windowing::MouseButton::None;
-    /// The press that armed the gesture: its pixel is what an abandoned click is replayed from.
+    /// Who owns each held button, one slot per button: the whole routing state (see ButtonOwner).
+    std::array<ButtonOwner, kButtonSlots> buttons_{};
+    /// The press that armed the tool's gesture: its pixel is what an abandoned click is replayed from.
     vn::windowing::MouseEvent press_{};
-    /// Buttons the manipulator was told were pressed, one bit per button: only those get a release back.
-    std::uint32_t navigating_buttons_ = 0u;
-    /// Buttons the pointer holds down, one bit per button, whatever handler owns them: what "uncaptured" means for
-    /// hover (`C10`), and the reason a press nobody owns is still not a hover.
-    std::uint32_t buttons_down_ = 0u;
     /// The last pointer position, so a lost surface can hand navigation the release it will never receive.
     double last_x_ = 0.0;
     double last_y_ = 0.0;
