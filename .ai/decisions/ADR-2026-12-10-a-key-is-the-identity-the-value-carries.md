@@ -133,3 +133,14 @@ Chosen: **F**.
   the answer is a minted id at that value's home - not an address key with a guard around it.
 - If the `Texture` id's registry traffic ever appears in a profile (one insert/erase per lifetime today), the measurement
   is the trigger for revisiting the minting, not a return to the address key.
+
+## Addition (2026-12-10)
+
+- **A row must also prove the SHAPE, and only the geometry table can.** The ref says which value, so a hit needs no identity
+  comparison - unless the host reports an OLD revision again (`Geometry::setRevision`, the hazard the SDK warns about and
+  cannot detect), which describes one identity with another shape. `bindingsCurrent` therefore asks the shape too (channel
+  slots, primitive slots) and `republish` shapes its replacement from the description rather than from the row it replaces, so
+  that frame draws what the ref names (`VkResidencyTest.AReferenceReportedAgainWithAnotherShapeDrawsTheShapeItNames`). The
+  program table takes the ref at its word: a program's shape is its TEXT, and comparing text on every lookup is per-frame work
+  spent on a host mistake (`G10`). The two tables answer differently because the facts they hold differ, not because one of
+  them is lax.

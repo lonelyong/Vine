@@ -57,7 +57,7 @@ struct VN_GRAPHICS_API ShaderStage {
  * - `name` is diagnostics only (a program whose text is refused still has a name); it is taken with the text because
  *   the recorder no longer reads the object. A rename does not move the revision, so a cached description keeps the
  *   name it was built with - the same visibility the name had when the facts were described per revision.
- * - IT NAMES ITS OWN END. A cache that keys a compiled row by this value's ADDRESS holds a `Lease` of it, never a
+ * - IT NAMES ITS OWN END. A cache that keys a compiled row by this value's IDENTITY holds a `Lease` of it, never a
  *   share: the lease keeps nothing alive, so the row can learn that this text ended, while the identity and revision
  *   the row's pipelines are keyed by travel with it as a `ContentRef`.
  * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.

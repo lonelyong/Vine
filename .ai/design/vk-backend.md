@@ -135,6 +135,13 @@ and every cache has a witness a test can read.**
   so an edit uploads exactly the buffers whose identity moved, two geometries reading one arena copy it once, and the instance stream is one more reader of
   the same table rather than a second mechanism. The slice is NOT part of the key: it is the reader's view, and keying by it would upload one arena once per
   segment (`VkResidencyTest.TwoGeometriesReadingOneBufferShareOneUpload`, `AnArenaSlicesOneUpload`, `AShapeEditPaysOnlyForTheBufferThatChanged`).
+- **A row proves the ref where proving it is free** (`G1` / `G10` / `G11`): a geometry row is current only when it is SHAPED for the description it was found
+  under and every binding names the upload of the bytes that description reads (`bindingsCurrent`); `republish` shapes its replacement FROM the description,
+  never from the row it replaces. A host that reports an old revision again (`Geometry::setRevision`, the hazard the SDK warns about and cannot detect)
+  re-describes one identity with another shape, and that frame then draws what the ref names instead of the previous shape's bindings
+  (`VkResidencyTest.AReferenceReportedAgainWithAnotherShapeDrawsTheShapeItNames`). The program table does NOT make the check and takes the ref at its word: a
+  geometry's shape is a handful of handles and counts, a program's shape is its TEXT, and comparing text is per-frame work spent on a host mistake (`G10`).
+  The difference is the fact each table holds, not an inconsistency between them.
 - **Withdrawal**: an entry ends two ways - the host's announcement (`releaseContent(Buffer)`, `releaseContent(Texture)`, and
   `releaseContent(Geometry)` / `releaseContent(ShaderProgram)`, which name the value the object has CACHED - a read, never a description built to find a key), and the
   frame end at which nothing **outside the table** can ask for it any more (`sweepUnheldStreams`, called from `endFrame` after `sweepUnheldGeometries` dropped the

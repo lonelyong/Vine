@@ -121,7 +121,7 @@ struct InstanceTag;
 
 using SceneId    = Id<SceneTag>;    ///< A content root a frame draws (see Scene).
 using NodeId     = Id<NodeTag>;     ///< A placement in the graph (see Node).
-using GeometryId = Id<GeometryTag>; ///< A leaf's shape (see Geometry).
+using GeometryId = Id<GeometryTag>; ///< The geometry kind of id; a `Geometry` is a `Node`, so it names itself with a `NodeId`.
 using MaterialId = Id<MaterialTag>; ///< A material's values (see MaterialValues).
 using ProgramId  = Id<ProgramTag>;  ///< A shader program (see ShaderProgram).
 using TextureId  = Id<TextureTag>;  ///< An image a material reads (see Texture).

@@ -4345,3 +4345,38 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `ResidencyClaimsTest` names a key by value (`testKey()`), `ResidenceWireTest` asks `description->ref()`.
   Mutation that proves the gate: a statement moved above `announceDead()` in `~Texture` reddens
   `check_lease_announcement`.
+
+## 2026-12-10 - a row proves the ref (the follow-up audit of B4-B7)
+
+- **What was wrong**: `bindingsCurrent` returned TRUE for a description whose SHAPE the row was not built from (it
+  called that "a shape edit, answered by a new description"), while `ensureGeometry` re-leased the row for exactly that
+  case - two answers to one question in one file. It was also only half a check: the upload half compares
+  `StreamKey{address, revision}`, and the SLICE is not in that key (deliberately - one arena serves many segments), so a
+  re-sliced geometry whose ref a host reports again drew the PREVIOUS segment with no refusal anywhere.
+- **The rule now**: a row is `bindingsCurrent` when it is shaped for this description AND every binding names the upload
+  at the offset and count this description states - "what `fillStreams` would write", computed by one shared arithmetic
+  (`channelShapeOf` / `indexShapeOf`) so the resolve and the probe cannot disagree (`G6`). `republish` shapes its
+  replacement FROM the description (`shapedFor`) instead of copying the row it replaces, which also re-leases the live
+  value. `fillStreams` lost its two unreachable "wider than the row" guards: being shaped for the description is a
+  stated precondition (`shapedFor` is every caller's first step).
+- **The second defect found while writing the witness**: `failGeometry(..., vn::String why)` took the reason BY VALUE and
+  did `(void)why`, so the caller's `why` was moved out and the refusal reached the host as
+  "vk: the geometry's streams could not be uploaded" - the specific cause ("an index stream could not be uploaded", "a
+  component count Vulkan has no format for") never got there. The parameter is gone: the reason stays the caller's.
+- **The witness**: `VkResidencyTest.AReferenceReportedAgainWithAnotherSliceDrawsTheSegmentItNames` - one six-vertex
+  buffer, non-indexed, sliced to three vertices and back under an old ref: the frame must draw the three-vertex segment
+  (one half of the target red, not two), and a channel the row never held must be uploaded (1 stream).
+  Mutations verified: dropping the offset/count comparison reddens the picture half (2 halves red); returning true for
+  the slot-count branch reddens the upload half (0 uploads).
+- **Trap found**: `Geometry::description()`'s `DescriptionCache` compares the REVISION, so once a value exists for a ref
+  it keeps answering it - a second value for one ref only appears when the cache moved on to another revision first.
+  That is how a test can produce the "one ref, two shapes" case at all (describe revision 4 without drawing, then
+  report revision 1).
+- **Docs**: `vk-backend.md` 2.5's new bullet ("a row proves the ref where proving it is free") also states the
+  asymmetry - the PROGRAM table takes the ref at its word, because a program's shape is its TEXT and comparing text is
+  per-frame work (`G10`); the ADR-2026-12-10 gained a dated Addition. Three headers stopped saying a cache "keys a row
+  by this value's ADDRESS" (`GeometryDescription`, its `lease()`, `ShaderProgramDescription`), and `GeometryId`'s line
+  now says a `Geometry` is a `Node` that names itself with a `NodeId`.
+- **Numbers**: `test_vk` 306 (305 passed, 1 allocator-dependent skip); every gate green (comment blocks, api style,
+  include hygiene, doc symbols, public docs, header symbols, export annotations, ai docs --strict, design docs, cross
+  refs, backend abi 11u, lease announcement).

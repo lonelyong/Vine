@@ -257,8 +257,8 @@ struct ContentCaches::Impl {
      * - THE IDENTITY IS THE KEY, so the row that says "nobody holds this text any more" already carries what the
      *   withdrawal needs (see `ProgramKey`): no second copy of the description's identity travels beside it, and the
      *   withdrawal never reads the value that has ended.
+     * - IT IS REUSED between frame ends, so the sweep allocates nothing on a steady frame (`sweepUnheldPrograms`).
      */
-    /// The sweep's working set, REUSED so a frame's end allocates nothing (see sweepUnheldPrograms).
     std::vector<vn::graphics::ContentRef> ended_programs{};
     /**
      * @brief WHO MAY BUILD a geometry: the device table two frame drivers share (F4, see `ResidencyClaims`).
@@ -873,9 +873,9 @@ struct ContentCaches::Impl {
                 // live value, so the frame-end sweep does not end a row this frame just used when a host re-described
                 // one identity (a revision set back).
                 found->second->source = description.lease();
-                // A RESIDENT ENTRY IS DRAWN AS IT STANDS, unless a binding stopped naming the upload of the bytes it
-                // reads: a `Buffer` that announced a new revision (a byte edit), a `Buffer` a host released, or a
-                // channel whose segment filled. The check is one revision read per binding and allocates nothing, so a
+                // A RESIDENT ENTRY IS DRAWN AS IT STANDS, unless it is not this description's row: a binding that
+                // stopped naming the upload of the bytes it reads (a byte edit, an announced release, a segment that
+                // filled), or a SHAPE the row was not built for. One comparison per binding, nothing allocated, so a
                 // steady frame pays nothing here (see `bindingsCurrent`).
                 if (!bindingsCurrent(*found->second, description) && republish(found->second, description, why) == nullptr) {
                     return nullptr;
@@ -920,25 +920,32 @@ struct ContentCaches::Impl {
         // so a copy that fills a missing upload hands every later reader the same bytes.
         GeometryEntry copy = shapedFor(description);
         if (!fillStreams(copy, description, why)) {
-            return failGeometry(copy, std::move(why));
+            return failGeometry(copy);
         }
         return builds.noteCopy(ref, std::move(copy));
     }
 
     /**
-     * @brief Whether @p entry already names the upload of the bytes it reads: false means a binding must be re-resolved.
+     * @brief Whether @p entry is this description's row AS IT STANDS: false means it must be re-resolved.
      *
      * @details
-     * - THE STEADY ANSWER COSTS ONE KEY COMPARISON PER BINDING and allocates nothing, which is what keeps a warm frame
-     *   free of stream work: the comparison is `(source, revision)`, so a byte edit (`Buffer::setRevision`) and an
-     *   announced release (a hole) are both "not current" and nothing else is.
-     * - IT ANSWERS TRUE WHEN THE DESCRIPTION NO LONGER SHAPES THE ENTRY (a wider or narrower channel set, a different
-     *   primitive count): such a description is a different identity, so this entry cannot be re-resolved from it - a
-     *   shape change is `Geometry::setRevision`, which is a new description and therefore a new key.
+     * - A ROW IS WHAT `fillStreams` WOULD WRITE FOR THIS DESCRIPTION, down to the numbers: the same channel slots, the
+     *   same primitive slots, and every binding naming the upload of the bytes it reads AT THE OFFSET AND COUNT that
+     *   description states. One shared arithmetic answers "what should this binding be" (`channelShapeOf` /
+     *   `indexShapeOf`), so the resolve and this probe cannot disagree (`G6`).
+     * - THE UPLOAD HALF IS THE KEY COMPARISON `(source, revision)`, so a byte edit (`Buffer::setRevision`) and an
+     *   announced release are both "not current", and nothing else is.
+     * - THE SLICE HALF CANNOT BE IN THAT KEY, DELIBERATELY: the slice is the READER's view, and keying the upload table
+     *   by it would copy one arena once per segment. So the row carries the offset and the counts it resolved, and they
+     *   are compared here - a re-sliced geometry (`Geometry::setRevision` announces it) whose ref a host reports again
+     *   would otherwise draw the previous segment with no refusal anywhere (`G1` / `G11`).
+     * - A SHAPE THE ROW WAS NOT BUILT FOR IS NOT CURRENT EITHER: a ref normally names one value, but a host that reports
+     *   an OLD revision again (`Geometry::setRevision`, the hazard the SDK warns about) describes one identity with
+     *   another shape. Repairing it costs one republish, on the frame that did it and no other.
      *
      * @param entry       The candidate entry.
      * @param description The shape the frame names.
-     * @return true when nothing must be resolved for this draw.
+     * @return true when the entry names exactly what a draw of @p description reads.
      */
     [[nodiscard]] static bool bindingsCurrent(const GeometryEntry& entry, const vn::graphics::GeometryDescription& description) noexcept
     {
@@ -948,27 +955,42 @@ struct ContentCaches::Impl {
                 continue; // an empty channel has no slot (see shapedFor) and feeds nothing
             }
             if (slot >= entry.streams.size()) {
-                return true; // a shape edit: what answers it is a new description, not a new binding (see the note)
+                return false; // a channel set wider than the row's: a shape edit (see the note)
             }
             const ChannelBinding& binding = entry.streams[slot++];
-            if (binding.upload == nullptr || binding.upload->key() != streamKeyOf(channel.channel.values.get())) {
+            const ChannelShape    shape   = channelShapeOf(channel.channel);
+            if (!shape.valid) {
+                return false; // a resolve refuses the geometry (see fillStreams); this row is not usable either
+            }
+            if (shape.hole) {
+                if (binding.upload != nullptr) {
+                    return false; // the segment stopped covering anything, the binding still names bytes
+                }
+                continue;
+            }
+            if (binding.upload == nullptr || binding.upload->key() != streamKeyOf(channel.channel.values.get()) || binding.offset != shape.offset ||
+                binding.vertex_count != shape.vertex_count)
+            {
                 return false;
             }
         }
         const std::span<const vn::graphics::Primitive> primitives = description.primitives();
         if (slot != entry.streams.size() || primitives.size() != entry.indices.size()) {
-            return true; // the same shape edit, counted on the other side
+            return false; // the same shape edit, counted on the other side
         }
         for (std::size_t index = 0; index < primitives.size(); ++index) {
             const vn::BufferSlice<std::uint32_t>& slice   = primitives[index].indices;
             const IndexBinding&                   binding = entry.indices[index];
-            if (slice.empty()) {
+            const IndexShape                      shape   = indexShapeOf(slice);
+            if (shape.hole) {
                 if (binding.upload != nullptr) {
                     return false; // the primitive stopped naming indices: its binding is a hole now
                 }
                 continue;
             }
-            if (binding.upload == nullptr || binding.upload->key() != streamKeyOf(slice.values.get())) {
+            if (binding.upload == nullptr || binding.upload->key() != streamKeyOf(slice.values.get()) || binding.first_index != shape.first_index ||
+                binding.count != shape.count)
+            {
                 return false;
             }
         }
@@ -976,13 +998,17 @@ struct ContentCaches::Impl {
     }
 
     /**
-     * @brief Re-resolves @p slot's bindings by PUBLISHING a replacement (see `GeometryEntry`).
+     * @brief Re-resolves @p slot for @p description by PUBLISHING a replacement (see `GeometryEntry`).
      *
      * @details
+     * - THE REPLACEMENT IS SHAPED FROM THE DESCRIPTION, never copied from the row it replaces (`G1`): the row's shape
+     *   is the description's, and inheriting the old one is exactly what `bindingsCurrent` said is not current. It also
+     *   re-states the lease for the LIVE value, so the frame-end sweep does not end a row this frame just used because
+     *   the value that first built it ended.
      * - THE OLD ENTRY IS NOT MUTATED, IT IS DROPPED. A frame of another driver records from the entry it resolved at
      *   its head (`FrameBuilds::borrow`), so replacing a binding in place would take away the share that keeps an
-     *   upload alive under a command buffer that already names it. Publishing a copy leaves the old object - and every
-     *   share it holds - to exactly the frames that borrowed it.
+     *   upload alive under a command buffer that already names it. Publishing a new object leaves the old one - and
+     *   every share it holds - to exactly the frames that borrowed it.
      * - NOTHING IS PARKED HERE, because a geometry entry owns no Vulkan object (see `withdrawGeometry`).
      *
      * @param slot        The table's share of the entry (replaced).
@@ -993,9 +1019,9 @@ struct ContentCaches::Impl {
      */
     GeometryEntry* republish(std::shared_ptr<GeometryEntry>& slot, const vn::graphics::GeometryDescription& description, vn::String& why)
     {
-        auto replacement = std::make_shared<GeometryEntry>(*slot);
+        auto replacement = std::make_shared<GeometryEntry>(shapedFor(description));
         if (!fillStreams(*replacement, description, why)) {
-            return failGeometry(slot, description, std::move(why));
+            return failGeometry(slot, description);
         }
         slot = std::move(replacement);
         return slot.get();
@@ -1023,6 +1049,73 @@ struct ContentCaches::Impl {
         return fresh;
     }
 
+    /// What one channel's binding must hold for a description, as arithmetic (see channelShapeOf).
+    struct ChannelShape {
+        std::uint64_t offset{ 0 };       ///< Bind offset in bytes: `first_scalar * sizeof(float)`.
+        std::uint32_t vertex_count{ 0 }; ///< Vertices this channel covers.
+        bool          hole{ false };     ///< The segment covers nothing yet: the binding must be a hole.
+        bool          valid{ false };    ///< The component count is one Vulkan has a format for.
+    };
+
+    /// What one primitive's index binding must hold for a description, as arithmetic (see indexShapeOf).
+    struct IndexShape {
+        std::uint32_t first_index{ 0 }; ///< The draw's `firstIndex`.
+        std::uint32_t count{ 0 };       ///< Indices this primitive draws.
+        bool          hole{ false };    ///< The segment covers nothing: the binding must be a hole.
+    };
+
+    /**
+     * @brief WHAT ONE CHANNEL BINDS, as arithmetic: the bind offset and the vertex count, or "a hole".
+     *
+     * @details
+     * - ONE ARITHMETIC, TWO READERS (`G6`): `fillStreams` writes these numbers onto a binding and `bindingsCurrent`
+     *   compares a binding against them, so "what this channel reads" is computed once. The slice is the reader's view
+     *   and therefore cannot be part of the upload's key (see `ChannelBinding`), which is why the row has to carry it.
+     *
+     * @param source The attribute channel as the description states it.
+     * @return The numbers, with @ref valid false for a component count Vulkan has no format for and @ref hole true for a
+     *         segment that covers nothing.
+     */
+    [[nodiscard]] static ChannelShape channelShapeOf(const vn::graphics::AttributeChannel& source) noexcept
+    {
+        if (vertexFormatOf(source.components) == VK_FORMAT_UNDEFINED) {
+            return ChannelShape{};
+        }
+        const std::size_t length  = source.values != nullptr ? source.values->size() : 0U;
+        const std::size_t scalars = vn::BufferSlice<float>::resolvedLength(length, source.offset, source.scalarCount);
+        if (scalars == 0U) {
+            return ChannelShape{ .offset = 0, .vertex_count = 0, .hole = true, .valid = true };
+        }
+        return ChannelShape{
+            .offset       = static_cast<std::uint64_t>(std::min(source.offset, length)) * sizeof(float),
+            .vertex_count = static_cast<std::uint32_t>(std::min<std::size_t>(scalars / source.components, std::numeric_limits<std::uint32_t>::max())),
+            .hole         = false,
+            .valid        = true,
+        };
+    }
+
+    /**
+     * @brief WHAT ONE PRIMITIVE'S INDICES ARE, as arithmetic: the first index and the count, or "a hole".
+     *
+     * @details
+     * - THE INDEX SIDE OF `channelShapeOf` (`G6`): one arithmetic for the resolve and for the probe, and the same reason
+     *   the slice stays out of the upload's key.
+     *
+     * @param slice The index segment the primitive names.
+     * @return The numbers, with @ref IndexShape::hole true for a segment that covers nothing.
+     */
+    [[nodiscard]] static IndexShape indexShapeOf(const vn::BufferSlice<std::uint32_t>& slice) noexcept
+    {
+        if (slice.empty()) {
+            return IndexShape{ .first_index = 0, .count = 0, .hole = true };
+        }
+        return IndexShape{
+            .first_index = static_cast<std::uint32_t>(std::min<std::size_t>(slice.begin(), std::numeric_limits<std::uint32_t>::max())),
+            .count       = static_cast<std::uint32_t>(std::min<std::size_t>(slice.size(), std::numeric_limits<std::uint32_t>::max())),
+            .hole        = false,
+        };
+    }
+
     /**
      * @brief Resolves every binding of @p entry against the cache's uploads, building the ones whose bytes are absent.
      *
@@ -1037,6 +1130,9 @@ struct ContentCaches::Impl {
      *   A binding whose bytes CANNOT be uploaded is a failure, and `failGeometry` settles it.
      * - THE DRAW COUNT IS THE SMALLEST BINDING'S: a vertex index in range for one attribute and out of range for another
      *   is undefined behaviour, so the count names what every channel really holds.
+     * - THE ENTRY IS ALREADY SHAPED FOR THIS DESCRIPTION, and that is a PRECONDITION, not something this function
+     *   repairs: it fills slot N from channel N, so a row shaped for another shape is a caller's bug (`G4`). Every
+     *   caller builds the row with `shapedFor` first - one shape source, and no second place that could disagree.
      *
      * @param entry       The entry to fill (its slot shape must already match @p description: see `shapedFor`).
      * @param description The geometry's shape.
@@ -1051,18 +1147,14 @@ struct ContentCaches::Impl {
             if (channel.channel.empty()) {
                 continue; // an empty channel has no slot (see shapedFor) and feeds nothing
             }
-            if (slot >= entry.streams.size()) {
-                break; // a channel set wider than the entry's shape is a SHAPE edit: it needs Geometry::setRevision
-            }
             ChannelBinding&                       binding = entry.streams[slot++];
             const vn::graphics::AttributeChannel& source  = channel.channel;
-            if (vertexFormatOf(source.components) == VK_FORMAT_UNDEFINED) {
+            const ChannelShape                    shape   = channelShapeOf(source);
+            if (!shape.valid) {
                 why = vn::String(u8"vk: an attribute channel states a component count Vulkan has no format for");
                 return false;
             }
-            const std::size_t length  = source.values != nullptr ? source.values->size() : 0U;
-            const std::size_t scalars = vn::BufferSlice<float>::resolvedLength(length, source.offset, source.scalarCount);
-            if (scalars == 0U) {
+            if (shape.hole) {
                 binding = ChannelBinding{}; // a hole: the segment covers nothing yet
                 continue;
             }
@@ -1071,20 +1163,17 @@ struct ContentCaches::Impl {
                 why = vn::String(u8"vk: a vertex channel's buffer could not be uploaded");
                 return false;
             }
-            binding = ChannelBinding{
-                .upload       = upload,
-                .offset       = static_cast<std::uint64_t>(std::min(source.offset, length)) * sizeof(float),
-                .vertex_count = static_cast<std::uint32_t>(std::min<std::size_t>(scalars / source.components, std::numeric_limits<std::uint32_t>::max())),
-            };
+            binding  = ChannelBinding{ .upload = upload, .offset = shape.offset, .vertex_count = shape.vertex_count };
             smallest = std::min(smallest, binding.vertex_count);
         }
         entry.vertex_count = smallest == std::numeric_limits<std::uint32_t>::max() ? 0U : smallest;
 
         const std::span<const vn::graphics::Primitive> primitives = description.primitives();
-        for (std::size_t index = 0; index < primitives.size() && index < entry.indices.size(); ++index) {
+        for (std::size_t index = 0; index < primitives.size(); ++index) {
             IndexBinding&                         binding = entry.indices[index];
             const vn::BufferSlice<std::uint32_t>& slice   = primitives[index].indices;
-            if (slice.empty()) {
+            const IndexShape                      shape   = indexShapeOf(slice);
+            if (shape.hole) {
                 binding = IndexBinding{}; // a hole: the segment covers nothing yet
                 continue;
             }
@@ -1093,11 +1182,7 @@ struct ContentCaches::Impl {
                 why = vn::String(u8"vk: an index stream could not be uploaded");
                 return false;
             }
-            binding = IndexBinding{
-                .upload      = upload,
-                .first_index = static_cast<std::uint32_t>(std::min<std::size_t>(slice.begin(), std::numeric_limits<std::uint32_t>::max())),
-                .count       = static_cast<std::uint32_t>(std::min<std::size_t>(slice.size(), std::numeric_limits<std::uint32_t>::max())),
-            };
+            binding = IndexBinding{ .upload = upload, .first_index = shape.first_index, .count = shape.count };
         }
         return true;
     }
@@ -1111,32 +1196,34 @@ struct ContentCaches::Impl {
      *   exactly what it resolved (see `GeometryEntry`).
      * - NO OBJECT IS RELEASED HERE: the uploads the entry named are the stream table's, and they stay resident - a
      *   build that failed on ONE channel must not throw away the bytes another geometry is already drawing with.
+     * - THE REASON STAYS THE CALLER'S, which is why it is not a parameter (`G4` / `G11`): a by-value copy would be
+     *   MOVED OUT of the caller and never read, so the refusal would reach the host with an empty sentence - the exact
+     *   silence a diagnostic exists to break.
      *
      * @param slot        The table's slot (replaced by a shaped, failed entry).
      * @param description The geometry's shape (what the replacement is shaped for).
-     * @param why         The reason, passed through to the caller.
-     * @return Always null, so a caller can write `return failGeometry(...)`.
+     * @return Always null, so a caller can write `return failGeometry(...)` with its `why` still populated.
      */
-    GeometryEntry* failGeometry(std::shared_ptr<GeometryEntry>& slot, const vn::graphics::GeometryDescription& description, vn::String why)
+    GeometryEntry* failGeometry(std::shared_ptr<GeometryEntry>& slot, const vn::graphics::GeometryDescription& description)
     {
         auto broken    = std::make_shared<GeometryEntry>(shapedFor(description));
         broken->failed = true;
         slot           = std::move(broken);
-        (void)why;
         return nullptr;
     }
 
     /**
      * @brief Marks one frame-owned COPY refused (it is destroyed with the frame, so nothing else has to be told).
      *
+     * @details
+     * - The reason stays the caller's, for the same reason the entry overload states.
+     *
      * @param entry The copy that could not be completed.
-     * @param why   The reason, passed through to the caller.
-     * @return Always null, so a caller can write `return failGeometry(...)`.
+     * @return Always null, so a caller can write `return failGeometry(...)` with its `why` still populated.
      */
-    GeometryEntry* failGeometry(GeometryEntry& entry, vn::String why)
+    GeometryEntry* failGeometry(GeometryEntry& entry)
     {
         entry.failed = true;
-        (void)why;
         return nullptr;
     }
 

@@ -1031,6 +1031,105 @@ TEST(VkResidencyTest, ASupersededShapeLeavesTheResidencyItReplaced)
     backend->shutdown();
 }
 
+TEST(VkResidencyTest, AReferenceReportedAgainWithAnotherSliceDrawsTheSegmentItNames)
+{
+    // A `ContentRef` names ONE VALUE, and a host that reports an OLD revision again (`Geometry::setRevision`, the
+    // hazard the SDK warns about and cannot detect) describes that same identity with ANOTHER value. A row keyed by
+    // the ref must therefore answer for what this description states - and the SLICE is the half the upload's key
+    // cannot see, deliberately: the key is `(buffer, revision)` and one arena serves many segments (`vk-backend.md`
+    // 2.5). The row carries the offset and the count it resolved, so a re-slice is repaired and never drawn from the
+    // previous segment - a wrong picture with no refusal anywhere (`G1` / `G11`).
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    // ONE BUFFER HOLDING TWO TRIANGLES THAT FILL OPPOSITE HALVES of the target (a quad, six vertices, non-indexed):
+    // the first three cover the half below the anti-diagonal, all six cover both - so the two segments differ in the
+    // picture and NOT in what the upload table keys.
+    auto positions = intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(
+        std::vector<float>{ -1.0F, -1.0F, 0.5F, 1.0F, -1.0F, 0.5F, 1.0F, 1.0F, 0.5F, -1.0F, -1.0F, 0.5F, 1.0F, 1.0F, 0.5F, -1.0F, 1.0F, 0.5F }));
+    auto geometry  = intrusive_ptr<Geometry>(new Geometry());
+    geometry->setPositions(positions, 0U, 6U);
+    Primitive primitive;
+    primitive.topology = Topology::Triangles;
+    geometry->clearPrimitives();
+    geometry->addPrimitive(primitive);
+    geometry->bumpRevision();
+
+    auto                              program  = makeProgram();
+    auto                              material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const intrusive_ptr<RenderTarget> target   = makeTarget();
+
+    auto drawing = [&]() {
+        DrawItem command(geometry, material, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+        auto commands                = std::make_shared<std::vector<DrawItem>>();
+        commands->push_back(std::move(command));
+        DrawPacket draw;
+        draw.kind        = DrawKind::Scene;
+        draw.view.camera = identityCamera();
+        draw.commands    = commands;
+        return drawingFrame(target.get(), std::move(draw));
+    };
+    // BOTH HALVES ARE RED when the six vertices are drawn, and the segment's two halves are one pixel each whichever
+    // way the device folds y - so the assertion is "how many of them are red", not which.
+    auto halvesRed = [](const std::vector<std::uint8_t>& pixels) {
+        const std::array<int, 4> red{ 255, 0, 0, 255 };
+        int                      red_halves = 0;
+        red_halves += pixelAt(pixels, kTargetSize / 4, kTargetSize / 4) == red ? 1 : 0;
+        red_halves += pixelAt(pixels, 3 * kTargetSize / 4, 3 * kTargetSize / 4) == red ? 1 : 0;
+        return red_halves;
+    };
+
+    // THE VALUE THE FIRST SLICE PRODUCED IS HELD, so its row is still the table's when the identity comes back: that
+    // holder is what makes this case about the ROW's answer instead of about a row the frame-end sweep would collect.
+    const vn::graphics::GeometryDescriptionPtr first_shape = geometry->description();
+    ASSERT_EQ(backend->executeFrame(drawing()), PresentOutcome::Skipped);
+    const ColorReadback whole = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(whole.ok());
+    ASSERT_EQ(halvesRed(whole.values), 2) << "six vertices fill both halves";
+
+    // THE SHAPE IS RE-SLICED to the first three vertices under a NEW revision: the ordinary path, and the row it leaves
+    // under the old ref is the one a later report of that ref would find.
+    geometry->setPositions(positions, 0U, 3U);
+    geometry->setRevision(2U);
+    ASSERT_EQ(backend->executeFrame(drawing()), PresentOutcome::Skipped);
+    const ColorReadback half = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(half.ok());
+    ASSERT_EQ(halvesRed(half.values), 1) << "three vertices fill one half";
+
+    // THE OLD REVISION IS REPORTED AGAIN: the ref is the six-vertex value's and the slice is the three-vertex one, so
+    // the row found under that ref is not this description's answer - it is re-resolved from the slice the ref names.
+    geometry->setRevision(1U);
+    const vn::graphics::GeometryDescriptionPtr reused_shape = geometry->description();
+    ASSERT_EQ(backend->executeFrame(drawing()), PresentOutcome::Skipped);
+    const ColorReadback reused = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(reused.ok());
+    EXPECT_EQ(halvesRed(reused.values), 1) << "the frame draws the segment the reused reference names";
+    EXPECT_EQ(first_shape->channels().front().channel.scalarCount, 18U) << "the first value is the one this test held";
+
+    // THE SLOT COUNT IS THE OTHER HALF THE KEY CANNOT SEE: the same reference comes back with a CHANNEL the row never
+    // held, and whose bytes no frame has uploaded yet - so the row is re-shaped and that channel is resolved. A row
+    // served as it stood would answer a two-channel description with one stream.
+    geometry->setNormals(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>(18U, 0.0F))), 0U, 3U);
+    geometry->setRevision(4U);     // the host moves on - and nobody describes revision 4
+    (void)geometry->description(); // ... the cache moves on to the two-channel value (nothing draws it)
+    geometry->setRevision(1U);     // so reporting revision 1 again has to build a value for the shape it now states
+    ASSERT_EQ(backend->executeFrame(drawing()), PresentOutcome::Skipped);
+    const FrameReport widened = backend->frameReport();
+    ASSERT_TRUE(widened.uploads.has_value());
+    EXPECT_EQ(widened.uploads->stream_uploads, 1U) << "the channel the row never held is resolved, so its bytes are uploaded";
+    EXPECT_TRUE(reused_shape != nullptr) << "the reused value is this test's, so its row was found and not swept";
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
 TEST(VkResidencyTest, ContentTheHostNoLongerHoldsLeavesResidencyBehind)
 {
     // THE OTHER HALF OF THE SAME RULE (`graphics-content-lifecycle.md` 2.9's second switch): the host dropping the last
