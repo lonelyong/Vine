@@ -398,6 +398,31 @@ anything the client owns, and the framework cannot know what that is. Three rule
 * **A teardown test is the proof.** Register a step/sink that fails when called, destroy the registrant, and require
   it was never called (`SceneViewViewportTest.ALayoutStepNeverRunsWhileTheViewIsTornDown` is the shape).
 
+### Contract-First Code: No Defence Without a Contract
+
+Program to the constraints you were given, not to every state that is theoretically possible. A check that guards a
+precondition the contract already states is noise: it hides the caller's bug, adds a branch to the path that matters,
+and tells the next reader the contract is not true.
+
+* **The contract is the header, and it is the source of truth.** A `@param` / `@return` that says borrowed and never
+  null is a promise the callee may rely on; one documented as nullable is the one it must test. When the contract is
+  unclear, say so or state the assumption - never add a silent `nullptr` branch, a default value or an empty-collection
+  fallback to cover it (`G4`).
+* **Validate only at a real boundary**: external input (a file, a network or command line, a user-typed field), a
+  third-party or out-of-process handle that crosses an ABI, and a package written by another tool. Inside one module, a
+  value that exists is valid: a constructed object has its invariants, an `init()`-ed definition has its frames, and a
+  vector created in a loop has the size the loop gave it.
+* **Never invent a value the domain does not have**: a zero resolution, an empty path, a default enum member or a
+  fabricated timestamp stored because a field was missing is a second, false fact, not robustness (`G4`, `G8`).
+* **Do not swallow.** No `catch` that logs and continues, no retry that hides a violated invariant, no platform guard
+  that leaves the same defect on the other path (`G1`). A failure the caller must handle belongs in the return value
+  and the header says which one (`EditResult`, `std::optional`, an error code).
+* **The delete test decides.** If removing a branch can only break a caller that violates the documented contract,
+  delete it. If the state must never happen and should be loud, use `assert` (debug-only), not a runtime branch that
+  reports a case the code cannot reach.
+* **An invariant is checked where it is established, once**: the factory, `init()`, the parse step - not at every use
+  site (`G1`, `G10`). Two answers to one question is the finding, and a defensive copy of a check is one of them.
+
 ## API Design
 
 * Do not change existing public APIs unless explicitly requested.
@@ -457,4 +482,6 @@ When reviewing code, check:
 * Thread safety.
 * API consistency.
 * Naming and style compliance.
+* Contract adherence: does the code validate only at a real boundary, or does it re-test what a header's `@param` /
+  `@return` already guarantees? A `nullptr`, range or "empty" branch the contract rules out is a finding.
 * Design against `G1`–`G14`; name the violated principle instead of arguing taste.
