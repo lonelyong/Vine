@@ -55,7 +55,7 @@ What is missing is the product: `src/apps/robotstudio/` is an empty root. MeshSt
 ### 1.3 Non-goals
 
 - No second executable, REPL or console front end in this round (`D2`); scripting/batch is a separate decision with its own consumer.
-- No device-definition editing beyond the link-level surface: `DeviceData` is immutable once `Device::init()` takes ownership, so an edit produces a complete new definition. Rename, remove, append, re-parent, one joint's axis/limits/pose, the material library and a visual's material binding are landed (`F14`, `F15`, `F17`, `F18`, `F19`); editing a visual's shape or a collision, the device metadata and multi-DoF joints are backlog (`RS1`).
+- No device-definition editing beyond what the catalogue and the per-subject pages state: `DeviceData` is immutable once `Device::init()` takes ownership, so an edit produces a complete new definition. Rename, remove, append, re-parent, one joint's axis/limits/pose, the materials, a visual's material binding, a body's geometries (created, removed and rewritten in place), the identity and misc parameters, and a scanner link's optics are landed (`F14`, `F15`, `F17`, `F18`, `F19`, `F24`-`F26`, `F33`, `F34`); a multi-DoF joint's per-degree-of-freedom state is backlog (`RS1`).
 - No undo in the first round (`D8`); no gizmo drag, multi-selection, IK-by-dragging or collision query UI (backlog `RS2`–`RS5`).
 - No path planning, trajectory or controller I/O: the core module does not carry trajectories yet, and `proximity` is an interface layer without an FCL backend (`G8`).
 - No rigid-object *role* (part / fixture / attachment): the Vine model has no such field today, so no panel or filter invents one (backlog `RS6`).
@@ -121,8 +121,9 @@ flowchart LR
   - scene-edit compositions: `addRigidObject`, `addRigidObjectFromFile`, `removeObject`, `renameObject`, `mountObject`, `applyHome`, `applyQ` and `setHome` (the home a scene package stores), each answering an `EditResult {ok, changed, reason}`;
   - the scene's third kind of object: `addCoordinate(cell, name, parent)` creates a coordinate - a reference frame the cell states on purpose, with no body and no attributes - and refuses an empty name, a taken one and a mount frame of another workcell (`2.42`);
   - creation: `deviceKinds()` / `findDeviceKind()` / `DeviceKindInfo` (the closed kind table a new device states its kind from) and `kBaseLinkName`;
-  - definition edits: `addLink`, `renameLink`, `removeLink`, `setLinkParent`, `setJoint`, and the read side `jointSpec`; each edit answers a complete `DefinitionEdit {definition, changed, reason}` and never mutates the live definition (`2.16`, `2.18`);
-  - read-only summaries the panels display (`deviceSummary`, `sceneSummary`).
+  - definition edits: `addLink`, `renameLink`, `removeLink`, `setLinkParent`, `setJoint` (`jointSpec` is its read side), `setMetadata` and `setAdditionalParameters`, the material library's `addMaterial` / `removeMaterial` / `setMaterialColor` / `materialUseCount` / `assignVisualMaterial`, the body-geometry owner verbs (`add*` / `remove*` / `set*` over a link or a rigid object), and the scanner's `linkRole` / `pinholeSpec` / `linkOptics` / `setLinkRole` / `setPinhole` / `measurementParameters` / `setMeasurementParameters`; each edit answers a complete `DefinitionEdit {definition, changed, reason}` and never mutates the live definition (`2.16`, `2.18`, `2.20`, `2.37`, `2.45`, `2.46`);
+  - the geometry vocabulary a surface creates a body from - `geometryTypes` / `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape` / `readShapeFile` / `geometrySize` / `geometryPlacement` - one table keyed by the model's own descriptor (`2.36`);
+  - the chain walk (`deviceChain`, `carrierJoint`) and the read-only summaries the panels display (`deviceSummary`, `sceneSummary`).
   It links `vn::RoboticsCore`, `vn::RoboticsIO`, `vn::Models`, `vn::MeshIO` and `vn::Progress`, and no `vn::Appfw` or `vn::Graphics`; it is the product's one published package (`find_package(RobotStudio)` gives `robotstudio::Kit`, with `ROBOTSTUDIO_KIT_ABI_VERSION` in its global header). The two document headers stay plugin-private.
 - **Why**: a content plugin is a `MODULE` that no other image can link (template 2.4), so an algorithm inside it would exist only through plugin registration and no suite could drive it without a window. A product library is one image, one ABI and a headless test seam.
 - **Boundary**: the kit holds no document, no widget, no view and no registration; "which document is current" is the plugin's question. The kit does not enter `VineTargets` — it is a product package, not a framework module (template `C4`).
@@ -257,17 +258,18 @@ flowchart LR
 - **What**: every product panel is docked and then collapsed at start (`installPanels()`), and the product's own View
   page (`robotstudio.tab.view`, `2.39`) carries the toggles built with `DockPanelToggles` (`appfw-dock-panels.md`
   2.6) - one checked toggle per panel, checked while the panel is on screen, labelled with the panel's title and
-  showing the panel's own picture (`DockPanel::setIcon()`; the six paths are `PanelIcons.hpp`). THE TOGGLES ARE GROUPED
+  showing the panel's own picture (`DockPanel::setIcon()`; the eight paths are `PanelIcons.hpp`). THE TOGGLES ARE GROUPED
   BY WHAT THE PANEL SHOWS (`PanelGroups`): `Document` (Properties), `Device` (Link List, Link Information,
-  Materials) and `Scene` (Scene Object Tree, Teaching) - a group names its entries' subject (`2.32`, `2.41`), and a
-  subject with no panel gets no group. Closing a panel with its X hides it too, and the toggle follows, so a panel is
+  Materials, Device Information) and `Scene` (Scene Object Tree, Teaching, Pose) - a group names its entries' subject
+  (`2.32`, `2.41`), and a subject with no panel gets no group. Closing a panel with its X hides it too, and the toggle follows, so a panel is
   never lost. Neither the product's editing tab nor the shell's render page carries a group (`2.32`, `2.39`).
 - **The default side states the panel's job**: the two LIST surfaces - the scene object tree and the link list - dock
-  on the LEFT, and every fact or edit surface - Properties, Link Information, Materials, Teaching - docks on the RIGHT.
+  on the LEFT, and every fact or edit surface - Properties, Link Information, Materials, Teaching, Pose, Device
+  Information - docks on the RIGHT.
   A list is what a user picks FROM; the surfaces beside it are what a pick is shown IN. `installPanel()` takes the
   area as an argument, so a panel's side is stated at the one place the panel is named, not by a second table.
-- **Why**: the panels are surfaces OF a document (2.10). With none open each of them shows the same sentence as the others ("no current document"), which is six empty docks taking the picture's width - the one thing a start has no document for. The start state is therefore the hidden one, and the way back is asked for by name (`G7`: the window does not guess which panel the user wants next).
-- **Boundary**: the panels are still installed and still follow the document while hidden, so opening one shows the current document immediately; nothing here filters which panels a document type has (that stays the panel's own `rebuild()` rule), and the grouping is the panel's SUBJECT, never its document type: four of the six panels show content for a device document AND a scene, so a type-based split would be a surface table (`D17`) the panels do not hold. The start state is the PRODUCT's statement (`appfw-dock-panels.md` 3.8), not a framework default, so another product keeps its panels visible.
+- **Why**: the panels are surfaces OF a document (2.10). With none open each of them shows the same sentence as the others ("no current document"), which is eight empty docks taking the picture's width - the one thing a start has no document for. The start state is therefore the hidden one, and the way back is asked for by name (`G7`: the window does not guess which panel the user wants next).
+- **Boundary**: the panels are still installed and still follow the document while hidden, so opening one shows the current document immediately; nothing here filters which panels a document type has (that stays the panel's own `rebuild()` rule), and the grouping is the panel's SUBJECT, never its document type: five of the eight panels show content for a device document AND a scene (Properties, Link List, Link Information, Materials, Device Information), while the object tree, Teaching and Pose are the scene's alone, so a type-based split would be a surface table (`D17`) the panels do not hold. The start state is the PRODUCT's statement (`appfw-dock-panels.md` 3.8), not a framework default, so another product keeps its panels visible.
 
 ### 2.27 A document type owns its format rules; the product's type set is one list (G1, G5, G9, G12)
 
@@ -472,8 +474,9 @@ flowchart LR
 
 ### 2.34 A panel keeps nothing above its pages, its arrangement in a `.ui` file, and shares a widget only where the meaning is identical (G1, G3, G5, G8, G12)
 
-- **What**: `LinkInfoPanel` is ONE tab widget with four pages - `Basic`, `Joint`, `Visual`, `Collision` - and the whole
-  arrangement is `panels/LinkInfoPanel.ui`. Nothing sits above the pages, so every fact and every field has a page that
+- **What**: `LinkInfoPanel` is ONE tab widget with five pages - `Basic`, `Joint`, `Visual`, `Collision`, and `Optics`
+  (the last built in code and shown only for a scanner definition, `2.46`) - and the rest of the arrangement is
+  `panels/LinkInfoPanel.ui`. Nothing sits above the pages, so every fact and every field has a page that
   names it. `Basic` states what a link IS: its name (the `rename_link` request itself, dispatched when the field is
   committed by Enter or by the focus leaving it) and the device facts (device, base frame, virtual). `Joint` states the
   joint that carries the link - its name, its parent link, its type, axis, limits and current value - and then the
@@ -770,12 +773,12 @@ flowchart LR
 | F5 | Scene object tree panel | A scene's object tree rooted at the world row (a device document states why it has none), device → link/joint expansion, per-object visibility and a selection marker, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, counts, DoF limits) | landed |
 | F7 | Teaching panel | One row per DoF of the current scene's motion devices, or six end-effector pose rows per device in a chosen reference frame - each row the subject's caption, its limits and a number in the subject's own unit, a coarse slider and an exact entry - rebuilt when the device set or the mode changes, with the type's editor range for an unbounded joint; an end-effector commit solves IK and applies the nearest solution, `Set as Home` / `Go Home` store and apply the home, a drag poses the picture live and dirties the scene once on release, a refused write is reported and the rows follow the document, and a device document (or a scene with no movable joint) states its own sentence | landed |
-| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the device edits `add_link` / `rename_link` / `remove_link` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `add_coordinate` / `rename_object` / `mount_object` / `remove_object`, an Edit tab after `vine.tab.render` with the Document, Link and Object groups, where the Link and Object groups hide with a document-type refusal (2.41), a Backstage New page (one entry per device kind, then the workcell), an Open page and a Save page (`save_document` / `save_document_as`), each entry carrying the product's own icon | landed |
+| F8 | Commands, ribbon and Backstage | `open_device`, `open_scene`, `reload_document`, the creation verbs `create_device` / `create_scene`, the device edits `add_link` / `rename_link` / `remove_link` / `set_link_parent` / `set_joint`, the material edits `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, the scene edits `add_device` / `add_rigid_object` / `add_coordinate` / `rename_object` / `mount_object` / `remove_object` / `set_home`, the six geometry verbs `add_collision` / `remove_collision` / `add_visual` / `remove_visual` / `set_collision` / `set_visual`, an Edit tab after `vine.tab.render` with the Document, Link and Object groups, where the Link and Object groups hide with a document-type refusal (2.41), a Backstage New page (one entry per device kind, then the workcell), an Open page and a Save page (`save_document` / `save_document_as`), each entry carrying the product's own icon | landed |
 | F9 | Kit | Read/save rules with reasons, scene-edit compositions, summaries and the chain walk (`deviceChain` / `carrierJoint`); headless and published as `RobotStudio` | landed |
 | F10 | Test seams | A headless kit suite, the plugin compiled into the GUI suite, and an installed-layout smoke | landed |
 | F11 | Conformance and the stated deviation | The template's checklist, minus the second front end, with the reason and the trigger | partial |
 | F12 | Link list panel | One device's chain as rows - the base link at the root, each joint as the edge to the link it carries, and the visual/collision counts - plus the chain readout; a row click selects the link; the row's context menu dispatches Add link and Remove link | landed |
-| F13 | Link information panel | The selected link's name and device facts, its rigid-body counts and materials, and the parent joint's axis, limits and current value in the joint's own unit, in Basic / Joint / Visual / Collision pages (a link that hangs on no joint offers no Joint page); the joint's kind and parent link are stated as disabled choices because creation fixes them, the name field dispatches `rename_link` when it is committed, the Joint page carries the pose / axis / limit fields (`set_joint` on commit), and the Visual and Collision pages are live editors over the row their table selects (`2.37`) | landed |
+| F13 | Link information panel | The selected link's name and device facts, its rigid-body counts and materials, and the parent joint's axis, limits and current value in the joint's own unit, in Basic / Joint / Visual / Collision pages plus an Optics page for a scanner definition (`2.46`), with the Joint page hidden for a link that hangs on no joint; the joint's kind and parent link are stated as disabled choices because creation fixes them, the name field dispatches `rename_link` when it is committed, the Joint page carries the pose / axis / limit fields (`set_joint` on commit), and the Visual and Collision pages are live editors over the row their table selects (`2.37`) | landed |
 | F14 | Device definition edit | `kit::deviceKinds()` builds a definition's first shape (one base link, the row's kind); `kit::addLink` + the `add_link` command append a link and its joint; a definition edit always installs one complete new definition | landed |
 | F15 | Link-level edit surface | `rename_link`, `remove_link` and `set_joint` edit a complete new definition through the kit's rules; the installed definition carries the surviving joints' pose by name, and the two builder panels state the edit as a command instead of mutating the model | landed |
 | F16 | Scene object edit surface | The structure tree's context menu dispatches `add_device` / `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`; the kit's scene compositions answer `EditResult`, a structure edit rebuilds the state and keeps the surviving devices' pose, and a refused or no-op edit changes nothing | landed |
@@ -785,7 +788,7 @@ flowchart LR
 | F20 | Device kinds and creation | `kit::deviceKinds()` is the closed kind table; the `device` type declares `kind` as its creation choice and `create_device` (and the New menu) create one of that kind | landed |
 | F21 | New scene | The `scene` type has a create factory (an empty, named workcell) and `create_scene` binds it | landed |
 | F22 | Saving a document | Both documents write through one `saveAs()` and state the package as their save format; `save_document` / `save_document_as` are the Backstage's Save page (`2.32`), and the Edit tab's Document group binds `reload_document` | landed |
-| F23 | Panels start hidden, with a way back | The seven panels are docked and collapsed at start; the product's View page (`robotstudio.tab.view`) carries one toggle group per panel subject (`Document` / `Device` / `Scene`) that toggles each panel and follows a close by the panel itself (`2.26`, `2.39`) | landed |
+| F23 | Panels start hidden, with a way back | The eight panels are docked and collapsed at start; the product's View page (`robotstudio.tab.view`) carries one toggle group per panel subject (`Document` / `Device` / `Scene`) that toggles each panel and follows a close by the panel itself (`2.26`, `2.39`) | landed |
 | F24 | Collision and visual geometries | A geometry is a shape and a placement: `GeometryTypeInfo` / `GeometrySource` / `GeometrySpec` / `buildShape()` state it against the `IRigidBody` seam, and `addCollisionBody` / `addVisualBody` and their removals append it to one of the body's two lists. `add_collision` / `remove_collision` and `add_visual` / `remove_visual` are each one command pair declared for both document types and editing a link of a device or a rigid object of a scene through the family; the owner is `owner` or the selection. The link information panel's Collision and Visual pages are live editors over the selected row, Add appends the default geometry, and a scene instance's tables and fields are read-only | landed |
 | F25 | A geometry kind is one table row | `kit::geometryTypes()` is the create vocabulary, keyed by the model's `vn::Type` descriptor: `box` / `cylinder` / `sphere` / `mesh`, each with its token, dimensions or file filters and factory; `buildShape()` refuses a kind the table does not hold, and the commands' `shape` choice, the form's picker and the size/file rows all read that one list. A stored mesh, BREP or point cloud still shows its own `ShapeType`; a kind is added by one row plus one factory | landed |
 | F26 | A geometry row is edited where it is listed | Selecting a row states its kind, dimensions and placement in the page's fields; every commit rewrites that row through `setVisual` / `setCollision` (or the file-reading command), so it keeps its index and its neighbours and a visual keeps its material. An edit that states what the body holds answers `changed == false`; a kind the create table does not hold keeps its placement editable and converts on an explicit pick; a scene instance is read-only | landed |
@@ -991,8 +994,8 @@ one control, with the exact number field after them. End-effector teaching answe
   `kit::saveWorkcellFile`; each records the source only when the kit accepted the write, and each `save()` is
   `saveAs(source())`, so there is one write path per document. `saveExtensions()` answers the package form the kit's
   two save lists name. The Edit tab's Document group binds `reload_document`, gated by the command policy;
-  `save_document` and `save_document_as` have no button on this product's surfaces, because a write is a file decision
-  and the Backstage's Save page states it (`2.32`).
+  `save_document` and `save_document_as` have no RIBBON button, because a write is a file decision
+  and the Backstage's Save page states it (`2.32`, `F8`).
 - **Constraints**: `C25`.
 - **Requirements**: `R21`.
 - **Acceptance**: `T30`, `T31`.
@@ -1000,7 +1003,8 @@ one control, with the exact number field after them. End-effector teaching answe
 
 ### 3.24 F23 Panels start hidden, with a way back
 
-- **Behaviour**: `installPanels()` docks the six panels on the right and then collapses them all, so the window opens with
+- **Behaviour**: `installPanels()` docks the eight panels - the object tree and the link list on the left, every fact or
+edit surface on the right - and then collapses them all, so the window opens with
 the picture alone; `installRobotStudioRibbon()` gives the toggles a page of their own - `robotstudio.tab.view`, titled
 `View`, placed after the editing tab (`2.39`) - and builds one toggle group per panel subject (`Document` / `Device` /
 `Scene`, `2.26`) with `appfw::gui::DockPanelToggles`: one large checkable button per panel, labelled with the panel's
@@ -1437,7 +1441,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 
 - **How it fails**: a body created by sharing a visual's shape would be saved as renderable geometry, or a collision row edited through the Visual page would change what is drawn; the two would then disagree with what a save writes and what a collision check reads.
 - **How to detect it**: a created body and a visual share one `Shape` object, or a collision edit changes the Visual page's shape text.
-- **How to prevent it**: `LinkInfoPanel::addCollision()` builds a NEW primitive from the spec and never copies `Visual::shape()` (`2.33`, `C32`); the panel has neither a visual shape edit nor an existing collision's shape edit (`RS1`).
+- **How to prevent it**: `appendDefaultGeometry()` builds a NEW shape from the page's spec and never shares `Visual::shape()` (`2.33`, `C32`); a row that already exists is rewritten through `setCollisionBody()` / `setVisualBody()`, which write only the slot the index names, so a collision edit cannot reach a visual and a visual keeps its material (`2.37`, `G13`).
 
 ### 6.16 P16 A pose baseline captured on every refresh
 
@@ -1520,7 +1524,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T24 | An assignment rebinds only the addressed visual (name and object) and leaves the live definition untouched; re-stating a settled binding is a no-op, a name without its object is repaired, and an unknown link / index / entry or an empty name is refused | headless kit suite `AVisualMaterialAssignmentRebindsOnlyThatVisual`, `AVisualMaterialAssignmentIsANoOpOrARefusal`, `AVisualThatNamesAMaterialWithoutResolvingItIsRepaired` |
 | T25 | The link information panel lists the fixture link's visuals, assigns another library entry through the command, dirties the document once and shows the new entry; a scene instance's table is read-only and assigning changes nothing | GUI suite `TheLinkInfoPanelAssignsAMaterialToALinkVisual`, `TheMaterialPanelsAreReadOnlyForASceneInstance` |
 | T26 | A re-parented link hangs from the new parent through the SAME carrier joint (name and placement untouched) and the live definition is untouched; the base link, a descendant, the link itself and an empty/unknown name are refused, and the current parent is unchanged | headless kit suite `AReparentedLinkHangsFromItsNewParentAndKeepsItsCarrierJoint`, `ReparentingRefusesTheBaseLinkACycleAndANonOp` |
-| T27 | The link information form shows the shown link's parent, refuses a descendant without dirtying the document, installs a legal move once and disables the row for the base link | GUI suite `TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle` |
+| T27 | `set_link_parent` re-points the carrying joint at the named parent; a descendant, an unknown name and the base link are refused without dirtying the document, a legal move installs once, and the link information panel states the parent as a fact and dispatches nothing (`3.14`) | GUI suite `RobotStudioTest.TheSetLinkParentCommandReparentsAndRevertsACycle` |
 | T28 | Every catalogue row builds the kind it states (one base link, no joints), ids and kinds are unique, an unbuildable kind is absent, and `create_device kind=<id>` creates and selects a document of that kind with no source; a kind outside the declaration is `InvalidArguments` | kit suite `EveryBuildableKindIsOneCatalogueRow`; GUI suite `CreatingADeviceStatesItsKind`, `EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered` |
 | T29 | `create_scene` creates and selects an empty, unnamed-source scene whose workcell has no objects, and the removed scene has no source until it is saved | GUI suite `CreatingASceneStartsAnEmptyWorkcell` |
 | T30 | A device states `.rsdev` as its only save format and a scene `.rscell`; a save-as to a loose form is refused and records nothing; a save-as to the package writes it, records it and clears dirty; `save()` then writes back to that file | GUI suite `ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource` |
@@ -1651,8 +1655,8 @@ widget, so the container (a tool window) stayed outside the dock tree and a wind
 of floating boxes; `addPanel()` now decides the position and the neighbour before the pane exists. On top of that
 one rule, closing a panel HIDES it (`collapse()`, keeping identity, content and side) and `expand()` docks it back into
 its side's tab group, `isOnScreen()` / `dockArea()` / `onScreenChanged` state the pane's visibility, and
-`DockPanelToggles` is the one toggle-per-panel surface (`appfw-dock-panels.md`). This product docks its six panels and
-collapses them all, and the Edit tab's Panels group is the way back.
+`DockPanelToggles` is the one toggle-per-panel surface (`appfw-dock-panels.md`). This product docks its eight panels and
+collapses them all, and the product's View page is the way back.
 
 Batch 18 is landed: the document family owns its format rules (`2.27`). `RoboticsDocument` now states the identity
 (name, type id), the one `State` and the one save/reload contract once; `DeviceDocument` and `WorkcellDocument`

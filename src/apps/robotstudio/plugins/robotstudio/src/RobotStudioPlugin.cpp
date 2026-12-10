@@ -288,7 +288,7 @@ PanelGroups RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::ap
     }
 
     // THE LISTS ARE THE PANEL'S SUBJECT, which is what the View page's groups name (2.26): Properties reports the open
-    // document itself, the three device panels show ONE device (a definition, or a scene's selected instance), and the
+    // document itself, the four device panels show ONE device (a definition, or a scene's selected instance), and the
     // object tree and Teaching are the scene's - its objects, its motion. A document type does not decide the list.
     // A LIST READS ON THE LEFT, A FACT OR EDIT SURFACE ON THE RIGHT: the two chain surfaces (the object tree and the
     // link list) are the things a user picks FROM, while the properties, one link's facts, the materials and teaching

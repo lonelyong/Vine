@@ -32,6 +32,15 @@ The template is defined in `.github/skills/design-docs/SKILL.md` and summarised 
       subsection and its own child (`3.1` indexing, `3.1.1` elaborating), which
       is how a feature index and its detail tables are written; anywhere else a
       new ID takes the next free number and stays where the fact belongs.
+  R9  A test the acceptance chapter names is marked the way the suites spell it
+      (`Suite.Case`), and when the suite is a name the tree carries, the case
+      must be there too. The chapter is the link between a criterion and the
+      code that proves it, and a renamed case leaves a reader (and a reviewer)
+      looking for a test that no longer exists - `robotstudio.md`'s `T27` named
+      the panel test two batches after the panel replaced it, and nothing read
+      the citation. A bare case name is not judged: it is indistinguishable
+      from any other identifier, so the rule resolves only the qualified
+      spelling; a trailing `*` matches a prefix.
 
 Usage:
     python3 scripts/check_design_docs.py [--strict]
@@ -184,6 +193,8 @@ def check(path: pathlib.Path) -> list[str]:
     findings.extend(interface_names(path.name, lines))
     # R8: one ID, one definition site (a child subsection may elaborate its parent's index).
     findings.extend(duplicate_ids(path.name, text))
+    # R9: an acceptance row's test citation resolves to a case the suite spells that way.
+    findings.extend(test_citations(path.name, lines))
     return findings
 
 
@@ -266,6 +277,53 @@ def interface_names(name: str, lines: list[str]) -> list[str]:
                 findings.append(
                     f"ERROR {name}:{number}: public-interface name `{symbol}` appears nowhere in the tree"
                 )
+    return findings
+
+
+# `Suite.Case`, or `Suite.Prefix*` for a citation that names a family of cases. The whole span has to
+# be the citation, so a path (`appfw-dock-panels.md`) or a sentence inside backticks is not read.
+TEST_CITATION = re.compile(r"([A-Z][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)(\*?)")
+# The status a page states in its own acceptance row when the case is not written yet.
+PLANNED_TEST = re.compile(r"\bnot done\b|\bplanned\b|\bto be written\b", re.IGNORECASE)
+
+
+def test_citations(name: str, lines: list[str]) -> list[str]:
+    """Returns the findings for an acceptance row that names a test the suite does not have (rule R9)."""
+    findings: list[str] = []
+    names = code_names()
+    in_chapter = False
+    reported: set[str] = set()
+    for number, line in enumerate(lines, start=1):
+        heading = H2.match(line)
+        if heading:
+            in_chapter = heading.group(1) == "8"
+            continue
+        if not in_chapter or not line.startswith("|") or DRIFT_OK in line:
+            continue
+        # A row that states the test is not written yet is a claim about the work, not a citation of a
+        # case: the graphics pages use that column, and failing them would punish the honest row.
+        if PLANNED_TEST.search(line):
+            continue
+        for span in BACKTICK.findall(line):
+            match = TEST_CITATION.fullmatch(span)
+            if not match or span in reported:
+                continue
+            suite, case, wildcard = match.groups()
+            # A suite the tree does not carry is not a claim this rule can decide: the whole citation
+            # may be a test that is not written yet, which is the acceptance chapter's business.
+            if suite not in names:
+                continue
+            if wildcard:
+                resolved = any(known.startswith(case) for known in names)
+            else:
+                resolved = case in names
+            if resolved:
+                continue
+            reported.add(span)
+            findings.append(
+                f"ERROR {name}:{number}: acceptance test `{span}` does not exist - name the case the "
+                f"suite has (a renamed test left here points at nothing)"
+            )
     return findings
 
 
