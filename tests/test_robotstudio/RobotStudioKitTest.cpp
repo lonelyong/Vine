@@ -1884,6 +1884,57 @@ TEST(RobotStudioKitTest, ARoleSwitchKeepsTheNumbersTheFrameAlreadyStated)
     EXPECT_EQ(0, empty->width) << "a cleared role has no part to keep the numbers on";
 }
 
+TEST(RobotStudioKitTest, OneReadStatesARoleAndTheNumbersItSeesWith)
+{
+    auto device = newScanner(vn::String(u8"eye"));
+    ASSERT_NE(nullptr, device.get());
+    appendMount(*device, vn::String(u8"camera_mount"));
+
+    EXPECT_EQ(robotstudio::kit::LinkRole::None,
+              robotstudio::kit::linkOptics(*device, vn::String(u8"camera_mount")).role)
+      << "an ordinary link has no optics";
+    EXPECT_FALSE(robotstudio::kit::linkOptics(*device, vn::String(u8"camera_mount")).pinhole.has_value());
+
+    auto role =
+      robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::Camera);
+    ASSERT_NE(nullptr, role.definition.get()) << role.reason.as_std_str();
+    device->init(std::move(role.definition));
+
+    const robotstudio::kit::PinholeSpec spec{
+        .width             = 640,
+        .height            = 480,
+        .near_plane        = 200.0,
+        .far_plane         = 2000.0,
+        .design_intrinsics = vn::robotics::workcell::Scanner::PinholeIntrinsics{ .focal_x  = 900.0,
+                                                                                 .focal_y  = 890.0,
+                                                                                 .center_x = 320.0,
+                                                                                 .center_y = 240.0 },
+    };
+    auto edited = robotstudio::kit::setPinhole(*device, vn::String(u8"camera_mount"), spec);
+    ASSERT_NE(nullptr, edited.definition.get()) << edited.reason.as_std_str();
+    device->init(std::move(edited.definition));
+
+    // The combined read and the two single-fact reads are ONE computation, so they cannot disagree (2.46).
+    const robotstudio::kit::LinkOptics optics = robotstudio::kit::linkOptics(*device, vn::String(u8"camera_mount"));
+    EXPECT_EQ(robotstudio::kit::LinkRole::Camera, optics.role);
+    ASSERT_TRUE(optics.pinhole.has_value());
+    EXPECT_EQ(optics.role, robotstudio::kit::linkRole(*device, vn::String(u8"camera_mount")));
+    const std::optional<robotstudio::kit::PinholeSpec> numbers =
+      robotstudio::kit::pinholeSpec(*device, vn::String(u8"camera_mount"));
+    ASSERT_TRUE(numbers.has_value());
+    EXPECT_EQ(optics.pinhole->width, numbers->width);
+    EXPECT_DOUBLE_EQ(optics.pinhole->design_intrinsics.focal_x, numbers->design_intrinsics.focal_x);
+
+    // The base link, an unknown link and a definition that is not a scanner state no optics at all.
+    const robotstudio::kit::LinkOptics base = robotstudio::kit::linkOptics(*device, vn::String(u8"base"));
+    EXPECT_EQ(robotstudio::kit::LinkRole::None, base.role);
+    EXPECT_FALSE(base.pinhole.has_value());
+    EXPECT_FALSE(robotstudio::kit::linkOptics(*device, vn::String(u8"nope")).pinhole.has_value());
+    auto robot = newRobot(vn::String(u8"robot"));
+    ASSERT_NE(nullptr, robot.get());
+    EXPECT_EQ(robotstudio::kit::LinkRole::None, robotstudio::kit::linkOptics(*robot, vn::String(u8"base")).role);
+}
+
 TEST(RobotStudioKitTest, AScannerMeasurementVolumeIsOneValueWithANamedOriginFrame)
 {
     auto device = newScanner(vn::String(u8"eye"));

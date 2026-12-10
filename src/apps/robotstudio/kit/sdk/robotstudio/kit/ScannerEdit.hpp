@@ -71,6 +71,37 @@ struct ROBOTSTUDIO_KIT_API PinholeSpec {
 };
 
 /**
+ * @brief What one link of a scanner definition IS and sees with: its optical role and, when it has a part, its numbers.
+ *
+ * @details
+ * - ONE READ, TWO FACTS: the role IS the part that names the frame (`2.46`), so a surface that shows both - the link
+ *   information panel's Optics page - asks once instead of resolving the link, its carrier and its part again for every
+ *   question. The page reads this on a refresh that also runs while a joint is dragged, which is the one cost that may
+ *   shape a value here (`G10`).
+ * - `role` and `pinhole` can never disagree: both are read from the same part in the same walk (`G1`).
+ */
+struct ROBOTSTUDIO_KIT_API LinkOptics {
+    /// The role the link's part gives it; `None` when no camera and no projector names its frame.
+    LinkRole role{ LinkRole::None };
+    /// The numbers of the part that names the link's frame; empty when there is no such part.
+    std::optional<PinholeSpec> pinhole;
+};
+
+/**
+ * @brief Reads what one link of a scanner definition is and sees with.
+ *
+ * @details
+ * - The base link, an unknown link and a definition that is not a scanner all answer `None` with no numbers - the same
+ *   answers `linkRole()` and `pinholeSpec()` give one at a time, because they are this read projected to one half.
+ *
+ * @param device    The scanner definition; borrowed.
+ * @param link_name The link to ask about.
+ * @return The role and, when a part names the frame, its numbers.
+ */
+ROBOTSTUDIO_KIT_API LinkOptics linkOptics(const vn::robotics::workcell::Device& device,
+                                          const vn::String& link_name);
+
+/**
  * @brief Whether a device's definition is a scanner rig, i.e. a `ScannerData` the scanner verbs can edit.
  *
  * @details

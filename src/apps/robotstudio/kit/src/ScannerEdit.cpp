@@ -62,6 +62,82 @@ CarriedLink carriedLink(const vn::robotics::workcell::Device& device, const vn::
 }
 
 /**
+ * @brief The definition's data as a scanner's, or null when it is not one.
+ *
+ * @details
+ * - `isScanner()` and every read answer from this one cast, so "is this a scanner" has one spelling (`G1`).
+ *
+ * @param device The definition; borrowed.
+ * @return The data, or null for a definition that is not (or does not wrap) a `ScannerData`.
+ */
+const vn::robotics::workcell::ScannerData* scannerData(const vn::robotics::workcell::Device& device)
+{
+    return dynamic_cast<const vn::robotics::workcell::ScannerData*>(device.data());
+}
+
+/**
+ * @brief The draft's definition data as a scanner's.
+ *
+ * @details
+ * - NO NULL ANSWER: the verb accepted this same definition through `isScanner()` before opening the draft, and a draft
+ *   is a clone of it (`ScannerData::clone()`), so the clone's data is a `ScannerData` too. A second test would be a
+ *   branch for a state the contract rules out, and its refusal would report a case the code cannot reach (`G4`, `G1`).
+ *
+ * @param draft The edit's draft, whose definition `isScanner()` accepted.
+ * @return The definition data as scanner data.
+ */
+vn::robotics::workcell::ScannerData& scannerDataOf(Draft& draft)
+{
+    return static_cast<vn::robotics::workcell::ScannerData&>(draft.data());
+}
+
+/**
+ * @brief The link one optical edit names, or the sentence that refuses it.
+ *
+ * @details
+ * - Both verbs that write a part open the same way: the definition must be a scanner, the name must resolve to a link,
+ *   the link must hang on a named joint (a part names its frame by name, `N25`), and the base link can carry no part
+ *   (`2.46`). Answering those four questions once is what keeps the two verbs' refusals from drifting apart (`G1`,
+ *   `G6`).
+ */
+struct OpticalTarget {
+    /// The link the edit names; null when `refusal` is set.
+    const vn::robotics::workcell::Link* link{ nullptr };
+    /// The joint that carries it and names the frame a part would use; null when `refusal` is set.
+    const vn::robotics::workcell::Joint* joint{ nullptr };
+    /// The sentence to answer with; empty when the pair is usable.
+    vn::String refusal;
+};
+
+/**
+ * @brief Resolves the link an optical edit names, or states why it cannot carry a part.
+ *
+ * @param device    The definition being edited; borrowed.
+ * @param link_name The link the edit names.
+ * @return The link and its carrier, or the sentence that refuses the edit.
+ */
+OpticalTarget opticalTarget(const vn::robotics::workcell::Device& device, const vn::String& link_name)
+{
+    if (scannerData(device) == nullptr) {
+        return { nullptr, nullptr, vn::String(u8"this definition is not a scanner") };
+    }
+    const CarriedLink carried = carriedLink(device, link_name);
+    if (carried.link == nullptr) {
+        return { nullptr, nullptr, vn::String(u8"no link named '") + link_name + vn::String(u8"' exists") };
+    }
+    if (carried.joint == nullptr) {
+        return { nullptr, nullptr,
+                 vn::String(u8"the base link carries no joint, so it cannot carry an optical part") };
+    }
+    if (carried.joint->name().empty()) {
+        return { nullptr, nullptr,
+                 vn::String(u8"the joint that carries '") + link_name +
+                   vn::String(u8"' has no name, so a part cannot name its frame") };
+    }
+    return { carried.link, carried.joint, {} };
+}
+
+/**
  * @brief The pinhole part one frame names, and the role it gives the link that hangs on it.
  *
  * @details
@@ -280,59 +356,68 @@ bool statesSameVolume(const vn::robotics::workcell::Scanner::MeasurementParamete
     return true;
 }
 
+/**
+ * @brief The numbers a pinhole part states, as the kit's spec.
+ *
+ * @param part The stored part.
+ * @return The resolution, both clip planes and the design intrinsics.
+ */
+PinholeSpec specOf(const vn::robotics::workcell::Scanner::PinholeDevice& part)
+{
+    return PinholeSpec{
+        .width             = part.width,
+        .height            = part.height,
+        .near_plane        = part.near_plane,
+        .far_plane         = part.far_plane,
+        .design_intrinsics = part.design_intrinsics,
+    };
+}
+
 } // namespace
+
+LinkOptics linkOptics(const vn::robotics::workcell::Device& device, const vn::String& link_name)
+{
+    const auto* const data    = scannerData(device);
+    const CarriedLink carried = carriedLink(device, link_name);
+    // The base link names no frame a part could carry: it hangs on the device's own base frame (`2.46`).
+    if (data == nullptr || carried.joint == nullptr || carried.joint->name().empty()) {
+        return {};
+    }
+
+    const auto found = opticalPart(*data, carried.joint->name());
+    if (found.part == nullptr) {
+        return {};
+    }
+    return { found.role, specOf(*found.part) };
+}
 
 bool isScanner(const vn::robotics::workcell::Device& device)
 {
-    return dynamic_cast<const vn::robotics::workcell::ScannerData*>(device.data()) != nullptr;
+    return scannerData(device) != nullptr;
 }
 
 LinkRole linkRole(const vn::robotics::workcell::Device& device, const vn::String& link_name)
 {
-    const auto* const data = dynamic_cast<const vn::robotics::workcell::ScannerData*>(device.data());
-    if (data == nullptr) {
-        return LinkRole::None;
-    }
-    const CarriedLink carried = carriedLink(device, link_name);
-    // The base link names no frame a part could carry: it hangs on the device's own base frame (`2.46`).
-    if (carried.link == nullptr || carried.joint == nullptr || carried.joint->name().empty()) {
-        return LinkRole::None;
-    }
-
-    return opticalPart(*data, carried.joint->name()).role;
+    return linkOptics(device, link_name).role;
 }
 
 DefinitionEdit setLinkRole(const vn::robotics::workcell::Device& device, const vn::String& link_name, LinkRole role)
 {
-    if (!isScanner(device)) {
-        return refuse(vn::String(u8"this definition is not a scanner"));
-    }
-    const CarriedLink carried = carriedLink(device, link_name);
-    if (carried.link == nullptr) {
-        return refuse(vn::String(u8"no link named '") + link_name + vn::String(u8"' exists"));
-    }
-    if (carried.joint == nullptr) {
-        return refuse(vn::String(u8"the base link carries no joint, so it cannot take an optical role"));
-    }
-    if (carried.joint->name().empty()) {
-        return refuse(vn::String(u8"the joint that carries '") + link_name +
-                      vn::String(u8"' has no name, so a part cannot name its frame"));
+    OpticalTarget target = opticalTarget(device, link_name);
+    if (!target.refusal.empty()) {
+        return refuse(std::move(target.refusal));
     }
 
     Draft draft(device);
-    auto* const data = dynamic_cast<vn::robotics::workcell::ScannerData*>(&draft.data());
-    if (data == nullptr) {
-        return refuse(vn::String(u8"this definition is not a scanner"));
-    }
+    vn::robotics::workcell::ScannerData& data = scannerDataOf(draft);
 
-    const vn::String& frame_name = carried.joint->name();
-    const LinkRole    previous   = linkRole(device, link_name);
-    if (previous == role) {
+    const vn::String& frame_name = target.joint->name();
+    // The part the frame carries today: its role says whether the edit is a no-op, and its numbers are what a switch
+    // of kind carries over (`2.46`). Read before the erase below invalidates the pointer.
+    const auto current = opticalPart(data, frame_name);
+    if (current.role == role) {
         return draft.unchanged();
     }
-
-    // The numbers the frame states today, read before the erase below invalidates the part (`2.46`).
-    const auto* const current = opticalPart(*data, frame_name).part;
 
     // A role IS the part that names the frame, so switching clears whatever named it and installs the asked part. The
     // new part KEEPS the numbers the frame already stated: a switch corrects the KIND, not the lens, and a typed spec
@@ -342,49 +427,33 @@ DefinitionEdit setLinkRole(const vn::robotics::workcell::Device& device, const v
     std::unique_ptr<vn::robotics::workcell::Scanner::Projector> projector;
     if (role == LinkRole::Camera) {
         camera = std::make_unique<vn::robotics::workcell::Scanner::Camera>();
-        if (current != nullptr) {
-            adoptNumbers(*current, *camera);
+        if (current.part != nullptr) {
+            adoptNumbers(*current.part, *camera);
         }
         camera->frame_name = frame_name;
     }
     else if (role == LinkRole::Projector) {
         projector = std::make_unique<vn::robotics::workcell::Scanner::Projector>();
-        if (current != nullptr) {
-            adoptNumbers(*current, *projector);
+        if (current.part != nullptr) {
+            adoptNumbers(*current.part, *projector);
         }
         projector->frame_name = frame_name;
     }
 
-    erasePartAt(data->cameras, frame_name);
-    erasePartAt(data->projectors, frame_name);
+    erasePartAt(data.cameras, frame_name);
+    erasePartAt(data.projectors, frame_name);
     if (camera != nullptr) {
-        data->cameras.push_back(std::move(camera));
+        data.cameras.push_back(std::move(camera));
     }
     else if (projector != nullptr) {
-        data->projectors.push_back(std::move(projector));
+        data.projectors.push_back(std::move(projector));
     }
     return draft.take();
 }
 
 std::optional<PinholeSpec> pinholeSpec(const vn::robotics::workcell::Device& device, const vn::String& link_name)
 {
-    const auto* const data = dynamic_cast<const vn::robotics::workcell::ScannerData*>(device.data());
-    const CarriedLink carried = carriedLink(device, link_name);
-    if (data == nullptr || carried.joint == nullptr) {
-        return std::nullopt;
-    }
-
-    const auto* const part = opticalPart(*data, carried.joint->name()).part;
-    if (part == nullptr) {
-        return std::nullopt;
-    }
-    return PinholeSpec{
-        .width             = part->width,
-        .height            = part->height,
-        .near_plane        = part->near_plane,
-        .far_plane         = part->far_plane,
-        .design_intrinsics = part->design_intrinsics,
-    };
+    return linkOptics(device, link_name).pinhole;
 }
 
 DefinitionEdit setPinhole(const vn::robotics::workcell::Device& device, const vn::String& link_name,
@@ -400,21 +469,14 @@ DefinitionEdit setPinhole(const vn::robotics::workcell::Device& device, const vn
         return refuse(vn::String(u8"the pinhole numbers must be finite"));
     }
 
-    if (!isScanner(device)) {
-        return refuse(vn::String(u8"this definition is not a scanner"));
-    }
-    const CarriedLink carried = carriedLink(device, link_name);
-    if (carried.link == nullptr) {
-        return refuse(vn::String(u8"no link named '") + link_name + vn::String(u8"' exists"));
-    }
-    if (carried.joint == nullptr) {
-        return refuse(vn::String(u8"the base link carries no camera and no projector"));
+    OpticalTarget target = opticalTarget(device, link_name);
+    if (!target.refusal.empty()) {
+        return refuse(std::move(target.refusal));
     }
 
     Draft draft(device);
-    auto* const data = dynamic_cast<vn::robotics::workcell::ScannerData*>(&draft.data());
     vn::robotics::workcell::Scanner::PinholeDevice* const part =
-      data != nullptr ? opticalPart(*data, carried.joint->name()).part : nullptr;
+      opticalPart(scannerDataOf(draft), target.joint->name()).part;
     if (part == nullptr) {
         return refuse(vn::String(u8"the link '") + link_name + vn::String(u8"' carries no camera and no projector"));
     }
@@ -437,7 +499,7 @@ const vn::robotics::workcell::Scanner::MeasurementParameters&
 measurementParameters(const vn::robotics::workcell::Device& device)
 {
     static const vn::robotics::workcell::Scanner::MeasurementParameters kUnset;
-    const auto* const data = dynamic_cast<const vn::robotics::workcell::ScannerData*>(device.data());
+    const auto* const data = scannerData(device);
     return data != nullptr ? data->measurement_parameters : kUnset;
 }
 
@@ -455,17 +517,14 @@ DefinitionEdit setMeasurementParameters(const vn::robotics::workcell::Device& de
     }
 
     Draft draft(device);
-    auto* const data = dynamic_cast<vn::robotics::workcell::ScannerData*>(&draft.data());
-    if (data == nullptr) {
-        return refuse(vn::String(u8"this definition is not a scanner"));
-    }
-    if (statesSameVolume(data->measurement_parameters, parameters)) {
+    vn::robotics::workcell::ScannerData& data = scannerDataOf(draft);
+    if (statesSameVolume(data.measurement_parameters, parameters)) {
         return draft.unchanged();
     }
 
-    data->measurement_parameters               = parameters;
+    data.measurement_parameters               = parameters;
     // A definition carries the NAME; the bound pointer belongs to a built device and is rebound by `init()`.
-    data->measurement_parameters.origin_frame = nullptr;
+    data.measurement_parameters.origin_frame = nullptr;
     return draft.take();
 }
 

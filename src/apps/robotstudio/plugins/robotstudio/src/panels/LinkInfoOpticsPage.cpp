@@ -154,16 +154,18 @@ void LinkInfoOpticsPage::build()
 void LinkInfoOpticsPage::state(const vn::robotics::workcell::Device& device,
                                const vn::robotics::workcell::Link& link, bool editable)
 {
-    const std::optional<kit::PinholeSpec> spec = kit::pinholeSpec(device, link.name());
-    const bool                            base = kit::carrierJoint(device, link) == nullptr;
+    // ONE READ FOR BOTH FACTS: the role and the numbers come from the same part, so the page asks once instead of
+    // resolving the link, its carrier and its part again per question (`2.46`).
+    const kit::LinkOptics optics = kit::linkOptics(device, link.name());
+    const bool            base   = kit::carrierJoint(device, link) == nullptr;
 
     Stated stated;
     stated.device    = &device;
     stated.link_name = link.name();
-    stated.role      = kit::linkRole(device, link.name());
-    stated.has_spec  = spec.has_value();
-    if (spec.has_value()) {
-        stated.spec = *spec;
+    stated.role      = optics.role;
+    stated.has_spec  = optics.pinhole.has_value();
+    if (optics.pinhole.has_value()) {
+        stated.spec = *optics.pinhole;
     }
 
     role_->setEnabled(editable && !base);
@@ -192,7 +194,7 @@ void LinkInfoOpticsPage::state(const vn::robotics::workcell::Device& device,
         role_->setCurrentIndex(index >= 0 ? index : 0);
     }
 
-    const kit::PinholeSpec numbers = spec.value_or(kit::PinholeSpec{});
+    const kit::PinholeSpec numbers = optics.pinhole.value_or(kit::PinholeSpec{});
     setValue(Number::Width, numbers.width);
     setValue(Number::Height, numbers.height);
     setValue(Number::FocalX, numbers.design_intrinsics.focal_x);
