@@ -62,6 +62,19 @@ QString deviceKindText(vn::robotics::workcell::DeviceKind kind)
     }
 }
 
+QString linkRoleText(robotstudio::kit::LinkRole role)
+{
+    switch (role) {
+        case robotstudio::kit::LinkRole::Camera:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Camera"));
+        case robotstudio::kit::LinkRole::Projector:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Projector"));
+        case robotstudio::kit::LinkRole::None:
+        default:
+            return productText(vn::appfw::translate(u8"robotstudio", u8"Link"));
+    }
+}
+
 QString ikSolverText(vn::robotics::kinematics::IKSolverType type)
 {
     switch (type) {

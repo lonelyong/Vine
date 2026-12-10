@@ -4,6 +4,7 @@
 #include <cstddef>
 
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -21,21 +22,25 @@ namespace robotstudio
 {
 
 /**
- * @brief `robotstudio.dock.metadata`: one device definition's identity and its misc parameters, edited in place.
+ * @brief `robotstudio.dock.info`: one device definition's own facts - identity, misc parameters, measurement volume.
  *
  * @details
- * - THE PANEL IS THE REFERENCE BUILDER'S DEVICE INFORMATION SURFACE (`2.45`): the subject is ONE DEVICE - a device
- *   document's own definition, or the picture's selected instance in a scene - so it reads the same
- *   `PanelBase::builderDevice()` as the link and material panels and follows the same selection. A scene instance is a
- *   workcell object with no definition to install, so its fields are read-only, exactly like the material library.
- * - TWO PAGES, ONE SUBJECT: `Metadata` states the fixed identity/product/version fields (`DeviceMetadata`) and the
- *   solver preference a motion device records; `Parameters` states the free key/value map a package round-trips. Both
- *   are definition content and both are written through the document's whole-value verbs (`setMetadata`,
- *   `setAdditionalParameters`), so a field the page does not show survives the edit (`G1`, `G4`).
+ * - THE PANEL IS THE REFERENCE BUILDER'S DEVICE INFORMATION SURFACE (`2.45`), and its name says exactly what it
+ *   holds: the facts of ONE DEVICE rather than of a link or a scene object. The subject is a device document's own
+ *   definition, or the picture's selected instance in a scene, so it reads the same `PanelBase::builderDevice()` as
+ *   the link and material panels and follows the same selection. A scene instance is a workcell object with no
+ *   definition to install, so its fields are read-only, exactly like the material library.
+ * - THREE PAGES, ONE SUBJECT: `Metadata` states the fixed identity/product/version fields (`DeviceMetadata`) and the
+ *   solver preference a motion device records; `Parameters` states the free key/value map a package round-trips;
+ *   `Measurement` states the volume a SCANNER measures through (its origin frame and three view planes), and exists
+ *   only for a scanner definition because no other kind stores one (`2.46`). All three are definition content and all
+ *   three are written through the document's whole-value verbs (`setMetadata`, `setAdditionalParameters`,
+ *   `setMeasurementParameters`), so a field the page does not show survives the edit (`G1`, `G4`).
  * - EVERY EDIT IS ONE DEFINITION INSTALL: the verbs clone the definition, change it and hand a complete new one to
  *   `Device::init()` (`2.16`), so a refused edit leaves the live device untouched. The fields commit on
- *   `editingFinished` and the table on a cell that finished editing; a commit that states what the definition already
- *   carries answers `changed == false` and does not dirty the document.
+ *   `editingFinished`, the table on a cell that finished editing and the measurement page on a finished plane number;
+ *   a commit that states what the definition already carries answers `changed == false` and does not dirty the
+ *   document.
  * - THE REBUILD RESTATES AND NEVER REPLACES: a commit announces one content change, which reaches `rebuild()` from
  *   inside the widget's own signal; the rows are kept and their text is rewritten (`C17`, `P8`). The parameter row a
  *   user selected is kept BY KEY across that refresh.
@@ -43,14 +48,14 @@ namespace robotstudio
  *   the save's unit is an export option, so no editable unit field exists; the device's display name is the scene
  *   object's name, not `metadata.name`.
  */
-class DeviceMetadataPanel final : public PanelBase {
+class DeviceInfoPanel final : public PanelBase {
   public:
     /**
      * @brief Builds the panel.
      *
      * @param parent Passed to the panel's widget; a dock re-parents it when it takes the panel over.
      */
-    explicit DeviceMetadataPanel(QWidget* parent = nullptr);
+    explicit DeviceInfoPanel(QWidget* parent = nullptr);
 
   public:
     /**
@@ -123,6 +128,48 @@ class DeviceMetadataPanel final : public PanelBase {
      */
     void removeParameterRow(int row);
 
+    /// Whether the Measurement page is offered for the shown device (a scanner definition only).
+    bool measurementVisible() const;
+
+    /// How many origin-frame entries the Measurement page lists ("None" included).
+    int measurementOriginCount() const;
+
+    /**
+     * @brief The text of one origin-frame entry.
+     *
+     * @param index The entry's index.
+     * @return The entry's text; empty for an index the combo does not hold.
+     */
+    QString measurementOriginText(int index) const;
+
+    /// The selected origin-frame entry.
+    int measurementOriginIndex() const;
+
+    /**
+     * @brief Selects one origin frame and commits, the way picking an entry does.
+     *
+     * @param index The entry's index in the combo.
+     */
+    void selectMeasurementOrigin(int index);
+
+    /**
+     * @brief One number of one view plane.
+     *
+     * @param row    The plane: 0 near, 1 best, 2 far.
+     * @param column 0 width, 1 height, 2 distance.
+     * @return The value; 0 for a cell the page does not hold.
+     */
+    double measurementNumber(int row, int column) const;
+
+    /**
+     * @brief Writes one view-plane number and commits, the way a finished field does.
+     *
+     * @param row    The plane.
+     * @param column The number.
+     * @param value  The value to store.
+     */
+    void setMeasurementNumber(int row, int column, double value);
+
   protected:
     void rebuild() override;
 
@@ -174,11 +221,22 @@ class DeviceMetadataPanel final : public PanelBase {
     /// Composes the parameter table into one map and writes it through the document's verb.
     void commitParameters();
 
+    /// Composes the origin frame and the nine plane numbers into one volume and writes it through the verb.
+    void commitMeasurement();
+
     /// States the metadata page from one device, enabling the fields when it is a definition this document owns.
     void stateFields(const vn::robotics::workcell::Device* device, bool editable);
 
     /// States the parameter table from one device, keeping the selected row by key.
     void stateParameters(const vn::robotics::workcell::Device* device, bool editable);
+
+    /**
+     * @brief States the Measurement page from one device, offering it only for a scanner definition.
+     *
+     * @param device   The shown device; null shows the empty page.
+     * @param editable Whether this document owns the definition.
+     */
+    void stateMeasurement(const vn::robotics::workcell::Device* device, bool editable);
 
     /**
      * @brief The map the parameter table states right now.
@@ -203,6 +261,14 @@ class DeviceMetadataPanel final : public PanelBase {
     QTreeWidget* parameters_{ nullptr };
     QPushButton* add_parameter_{ nullptr };
     QPushButton* remove_parameter_{ nullptr };
+
+    /// The three view planes in the order the model names them, and their three numbers in display order.
+    static constexpr std::size_t kPlaneCount  = 3;
+    static constexpr std::size_t kNumberCount = 3;
+
+    QWidget*                   measurement_page_{ nullptr };
+    QComboBox*                 origin_{ nullptr };
+    std::array<std::array<QDoubleSpinBox*, kNumberCount>, kPlaneCount> planes_{};
 
     /// The device the page currently states; a different one (a selection switch) rebuilds, a pose does not.
     const vn::robotics::workcell::Device* shown_device_{ nullptr };

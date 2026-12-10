@@ -242,6 +242,38 @@ class DeviceDocument final : public RoboticsDocument {
     setAdditionalParameters(const vn::robotics::workcell::DeviceData::AdditionalParameters& parameters) override;
 
     /**
+     * @brief Gives one link its optical role in this scanner definition.
+     *
+     * @details
+     * - `kit::setLinkRole()` applied through `applyDefinitionEdit()`: the part lives in the definition's
+     *   `ScannerData`, so the edit installs a complete new definition and `Scanner::init()` rebuilds the part views
+     *   and binds every frame by name (`2.46`).
+     *
+     * @param link_name The link that takes the role.
+     * @param role      The role to store; `None` clears it.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult setLinkRole(const vn::String& link_name, kit::LinkRole role) override;
+
+    /**
+     * @brief Replaces the pinhole numbers of one link's camera or projector.
+     *
+     * @param link_name The link whose part is edited.
+     * @param spec      The numbers to store.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult setPinhole(const vn::String& link_name, const kit::PinholeSpec& spec) override;
+
+    /**
+     * @brief Replaces this scanner definition's measurement volume.
+     *
+     * @param parameters The volume to store.
+     * @return Whether the definition was installed, and why not.
+     */
+    [[nodiscard]] kit::EditResult
+    setMeasurementParameters(const vn::robotics::workcell::Scanner::MeasurementParameters& parameters) override;
+
+    /**
      * @brief Installs a complete definition, re-poses the state and announces one content change.
      *
      * @details

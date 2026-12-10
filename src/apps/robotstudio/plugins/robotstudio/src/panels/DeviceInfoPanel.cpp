@@ -1,9 +1,11 @@
-#include "DeviceMetadataPanel.hpp"
+#include "DeviceInfoPanel.hpp"
 
 #include <cstddef>
 #include <utility>
 
+#include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QString>
@@ -15,6 +17,8 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/robotics/kinematics/KinematicsBase.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
+#include <vine/robotics/workcell/Scanner.hpp>
+#include <robotstudio/kit/ScannerEdit.hpp>
 
 #include "ProductText.hpp"
 
@@ -37,7 +41,7 @@ constexpr vn::robotics::kinematics::IKSolverType kIkSolvers[] = {
 
 } // namespace
 
-DeviceMetadataPanel::DeviceMetadataPanel(QWidget* parent)
+DeviceInfoPanel::DeviceInfoPanel(QWidget* parent)
   : PanelBase(new QWidget(parent))
 {
     auto* root = new QVBoxLayout(impl<QWidget>());
@@ -110,6 +114,60 @@ DeviceMetadataPanel::DeviceMetadataPanel(QWidget* parent)
 
     tabs_->addTab(parameters_page_, productText(vn::appfw::translate(u8"robotstudio", u8"Parameters")));
 
+    // The measurement page: the volume a SCANNER measures through - one origin frame and three view planes. It is
+    // offered for a scanner definition only, because no other kind stores a volume (2.46).
+    measurement_page_ = new QWidget(tabs_);
+    auto* measurement_layout = new QVBoxLayout(measurement_page_);
+    measurement_layout->setContentsMargins(8, 8, 8, 8);
+
+    auto* origin_form = new QFormLayout();
+    origin_form->setHorizontalSpacing(12);
+    origin_form->setVerticalSpacing(6);
+    origin_ = new QComboBox(measurement_page_);
+    origin_form->addRow(productText(vn::appfw::translate(u8"robotstudio", u8"Origin frame")), origin_);
+    measurement_layout->addLayout(origin_form);
+    QObject::connect(origin_, &QComboBox::activated, origin_, [this](int) { commitMeasurement(); });
+
+    // One row per plane, one column per number: near / best / far are three readings of one shape, so the page
+    // states them as a table instead of nine unrelated rows.
+    auto* planes = new QGridLayout();
+    planes->setHorizontalSpacing(8);
+    planes->setVerticalSpacing(6);
+    planes->addWidget(new QLabel(productText(vn::appfw::translate(u8"robotstudio", u8"Plane")), measurement_page_), 0,
+                      0);
+    planes->addWidget(new QLabel(productText(vn::appfw::translate(u8"robotstudio", u8"Width")), measurement_page_), 0,
+                      1);
+    planes->addWidget(new QLabel(productText(vn::appfw::translate(u8"robotstudio", u8"Height")), measurement_page_), 0,
+                      2);
+    planes->addWidget(new QLabel(productText(vn::appfw::translate(u8"robotstudio", u8"Distance")), measurement_page_),
+                      0, 3);
+
+    const vn::String plane_captions[kPlaneCount] = {
+        vn::appfw::translate(u8"robotstudio", u8"Near plane"),
+        vn::appfw::translate(u8"robotstudio", u8"Best plane"),
+        vn::appfw::translate(u8"robotstudio", u8"Far plane"),
+    };
+    for (std::size_t row = 0; row < kPlaneCount; ++row) {
+        planes->addWidget(new QLabel(productText(plane_captions[row]), measurement_page_), static_cast<int>(row) + 1,
+                          0);
+        for (std::size_t column = 0; column < kNumberCount; ++column) {
+            auto* box = new QDoubleSpinBox(measurement_page_);
+            box->setDecimals(3);
+            box->setRange(0.0, 1.0e9);
+            box->setKeyboardTracking(false);
+            planes_[row][column] = box;
+            planes->addWidget(box, static_cast<int>(row) + 1, static_cast<int>(column) + 1);
+            QObject::connect(box, &QDoubleSpinBox::editingFinished, box, [this]() { commitMeasurement(); });
+        }
+    }
+    planes->setColumnStretch(1, 1);
+    planes->setColumnStretch(2, 1);
+    planes->setColumnStretch(3, 1);
+    measurement_layout->addLayout(planes);
+    measurement_layout->addStretch(1);
+
+    tabs_->addTab(measurement_page_, productText(vn::appfw::translate(u8"robotstudio", u8"Measurement")));
+
     // A CELL COMMIT IS DEFERRED OUT OF `itemChanged`: the commit installs a definition, whose `changed` signal
     // rebuilds this table, and clearing the items from inside their own signal is the one Qt trap to keep out.
     QObject::connect(parameters_, &QTreeWidget::itemChanged, parameters_, [this](QTreeWidgetItem*, int) {
@@ -133,18 +191,18 @@ DeviceMetadataPanel::DeviceMetadataPanel(QWidget* parent)
     rebuild();
 }
 
-bool DeviceMetadataPanel::editable() const
+bool DeviceInfoPanel::editable() const
 {
     return document() != nullptr && document()->definitionDevice() != nullptr;
 }
 
-QString DeviceMetadataPanel::fieldText(const char* caption) const
+QString DeviceInfoPanel::fieldText(const char* caption) const
 {
     const QLineEdit* const field = fieldWidget(caption);
     return field != nullptr ? field->text() : QString();
 }
 
-void DeviceMetadataPanel::putFieldText(const char* caption, const QString& text)
+void DeviceInfoPanel::putFieldText(const char* caption, const QString& text)
 {
     QLineEdit* const field = fieldWidget(caption);
     if (field != nullptr) {
@@ -152,22 +210,22 @@ void DeviceMetadataPanel::putFieldText(const char* caption, const QString& text)
     }
 }
 
-void DeviceMetadataPanel::commitFields()
+void DeviceInfoPanel::commitFields()
 {
     commitMetadata();
 }
 
-bool DeviceMetadataPanel::ikFieldVisible() const
+bool DeviceInfoPanel::ikFieldVisible() const
 {
     return ik_ != nullptr && !ik_->isHidden();
 }
 
-int DeviceMetadataPanel::ikTypeIndex() const
+int DeviceInfoPanel::ikTypeIndex() const
 {
     return ik_ != nullptr ? ik_->currentIndex() : -1;
 }
 
-void DeviceMetadataPanel::selectIkType(int index)
+void DeviceInfoPanel::selectIkType(int index)
 {
     if (ik_ == nullptr || index < 0 || index >= ik_->count()) {
         return;
@@ -176,18 +234,18 @@ void DeviceMetadataPanel::selectIkType(int index)
     commitMetadata();
 }
 
-int DeviceMetadataPanel::parameterCount() const
+int DeviceInfoPanel::parameterCount() const
 {
     return parameters_ != nullptr ? parameters_->topLevelItemCount() : 0;
 }
 
-QString DeviceMetadataPanel::parameterCell(int row, int column) const
+QString DeviceInfoPanel::parameterCell(int row, int column) const
 {
     const QTreeWidgetItem* const item = parameters_ != nullptr ? parameters_->topLevelItem(row) : nullptr;
     return item != nullptr ? item->text(column) : QString();
 }
 
-void DeviceMetadataPanel::setParameterCell(int row, int column, const QString& text)
+void DeviceInfoPanel::setParameterCell(int row, int column, const QString& text)
 {
     QTreeWidgetItem* const item = parameters_ != nullptr ? parameters_->topLevelItem(row) : nullptr;
     if (item == nullptr) {
@@ -199,7 +257,7 @@ void DeviceMetadataPanel::setParameterCell(int row, int column, const QString& t
     commitParameters();
 }
 
-void DeviceMetadataPanel::addParameterRow()
+void DeviceInfoPanel::addParameterRow()
 {
     if (!editable()) {
         return;
@@ -213,7 +271,7 @@ void DeviceMetadataPanel::addParameterRow()
     parameters_->editItem(item, 0);
 }
 
-void DeviceMetadataPanel::removeParameterRow(int row)
+void DeviceInfoPanel::removeParameterRow(int row)
 {
     if (!editable() || row < 0 || row >= parameterCount()) {
         return;
@@ -225,7 +283,58 @@ void DeviceMetadataPanel::removeParameterRow(int row)
     commitParameters();
 }
 
-void DeviceMetadataPanel::rebuild()
+bool DeviceInfoPanel::measurementVisible() const
+{
+    return measurement_page_ != nullptr && tabs_->isTabVisible(tabs_->indexOf(measurement_page_));
+}
+
+int DeviceInfoPanel::measurementOriginCount() const
+{
+    return origin_ != nullptr ? origin_->count() : 0;
+}
+
+QString DeviceInfoPanel::measurementOriginText(int index) const
+{
+    return origin_ != nullptr && index >= 0 && index < origin_->count() ? origin_->itemText(index) : QString();
+}
+
+int DeviceInfoPanel::measurementOriginIndex() const
+{
+    return origin_ != nullptr ? origin_->currentIndex() : -1;
+}
+
+void DeviceInfoPanel::selectMeasurementOrigin(int index)
+{
+    if (origin_ == nullptr || index < 0 || index >= origin_->count()) {
+        return;
+    }
+    origin_->setCurrentIndex(index);
+    commitMeasurement();
+}
+
+double DeviceInfoPanel::measurementNumber(int row, int column) const
+{
+    const QDoubleSpinBox* const box =
+      row >= 0 && row < static_cast<int>(kPlaneCount) && column >= 0 && column < static_cast<int>(kNumberCount)
+        ? planes_[static_cast<std::size_t>(row)][static_cast<std::size_t>(column)]
+        : nullptr;
+    return box != nullptr ? box->value() : 0.0;
+}
+
+void DeviceInfoPanel::setMeasurementNumber(int row, int column, double value)
+{
+    QDoubleSpinBox* const box =
+      row >= 0 && row < static_cast<int>(kPlaneCount) && column >= 0 && column < static_cast<int>(kNumberCount)
+        ? planes_[static_cast<std::size_t>(row)][static_cast<std::size_t>(column)]
+        : nullptr;
+    if (box == nullptr) {
+        return;
+    }
+    box->setValue(value);
+    commitMeasurement();
+}
+
+void DeviceInfoPanel::rebuild()
 {
     const vn::robotics::workcell::Device* const device    = builderDevice();
     const bool                                  can_write = editable();
@@ -234,9 +343,10 @@ void DeviceMetadataPanel::rebuild()
     tabs_->setEnabled(device != nullptr);
     stateFields(device, can_write);
     stateParameters(device, can_write);
+    stateMeasurement(device, can_write);
 }
 
-void DeviceMetadataPanel::onViewStateChanged()
+void DeviceInfoPanel::onViewStateChanged()
 {
     // The page follows the SELECTED device: a pick that names another one rebuilds it, while a pose names the same
     // device and changes no field. No row here feeds the view, so this rebuild never runs inside this panel's signal.
@@ -245,7 +355,7 @@ void DeviceMetadataPanel::onViewStateChanged()
     }
 }
 
-vn::String DeviceMetadataPanel::captionOf(Field field)
+vn::String DeviceInfoPanel::captionOf(Field field)
 {
     switch (field) {
         case Field::Id:
@@ -270,7 +380,7 @@ vn::String DeviceMetadataPanel::captionOf(Field field)
     }
 }
 
-vn::String& DeviceMetadataPanel::metadataField(vn::robotics::workcell::DeviceMetadata& metadata, Field field)
+vn::String& DeviceInfoPanel::metadataField(vn::robotics::workcell::DeviceMetadata& metadata, Field field)
 {
     switch (field) {
         case Field::Id:
@@ -293,7 +403,7 @@ vn::String& DeviceMetadataPanel::metadataField(vn::robotics::workcell::DeviceMet
     }
 }
 
-QLineEdit* DeviceMetadataPanel::fieldWidget(const char* caption) const
+QLineEdit* DeviceInfoPanel::fieldWidget(const char* caption) const
 {
     const QString wanted = productText(vn::appfw::translate("robotstudio", caption));
     for (std::size_t index = 0; index < fields_.size(); ++index) {
@@ -304,7 +414,7 @@ QLineEdit* DeviceMetadataPanel::fieldWidget(const char* caption) const
     return nullptr;
 }
 
-void DeviceMetadataPanel::commitMetadata()
+void DeviceInfoPanel::commitMetadata()
 {
     if (updating_) {
         return;
@@ -335,7 +445,7 @@ void DeviceMetadataPanel::commitMetadata()
     rebuild();
 }
 
-vn::robotics::workcell::DeviceData::AdditionalParameters DeviceMetadataPanel::parameterMap(bool& valid) const
+vn::robotics::workcell::DeviceData::AdditionalParameters DeviceInfoPanel::parameterMap(bool& valid) const
 {
     vn::robotics::workcell::DeviceData::AdditionalParameters parameters;
     valid = true;
@@ -354,7 +464,7 @@ vn::robotics::workcell::DeviceData::AdditionalParameters DeviceMetadataPanel::pa
     return parameters;
 }
 
-void DeviceMetadataPanel::commitParameters()
+void DeviceInfoPanel::commitParameters()
 {
     if (updating_) {
         return;
@@ -380,7 +490,7 @@ void DeviceMetadataPanel::commitParameters()
     rebuild();
 }
 
-void DeviceMetadataPanel::stateFields(const vn::robotics::workcell::Device* device, bool editable)
+void DeviceInfoPanel::stateFields(const vn::robotics::workcell::Device* device, bool editable)
 {
     updating_ = true;
 
@@ -413,7 +523,7 @@ void DeviceMetadataPanel::stateFields(const vn::robotics::workcell::Device* devi
     updating_ = false;
 }
 
-void DeviceMetadataPanel::stateParameters(const vn::robotics::workcell::Device* device, bool editable)
+void DeviceInfoPanel::stateParameters(const vn::robotics::workcell::Device* device, bool editable)
 {
     updating_ = true;
 
@@ -436,6 +546,81 @@ void DeviceMetadataPanel::stateParameters(const vn::robotics::workcell::Device* 
     parameters_->setEnabled(editable);
     add_parameter_->setEnabled(editable);
     remove_parameter_->setEnabled(editable);
+    updating_ = false;
+}
+
+void DeviceInfoPanel::commitMeasurement()
+{
+    if (updating_) {
+        return;
+    }
+    RoboticsDocument* const                     document = this->document();
+    const vn::robotics::workcell::Device* const device = document != nullptr ? document->definitionDevice() : nullptr;
+    if (device == nullptr || !kit::isScanner(*device)) {
+        return;
+    }
+
+    // The page states the WHOLE volume, starting from the definition's own value: plane numbers the page holds and
+    // the origin frame it shows, with the bound pointer left to the install (2.46).
+    vn::robotics::workcell::Scanner::MeasurementParameters parameters = kit::measurementParameters(*device);
+    parameters.origin_frame_name = commandText(origin_->currentData().toString());
+    auto set_plane = [this](std::size_t row,
+                            vn::robotics::workcell::Scanner::MeasurementParameters::ViewPlane& plane) {
+        plane.width    = planes_[row][0] != nullptr ? planes_[row][0]->value() : plane.width;
+        plane.height   = planes_[row][1] != nullptr ? planes_[row][1]->value() : plane.height;
+        plane.distance = planes_[row][2] != nullptr ? planes_[row][2]->value() : plane.distance;
+    };
+    set_plane(0, parameters.near_plane);
+    set_plane(1, parameters.best_plane);
+    set_plane(2, parameters.far_plane);
+
+    const kit::EditResult result = document->setMeasurementParameters(parameters);
+    if (!result.ok) {
+        report(result.reason);
+    }
+    rebuild();
+}
+
+void DeviceInfoPanel::stateMeasurement(const vn::robotics::workcell::Device* device, bool editable)
+{
+    const bool is_scanner = device != nullptr && kit::isScanner(*device);
+    tabs_->setTabVisible(tabs_->indexOf(measurement_page_), is_scanner);
+    if (!is_scanner) {
+        return;
+    }
+
+    updating_ = true;
+    const vn::robotics::workcell::Scanner::MeasurementParameters parameters = kit::measurementParameters(*device);
+
+    {
+        const QSignalBlocker blocker(origin_);
+        origin_->clear();
+        // An unbound volume names no frame, which is the first entry; every other entry is a named frame of the
+        // definition (the joints a scanner is built from).
+        origin_->addItem(productText(vn::appfw::translate(u8"robotstudio", u8"None")), QString());
+        for (const auto& frame : device->frames()) {
+            if (frame != nullptr && !frame->name().empty()) {
+                origin_->addItem(productText(frame->name()), productText(frame->name()));
+            }
+        }
+        const int index = origin_->findData(productText(parameters.origin_frame_name));
+        origin_->setCurrentIndex(index >= 0 ? index : 0);
+    }
+    origin_->setEnabled(editable);
+
+    const vn::robotics::workcell::Scanner::MeasurementParameters::ViewPlane* const stated[kPlaneCount] = {
+        &parameters.near_plane,
+        &parameters.best_plane,
+        &parameters.far_plane,
+    };
+    for (std::size_t row = 0; row < kPlaneCount; ++row) {
+        planes_[row][0]->setValue(stated[row]->width);
+        planes_[row][1]->setValue(stated[row]->height);
+        planes_[row][2]->setValue(stated[row]->distance);
+        for (std::size_t column = 0; column < kNumberCount; ++column) {
+            planes_[row][column]->setEnabled(editable);
+        }
+    }
     updating_ = false;
 }
 

@@ -100,8 +100,7 @@ void LinkListPanel::rebuild()
                                               ? link_rows[*node.parent_index]
                                               : nullptr;
         link_rows[node.link_index] =
-          addRow(parent_row, productText(link.name()),
-                 productText(vn::appfw::translate(u8"robotstudio", u8"Link")),
+          addRow(parent_row, productText(link.name()), linkRoleText(kit::linkRole(*device, link.name())),
                  QString::number(static_cast<qulonglong>(link.visuals().size())),
                  QString::number(static_cast<qulonglong>(link.collisions().size())), node.link_index);
     }

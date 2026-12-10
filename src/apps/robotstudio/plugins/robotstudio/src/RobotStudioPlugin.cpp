@@ -23,7 +23,7 @@
 #include "LinkInfoPanel.hpp"
 #include "LinkListPanel.hpp"
 #include "MaterialListPanel.hpp"
-#include "DeviceMetadataPanel.hpp"
+#include "DeviceInfoPanel.hpp"
 #include "PanelIcons.hpp"
 #include "SceneObjectInfoPanel.hpp"
 #include "SceneObjectPosePanel.hpp"
@@ -53,7 +53,7 @@ constexpr const char8_t* kTeachingPanelId        = u8"robotstudio.dock.teaching"
 constexpr const char8_t* kLinkListPanelId        = u8"robotstudio.dock.links";
 constexpr const char8_t* kLinkInfoPanelId        = u8"robotstudio.dock.link_info";
 constexpr const char8_t* kMaterialListPanelId    = u8"robotstudio.dock.materials";
-constexpr const char8_t* kDeviceMetadataPanelId  = u8"robotstudio.dock.metadata";
+constexpr const char8_t* kDeviceInfoPanelId      = u8"robotstudio.dock.info";
 
 /// The commands whose input the product presents itself. ONE list, so `load()` and `unload()` cannot disagree about
 /// what was registered - a factory left behind would name code in this module after it is unloaded.
@@ -323,11 +323,11 @@ PanelGroups RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::ap
     groups.device.push_back(installPanel<MaterialListPanel>(*docks, *documents, window, kMaterialListPanelId,
                                                             vn::appfw::translate(u8"robotstudio", u8"Materials"),
                                                             kMaterialListPanelIcon, vn::appfw::gui::DockAreas::Right));
-    // The definition's identity, solver preference and misc parameters: the reference builder's device information
-    // surface, edited in place and read-only for a scene instance (2.45).
-    groups.device.push_back(installPanel<DeviceMetadataPanel>(
-      *docks, *documents, window, kDeviceMetadataPanelId,
-      vn::appfw::translate(u8"robotstudio", u8"Device Information"), kDeviceMetadataPanelIcon,
+    // The definition's identity, solver preference, misc parameters and - for a scanner - its measurement volume:
+    // the reference builder's device information surface, edited in place and read-only for a scene instance (2.45).
+    groups.device.push_back(installPanel<DeviceInfoPanel>(
+      *docks, *documents, window, kDeviceInfoPanelId,
+      vn::appfw::translate(u8"robotstudio", u8"Device Information"), kDeviceInfoPanelIcon,
       vn::appfw::gui::DockAreas::Right));
 
     // EVERY PANEL STARTS HIDDEN, and they are hidden together: a panel's subject is the current document, so with none

@@ -75,6 +75,7 @@
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
 #include <vine/robotics/workcell/RigidObject.hpp>
+#include <vine/robotics/workcell/Scanner.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <vine/windowing/InputEvent.hpp>
@@ -82,12 +83,13 @@
 #include <robotstudio/kit/DeviceKinds.hpp>
 #include <robotstudio/kit/GeometryEdit.hpp>
 #include <robotstudio/kit/Load.hpp>
+#include <robotstudio/kit/ScannerEdit.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
 #include "ProductText.hpp"
 #include "ProductInputForm.hpp"
 #include "DeviceDocument.hpp"
-#include "DeviceMetadataPanel.hpp"
+#include "DeviceInfoPanel.hpp"
 #include "TeachingPanel.hpp"
 #include "LinkInfoPanel.hpp"
 #include "LinkListPanel.hpp"
@@ -389,6 +391,38 @@ robotstudio::DeviceDocument* openFixtureDevice(vn::appfw::DocumentManager& docum
     payload.display_name = vn::String(u8"robot");
     payload.source       = { vn::String(u8"file"), vn::String::fromLocal8Bit(package.string().c_str()) };
     payload.device       = std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device));
+    return dynamic_cast<robotstudio::DeviceDocument*>(documents.open(&payload));
+}
+
+/// A new scanner definition from the kit's catalogue, with one camera mount (a link on a fixed joint).
+std::shared_ptr<vn::robotics::workcell::Device> scannerWithMount(const vn::String& name, const vn::String& mount)
+{
+    const robotstudio::kit::DeviceKindInfo* kind = robotstudio::kit::findDeviceKind(vn::String(u8"scanner"));
+    EXPECT_NE(nullptr, kind) << "the catalogue carries the scanner row";
+    std::shared_ptr<vn::robotics::workcell::Device> scanner(kind != nullptr ? kind->create(name) : nullptr);
+    if (scanner == nullptr) {
+        return scanner;
+    }
+    robotstudio::kit::DefinitionEdit edit =
+      robotstudio::kit::addLink(*scanner, { .name = mount, .parent = vn::String(robotstudio::kit::kBaseLinkName) });
+    EXPECT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    if (edit.definition != nullptr) {
+        scanner->init(std::move(edit.definition));
+    }
+    return scanner;
+}
+
+/// Opens a scanner document without making it current.
+robotstudio::DeviceDocument* openScannerDocument(vn::appfw::DocumentManager& documents, const vn::String& name,
+                                                 const vn::String& mount = vn::String(u8"camera_mount"))
+{
+    auto device = scannerWithMount(name, mount);
+    if (device == nullptr) {
+        return nullptr;
+    }
+    robotstudio::LoadedDevicePayload payload;
+    payload.display_name = name;
+    payload.device       = std::move(device);
     return dynamic_cast<robotstudio::DeviceDocument*>(documents.open(&payload));
 }
 
@@ -1033,7 +1067,7 @@ TEST(RobotStudioTest, TheDeviceInformationPanelEditsTheDefinitionThroughTheDocum
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    robotstudio::DeviceMetadataPanel panel;
+    robotstudio::DeviceInfoPanel panel;
     panel.follow(documents, window);
     EXPECT_FALSE(panel.editable()) << "no document, no definition to edit";
     EXPECT_TRUE(panel.fieldText("Name").isEmpty());
@@ -1105,7 +1139,7 @@ TEST(RobotStudioTest, TheDeviceInformationPanelIsReadOnlyForASceneInstance)
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    robotstudio::DeviceMetadataPanel panel;
+    robotstudio::DeviceInfoPanel panel;
     panel.follow(documents, window);
 
     auto* document = openWorkcellDocument(documents, cellWithIrbRobot(), vn::String(u8"cell"));
@@ -1126,6 +1160,171 @@ TEST(RobotStudioTest, TheDeviceInformationPanelIsReadOnlyForASceneInstance)
     panel.commitFields();
     EXPECT_TRUE(motion->metadata().name != vn::String(u8"attempt"));
     EXPECT_FALSE(document->isDirty());
+}
+
+TEST(RobotStudioTest, TheOpticsPageGivesAScannerLinkACameraRoleAndItsNumbers)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    auto* document = openScannerDocument(documents, vn::String(u8"eye"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+    auto* device = document->device();
+    ASSERT_NE(nullptr, device);
+    ASSERT_EQ(2u, device->links().size()) << "the base link and the camera mount";
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    robotstudio::LinkListPanel list;
+    robotstudio::LinkInfoPanel panel;
+    list.follow(documents, window);
+    panel.follow(documents, window);
+
+    EXPECT_EQ(QStringLiteral("Link"), list.rowKind(1)) << "an ordinary link states what it is";
+    EXPECT_TRUE(panel.opticsPageVisible()) << "a scanner definition offers the Optics page";
+
+    // The base link is the panel's default subject, and it takes no role: it hangs on no joint a part could name.
+    EXPECT_EQ(0, panel.opticsRoleIndex());
+    EXPECT_FALSE(panel.opticsNumbersEnabled());
+    EXPECT_EQ(3, panel.opticsRoleCount()) << "Link / Camera / Projector, one word each";
+
+    // The mount link is an ordinary link until a role names it.
+    view->selectLink(device, 1);
+    EXPECT_EQ(0, panel.opticsRoleIndex());
+    EXPECT_FALSE(panel.opticsNumbersEnabled());
+
+    panel.selectOpticsRole(1);
+    EXPECT_EQ(static_cast<int>(robotstudio::kit::LinkRole::Camera),
+              static_cast<int>(robotstudio::kit::linkRole(*device, vn::String(u8"camera_mount"))));
+    EXPECT_TRUE(document->isDirty()) << "a role is definition content";
+    EXPECT_TRUE(panel.opticsNumbersEnabled());
+    EXPECT_EQ(1, panel.opticsRoleIndex());
+    EXPECT_EQ(QStringLiteral("Camera"), list.rowKind(1)) << "the list states the role the definition holds";
+
+    // A finished field writes the whole pinhole spec through the document's verb.
+    panel.putOpticsNumber(0, 1280.0);
+    panel.putOpticsNumber(1, 1024.0);
+    panel.putOpticsNumber(2, 1100.0);
+    panel.putOpticsNumber(3, 1090.0);
+    panel.putOpticsNumber(4, 640.0);
+    panel.putOpticsNumber(5, 512.0);
+    panel.putOpticsNumber(6, 300.0);
+    panel.putOpticsNumber(7, 2500.0);
+    const std::optional<robotstudio::kit::PinholeSpec> stored =
+      robotstudio::kit::pinholeSpec(*device, vn::String(u8"camera_mount"));
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_EQ(1280, stored->width);
+    EXPECT_EQ(1024, stored->height);
+    EXPECT_DOUBLE_EQ(1100.0, stored->design_intrinsics.focal_x);
+    EXPECT_DOUBLE_EQ(512.0, stored->design_intrinsics.center_y);
+    EXPECT_DOUBLE_EQ(300.0, stored->near_plane);
+    EXPECT_DOUBLE_EQ(2500.0, stored->far_plane);
+    EXPECT_DOUBLE_EQ(1280.0, panel.opticsNumber(0)) << "the page restates what the definition holds";
+
+    // Clearing the role removes the part and locks the numbers again.
+    panel.selectOpticsRole(0);
+    EXPECT_EQ(static_cast<int>(robotstudio::kit::LinkRole::None),
+              static_cast<int>(robotstudio::kit::linkRole(*device, vn::String(u8"camera_mount"))));
+    EXPECT_FALSE(panel.opticsNumbersEnabled());
+    EXPECT_EQ(QStringLiteral("Link"), list.rowKind(1));
+    const auto* scanner = dynamic_cast<const vn::robotics::workcell::Scanner*>(device);
+    ASSERT_NE(nullptr, scanner);
+    EXPECT_TRUE(scanner->cameras().empty());
+}
+
+TEST(RobotStudioTest, TheOpticsPageIsNotOfferedForADeviceThatIsNotAScanner)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::LinkInfoPanel panel;
+    panel.follow(documents, window);
+
+    auto* document = openFixtureDevice(documents, "robotstudio-optics-device.rsdev");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    EXPECT_FALSE(panel.opticsPageVisible()) << "only a scanner definition carries a camera or a projector";
+}
+
+TEST(RobotStudioTest, TheDeviceInformationPanelWritesAScannersMeasurementVolume)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    robotstudio::DeviceInfoPanel panel;
+    panel.follow(documents, window);
+
+    auto* document = openScannerDocument(documents, vn::String(u8"eye"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+    auto* device = document->device();
+    ASSERT_NE(nullptr, device);
+
+    // The page exists for a scanner only, and offers "None" plus every named frame (the joint of the mount).
+    EXPECT_TRUE(panel.measurementVisible());
+    EXPECT_EQ(2, panel.measurementOriginCount());
+    EXPECT_EQ(0, panel.measurementOriginIndex()) << "a new scanner measures nothing yet";
+    EXPECT_EQ(QStringLiteral("None"), panel.measurementOriginText(0));
+    EXPECT_EQ(QStringLiteral("joint_camera_mount"), panel.measurementOriginText(1));
+
+    panel.selectMeasurementOrigin(1);
+    panel.setMeasurementNumber(0, 0, 100.0);
+    panel.setMeasurementNumber(0, 1, 80.0);
+    panel.setMeasurementNumber(0, 2, 300.0);
+    panel.setMeasurementNumber(1, 0, 200.0);
+    panel.setMeasurementNumber(1, 1, 160.0);
+    panel.setMeasurementNumber(1, 2, 800.0);
+    panel.setMeasurementNumber(2, 0, 400.0);
+    panel.setMeasurementNumber(2, 1, 320.0);
+    panel.setMeasurementNumber(2, 2, 2500.0);
+
+    const auto& stored = robotstudio::kit::measurementParameters(*device);
+    EXPECT_TRUE(stored.origin_frame_name == vn::String(u8"joint_camera_mount"));
+    EXPECT_DOUBLE_EQ(100.0, stored.near_plane.width);
+    EXPECT_DOUBLE_EQ(800.0, stored.best_plane.distance);
+    EXPECT_DOUBLE_EQ(2500.0, stored.far_plane.distance);
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_DOUBLE_EQ(2500.0, panel.measurementNumber(2, 2)) << "the page restates the stored volume";
+
+    // A method that is not a scanner has no measurement to state, and the page says so by not offering the tab.
+    auto* robot = openFixtureDevice(documents, "robotstudio-measure-device.rsdev");
+    ASSERT_NE(nullptr, robot);
+    ASSERT_TRUE(documents.setCurrent(robot));
+    EXPECT_FALSE(panel.measurementVisible()) << "only a scanner stores a measurement volume";
 }
 
 TEST(RobotStudioTest, ThePosePanelPlacesTheSelectedObjectInAReferenceFrame)
@@ -1293,7 +1492,7 @@ TEST(RobotStudioTest, CreatingADeviceStatesItsKind)
     const auto refused = commands->executeCommandAndWait(
       vn::String(u8"create_device"),
       vn::appfw::CommandArguments::fromValues(
-        { { vn::String(u8"kind"), vn::appfw::CommandValue(vn::String(u8"scanner")) } }),
+        { { vn::String(u8"kind"), vn::appfw::CommandValue(vn::String(u8"tool")) } }),
       target);
     EXPECT_EQ(vn::appfw::CommandStatus::InvalidArguments, refused.status());
     EXPECT_EQ(1u, documents->documents().size()) << "a refused choice creates nothing";
@@ -1880,7 +2079,7 @@ TEST(RobotStudioTest, EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered)
 
     // The kit carries no UI text, so the word switch is the other half of a catalogue row. What is OFFERED is the
     // catalogue itself: a kind it does not carry has no entry, whatever the word for it would be.
-    EXPECT_EQ(nullptr, robotstudio::kit::findDeviceKind(vn::String(u8"scanner")))
+    EXPECT_EQ(nullptr, robotstudio::kit::findDeviceKind(vn::String(u8"tool")))
       << "a kind the product cannot build is not offered";
 }
 

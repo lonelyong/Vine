@@ -6,6 +6,7 @@
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/KinematicsBase.hpp>
 #include <vine/robotics/workcell/Device.hpp>
+#include <robotstudio/kit/ScannerEdit.hpp>
 
 namespace robotstudio
 {
@@ -72,6 +73,21 @@ QString jointKindText(const vn::robotics::kinematics::Frame& joint);
  * @return The translated label; "Other" for a kind this product has no word for.
  */
 QString deviceKindText(vn::robotics::workcell::DeviceKind kind);
+
+/**
+ * @brief The product's word for what one link of a scanner definition is.
+ *
+ * @details
+ * - ONE SPELLING PER ROLE: the link list's kind cell and the link information panel's Optics page both read this
+ *   switch, so an ordinary link cannot be "Standard" on one surface and "Link" on the other (`G1`, `G6`).
+ * - `None` is called "Link" because that is what the link IS when no optical part names it: a role is a kind of link,
+ *   not a property bolted on, and a link list that says "Standard" for an ordinary link would be naming the absence
+ *   of something rather than the thing (`G12`).
+ *
+ * @param role The role the definition states.
+ * @return The translated label.
+ */
+QString linkRoleText(kit::LinkRole role);
 
 /**
  * @brief The product's word for one inverse-kinematics solver type.

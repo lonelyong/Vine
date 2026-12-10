@@ -145,6 +145,13 @@ void LinkInfoPanel::buildPages()
       .velocity          = ui_->VelocitySpin,
       .acceleration      = ui_->AccelerationSpin,
     });
+    // The Optics page builds its own widget (the .ui file names the other pages' widgets); a scanner definition is the
+    // only subject that offers it (2.46).
+    optics_page_.emplace(ui_->Pages);
+    optics_page_->on_role_changed = [this](kit::LinkRole role) { applyLinkRole(role); };
+    optics_page_->on_edited        = [this]() { applyPinhole(); };
+    ui_->Pages->addTab(optics_page_->widget(),
+                       productText(vn::appfw::translate(u8"robotstudio", u8"Optics")));
 }
 
 void LinkInfoPanel::buildVocabulary()
@@ -753,6 +760,7 @@ void LinkInfoPanel::refresh(Refresh kind, bool reseed)
 
     page(GeometryPage::Slot::Visual).state(*subject.device, link, subject.editable);
     page(GeometryPage::Slot::Collision).state(*subject.device, link, subject.editable);
+    optics_page_->state(*subject.device, link, subject.editable);
 }
 
 void LinkInfoPanel::showNothing(RoboticsDocument* document)
@@ -766,6 +774,7 @@ void LinkInfoPanel::showNothing(RoboticsDocument* document)
     jointPage().clear();
     page(GeometryPage::Slot::Visual).clear();
     page(GeometryPage::Slot::Collision).clear();
+    optics_page_->clear();
 
     ui_->Pages->hide();
     ui_->ReadOnlyLabel->hide();
@@ -781,6 +790,9 @@ void LinkInfoPanel::showPages(const Subject& subject, const vn::robotics::workce
     ui_->Pages->show();
     ui_->EmptyLabel->hide();
     ui_->Pages->setTabVisible(ui_->Pages->indexOf(ui_->JointTab), parent_joint != nullptr);
+
+    // The Optics page states what a SCANNER link is; no other definition carries a camera or a projector (2.46).
+    ui_->Pages->setTabVisible(ui_->Pages->indexOf(optics_page_->widget()), kit::isScanner(*subject.device));
 
     // A scene instance is read-only; the sentence says why once, below the pages, instead of leaving the user to guess
     // from disabled fields.
@@ -890,6 +902,69 @@ void LinkInfoPanel::applyNameBaseline(const vn::robotics::workcell::Link& link, 
         ui_->NameEdit->setText(shown);
     }
     shown_name_baseline_ = shown;
+}
+
+bool LinkInfoPanel::opticsPageVisible() const
+{
+    return ui_->Pages->isTabVisible(ui_->Pages->indexOf(optics_page_->widget()));
+}
+
+int LinkInfoPanel::opticsRoleIndex() const
+{
+    return optics_page_->roleIndex();
+}
+
+int LinkInfoPanel::opticsRoleCount() const
+{
+    return optics_page_->roleCount();
+}
+
+void LinkInfoPanel::selectOpticsRole(int index)
+{
+    optics_page_->selectRole(index);
+}
+
+bool LinkInfoPanel::opticsNumbersEnabled() const
+{
+    return optics_page_->numbersEnabled();
+}
+
+double LinkInfoPanel::opticsNumber(int index) const
+{
+    return optics_page_->number(index);
+}
+
+void LinkInfoPanel::putOpticsNumber(int index, double value)
+{
+    optics_page_->putNumber(index, value);
+}
+
+void LinkInfoPanel::applyLinkRole(kit::LinkRole role)
+{
+    RoboticsDocument* const document = this->document();
+    if (document == nullptr || !subject_.shown) {
+        return;
+    }
+    const kit::EditResult result = document->setLinkRole(subject_.link_name, role);
+    if (!result.ok) {
+        report(result.reason);
+        // The installation announces `changed`, which rebuilds this panel; a refusal announces nothing, so the page
+        // is restated here to put the definition's role back under the choice.
+        refresh(Refresh::Content);
+    }
+}
+
+void LinkInfoPanel::applyPinhole()
+{
+    RoboticsDocument* const document = this->document();
+    if (document == nullptr || !subject_.shown || !optics_page_->numbersEnabled()) {
+        return;
+    }
+    const kit::EditResult result = document->setPinhole(subject_.link_name, optics_page_->spec());
+    if (!result.ok) {
+        report(result.reason);
+        refresh(Refresh::Content);
+    }
 }
 
 void LinkInfoPanel::commitName()

@@ -22,6 +22,7 @@
 #include "FactRow.hpp"
 #include "LinkInfoGeometryPage.hpp"
 #include "LinkInfoJointPage.hpp"
+#include "LinkInfoOpticsPage.hpp"
 #include "PanelBase.hpp"
 
 QT_BEGIN_NAMESPACE
@@ -47,11 +48,12 @@ namespace robotstudio
  *   that names it. What a link IS (its name and the facts of the device it belongs to) is the `Basic` page, because a
  *   name is basic information and not a header; the joint that carries the link is the `Joint` page's subject; the two
  *   geometry slots are the `Visual` and `Collision` pages (`2.34`, `G3`, `G12`).
- * - THREE CLASSES, THREE SUBJECTS: `LinkInfoJointPage` (`JointPage` inside this class) owns the Joint page - its two
- *   disabled choices and its fields - while `LinkInfoGeometryPage` (`GeometryPage`) owns one geometry page and is
- *   instantiated twice, because a visual and a collision are different subjects with one reading. This class owns what
- *   the three share: the resolved subject, the read-only facts, the document and the verbs that write it
- *   (`2.34`, `2.35`, `G1`, `G12`).
+ * - FOUR PAGE CLASSES, FOUR SUBJECTS: `LinkInfoJointPage` (`JointPage` inside this class) owns the Joint page - its
+ *   two disabled choices and its fields; `LinkInfoGeometryPage` (`GeometryPage`) owns one geometry page and is
+ *   instantiated twice, because a visual and a collision are different subjects with one reading; and
+ *   `LinkInfoOpticsPage` (`OpticsPage`) owns what a SCANNER link is and sees with, offered only for a scanner
+ *   definition (`2.46`). This class owns what they share: the resolved subject, the read-only facts, the document and
+ *   the verbs that write it (`2.34`, `2.35`, `G1`, `G12`).
  * - A NAME APPLIES WHEN IT IS COMMITTED, AND THE PARENT AND THE KIND ARE FIXED: the name field is the `rename_link`
  *   request itself - Enter or the focus leaving the field dispatches it - and a refusal puts the definition's name
  *   back. A link's parent and the kind of the joint that carries it are stated at creation (`add_link`) and never
@@ -73,9 +75,9 @@ namespace robotstudio
  *   moved) restates what moved and never touches a field. The SUBJECT - device, link name, editable - is resolved on
  *   every call and compared, so a different link fills the fields while the same link with a new pose does not
  *   (`2.31`, `G3`, `G11`).
- * - ONE REFRESH IS FIVE NAMED STEPS IN ONE ORDER: `showNothing()` answers when there is nothing to show; otherwise
+ * - ONE REFRESH IS NAMED STEPS IN ONE ORDER: `showNothing()` answers when there is nothing to show; otherwise
  *   `showPages()` says which pages the subject has, `stateFacts()` rewrites the captions' values,
- *   `stateFields()` decides what each editable field may keep, and the two pages state their own tables and fields. A
+ *   `stateFields()` decides what each editable field may keep, and the page classes state their own tables and fields. A
  *   reader can name the step that answered a question, instead of reconstructing which half of one long function ran
  *   (`G3`, `G11`).
  * - A REFRESH REWRITES TEXT, NOT THE TABLES: every label row is created once and a refresh hides the ones without a
@@ -88,6 +90,8 @@ class LinkInfoPanel final : public PanelBase {
     using GeometryPage = LinkInfoGeometryPage;
     /// The Joint page's class.
     using JointPage = LinkInfoJointPage;
+    /// The Optics page's class.
+    using OpticsPage = LinkInfoOpticsPage;
 
   public:
     /**
@@ -315,6 +319,41 @@ class LinkInfoPanel final : public PanelBase {
     /// The Collision page's Remove action: `removeCollision` for the selected row.
     bool removeSelectedCollision();
 
+    /// Whether the Optics page is offered for the shown subject (a scanner definition only).
+    [[nodiscard]] bool opticsPageVisible() const;
+
+    /// The role entry the Optics page shows.
+    [[nodiscard]] int opticsRoleIndex() const;
+
+    /// How many role entries the Optics page offers.
+    [[nodiscard]] int opticsRoleCount() const;
+
+    /**
+     * @brief Selects one role in the Optics page and commits, the way picking an entry does.
+     *
+     * @param index The entry's index in the role choice.
+     */
+    void selectOpticsRole(int index);
+
+    /// Whether the Optics page's pinhole fields may be written.
+    [[nodiscard]] bool opticsNumbersEnabled() const;
+
+    /**
+     * @brief One pinhole number of the Optics page, in the order the page lists them.
+     *
+     * @param index The number's index.
+     * @return The value the field shows.
+     */
+    [[nodiscard]] double opticsNumber(int index) const;
+
+    /**
+     * @brief Writes one pinhole number and commits, the way a finished field does.
+     *
+     * @param index The number's index.
+     * @param value The value to store.
+     */
+    void putOpticsNumber(int index, double value);
+
   protected:
     void rebuild() override;
 
@@ -505,6 +544,16 @@ class LinkInfoPanel final : public PanelBase {
     [[nodiscard]] Subject resolveSubject();
 
     /// Commits the name field as `rename_link`; a refusal puts the shown name back.
+    /**
+     * @brief Writes the role the Optics page shows through the document's verb, and restates on a refusal.
+     *
+     * @param role The role to store.
+     */
+    void applyLinkRole(kit::LinkRole role);
+
+    /// Writes the pinhole numbers the Optics page shows through the document's verb.
+    void applyPinhole();
+
     void commitName();
 
     /// Commits the joint fields as `set_joint`; a refusal puts the shown values back.
@@ -637,6 +686,8 @@ class LinkInfoPanel final : public PanelBase {
     std::optional<GeometryPage> collision_page_;
     /// The Joint page.
     std::optional<JointPage>    joint_page_;
+    /// The Optics page; only a scanner definition offers it.
+    std::optional<OpticsPage>   optics_page_;
     /// The fact rows, created once and only rewritten afterwards (`C17`).
     std::array<FactRow, static_cast<std::size_t>(Field::Count)> fields_{};
 

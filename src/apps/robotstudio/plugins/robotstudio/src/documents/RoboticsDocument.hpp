@@ -15,6 +15,7 @@
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
+#include <robotstudio/kit/ScannerEdit.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
 #include "SceneSource.hpp"
@@ -267,6 +268,62 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      */
     [[nodiscard]] virtual kit::EditResult
     setAdditionalParameters(const vn::robotics::workcell::DeviceData::AdditionalParameters& parameters)
+    {
+        static_cast<void>(parameters);
+        return { false, false, vn::String(u8"this document holds no device definition to edit") };
+    }
+
+    /**
+     * @brief Gives one link of a scanner definition its optical role, or clears it.
+     *
+     * @details
+     * - A SCANNER'S PARTS ARE DEFINITION CONTENT: a camera or a projector lives in the definition's `ScannerData` and
+     *   is stored by the file (`2.46`), so the write is the same clone-and-install as every other definition edit, and
+     *   a document that is not a definition refuses.
+     * - One verb for the whole role because the file stores at most one part per frame: installing a camera where a
+     *   projector was IS a switch, and splitting it would let a caller leave two parts on one frame (`G1`, `G4`).
+     *
+     * @param link_name The link that takes the role.
+     * @param role      The role to store; `None` clears it.
+     * @return Whether the definition was installed, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult setLinkRole(const vn::String& link_name, kit::LinkRole role)
+    {
+        static_cast<void>(link_name);
+        static_cast<void>(role);
+        return { false, false, vn::String(u8"this document holds no device definition to edit") };
+    }
+
+    /**
+     * @brief Replaces the pinhole numbers of one link's camera or projector.
+     *
+     * @details
+     * - The same rule as `setLinkRole()`: a part's numbers are definition content, and the document owns the one
+     *   place that turns an edit into an install (`2.16`, `2.46`).
+     *
+     * @param link_name The link whose part is edited.
+     * @param spec      The resolution, clip planes and design intrinsics to store.
+     * @return Whether the definition was installed, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult setPinhole(const vn::String& link_name, const kit::PinholeSpec& spec)
+    {
+        static_cast<void>(link_name);
+        static_cast<void>(spec);
+        return { false, false, vn::String(u8"this document holds no device definition to edit") };
+    }
+
+    /**
+     * @brief Replaces the measurement volume of a scanner definition.
+     *
+     * @details
+     * - One value for the origin frame and the three view planes, because that is what the definition stores and what
+     *   the device information panel edits (`2.46`, `2.47`).
+     *
+     * @param parameters The volume to store; its bound frame pointer is ignored.
+     * @return Whether the definition was installed, and the sentence to show when it was not.
+     */
+    [[nodiscard]] virtual kit::EditResult
+    setMeasurementParameters(const vn::robotics::workcell::Scanner::MeasurementParameters& parameters)
     {
         static_cast<void>(parameters);
         return { false, false, vn::String(u8"this document holds no device definition to edit") };

@@ -22,9 +22,8 @@ inline constexpr char8_t kBaseLinkName[] = u8"base";
  *   the produced definition stores (and `DeviceIO` round-trips), and `create` is how a new one comes into being.
  *   A New entry, a command's choice list and the document factory read this row instead of keeping a second table,
  *   so a new kind is one row and nothing else (`G1`, `G9`).
- * - DEVICE KINDS ARE A CLOSED SET: a kind the product cannot build (a scanner until its own builder lands, a tool,
- *   `Other`) is absent rather than refused later, because a choice that cannot be built must never be offered
- *   (`G4`).
+ * - DEVICE KINDS ARE A CLOSED SET: a kind the product cannot build (a tool, `Other`) is absent rather than refused
+ *   later, because a choice that cannot be built must never be offered (`G4`).
  * - The kind is DATA a definition carries, not a behaviour: the builder is one generic surface for every kind, so
  *   the row exists to name the kind and to create one, not to choose a different editor.
  */

@@ -133,6 +133,28 @@ kit::EditResult DeviceDocument::setAdditionalParameters(
     });
 }
 
+kit::EditResult DeviceDocument::setLinkRole(const vn::String& link_name, kit::LinkRole role)
+{
+    return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+        return kit::setLinkRole(definition, link_name, role);
+    });
+}
+
+kit::EditResult DeviceDocument::setPinhole(const vn::String& link_name, const kit::PinholeSpec& spec)
+{
+    return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+        return kit::setPinhole(definition, link_name, spec);
+    });
+}
+
+kit::EditResult
+DeviceDocument::setMeasurementParameters(const vn::robotics::workcell::Scanner::MeasurementParameters& parameters)
+{
+    return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
+        return kit::setMeasurementParameters(definition, parameters);
+    });
+}
+
 kit::EditResult DeviceDocument::installDefinition(std::unique_ptr<vn::robotics::workcell::DeviceData> definition)
 {
     if (device_ == nullptr || definition == nullptr) {

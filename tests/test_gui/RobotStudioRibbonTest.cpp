@@ -402,7 +402,7 @@ TEST(RobotStudioRibbonTest, EveryPanelPictureResolves)
     for (const char8_t* path : { robotstudio::kStructurePanelIcon, robotstudio::kPropertiesPanelIcon,
                                  robotstudio::kTeachingPanelIcon, robotstudio::kPosePanelIcon,
                                  robotstudio::kLinkListPanelIcon, robotstudio::kLinkInfoPanelIcon,
-                                 robotstudio::kMaterialListPanelIcon, robotstudio::kDeviceMetadataPanelIcon }) {
+                                 robotstudio::kMaterialListPanelIcon, robotstudio::kDeviceInfoPanelIcon }) {
         const QIcon icon(QString::fromUtf8(reinterpret_cast<const char*>(path)));
         EXPECT_FALSE(icon.isNull()) << "the panel picture " << reinterpret_cast<const char*>(path)
                                     << " is not in res/robotstudio.qrc";

@@ -35,6 +35,6 @@ inline constexpr const char8_t* kLinkInfoPanelIcon = u8":/robotstudio/icons/link
 inline constexpr const char8_t* kMaterialListPanelIcon = u8":/robotstudio/icons/materials.svg";
 
 /// The device information panel: one definition's identity, its solver preference and its misc parameters.
-inline constexpr const char8_t* kDeviceMetadataPanelIcon = u8":/robotstudio/icons/device_info.svg";
+inline constexpr const char8_t* kDeviceInfoPanelIcon = u8":/robotstudio/icons/device_info.svg";
 
 } // namespace robotstudio

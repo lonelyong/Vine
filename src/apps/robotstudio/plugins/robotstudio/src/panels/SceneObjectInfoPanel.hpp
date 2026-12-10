@@ -36,7 +36,7 @@ namespace robotstudio
  *   from the document's `SceneSource`; the selection block is `kit::deviceSummary` for a device and the rigid body's
  *   own vectors for a part. No fact is remembered by the panel, so an edit shows up on the next refresh (`G1`).
  * - READ-ONLY, AND THE DEVICE'S IDENTITY IS NOT HERE: the panel reports facts a pick is shown in; a device
- *   definition's metadata is its own subject with its own editor (`DeviceMetadataPanel`, `2.45`), so this panel does
+ *   definition's metadata is its own subject with its own editor (`DeviceInfoPanel`, `2.45`), so this panel does
  *   not list the same fields a second time (`G1`).
  * - THE ROWS ARE FIXED AND ONLY THEIR TEXT CHANGES: a row that carries no fact is hidden, never deleted. That is what
  *   lets this panel answer a scene's joint write, which is announced from inside the teaching panel's slider signal

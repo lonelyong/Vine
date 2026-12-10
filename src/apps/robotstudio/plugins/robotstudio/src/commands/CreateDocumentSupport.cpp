@@ -42,6 +42,9 @@ vn::String deviceUntitledName(const vn::String& id)
     if (id == vn::String(u8"positioner")) {
         return vn::appfw::translate(u8"robotstudio", u8"Untitled positioner");
     }
+    if (id == vn::String(u8"scanner")) {
+        return vn::appfw::translate(u8"robotstudio", u8"Untitled scanner");
+    }
     return {};
 }
 

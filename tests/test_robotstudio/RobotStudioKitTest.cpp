@@ -37,6 +37,7 @@
 #include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
 #include <vine/robotics/workcell/RigidObject.hpp>
+#include <vine/robotics/workcell/Scanner.hpp>
 #include <vine/robotics/workcell/Visual.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/Chain.hpp>
@@ -44,6 +45,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/DeviceKinds.hpp>
 #include <robotstudio/kit/Load.hpp>
+#include <robotstudio/kit/ScannerEdit.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 #include <robotstudio/kit/Summaries.hpp>
 
@@ -66,6 +68,23 @@ std::unique_ptr<vn::robotics::workcell::Device> newRobot(const vn::String& name)
     const robotstudio::kit::DeviceKindInfo* manipulator =
       robotstudio::kit::findDeviceKind(vn::String(u8"manipulator"));
     return manipulator != nullptr ? manipulator->create(name) : nullptr;
+}
+
+/// A new scanner from the kit's catalogue: one base link and no optical part, the rig every scanner case starts from.
+std::unique_ptr<vn::robotics::workcell::Device> newScanner(const vn::String& name)
+{
+    const robotstudio::kit::DeviceKindInfo* scanner =
+      robotstudio::kit::findDeviceKind(vn::String(u8"scanner"));
+    return scanner != nullptr ? scanner->create(name) : nullptr;
+}
+
+/// Appends one camera/projector mount (a link on a FIXED joint) to a scanner and installs the result.
+void appendMount(vn::robotics::workcell::Device& scanner, const vn::String& name)
+{
+    robotstudio::kit::DefinitionEdit edit =
+      robotstudio::kit::addLink(scanner, { .name = name, .parent = vn::String(robotstudio::kit::kBaseLinkName) });
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    scanner.init(std::move(edit.definition));
 }
 
 /**
@@ -416,7 +435,7 @@ TEST(RobotStudioKitTest, ANewDeviceStartsWithOneBaseLink)
 TEST(RobotStudioKitTest, EveryBuildableKindIsOneCatalogueRow)
 {
     const std::span<const robotstudio::kit::DeviceKindInfo> kinds = robotstudio::kit::deviceKinds();
-    ASSERT_EQ(3u, kinds.size()) << "the reference builder's three buildable motion kinds";
+    ASSERT_EQ(4u, kinds.size()) << "the reference builder's three buildable motion kinds and the scanner";
 
     for (std::size_t index = 0; index < kinds.size(); ++index) {
         const robotstudio::kit::DeviceKindInfo& row = kinds[index];
@@ -439,7 +458,6 @@ TEST(RobotStudioKitTest, EveryBuildableKindIsOneCatalogueRow)
 
     // A kind the product has no factory for is absent rather than refused later: a choice that cannot be built is
     // never offered (2.23).
-    EXPECT_EQ(nullptr, robotstudio::kit::findDeviceKind(vn::String(u8"scanner")));
     EXPECT_EQ(nullptr, robotstudio::kit::findDeviceKind(vn::String(u8"tool")));
     EXPECT_EQ(nullptr, robotstudio::kit::findDeviceKind(vn::String(u8"manipulator ")));
 }
@@ -1662,3 +1680,257 @@ TEST(RobotStudioKitTest, AChainShowsEachLinkSubtreeBeforeItsNextSibling)
     }
 }
 
+
+TEST(RobotStudioKitTest, AScannerStartsFromTheCatalogueWithAnEmptyRig)
+{
+    auto device = newScanner(vn::String(u8"eye"));
+    ASSERT_NE(nullptr, device.get());
+    EXPECT_EQ(vn::robotics::workcell::DeviceKind::Scanner, device->deviceKind());
+    EXPECT_TRUE(robotstudio::kit::isScanner(*device)) << "the factory installs a ScannerData, not a plain definition";
+
+    ASSERT_EQ(1u, device->links().size());
+    EXPECT_TRUE(vn::String(robotstudio::kit::kBaseLinkName) == device->links().front()->name());
+    EXPECT_TRUE(device->joints().empty()) << "a new rig starts with the base link only";
+
+    const auto* scanner = dynamic_cast<const vn::robotics::workcell::Scanner*>(device.get());
+    ASSERT_NE(nullptr, scanner);
+    EXPECT_TRUE(scanner->cameras().empty());
+    EXPECT_TRUE(scanner->projectors().empty());
+    EXPECT_TRUE(scanner->measurementParameters().origin_frame_name.empty());
+}
+
+TEST(RobotStudioKitTest, AScannerLinkTakesOneOpticalRoleAndTheBaseTakesNone)
+{
+    auto device = newScanner(vn::String(u8"eye"));
+    ASSERT_NE(nullptr, device.get());
+    appendMount(*device, vn::String(u8"camera_mount"));
+
+    EXPECT_EQ(robotstudio::kit::LinkRole::None,
+              robotstudio::kit::linkRole(*device, vn::String(u8"camera_mount")));
+    EXPECT_EQ(robotstudio::kit::LinkRole::None, robotstudio::kit::linkRole(*device, vn::String(u8"base")))
+      << "the base link names no frame a part could carry";
+
+    auto camera =
+      robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::Camera);
+    ASSERT_NE(nullptr, camera.definition.get()) << camera.reason.as_std_str();
+    EXPECT_TRUE(camera.changed);
+    device->init(std::move(camera.definition));
+
+    EXPECT_EQ(robotstudio::kit::LinkRole::Camera,
+              robotstudio::kit::linkRole(*device, vn::String(u8"camera_mount")));
+    const auto* scanner = dynamic_cast<const vn::robotics::workcell::Scanner*>(device.get());
+    ASSERT_NE(nullptr, scanner);
+    ASSERT_EQ(1u, scanner->cameras().size());
+    EXPECT_TRUE(scanner->cameras().front()->frame_name == vn::String(u8"joint_camera_mount"))
+      << "a part names the carrier joint's frame";
+    ASSERT_FALSE(scanner->joints().empty());
+    EXPECT_EQ(scanner->joints().front(), scanner->cameras().front()->frame)
+      << "the install binds the part to the frame its name resolves to";
+
+    // One part per frame: switching roles clears the camera and installs the projector.
+    auto projector =
+      robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::Projector);
+    ASSERT_NE(nullptr, projector.definition.get()) << projector.reason.as_std_str();
+    device->init(std::move(projector.definition));
+    EXPECT_EQ(robotstudio::kit::LinkRole::Projector,
+              robotstudio::kit::linkRole(*device, vn::String(u8"camera_mount")));
+    EXPECT_TRUE(scanner->cameras().empty());
+    ASSERT_EQ(1u, scanner->projectors().size());
+
+    // Clearing is the same edit with `None`.
+    auto cleared =
+      robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::None);
+    ASSERT_NE(nullptr, cleared.definition.get()) << cleared.reason.as_std_str();
+    EXPECT_TRUE(cleared.changed);
+    device->init(std::move(cleared.definition));
+    EXPECT_EQ(robotstudio::kit::LinkRole::None,
+              robotstudio::kit::linkRole(*device, vn::String(u8"camera_mount")));
+    EXPECT_TRUE(scanner->projectors().empty());
+
+    // Asking for the role the link already has is not an edit.
+    const auto again =
+      robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::None);
+    EXPECT_NE(nullptr, again.definition.get());
+    EXPECT_FALSE(again.changed);
+
+    // The base link, an unknown link and a definition that is not a scanner are refused.
+    EXPECT_EQ(nullptr, robotstudio::kit::setLinkRole(*device, vn::String(u8"base"), robotstudio::kit::LinkRole::Camera)
+                         .definition.get());
+    EXPECT_EQ(nullptr,
+              robotstudio::kit::setLinkRole(*device, vn::String(u8"nope"), robotstudio::kit::LinkRole::Camera)
+                .definition.get());
+    auto robot = newRobot(vn::String(u8"robot"));
+    ASSERT_NE(nullptr, robot.get());
+    EXPECT_EQ(nullptr,
+              robotstudio::kit::setLinkRole(*robot, vn::String(u8"base"), robotstudio::kit::LinkRole::Camera)
+                .definition.get());
+}
+
+TEST(RobotStudioKitTest, APinholeSpecIsOneValueAndANoOpStaysUnchanged)
+{
+    auto device = newScanner(vn::String(u8"eye"));
+    ASSERT_NE(nullptr, device.get());
+    appendMount(*device, vn::String(u8"camera_mount"));
+
+    EXPECT_FALSE(robotstudio::kit::pinholeSpec(*device, vn::String(u8"camera_mount")).has_value())
+      << "an ordinary link carries no camera and no projector";
+
+    auto role =
+      robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::Camera);
+    ASSERT_NE(nullptr, role.definition.get()) << role.reason.as_std_str();
+    device->init(std::move(role.definition));
+
+    robotstudio::kit::PinholeSpec spec{
+        .width             = 1280,
+        .height            = 1024,
+        .near_plane        = 300.0,
+        .far_plane         = 2500.0,
+        .design_intrinsics = vn::robotics::workcell::Scanner::PinholeIntrinsics{ .focal_x  = 1100.0,
+                                                                                 .focal_y  = 1090.0,
+                                                                                 .center_x = 640.0,
+                                                                                 .center_y = 512.0 },
+    };
+    auto edit = robotstudio::kit::setPinhole(*device, vn::String(u8"camera_mount"), spec);
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    EXPECT_TRUE(edit.changed);
+    device->init(std::move(edit.definition));
+
+    const std::optional<robotstudio::kit::PinholeSpec> stored =
+      robotstudio::kit::pinholeSpec(*device, vn::String(u8"camera_mount"));
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_EQ(spec.width, stored->width);
+    EXPECT_EQ(spec.height, stored->height);
+    EXPECT_DOUBLE_EQ(spec.near_plane, stored->near_plane);
+    EXPECT_DOUBLE_EQ(spec.far_plane, stored->far_plane);
+    EXPECT_DOUBLE_EQ(spec.design_intrinsics.focal_x, stored->design_intrinsics.focal_x);
+    EXPECT_DOUBLE_EQ(spec.design_intrinsics.center_y, stored->design_intrinsics.center_y);
+
+    const auto* scanner = dynamic_cast<const vn::robotics::workcell::Scanner*>(device.get());
+    ASSERT_NE(nullptr, scanner);
+    ASSERT_EQ(1u, scanner->cameras().size());
+    EXPECT_DOUBLE_EQ(spec.design_intrinsics.focal_x, scanner->cameras().front()->calibrated_intrinsics.focal_x)
+      << "the calibration follows the design, because the editor states design values only";
+
+    const auto again = robotstudio::kit::setPinhole(*device, vn::String(u8"camera_mount"), spec);
+    EXPECT_NE(nullptr, again.definition.get());
+    EXPECT_FALSE(again.changed);
+
+    auto negative = spec;
+    negative.width = -1;
+    EXPECT_EQ(nullptr, robotstudio::kit::setPinhole(*device, vn::String(u8"camera_mount"), negative).definition.get());
+    EXPECT_EQ(nullptr, robotstudio::kit::setPinhole(*device, vn::String(u8"base"), spec).definition.get())
+      << "the base link carries no part to state";
+
+    auto robot = newRobot(vn::String(u8"robot"));
+    ASSERT_NE(nullptr, robot.get());
+    EXPECT_EQ(nullptr, robotstudio::kit::setPinhole(*robot, vn::String(u8"base"), spec).definition.get());
+}
+
+TEST(RobotStudioKitTest, AScannerMeasurementVolumeIsOneValueWithANamedOriginFrame)
+{
+    auto device = newScanner(vn::String(u8"eye"));
+    ASSERT_NE(nullptr, device.get());
+    appendMount(*device, vn::String(u8"camera_mount"));
+
+    auto parameters = robotstudio::kit::measurementParameters(*device);
+    EXPECT_TRUE(parameters.origin_frame_name.empty());
+    EXPECT_DOUBLE_EQ(0.0, parameters.best_plane.distance) << "a new scanner has measured nothing yet";
+
+    parameters.origin_frame_name = vn::String(u8"joint_camera_mount");
+    parameters.near_plane        = { .width = 100.0, .height = 80.0, .distance = 300.0 };
+    parameters.best_plane        = { .width = 200.0, .height = 160.0, .distance = 800.0 };
+    parameters.far_plane         = { .width = 400.0, .height = 320.0, .distance = 2500.0 };
+
+    auto edit = robotstudio::kit::setMeasurementParameters(*device, parameters);
+    ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
+    EXPECT_TRUE(edit.changed);
+    device->init(std::move(edit.definition));
+
+    const auto& stored = robotstudio::kit::measurementParameters(*device);
+    EXPECT_TRUE(stored.origin_frame_name == vn::String(u8"joint_camera_mount"));
+    EXPECT_DOUBLE_EQ(200.0, stored.best_plane.width);
+    EXPECT_DOUBLE_EQ(800.0, stored.best_plane.distance);
+    EXPECT_DOUBLE_EQ(2500.0, stored.far_plane.distance);
+
+    const auto* scanner = dynamic_cast<const vn::robotics::workcell::Scanner*>(device.get());
+    ASSERT_NE(nullptr, scanner);
+    ASSERT_FALSE(scanner->joints().empty());
+    EXPECT_EQ(scanner->joints().front(), stored.origin_frame) << "the install binds the volume to the frame it names";
+
+    EXPECT_FALSE(robotstudio::kit::setMeasurementParameters(*device, parameters).changed)
+      << "re-stating every number is not an edit";
+
+    auto unknown = parameters;
+    unknown.origin_frame_name = vn::String(u8"nope");
+    EXPECT_EQ(nullptr, robotstudio::kit::setMeasurementParameters(*device, unknown).definition.get());
+
+    // An ordinary definition answers zeros rather than inventing a volume for a device that measures nothing.
+    auto robot = newRobot(vn::String(u8"robot"));
+    ASSERT_NE(nullptr, robot.get());
+    EXPECT_DOUBLE_EQ(0.0, robotstudio::kit::measurementParameters(*robot).best_plane.distance);
+    EXPECT_EQ(nullptr, robotstudio::kit::setMeasurementParameters(*robot, parameters).definition.get());
+}
+
+TEST(RobotStudioKitTest, AScannerPackageRoundTripsItsRig)
+{
+    auto device = newScanner(vn::String(u8"eye"));
+    ASSERT_NE(nullptr, device.get());
+    appendMount(*device, vn::String(u8"camera_mount"));
+
+    auto role = robotstudio::kit::setLinkRole(*device, vn::String(u8"camera_mount"), robotstudio::kit::LinkRole::Camera);
+    ASSERT_NE(nullptr, role.definition.get()) << role.reason.as_std_str();
+    device->init(std::move(role.definition));
+
+    const robotstudio::kit::PinholeSpec spec{
+        .width             = 1280,
+        .height            = 1024,
+        .near_plane        = 300.0,
+        .far_plane         = 2500.0,
+        .design_intrinsics = vn::robotics::workcell::Scanner::PinholeIntrinsics{ .focal_x  = 1100.0,
+                                                                                 .focal_y  = 1090.0,
+                                                                                 .center_x = 640.0,
+                                                                                 .center_y = 512.0 },
+    };
+    auto pinhole = robotstudio::kit::setPinhole(*device, vn::String(u8"camera_mount"), spec);
+    ASSERT_NE(nullptr, pinhole.definition.get()) << pinhole.reason.as_std_str();
+    device->init(std::move(pinhole.definition));
+
+    auto parameters                    = robotstudio::kit::measurementParameters(*device);
+    parameters.origin_frame_name       = vn::String(u8"joint_camera_mount");
+    parameters.near_plane              = { .width = 100.0, .height = 80.0, .distance = 300.0 };
+    parameters.best_plane              = { .width = 200.0, .height = 160.0, .distance = 800.0 };
+    parameters.far_plane               = { .width = 400.0, .height = 320.0, .distance = 2500.0 };
+    auto volume = robotstudio::kit::setMeasurementParameters(*device, parameters);
+    ASSERT_NE(nullptr, volume.definition.get()) << volume.reason.as_std_str();
+    device->init(std::move(volume.definition));
+
+    // What a save writes is what a read states: the parts name their frames, so the role survives the file too.
+    const std::filesystem::path package = tempFile("robotstudio-scanner-rig.rsdev");
+    const robotstudio::kit::SaveResult saved = robotstudio::kit::saveDeviceFile(*device, package);
+    ASSERT_TRUE(saved.ok) << saved.reason.as_std_str();
+
+    const robotstudio::kit::DeviceRead read = robotstudio::kit::readDeviceFile(package);
+    ASSERT_NE(nullptr, read.device.get()) << read.reason.as_std_str();
+    EXPECT_EQ(vn::robotics::workcell::DeviceKind::Scanner, read.device->deviceKind());
+    EXPECT_TRUE(robotstudio::kit::isScanner(*read.device));
+
+    EXPECT_EQ(robotstudio::kit::LinkRole::Camera,
+              robotstudio::kit::linkRole(*read.device, vn::String(u8"camera_mount")));
+    const std::optional<robotstudio::kit::PinholeSpec> restored =
+      robotstudio::kit::pinholeSpec(*read.device, vn::String(u8"camera_mount"));
+    ASSERT_TRUE(restored.has_value());
+    EXPECT_EQ(spec.width, restored->width);
+    EXPECT_DOUBLE_EQ(spec.design_intrinsics.focal_x, restored->design_intrinsics.focal_x);
+    EXPECT_DOUBLE_EQ(spec.far_plane, restored->far_plane);
+
+    const auto& restored_volume = robotstudio::kit::measurementParameters(*read.device);
+    EXPECT_TRUE(restored_volume.origin_frame_name == vn::String(u8"joint_camera_mount"));
+    EXPECT_DOUBLE_EQ(200.0, restored_volume.best_plane.width);
+    EXPECT_DOUBLE_EQ(2500.0, restored_volume.far_plane.distance);
+
+    const auto* scanner = dynamic_cast<const vn::robotics::workcell::Scanner*>(read.device.get());
+    ASSERT_NE(nullptr, scanner);
+    ASSERT_EQ(1u, scanner->cameras().size());
+    EXPECT_NE(nullptr, scanner->cameras().front()->frame) << "the read binds the part to the frame its name states";
+    EXPECT_NE(nullptr, restored_volume.origin_frame);
+}

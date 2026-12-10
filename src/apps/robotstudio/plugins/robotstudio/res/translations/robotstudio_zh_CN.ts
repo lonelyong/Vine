@@ -32,6 +32,10 @@
         <translation>未命名变位机</translation>
     </message>
     <message>
+        <source>Untitled scanner</source>
+        <translation>未命名扫描仪</translation>
+    </message>
+    <message>
         <source>The application is not ready</source>
         <translation>应用尚未就绪</translation>
     </message>
@@ -424,6 +428,42 @@
         <translation>参数</translation>
     </message>
     <message>
+        <source>Origin frame</source>
+        <translation>原点坐标系</translation>
+    </message>
+    <message>
+        <source>Plane</source>
+        <translation>视平面</translation>
+    </message>
+    <message>
+        <source>Width</source>
+        <translation>宽度</translation>
+    </message>
+    <message>
+        <source>Height</source>
+        <translation>高度</translation>
+    </message>
+    <message>
+        <source>Distance</source>
+        <translation>距离</translation>
+    </message>
+    <message>
+        <source>Near plane</source>
+        <translation>近平面</translation>
+    </message>
+    <message>
+        <source>Best plane</source>
+        <translation>最佳平面</translation>
+    </message>
+    <message>
+        <source>Far plane</source>
+        <translation>远平面</translation>
+    </message>
+    <message>
+        <source>Measurement</source>
+        <translation>测量</translation>
+    </message>
+    <message>
         <source>ID</source>
         <translation>ID</translation>
     </message>
@@ -494,6 +534,14 @@
     <message>
         <source>Other</source>
         <translation>其他</translation>
+    </message>
+    <message>
+        <source>Camera</source>
+        <translation>相机</translation>
+    </message>
+    <message>
+        <source>Projector</source>
+        <translation>投影仪</translation>
     </message>
     <message>
         <source>Iterative</source>
@@ -570,6 +618,10 @@
     <message>
         <source>Remove collision body</source>
         <translation>移除碰撞体</translation>
+    </message>
+    <message>
+        <source>Optics</source>
+        <translation>光学</translation>
     </message>
     <message>
         <source>Collision</source>
@@ -1218,6 +1270,38 @@
     <message>
         <source>Replace the shape and the placement of a visual geometry of a link or a rigid object</source>
         <translation>替换连杆或刚体的可视几何的形状与位姿</translation>
+    </message>
+    <message>
+        <source>Role</source>
+        <translation>角色</translation>
+    </message>
+    <message>
+        <source>The base link carries no joint, so it cannot take a role.</source>
+        <translation>基座连杆不悬挂在关节上，因此不能设置角色。</translation>
+    </message>
+    <message>
+        <source>Pinhole</source>
+        <translation>针孔模型</translation>
+    </message>
+    <message>
+        <source>Focal X</source>
+        <translation>焦距 X</translation>
+    </message>
+    <message>
+        <source>Focal Y</source>
+        <translation>焦距 Y</translation>
+    </message>
+    <message>
+        <source>Center X</source>
+        <translation>中心 X</translation>
+    </message>
+    <message>
+        <source>Center Y</source>
+        <translation>中心 Y</translation>
+    </message>
+    <message>
+        <source>This link carries no camera or projector.</source>
+        <translation>该连杆上没有相机或投影仪。</translation>
     </message>
 </context>
 </TS>
