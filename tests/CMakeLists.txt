@@ -145,3 +145,11 @@ add_test(NAME check_cross_refs
 # never read, which the design point's own census sentence said could not happen.
 add_test(NAME check_vk_limits
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_vk_limits.py)
+
+# A LEASE'S PLACEMENT IS THE PROMISE (`Lease.hpp`, `graphics-threading.md` 2.22): `announceAlive` on a constructor's
+# last line and `announceDead()` as a destructor body's first statement are what make "is it still there" answerable
+# and "gone" observable before the object's members go away. Nothing compiles that placement, and a misplacement is
+# visible only from another thread holding a lease - measured 2026-12-10, `~RenderEngine` announced after its teardown
+# under a comment that claimed the opposite.
+add_test(NAME check_lease_announcement
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_lease_announcement.py)

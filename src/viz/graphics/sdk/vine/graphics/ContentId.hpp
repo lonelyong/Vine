@@ -310,4 +310,22 @@ struct hash<vn::graphics::Id<Tag>> {
     }
 };
 
+/**
+ * @brief Hashes a ref by BOTH halves: the id's bits and the revision, mixed once.
+ *
+ * @details
+ * - THE WHOLE PAIR IS THE KEY (see `ContentRef`), so the hash reads both: a table keyed by the id alone would answer
+ *   the new revision's row for an old frame, which is the wrong picture `ContentRef`'s note names.
+ * - The mix is `bits ^ (revision * a large odd constant)`, which keeps the revision's low bits from colliding with the
+ *   id's slot index (the index is the low 32 bits of `bits`).
+ */
+template <>
+struct hash<vn::graphics::ContentRef> {
+    [[nodiscard]] std::size_t operator()(const vn::graphics::ContentRef& ref) const noexcept
+    {
+        const std::size_t id = std::hash<vn::graphics::Handle>{}(ref.id);
+        return id ^ static_cast<std::size_t>(ref.revision * 0x9E3779B97F4A7C15ULL);
+    }
+};
+
 } // namespace std

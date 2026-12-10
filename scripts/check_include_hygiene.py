@@ -246,6 +246,7 @@ SEAM_DOCS = (
 SEAM_SHARED_HEADERS = frozenset((
     "BackendAbi.hpp",
     "BuiltinShaders.hpp",
+    "ContentId.hpp",
     "DepthRange.hpp",
     "DeviceClock.hpp",
     "DiagnosticDraft.hpp",

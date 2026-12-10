@@ -211,7 +211,7 @@ virtual void setDefaultContentProgram(intrusive_ptr<const ShaderProgram> program
 | F2 | Per-session frame machinery | command pool / fence / timestamp pool / frame books / frame gate, one per session | landed: `Device::FrameDriver` owns the frame machinery and the frame body, and `Device` only forwards |
 | F3 | Device caches + frame-head snapshot | the caches are read once at the frame head; the recording path takes no lock | landed: `ContentCaches` / `FrameScratch` are separate; plans go by value; the observation point is `contentCacheCounters().cache_lock_acquisitions` (a constant 4 per frame) |
 | F4 | Residency's three states | `Absent → Uploading → Resident`, publish or withdraw, a race means a copy | landed: the state machine + `ensureGeometry` asking the table (`Use`/`Build`/`Copy`); `FrameBuilds` publishes when the frame completes, a racing frame builds a temporary copy, and failure and release each have an owner (see §3.1.4) |
-| F5 | Target claims | one claim per frame; a conflict skips only that pass | landed: the `TargetTable` lease + the frame/preparation wiring; a conflict between two sessions really happens (that pass alone is skipped, reported as `vk.target.claim_conflict`) |
+| F5 | Target claims | one claim per frame; a conflict skips only that pass | landed: the `TargetTable` claim set + the frame/preparation wiring; a conflict between two sessions really happens (that pass alone is skipped, reported as `vk.target.claim_conflict`) |
 | F6 | Cross-session retirement | vk adopts `DeviceClock` + `RetirementQueue`; a release may be called while another session frames | landed: the clock / the park queue / the watermark / the open-frame rule are all in the tree; release does not wait for a frame (R6) |
 | F7 | Device-level readback | its own pool and fence, waits for the device watermark before copying, counted in `deviceWaits()` | landed: `ReadbackStaging` carries its own command pool and fence; the wait is the body gate's "between frames", and each readback counts one `deviceWaits()`; a call from inside a frame body answers `Failed` (see §3.1.7) |
 | F8 | The default content program belongs to the session | settable on a session; the device level serves direct callers only; single-session backends behave unchanged | landed: the declaration is on `RenderFrameExecutor`; each of vk's `FrameDriver`s holds its own, and two drivers each draw with their own (the T8 case) |
@@ -272,14 +272,15 @@ fence.
 ### 3.1.5 F5 Target claims
 
 - **Behaviour**: the frame head claims this frame's targets; a conflict ⇒ skip that pass and report once; the frame tail releases them all.
-- **Constraints** (C5): one target has one session at a time; a claim is a **lease**, not a lock.
+- **Constraints** (C5): one target has one session at a time; a claim is **mutual exclusion, not a lease and not a lock** - `vn::Lease`
+  means liveness in this tree, so the claim set is spelled `TargetTable::Claims` (`vk-backend.md` 2.18).
 - **Requirements** (R5): a target's rebuild is done by the claim holder only.
 - **Acceptance** (T5): two sessions drawing one target ⇒ one session's pass is skipped and reported once (and only once).
 - **Caveat** (P3): any early return must pass through that one release point (a scope guard).
 
-**The implementation shape**: `internal/TargetTable` is one table — the map, the shape/build and the claim bookkeeping all belong to it; `lease(driver)` issues a frame-scoped
-`Lease`, `Lease::claim(target)` answers false on a conflict, and the destructor returns every claim this frame took (`P3` enforced by the type); `release(target)` does "the entry
-leaves the map + the record goes to the park" in one go, and `drain()` clears records and leases in one go. `FrameDriver::executeFrame` and `prepareFrame` both claim **before
+**The implementation shape**: `internal/TargetTable` is one table — the map, the shape/build and the claim bookkeeping all belong to it; `claim(driver)` issues a frame-scoped
+`Claims`, `Claims::claim(target)` answers false on a conflict, and the destructor returns every claim this frame took (`P3` enforced by the type); `release(target)` does "the entry
+leaves the map + the record goes to the park" in one go, and `drain()` clears records and claims in one go. `FrameDriver::executeFrame` and `prepareFrame` both claim **before
 `ensure`** (a rebuild is the holder's verb, `R5`); a conflict skips that pass only and reports `vk.target.claim_conflict` **once per (target, episode)**, where the episode ends
 when the frame or preparation finishes without a conflict. A window target is not claimed (`createSurfaceTarget` already guarantees one window, one session).
 

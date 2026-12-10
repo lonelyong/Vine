@@ -37,10 +37,12 @@ VN_BACKEND_VK_NS_BEGIN
  *   released record goes to (borrowed as `Park`): whether an image may really be destroyed is dated against the
  *   device's completion watermark, which is the device's clock, not the table's. `release` removes the entry and hands
  *   the record to `Park` in one call, so "the target is gone" and "the image is parked" cannot be done apart.
- * - A LEASE, NOT A LOCK (`C5`). `lease(driver)` hands out a `Lease`; `Lease::claim(target)` answers false when
- *   another driver holds it, and the caller SKIPS that pass (`T5`). Nobody waits: a conflict is a local per-pass
- *   decision, so one contended target cannot fail a whole frame (`G7`).
- * - THE RELEASE POINT IS THE LEASE'S DESTRUCTOR (`P3`): a frame has many early returns, and the one that forgot to
+ * - THE CLAIM IS NOT A LEASE (`C5`). `claim(driver)` hands out a `Claims`, and `Claims::claim(target)` answers false
+ *   when another driver holds it, so the caller SKIPS that pass (`T5`). Nobody waits: a conflict is a local per-pass
+ *   decision, so one contended target cannot fail a whole frame (`G7`). The word is not `Lease` because `Lease` means
+ *   LIVENESS everywhere else in this tree (`vn::Lease`, `graphics-threading.md` 2.22): this type is mutual exclusion,
+ *   which is the opposite promise, and one word for both taught readers a false friend (`G6`).
+ * - THE RELEASE POINT IS THE CLAIMS' DESTRUCTOR (`P3`): a frame has many early returns, and the one that forgot to
  *   release by hand would hold the target until the process exits.
  * - TWO LOCKS, ONE OWNER. The map and the claims keep separate mutexes because they answer different questions:
  *   `ensure` holds the map lock while it creates images, and another driver's per-pass `claim` must not wait behind
@@ -144,31 +146,33 @@ class VN_BACKEND_VK_API TargetTable final {
     };
 
     /**
-     * @brief One frame's claims: `claim` takes a target, the destructor gives every one of them back.
+     * @brief One frame's CLAIMS: `claim` takes a target, the destructor gives every one of them back.
      *
      * @details
-     * - MOVING IS THE ONLY TRANSFER. The obligations move with the object; a moved-from lease holds nothing.
+     * - MUTUAL EXCLUSION, NOT LIVENESS (see the class note): this is a lock with an owner, and `vn::Lease` is the
+     *   liveness handle it deliberately is not.
+     * - MOVING IS THE ONLY TRANSFER. The obligations move with the object; a moved-from set holds nothing.
      * - `release` exists for a pass that is finished with its target early; the frame end does the rest.
      */
-    class Lease final {
+    class Claims final {
       public:
-        /** @brief Builds an unbound lease ("I own nothing"). */
-        Lease() noexcept;
+        /** @brief Builds an unbound claim set ("I own nothing"). */
+        Claims() noexcept;
 
         /** @brief Takes over @p other's claims; @p other is left holding nothing. */
-        Lease(Lease&& other) noexcept;
+        Claims(Claims&& other) noexcept;
 
-        /** @brief Releases this lease's claims, then takes over @p other's. */
-        Lease& operator=(Lease&& other) noexcept;
+        /** @brief Releases this set's claims, then takes over @p other's. */
+        Claims& operator=(Claims&& other) noexcept;
 
-        /** @brief Releases every target this lease still holds (see the class note: this is `P3`'s release point). */
-        ~Lease();
+        /** @brief Releases every target this set still holds (see the class note: this is `P3`'s release point). */
+        ~Claims();
 
-        Lease(const Lease&)            = delete;
-        Lease& operator=(const Lease&) = delete;
+        Claims(const Claims&)            = delete;
+        Claims& operator=(const Claims&) = delete;
 
         /**
-         * @brief Claims @p target for this lease's driver.
+         * @brief Claims @p target for this set's driver.
          *
          * @param target The target the pass is about to draw into.
          * @return true when the driver holds the target now (first claim, or already this driver's); false when
@@ -176,19 +180,19 @@ class VN_BACKEND_VK_API TargetTable final {
          */
         [[nodiscard]] bool claim(Target target);
 
-        /** @brief Gives @p target back before the frame ends (a no-op when this lease does not hold it). */
+        /** @brief Gives @p target back before the frame ends (a no-op when this set does not hold it). */
         void release(Target target) noexcept;
 
-        /** @brief Gets how many targets this lease holds. */
+        /** @brief Gets how many targets this set holds. */
         [[nodiscard]] std::size_t size() const noexcept;
 
-        /** @brief Answers whether this lease holds at least one target. */
+        /** @brief Answers whether this set holds at least one target. */
         [[nodiscard]] explicit operator bool() const noexcept;
 
       private:
         friend class TargetTable;
 
-        Lease(TargetTable& table, FrameDriverId driver) noexcept;
+        Claims(TargetTable& table, FrameDriverId driver) noexcept;
 
         /** @brief Gives back every held target (the destructor's one release point). */
         void releaseAll() noexcept;
@@ -292,12 +296,12 @@ class VN_BACKEND_VK_API TargetTable final {
     [[nodiscard]] std::vector<std::shared_ptr<TargetObjects>> drain() noexcept;
 
     /**
-     * @brief Starts one frame's lease for @p driver.
+     * @brief Starts one frame's claims for @p driver.
      *
      * @param driver The asking frame driver (see FrameDriverId).
-     * @return The lease; claims nothing until `Lease::claim` is called.
+     * @return The claim set; claims nothing until `Claims::claim` is called.
      */
-    [[nodiscard]] Lease lease(FrameDriverId driver);
+    [[nodiscard]] Claims claim(FrameDriverId driver);
 
     /** @brief Gets which driver holds @p target, or nothing when it is free (a diagnostic view, not a reservation). */
     [[nodiscard]] std::optional<FrameDriverId> holderOf(Target target) const;
@@ -306,7 +310,7 @@ class VN_BACKEND_VK_API TargetTable final {
     [[nodiscard]] Numbers claimNumbers() const noexcept;
 
   private:
-    friend class Lease;
+    friend class Claims;
 
     bool   tryClaim(Target target, FrameDriverId driver) noexcept;
     void   releaseOne(Target target, FrameDriverId driver) noexcept;

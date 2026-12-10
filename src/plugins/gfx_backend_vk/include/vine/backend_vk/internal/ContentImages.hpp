@@ -22,14 +22,15 @@ struct RecordingTally;
  *        them.
  *
  * @details
- * - WHAT IT OWNS. A `VkImage`, the `MemorySlice` it is bound into and a `VkImageView` per texture REVISION (keyed by the
- *   texture's address, with a LEASE of it so an entry can learn that the texture ended), a `VkSampler` per distinct
- *   `Sampler` value, and the 1x1 white image every absent material slot is bound to. The memory itself is the device
- *   pool's (see MemoryAllocator), not this cache's.
+ * - WHAT IT OWNS. A `VkImage`, the `MemorySlice` it is bound into and a `VkImageView` per texture REVISION (keyed by
+ *   the texture's IDENTITY - `Texture::ref()`, its `(id, revision)` - with a LEASE of it so an entry can learn that the
+ *   texture ended), a `VkSampler` per distinct `Sampler` value, and the 1x1 white image every absent material slot is
+ *   bound to. The memory itself is the device pool's (see MemoryAllocator), not this cache's.
  * - IT NAMES THE TEXTURE, IT DOES NOT HOLD IT (`N11` superseded). A share would keep the texture alive for as long as
  *   its image is cached, so the cache could never learn that the host let go - the exact silence the frame-end sweep
- *   exists to break. The lease answers "did it end" without owning, and every lookup AND the sweep validate it, so a
- *   later texture the allocator placed at the same address is never served the previous object's image (`C8`).
+ *   exists to break. The lease answers "did it end" without owning; the KEY answers "which value is this" and is the
+ *   value's own identity, so a later texture the allocator placed at the same address is a DIFFERENT key and is never
+ *   served the previous object's image (`C8`).
  * - THE UPLOAD IS RECORDED, NOT SUBMITTED BY THIS CACHE. A texture is copied on a command buffer the CALLER records
  *   the first time a draw samples it (or when its revision moved), because this backend records and submits one frame
  *   synchronously - there is no upload queue to hand it to. Two callers exist, and they are the same copies: the

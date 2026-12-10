@@ -129,11 +129,12 @@ struct ContentImages::Impl {
      * one too - so a release can erase the table's share while a recording frame keeps reading the image, and the park
      * destroys them when neither is left and the submission watermark has passed.
      * IT NAMES THE TEXTURE, IT DOES NOT HOLD IT (see the class note): `source` answers "did this texture end", and
-     * `revision` says which upload of it this entry is, so the pair is the row's whole claim on the key.
+     * `key` says which identity this upload IS (`(texture id, revision)`, see `Texture::ref()`) - so the row is found by
+     * the identity it was built for, never by an address the allocator may have handed to a later texture.
      */
     struct Entry {
         vn::Lease<vn::graphics::Texture> source;
-        std::uint64_t                    revision{ 0 };
+        vn::graphics::ContentRef         key{};
         std::uint64_t                    bytes{ 0 }; // Bytes this image was uploaded from (its residency weight).
         VkImage                          image{ VK_NULL_HANDLE };
         MemorySlice                      memory{}; // The pool range the image is bound into.
@@ -163,7 +164,7 @@ struct ContentImages::Impl {
     /// The largest texture side the device creates (see setMaxTextureExtent); 0 = unstated, which refuses nothing.
     std::uint32_t max_texture_extent{ 0 };
 
-    std::unordered_map<const vn::graphics::Texture*, std::shared_ptr<Entry>> textures;
+    std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<Entry>> textures;
 
     /**
      * @brief One driver's upload bookkeeping (see BatchId): what it recorded and has not proven, and what it replaced.
@@ -693,7 +694,8 @@ bool ContentImages::releaseTexture(const vn::graphics::Texture& texture)
         return false;
     }
     bool dropped = false;
-    const auto found = impl->textures.find(&texture);
+    const vn::graphics::ContentRef ref   = texture.ref();
+    const auto                     found = impl->textures.find(ref);
     if (found != impl->textures.end()) {
         impl->bytes_total -= found->second->bytes;
         // THE IMAGE LEAVES THE TABLE NOW AND THE OBJECTS FOLLOW LATER (see releaseLater): the next frame uploads the
@@ -711,7 +713,7 @@ bool ContentImages::releaseTexture(const vn::graphics::Texture& texture)
     for (auto& [batch, book] : impl->batches) {
         (void)batch;
         for (auto pending = book.pending.begin(); pending != book.pending.end();) {
-            if ((*pending)->source.get() != &texture) {
+            if ((*pending)->key != ref) {
                 ++pending;
                 continue;
             }
@@ -772,8 +774,8 @@ void ContentImages::batchCompleted(const BatchId batch) noexcept
     // note). A revision the new one replaces leaves `live_bytes` and joins `retired` below - the entry never stopped
     // being resident, it was replaced.
     for (std::shared_ptr<Impl::Entry>& entry : book.pending) {
-        const auto* const key = entry->source.get();
-        if (key == nullptr) {
+        const vn::graphics::ContentRef key = entry->key;
+        if (entry->source.get() == nullptr) {
             // THE TEXTURE ENDED WHILE ITS COPY WAS IN FLIGHT: nothing can name this row again, so it is not published -
             // its image is parked with the batch's other objects. The resident row the promotion would have replaced is
             // this frame end's sweep's, because its own lease says the same thing.
@@ -877,11 +879,12 @@ ContentImages::TextureView ContentImages::viewFor(const vn::graphics::Texture& t
         return {};
     }
 
-    // A ROW IS SERVED ONLY WHILE IT NAMES THE LIVE TEXTURE ITS KEY IS THE ADDRESS OF (`C8`): the row holds no share, so
-    // the address may belong to a LATER texture by now, and `(address, revision)` alone would serve the previous one's
-    // pixels to a fresh texture that happens to start at the same revision.
-    const auto found = impl->textures.find(&texture);
-    if (found != impl->textures.end() && found->second->source.get() == &texture && found->second->revision == texture.revision()) {
+    // ITS IDENTITY IS THE KEY (`C8`): `(id, revision)` is what this texture IS, the registry never hands the id to a
+    // later object, so a row found under this ref is this revision's image - there is no address and no revision left
+    // to compare, which is what deletes the guard this lookup used to carry.
+    const vn::graphics::ContentRef ref   = texture.ref();
+    const auto                     found = impl->textures.find(ref);
+    if (found != impl->textures.end()) {
         return TextureView{ found->second->view, found->second };
     }
     // A COPY THIS BATCH ALREADY RECORDED IS ITS OWN, though it is not yet anyone else's: a frame that samples one
@@ -889,7 +892,7 @@ ContentImages::TextureView ContentImages::viewFor(const vn::graphics::Texture& t
     // batchCompleted).
     Impl::Batch& book = impl->batches[batch];
     for (const std::shared_ptr<Impl::Entry>& pending : book.pending) {
-        if (pending->source.get() == &texture && pending->revision == texture.revision()) {
+        if (pending->key == ref) {
             return TextureView{ pending->view, pending };
         }
     }
@@ -902,9 +905,9 @@ ContentImages::TextureView ContentImages::viewFor(const vn::graphics::Texture& t
         return {};
     }
 
-    auto entry      = std::make_shared<Impl::Entry>();
-    entry->source   = texture.lease();
-    entry->revision = texture.revision();
+    auto entry    = std::make_shared<Impl::Entry>();
+    entry->source = texture.lease();
+    entry->key    = ref;
     // PREPARE, THEN RECORD (see the class note). The image and the bytes it will be filled from are built FIRST, so a
     // refusal releases objects no command names yet - and the recording half, which runs only once everything exists,
     // has nothing left to refuse (review 19 `Z15`: a mid-record failure used to destroy an image the command buffer

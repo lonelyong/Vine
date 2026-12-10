@@ -56,6 +56,10 @@ Texture::Texture(Kind kind, int width, int height, imaging::PixelFormat format, 
 
     sources_.resize(layerCountOf(kind));
 
+    // THE ID IS MINTED HERE, after every refusal above: a constructor that throws must not leave a slot (and a
+    // generation) allocated for a texture no caller can name (see ContentId.hpp, and `announceAlive` below).
+    id_ = ContentRegistry::instance().allocate<TextureTag>();
+
     // THE LAST LINE OF THE BODY: a constructor that refuses its arguments must not advertise a texture no caller can
     // name (the throws above are the only exits before this point).
     lease_cell_->announceAlive(this);
@@ -66,6 +70,21 @@ Texture::~Texture()
     // THE ANNOUNCEMENT IS THE BODY (see detail::LeaseCell): an image cache that asks while this texture is being
     // destroyed reads "gone" instead of members this destructor is releasing.
     lease_cell_->announceDead();
+    // THE ID LEAVES WITH THE OBJECT, right after the announcement and still before any member is destroyed: a table that
+    // read "gone" never gets a second answer for this id, and the slot's next occupant carries a new generation.
+    ContentRegistry::instance().release(id_.handle());
+}
+
+TextureId Texture::id() const noexcept
+{
+    return id_;
+}
+
+ContentRef Texture::ref() const noexcept
+{
+    // ONE ATOMIC READ (see revision()): the ref names the pixels this texture holds at this instant, so a caller that
+    // uploads it uploads the revision it was told about rather than a later one it observed halfway through.
+    return contentRefOf(id_, revision_.load(std::memory_order_acquire));
 }
 
 Lease<Texture> Texture::lease() const noexcept

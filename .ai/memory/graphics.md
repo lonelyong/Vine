@@ -4311,3 +4311,37 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   written with a left-only tool). `test_graphics` and `test_gui` green.
 - Docs: `graphics-interaction.md` 2.3 now states ownership per button and the per-button state diagram; the two
   remaining gaps are backlog `T95` (no click count in `MouseEvent`) and `T96` (no hover-leave terminal).
+
+## 2026-12-10 - a key names an identity (B4-B7 of the residency-lifetime plan)
+
+- **What landed**: the identity half of the backend's residency tables. A row is keyed by the value's OWN
+  `ContentRef` where the value has one - `GeometryDescription::ref()` (the `NodeId` `Geometry` inherits + the revision;
+  `revision()` now reads the ref, so the two cannot disagree), `ShaderProgramDescription::ref()`, `Texture::ref()`
+  (`Texture` mints the one `TextureId` that was missing, on the constructor's last line and released right after the
+  destructor's first statement) - and `ResidencyClaims::Key` is that ref. The upload table keeps `StreamKey{address,
+  revision}`: a `Buffer` names no identity, and its lease is what keeps the address honest. `ProgramKey` is
+  `{ContentRef, variant}` and `ProgramEntry::program` is gone (the key carries it); `FrameBuilds::resolved_` and
+  `ContentImages::textures` are `ContentRef`-keyed.
+- **What was DELETED**: the "is this row really my value, or a predecessor at my address?" guard at `ensureGeometry`,
+  `ensureProgram` and `viewFor`, and `sweepUnheldGeometries`' unreachable null-share probe. `C8` is now the key itself:
+  the registry moves a released slot's generation and retires a wrapped one, so a recycled address is a different
+  identity. A row found under a live identity RE-LEASES it, which covers the one case the registry cannot separate: a
+  host that sets a geometry's revision back to an older number builds a second description object for one identity.
+- **The two smaller defects**: `~RenderEngine` announces `announceDead()` as the destructor body's FIRST statement
+  (it announced after `teardown()` under a comment that claimed the opposite), and the placement is now a rule with a
+  gate - `scripts/check_lease_announcement.py` (ctest `check_lease_announcement`) reads every `LeaseCell` owner under
+  `src/` and fails when `announceAlive` is not a constructor's last statement or `announceDead()` is not a destructor
+  body's first. `TargetTable::Lease` became `TargetTable::Claims` (`lease(driver)` -> `claim(driver)`): `Lease` means
+  liveness in this tree and that type means mutual exclusion, the opposite promise (`G6`).
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` `11u` - `GeometryDescription` and `Texture` each gained a data member;
+  baseline line appended (`0d15444c...`).
+- **Where the rule lives now**: `ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md` (decision, the nine rejected
+  options, the four settle-questions and their answers), `vk-backend.md` 2.5 / 2.18 / 2.25 / `N11`,
+  `graphics-architecture.md` 2.21's backend bullet, `graphics-sessions.md` 2.4 / 3.1.5, `graphics-threading.md` 2.22 /
+  `C27`, `graphics-content-lifecycle.md` 2.10. The research page
+  `graphics-2026-12-10-a-key-names-an-identity.md` was converted and deleted (git holds it); backlog `T104` / `T105`
+  retired.
+- **Tests**: `test_vk` 305 (304 passed, 1 allocator-dependent skip), `test_graphics` 795, `test_core` 178;
+  `ResidencyClaimsTest` names a key by value (`testKey()`), `ResidenceWireTest` asks `description->ref()`.
+  Mutation that proves the gate: a statement moved above `announceDead()` in `~Texture` reddens
+  `check_lease_announcement`.

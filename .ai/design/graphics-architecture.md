@@ -325,9 +325,12 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
       handed to the next one (the light set, census 2026-11-28 `Z32`);
     - **a key across the thread seam**: `(ContentId, revision)` (`ContentRef`) - a handle's generation makes a recycled
       address a different key (`../decisions/ADR-2026-11-11-content-identity-is-a-handle.md`);
-    - **a backend table**: it NAMES the object its address key is, through a LEASE that keeps nothing alive, so a value
-      nobody holds can be seen to have ended; the entry ends at the frame end whose walk asks the lease and is answered
-      nothing (`../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`, review 21 `Z25`);
+    - **a backend table**: a content row is keyed by the value's OWN identity (`ContentRef` - the same `(id, revision)`
+      shape the thread seam spells), and only an upload - whose value names none - keeps `(address, revision)`; the row
+      NAMES the value through a LEASE that keeps nothing alive, so a value nobody holds can be seen to have ended, and
+      the entry ends at the frame end whose walk asks the lease and is answered nothing
+      (`../decisions/ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md`,
+      `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`, review 21 `Z25`);
     - **a row across frames**: the row's REGISTRATION TICKET (`detail::PassCost::registration`,
       `SessionShape::Slot::registration`) - a whole-session plan removes a row before the replacement node is
       allocated, so the allocator often hands the removed node's block to its successor, and a join on the pass

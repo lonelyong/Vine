@@ -46,6 +46,11 @@ std::uint64_t ShaderProgramDescription::revision() const noexcept
     return revision_;
 }
 
+ContentRef ShaderProgramDescription::ref() const noexcept
+{
+    return contentRefOf(id_, revision_);
+}
+
 const String& ShaderProgramDescription::name() const noexcept
 {
     return name_;

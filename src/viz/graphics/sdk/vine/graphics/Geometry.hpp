@@ -21,6 +21,7 @@
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
+#include "ContentId.hpp"
 #include "DescriptionCache.hpp"
 #include "Node.hpp"
 #include "Primitive.hpp"
@@ -331,9 +332,12 @@ struct VN_GRAPHICS_API GeometryChannel {
  *   the buffer's own revision and needs no new description - the same division `Geometry::revision()` states.
  * - ONE PER REVISION. `Geometry::description()` returns the cached instance for the geometry's current revision, so
  *   frames with no shape edit share one object and the backend's rows stay put; a new revision is a new value.
+ * - IT CARRIES ITS OWN IDENTITY (`G1` / `G4`). @ref ref is `(the geometry's NodeId, the revision this shape was read
+ *   at)`, taken when the value was built: a backend table keys a row by it, so "which value is this" travels with the
+ *   value and never has to be read off the live geometry on the thread that records (`ContentId.hpp`).
  * - IT NAMES ITS OWN END. A cache that keys a row by this value's ADDRESS holds a `Lease` of it, never a share: a
- *   lease keeps nothing alive, so a cache can learn that the value ended (and a later value at the same address is a
- *   different revision), while a share held by the cache would answer "alive" for as long as the row exists.
+ *   lease keeps nothing alive, so a cache can learn that the value ended, while the key itself is @ref ref - which is
+ *   why a later value at the same address is a different identity rather than a row that has to be re-checked.
  * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
  */
 class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDescription> {
@@ -341,11 +345,11 @@ class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDesc
     /**
      * @brief Constructs a description.
      *
-     * @param revision   The geometry's revision the shape was read at.
+     * @param ref        The geometry's identity and the revision the shape was read at (see `contentRefOf`).
      * @param channels   The channels, in the order they were read (the fact builder orders them for binding).
      * @param primitives The draws, in the geometry's own order.
      */
-    GeometryDescription(std::uint64_t revision, std::vector<GeometryChannel> channels, std::vector<Primitive> primitives);
+    GeometryDescription(ContentRef ref, std::vector<GeometryChannel> channels, std::vector<Primitive> primitives);
 
     /**
      * @brief Destroys the description and states its end, before its members are released.
@@ -358,6 +362,17 @@ class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDesc
 
     /** @brief Gets the geometry revision this shape was read at. */
     [[nodiscard]] std::uint64_t revision() const noexcept;
+
+    /**
+     * @brief Gets this value's identity: the geometry's id and the revision the shape was read at.
+     *
+     * @details
+     * - THE KEY A RESIDENCY TABLE USES, and the reason its key is never an address: a generation-checked id does not
+     *   resolve to a later occupant of its slot, so two values that lived at one address are two different keys.
+     *
+     * @return The ref the value was built for.
+     */
+    [[nodiscard]] ContentRef ref() const noexcept;
 
     /** @brief Gets the channels, one per declared attribute location. */
     [[nodiscard]] std::span<const GeometryChannel> channels() const noexcept;
@@ -377,7 +392,7 @@ class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDesc
     [[nodiscard]] Lease<GeometryDescription> lease() const noexcept;
 
   private:
-    std::uint64_t               revision_;
+    ContentRef                   ref_;
     std::vector<GeometryChannel> channels_;
     std::vector<Primitive>       primitives_;
     std::shared_ptr<vn::detail::LeaseCell<GeometryDescription>> lease_cell_{ std::make_shared<vn::detail::LeaseCell<GeometryDescription>>() };

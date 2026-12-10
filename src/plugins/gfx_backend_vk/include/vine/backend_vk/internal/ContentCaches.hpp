@@ -100,9 +100,9 @@ class VN_BACKEND_VK_API ContentCaches final {
      * - IT NAMES THE TEXT, IT DOES NOT HOLD IT (see `StreamEntry`): `source` is a lease, so a description the host let go
      *   is visible to the frame-end sweep instead of being kept alive by this row - which is what makes "this revision
      *   is nobody's any more" an answerable question.
-     * - `program` IS THE IDENTITY THE PIPELINES ARE KEYED BY (`ContentPipelineKey::identity.program`), taken when the
-     *   modules were compiled: after the description ended, withdrawal still has to release the pipelines built for it,
-     *   and reading `id()` / `revision()` off a dead value would be the one thing this row exists to avoid.
+     * - THE ROW'S KEY IS ITS IDENTITY (`ContentRef`, see `ref()`): the pipelines are keyed by the same value
+     *   (`ContentPipelineKey::identity.program`), so withdrawal after the description ended reads nothing off a dead
+     *   value - the key already says what this row was compiled for.
      *
      * A STAGE MAY BE ABSENT: the SDK's verbs allow any stage list (`clearStages`, a fragment-only file), so this value
      * answers what the text DID resolve and judges nothing. Whether that is enough is the pipeline's question (see
@@ -111,7 +111,6 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     struct ProgramEntry {
         vn::Lease<vn::graphics::ShaderProgramDescription> source;
-        vn::graphics::ContentRef                          program{};
         VkShaderModule                                    vertex{ VK_NULL_HANDLE };
         VkShaderModule                                    fragment{ VK_NULL_HANDLE };
         std::string                                       vertex_entry{ "main" };
@@ -251,7 +250,8 @@ class VN_BACKEND_VK_API ContentCaches final {
      * - IT OWNS NO GPU MEMORY ANY MORE (see `StreamEntry`): it holds shares, so a shape edit that changes one channel
      *   leaves every unchanged buffer's upload alone and the superseded shape's entry costs a few refcounts, not bytes.
      * - IT NAMES THE SHAPE IT WAS BUILT FOR, IT DOES NOT HOLD IT: `source` is a lease, so a description nobody holds any
-     *   more is visible to the frame-end sweep instead of being kept alive by this row (`sweepUnheldGeometries`).
+     *   more is visible to the frame-end sweep instead of being kept alive by this row (`sweepUnheldGeometries`). Its
+     *   KEY is the same value's identity (`ContentRef`, see `GeometryDescription::ref()`), never an address.
      * - A PUBLISHED ENTRY IS NEVER MUTATED, it is REPLACED. A frame of another driver records from the entry it resolved
      *   at its head, so a binding may only be changed by publishing a new entry and letting the old one live until every
      *   frame that named it has ended - the same discipline `releaseStreams` follows for the announced release.
@@ -390,11 +390,11 @@ class VN_BACKEND_VK_API ContentCaches final {
         /** @brief Gets the id this frame asks the residence table in (see `ResidencyClaims::FrameDriverId`). */
         [[nodiscard]] ResidencyClaims::FrameDriverId session() const noexcept;
 
-        /** @brief Gets what this frame already resolved for @p description, or null (no second table ask). */
-        [[nodiscard]] GeometryEntry* entryOf(const vn::graphics::GeometryDescription* description) const noexcept;
+        /** @brief Gets what this frame already resolved for @p ref, or null (no second table ask). */
+        [[nodiscard]] GeometryEntry* entryOf(const vn::graphics::ContentRef& ref) const noexcept;
 
-        /** @brief Remembers a `Use` answer: @p entry is the cache's resident entry for @p description. */
-        void noteUsed(const vn::graphics::GeometryDescription& description, GeometryEntry& entry);
+        /** @brief Remembers a `Use` answer: @p entry is the cache's resident entry for @p ref. */
+        void noteUsed(const vn::graphics::ContentRef& ref, GeometryEntry& entry);
 
         /**
          * @brief Remembers a `Build` answer: @p claim settles at the frame's completion evidence (see the class note).
@@ -406,11 +406,11 @@ class VN_BACKEND_VK_API ContentCaches final {
         /**
          * @brief Remembers a `Copy` answer: takes ownership of @p copy and answers the entry this frame uses.
          *
-         * @param description The identity the copy was built for (the frame's later commands look it up by this).
-         * @param copy        The detached entry (its `source` names the shape; the frame's own value keeps it alive).
+         * @param ref  The identity the copy was built for (the frame's later commands look it up by this).
+         * @param copy The detached entry (its `source` names the shape; the frame's own value keeps it alive).
          * @return The entry this frame names; owned by this object until it is destroyed.
          */
-        [[nodiscard]] GeometryEntry* noteCopy(const vn::graphics::GeometryDescription& description, GeometryEntry copy);
+        [[nodiscard]] GeometryEntry* noteCopy(const vn::graphics::ContentRef& ref, GeometryEntry copy);
 
         /**
          * @brief Keeps @p entry alive until this frame ends: the frame resolved it, so a release may not destroy it.
@@ -442,7 +442,7 @@ class VN_BACKEND_VK_API ContentCaches final {
         void reset() noexcept;
 
         ResidencyClaims::FrameDriverId                               session_{ 0 };
-        std::unordered_map<const vn::graphics::GeometryDescription*, GeometryEntry*> resolved_{};
+        std::unordered_map<vn::graphics::ContentRef, GeometryEntry*> resolved_{};
         std::vector<ResidencyClaims::Claim>                          claimed_{};
         std::vector<std::unique_ptr<GeometryEntry>>                 copies_{};
         std::vector<std::shared_ptr<const void>>                                     borrowed_{}; // The entries this frame named (see borrow).

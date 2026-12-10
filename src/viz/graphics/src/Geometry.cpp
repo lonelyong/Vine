@@ -34,8 +34,8 @@ using vn::math::Vec3d;
 
 VN_OBJECT_META_IMPL(Geometry, Node);
 
-GeometryDescription::GeometryDescription(std::uint64_t revision, std::vector<GeometryChannel> channels, std::vector<Primitive> primitives)
-  : revision_(revision)
+GeometryDescription::GeometryDescription(ContentRef ref, std::vector<GeometryChannel> channels, std::vector<Primitive> primitives)
+  : ref_(ref)
   , channels_(std::move(channels))
   , primitives_(std::move(primitives))
 {
@@ -51,7 +51,12 @@ GeometryDescription::~GeometryDescription()
 
 std::uint64_t GeometryDescription::revision() const noexcept
 {
-    return revision_;
+    return ref_.revision;
+}
+
+ContentRef GeometryDescription::ref() const noexcept
+{
+    return ref_;
 }
 
 Lease<GeometryDescription> GeometryDescription::lease() const noexcept
@@ -440,10 +445,11 @@ std::uint64_t Geometry::revision() const
 GeometryDescriptionPtr Geometry::description() const
 {
     // ONE VALUE PER REVISION, BUILT ONCE (see detail::DescriptionCache): two engines may describe one geometry at the
-    // same time and both get the same object, which is what lets a backend key its rows by address and rebuild
-    // nothing on a steady frame. The cache key IS revision_ - the shape setters deliberately do not move it (a host
-    // reports where its edit ended), so a description built here stays the current one for as long as the host says
-    // so. SHAPE EDITS ARE STILL THE OWNING THREAD'S ACT: the cache makes readers safe, not a concurrent edit (C22).
+    // same time and both get the same object, which is what lets a backend key its rows by the value's own identity
+    // (`ref()`) and rebuild nothing on a steady frame. The cache key IS revision_ - the shape setters deliberately do
+    // not move it (a host reports where its edit ended), so a description built here stays the current one for as long
+    // as the host says so. SHAPE EDITS ARE STILL THE OWNING THREAD'S ACT: the cache makes readers safe, not a
+    // concurrent edit (C22).
     return description_.get(
         [this] { return revision_; },
         [this](const std::uint64_t revision) {
@@ -452,7 +458,7 @@ GeometryDescriptionPtr Geometry::description() const
             for (const auto& [location, channel] : attributes_) {
                 channels.push_back(GeometryChannel{ location, channel });
             }
-            return new GeometryDescription(revision, std::move(channels), primitives_);
+            return new GeometryDescription(contentRefOf(id(), revision), std::move(channels), primitives_);
         });
 }
 

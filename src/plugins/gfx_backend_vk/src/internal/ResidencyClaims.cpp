@@ -19,7 +19,7 @@ ResidencyClaims::Claim::Claim(Claim&& other) noexcept
   , token_(other.token_)
 {
     other.table_ = nullptr;
-    other.key_   = nullptr;
+    other.key_   = Key{};
     other.token_ = 0;
 }
 
@@ -31,7 +31,7 @@ ResidencyClaims::Claim& ResidencyClaims::Claim::operator=(Claim&& other) noexcep
         key_   = other.key_;
         token_ = other.token_;
         other.table_ = nullptr;
-        other.key_   = nullptr;
+        other.key_   = Key{};
         other.token_ = 0;
     }
     return *this;
@@ -55,7 +55,7 @@ bool ResidencyClaims::Claim::publish()
         return false;
     }
     ResidencyClaims* const table = std::exchange(table_, nullptr);
-    const Key             key   = std::exchange(key_, nullptr);
+    const Key             key   = std::exchange(key_, Key{});
     const std::uint64_t   token = std::exchange(token_, 0);
     return table->publish(key, token);
 }
@@ -66,7 +66,7 @@ void ResidencyClaims::Claim::withdraw() noexcept
         return;
     }
     ResidencyClaims* const table = std::exchange(table_, nullptr);
-    const Key             key   = std::exchange(key_, nullptr);
+    const Key             key   = std::exchange(key_, Key{});
     const std::uint64_t   token = std::exchange(token_, 0);
     (void)table->withdraw(key, token);
 }

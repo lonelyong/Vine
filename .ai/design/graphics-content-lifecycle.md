@@ -94,6 +94,13 @@ The cost: the backend must keep a batch's staging alive until that batch's submi
     **Why not a policy**: a time window picks a number nobody can defend, and re-deriving "is this content alive" from the scene graph would put a second answer
     beside the host's own reference count (`G1`; `../decisions/ADR-2026-11-10-gpu-residency-pinned-by-content.md`).
 
+    **Where the announcement sits**: a watched value states its own lifetime from two exact places - `announceAlive(this)` on a CONSTRUCTOR'S LAST LINE (after
+    every refusal, so a constructor that throws never advertises an object no caller can name) and `announceDead()` as a DESTRUCTOR BODY'S FIRST STATEMENT (before
+    anything it owns is released, so a holder that asks during the teardown reads "gone" rather than a half-destroyed value). Both placements are a framework rule,
+    not a convention: `scripts/check_lease_announcement.py` reads every class under `src/` that mints a `detail::LeaseCell` and fails when one is misplaced
+    (measured 2026-12-10: `~RenderEngine` announced after its teardown under a comment that claimed the opposite), and
+    `LeaseTest.GoneIsStatedBeforeTheOwnersMembersAreDestroyed` is the behavioural witness (`graphics-threading.md` 2.22 / `C27`).
+
 ## 3. Features
 
 ### 3.1 Explicit release

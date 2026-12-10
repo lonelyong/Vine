@@ -68,6 +68,13 @@ intrusive_ptr<RenderEngine> RenderEngine::self() const
 
 RenderEngine::~RenderEngine()
 {
+    // EVERY LEASE THIS ENGINE HANDED OUT STOPS REFERRING TO IT AS THE BODY'S FIRST STATEMENT (see detail::LeaseCell):
+    // before anything this destructor releases, so a holder that asks during the teardown below reads "gone" instead
+    // of an engine whose members are going away - the same placement `Buffer`, `Texture` and the three descriptions
+    // follow, and the one `scripts/check_lease_announcement.py` keeps for every future owner.
+    if (lease_cell_ != nullptr) {
+        lease_cell_->announceDead();
+    }
     // A DESTRUCTOR CANNOT BE REFUSED, SO IT DOES NOT CALL A REFUSABLE VERB (`G4`): `shutdown()` answers a HOST - it
     // reports why it tore nothing down and leaves the engine whole - and a destructor has no answer to give and no
     // later call to retry with. It also never needs one: THE ENTRIES THAT RUN HOST CODE FOR A FRAME HOLD A REFERENCE
@@ -80,12 +87,6 @@ RenderEngine::~RenderEngine()
     // The area is the SURFACE LEDGER's (createArea), and the ledger outlives this destructor's body by design: the area
     // is released while the engine is still an object, its lease reads empty, and a host still holding a handle keeps
     // a surface whose engine is gone rather than a dangling one.
-    // Every lease this engine handed out stops referring to it HERE, before anything it owns is torn down: a holder
-    // that outlives the engine (a pipeline a host kept) then has nothing to call into, instead of a pointer into
-    // freed memory.
-    if (lease_cell_ != nullptr) {
-        lease_cell_->announceDead();
-    }
     // THE FRAME DRIVER GOES BACK FIRST: the device owns it (RenderDevice::createFrameDriver) and may destroy its
     // machinery at once, so the borrowed reference must not outlive this engine.
     if (device_ != nullptr && session_ != nullptr) {

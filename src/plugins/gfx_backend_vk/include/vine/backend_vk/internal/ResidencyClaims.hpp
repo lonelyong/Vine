@@ -6,6 +6,7 @@
 #include <mutex>
 #include <unordered_map>
 
+#include <vine/graphics/ContentId.hpp>
 #include <vine/graphics/DeviceClock.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -42,8 +43,10 @@ VN_BACKEND_VK_NS_BEGIN
  *   The caller forgets
  *   the entry (`forget`) and hands the Vulkan objects to `RetirementQueue`, exactly as `releaseContent` does today
  *   (`Retiring(epoch)` is the queue's state, not this table's).
- * - KEYS ARE IMMUTABLE IDENTITIES. A key is the address of the description the frame named (which already carries the
- *   revision); a new revision is a new key, never an update in place (`R4`). The table compares pointers.
+ * - KEYS ARE IMMUTABLE IDENTITIES, AND THE IDENTITY IS THE VALUE'S OWN (`G1` / `G4`). A key is the `ContentRef` its
+ *   value carries - the id and the revision, both minted and checked by `ContentRegistry` - so a new revision is a new
+ *   key, never an update in place (`R4`), and a value the allocator places at a recycled address is a DIFFERENT key
+ *   instead of an address that has to be re-validated by every caller. The table compares refs.
  *
  * @warning Thread-safe as an object (one small mutex per verb), NOT as a permission to call `admit` per draw: the
  *          design's `C3` wants device cache reads at the frame START and a recording path that takes no lock. Until
@@ -53,8 +56,8 @@ VN_BACKEND_VK_NS_BEGIN
  */
 class VN_BACKEND_VK_API ResidencyClaims final {
   public:
-    /// @brief Identity of one resident thing: the address of a description (which carries its own revision).
-    using Key = const void*;
+    /// @brief Identity of one resident thing: the `ContentRef` its value carries (id + revision).
+    using Key = vn::graphics::ContentRef;
 
     /// @brief Who is building or using an entry: a frame driver's id, as the DEVICE's clock mints it.
     using FrameDriverId = vn::graphics::FrameDriverId;
@@ -116,7 +119,7 @@ class VN_BACKEND_VK_API ResidencyClaims final {
         Claim(ResidencyClaims& table, Key key, std::uint64_t token) noexcept;
 
         ResidencyClaims* table_{ nullptr };
-        Key             key_{ nullptr };
+        Key             key_{};
         std::uint64_t   token_{ 0 };
     };
 

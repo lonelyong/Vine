@@ -92,11 +92,16 @@ struct ContentCaches::Impl {
     std::atomic<std::uint64_t>  waits{ 0 };
 
     /**
-     * @brief The program cache's key: one TEXT (its identity and revision are the pointer) under one VARIANT.
+     * @brief The program cache's key: one TEXT's IDENTITY (see `ContentRef`) under one VARIANT.
+     *
+     * @details
+     * - THE IDENTITY, NOT THE ADDRESS (`G1` / `G4`): `ShaderProgramDescription::ref()` is `(program id, revision)`, which
+     *   the registry never hands out twice, so a text that lived at a recycled address is a DIFFERENT key instead of a
+     *   row every lookup has to re-validate. The entry keeps only the lease that says when the text ended.
      */
     struct ProgramKey {
-        const vn::graphics::ShaderProgramDescription* description{ nullptr };
-        std::uint32_t                                 variant{ 0 }; // see ProgramVariant::bits
+        vn::graphics::ContentRef program{};
+        std::uint32_t            variant{ 0 }; // see ProgramVariant::bits
 
         /**
          * @brief Compares two keys (everything the cache distinguishes).
@@ -106,23 +111,23 @@ struct ContentCaches::Impl {
          */
         [[nodiscard]] bool operator==(const ProgramKey& other) const noexcept
         {
-            return description == other.description && variant == other.variant;
+            return program == other.program && variant == other.variant;
         }
     };
 
     /**
-     * @brief The hash a program cache needs (pointer and variant, mixed once).
+     * @brief The hash a program cache needs (the ref's two halves and the variant, mixed once).
      */
     struct ProgramKeyHash {
         /**
          * @brief Hashes @p key.
          *
          * @param key The key to hash.
-         * @return A stable hash of the pair.
+         * @return A stable hash of the triple.
          */
         [[nodiscard]] std::size_t operator()(const ProgramKey& key) const noexcept
         {
-            return std::hash<const void*>{}(key.description) ^ (static_cast<std::size_t>(key.variant) << 4U);
+            return std::hash<vn::graphics::ContentRef>{}(key.program) ^ (static_cast<std::size_t>(key.variant) << 4U);
         }
     };
 
@@ -217,8 +222,9 @@ struct ContentCaches::Impl {
     ContentImages images{};
 
     std::unordered_map<ProgramKey, ProgramEntry, ProgramKeyHash>                     programs;
-    /// One entry per geometry SHAPE; the entry NAMES the description its key is (a lease, see GeometryEntry / C8).
-    using GeometryTable = std::unordered_map<const vn::graphics::GeometryDescription*, std::shared_ptr<GeometryEntry>>;
+    /// One entry per geometry IDENTITY (`ContentRef`: the geometry's id and the revision its shape was read at); the
+    /// entry NAMES the description it was built from (a lease, see GeometryEntry / C8).
+    using GeometryTable = std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<GeometryEntry>>;
     GeometryTable geometries;
     /**
      * @brief THE UPLOADED BYTES: one entry per `(Buffer, revision)`, shared by every reader of them.
@@ -245,23 +251,15 @@ struct ContentCaches::Impl {
     std::unordered_map<ContentPipelineKey, std::shared_ptr<PipelineHandle>, ContentPipelineKeyHash> pipelines;
 
     /**
-     * @brief One program revision the frame-end sweep found nobody holding: what withdrawal needs, and nothing more.
+     * @brief THE PROGRAM HALF OF THE FRAME-END SWEEP'S WORKING SET: the identities whose last holder went.
      *
      * @details
-     * - THE CENSUS IS GONE (see `ProgramEntry`): the old probe counted shares per revision, because one revision held one
-     *   share per compiled variant, so "nobody but this cache names it" needed the rows counted to subtract them. A row
-     *   now holds a LEASE, so "nobody holds this text any more" is the lease's answer - and one row's answer is every
-     *   row's answer for that revision.
-     * - THE IDENTITY TRAVELS WITH THE ROW because the withdrawal runs after the description ended: `program` is what the
-     *   pipelines were keyed by, and the pointer is what the rows are keyed by. Reading either off a dead value would be
-     *   exactly the use this row exists to avoid.
+     * - THE IDENTITY IS THE KEY, so the row that says "nobody holds this text any more" already carries what the
+     *   withdrawal needs (see `ProgramKey`): no second copy of the description's identity travels beside it, and the
+     *   withdrawal never reads the value that has ended.
      */
-    struct EndedProgram {
-        const vn::graphics::ShaderProgramDescription* description{ nullptr };
-        vn::graphics::ContentRef                      program{};
-    };
     /// The sweep's working set, REUSED so a frame's end allocates nothing (see sweepUnheldPrograms).
-    std::vector<EndedProgram> ended_programs{};
+    std::vector<vn::graphics::ContentRef> ended_programs{};
     /**
      * @brief WHO MAY BUILD a geometry: the device table two frame drivers share (F4, see `ResidencyClaims`).
      *
@@ -640,9 +638,8 @@ struct ContentCaches::Impl {
         for (auto entry = geometries.begin(); entry != geometries.end();) {
             auto next = entry;
             ++next;
-            const GeometryEntry* const candidate = entry->second.get();
-            const bool unheld = candidate == nullptr || !candidate->source;
-            if (unheld) {
+            // THE LEASE IS THE WHOLE PROBE (see the note above): the table stores a share per key, never a null one.
+            if (!entry->second->source) {
                 withdrawGeometry(entry);
                 ++withdrawn;
             }
@@ -663,16 +660,11 @@ struct ContentCaches::Impl {
      *   the pipelines this withdrew, and a recording frame may hold the share it resolved. The shader modules are named
      *   by no command buffer once their pipelines exist, so they need no share of their own.
      *
-     * @param description The revision to withdraw (null answers 0).
-     * @param program     The identity its pipelines were keyed by (see `ProgramEntry::program`; read from the live
-     *                    description by the host verb, from the row by the sweep).
+     * @param program The identity to withdraw (its pipelines and every variant compiled from it).
      * @return How many entries and pipelines were dropped.
      */
-    std::size_t withdrawProgram(const vn::graphics::ShaderProgramDescription* description, const vn::graphics::ContentRef& program)
+    std::size_t withdrawProgram(const vn::graphics::ContentRef& program)
     {
-        if (description == nullptr) {
-            return 0;
-        }
         std::size_t dropped = 0;
         std::vector<std::shared_ptr<PipelineHandle>> doomed_pipelines;
         std::vector<VkShaderModule>                  modules;
@@ -687,7 +679,7 @@ struct ContentCaches::Impl {
             ++dropped;
         }
         for (auto it = programs.begin(); it != programs.end();) {
-            if (it->first.description != description) {
+            if (!(it->first.program == program)) {
                 ++it;
                 continue;
             }
@@ -728,8 +720,9 @@ struct ContentCaches::Impl {
      *   describes it any more) and, with it, every pipeline compiled for that revision - the residue `review 6` left
      *   behind ("the old halves wait until the program or the layout disappears as well"; now the program's own
      *   disappearance is enough for its variants).
-     * - THE LEASE, NOT A CENSUS (see `ProgramEntry` and `EndedProgram`): one row's empty lease says this revision is
-     *   nobody's, and every variant row for it goes with the same withdrawal.
+     * - THE LEASE, NOT A CENSUS (see `ProgramEntry`): one row's empty lease says this revision is nobody's, and every
+     *   variant row for it goes with the same withdrawal - the key carries the identity, so the withdrawal reads
+     *   nothing off the value that ended.
      * - WHERE AND WHY IT COSTS O(#resident entries): the frame's end, next to the other two sweeps
      *   (`ContentCaches::endFrame`), and the working vector is reused so a steady frame allocates nothing.
      *
@@ -742,16 +735,13 @@ struct ContentCaches::Impl {
             if (entry.source) {
                 continue; // somebody still holds this text: its compiled halves are in use
             }
-            const bool known = std::any_of(ended_programs.begin(), ended_programs.end(), [description = key.description](const EndedProgram& row) {
-                return row.description == description;
-            });
-            if (!known) {
-                ended_programs.push_back(EndedProgram{ key.description, entry.program });
+            if (std::find(ended_programs.begin(), ended_programs.end(), key.program) == ended_programs.end()) {
+                ended_programs.push_back(key.program);
             }
         }
         std::size_t withdrawn = 0;
-        for (const EndedProgram& row : ended_programs) {
-            withdrawn += withdrawProgram(row.description, row.program);
+        for (const vn::graphics::ContentRef& identity : ended_programs) {
+            withdrawn += withdrawProgram(identity);
         }
         return withdrawn;
     }
@@ -771,23 +761,19 @@ struct ContentCaches::Impl {
      */
     [[nodiscard]] ProgramEntry* ensureProgram(const vn::graphics::ShaderProgramDescription* description, const ProgramVariant& variant, vn::String& why)
     {
-        const ProgramKey key{ description, variant.bits() };
+        const ProgramKey key{ description->ref(), variant.bits() };
         const auto       found = programs.find(key);
         if (found != programs.end()) {
-            if (found->second.source.get() == description) {
-                return found->second.failed ? nullptr : &found->second;
-            }
-            // A ROW IS SERVED ONLY WHILE IT NAMES THE LIVE TEXT ITS KEY IS THE ADDRESS OF (`C8`): a description that
-            // ended, and a later one the allocator placed at the same address, are two different revisions - serving
-            // the first one's modules would draw the second one's geometry with text nobody compiled. The withdrawal
-            // uses the row's own identity, so it never reads the description that is already gone.
-            const vn::graphics::ContentRef ended = found->second.program;
-            (void)withdrawProgram(description, ended);
+            // THE KEY IS THE IDENTITY (`C8`): a row found under this ref is THIS text's row, whatever address the value
+            // that built it lived at - there is nothing left to compare, because a generation-checked id never names a
+            // later occupant of its slot. The row's lease is re-stated for the live value, so the frame-end sweep does
+            // not end a row this frame just used when the host re-described one identity (a revision set back).
+            found->second.source = description->lease();
+            return found->second.failed ? nullptr : &found->second;
         }
 
         ProgramEntry entry;
-        entry.source  = description->lease();
-        entry.program = vn::graphics::contentRefOf(description->id(), description->revision());
+        entry.source = description->lease();
 
         const std::vector<std::string> defines = variant.defines();
         for (const vn::graphics::ShaderStage& stage : description->stages()) {
@@ -871,24 +857,22 @@ struct ContentCaches::Impl {
      */
     [[nodiscard]] GeometryEntry* ensureGeometry(const vn::graphics::GeometryDescription& description, FrameBuilds& builds, vn::String& why)
     {
-        if (GeometryEntry* const known = builds.entryOf(&description)) {
+        // ONE IDENTITY FOR THE WHOLE CALL (`ref()`): the frame's memo, the residence table and this cache's table are
+        // asked the same key, so no two of them can disagree about which value is being resolved (`G1`).
+        const vn::graphics::ContentRef ref = description.ref();
+        if (GeometryEntry* const known = builds.entryOf(ref)) {
             return known;
         }
 
-        // A ROW IS SERVED ONLY WHILE IT NAMES THE LIVE SHAPE ITS KEY IS THE ADDRESS OF (`C8`). The row does not hold the
-        // description (see `GeometryEntry`), so the address may belong to a LATER shape by now - and `(address)` alone
-        // cannot tell the two apart. The stale row is withdrawn BEFORE the key is claimed: the withdrawal forgets the
-        // residence entry (see `withdrawGeometry`), so the claim below finds `Absent` and builds instead of trusting a
-        // key this cache no longer holds.
-        const auto stale = geometries.find(&description);
-        if (stale != geometries.end() && stale->second->source.get() != &description) {
-            withdrawGeometry(stale);
-        }
-
-        ResidencyClaims::Decision decision = residence.admit(&description, builds.session());
+        ResidencyClaims::Decision decision = residence.admit(ref, builds.session());
         if (decision.kind == ResidencyClaims::Decision::Kind::Use) {
-            const auto found = geometries.find(&description);
+            const auto found = geometries.find(ref);
             if (found != geometries.end() && !found->second->failed) {
+                // THE KEY IS THE IDENTITY (`C8`), so a hit needs no identity comparison: the row found under this ref is
+                // this value's row, whatever address the value that built it lived at. The lease is re-stated for the
+                // live value, so the frame-end sweep does not end a row this frame just used when a host re-described
+                // one identity (a revision set back).
+                found->second->source = description.lease();
                 // A RESIDENT ENTRY IS DRAWN AS IT STANDS, unless a binding stopped naming the upload of the bytes it
                 // reads: a `Buffer` that announced a new revision (a byte edit), a `Buffer` a host released, or a
                 // channel whose segment filled. The check is one revision read per binding and allocates nothing, so a
@@ -896,19 +880,19 @@ struct ContentCaches::Impl {
                 if (!bindingsCurrent(*found->second, description) && republish(found->second, description, why) == nullptr) {
                     return nullptr;
                 }
-                builds.noteUsed(description, *found->second);
+                builds.noteUsed(ref, *found->second);
                 builds.borrow(found->second);
                 return found->second.get();
             }
             // THE TABLE AND THE TABLES DISAGREE: a key the table called usable that this cache does not hold cannot be
             // used, and refusing the draw would charge the host for a bookkeeping slip. The cache is the truth, so
             // the key is forgotten and asked again - one turn, which answers Build and builds it.
-            (void)residence.forget(&description);
+            (void)residence.forget(ref);
             return ensureGeometry(description, builds, why);
         }
 
         if (decision.kind == ResidencyClaims::Decision::Kind::Build) {
-            const auto found = geometries.find(&description);
+            const auto found = geometries.find(ref);
             if (found != geometries.end() && found->second->failed) {
                 // THE REFUSAL WAS REPORTED WHEN IT HAPPENED: the claim is left to `decision`, whose destructor returns
                 // the key to Absent, so the answer is "broken" without pretending the key is resident.
@@ -918,13 +902,13 @@ struct ContentCaches::Impl {
             // keeps it alive while a host may already be releasing it.
             std::shared_ptr<GeometryEntry>& slot =
                 found != geometries.end() ? found->second
-                                          : geometries.emplace(&description, std::make_shared<GeometryEntry>(shapedFor(description))).first->second;
+                                          : geometries.emplace(ref, std::make_shared<GeometryEntry>(shapedFor(description))).first->second;
             // THE FILL IS THE CLAIM'S. A failure here leaves `decision` owning the ticket, so the key returns to
             // Absent at once - the next frame may try again instead of finding it Uploading forever (`P1`, `R4`).
             if (republish(slot, description, why) == nullptr) {
                 return nullptr;
             }
-            builds.noteUsed(description, *slot);
+            builds.noteUsed(ref, *slot);
             builds.borrow(slot);
             builds.noteClaim(std::move(decision.claim));
             return slot.get();
@@ -938,7 +922,7 @@ struct ContentCaches::Impl {
         if (!fillStreams(copy, description, why)) {
             return failGeometry(copy, std::move(why));
         }
-        return builds.noteCopy(description, std::move(copy));
+        return builds.noteCopy(ref, std::move(copy));
     }
 
     /**
@@ -1387,6 +1371,7 @@ struct ContentCaches::Impl {
      *   its component count - the same arrangement `ensureGeometry` uploaded.
      *
      * @param program           The compiled program (both stages required).
+     * @param identity          The program's identity (see `ProgramKey`; the pipeline key's program half).
      * @param geometry          The geometry whose channels state the vertex layout.
      * @param variant           The variant the program was compiled under (see ProgramVariant).
      * @param instanced         Whether the command reads an instance stream (one more binding at 12-15).
@@ -1397,6 +1382,7 @@ struct ContentCaches::Impl {
      * @return The pipeline's share, or empty.
      */
     [[nodiscard]] std::shared_ptr<PipelineHandle> ensureContentPipeline(const ProgramEntry&                          program,
+                                                                        const vn::graphics::ContentRef&              identity,
                                                                         const vn::graphics::GeometryDescription&     geometry,
                                                                         const ProgramVariant&                        variant,
                                                                         bool                                         instanced,
@@ -1407,7 +1393,7 @@ struct ContentCaches::Impl {
     {
         ContentPipelineKey key;
         key.identity.kind          = vn::graphics::DrawKind::Scene;
-        key.identity.program       = program.program;
+        key.identity.program       = identity;
         key.identity.variant       = variant.bits();
         key.identity.compatibility = compatibility;
         key.identity.topology      = topology;
@@ -1493,6 +1479,7 @@ struct ContentCaches::Impl {
      *        fragment stage, with no vertex input.
      *
      * @param fragment          The compiled FRAGMENT program (its description is the key's program half).
+     * @param identity          The fragment program's identity (see `ProgramKey`).
      * @param vertex            The compiled full-screen vertex stage (see `fullscreen_vertex`).
      * @param compatibility     The destination's pipeline compatibility.
      * @param why               Receives the reason when the pipeline could not be built.
@@ -1500,6 +1487,7 @@ struct ContentCaches::Impl {
      * @return The pipeline's share, or empty.
      */
     [[nodiscard]] std::shared_ptr<PipelineHandle> ensureFullscreenPipeline(const ProgramEntry&                          fragment,
+                                                                           const vn::graphics::ContentRef&              identity,
                                                                            const ProgramEntry&                          vertex,
                                                                            const vn::graphics::RenderPassCompatibility& compatibility,
                                                                            vn::String&                                  why,
@@ -1507,7 +1495,7 @@ struct ContentCaches::Impl {
     {
         ContentPipelineKey key;
         key.identity.kind          = vn::graphics::DrawKind::Fullscreen;
-        key.identity.program       = fragment.program;
+        key.identity.program       = identity;
         key.identity.compatibility = compatibility;
         key.identity.topology      = vn::graphics::Topology::Triangles; // the canonical full-screen triangle
 
@@ -1594,7 +1582,8 @@ struct ContentCaches::Impl {
         const ProgramVariant variant   = variantOf(*geometry, material.get(), instanced);
 
         vn::String          build_why;
-        ProgramEntry* const compiled = ensureProgram(program_description, variant, build_why);
+        const vn::graphics::ContentRef program_identity = program_description->ref();
+        ProgramEntry* const compiled                    = ensureProgram(program_description, variant, build_why);
         if (compiled == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                            contentRefusalCode(ContentRefusalCause::ProgramRefused),
@@ -1633,7 +1622,7 @@ struct ContentCaches::Impl {
         vn::String                            pipeline_why;
         PipelineFailure                       pipeline_failure{ PipelineFailure::DriverRefused }; // written on every failure (see buildPipeline)
         const std::shared_ptr<PipelineHandle> pipeline_handle =
-            ensureContentPipeline(*compiled, *geometry, variant, instanced, compatibility, plan.resolved.topology, pipeline_why, pipeline_failure);
+            ensureContentPipeline(*compiled, program_identity, *geometry, variant, instanced, compatibility, plan.resolved.topology, pipeline_why, pipeline_failure);
         if (pipeline_handle == nullptr) {
             // A PROGRAM THAT RESOLVED NO MODULE FOR A STAGE IS NOT A PIPELINE THE DRIVER REFUSED (review 19 Z16): the two
             // codes send a host to different places - the program's stage list, or the state the draw resolves to - so the
@@ -1733,7 +1722,8 @@ struct ContentCaches::Impl {
         plan.color_attachments = static_cast<std::uint32_t>(compatibility.device_color_formats.size());
         vn::String                            pipeline_why;
         PipelineFailure                       pipeline_failure{ PipelineFailure::DriverRefused }; // written on every failure (see buildPipeline)
-        const std::shared_ptr<PipelineHandle> pipeline_handle = ensureFullscreenPipeline(*fragment, *vertex, compatibility, pipeline_why, pipeline_failure);
+        const std::shared_ptr<PipelineHandle> pipeline_handle = ensureFullscreenPipeline(
+            *fragment, fragment_description->ref(), *vertex, compatibility, pipeline_why, pipeline_failure);
         if (pipeline_handle == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                            contentRefusalCode(pipeline_failure == PipelineFailure::StageMissing ? ContentRefusalCause::ProgramStageMissing
@@ -1919,15 +1909,15 @@ ResidencyClaims::FrameDriverId ContentCaches::FrameBuilds::session() const noexc
     return session_;
 }
 
-ContentCaches::GeometryEntry* ContentCaches::FrameBuilds::entryOf(const vn::graphics::GeometryDescription* description) const noexcept
+ContentCaches::GeometryEntry* ContentCaches::FrameBuilds::entryOf(const vn::graphics::ContentRef& ref) const noexcept
 {
-    const auto found = resolved_.find(description);
+    const auto found = resolved_.find(ref);
     return found != resolved_.end() ? found->second : nullptr;
 }
 
-void ContentCaches::FrameBuilds::noteUsed(const vn::graphics::GeometryDescription& description, GeometryEntry& entry)
+void ContentCaches::FrameBuilds::noteUsed(const vn::graphics::ContentRef& ref, GeometryEntry& entry)
 {
-    resolved_.emplace(&description, &entry);
+    resolved_.emplace(ref, &entry);
 }
 
 void ContentCaches::FrameBuilds::noteClaim(ResidencyClaims::Claim claim)
@@ -1949,13 +1939,13 @@ void ContentCaches::FrameBuilds::borrow(const std::shared_ptr<const void>& entry
     }
 }
 
-ContentCaches::GeometryEntry* ContentCaches::FrameBuilds::noteCopy(const vn::graphics::GeometryDescription& description, GeometryEntry copy)
+ContentCaches::GeometryEntry* ContentCaches::FrameBuilds::noteCopy(const vn::graphics::ContentRef& ref, GeometryEntry copy)
 {
     // THE COPY LIVES IN THIS OBJECT, NOT IN THE CACHE (see the class note): the cache's tables are keyed by identity,
     // and a second entry under one key would be a second thing every later frame could find.
     copies_.push_back(std::make_unique<GeometryEntry>(std::move(copy)));
     GeometryEntry* const stored = copies_.back().get();
-    resolved_.emplace(&description, stored);
+    resolved_.emplace(ref, stored);
     return stored;
 }
 
@@ -2383,12 +2373,15 @@ std::size_t ContentCaches::releaseGeometry(const vn::graphics::GeometryDescripti
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr || description == nullptr) {
         return 0;
     }
-    const auto found = impl->geometries.find(description);
+    // THE KEY IS THE VALUE'S OWN IDENTITY (`ref()`), read from the LIVE description the host named: the release answers
+    // for what the object left, not for what it moved on to (see `cachedDescription()`, `D8`).
+    const vn::graphics::ContentRef ref    = description->ref();
+    const auto                     found  = impl->geometries.find(ref);
     if (found == impl->geometries.end()) {
         // THE KEY IS FORGOTTEN EVEN WHEN NOTHING WAS RESIDENT (F4): after an announcement the table must agree with the
         // cache, or the next frame would find a key it may not claim. A claim still in flight over it becomes stale and
         // cannot resurrect what the host let go (see ResidencyClaims::forget).
-        (void)impl->residence.forget(description);
+        (void)impl->residence.forget(ref);
         return 0; // nothing was resident: already released
     }
     // A GEOMETRY RELEASE NAMES BYTES TOO (see `dropUploads`): the shape's channels and primitives ARE the buffers this
@@ -2426,7 +2419,7 @@ std::size_t ContentCaches::releaseProgram(const vn::graphics::ShaderProgramDescr
     // THE ONE WITHDRAWAL BODY IS THE CACHE'S (see Impl::withdrawProgram): this verb and the frame-end sweep that ends a
     // revision nobody holds any more must not answer "when does a program leave" twice. The host's description is LIVE
     // here (the caller just read it off the object), so its identity is read here and travels to the withdrawal.
-    return impl->withdrawProgram(description, vn::graphics::contentRefOf(description->id(), description->revision()));
+    return impl->withdrawProgram(description->ref());
 }
 
 std::size_t ContentCaches::releaseStreams(const void* buffer)

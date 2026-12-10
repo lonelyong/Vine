@@ -89,6 +89,18 @@ class VN_GRAPHICS_API ShaderProgramDescription final : public RefCounted<ShaderP
     /** @brief Gets the revision the text was read at. */
     [[nodiscard]] std::uint64_t revision() const noexcept;
 
+    /**
+     * @brief Gets this value's identity: the program's id and the revision the text was read at.
+     *
+     * @details
+     * - THE KEY A RESIDENCY TABLE USES, spelled once for all three description kinds (`G6`): the id and the revision
+     *   are already here, so this is the one-line form of `contentRefOf(id(), revision())` a consumer does not have to
+     *   spell itself - and it cannot disagree with the value it is read from.
+     *
+     * @return The ref the value was built for.
+     */
+    [[nodiscard]] ContentRef ref() const noexcept;
+
     /** @brief Gets the program name at that revision (diagnostics only). */
     [[nodiscard]] const String& name() const noexcept;
 

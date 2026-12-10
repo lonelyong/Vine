@@ -1,11 +1,11 @@
 /**
- * @brief The target lease at the FRAME level: a pass whose target another driver is drawing into is skipped, and the
+ * @brief The target claims at the FRAME level: a pass whose target another driver is drawing into is skipped, and the
  *        device says so once per episode (see TargetTable and `.ai/design/graphics-sessions.md` §2.5).
  *
  * WHY THIS FILE EXISTS. `TargetTableTest` pins the state machine; this one pins what the DEVICE does with a lost
  * claim: the pass is skipped, the REST of the frame still runs (a one-pass frame makes the skip observable as "nothing
  * was recorded"), and the sentence arrives ONCE - a second frame that loses the same target is the same episode and is
- * not re-reported. S6's public `createFrameDriver()` is what makes this a two-engine story; until then a lease taken by
+ * not re-reported. S6's public `createFrameDriver()` is what makes this a two-engine story; until then a claim set taken by
  * the test plays the other driver.
  */
 
@@ -171,8 +171,8 @@ TEST(TargetClaimFrameTest, AFrameThatLostItsTargetSkipsThatPassAndSaysSoOncePerE
     const intrusive_ptr<RenderTarget> target = makeTarget();
 
     // THE OTHER DRIVER: a session id the device's own driver does not have, holding the target for a "frame" of its
-    // own. Until S6 hands out a second session, this lease IS the second engine.
-    auto other = device->targetTable().lease(9999U);
+    // own. Until S6 hands out a second session, this claim set IS the second engine.
+    auto other = device->targetTable().claim(9999U);
     ASSERT_TRUE(other.claim(target.get()));
     ASSERT_EQ(device->targetTable().holderOf(target.get()), 9999U);
 
@@ -184,25 +184,25 @@ TEST(TargetClaimFrameTest, AFrameThatLostItsTargetSkipsThatPassAndSaysSoOncePerE
     EXPECT_EQ(device->targetTable().claimNumbers().refused, 2U) << "the second frame did not lose the target";
     EXPECT_EQ(device->targetTable().claimNumbers().live, 1U) << "the other driver's claim vanished";
 
-    // THE OTHER DRIVER FINISHES: its lease releases, the next frame runs its pass, and the episode ends.
-    other = vn::backend_vk::TargetTable::Lease{};
+    // THE OTHER DRIVER FINISHES: its claim set releases, the next frame runs its pass, and the episode ends.
+    other = vn::backend_vk::TargetTable::Claims{};
     EXPECT_FALSE(device->targetTable().holderOf(target.get()).has_value());
     (void)backend->executeFrame(drawingFrame(target.get(), makeDraw()), nullptr);
     EXPECT_EQ(conflictsIn(reported), 1U);
 
     // A NEW CONFLICT IS A NEW EPISODE: the same target taken again earns one more sentence, not silence.
-    auto again = device->targetTable().lease(9999U);
+    auto again = device->targetTable().claim(9999U);
     ASSERT_TRUE(again.claim(target.get()));
     (void)backend->executeFrame(drawingFrame(target.get(), makeDraw()), nullptr);
     EXPECT_EQ(conflictsIn(reported), 2U) << "the conflict episode never ended after a clean frame";
 
-    again = vn::backend_vk::TargetTable::Lease{};
+    again = vn::backend_vk::TargetTable::Claims{};
     backend->shutdown();
 }
 
 TEST(TargetClaimFrameTest, APreparationThatLostItsTargetIsSkippedAndReportedToo)
 {
-    // A WARM-UP BUILDS AND WRITES TARGETS (see Device::prepareFrame), so it takes the same lease. Without this, a
+    // A WARM-UP BUILDS AND WRITES TARGETS (see Device::prepareFrame), so it takes the same claim set. Without this, a
     // warm-up could rebuild a target underneath the frame another driver is drawing into.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
@@ -218,13 +218,13 @@ TEST(TargetClaimFrameTest, APreparationThatLostItsTargetIsSkippedAndReportedToo)
     const intrusive_ptr<RenderTarget> target = makeTarget();
     const FrameDescription            frame  = drawingFrame(target.get(), makeDraw());
 
-    auto other = device->targetTable().lease(9999U);
+    auto other = device->targetTable().claim(9999U);
     ASSERT_TRUE(other.claim(target.get()));
 
     const vn::graphics::PrepareReport blocked = backend->prepareFrame(frame);
     EXPECT_EQ(conflictsIn(reported), 1U) << "a preparation that lost its target said nothing";
 
-    other = vn::backend_vk::TargetTable::Lease{};
+    other = vn::backend_vk::TargetTable::Claims{};
     const vn::graphics::PrepareReport allowed = backend->prepareFrame(frame);
     EXPECT_EQ(conflictsIn(reported), 1U) << "a clean preparation re-reported the old conflict";
 
@@ -265,8 +265,8 @@ TEST(TargetClaimFrameTest, ABorrowedDepthIsTheLendersToHold)
     // borrower's pass is the claim below.
     (void)backend->executeFrame(drawingFrame(lender.get(), makeDraw()), nullptr);
 
-    // THE RIVAL DRIVER: a lease in another driver's name - exactly what a second engine's claim looks like.
-    auto rival = device->targetTable().lease(4242U);
+    // THE RIVAL DRIVER: a claim set in another driver's name - exactly what a second engine's claim looks like.
+    auto rival = device->targetTable().claim(4242U);
     ASSERT_TRUE(rival.claim(lender.get())) << "the rival could not take the lender";
 
     const std::uint64_t refused_before = device->targetTable().claimNumbers().refused;

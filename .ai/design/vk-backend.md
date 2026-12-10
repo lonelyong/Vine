@@ -115,19 +115,21 @@ and every cache has a witness a test can read.**
 
 ### 2.5 Content identity, never content comparison
 
-- **What it is**: geometry by `GeometryDescription`'s address + revision, textures by `Texture`'s address + revision, programs by description + variant bits,
-  and uploaded bytes by `StreamKey` = the `Buffer`'s address + revision; `releaseContent` only empties the matching streams (leaving a hole) and the next frame
-  fills the holes only. Every address-keyed entry **names** the value its key is, through a `Lease` of it (`StreamEntry::source`, a geometry entry's source, a
-  program entry's source, a texture entry's source) and keeps only the scalars it needs beside it (`StreamEntry::revision`, `ProgramEntry::program`,
-  the texture entry's `revision`), which is what makes the key an identity in both directions: the entry can answer "that value ended", and `revision` compares
-  versions of the one object the bytes came from.
-- **Why**: `G5` (the cache key is identity, release leaves a hole, no traversal to compare) + `G10` (one release, one upload, not one rebuild).
-- **Boundary**: the key NAMES a value rather than holding it, so an address CAN be reused by a later object - and every lookup validates the lease (`C8`), which is
-  what keeps a reused address from being answered with the predecessor's entry. The old rule ("a cache keyed by address must hold the object its key names") is
-  retired by `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`: holding the object made the address stable, but it also made "the host let go"
-  unobservable (a share answers "alive" for as long as the entry exists). A fresh `Buffer`
-  starts at revision 0, so an entry keyed by a predecessor's address used to answer for the new object's bytes **silently** - the revision check passed (review 19
-  `Z12`).
+- **What it is**: a row is keyed by the value's OWN IDENTITY where the value has one - a geometry by
+  `GeometryDescription::ref()` (the geometry's `NodeId`, its revision), a program by `ShaderProgramDescription::ref()` plus the variant bits, a texture by
+  `Texture::ref()` (`TextureId`, its revision) - and by `StreamKey` = the `Buffer`'s address + revision for uploaded bytes, the one table whose value names no
+  identity; `releaseContent` only empties the matching streams (leaving a hole) and the next frame fills the holes only. Every entry **names** the value its key
+  is, through a `Lease` of it (`StreamEntry::source`, a geometry entry's source, a program entry's source, a texture entry's source), and a lookup is a map find
+  plus a failed-entry check: no lookup compares a value against the row it found, because the key already says which value it is
+  (`../decisions/ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md`).
+- **Why**: `G5` (the cache key is identity, release leaves a hole, no traversal to compare) + `G1` / `G4` (one answer per question: a generation-checked id
+  says WHICH value, the lease says WHETHER it ended) + `G10` (one release, one upload, not one rebuild).
+- **Boundary**: the identity is minted and moved by `ContentRegistry` - a released slot's generation moves on and a wrapped generation retires the slot - so two
+  values that lived at one address are two keys, and the row for the first can never be found by the second: the address-vs-identity guard every lookup used to
+  carry is DELETED rather than documented (`C8` is now the key itself). The upload table is the exception, because a `Buffer` names nothing: there the lease is
+  what keeps the address honest, and a fresh `Buffer` starts at revision 0, so an entry keyed by a predecessor's address used to answer for the new object's
+  bytes **silently** - the revision check passed (review 19 `Z12`). The liveness half (why a lease and not a share) is
+  `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`.
 - **The unit of residency is the uploaded bytes, not the reader** (`T74`, `G1` / `G6`): one `StreamEntry` per `(Buffer, revision)` owns one `VkBuffer` and the
   whole buffer's bytes; a geometry entry holds `ChannelBinding` / `IndexBinding` **shares** - where in that upload it reads (`offset`, `first_index`, counts) -
   so an edit uploads exactly the buffers whose identity moved, two geometries reading one arena copy it once, and the instance stream is one more reader of
@@ -480,9 +482,9 @@ and every cache has a witness a test can read.**
 
 ### 2.18 The target table: objects, shapes and one holder per frame (`G1` / `G6` / `G7`)
 - **What it is**: the device holds one `TargetTable` — from the host's `RenderTarget*` to the `TargetObjects` it becomes (map + shape cache + build / rebuild / repair), the
-  seven target-refusal episodes, and the per-frame leases (`RenderTarget* → FrameDriverId`) **are three questions of one table**; `lease(driver)` issues a frame-scoped `Lease`;
-  `executeFrame` and `prepareFrame` `claim` each pass' targets **before `ensure`**. On a conflict that pass **is skipped** (the frame's other passes still run) and
-  `vk.target.claim_conflict` is reported — **one per (target, episode)**, the episode ending after a frame or a preparation without a conflict.
+  seven target-refusal episodes, and the per-frame claims (`RenderTarget* → FrameDriverId`) **are three questions of one table**; `claim(driver)` issues a frame-scoped
+  `Claims` (mutual exclusion, so neither a `vn::Lease` - which means liveness - nor a lock, `C5`);
+  `executeFrame` and `prepareFrame` `claim` each pass' targets **before `ensure`**. On a conflict that pass **is skipped** (the frame's other passes still run) and  `vk.target.claim_conflict` is reported — **one per (target, episode)**, the episode ending after a frame or a preparation without a conflict.
 - **Why per pass rather than per frame**: one local conflict must not be amplified into "the frame failed"; the conflict takes the existing "this device cannot build this
   target" report path (`G6`), with one more code.
 - **Why the claim comes before `ensure`**: building / rebuilding attachments is **the holder's verb** (`R5`), so "who may rebuild" and "who may draw" are the same answer; a
@@ -515,13 +517,13 @@ and every cache has a witness a test can read.**
   `VkMultiSessionTest.AReleaseRacingTheFramesClaimsNeverLeavesAPassWithoutATarget` (the interleaving is not forced; every interleaving must have a legal answer) and
   `VkMultiSessionTest.APassHandleKeepsItsTargetAliveAfterARelease` (the park's release act runs first, then the handle still names a live record — ASan reports a
   heap-use-after-free with the old borrowing handle).
-- **Why one table**: the map and the lease answer the same question — "what is this target now, and who may touch it". With two tables a release had to do half in each place
+- **Why one table**: the map and the claims answer the same question — "what is this target now, and who may touch it". With two tables a release had to do half in each place
   and a test had to drive two objects at once (`G1`); merged, `release(target)` is one call ("the entry leaves the map + the record goes to the park") and `drain()` clears
-  records and leases together. The lease still holds its own lock (another driver's per-pass claim must not queue behind one build).
-- **Boundary**: a lease is not a lock (`C5`) — waiting would tie two engines' frame rates together; a conflict destroys nothing and the target is retried next frame. `Lease`'s
+  records and claims together. The claim books still hold their own lock (another driver's per-pass claim must not queue behind one build).
+- **Boundary**: a claim is not a lock (`C5`) — waiting would tie two engines' frame rates together; a conflict destroys nothing and the target is retried next frame. `Claims`'s
   destructor is the **only release point** (`P3`), so no early return in a frame can pin a target. A window target needs no claim: `createSurfaceTarget` already guarantees one
   window belongs to one session (`WindowOccupied`).
-- **When a conflict happens**: once two drivers are lent out by `RenderDevice::createFrameDriver()`, the conflict is exercised by a lease impersonating "another driver" and by
+- **When a conflict happens**: once two drivers are lent out by `RenderDevice::createFrameDriver()`, the conflict is exercised by a claim set impersonating "another driver" and by
   `VkMultiSessionTest`'s concurrent cases; a single driver never conflicts.
 
 ### 2.19 The recording path is batched, shadowed and named (`G10` / `G11`)
@@ -1099,7 +1101,7 @@ and every cache has a witness a test can read.**
 
 ### 3.1.7 F7 Textures and samplers
 
-- **Behaviour**: `ContentImages` caches the image / view by `Texture` address + revision; samplers are cached by `Sampler` value; a missing slot binds the 1×1 white
+- **Behaviour**: `ContentImages` caches the image / view by `Texture::ref()` (`TextureId` + revision, §2.5); samplers are cached by `Sampler` value; a missing slot binds the 1×1 white
   stand-in and clears the material's slot; an upload (barrier + `vkCmdCopyBufferToImage`) may only be recorded **before** the render pass.
   The sampler's mip state is Vulkan's COMPOSITION, not a fold: `minFilter` filters within a level, `mipmapMode` between two (the spec's
   OpenGL-mapping note pairs `VK_FILTER_LINEAR` + `MIPMAP_MODE_NEAREST` with `GL_LINEAR_MIPMAP_NEAREST`), and `minLod` / `maxLod` / `mipLodBias`
@@ -1256,7 +1258,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `ContentDraw` | content / fullscreen recording, programs and pipelines, the ring, the set cache, the pipeline cache object | F5 / F6 / F8 / F9 / F12; the state shadow and `stateCommands()` (the recording path's witness) are its; `DrawScope` is what one pass records with (§2.20) |
 | `ContentImages` | texture revisions, samplers, the stand-in, the per-driver upload batch and its two outcomes (`batchCompleted` / `batchAbandoned`) | F7 / §2.21 |
 | `PassTarget` | WHERE one pass draws: an off-screen set or the window's acquired image, as one value with the facts and the verbs a pass needs | §2.20 |
-| `TargetTable` | host target → object (map + shape + build / rebuild / repair) + the per-frame lease + release / park + the wait-free value snapshot (`peek`) + the device facts a build checks (sample set, colour ceiling, extent ceiling) | F4 / §2.18 / §2.27 |
+| `TargetTable` | host target → object (map + shape + build / rebuild / repair) + the per-frame claims + release / park + the wait-free value snapshot (`peek`) + the device facts a build checks (sample set, colour ceiling, extent ceiling) | F4 / §2.18 / §2.27 |
 | `TargetObjects` | an offscreen target's attachment set: images, views and the layout each one is in (`beginPass` / `endPass`) | F4 |
 | `DynamicRendering` | one dynamic-rendering instance: the attachment transitions (through `BarrierBatch::order`), `vkCmdBeginRendering` / `vkCmdEndRendering`, the resolve fields, and `resolveAttachmentOps` (the per-attachment load/store rule, one place) | F4 / §2.7 |
 | `WindowTarget` / `WindowSystem` | the swap chain and the surface (per-image layout record, `beginPass` / `endPass`), and surface creation for a tagged handle (`NativeApi` picks xcb / xlib / win32) with the surface's answers resolved into the request (`surfaceSwapchain`, `SurfaceSwapchain`) | F3 / §2.28 |

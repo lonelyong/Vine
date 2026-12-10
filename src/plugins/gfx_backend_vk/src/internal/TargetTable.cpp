@@ -55,15 +55,15 @@ namespace
 
 } // namespace
 
-TargetTable::Lease::Lease() noexcept = default;
+TargetTable::Claims::Claims() noexcept = default;
 
-TargetTable::Lease::Lease(TargetTable& table, const FrameDriverId driver) noexcept
+TargetTable::Claims::Claims(TargetTable& table, const FrameDriverId driver) noexcept
   : table_(&table)
   , driver_(driver)
 {
 }
 
-TargetTable::Lease::Lease(Lease&& other) noexcept
+TargetTable::Claims::Claims(Claims&& other) noexcept
   : table_(other.table_)
   , driver_(other.driver_)
   , held_(std::move(other.held_))
@@ -72,7 +72,7 @@ TargetTable::Lease::Lease(Lease&& other) noexcept
     other.driver_ = 0;
 }
 
-TargetTable::Lease& TargetTable::Lease::operator=(Lease&& other) noexcept
+TargetTable::Claims& TargetTable::Claims::operator=(Claims&& other) noexcept
 {
     if (this != &other) {
         releaseAll();
@@ -85,14 +85,14 @@ TargetTable::Lease& TargetTable::Lease::operator=(Lease&& other) noexcept
     return *this;
 }
 
-TargetTable::Lease::~Lease()
+TargetTable::Claims::~Claims()
 {
     // P3'S ONE RELEASE POINT: a frame's many early returns all end here, so no path can keep a target claimed past its
     // frame - the one that does would hold it until the process exits, with the other driver skipping every pass.
     releaseAll();
 }
 
-bool TargetTable::Lease::claim(const Target target)
+bool TargetTable::Claims::claim(const Target target)
 {
     if (table_ == nullptr || !table_->tryClaim(target, driver_)) {
         return false;
@@ -103,7 +103,7 @@ bool TargetTable::Lease::claim(const Target target)
     return true;
 }
 
-void TargetTable::Lease::release(const Target target) noexcept
+void TargetTable::Claims::release(const Target target) noexcept
 {
     if (table_ == nullptr) {
         return;
@@ -112,17 +112,17 @@ void TargetTable::Lease::release(const Target target) noexcept
     held_.erase(std::remove(held_.begin(), held_.end(), target), held_.end());
 }
 
-std::size_t TargetTable::Lease::size() const noexcept
+std::size_t TargetTable::Claims::size() const noexcept
 {
     return held_.size();
 }
 
-TargetTable::Lease::operator bool() const noexcept
+TargetTable::Claims::operator bool() const noexcept
 {
     return !held_.empty();
 }
 
-void TargetTable::Lease::releaseAll() noexcept
+void TargetTable::Claims::releaseAll() noexcept
 {
     if (table_ == nullptr) {
         return;
@@ -588,9 +588,9 @@ std::vector<std::shared_ptr<TargetObjects>> TargetTable::drain() noexcept
     return out;
 }
 
-TargetTable::Lease TargetTable::lease(const FrameDriverId driver)
+TargetTable::Claims TargetTable::claim(const FrameDriverId driver)
 {
-    return Lease{ *this, driver };
+    return Claims{ *this, driver };
 }
 
 std::optional<TargetTable::FrameDriverId> TargetTable::holderOf(const Target target) const

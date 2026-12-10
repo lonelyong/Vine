@@ -413,7 +413,7 @@ struct FrameRecording {
     /// Whether this frame OWES the surface a picture: set with the acquire (which is the promise a present keeps), and
     /// NOT cleared by the give-back - see `giveBackWindowImage` and `unrunOutcome`.
     bool picture_owed{ false };
-    /// A pass lost its target claim this frame (see TargetTable::Lease): the conflict episode stays open.
+    /// A pass lost its target claim this frame (see TargetTable::Claims): the conflict episode stays open.
     bool claim_refused{ false };
     /// A pass was left out for a reason that has already been reported (the "nothing I can run" sentence would repeat it).
     bool refused_pass{ false };
@@ -667,7 +667,7 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
      * @param frame      The frame whose passes to claim (borrowed).
      * @param window     The presenter this device handed out (see resolvePresenter), or null for no window.
      * @param mode       Whether this walk is for a recorded frame or a warm-up.
-     * @param lease      This frame's target claims (the caller owns it and its release point).
+     * @param claims     This frame's target claims (the caller owns it and its release point).
      * @param head       Receives one slot per runnable pass, in the frame's order.
      * @param recording  Receives the frame's own state (window, counters, refusals).
      * @return @ref PassWalk::Ready with at least one pass claimed, @ref PassWalk::Nothing, or @ref PassWalk::DeviceLost.
@@ -675,7 +675,7 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
     [[nodiscard]] PassWalk claimPasses(const vn::graphics::FrameDescription& frame,
                                        WindowTarget* const                   window,
                                        PassMode                              mode,
-                                       TargetTable::Lease&                   lease,
+                                       TargetTable::Claims&                   claims,
                                        FrameHead&                            head,
                                        FrameRecording&                       recording) noexcept;
 
@@ -1624,7 +1624,7 @@ WindowTarget* Device::FrameDriver::resolvePresenter(vn::graphics::PresentTarget*
 Device::FrameDriver::PassWalk Device::FrameDriver::claimPasses(const FrameDescription& frame,
                                                               WindowTarget* const     window,
                                                               const PassMode          mode,
-                                                              TargetTable::Lease&     lease,
+                                                              TargetTable::Claims&     claims,
                                                               FrameHead&              head,
                                                               FrameRecording&         recording) noexcept
 {
@@ -1633,11 +1633,11 @@ Device::FrameDriver::PassWalk Device::FrameDriver::claimPasses(const FrameDescri
     recording.window = window;
 
     // A PASS THAT SAMPLES A TARGET READS ITS IMAGES, and a target's "sampled vs attachment" layout is per-frame state:
-    // the sampler takes the same lease the drawer does (R5's other half). A conflict skips THIS pass and says so once
+    // the sampler takes the same claim the drawer does (R5's other half). A conflict skips THIS pass and says so once
     // per (target, episode), exactly like a drawing conflict - and it says the same sentence for a frame and a
     // preparation, because the repair is the same and the code names which fact it was.
     const auto claim_sampled = [&](const RenderTarget* const sampled) -> bool {
-        if (sampled == nullptr || lease.claim(sampled)) {
+        if (sampled == nullptr || claims.claim(sampled)) {
             return true;
         }
         if (claim_conflicts.insert(sampled).second) {
@@ -1806,7 +1806,7 @@ Device::FrameDriver::PassWalk Device::FrameDriver::claimPasses(const FrameDescri
         // ONE DRIVER AT A TIME, ONE FRAME AT A TIME (see TargetTable): the claim is taken BEFORE the attachments are
         // built, because rebuilding a target is the claim holder's verb (`R5`). A lost claim skips THIS pass - the rest
         // of the frame still runs (`G7`) - and says so once per (target, episode).
-        if (!lease.claim(draw.target)) {
+        if (!claims.claim(draw.target)) {
             if (claim_conflicts.insert(draw.target).second) {
                 owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
@@ -1828,7 +1828,7 @@ Device::FrameDriver::PassWalk Device::FrameDriver::claimPasses(const FrameDescri
         // LENDER, and a contended lender skips this pass exactly like a contended target (`G10`). A WARM-UP TAKES THE
         // SAME CLAIMS: a build that reads a lender's view without holding the lender is exactly the drift this one
         // walker exists to prevent.
-        if (const vn::raw_ptr<RenderTarget> lender = draw.target->depthSource(); lender != nullptr && !lease.claim(lender)) {
+        if (const vn::raw_ptr<RenderTarget> lender = draw.target->depthSource(); lender != nullptr && !claims.claim(lender)) {
             if (claim_conflicts.insert(lender).second) {
                 owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
@@ -2106,10 +2106,10 @@ PresentOutcome Device::FrameDriver::executeFrame(const FrameDescription& frame, 
             recording.clearMovedLayouts();
         }
     } hold_closer{ frame_head, recording };
-    // THIS FRAME'S TARGET CLAIMS: one lease, and its destructor is the ONE release point every early return below
+    // THIS FRAME'S TARGET CLAIMS: one set, and its destructor is the ONE release point every early return below
     // passes through (`P3`).
-    TargetTable::Lease target_lease = owner.target_table.lease(clock_window);
-    switch (claimPasses(frame, resolvePresenter(present_to), PassMode::Record, target_lease, frame_head, recording)) {
+    TargetTable::Claims target_claims = owner.target_table.claim(clock_window);
+    switch (claimPasses(frame, resolvePresenter(present_to), PassMode::Record, target_claims, frame_head, recording)) {
     case PassWalk::DeviceLost:
         // The one loss report already said why (see noteDeviceLost): nothing can run on a lost device.
         return PresentOutcome::Lost;
@@ -2719,8 +2719,8 @@ vn::graphics::PrepareReport Device::FrameDriver::prepareFrame(const FrameDescrip
             recording.clearMovedLayouts();
         }
     } hold_closer{ frame_head, recording };
-    TargetTable::Lease target_lease = owner.target_table.lease(clock_window);
-    (void)claimPasses(frame, window, PassMode::Prepare, target_lease, frame_head, recording);
+    TargetTable::Claims target_claims = owner.target_table.claim(clock_window);
+    (void)claimPasses(frame, window, PassMode::Prepare, target_claims, frame_head, recording);
 
     // THE BATCH IS OPENED BEFORE THE HEAD RESOLVES, because the head RECORDS the copies (see resolveFrameHead): a
     // buffer-to-image copy and its transition may not be recorded inside a rendering instance, and a warm-up's only

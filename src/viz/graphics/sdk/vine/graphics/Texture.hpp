@@ -16,6 +16,8 @@
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
+#include "ContentId.hpp"
+
 VN_GRAPHICS_NS_BEGIN
 
 /**
@@ -39,9 +41,12 @@ VN_GRAPHICS_NS_BEGIN
  *   an ImageRef (a RenderTarget plus an attachment): the two are different roots with different lifetimes,
  *   and they are not interchangeable today - a Texture is not a pass input and an ImageRef is not a material
  *   texture (see ImageRef's own note).
- * - IT NAMES ITS OWN END. A backend that keys its uploaded image by this object's ADDRESS holds a `Lease` of it,
- *   never a share: a share would keep the texture alive for as long as the image is cached, so the cache could never
- *   learn that the host let go, while a lease answers that without owning (see detail::LeaseCell).
+ * - IT NAMES ITSELF, AND ITS OWN END. A `Texture` mints a `TextureId` at construction and carries `(id, revision)`
+ *   (`ref()`), which is what a backend keys its uploaded image by: the id never names a later object, so a texture
+ *   the allocator places at a recycled address is a different key rather than a row that has to be re-validated.
+ *   A cache that names this object holds a `Lease` of it, never a share: a share would keep the texture alive for as
+ *   long as the image is cached, so the cache could never learn that the host let go, while a lease answers that
+ *   without owning (see detail::LeaseCell).
  */
 class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
     VN_OBJECT_META_DECL;
@@ -84,8 +89,33 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
      * @details
      * - THE ANNOUNCEMENT IS THE BODY, so it precedes the destruction of every member: a cache that asks during this
      *   window reads "gone" instead of a half-destroyed texture (see detail::LeaseCell).
+     * - THE ID IS RELEASED RIGHT AFTER IT, still before any member is destroyed: a table that read "gone" never finds
+     *   the id naming anything but this object, and the slot's next occupant carries a new generation.
      */
     ~Texture() override;
+
+  public:
+    /**
+     * @brief Gets this texture's identity.
+     *
+     * @details
+     * - ALLOCATED AT CONSTRUCTION'S LAST LINE, released with the object, so a table that outlived the texture reads
+     *   "gone" instead of resolving to whatever is built at the same address next (see ContentId.hpp).
+     *
+     * @return The texture id; never null for a constructed texture.
+     */
+    [[nodiscard]] TextureId id() const noexcept;
+
+    /**
+     * @brief Gets this texture's identity as `(id, revision)`: the key a residency table uses.
+     *
+     * @details
+     * - THE REVISION IS READ ONCE, with the same acquire the backend's frame thread takes (see revision()): a caller
+     *   that uploads the ref it was handed uploads exactly the pixels that ref names.
+     *
+     * @return The ref of the values this texture holds now.
+     */
+    [[nodiscard]] ContentRef ref() const noexcept;
 
   public:
     /**
@@ -230,6 +260,9 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
     imaging::PixelFormat                             format_    = imaging::PixelFormat::Unknown;
     int                                              mip_count_ = 1;
     Kind                                             kind_      = Kind::D2;
+    /// Allocated on the constructor's LAST line (a refused construction never leaks a slot) and released first in the
+    /// destructor body; 0 bits until then.
+    TextureId                                        id_{};
     /// Atomic: the backend samples it from the frame's thread (see revision()). Fills are release.
     std::atomic<std::uint64_t>                       revision_{ 0 };
     std::shared_ptr<vn::detail::LeaseCell<Texture>>  lease_cell_{ std::make_shared<vn::detail::LeaseCell<Texture>>() };

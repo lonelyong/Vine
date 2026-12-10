@@ -84,8 +84,14 @@
  *      for one revision because a field whose initialiser CALLS something read as a method to the extractor - the
  *      extractor now sees a braced initialiser as a member, which is what makes this the revision that closes that hole
  *      rather than one that repeats it.
+ * 11u - `GeometryDescription` gained the identity it describes (`ContentRef`: the geometry's `NodeId` and the revision,
+ *      `ref()`), and `Texture` gained the id it mints (`TextureId`, `id()` / `ref()`): a residency table keys its row by
+ *      the value's own identity instead of its address, which is what deletes the "is this row really my value?" guard
+ *      every lookup carried (`../decisions/ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md`). Both are data members, so
+ *      both layouts grew again - the same by-value/layout hazard as 10u, and the fields sit before the members the older
+ *      revisions read.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 10u
+#define VN_RENDER_BACKEND_ABI_VERSION 11u
 
 VN_GRAPHICS_NS_BEGIN
 

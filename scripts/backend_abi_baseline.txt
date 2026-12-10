@@ -37,3 +37,7 @@
 #      field whose braced initialiser calls something (`T x_{ make() };`) used to read as a method, so the surface had
 #      been moving at an unchanged revision since `Buffer`'s cell landed.
 10 5dd569daf98bb91e9173645f4f680f38c7385603eac5bb77bf324d5b966c3657
+# 11 - `GeometryDescription` gained its identity (`ContentRef`, `ref()`) and `Texture` gained its id (`TextureId`): a
+#      residency table keys by the value's own identity instead of its address, which deletes the address-vs-identity
+#      guard every lookup carried. Both are data members, so both layouts grew - the hazard 10u records, one revision on.
+11 0d15444cf420978c5f19698479a33fbfbc50cb4a316387293226aa43b67ba2d6
