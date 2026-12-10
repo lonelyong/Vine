@@ -167,6 +167,20 @@ TEST_F(MeshOperationsTest, DefaultsTheFormatFromTheOutputExtension)
     EXPECT_EQ(loaded.value()->triangleCount(), 1u);
 }
 
+TEST_F(MeshOperationsTest, ResolvesTheFormatFromTheOptionOrTheExtension)
+{
+    kit::ConvertOptions options;
+    options.output = root_ / "copy.obj";
+    EXPECT_EQ(kit::resolveFormat(options), vn::meshio::MeshFormat::Obj) << "the extension answers when --format is absent";
+
+    options.format = vn::meshio::MeshFormat::Stl;
+    EXPECT_EQ(kit::resolveFormat(options), vn::meshio::MeshFormat::Stl) << "the option wins over the extension";
+
+    options.format = vn::meshio::MeshFormat::Unknown;
+    options.output = root_ / "copy.nope";
+    EXPECT_EQ(kit::resolveFormat(options), vn::meshio::MeshFormat::Unknown);
+}
+
 TEST_F(MeshOperationsTest, RefusesAnUnknownOutputFormat)
 {
     kit::ConvertOptions options;

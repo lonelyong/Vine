@@ -105,7 +105,11 @@ the headless `convert` chain - run the same operations.**
 ### 2.4 Export is serialization; the format belongs to the request
 
 - **What**: `export <output> [--format] [--encoding]` reads the current document's `Model` and writes it with
-  `kit::exportModel()`. The format defaults to the output extension and `--format` overrides it.
+  `kit::exportModel()`. The format defaults to the output extension and `--format` overrides it; `kit::resolveFormat()`
+  is the ONE implementation of that rule, called by `kit::convert()`, by the export body and by the `convert` command
+  that reports the format it wrote. `--encoding text` is refused for a format whose `MeshFormatInfo::has_encoding` is
+  false: the exporter would ignore the value, and a parameter that silently does nothing is not a value the domain
+  has (`G4`).
 - **Why**: `G4`, `G6` — a document holds a format-agnostic model, so the target format is a property of the export
   request, not of the document or of the operation that produced it. `export` is not `save`: it writes a NEW file and
   leaves the document's source and dirty state alone.
@@ -142,7 +146,9 @@ the headless `convert` chain - run the same operations.**
 - **What**: interactive sequences are the REPL (`open_mesh a.obj` → `simplify --ratio 0.5` → `export b.stl`), whose
   dispatcher re-resolves the current document per line. The one-shot path is `convert`, a command that composes
   `loadModel()`, the in-memory operations and `exportModel()` for when no document can be open; `--simplify` and
-  `--normals` name its processing steps, in the fixed order simplify then normals.
+  `--normals` name its processing steps, in the fixed order simplify then normals. Its success result declares
+  `output` (the path written) and `format` (the format the run resolved, which is the output extension's answer when
+  `--format` is absent).
 - **Why**: `G1`, `G7` — the REPL's per-line target resolution is the framework's designed sequence driver, and a
   one-shot invocation resolves its target once. A batch pipeline is therefore a COMMAND using the same kit, not a
   second orchestration loop in the host. `executeChild` passes the parent's fixed target, so a parent cannot hand a
@@ -335,7 +341,10 @@ the headless `convert` chain - run the same operations.**
   computed (`display_name`, `source`), opened by its own opener. The hop, the stop, the failure sentence and the
   two-stage scale are ONE function (`readAndInstallModelFile()`, `ModelFileStage.hpp`): `open_mesh` and
   `reload_document` call it and supply only their install, so the two commands cannot disagree about the slow half
-  (`G1`, `G5`). The run is ONE scale with two stages
+  (`G1`, `G5`). A successful open reports the document it created as two declared outputs - `document` (title) and
+  `type` (type id) - so `meshstudio-cli open_mesh bunny.obj` prints `document: ...` / `type: ...`, and a parent command
+  can read them by name (`appfw-command-arguments.md` F15). The CLI has no special case for opening: it renders the
+  command's own result (`app-vntest-cli.md` 2.8). The run is ONE scale with two stages
   (`appfw/CommandProgress.hpp`): the worker stage owns `kWorkerStageShare` of it - the loader owns its first `0.9`, inside
   which its byte-level read and its per-mesh build report through the very range it was handed, and validation plus
   normal authoring own the last `0.1` - and the install stage owns the rest, closing only when the document is
@@ -437,7 +446,8 @@ the headless `convert` chain - run the same operations.**
 ### 3.3 F2 Open a document
 
 - **Behaviour**: `open_mesh <input>` reads the file (on a worker, reporting progress - `2.17`, F16) and creates the
-  document through the `LoadedModelPayload` opener, then sets it current. It declares no document requirement.
+  document through the `LoadedModelPayload` opener, then sets it current. It declares no document requirement. The
+  success result names what it created: `document` (title) and `type` (type id) declared outputs.
 - **Constraints**: `C6`, `C17`.
 - **Requirements**: `R3`, `R19`.
 - **Acceptance**: `T6`, `T27`.
@@ -465,7 +475,10 @@ the headless `convert` chain - run the same operations.**
 - **Behaviour**: `convert <input> <output> [--format] [--encoding] [--simplify <ratio>] [--normals
   <none|smooth|flat>]` loads a model in memory, optionally simplifies it and authors normals, then exports it,
   with no document. It is the batch composition of the same functions the document commands use, in the fixed
-  order simplify then normals.
+  order simplify then normals. The format is `--format`, else the output extension (`kit::resolveFormat()`); a path
+  that names neither is `InvalidArguments` before any work starts, and `--encoding text` for a format without a text
+  variant is refused the same way. The success result declares `output` and `format`, so a caller learns what the
+  bytes are even when the extension chose the format.
 - **Constraints**: `C5`, `C9`.
 - **Requirements**: `R6`, `R9`, `R12`.
 - **Acceptance**: `T3`, `T8`, `T14`, `T15`.
@@ -698,8 +711,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `C2` `--version` and `--help` construct no application, create no data directory and read no configuration.
 - `C3` A processing command declares `document_types = { "model" }` and acts on `CommandExecutionContext::target()`;
   it never takes an input or output path.
-- `C4` `export` (and `convert`) takes the format from `--format`, else the output extension; an unknown extension is
-  refused before anything is written.
+- `C4` `export` (and `convert`) takes the format from `--format`, else the output extension (`kit::resolveFormat()`);
+  a path that names neither is refused before anything is written, `--encoding text` is refused for a format without a
+  text variant, and the `convert` result names the resolved format it wrote.
 - `C5` `convert` is the only command that names files, because it is the batch composition for when no document can
   be open.
 - `C6` `open_mesh` uses the registered opener, so "what a file becomes" has one answer.
@@ -741,7 +755,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `R3` `open_mesh <file>` opens a `model` document and makes it current.
 - `R4` `simplify` / `generate_normals` with no current model document answer `NotApplicable` (exit 3).
 - `R5` `simplify` / `generate_normals` on a model document run their operation and announce the change once.
-- `R6` `export` writes the current model in the chosen format; `convert a.obj b.stl` writes a real STL.
+- `R6` `export` writes the current model in the chosen format; `convert a.obj b.stl` writes a real STL and reports
+  `output` and `format`.
 - `R7` A content change marks the document dirty and triggers `changed` once; the view rebuilds and the panel
   re-reads the counts.
 - `R8` A new operation is one operation function plus one command class; no central list is edited.
@@ -909,12 +924,12 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | --- | --- | --- |
 | T1 | `meshstudio-cli --version` prints `Vine Mesh Studio CLI <version>` and exits 0 | `meshstudio_cli_version` (CTest) |
 | T2 | `--list-commands` lists `open_mesh`, `simplify`, `generate_normals`, `export`, `convert` | `meshstudio_cli_list_commands` (CTest) |
-| T3 | `convert` OBJ -> ASCII STL writes a real STL that reads back as one triangle | `MeshOperationsTest.ConvertsObjToAsciiStl`, `meshstudio_cli_convert` |
+| T3 | `convert` OBJ -> ASCII STL writes a real STL that reads back as one triangle, reports `format: stl`, and prints one JSON document with the declared outputs under `--json` | `MeshOperationsTest.ConvertsObjToAsciiStl`, `meshstudio_cli_convert` |
 | T4 | Smooth normals point out of a known plane and leave the counts alone | `MeshOperationsTest.SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts` |
 | T5 | A content change raises `changed` once, marks dirty and updates the counts | `MeshStudioTest.AContentChangeAnnouncesItselfAndUpdatesTheCounts` |
-| T6 | `open_mesh` opens a document; a processing command with none refuses | `meshstudio_cli_simplify_needs_document` |
+| T6 | `open_mesh` opens a document and reports its name/type; a processing command with none refuses | `meshstudio_cli_open_mesh_reports_the_document`, `meshstudio_cli_simplify_needs_document` |
 | T7 | The info panel re-reads the counts when the current document changes | `MeshStudioTest.TheInfoPanelFollowsAContentChange` |
-| T8 | The format defaults to the extension; an unknown extension is refused | `MeshOperationsTest.DefaultsTheFormatFromTheOutputExtension`, `MeshOperationsTest.RefusesAnUnknownOutputFormat` |
+| T8 | The format defaults to the extension; the option wins; an unknown extension is refused; a text encoding for a binary-only format is refused | `MeshOperationsTest.DefaultsTheFormatFromTheOutputExtension`, `MeshOperationsTest.ResolvesTheFormatFromTheOptionOrTheExtension`, `MeshOperationsTest.RefusesAnUnknownOutputFormat`, `meshstudio_cli_convert` (refusal case) |
 | T9 | The `--format` choices are the exporter's vocabulary | `MeshOperationsVocabularyTest.TheFormatChoicesAreTheExporterVocabulary` |
 | T10 | Flat normals give one vertex per corner with that face's normal | `MeshOperationsTest.FlatNormalsGiveEveryCornerItsOwnFaceNormal` |
 | T11 | Simplification lowers the triangle count, stays in the source's box and is deterministic | `MeshOperationsTest.SimplificationReducesTheTriangleCount`, `MeshOperationsTest.SimplificationIsDeterministic` |

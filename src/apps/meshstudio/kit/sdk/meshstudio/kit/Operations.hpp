@@ -440,6 +440,19 @@ runOperations(vn::models::Model& model, std::span<const Operation* const> operat
 MESHSTUDIO_KIT_API OperationResult runOperations(vn::models::Model& model, std::span<const Operation* const> operations);
 
 /**
+ * @brief Resolves the format a conversion writes: `options.format`, else the output path's extension.
+ *
+ * @details
+ * - This is the ONE implementation of the rule; `convert()` and the command that reports the result call it, so the
+ *   format a run writes and the format it names cannot disagree (G1).
+ * - `MeshFormat::Unknown` means neither the option nor the extension names a format this build writes.
+ *
+ * @param options Input, output and format of a conversion; only `output` and `format` are read.
+ * @return The format to write, or `MeshFormat::Unknown`.
+ */
+MESHSTUDIO_KIT_API vn::meshio::MeshFormat resolveFormat(const ConvertOptions& options);
+
+/**
  * @brief The headless one-shot conversion: load a file, optionally process it, and write it back in another
  * format.
  *

@@ -44,6 +44,18 @@ class OpenMeshPathCommand : public vn::appfw::Command
 
     std::vector<vn::appfw::CommandParameterSet> parameterSets() const override;
 
+    /**
+     * @brief Declares what a successful open reports: the created document's title and type id.
+     *
+     * @details
+     * - `document` is the name a user calls the document by and `type` the identity later commands name
+     *   (`document_types`); both are part of the result, so the CLI prints them as `name: value` and a parent command
+     *   can read them by name (`appfw-command-arguments.md` F15). The CLI has no special case for opening.
+     *
+     * @return The two declared outputs.
+     */
+    std::vector<vn::appfw::CommandOutput> outputs() const override;
+
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 

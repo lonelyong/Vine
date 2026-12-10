@@ -142,7 +142,15 @@
 - Parser and help/version text: `sdk/vine/appfw/cli/CliOptions.hpp`; host leaf: `CliApplication.hpp` / `CliAppBuilder.hpp`;
   table/JSON formatting: private `src/cli/CliOutput.hpp`; the REPL is the host command `repl`.
 - Exit codes: 0 success, 1 failed, 2 usage, 3 not applicable, 130 cancelled. Config defaults to `ReadOnly`;
-  `--save-config` is the only opt-in; `--json` is refused for command execution and for `--help`.
+  `--save-config` is the only opt-in. `--json` is a query OR a command result: one document on stdout, human text
+  moved to stderr (`ConsoleUserIO::setResultToStderr`), refused for the REPL and `--help`.
+- Log levels: the sink is installed BEFORE `createCliApplication()` (`Application::initialize()` logs the language
+  decision); the one-shot default is `Warn`, `--verbose` = `Info`, `--debug` = `Debug`, `--quiet` = `Error`.
+- Help is generated: `commandHelpText()` = usage + description + `arguments:` / `options:` / `outputs:`. `help <command>`
+  lives on the NAME entry (`executeNamedCommand`) and answers the same text as `<command> --help` / `-h`, without
+  instantiating. An unknown name is `InvalidArguments` (exit 2), not `Failed`.
+- `CommandInfo::outputs` and `commandOutputs()` cache the result declaration; `--list-commands --json` carries
+  `schema`, `parameter_sets` and `outputs`; `--json <cmd>` emits `{schema,status,message,outputs:[{name,kind,value}]}`.
 - `--no-plugins` conflicts with `--plugins` / `--plugin-dir`; a list query rejects `--save-config`.
 - Tests: `tests/test_cli` (parser, formatting, in-process host against the real plugin tree) plus the
   `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` CTest smokes.

@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -147,6 +148,12 @@ struct CommandInfo {
     /// The dispatcher reads this to validate an invocation, and listing/help/completion read it
     /// without instantiating the command; it is immutable for the process lifetime.
     std::vector<CommandParameterSet> parameter_sets;
+
+    /// Declared results cached at registration (empty when the command declares none).
+    ///
+    /// The listing and the machine-readable result renderer name an output's kind from here; it is the
+    /// declaration fact Command::outputs() states, with the same lifetime as the parameter sets.
+    std::vector<CommandOutput> outputs;
 };
 
 /**
@@ -895,6 +902,21 @@ class VN_APPFW_API CommandManager {
     std::optional<std::vector<CommandParameterSet>> commandParameters(const String& name) const;
 
     /**
+     * @brief Returns the outputs a command declares, read from the registration cache.
+     *
+     * @details
+     * - This is the declaration half of a result: the kind a produced value must hold, read by the
+     *   machine-readable result renderer without instantiating the command.
+     * - Aliases resolve like the execution entry points do. A command that declares nothing answers an empty
+     *   vector - a real answer, unlike std::nullopt, which reports a name that does not resolve to a
+     *   registered command.
+     *
+     * @param name Command or alias name.
+     * @return The declared outputs, or std::nullopt when the name does not resolve to a registered command.
+     */
+    std::optional<std::vector<CommandOutput>> commandOutputs(const String& name) const;
+
+    /**
      * @brief Resolves a name (a command's or an alias's) to the canonical command name it runs.
      *
      * @details
@@ -1158,8 +1180,20 @@ class VN_APPFW_API CommandManager {
         /// false while the user disabled the command.
         bool enabled = false;
 
+        /// Canonical name (the registry key), even when the caller typed an alias.
+        String canonical_name;
+
+        /// Group the command reports; empty when it declares none.
+        String group;
+
+        /// Description the command reports; empty when it declares none.
+        String description;
+
         /// Declaration cached at registration; empty when the command declares none.
         std::vector<CommandParameterSet> parameter_sets;
+
+        /// Result declaration cached at registration; empty when the command declares none.
+        std::vector<CommandOutput> outputs;
     };
 
     /**
@@ -1169,6 +1203,19 @@ class VN_APPFW_API CommandManager {
      * @return The snapshot, or `std::nullopt` when the name does not resolve to a registered command.
      */
     [[nodiscard]] std::optional<RegisteredCommandSnapshot> lookupRegisteredCommand(const String& name) const;
+
+    /**
+     * @brief Answers the `help [command]` host query from the registration cache.
+     *
+     * @details
+     * - `tokens` is what follows `help`; empty answers the index, one token answers that command's generated help.
+     * - The help is the declaration rendered for a reader, answered without instantiating the command (R9).
+     * - An unknown name is InvalidArguments, like a call to any other name that does not resolve.
+     *
+     * @param tokens Tokens after `help`; borrowed for the call.
+     * @return A Success result carrying the text, or an InvalidArguments result naming the unknown command.
+     */
+    [[nodiscard]] CommandResult helpResult(std::span<const String> tokens) const;
 
     /**
      * @brief Runs a registered command by name: validates its arguments and may ask for missing ones.

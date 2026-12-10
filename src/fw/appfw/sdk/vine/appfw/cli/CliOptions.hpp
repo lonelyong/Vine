@@ -75,14 +75,19 @@ struct VN_APPFW_API CliInvocation
     /// Tokens after the command name, verbatim; empty when none.
     CommandArguments arguments;
 
-    /// Print framework queries as one JSON document; valid only for the list queries and --version.
+    /// Print a framework query or a command result as one JSON document on stdout.
+    ///
+    /// Valid for the list queries, --version and a command run; not for the REPL, whose lines are text.
     bool json = false;
 
-    /// Lower the log level to warnings and errors; suppress progress lines.
+    /// Log errors only; suppress progress lines.
     bool quiet = false;
 
-    /// Raise the log level to debug messages.
+    /// Log informational messages (the default is warnings and errors only).
     bool verbose = false;
+
+    /// Log debug messages.
+    bool debug = false;
 
     /// Refuse commands that need user input instead of waiting for it.
     bool non_interactive = false;

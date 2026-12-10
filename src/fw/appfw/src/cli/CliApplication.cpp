@@ -206,9 +206,11 @@ UserIO* CliApplication::createUserIO()
     auto* io = new ConsoleUserIO;
     io->setNonInteractive(invocation.non_interactive);
     // The CLI owns the process streams: a result goes to stdout, a progress line is a diagnostic on stderr. --quiet and
-    // a JSON query suppress the progress lines entirely.
+    // a JSON run suppress the progress lines entirely. Under --json the human result channel moves to stderr too, so
+    // stdout carries exactly one document even when a command body paints text through UserIO.
     io->setProgressToStderr(true);
     io->setProgressEnabled(!invocation.quiet && !invocation.json);
+    io->setResultToStderr(invocation.json);
     return io;
 }
 
@@ -279,17 +281,21 @@ vn::async::Task<void> CliApplication::started()
     }
 
     case CliIntent::RunCommand: {
-        if (!commandManager()->commandRequirements(invocation.command).has_value()) {
-            writeUsageError(program, String(u8"unknown command '") + invocation.command + u8"'");
-            exit(static_cast<int>(CliExitCode::Usage));
-            co_return;
-        }
-
+        // The name is not pre-checked here: the manager answers an unknown name with InvalidArguments, and dispatch
+        // must also be reached for a host query such as `help <command>` (G1: one lookup, one answer).
         CommandTarget target;
         target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
         const CommandResult result =
             co_await commandManager()->executeCommandAsync(invocation.command, invocation.arguments, target);
-        cliPrintResult(result);
+        if (invocation.json) {
+            // The declaration names each output's kind; a host query such as `help` declares none, which is the
+            // empty span a result with no declared outputs is rendered with.
+            const std::optional<std::vector<CommandOutput>> declared = commandManager()->commandOutputs(invocation.command);
+            cliPrintResultJson(result, declared.value_or(std::vector<CommandOutput>{}));
+        }
+        else {
+            cliPrintResult(result);
+        }
         exit(static_cast<int>(exitCodeFor(result.status())));
         co_return;
     }

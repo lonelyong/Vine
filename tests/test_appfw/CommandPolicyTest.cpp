@@ -110,8 +110,9 @@ TEST_F(CommandPolicyTest, AnExcludedCommandIsNotRegistered)
     EXPECT_EQ(factory_calls, 0) << "the product excludes the name before the factory runs";
     EXPECT_FALSE(manager->isRegistered(u8"policy_probe"));
 
+    // The name is not registered at all, so a call to it is a malformed call, not a command that ran and failed.
     const vn::appfw::CommandResult result = manager->executeCommandAndWait(u8"policy_probe");
-    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::InvalidArguments);
     EXPECT_FALSE(result.message().empty());
     EXPECT_EQ(PolicyProbeCommand::s_runs, 0);
 }
@@ -148,7 +149,7 @@ TEST_F(CommandPolicyTest, AnExcludedNameCannotBecomeAnAlias)
     EXPECT_FALSE(manager->registerAlias(u8"policy_short", u8"policy_probe"));
     EXPECT_TRUE(manager->unmatchedCommandPolicyNames().empty()) << "both refusals applied the policy name";
 
-    EXPECT_EQ(manager->executeCommandAndWait(u8"policy_probe").status(), vn::appfw::CommandStatus::Failed)
+    EXPECT_EQ(manager->executeCommandAndWait(u8"policy_probe").status(), vn::appfw::CommandStatus::InvalidArguments)
         << "the excluded name stays unknown to every entry";
     EXPECT_EQ(PolicyProbeCommand::s_runs, 0);
 }

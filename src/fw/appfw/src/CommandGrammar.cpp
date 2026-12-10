@@ -675,6 +675,74 @@ String commandUsageText(const String& command_name, std::span<const CommandParam
     return usage;
 }
 
+String commandHelpText(const String& command_name, const String& description, std::span<const CommandParameterSet> sets,
+                       std::span<const CommandOutput> outputs)
+{
+    // The usage line leads: it is the one line a caller copies back and the one an existing script greps for. The rest
+    // of the help is the SAME declaration rendered for a reader - one grammar, two renderings (G1), so a parameter
+    // added to a command appears here without a second vocabulary to keep in sync.
+    String text = commandUsageText(command_name, sets);
+    if (!description.empty()) {
+        text += u8"\n\n";
+        text += description;
+    }
+
+    const auto appendParameterSection = [&text](const char8_t* title, std::span<const CommandParameter> parameters,
+                                                bool positional) {
+        std::vector<const CommandParameter*> rows;
+        std::size_t                          width = 0;
+        for (const CommandParameter& parameter : parameters) {
+            if ((parameter.position >= 0) == positional) {
+                rows.push_back(&parameter);
+                width = std::max(width, parameterUsage(parameter).size());
+            }
+        }
+        if (rows.empty()) {
+            return;
+        }
+        text += u8"\n\n";
+        text += title;
+        for (const CommandParameter* parameter : rows) {
+            const String spelling = parameterUsage(*parameter);
+            text += u8"\n  ";
+            text += spelling;
+            if (!parameter->description.empty()) {
+                for (std::size_t index = spelling.size(); index < width + 2; ++index) {
+                    text += u8" ";
+                }
+                text += parameter->description;
+            }
+        }
+    };
+
+    for (const CommandParameterSet& set : sets) {
+        if (sets.size() > 1) {
+            text += u8"\n\n";
+            if (set.name.empty()) {
+                text += u8"set:";
+            }
+            else {
+                text += u8"set ";
+                text += set.name;
+                text += u8":";
+            }
+        }
+        appendParameterSection(u8"arguments:", set.parameters, /*positional=*/true);
+        appendParameterSection(u8"options:", set.parameters, /*positional=*/false);
+    }
+
+    if (!outputs.empty()) {
+        text += u8"\n\noutputs:";
+        for (const CommandOutput& output : outputs) {
+            text += u8"\n  ";
+            text += output.name;
+            text += u8": ";
+            text += detail::kindLabel(output.kind);
+        }
+    }
+    return text;
+}
+
 std::optional<CommandSetSelection> selectParameterSet(std::span<const CommandParameterSet> sets,
                                                       std::span<const String>             argument_tokens)
 {

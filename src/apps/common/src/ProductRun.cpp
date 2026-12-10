@@ -185,19 +185,24 @@ int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv)
     try {
         installCrashHandler(config);
 
-        auto app = appfw::createCliApplication(config, parsed.invocation, argc, argv);
-
-        // Diagnostics go to stderr; a query's result or a command's output stays on stdout.
-        vn::logging::LogLevel level = vn::logging::LogLevel::Info;
+        // Diagnostics go to stderr; a query's result or a command's output stays on stdout. The sink is installed
+        // BEFORE the host exists: Application's initialize() logs the language decision, and a sink installed after
+        // the constructor cannot filter a line that was already written. A one-shot run is a filter, so it is quiet
+        // on success (Warn) and only --verbose/--debug raise the level.
+        vn::logging::LogLevel level = vn::logging::LogLevel::Warn;
         if (parsed.invocation.quiet) {
-            level = vn::logging::LogLevel::Warn;
+            level = vn::logging::LogLevel::Error;
+        }
+        else if (parsed.invocation.debug) {
+            level = vn::logging::LogLevel::Debug;
         }
         else if (parsed.invocation.verbose) {
-            level = vn::logging::LogLevel::Debug;
+            level = vn::logging::LogLevel::Info;
         }
         vn::logging::initDefault(vn::logging::LogConfig{ .level = level,
                                                          .sinks = { vn::logging::LogSink::console() } });
 
+        auto app = appfw::createCliApplication(config, parsed.invocation, argc, argv);
         return app->run();
     }
     catch (const std::exception& error) {

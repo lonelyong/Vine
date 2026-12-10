@@ -5,7 +5,8 @@
 
 - The kit's binary contract is `MESHSTUDIO_KIT_ABI_VERSION` **3**: revision 2 was the `OperationContext`
   progress/cancellation seam, revision 3 replaced that context with `vn::progress::ProgressRange` (passed by value,
-  consumed by the call; the callee opens its own `ProgressScope`).
+  consumed by the call; the callee opens its own `ProgressScope`). Adding `kit::resolveFormat()` is additive, so the
+  revision is unchanged.
 - The product reads UNCACHED: `kit::loadOptions()` sets `MeshLoader::Options::content_cache = false`. A hit answers
   the same mutable model the document edits in place, so a shared loader would hand a reload the edited model; and
   with the cache off the content fingerprint is skipped, so an open reads the file once instead of twice
@@ -41,3 +42,8 @@
   no second reader (`meshstudio.md` 2.19 / F17).
 - The arguments come from `appfw::gui::parseGuiInvocation()` (`QCoreApplication::arguments()`, not `argv()`);
   the CLI host must not use them, because `meshstudio-cli open_mesh x.stl` would open the file twice.
+- `convert`'s format rule is `kit::resolveFormat()` (option, else the output extension), and its success result
+  declares `output` and `format`. `--encoding text` for a format whose `MeshFormatInfo::has_encoding` is false is
+  `InvalidArguments`, refused before any work. `--json convert` prints one document `{schema,status,message,outputs}`;
+  a text command's `putString` goes to stderr under `--json`. The kit's own "no format" diagnostic names no command
+  flag - the command adds "pass --format" (`meshstudio.md` 2.4 / F6 / C4).

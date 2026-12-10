@@ -93,6 +93,18 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
      */
     void setProgressEnabled(bool enabled);
 
+    /**
+     * @brief Routes putString() and clear() to stderr instead of stdout.
+     *
+     * @details
+     * - Under `--json` stdout carries exactly one document; every human text channel moves to stderr, so a command
+     *   body that paints text cannot corrupt the machine answer.
+     * - The default is stdout, which is where a command's result goes in text mode.
+     *
+     * @param to_stderr true to write human text on stderr.
+     */
+    void setResultToStderr(bool to_stderr);
+
     vn::async::Task<std::optional<String>>        getStringAsync(const String& prompt = {}) override;
     vn::async::Task<std::optional<int>>           getIntAsync(const String& prompt = {}) override;
     vn::async::Task<std::optional<double>>        getDoubleAsync(const String& prompt = {}) override;
@@ -190,7 +202,9 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
     std::atomic<bool> progress_enabled_{ true };
     /// Whether progress lines go to stderr rather than stdout.
     std::atomic<bool> progress_to_stderr_{ false };
-    /// Guards stdout so concurrent writers cannot interleave half a line.
+    /// Whether human result text (putString/clear) goes to stderr; set under `--json`.
+    std::atomic<bool> result_to_stderr_{ false };
+    /// Guards the output streams so concurrent writers cannot interleave half a line.
     std::mutex output_mutex_;
     /// Prints the progress of a LongRunning command as throttled console lines:
     /// the headless counterpart of the GUI presenter, and the only consumer of

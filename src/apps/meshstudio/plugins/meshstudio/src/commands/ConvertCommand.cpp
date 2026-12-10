@@ -4,6 +4,7 @@
 
 #include <vine/appfw/OperationProgress.hpp>
 #include <vine/appfw/Translation.hpp>
+#include <vine/meshio/MeshFormat.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
 namespace meshstudio
@@ -87,7 +88,14 @@ std::vector<vn::appfw::CommandOutput> ConvertCommand::outputs() const
     vn::appfw::CommandOutput written;
     written.name = u8"output";
     written.kind = vn::appfw::CommandParameterKind::File;
-    return { written };
+
+    // A Choice is not a valid output kind (an output has no set to choose from), so the resolved format is named as
+    // text. It matters when `--format` is absent: the run then writes the format the OUTPUT EXTENSION named, and a
+    // caller would otherwise learn the path but not what the bytes are (C4).
+    vn::appfw::CommandOutput format;
+    format.name = u8"format";
+    format.kind = vn::appfw::CommandParameterKind::String;
+    return { written, format };
 }
 
 vn::async::Task<vn::appfw::CommandResult> ConvertCommand::execute(vn::appfw::CommandExecutionContext* context)
@@ -105,13 +113,30 @@ vn::async::Task<vn::appfw::CommandResult> ConvertCommand::execute(vn::appfw::Com
     options.output = std::filesystem::path(output.as_std_u8str());
 
     if (const auto format = args.value<vn::String>(u8"format"); format.has_value()) {
+        // The Choice conversion already matched a declared spelling, so the name round-trips (`R9`); a second
+        // "is it known" branch here would be a second answer to the same question.
         options.format = kit::formatFromName(*format);
-        if (options.format == vn::meshio::MeshFormat::Unknown) {
-            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments, vn::appfw::translate("meshstudio", "Unknown output format"));
-        }
     }
     if (const auto encoding = args.value<vn::String>(u8"encoding"); encoding.has_value()) {
         options.text = encoding->as_std_u8str() == u8"text";
+    }
+
+    // The format is the composition's own rule (`resolveFormat`), which the kit applies too: asking it here lets the
+    // command refuse a path with no format as a CALLER error before any work starts (C4), and name the format it will
+    // write even when the extension, not --format, chose it.
+    const vn::meshio::MeshFormat resolved = kit::resolveFormat(options);
+    if (resolved == vn::meshio::MeshFormat::Unknown) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
+                                           vn::appfw::translate("meshstudio", "No output format: the output path names none; pass --format"));
+    }
+    // `text` can only come from the caller (the declared default is `binary`), so a format without a text variant is
+    // a value the domain does not have, not a silent fallback (G4).
+    if (options.text && !vn::meshio::formatInfo(resolved).has_encoding) {
+        // The same shape ReloadDocumentCommand uses for a value appended to a translated sentence: the sentence is
+        // the catalog's, the format name is data (formatQt is appfw-private and this module links the SDK only).
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
+                                           vn::appfw::translate("meshstudio", "This format has no text variant") + vn::String(u8": ") +
+                                               vn::String::fromUtf8(vn::meshio::formatName(resolved)));
     }
     // The two processing steps are optional and run in the operation's fixed order (simplify, then normals).
     if (const auto simplify = args.value<double>(u8"simplify"); simplify.has_value()) {
@@ -135,6 +160,7 @@ vn::async::Task<vn::appfw::CommandResult> ConvertCommand::execute(vn::appfw::Com
 
     vn::appfw::CommandResult done(vn::appfw::CommandStatus::Success);
     done.setOutput(u8"output", vn::appfw::CommandValue(kit::pathText(options.output)));
+    done.setOutput(u8"format", vn::appfw::CommandValue(vn::String::fromUtf8(vn::meshio::formatName(resolved))));
     co_return done;
 }
 

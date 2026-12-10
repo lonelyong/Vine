@@ -17,7 +17,7 @@ VN_APPFW_NS_BEGIN
 
 // The framework's operations on one declared parameter set: whether a declaration is well formed, which spelling a
 // call names, the words an argument token list spells, whether typed values fit the declaration, and the generated
-// usage.
+// usage and help.
 //
 // This is framework MECHANISM, not SDK surface. An author DECLARES (CommandDeclaration.hpp) and IMPLEMENTS
 // (Command.hpp); a command body never parses a line, because dispatch already did, and a host reads
@@ -105,6 +105,31 @@ VN_APPFW_API String declarationProblem(std::span<const CommandParameterSet> sets
  * @return The usage text, one line per set.
  */
 VN_APPFW_API String commandUsageText(const String& command_name, std::span<const CommandParameterSet> sets);
+
+/**
+ * @brief Generates the full help of a command from its declaration.
+ *
+ * @details
+ * - The usage line leads (the one line a caller copies back and a script greps for); the description follows, then
+ *   one section per non-empty group: `arguments:` (positional parameters), `options:` (named ones) and `outputs:`.
+ *   Every row is the same token `commandUsageText()` renders, so the help and the usage cannot spell one parameter
+ *   two ways (G1).
+ * - A parameter's declared description is the row's text; an absent description leaves the row bare rather than
+ *   inventing one. A default stays the `=value` suffix the usage line already uses: one spelling, not two.
+ * - With several parameter sets, each set's rows follow a `set <name>:` header; a set is a complete spelling, so
+ *   the help shows them as the alternatives they are.
+ * - Nothing is instantiated: the caller passes the declaration cached at registration.
+ *
+ * @param command_name Name the usage starts with.
+ * @param description  What the command does; empty = no description line.
+ * @param sets         Declared parameter sets; empty for a command that declares none.
+ * @param outputs      Declared results; empty when the command declares none.
+ * @return The multi-line help text.
+ */
+VN_APPFW_API String commandHelpText(const String&                     command_name,
+                                    const String&                     description,
+                                    std::span<const CommandParameterSet> sets,
+                                    std::span<const CommandOutput>      outputs);
 
 /**
  * @brief The parameter set a call names, and how many leading tokens its discriminant occupied.

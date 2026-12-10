@@ -55,6 +55,19 @@ std::vector<vn::appfw::CommandParameterSet> OpenMeshPathCommand::parameterSets()
     return { set };
 }
 
+std::vector<vn::appfw::CommandOutput> OpenMeshPathCommand::outputs() const
+{
+    vn::appfw::CommandOutput document;
+    document.name = u8"document";
+    document.kind = vn::appfw::CommandParameterKind::String;
+
+    vn::appfw::CommandOutput type;
+    type.name = u8"type";
+    type.kind = vn::appfw::CommandParameterKind::String;
+
+    return { document, type };
+}
+
 vn::async::Task<vn::appfw::CommandResult> OpenMeshPathCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app       = context != nullptr ? context->application() : nullptr;
@@ -89,7 +102,13 @@ vn::async::Task<vn::appfw::CommandResult> OpenMeshPathCommand::execute(vn::appfw
             }
 
             documents->setCurrent(document);
-            return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+
+            // The result names what was created: the CLI renders these as `document: …` / `type: …`, and a parent
+            // command reads them by name instead of walking the open set (appfw-command-arguments.md F15).
+            vn::appfw::CommandResult done(vn::appfw::CommandStatus::Success);
+            done.setOutput(u8"document", vn::appfw::CommandValue(document->title()));
+            done.setOutput(u8"type", vn::appfw::CommandValue(document->typeId()));
+            return done;
         });
 }
 

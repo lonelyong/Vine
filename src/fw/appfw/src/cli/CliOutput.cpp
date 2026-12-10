@@ -5,6 +5,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include <QByteArray>
@@ -261,6 +262,217 @@ std::string availabilityText(const CommandAvailability& availability)
 }
 
 /**
+ * @brief Returns the stable machine spelling of a parameter kind.
+ *
+ * @details
+ * - This is the schema vocabulary (`string`, `integer`, `double`, `point3d`, `file`, `directory`, `choice`), not the
+ *   human phrase kindLabel() renders: a machine contract does not change when a sentence does (G4).
+ */
+std::string parameterKindName(CommandParameterKind kind)
+{
+    switch (kind) {
+    case CommandParameterKind::String: return "string";
+    case CommandParameterKind::Integer: return "integer";
+    case CommandParameterKind::Double: return "double";
+    case CommandParameterKind::Point3d: return "point3d";
+    case CommandParameterKind::File: return "file";
+    case CommandParameterKind::Directory: return "directory";
+    case CommandParameterKind::Choice: return "choice";
+    }
+    return "string";
+}
+
+/**
+ * @brief Returns the stable machine spelling of a command status.
+ */
+std::string statusName(CommandStatus status)
+{
+    switch (status) {
+    case CommandStatus::Success: return "success";
+    case CommandStatus::Failed: return "failed";
+    case CommandStatus::NotApplicable: return "not_applicable";
+    case CommandStatus::Cancelled: return "cancelled";
+    case CommandStatus::InvalidArguments: return "invalid_arguments";
+    }
+    return "failed";
+}
+
+/**
+ * @brief Renders a short option name; empty text when the parameter declares none.
+ */
+QString shortNameText(char8_t short_name)
+{
+    if (short_name == 0) {
+        return {};
+    }
+    const char text[2] = { static_cast<char>(short_name), '\0' };
+    return QString::fromUtf8(text, 1);
+}
+
+/**
+ * @brief Renders one produced value in the JSON type of its DECLARED kind.
+ *
+ * @details
+ * - The kind decides the shape, never the value's own storage: a Double is a JSON number even when it was supplied
+ *   as an integer token, and a Point3d is an object with x/y/z rather than the record's `x,y,z` text.
+ * - A value that does not hold the declared kind is a framework invariant (dispatch converts it); the fallback to
+ *   the canonical text keeps a diagnostic readable instead of dropping the field.
+ */
+QJsonValue valueJson(const CommandValue& value, CommandParameterKind kind)
+{
+    switch (kind) {
+    case CommandParameterKind::Integer:
+        if (const int* number = value.integerValue()) {
+            return QJsonValue(*number);
+        }
+        break;
+    case CommandParameterKind::Double:
+        if (const double* number = value.doubleValue()) {
+            return QJsonValue(*number);
+        }
+        if (const int* number = value.integerValue()) {
+            return QJsonValue(static_cast<double>(*number));
+        }
+        break;
+    case CommandParameterKind::Point3d:
+        if (const math::Point3d* point = value.pointValue()) {
+            QJsonObject object;
+            object.insert(QStringLiteral("x"), point->x);
+            object.insert(QStringLiteral("y"), point->y);
+            object.insert(QStringLiteral("z"), point->z);
+            return object;
+        }
+        break;
+    case CommandParameterKind::String:
+    case CommandParameterKind::File:
+    case CommandParameterKind::Directory:
+    case CommandParameterKind::Choice:
+        if (const String* text = value.stringValue()) {
+            return toQString(*text);
+        }
+        break;
+    }
+    return toQString(value.toString());
+}
+
+/**
+ * @brief Renders one interval end as `{value, excluded}`, or null when the end is unbounded.
+ */
+QJsonValue boundJson(const std::optional<CommandNumberBound>& bound)
+{
+    if (!bound.has_value()) {
+        return QJsonValue();
+    }
+    QJsonObject object;
+    object.insert(QStringLiteral("value"), bound->value);
+    object.insert(QStringLiteral("excluded"), bound->excluded);
+    return object;
+}
+
+/**
+ * @brief Renders a declared constraint as the closed shape a consumer can check against.
+ */
+QJsonValue constraintJson(const CommandParameter& parameter)
+{
+    if (!parameter.constraint.has_value()) {
+        return QJsonValue();
+    }
+    if (const auto* text = std::get_if<CommandTextConstraint>(&*parameter.constraint)) {
+        QJsonObject object;
+        object.insert(QStringLiteral("type"), QStringLiteral("text"));
+        object.insert(QStringLiteral("min_length"),
+                      text->min_length.has_value() ? QJsonValue(*text->min_length) : QJsonValue());
+        object.insert(QStringLiteral("max_length"),
+                      text->max_length.has_value() ? QJsonValue(*text->max_length) : QJsonValue());
+        object.insert(QStringLiteral("pattern"), toQString(text->pattern));
+        return object;
+    }
+    const CommandNumberInterval& interval = std::get<CommandNumberInterval>(*parameter.constraint);
+    QJsonObject                  object;
+    object.insert(QStringLiteral("type"), QStringLiteral("number"));
+    object.insert(QStringLiteral("lower"), boundJson(interval.lower));
+    object.insert(QStringLiteral("upper"), boundJson(interval.upper));
+    return object;
+}
+
+/**
+ * @brief Renders one declared parameter as the schema row a consumer calls it with.
+ */
+QJsonObject parameterJson(const CommandParameter& parameter)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("name"), toQString(parameter.name));
+    object.insert(QStringLiteral("short_name"), shortNameText(parameter.short_name));
+    object.insert(QStringLiteral("kind"), QString::fromStdString(parameterKindName(parameter.kind)));
+    object.insert(QStringLiteral("position"), parameter.position);
+    object.insert(QStringLiteral("required"), parameter.required);
+    object.insert(QStringLiteral("default"), parameter.default_value.has_value()
+                                                  ? valueJson(*parameter.default_value, parameter.kind)
+                                                  : QJsonValue());
+
+    QJsonArray choices;
+    for (const String& choice : parameter.choices) {
+        choices.append(toQString(choice));
+    }
+    object.insert(QStringLiteral("choices"), choices);
+    object.insert(QStringLiteral("description"), toQString(parameter.description));
+    object.insert(QStringLiteral("label"), toQString(parameter.label));
+
+    // A picker fact belongs to the kind that has a picker: `require_existing = true` on a Choice would state that
+    // the value must name an existing file, which is not a fact of the declaration (G4).
+    if (parameter.kind == CommandParameterKind::File || parameter.kind == CommandParameterKind::Directory) {
+        QJsonArray extensions;
+        for (const String& extension : parameter.extensions) {
+            extensions.append(toQString(extension));
+        }
+        object.insert(QStringLiteral("extensions"), extensions);
+        object.insert(QStringLiteral("require_existing"), parameter.require_existing);
+    }
+    if (parameter.kind == CommandParameterKind::String) {
+        object.insert(QStringLiteral("names_object"), parameter.names_object);
+    }
+    object.insert(QStringLiteral("constraint"), constraintJson(parameter));
+    return object;
+}
+
+/**
+ * @brief Renders the declared parameter sets, each a complete spelling with its own parameter table.
+ */
+QJsonArray parameterSetsJson(std::span<const CommandParameterSet> sets)
+{
+    QJsonArray array;
+    for (const CommandParameterSet& set : sets) {
+        QJsonObject object;
+        object.insert(QStringLiteral("name"), toQString(set.name));
+        object.insert(QStringLiteral("is_default"), set.is_default);
+        object.insert(QStringLiteral("description"), toQString(set.description));
+
+        QJsonArray parameters;
+        for (const CommandParameter& parameter : set.parameters) {
+            parameters.append(parameterJson(parameter));
+        }
+        object.insert(QStringLiteral("parameters"), parameters);
+        array.append(object);
+    }
+    return array;
+}
+
+/**
+ * @brief Renders the declared outputs as `{name, kind}` rows.
+ */
+QJsonArray outputsJson(std::span<const CommandOutput> outputs)
+{
+    QJsonArray array;
+    for (const CommandOutput& output : outputs) {
+        QJsonObject object;
+        object.insert(QStringLiteral("name"), toQString(output.name));
+        object.insert(QStringLiteral("kind"), QString::fromStdString(parameterKindName(output.kind)));
+        array.append(object);
+    }
+    return array;
+}
+
+/**
  * @brief Appends the generated usage block, indenting every line so a second parameter set stays part of its row.
  *
  * @param text  Text to append to.
@@ -322,6 +534,7 @@ void appendPluginRoots(std::string& text, const CliListingContext& context)
 QJsonObject pluginListingRoot(const CliListingContext& context)
 {
     QJsonObject root;
+    root.insert(QStringLiteral("schema"), 1);
     root.insert(QStringLiteral("product"), toQString(context.product));
     root.insert(QStringLiteral("product_id"), toQString(context.product_id));
 
@@ -346,6 +559,7 @@ QJsonObject pluginListingRoot(const CliListingContext& context)
 QJsonObject commandListingRoot(const CliListingContext& context)
 {
     QJsonObject root;
+    root.insert(QStringLiteral("schema"), 1);
     root.insert(QStringLiteral("product"), toQString(context.product));
     root.insert(QStringLiteral("product_id"), toQString(context.product_id));
 
@@ -512,6 +726,8 @@ String cliCommandListJson(const CliListingContext& context, std::span<const CliC
         command.insert(QStringLiteral("flags"), flags);
 
         command.insert(QStringLiteral("usage"), toQString(commandUsageText(row.info.name, row.info.parameter_sets)));
+        command.insert(QStringLiteral("parameter_sets"), parameterSetsJson(row.info.parameter_sets));
+        command.insert(QStringLiteral("outputs"), outputsJson(row.info.outputs));
 
         QJsonObject requirements;
         requirements.insert(QStringLiteral("needs_document"), row.info.requirements.needs_document);
@@ -566,6 +782,42 @@ String cliResultText(const CommandResult& result)
         text += '\n';
     }
     return String::fromUtf8(text);
+}
+
+String cliResultJson(const CommandResult& result, std::span<const CommandOutput> declared)
+{
+    QJsonObject root;
+    root.insert(QStringLiteral("schema"), 1);
+    root.insert(QStringLiteral("status"), QString::fromStdString(statusName(result.status())));
+    root.insert(QStringLiteral("message"), toQString(result.message()));
+
+    // The declaration is the contract: walk IT, not the produced list, so the order is canonical and each value is
+    // read with the kind the declaration states. Dispatch has already refused a produced value the table does not
+    // declare, so the missing case here is a framework invariant, not a caller-visible possibility.
+    const auto produced = result.outputs();
+    QJsonArray outputs;
+    for (const CommandOutput& output : declared) {
+        const auto entry = std::find_if(produced.begin(), produced.end(), [&output](const std::pair<String, CommandValue>& candidate) {
+            return candidate.first == output.name;
+        });
+        if (entry == produced.end()) {
+            continue;
+        }
+        QJsonObject object;
+        object.insert(QStringLiteral("name"), toQString(output.name));
+        object.insert(QStringLiteral("kind"), QString::fromStdString(parameterKindName(output.kind)));
+        object.insert(QStringLiteral("value"), valueJson(entry->second, output.kind));
+        outputs.append(object);
+    }
+    root.insert(QStringLiteral("outputs"), outputs);
+    return fromQByteArray(QJsonDocument(root).toJson(QJsonDocument::Compact));
+}
+
+void cliPrintResultJson(const CommandResult& result, std::span<const CommandOutput> declared)
+{
+    // stdout for every status: the document IS the answer, and the process exit code carries the outcome.
+    std::cout << cliResultJson(result, declared).as_std_str() << '\n';
+    std::cout.flush();
 }
 
 void cliPrintResult(const CommandResult& result)

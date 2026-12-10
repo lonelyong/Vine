@@ -109,6 +109,9 @@ struct RegisteredCommand {
     /// Declared parameter sets cached from the same probe (empty when the command declares none).
     std::vector<CommandParameterSet> parameter_sets;
 
+    /// Declared outputs cached from the same probe (empty when the command declares none).
+    std::vector<CommandOutput> outputs;
+
     /// false while the user disabled the command: registered and listed, but not
     /// executable until it is enabled again.
     bool enabled{ true };
@@ -123,6 +126,10 @@ struct ListingMetadata {
     CommandFlags                     flags{ CommandFlags::None };
     CommandRequirements              requirements;
     std::vector<CommandParameterSet> parameter_sets;
+
+    /// Declared results, cached with the parameter sets: help and the machine-readable listing name an
+    /// output's kind from here instead of instantiating the command.
+    std::vector<CommandOutput> outputs;
 
     /// Why the declaration was refused, or empty when it is valid (or could not be read).
     String declaration_problem;
@@ -550,11 +557,9 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
                 spelling = spelling.substr(0, equals);
             }
 
-            // The long form reports a missing value before an unknown name, the short form the other way round:
-            // keep each sentence the one the callers and tests already expect.
-            if (token.startsWith(u8"--") && !word.value_token.has_value()) {
-                return reject(String(u8"missing value for ") + spelling);
-            }
+            // A name that is not declared is the more specific fact: only a declared option can be missing its
+            // value, so `--bogus` at the end of a line reports an unknown name (GNU's precedence), never a value it
+            // was never going to accept (G6).
             if (word.parameter == nullptr) {
                 return reject(String(u8"unknown parameter ") + spelling);
             }
@@ -619,11 +624,12 @@ ListingMetadata listingMetadata(const String& name, const std::function<Command*
             metadata.declaration_problem = declarationProblem(metadata.parameter_sets);
 
             // The output declaration is validated here as well, so a registered command cannot carry a table that
-            // can only produce unchecked results (C15). It is not cached: nothing reads an output before the run,
-            // and the run-time check reads the instance's own table (2.13).
+            // can only produce unchecked results (C15). It is cached beside the parameter sets: help and the
+            // machine-readable listing name an output's kind from it, and the run-time check still reads the
+            // instance's own table (2.13).
             if (metadata.declaration_problem.empty()) {
-                const std::vector<CommandOutput> outputs = probe->outputs();
-                metadata.declaration_problem             = outputDeclarationProblem(outputs);
+                metadata.outputs             = probe->outputs();
+                metadata.declaration_problem = outputDeclarationProblem(metadata.outputs);
             }
         }
         else {
@@ -2163,31 +2169,6 @@ vn::async::Task<CommandResult> CommandManager::executeCommandLineAsync(const Str
         return runGuarded([]() -> vn::async::Task<CommandResult> { co_return failedResult(translate("appfw", "No command was given.")); });
     }
 
-    // `help [command]` is a HOST query, not a registry entry: it is answered here, from the registration
-    // cache, so it never instantiates a command (R9), never enters history and works before anything is
-    // registered. A command actually registered under the name `help` keeps the name and wins.
-    if (detail::equalsIgnoreCase(tokens.front(), u8"help") && !lookupRegisteredCommand(tokens.front()).has_value()) {
-        return runGuarded([this, tokens = std::move(tokens)]() -> vn::async::Task<CommandResult> {
-            if (tokens.size() >= 2) {
-                if (const std::optional<String> usage = commandUsage(tokens[1]); usage.has_value()) {
-                    co_return CommandResult(CommandStatus::Success, *usage);
-                }
-                co_return failedResult(formatQt(translate("appfw", "The command \"%1\" is not registered."), tokens[1]));
-            }
-
-            String index{ u8"usage: help [command]\ncommands: " };
-            bool   first_name = true;
-            for (const String& registered_name : names()) {
-                if (!first_name) {
-                    index += u8", ";
-                }
-                index += registered_name;
-                first_name = false;
-            }
-            co_return CommandResult(CommandStatus::Success, index);
-        });
-    }
-
     String name = std::move(tokens.front());
     tokens.erase(tokens.begin());
     return executeNamedCommand(std::move(name), CommandArguments(std::move(tokens)), target, /*prompt_missing=*/true);
@@ -2195,9 +2176,44 @@ vn::async::Task<CommandResult> CommandManager::executeCommandLineAsync(const Str
 
 vn::async::Task<CommandResult> CommandManager::executeNamedCommand(String name, CommandArguments args, const CommandTarget& target, bool prompt_missing)
 {
+    // `help [command]` is a HOST QUERY, not a registry entry: it is answered from the registration cache, so it never
+    // instantiates a command, enters history or runs an event. It belongs to the NAME entry, not the text entry, so a
+    // one-shot call reaches it exactly like a REPL line (G1/G2). A command actually registered under the name `help`
+    // keeps the name and wins.
+    if (detail::equalsIgnoreCase(name, u8"help") && !lookupRegisteredCommand(name).has_value()) {
+        return runGuarded([this, tokens = std::vector<String>(args.tokens().begin(), args.tokens().end())]() -> vn::async::Task<CommandResult> {
+            co_return helpResult(tokens);
+        });
+    }
+
     return runGuarded([this, name = std::move(name), args = std::move(args), target, prompt_missing]() mutable -> vn::async::Task<CommandResult> {
         co_return co_await executeRegisteredCommand(std::move(name), std::move(args), /*chain=*/{}, ChainScope::TopLevel, target, prompt_missing);
     });
+}
+
+CommandResult CommandManager::helpResult(std::span<const String> tokens) const
+{
+    if (!tokens.empty()) {
+        if (const std::optional<RegisteredCommandSnapshot> command = lookupRegisteredCommand(tokens.front()); command.has_value()) {
+            return CommandResult(CommandStatus::Success,
+                                 commandHelpText(command->canonical_name, command->description, command->parameter_sets, command->outputs));
+        }
+        // A name that does not resolve is a malformed query, not a missing command: the process entry answers it with
+        // the usage exit code, like every other name the caller got wrong.
+        return CommandResult(CommandStatus::InvalidArguments,
+                             formatQt(translate("appfw", "The command \"%1\" is not registered."), tokens.front()));
+    }
+
+    String index{ u8"usage: help [command]\ncommands: " };
+    bool   first_name = true;
+    for (const String& registered_name : names()) {
+        if (!first_name) {
+            index += u8", ";
+        }
+        index += registered_name;
+        first_name = false;
+    }
+    return CommandResult(CommandStatus::Success, index);
 }
 
 std::optional<CommandManager::RegisteredCommandSnapshot> CommandManager::lookupRegisteredCommand(const String& name) const
@@ -2211,7 +2227,11 @@ std::optional<CommandManager::RegisteredCommandSnapshot> CommandManager::lookupR
     RegisteredCommandSnapshot snapshot;
     snapshot.factory        = it->second.factory;
     snapshot.enabled        = it->second.enabled;
+    snapshot.canonical_name = it->first;
+    snapshot.group          = it->second.group;
+    snapshot.description    = it->second.description;
     snapshot.parameter_sets = it->second.parameter_sets;
+    snapshot.outputs        = it->second.outputs;
     return snapshot;
 }
 
@@ -2221,7 +2241,9 @@ CommandManager::executeRegisteredCommand(String name, CommandArguments args, std
 {
     const std::optional<RegisteredCommandSnapshot> registered = lookupRegisteredCommand(name);
     if (!registered.has_value()) {
-        co_return failedResult(refusalMessage(name, /*disabled=*/false));
+        // An unknown name is a malformed CALL, not a command that ran and failed: the process entry maps it to the
+        // usage exit code, and every host then reads one answer instead of re-checking the registry itself (G1).
+        co_return CommandResult(CommandStatus::InvalidArguments, refusalMessage(name, /*disabled=*/false));
     }
     // A command the user disabled is a different situation from a name that was never
     // registered: it can be re-enabled in the command manager.
@@ -2244,8 +2266,9 @@ CommandManager::executeRegisteredCommand(String name, CommandArguments args, std
     if (!args.tokens().empty()) {
         const String& first = args.tokens().front();
         if (first == u8"--help" || first == u8"-h") {
-            const std::optional<String> usage = commandUsage(name);
-            co_return CommandResult(CommandStatus::Success, usage.value_or(refusalMessage(name, /*disabled=*/false)));
+            co_return CommandResult(CommandStatus::Success,
+                                    commandHelpText(registered->canonical_name, registered->description,
+                                                    registered->parameter_sets, registered->outputs));
         }
     }
 
@@ -2900,6 +2923,7 @@ bool CommandManager::registerCommand(TypeId command_class, String name, std::fun
         entry.flags          = metadata.flags;
         entry.requirements   = std::move(metadata.requirements);
         entry.parameter_sets = std::move(metadata.parameter_sets);
+        entry.outputs        = std::move(metadata.outputs);
         entry.enabled        = enabled;
         if (!d->registry.emplace(std::move(name), std::move(entry)).second) {
             return false;
@@ -3092,6 +3116,16 @@ std::optional<std::vector<CommandParameterSet>> CommandManager::commandParameter
         return std::nullopt;
     }
     return it->second.parameter_sets;
+}
+
+std::optional<std::vector<CommandOutput>> CommandManager::commandOutputs(const String& name) const
+{
+    std::lock_guard<std::mutex> lock(d->registry_mutex);
+    const auto                  it = d->registry.find(d->resolveName(name));
+    if (it == d->registry.end()) {
+        return std::nullopt;
+    }
+    return it->second.outputs;
 }
 
 std::optional<String> CommandManager::canonicalName(const String& name) const
@@ -3308,6 +3342,7 @@ std::vector<CommandInfo> CommandManager::commandInfos() const
         info.enabled        = entry.second.enabled;
         info.requirements   = entry.second.requirements;
         info.parameter_sets = entry.second.parameter_sets;
+        info.outputs        = entry.second.outputs;
         index_by_name.emplace(info.name, result.size());
         result.push_back(std::move(info));
     }

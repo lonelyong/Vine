@@ -898,7 +898,7 @@ TEST_F(CommandArgumentsManagerTest, InvalidInvocationsNeverCreateACommand)
         { u8"declared_probe corners 0,0,0", u8"missing required parameter --second" },
         { u8"declared_probe -z 1 2 3", u8"unknown parameter -z" },
         { u8"declared_probe --length", u8"missing value for --length" },
-        { u8"declared_probe --bogus", u8"missing value for --bogus" },
+        { u8"declared_probe --bogus", u8"unknown parameter --bogus" },
         { u8"declared_probe -u", u8"missing value for -u" },
         { u8"declared_probe -z", u8"unknown parameter -z" },
     };
@@ -1307,14 +1307,17 @@ TEST_F(CommandArgumentsManagerTest, HelpLineAnswersTheUsageOrTheIndex)
     const auto usage = manager->executeCommandLineAsync(u8"help declared_probe").result();
     ASSERT_EQ(usage.status(), vn::appfw::CommandStatus::Success);
     EXPECT_NE(usage.message().as_std_str().find("usage: declared_probe"), std::string::npos);
+    EXPECT_NE(usage.message().as_std_str().find("arguments:"), std::string::npos)
+        << "help renders the declaration, not only its usage line";
 
     const auto index = manager->executeCommandLineAsync(u8"help").result();
     ASSERT_EQ(index.status(), vn::appfw::CommandStatus::Success);
     EXPECT_NE(index.message().as_std_str().find("args_probe"), std::string::npos);
     EXPECT_NE(index.message().as_std_str().find("declared_probe"), std::string::npos);
 
+    // A name that does not resolve is a malformed query: the same InvalidArguments a call to that name answers.
     const auto unknown = manager->executeCommandLineAsync(u8"help no_such_command").result();
-    EXPECT_EQ(unknown.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_EQ(unknown.status(), vn::appfw::CommandStatus::InvalidArguments);
     EXPECT_NE(unknown.message().as_std_str().find("no_such_command"), std::string::npos);
 
     EXPECT_EQ(manager->historyCount(), 0) << "help 从不执行命令";

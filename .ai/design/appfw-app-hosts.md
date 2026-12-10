@@ -143,7 +143,7 @@ The resolved profiles today and next:
 
 ### 2.11 One product identity, a name per front end (G1, G6)
 
-- What: `vntest` and `vntest-cli` are one product. Both use `AppConfig::name = "Vine"` (process identity and data directory) and both declare `AppConfig::product_id = "vntest"` (one product plugin root); they differ only in `AppInfo::name` - `"Vine Test"` and `"Vine Test CLI"` - which is the display name and the `--version` line. `meshstudio` uses the same process identity and declares its own id. Every front end shares `installed.d`, plugin data and the user preference. The shared facts live in one unit under `src/apps/common`: `apps::productConfig()` fills the process name, the build's version, copyright, licence, links, credits, the shell's about logo and the standard build facts (`apps::buildFacts()`); `apps::buildKind()` and `apps::crashIdentityLine()` are the same facts for the crash report. The standard boot is there too: `apps::runGuiFrontEnd()` / `apps::runCliFrontEnd()` install the crash identity and the logging policy and run the host, so a front end is a declaration plus one call (`apps-product-template.md`). Each front end supplies only its display name, its description and - read from the build, never written again - its product id (`apps::kProductId`, §2.10 / N12).
+- What: `vntest` and `vntest-cli` are one product. Both use `AppConfig::name = "Vine"` (process identity and data directory) and both declare `AppConfig::product_id = "vntest"` (one product plugin root); they differ only in `AppInfo::name` - `"Vine Test"` and `"Vine Test CLI"` - which is the display name and the `--version` line. `meshstudio` uses the same process identity and declares its own id. Every front end shares `installed.d`, plugin data and the user preference. The shared facts live in one unit under `src/apps/common`: `apps::productConfig()` fills the process name, the build's version, copyright, licence, links, credits, the shell's about logo and the standard build facts (`apps::buildFacts()`); `apps::buildKind()` and `apps::crashIdentityLine()` are the same facts for the crash report. The standard boot is there too: `apps::runGuiFrontEnd()` / `apps::runCliFrontEnd()` install the crash identity and the logging policy and run the host, so a front end is a declaration plus one call (`apps-product-template.md`). The console front end installs its log sink and level BEFORE constructing the host, because `Application::initialize()` already logs the language decision; the GUI front end installs its file sink after construction because the data directory is a boot product (`app-vntest-cli.md` F9). Each front end supplies only its display name, its description and - read from the build, never written again - its product id (`apps::kProductId`, §2.10 / N12).
 - Why: a plugin installed once should be visible to every front end of its product, so the id cannot be per-executable; a user who disables a plugin in the GUI should not have to disable it again in the CLI. The executable still has to say which front end it is, and that is a display name, not an id. Two mains setting the same version and links is two answers to one question (G1).
 - Boundary: another product (an OEM build, `meshstudio`) declares a different id and changes `AppConfig::name` if it needs its own data; the framework does not special-case the CLI.
 
@@ -274,7 +274,7 @@ The resolved profiles today and next:
 ### 3.1.5 F5 CLI host
 
 - **Behaviour**: `CliApplication` serves an intent in `started()` (after the plugin load and after the startup progress sink is closed), dispatches one command or the REPL, maps the result to an exit code, and exits. `main` answers `--version` / `--help` before constructing an application.
-- **Constraints** (C5, C6, C8, C9): console subsystem; `argv` not re-tokenised; `--json` for framework queries only; no separate command hierarchy.
+- **Constraints** (C5, C6, C8, C9): console subsystem; `argv` not re-tokenised; `--json` for a query or a command result (not the REPL); no separate command hierarchy.
 - **Requirements** (R6, R8, R9): pre-boot version/help; explicit exit codes; `--` ends options.
 - **Acceptance** (T7, T8, T10, T13): command dispatch, exit codes, argv separation, SIGINT.
 - **Caveats** (N4, N5): one app per process; default ReadOnly config. SIGINT cancellation is `app-vntest-cli.md` F8 and is implemented by the CLI's own watcher (the framework keeps no signal handling).
@@ -289,7 +289,7 @@ The resolved profiles today and next:
 
 ### 3.1.7 F7 CLI queries
 
-- **Behaviour**: `--version` and `--help` print and return before an application exists; `--list-plugins` and `--list-commands` boot, read ReadOnly config, and print one table or one JSON document. `--list-commands` prints each command's generated usage and its requirements, and the current availability with a reason.
+- **Behaviour**: `--version` and `--help` print and return before an application exists; `--list-plugins` and `--list-commands` boot, read ReadOnly config, and print one table or one JSON document. `--list-commands` prints each command's generated usage and its requirements, and the current availability with a reason; its JSON document additionally carries the declared `parameter_sets` (kind, position, required, typed default, choices, constraint) and `outputs`, versioned by `schema`.
 - **Constraints** (C9): `--json` is one document; logs and progress on stderr.
 - **Requirements** (R6, R14, R19): no data directory for version/help; valid JSON for list queries; requirements and availability are in the listing.
 - **Acceptance** (T8, T15, T19).
@@ -692,7 +692,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 - How it fails: `--json` parses a stream where a command printed human text or progress.
 - How to detect it: the output is not one JSON document.
-- How to prevent it: `--json` only for framework queries; logs and progress on stderr; command-level payloads are backlog.
+- How to prevent it: `--json` moves every human text channel to stderr and writes one document for every status; a command's machine payload is its declared `outputs`, never its text.
 
 ### 6.14 A shared plugin depends on a product plugin
 

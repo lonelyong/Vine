@@ -10,7 +10,6 @@ Empty.
 
 | # | Item | What | Trigger | Source |
 | --- | --- | --- | --- | --- |
-| T1 | Command-level JSON | A `--json` result document for a command run: status, message and every declared output as `{name, kind, value}` in its canonical form (`CommandResult::outputs()`). `CommandResult::data()` stays an opaque host payload and is never serialised. | A consumer needs machine-readable command output rather than human text. | `../design/app-vntest-cli.md` §5.1, §6.10; `../design/appfw-command-arguments.md` F15 |
 | T3 | External subcommand executables | Resolve `vntest-cli-<name>` from `PATH` when `<name>` is not a registered command, and pass the remaining tokens to it. The process is not a `Command`: it has no declaration, availability answer or history entry. | A command must ship outside the plugin tree or in another language. | `../design/app-vntest-cli.md` §1.3 |
 | T5 | `AppfwCore` / `AppfwGui` split | Separate the headless managers and command layer from the Qt widgets layer so the CLI does not link `vn::Graphics` and `vn::Windowing`. | CLI package size or startup time exceeds the measured budget, or a headless-only platform cannot ship the full library. | `../design/appfw-app-hosts.md` §9.2 |
 | T7 | Config file lock | Serialise concurrent writers (GUI and a `--save-config` CLI) or merge atomically; ReadOnly is the current mitigation. | A lost update is observed when two front ends write the shared configuration. | `../design/appfw-app-hosts.md` §6.8 |

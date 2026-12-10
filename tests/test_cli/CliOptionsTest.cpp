@@ -62,13 +62,13 @@ TEST(CliOptionsTest, QueryOptionsAreExclusive)
     EXPECT_FALSE(parse({ "--version", "--help" }).ok);
 }
 
-TEST(CliOptionsTest, JsonIsOnlyForFrameworkQueries)
+TEST(CliOptionsTest, JsonIsForQueriesAndCommandRuns)
 {
     EXPECT_TRUE(parse({ "--json", "--list-plugins" }).ok);
     EXPECT_TRUE(parse({ "--json", "--version" }).ok);
+    EXPECT_TRUE(parse({ "--json", "list_commands" }).ok);
     EXPECT_FALSE(parse({ "--json", "--help" }).ok);
-    EXPECT_FALSE(parse({ "--json", "list_commands" }).ok);
-    EXPECT_FALSE(parse({ "--json" }).ok);
+    EXPECT_FALSE(parse({ "--json" }).ok) << "the interactive shell is text, not a document";
 }
 
 TEST(CliOptionsTest, NoPluginsConflictsWithPluginSelection)
@@ -92,9 +92,12 @@ TEST(CliOptionsTest, SaveConfigConflictsWithListQueries)
     EXPECT_TRUE(parse({ "--save-config", "list_commands" }).ok);
 }
 
-TEST(CliOptionsTest, QuietAndVerboseConflict)
+TEST(CliOptionsTest, LogLevelsAreExclusive)
 {
     EXPECT_FALSE(parse({ "--quiet", "--verbose", "list_commands" }).ok);
+    EXPECT_FALSE(parse({ "--quiet", "--debug", "list_commands" }).ok);
+    EXPECT_FALSE(parse({ "--verbose", "--debug", "list_commands" }).ok);
+    EXPECT_TRUE(parse({ "--debug", "list_commands" }).ok);
 }
 
 TEST(CliOptionsTest, FirstNonOptionIsTheCommandAndTheRestAreVerbatim)

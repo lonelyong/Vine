@@ -104,6 +104,14 @@ add_test(NAME meshstudio_cli_convert
         -DOUT_STL=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_convert_out.stl
         -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioConvert.cmake)
 
+# F2/T6: a successful open names the document it created in the result (`document`, `type` outputs), which is the
+# CLI's answer to "what did the open produce" - the command declares it, the CLI only renders it.
+add_test(NAME meshstudio_cli_open_mesh_reports_the_document
+    COMMAND ${CMAKE_COMMAND}
+        -DCLI=$<TARGET_FILE:MeshStudioCli>
+        -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_open_in.obj
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioOpen.cmake)
+
 # The generation help is generated from the declaration, so a new step appears in it without a second list: this
 # pins that the batch chain is part of what the command says about itself.
 add_test(NAME meshstudio_cli_convert_usage COMMAND $<TARGET_FILE:MeshStudioCli> convert --help)

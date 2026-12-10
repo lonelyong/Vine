@@ -16,9 +16,12 @@ namespace meshstudio
  * - The command is the shared surface of the operation: the same body runs from the GUI command palette
  *   and from `meshstudio-cli convert a.obj b.stl`, because it takes paths rather than a document.
  * - The output format defaults to the one the output extension names; `--format` overrides it, and
- *   `--encoding text` asks for a text variant where the format offers both.
+ *   `--encoding text` asks for a text variant where the format offers both - a format without one refuses
+ *   the text value instead of ignoring it.
  * - `--simplify <ratio>` and `--normals <none|smooth|flat>` are the batch composition of the document
  *   commands: they run the SAME operations, in the fixed order simplify then normals, on the loaded model.
+ * - The success result names what it wrote: `output` (the path) and `format` (the format the run resolved,
+ *   which is the extension's answer when `--format` is omitted).
  * - It declares no target requirement, so it is available in a console host with no document open.
  */
 class ConvertCommand : public vn::appfw::Command

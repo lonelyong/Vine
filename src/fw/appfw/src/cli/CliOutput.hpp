@@ -100,10 +100,13 @@ VN_APPFW_API String cliCommandListText(const CliListingContext& context, std::sp
  * @brief Formats the command listing as one JSON document.
  *
  * @details
- * - The schema is stable: `product`, `product_id`, `host { kind, capabilities }`, `commands []`. Each command carries
- *   name, group, description, owner, aliases, enabled, the generated `usage` text, flags, requirements
- *   (`needs_document`, `needs_view`, `document_types`, `host_capabilities`, `interactive`) and availability
- *   (`available`, `reason`, `detail`).
+ * - The schema is stable and versioned (`schema`): `product`, `product_id`, `host { kind, capabilities }`,
+ *   `commands []`. Each command carries name, group, description, owner, aliases, enabled, the generated `usage`
+ *   text, flags, the DECLARATION (`parameter_sets` and `outputs`) and requirements (`needs_document`, `needs_view`,
+ *   `document_types`, `host_capabilities`, `interactive`) and availability (`available`, `reason`, `detail`).
+ * - `parameter_sets` is the machine schema of the grammar: each set names its parameters with kind, position,
+ *   required, typed default, choices, description, label, file policy and constraint. A consumer reads it instead
+ *   of parsing the human `usage` line.
  *
  * @param context Facts printed in the header.
  * @param rows Commands to list.
@@ -120,13 +123,43 @@ VN_APPFW_API String cliCommandListJson(const CliListingContext& context, std::sp
  * - Then one `name: value` line per declared output, in the order the command produced them, with the value's
  *   canonical text (CommandValue::toString()). A successful command that produced no message and no output renders as
  *   an empty string, exactly as results rendered before declared outputs existed.
- * - This is the HUMAN rendering. A machine-readable document is backlog (`.ai/backlog/appfw-cli.md` T1), and
- *   `CommandResult::data()` is never part of either channel.
+ * - This is the HUMAN rendering; cliResultJson() is the machine one. `CommandResult::data()` is never part of
+ *   either channel.
  *
  * @param result Result to render.
  * @return The text block, ending with a newline; empty when there is nothing to say.
  */
 VN_APPFW_API String cliResultText(const CommandResult& result);
+
+/**
+ * @brief Formats a command result as one JSON document.
+ *
+ * @details
+ * - The shape is stable and versioned (`schema`): `status`, `message` and `outputs []`, where an output is
+ *   `{name, kind, value}`.
+ * - The DECLARATION is the contract: outputs are rendered in declaration order, and each value's kind is the
+ *   declared kind, never inferred from the value. A result is validated against its declaration before it reaches
+ *   the caller, so a produced value the declaration does not name cannot appear here.
+ * - `CommandResult::data()` is never serialised: it is an opaque host payload with no contract.
+ *
+ * @param result   Result to render.
+ * @param declared Outputs the command declares; empty when it declares none.
+ * @return One compact JSON document.
+ */
+VN_APPFW_API String cliResultJson(const CommandResult& result, std::span<const CommandOutput> declared);
+
+/**
+ * @brief Writes cliResultJson() to stdout as the process's only document.
+ *
+ * @details
+ * - Unlike cliPrintResult(), the document goes to stdout for EVERY status: under a format flag the answer is the
+ *   document and the exit code carries success or failure. Human text a command painted moves to stderr (see
+ *   ConsoleUserIO::setResultToStderr()).
+ *
+ * @param result   Result to write.
+ * @param declared Outputs the command declares.
+ */
+VN_APPFW_API void cliPrintResultJson(const CommandResult& result, std::span<const CommandOutput> declared);
 
 /**
  * @brief Writes cliResultText() to stdout on success and to stderr otherwise.

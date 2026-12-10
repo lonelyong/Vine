@@ -16,24 +16,24 @@
         <translation>  输入 list_commands 查看所有命令</translation>
     </message>
     <message>
+        <source>Text to match in a command name, alias, group or description (case-insensitive)</source>
+        <translation>按命令名、别名、分组或描述过滤（不区分大小写）</translation>
+    </message>
+    <message>
         <source>  [disabled]</source>
         <translation>  [已禁用]</translation>
     </message>
     <message>
-        <source> (</source>
-        <translation>（</translation>
+        <source>No command is registered</source>
+        <translation>没有已注册的命令</translation>
     </message>
     <message>
-        <source>)</source>
-        <translation>）</translation>
+        <source>No command matches &apos;</source>
+        <translation>没有匹配 &apos;</translation>
     </message>
     <message>
         <source>, </source>
         <translation>、</translation>
-    </message>
-    <message>
-        <source>. Use a unique name instead.</source>
-        <translation>。请改用唯一的名字。</translation>
     </message>
     <message>
         <source>About</source>
@@ -120,10 +120,6 @@
         <translation>文档管理器</translation>
     </message>
     <message>
-        <source>Document title or type id (leave empty to cancel): </source>
-        <translation>文档标题或类型 id（留空取消）：</translation>
-    </message>
-    <message>
         <source>Flat</source>
         <translation>平面</translation>
     </message>
@@ -168,12 +164,52 @@
         <translation>这个名字对应多份文档：</translation>
     </message>
     <message>
+        <source>. Use the number or a unique name instead.</source>
+        <translation>。请改用序号或唯一名称。</translation>
+    </message>
+    <message>
+        <source>Document number (as listed by list_documents), title, or type id</source>
+        <translation>文档序号（见 list_documents）、标题或类型 id</translation>
+    </message>
+    <message>
+        <source>Document number, title or type id (leave empty to cancel): </source>
+        <translation>文档序号、标题或类型 id（留空取消）：</translation>
+    </message>
+    <message>
+        <source>No document number </source>
+        <translation>没有编号为 </translation>
+    </message>
+    <message>
+        <source> is open. </source>
+        <translation> 的文档。 </translation>
+    </message>
+    <message>
         <source>No document has the title or type id “</source>
         <translation>没有标题或类型 id 为“</translation>
     </message>
     <message>
+        <source>Text to match in a document title or type id (case-insensitive)</source>
+        <translation>按文档标题或类型 id 过滤（不区分大小写）</translation>
+    </message>
+    <message>
+        <source>The document manager is not ready</source>
+        <translation>文档管理器尚未就绪</translation>
+    </message>
+    <message>
+        <source>No document is current</source>
+        <translation>当前没有文档</translation>
+    </message>
+    <message>
+        <source>  [modified]</source>
+        <translation>  [已修改]</translation>
+    </message>
+    <message>
         <source>No document is open</source>
         <translation>当前没有打开的文档</translation>
+    </message>
+    <message>
+        <source>No document matches &apos;</source>
+        <translation>没有匹配 &apos;</translation>
     </message>
     <message>
         <source>No render backend is registered</source>
@@ -250,10 +286,6 @@
     <message>
         <source>Switch failed: the document is no longer open</source>
         <translation>切换失败：文档已不在打开集合中</translation>
-    </message>
-    <message>
-        <source>Switch the current document by title or type id</source>
-        <translation>按标题或类型 id 切换当前文档</translation>
     </message>
     <message>
         <source>The application is not ready</source>
@@ -486,6 +518,146 @@
     <message>
         <source>Save the current document to a new file</source>
         <translation>将当前文档保存到新文件</translation>
+    </message>
+    <message>
+        <source>true</source>
+        <translation>是</translation>
+    </message>
+    <message>
+        <source>false</source>
+        <translation>否</translation>
+    </message>
+    <message>
+        <source>Text to match in a configuration key or label (case-insensitive)</source>
+        <translation>按配置键或标签过滤（不区分大小写）</translation>
+    </message>
+    <message>
+        <source>The configuration is not ready</source>
+        <translation>配置尚未就绪</translation>
+    </message>
+    <message>
+        <source>No setting is registered</source>
+        <translation>没有已注册的配置项</translation>
+    </message>
+    <message>
+        <source>No setting matches &apos;</source>
+        <translation>没有匹配 &apos;</translation>
+    </message>
+    <message>
+        <source>List the configuration keys and their values</source>
+        <translation>列出配置键及其当前值</translation>
+    </message>
+    <message>
+        <source>List the open documents</source>
+        <translation>列出已打开的文档</translation>
+    </message>
+    <message>
+        <source>Text to match in a document type id, name or description (case-insensitive)</source>
+        <translation>按文档类型 id、名称或描述过滤（不区分大小写）</translation>
+    </message>
+    <message>
+        <source>  [new]</source>
+        <translation>  [可新建]</translation>
+    </message>
+    <message>
+        <source>  [open-only]</source>
+        <translation>  [仅可打开]</translation>
+    </message>
+    <message>
+        <source>No document type is registered</source>
+        <translation>没有已注册的文档类型</translation>
+    </message>
+    <message>
+        <source>No document type matches &apos;</source>
+        <translation>没有匹配 &apos;</translation>
+    </message>
+    <message>
+        <source>List the registered document types</source>
+        <translation>列出已注册的文档类型</translation>
+    </message>
+    <message>
+        <source>Text to match in a plugin name or description (case-insensitive)</source>
+        <translation>按插件名称或描述过滤（不区分大小写）</translation>
+    </message>
+    <message>
+        <source>The plugin manager is not ready</source>
+        <translation>插件管理器尚未就绪</translation>
+    </message>
+    <message>
+        <source>No plugin is installed</source>
+        <translation>没有已安装的插件</translation>
+    </message>
+    <message>
+        <source>No plugin matches &apos;</source>
+        <translation>没有匹配 &apos;</translation>
+    </message>
+    <message>
+        <source>List the plugins and their state</source>
+        <translation>列出插件及其状态</translation>
+    </message>
+    <message>
+        <source>unavailable</source>
+        <translation>不可用</translation>
+    </message>
+    <message>
+        <source>shadowed</source>
+        <translation>被覆盖</translation>
+    </message>
+    <message>
+        <source>discovered</source>
+        <translation>已发现</translation>
+    </message>
+    <message>
+        <source>loaded</source>
+        <translation>已加载</translation>
+    </message>
+    <message>
+        <source>skipped by host</source>
+        <translation>被宿主跳过</translation>
+    </message>
+    <message>
+        <source>denied by policy</source>
+        <translation>被策略拒绝</translation>
+    </message>
+    <message>
+        <source>disabled by policy</source>
+        <translation>被策略禁用</translation>
+    </message>
+    <message>
+        <source>disabled by user</source>
+        <translation>被用户禁用</translation>
+    </message>
+    <message>
+        <source>blocked by a dependency</source>
+        <translation>依赖未满足</translation>
+    </message>
+    <message>
+        <source>Text to match in a task title or stage (case-insensitive)</source>
+        <translation>按任务标题或阶段过滤（不区分大小写）</translation>
+    </message>
+    <message>
+        <source>(unnamed task)</source>
+        <translation>（未命名任务）</translation>
+    </message>
+    <message>
+        <source>No task is running</source>
+        <translation>没有正在运行的任务</translation>
+    </message>
+    <message>
+        <source>No task matches &apos;</source>
+        <translation>没有匹配 &apos;</translation>
+    </message>
+    <message>
+        <source>List the running tasks</source>
+        <translation>列出正在运行的任务</translation>
+    </message>
+    <message>
+        <source>Show the current document</source>
+        <translation>显示当前文档</translation>
+    </message>
+    <message>
+        <source>Switch the current document by number, title or type id</source>
+        <translation>按序号、标题或类型 id 切换当前文档</translation>
     </message>
 </context>
 </TS>

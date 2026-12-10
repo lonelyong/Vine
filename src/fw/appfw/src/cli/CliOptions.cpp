@@ -196,6 +196,10 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
             invocation.verbose = true;
             continue;
         }
+        if (token == u8"--debug") {
+            invocation.debug = true;
+            continue;
+        }
         if (token == u8"--non-interactive") {
             invocation.non_interactive = true;
             continue;
@@ -282,14 +286,14 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
         invocation.intent = CliIntent::Repl;
     }
 
-    if (invocation.quiet && invocation.verbose) {
-        return usageError(String(u8"'--quiet' and '--verbose' cannot be combined"));
+    if (static_cast<int>(invocation.quiet) + static_cast<int>(invocation.verbose) + static_cast<int>(invocation.debug) > 1) {
+        return usageError(String(u8"'--quiet', '--verbose' and '--debug' cannot be combined"));
     }
     if (invocation.json && invocation.intent == CliIntent::Help) {
         return usageError(String(u8"'--json' is not valid with '--help'"));
     }
-    if (invocation.json && (invocation.intent == CliIntent::RunCommand || invocation.intent == CliIntent::Repl)) {
-        return usageError(String(u8"'--json' is only valid for a framework query"));
+    if (invocation.json && invocation.intent == CliIntent::Repl) {
+        return usageError(String(u8"'--json' is not valid with the interactive shell"));
     }
     if (invocation.no_plugins && (!invocation.allow_plugins.empty() || !invocation.plugin_dir.empty())) {
         return usageError(String(u8"'--no-plugins' cannot be combined with '--plugins' or '--plugin-dir'"));
@@ -393,7 +397,7 @@ String cliHelpText(const String& program)
     text += "  -v, --version              Show the product and framework version and exit\n";
     text += "      --list-commands        List every registered command with its requirements and availability\n";
     text += "      --list-plugins         List every discovered plugin with its state, domain and scope\n";
-    text += "      --json                 Print a framework query as one JSON document\n";
+    text += "      --json                 Print a framework query or a command result as one JSON document\n";
     text += "      --no-plugins           Load no plugins in this run\n";
     text += "      --plugins <names>      Load only these plugin roots (comma separated; dependencies are pulled in)\n";
     text += "      --skip-plugin <name>   Skip one plugin in this run (repeatable)\n";
@@ -403,9 +407,12 @@ String cliHelpText(const String& program)
     text += "      --save-config          Write the configuration on exit (commands only)\n";
     text += "      --non-interactive      Refuse commands that need user input\n";
     text += "      --on-quit <when>       What a quit request does while work runs: cancel (130/143) or wait\n";
-    text += "      --quiet                Log warnings and errors only\n";
-    text += "      --verbose              Log debug messages\n";
+    text += "      --quiet                Log errors only\n";
+    text += "      --verbose              Log informational messages (the default is warnings and errors only)\n";
+    text += "      --debug                Log debug messages\n";
     text += "      --                     End global options; the next token is the command\n";
+    text += "\n";
+    text += "Global options come before the command; everything after the command name belongs to the command.\n";
     text += "\n";
     text += "Without a command, an interactive shell starts when stdin is a terminal.\n";
     text += "\n";

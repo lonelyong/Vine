@@ -359,8 +359,99 @@ TEST(CliApplicationTest, TextCommandRunsHeadless)
 
     const RunOutcome outcome = runCli({ "--no-config", "list_commands" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
-    EXPECT_NE(outcome.out.find("show_commands"), std::string::npos);
     EXPECT_NE(outcome.out.find("list_commands"), std::string::npos);
+    EXPECT_EQ(outcome.out.find("show_commands"), std::string::npos)
+        << "a command whose declaration needs Widgets is not part of this host's vocabulary";
+}
+
+TEST(CliApplicationTest, ListCommandsFiltersAndHidesTheHostsUnsupportedCommands)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome filtered = runCli({ "--no-config", "list_commands", "document" });
+    EXPECT_EQ(filtered.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(filtered.out.find("open_document"), std::string::npos);
+    EXPECT_EQ(filtered.out.find("list_commands"), std::string::npos) << "the filter is applied, not only the host rule";
+
+    const RunOutcome empty = runCli({ "--no-config", "list_commands", "definitely_not_a_command" });
+    EXPECT_EQ(empty.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(empty.out.find("No command matches"), std::string::npos);
+}
+
+TEST(CliApplicationTest, ListTextCommandsQueryTheHeadlessHost)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome plugins = runCli({ "--no-config", "list_plugins" });
+    EXPECT_EQ(plugins.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(plugins.out.find("app_shell"), std::string::npos);
+
+    const RunOutcome types = runCli({ "--no-config", "list_document_types" });
+    EXPECT_EQ(types.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(types.out.find("demo"), std::string::npos);
+
+    const RunOutcome config = runCli({ "--no-config", "list_config" });
+    EXPECT_EQ(config.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(config.out.find("general.language"), std::string::npos);
+
+    const RunOutcome tasks = runCli({ "--no-config", "list_tasks" });
+    EXPECT_EQ(tasks.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(tasks.out.find("No task is running"), std::string::npos);
+}
+
+TEST(CliApplicationTest, ListDocumentsReportsTheCurrentDocument)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    int              save_calls = 0;
+    const RunOutcome outcome    = runCli({ "--no-config", "list_documents" }, [&save_calls](fw::Application& app) {
+        ASSERT_TRUE(installTestDocument(app, true, true, false, save_calls));
+    });
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(outcome.out.find("Test document"), std::string::npos);
+    EXPECT_NE(outcome.out.find("test_document"), std::string::npos);
+    EXPECT_NE(outcome.out.find("1. Test document"), std::string::npos) << "the row carries the switchable number";
+    EXPECT_NE(outcome.out.find("*"), std::string::npos) << "the current document is marked";
+}
+
+TEST(CliApplicationTest, CurrentDocumentReportsTheNumberedCurrentOne)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    int              save_calls = 0;
+    const RunOutcome with_one   = runCli({ "--no-config", "current_document" }, [&save_calls](fw::Application& app) {
+        ASSERT_TRUE(installTestDocument(app, true, true, false, save_calls));
+    });
+    EXPECT_EQ(with_one.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(with_one.out.find("1. Test document"), std::string::npos);
+
+    const RunOutcome none = runCli({ "--no-config", "current_document" });
+    EXPECT_EQ(none.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(none.out.find("No document is current"), std::string::npos);
+}
+
+TEST(CliApplicationTest, SwitchDocumentAcceptsTheListedNumberOrATitle)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    int              save_calls = 0;
+    const auto       two_documents = [&save_calls](fw::Application& app) {
+        ASSERT_TRUE(installTestDocument(app, true, true, false, save_calls));
+        ASSERT_NE(app.documentManager()->create(u8"test_document"), nullptr);
+    };
+
+    const RunOutcome by_number = runCli({ "--no-config", "switch_document", "2" }, two_documents);
+    EXPECT_EQ(by_number.code, static_cast<int>(fw::CliExitCode::Success));
+
+    const RunOutcome out_of_range = runCli({ "--no-config", "switch_document", "9" }, two_documents);
+    EXPECT_EQ(out_of_range.code, static_cast<int>(fw::CliExitCode::NotApplicable));
+    EXPECT_NE(out_of_range.err.find("No document number 9"), std::string::npos);
+
+    int              one_save = 0;
+    const RunOutcome by_title = runCli({ "--no-config", "switch_document", "Test document" }, [&one_save](fw::Application& app) {
+        ASSERT_TRUE(installTestDocument(app, true, true, false, one_save));
+    });
+    EXPECT_EQ(by_title.code, static_cast<int>(fw::CliExitCode::Success));
 }
 
 TEST(CliApplicationTest, UnknownCommandIsAUsageError)
@@ -369,7 +460,7 @@ TEST(CliApplicationTest, UnknownCommandIsAUsageError)
 
     const RunOutcome outcome = runCli({ "--no-config", "definitely_not_a_command" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
-    EXPECT_NE(outcome.err.find("unknown command"), std::string::npos);
+    EXPECT_NE(outcome.err.find("is not registered"), std::string::npos);
 }
 
 TEST(CliApplicationTest, NonInteractiveCommandWithMissingParametersIsAUsageError)
@@ -405,6 +496,25 @@ TEST(CliApplicationTest, CommandHelpIsSuccess)
     EXPECT_NE(outcome.out.find("usage: test_createbox"), std::string::npos);
     EXPECT_NE(outcome.out.find("<length:number>"), std::string::npos);
     EXPECT_NE(outcome.out.find("corners"), std::string::npos) << "usage 要列出每个参数集";
+    EXPECT_NE(outcome.out.find("arguments:"), std::string::npos) << "the positional table follows the usage";
+    EXPECT_NE(outcome.out.find("按长宽高"), std::string::npos) << "the declared description is the row's text";
+}
+
+TEST(CliApplicationTest, HelpCommandAnswersTheSameTextAsTheHelpOption)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    // `help <command>` is a host query on the NAME entry, so a one-shot call reaches the same generated text as
+    // `<command> --help`; it never instantiates the command.
+    const RunOutcome viaQuery = runCli({ "--no-config", "help", "test_createbox" });
+    const RunOutcome viaFlag  = runCli({ "--no-config", "test_createbox", "--help" });
+    EXPECT_EQ(viaQuery.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_EQ(viaFlag.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_EQ(viaQuery.out, viaFlag.out);
+
+    const RunOutcome shortFlag = runCli({ "--no-config", "test_createbox", "-h" });
+    EXPECT_EQ(shortFlag.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_EQ(shortFlag.out, viaFlag.out);
 }
 
 TEST(CliApplicationTest, ListPluginsReportsLoadedSharedPlugins)

@@ -23,7 +23,13 @@ using vn::appfw::CommandAvailability;
 using vn::appfw::CommandAvailabilityReason;
 using vn::appfw::CommandFlags;
 using vn::appfw::CommandInfo;
+using vn::appfw::CommandOutput;
+using vn::appfw::CommandParameter;
+using vn::appfw::CommandParameterKind;
+using vn::appfw::CommandParameterSet;
 using vn::appfw::CommandRequirements;
+using vn::appfw::CommandResult;
+using vn::appfw::CommandStatus;
 using vn::appfw::HostCapability;
 using vn::appfw::HostKind;
 using vn::appfw::PluginDomain;
@@ -163,6 +169,25 @@ TEST(CliOutputTest, CommandJsonCarriesRequirementsAndAvailability)
     info.requirements.needs_view        = true;
     info.requirements.host_capabilities = HostCapability::Widgets;
 
+    CommandParameter length;
+    length.name        = u8"length";
+    length.kind        = CommandParameterKind::Integer;
+    length.position    = 0;
+    length.required    = true;
+    length.description = u8"Box length";
+
+    CommandParameter unit;
+    unit.name          = u8"unit";
+    unit.kind          = CommandParameterKind::Choice;
+    unit.choices       = { String(u8"mm"), String(u8"cm") };
+    unit.default_value = vn::appfw::CommandValue(String(u8"mm"));
+
+    CommandParameterSet set;
+    set.is_default  = true;
+    set.parameters  = { length, unit };
+    info.parameter_sets = { set };
+    info.outputs         = { CommandOutput{ String(u8"count"), CommandParameterKind::Integer } };
+
     CliCommandRow row;
     row.info         = info;
     row.flags        = CommandFlags::NeedsView;
@@ -173,10 +198,29 @@ TEST(CliOutputTest, CommandJsonCarriesRequirementsAndAvailability)
 
     const QJsonArray commands = root.value("commands").toArray();
     ASSERT_EQ(commands.size(), 1);
+    EXPECT_EQ(root.value("schema").toInt(), 1);
+
     const QJsonObject command = commands.at(0).toObject();
     EXPECT_EQ(command.value("name").toString(), QStringLiteral("open_model"));
     EXPECT_EQ(command.value("owner").toString(), QStringLiteral("meshstudio"));
     EXPECT_EQ(command.value("flags").toArray().size(), 1);
+
+    // The declaration is the machine schema: a consumer reads kinds, positions, defaults and choices here rather
+    // than parsing the human usage line.
+    const QJsonArray sets = command.value("parameter_sets").toArray();
+    ASSERT_EQ(sets.size(), 1);
+    const QJsonArray parameters = sets.at(0).toObject().value("parameters").toArray();
+    ASSERT_EQ(parameters.size(), 2);
+    EXPECT_EQ(parameters.at(0).toObject().value("kind").toString(), QStringLiteral("integer"));
+    EXPECT_TRUE(parameters.at(0).toObject().value("required").toBool());
+    EXPECT_EQ(parameters.at(1).toObject().value("kind").toString(), QStringLiteral("choice"));
+    EXPECT_EQ(parameters.at(1).toObject().value("default").toString(), QStringLiteral("mm"));
+    EXPECT_EQ(parameters.at(1).toObject().value("choices").toArray().size(), 2);
+
+    const QJsonArray outputs = command.value("outputs").toArray();
+    ASSERT_EQ(outputs.size(), 1);
+    EXPECT_EQ(outputs.at(0).toObject().value("name").toString(), QStringLiteral("count"));
+    EXPECT_EQ(outputs.at(0).toObject().value("kind").toString(), QStringLiteral("integer"));
 
     const QJsonObject requirements = command.value("requirements").toObject();
     EXPECT_EQ(requirements.value("document_types").toArray().size(), 1);
@@ -186,6 +230,33 @@ TEST(CliOutputTest, CommandJsonCarriesRequirementsAndAvailability)
     const QJsonObject availability = command.value("availability").toObject();
     EXPECT_FALSE(availability.value("available").toBool());
     EXPECT_EQ(availability.value("reason").toString(), QStringLiteral("needs-document"));
+}
+
+TEST(CliOutputTest, ResultJsonUsesTheDeclaredKindsAndOrder)
+{
+    CommandResult result{ CommandStatus::Success };
+    result.setOutput(u8"count", vn::appfw::CommandValue(7));
+    result.setOutput(u8"at", vn::appfw::CommandValue(vn::math::Point3d(1.0, 2.0, 3.0)));
+
+    // `note` is declared but not produced: an output is never required. The order follows the DECLARATION, and the
+    // kind decides the JSON type, never the value's storage.
+    const CommandOutput declared[]{ { String(u8"count"), CommandParameterKind::Integer },
+                                    { String(u8"at"), CommandParameterKind::Point3d },
+                                    { String(u8"note"), CommandParameterKind::String } };
+
+    const QJsonObject root = parseObject(vn::appfw::cliResultJson(result, declared));
+    EXPECT_EQ(root.value("schema").toInt(), 1);
+    EXPECT_EQ(root.value("status").toString(), QStringLiteral("success"));
+
+    const QJsonArray outputs = root.value("outputs").toArray();
+    ASSERT_EQ(outputs.size(), 2);
+    EXPECT_EQ(outputs.at(0).toObject().value("name").toString(), QStringLiteral("count"));
+    EXPECT_EQ(outputs.at(0).toObject().value("kind").toString(), QStringLiteral("integer"));
+    EXPECT_EQ(outputs.at(0).toObject().value("value").toInt(), 7);
+
+    const QJsonObject point = outputs.at(1).toObject().value("value").toObject();
+    EXPECT_DOUBLE_EQ(point.value("x").toDouble(), 1.0);
+    EXPECT_DOUBLE_EQ(point.value("z").toDouble(), 3.0);
 }
 
 TEST(CliOutputTest, EmptyListingsSaySo)

@@ -132,6 +132,14 @@
         <translation>写出前生成的法线</translation>
     </message>
     <message>
+        <source>No output format: the output path names none; pass --format</source>
+        <translation>没有输出格式：输出路径没有命名格式；请用 --format 指定</translation>
+    </message>
+    <message>
+        <source>This format has no text variant</source>
+        <translation>该格式没有文本变体</translation>
+    </message>
+    <message>
         <source>Unknown output format</source>
         <translation>未知的输出格式</translation>
     </message>

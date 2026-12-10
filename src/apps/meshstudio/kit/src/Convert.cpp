@@ -12,6 +12,11 @@
 namespace meshstudio::kit
 {
 
+vn::meshio::MeshFormat resolveFormat(const ConvertOptions& options)
+{
+    return options.format != vn::meshio::MeshFormat::Unknown ? options.format : vn::meshio::formatFromPath(options.output);
+}
+
 OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRange progress)
 {
     OperationResult result;
@@ -22,11 +27,13 @@ OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRan
         return result;
     }
 
-    const vn::meshio::MeshFormat format = options.format != vn::meshio::MeshFormat::Unknown ? options.format : vn::meshio::formatFromPath(options.output);
+    const vn::meshio::MeshFormat format = resolveFormat(options);
     if (format == vn::meshio::MeshFormat::Unknown) {
         result.ok      = false;
         result.changed = false;
-        result.message = vn::String(u8"no mesh format is named by the output path; pass --format");
+        // The kit names the fact it knows (no format) and nothing about a command line: `pass --format` is the
+        // command's vocabulary, and the command adds it (G2/G12).
+        result.message = vn::String(u8"no mesh format is named by the output path");
         return result;
     }
 
