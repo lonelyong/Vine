@@ -4380,3 +4380,30 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Numbers**: `test_vk` 306 (305 passed, 1 allocator-dependent skip); every gate green (comment blocks, api style,
   include hygiene, doc symbols, public docs, header symbols, export annotations, ai docs --strict, design docs, cross
   refs, backend abi 11u, lease announcement).
+
+## 2026-12-10 - the row takes the ref at its word, and the gate stops accepting a guard
+
+- **Withdrawn**: yesterday's "a row proves the ref" repair in `bindingsCurrent` (it compared the row's shape and its
+  offset/count against the live description and re-shaped on a mismatch). Reasons: (a) it cannot be completed - the VALUE
+  half (a program's text, a buffer's contents) is compared nowhere, so a byte rewrite under a rolled-back revision keeps
+  drawing the first value; (b) it made one contract answered two ways across five tables (`G1`) and paid one live read
+  per binding per frame (`G10`); (c) `Geometry::setRevision`'s @warning is the contract, and the repo's Contract-First
+  rule says a branch that only fires for a contract-violating caller is noise. What stays: the BOUNDS answer (`false`
+  when a description has more channel slots than the row - it cannot be indexed, so resolve) and `republish` shaping its
+  replacement from the description (one shape source, and the lease is the LIVE value's).
+- **Where the finding lives now**: `vk-backend.md` 2.5 says "a table takes the ref at its word" for all five tables;
+  §7 gains `D16` (the rejected repair and why); backlog `T106` (make a revision report always move forward - the only
+  place the hazard can be removed, and a documented answer change of a public verb). `graphics-content-lifecycle.md`
+  2.10 stays the SDK-side statement.
+- **The engine's guard**: `~RenderEngine` wrapped `announceDead()` in `if (lease_cell_ != nullptr)`, which the lease gate
+  accepted because `first_statement` reads up to the next depth-0 `;` and the guard's text was glued to the statement
+  after it. The cell is now minted by the constructor's INITIALISER LIST (so a constructed engine always has one), the
+  destructor states death as a plain first statement, and the gate requires the announcement to be the WHOLE statement
+  (`is_the_announcement`: no `{`, call at the end). Mutation: guarding `~Texture`'s announcement now reddens the gate;
+  before this it passed.
+- **`ContentRegistry::allocateHandle` is not `noexcept` any more**: it allocates a slot, so an OOM must reach the content
+  object's constructor and be refused there, not terminate the process inside a `noexcept` promise (the public
+  `allocate<Tag>()` never claimed more).
+- **Numbers**: `test_vk` 305 (304 + 1 allocator skip; the withdrawn witness is deleted, git keeps it), `test_graphics`
+  795, `test_core` 178; gates 17/17; TSan `VkResidencyTest.*:StreamSharingTest.*:ResidencyClaimsTest.*:TargetTableTest.*`
+  0 warnings; clang-format clean.

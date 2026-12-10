@@ -135,13 +135,14 @@ and every cache has a witness a test can read.**
   so an edit uploads exactly the buffers whose identity moved, two geometries reading one arena copy it once, and the instance stream is one more reader of
   the same table rather than a second mechanism. The slice is NOT part of the key: it is the reader's view, and keying by it would upload one arena once per
   segment (`VkResidencyTest.TwoGeometriesReadingOneBufferShareOneUpload`, `AnArenaSlicesOneUpload`, `AShapeEditPaysOnlyForTheBufferThatChanged`).
-- **A row proves the ref where proving it is free** (`G1` / `G10` / `G11`): a geometry row is current only when it is SHAPED for the description it was found
-  under and every binding names the upload of the bytes that description reads (`bindingsCurrent`); `republish` shapes its replacement FROM the description,
-  never from the row it replaces. A host that reports an old revision again (`Geometry::setRevision`, the hazard the SDK warns about and cannot detect)
-  re-describes one identity with another shape, and that frame then draws what the ref names instead of the previous shape's bindings
-  (`VkResidencyTest.AReferenceReportedAgainWithAnotherShapeDrawsTheShapeItNames`). The program table does NOT make the check and takes the ref at its word: a
-  geometry's shape is a handful of handles and counts, a program's shape is its TEXT, and comparing text is per-frame work spent on a host mistake (`G10`).
-  The difference is the fact each table holds, not an inconsistency between them.
+- **A table takes the ref at its word** (`G1` / `G4`): a row is found by `(id, revision)` and re-checked only against the
+  UPLOAD's key - `(buffer, revision)` per binding - so a byte edit, an announced release and a hole whose buffer moved on
+  are "not current", and nothing else is. The row's DECLARATION (offset, count) is deliberately not compared: a host that
+  reports an old revision again (`Geometry::setRevision`, the hazard the SDK warns about and cannot detect) re-describes
+  one identity with another value, and every table here answers with the row that ref first named - the same in the
+  stream table (old bytes), the program table (old text) and the texture table. Repairing it in the geometry table alone
+  was tried and REJECTED (`D16`); making it impossible is the SDK's (backlog `T106`). What a table does check itself is
+  BOUNDS: a description with more channel slots than the row holds is re-resolved, never read past the end.
 - **Withdrawal**: an entry ends two ways - the host's announcement (`releaseContent(Buffer)`, `releaseContent(Texture)`, and
   `releaseContent(Geometry)` / `releaseContent(ShaderProgram)`, which name the value the object has CACHED - a read, never a description built to find a key), and the
   frame end at which nothing **outside the table** can ask for it any more (`sweepUnheldStreams`, called from `endFrame` after `sweepUnheldGeometries` dropped the
@@ -1637,6 +1638,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | D13 | PARKING a texture entry whose upload was refused, instead of removing the failure from the recording phase | `G1` / `G3`: the interleaving was the defect. Parking keeps a reader of `recordUpload` believing it may fail halfway, and leaves the batch's staging describing a copy whose destination nobody publishes - two answers for "what this batch recorded". One staging buffer per upload plus a prepare/record split removes the state instead (§2.23) | `../decisions/ADR-2026-11-27-an-upload-is-prepared-then-recorded.md` |
 | D14 | answering `Lost` from a local captured at the failure site, or resetting `books.timing` on the failure path | `G1` / `G3`: a local in `executeFrame` is not reachable from `claimPasses`, which is where the walk gives the image back, so the two answers would drift apart again; and "reset the device time where the frame failed" is one more exit to remember - the exit that was forgotten IS `Z20`. One field beside the hold, one answer function, and one reset before any exit can return (§2.24) | — |
 | D15 | carrying the retired backend's scissored depth clear (`vkCmdClearAttachments` at the pass' viewport) into this backend | `G8` / `G1`: dynamic rendering's load op covers the whole attachment and no consumer needs a rectangle-scoped reset; the SDK states the alternative (write depth there - `PassDesc::clear_depth`). The window is one rendering instance PER PASS, so a later pass' colour clear is a load op like any other: honoured, never refused (review 38, §2.7 `T24`) | — |
+| D16 | repairing a `ContentRef` a host reports twice (comparing the geometry row's declaration and offset/count, then re-shaping the row) | `G1` / `G4` / `G10`: the repair cannot cover the VALUE half - a buffer's contents and a program's text are compared nowhere, so a byte rewrite under a rolled-back revision still draws the first value - while it makes one contract answered two ways across five tables, at one live read per binding per frame. The obligation is `Geometry::setRevision`'s warning; making it impossible belongs to the SDK (backlog `T106`), not to a table that guesses | `../decisions/ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md` |
 
 ## 8. Tests and Acceptance
 

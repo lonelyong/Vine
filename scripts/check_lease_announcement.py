@@ -12,11 +12,12 @@ misplaced announcement is observable only from another thread holding a lease.
 
 WHAT IT CHECKS, over every class under `src/` that declares a `LeaseCell<T>` member (the census below):
 
-  RULE 1 - gone is the destructor body's FIRST statement. A body that states `announceDead()` states it before
-           anything else; a destructor that releases members first has already opened the window the cell exists to
-           close.
-  RULE 2 - alive is the constructor body's LAST statement. A body that states `announceAlive(...)` states it after
-           every refusal, so a `throw` above it cannot leave a live cell over an object that never existed.
+  RULE 1 - gone is the destructor body's FIRST statement, AND THE WHOLE OF IT. A body that states `announceDead()` states
+           it before anything else, as one plain call; a guard or a loop around it is not the first act, and a guard
+           whose condition is false states nothing at all while reading as if it did.
+  RULE 2 - alive is the constructor body's LAST statement, again as one plain call. A body that states
+           `announceAlive(...)` states it after every refusal, so a `throw` above it cannot leave a live cell over an
+           object that never existed.
   RULE 3 - every watched owner has both. The census names a watched type; a type that mints a cell and never announces
            (or announces only one half) is a holder that can never learn the truth.
 
@@ -132,6 +133,14 @@ def last_statement(body: str) -> str:
     return " ".join(body[start + 1 : end].split())
 
 
+def is_the_announcement(statement: str, call: str) -> bool:
+    """Whether @p statement IS one call to @p call, whole: no compound statement around it, and it ends with the call."""
+    # A GUARD IS NOT THE STATEMENT (measured 2026-12-10): `first_statement` reads up to the next depth-0 `;`, so
+    # `if (cell != nullptr) { cell->announceDead(); } teardown();` used to answer "contains announceDead" - the text
+    # did, the body's first act did not. A brace anywhere in the statement means it wraps something else.
+    return "{" not in statement and re.search(rf"{re.escape(call)}\([^()]*\)$", statement) is not None
+
+
 def scan(root: Path) -> tuple[list[str], list[str], set[str]]:
     """Walks `src/` once: returns the findings, the files read, and the watched owners the census found."""
     findings: list[str] = []
@@ -150,19 +159,19 @@ def scan(root: Path) -> tuple[list[str], list[str], set[str]]:
             owners.add(owner)
         for signature, body, _ in function_bodies(text):
             if "announceDead" in body:
-                if "announceDead()" not in first_statement(body):
+                if not is_the_announcement(first_statement(body), "announceDead"):
                     findings.append(
-                        f"{display(root, path)}: a destructor body does not state `announceDead()` first - "
+                        f"{display(root, path)}: a destructor body does not state `announceDead()` first AND ALONE - "
                         "a holder that asks during the teardown reads a half-destroyed object"
                     )
                 for owner in owners:
                     if re.search(rf"~\s*{re.escape(owner)}\s*\(", signature):
                         seen_dead.add(owner)
             if "announceAlive" in body:
-                if "announceAlive(" not in last_statement(body):
+                if not is_the_announcement(last_statement(body), "announceAlive"):
                     findings.append(
-                        f"{display(root, path)}: a constructor body does not state `announceAlive(...)` last - "
-                        "a refusal above it would advertise an object no caller can name"
+                        f"{display(root, path)}: a constructor body does not state `announceAlive(...)` last AND "
+                        "ALONE - a refusal above it would advertise an object no caller can name"
                     )
                 for owner in owners:
                     if re.search(rf"(?<![~\w]){re.escape(owner)}\s*\(", signature):

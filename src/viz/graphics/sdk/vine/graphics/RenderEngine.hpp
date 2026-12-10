@@ -1337,8 +1337,8 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
     // (RenderDevice::releaseFrameDriver) when the device is replaced or this engine dies. The device owns it, so a NULL
     // SESSION means the device could not hand one out - frames then answer NotInitialized rather than guess a driver.
     RenderFrameExecutor* session_{ nullptr };
-    // The validity bit behind every Lease this engine handed out (see lease): set to this in the constructor and
-    // cleared in the destructor, so a holder of a lease (a PassChain, say) answers "the engine is gone" instead
+    // The validity bit behind every Lease this engine handed out (see lease): minted by the constructor and cleared by
+    // the destructor's first statement, so a holder of a lease (a PassChain, say) answers "the engine is gone" instead
     // of calling into freed memory - and never has to keep the engine alive to be safe.
     std::shared_ptr<vn::detail::LeaseCell<RenderEngine>> lease_cell_;
     // The engine's ONE diagnostic route (see Diagnostics.hpp): the host's sink lives inside it, and the

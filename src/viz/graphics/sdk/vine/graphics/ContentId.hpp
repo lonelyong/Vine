@@ -279,7 +279,9 @@ class VN_GRAPHICS_API ContentRegistry {
         std::uint32_t next_free{ kNone };
     };
 
-    [[nodiscard]] Handle allocateHandle() noexcept;
+    /// Allocates a slot: NOT noexcept, because a registry that must grow may fail to - the content object's
+    /// constructor then refuses (`bad_alloc` propagates) instead of the process terminating on its way there.
+    [[nodiscard]] Handle allocateHandle();
 
     mutable std::mutex mutex_;
     std::vector<Slot>  slots_;

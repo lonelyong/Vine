@@ -144,3 +144,20 @@ Chosen: **F**.
   program table takes the ref at its word: a program's shape is its TEXT, and comparing text on every lookup is per-frame work
   spent on a host mistake (`G10`). The two tables answer differently because the facts they hold differ, not because one of
   them is lax.
+
+## Correction (2026-12-10, later the same day)
+
+- **The Addition above is WITHDRAWN.** It had the geometry table prove the SHAPE of the value a ref names, and argued the
+  program table's silence as a cost difference. That repair cannot be completed: the VALUE half - a program's text, a
+  buffer's contents - is compared nowhere, so a byte rewrite under a rolled-back revision keeps drawing the first value
+  whatever the geometry table does. A repair that covers one half makes one contract answered two ways across five tables
+  (`G1`), and it pays one live read per binding per frame for it (`G10`). `bindingsCurrent` is back to the upload's key,
+  plus the BOUNDS answer it must make itself (a description with more channel slots than the row is re-resolved, never read
+  past the end). The witness this Addition names was deleted with the check; git keeps it.
+- **The finding is real, and its home is the SDK.** A reported revision that goes backwards is `Geometry::setRevision`'s
+  documented hazard, and only the SDK can make it impossible (a report that always moves the value forward, so one ref can
+  never name two values). That is backlog `T106`, trigger-gated on the next batch that may change what `setRevision`
+  answers - not on a table that would have to guess.
+- **One contract, five tables**: stream, geometry, program, texture and claim tables all find a row by the identity the
+  value carries and re-check only that identity. `vk-backend.md` 2.5 states it, and `D16` records why the alternative was
+  rejected.

@@ -926,26 +926,24 @@ struct ContentCaches::Impl {
     }
 
     /**
-     * @brief Whether @p entry is this description's row AS IT STANDS: false means it must be re-resolved.
+     * @brief Whether @p entry answers for @p description as it stands: false means the row must be re-resolved.
      *
      * @details
-     * - A ROW IS WHAT `fillStreams` WOULD WRITE FOR THIS DESCRIPTION, down to the numbers: the same channel slots, the
-     *   same primitive slots, and every binding naming the upload of the bytes it reads AT THE OFFSET AND COUNT that
-     *   description states. One shared arithmetic answers "what should this binding be" (`channelShapeOf` /
-     *   `indexShapeOf`), so the resolve and this probe cannot disagree (`G6`).
-     * - THE UPLOAD HALF IS THE KEY COMPARISON `(source, revision)`, so a byte edit (`Buffer::setRevision`) and an
-     *   announced release are both "not current", and nothing else is.
-     * - THE SLICE HALF CANNOT BE IN THAT KEY, DELIBERATELY: the slice is the READER's view, and keying the upload table
-     *   by it would copy one arena once per segment. So the row carries the offset and the counts it resolved, and they
-     *   are compared here - a re-sliced geometry (`Geometry::setRevision` announces it) whose ref a host reports again
-     *   would otherwise draw the previous segment with no refusal anywhere (`G1` / `G11`).
-     * - A SHAPE THE ROW WAS NOT BUILT FOR IS NOT CURRENT EITHER: a ref normally names one value, but a host that reports
-     *   an OLD revision again (`Geometry::setRevision`, the hazard the SDK warns about) describes one identity with
-     *   another shape. Repairing it costs one republish, on the frame that did it and no other.
+     * - ONE QUESTION, ASKED OF THE KEY: every binding must name the upload of the bytes the description reads now -
+     *   `(source, revision)`, the identity of one uploaded copy (`StreamKey`). A byte edit, an announced release (the
+     *   binding was left a hole) and a hole whose buffer has moved on are all "not current", and nothing else is.
+     * - IT DOES NOT COMPARE THE DECLARATION OR THE SHAPE, on purpose. A ref names ONE value: a host that reports an old
+     *   revision again (`Geometry::setRevision`, the hazard the SDK warns about and cannot detect) describes that
+     *   identity with another value, and every table in this backend then answers with the row the ref first named.
+     *   Comparing the declaration here was tried and rejected (`vk-backend.md` 2.5, `D16`): it cannot cover the VALUE
+     *   half (a program's text and a buffer's contents are compared nowhere), so it would answer one contract two ways,
+     *   at one live read per binding per frame. The obligation is the SDK's to make impossible, not a table's to guess.
+     * - THE BOUNDS ARE THE ONE THING IT CHECKS ITSELF: a description with more channel slots than the row holds cannot
+     *   be indexed by it, so the answer is "resolve", never an out-of-range read.
      *
      * @param entry       The candidate entry.
      * @param description The shape the frame names.
-     * @return true when the entry names exactly what a draw of @p description reads.
+     * @return true when every binding names the bytes this description reads right now.
      */
     [[nodiscard]] static bool bindingsCurrent(const GeometryEntry& entry, const vn::graphics::GeometryDescription& description) noexcept
     {
@@ -955,42 +953,27 @@ struct ContentCaches::Impl {
                 continue; // an empty channel has no slot (see shapedFor) and feeds nothing
             }
             if (slot >= entry.streams.size()) {
-                return false; // a channel set wider than the row's: a shape edit (see the note)
+                return false; // this description cannot be indexed by the row (see the note)
             }
             const ChannelBinding& binding = entry.streams[slot++];
-            const ChannelShape    shape   = channelShapeOf(channel.channel);
-            if (!shape.valid) {
-                return false; // a resolve refuses the geometry (see fillStreams); this row is not usable either
-            }
-            if (shape.hole) {
-                if (binding.upload != nullptr) {
-                    return false; // the segment stopped covering anything, the binding still names bytes
-                }
-                continue;
-            }
-            if (binding.upload == nullptr || binding.upload->key() != streamKeyOf(channel.channel.values.get()) || binding.offset != shape.offset ||
-                binding.vertex_count != shape.vertex_count)
-            {
+            if (binding.upload == nullptr || binding.upload->key() != streamKeyOf(channel.channel.values.get())) {
                 return false;
             }
         }
         const std::span<const vn::graphics::Primitive> primitives = description.primitives();
         if (slot != entry.streams.size() || primitives.size() != entry.indices.size()) {
-            return false; // the same shape edit, counted on the other side
+            return false; // the same bounds, counted on the other side
         }
         for (std::size_t index = 0; index < primitives.size(); ++index) {
             const vn::BufferSlice<std::uint32_t>& slice   = primitives[index].indices;
             const IndexBinding&                   binding = entry.indices[index];
-            const IndexShape                      shape   = indexShapeOf(slice);
-            if (shape.hole) {
+            if (slice.empty()) {
                 if (binding.upload != nullptr) {
                     return false; // the primitive stopped naming indices: its binding is a hole now
                 }
                 continue;
             }
-            if (binding.upload == nullptr || binding.upload->key() != streamKeyOf(slice.values.get()) || binding.first_index != shape.first_index ||
-                binding.count != shape.count)
-            {
+            if (binding.upload == nullptr || binding.upload->key() != streamKeyOf(slice.values.get())) {
                 return false;
             }
         }
@@ -1049,73 +1032,6 @@ struct ContentCaches::Impl {
         return fresh;
     }
 
-    /// What one channel's binding must hold for a description, as arithmetic (see channelShapeOf).
-    struct ChannelShape {
-        std::uint64_t offset{ 0 };       ///< Bind offset in bytes: `first_scalar * sizeof(float)`.
-        std::uint32_t vertex_count{ 0 }; ///< Vertices this channel covers.
-        bool          hole{ false };     ///< The segment covers nothing yet: the binding must be a hole.
-        bool          valid{ false };    ///< The component count is one Vulkan has a format for.
-    };
-
-    /// What one primitive's index binding must hold for a description, as arithmetic (see indexShapeOf).
-    struct IndexShape {
-        std::uint32_t first_index{ 0 }; ///< The draw's `firstIndex`.
-        std::uint32_t count{ 0 };       ///< Indices this primitive draws.
-        bool          hole{ false };    ///< The segment covers nothing: the binding must be a hole.
-    };
-
-    /**
-     * @brief WHAT ONE CHANNEL BINDS, as arithmetic: the bind offset and the vertex count, or "a hole".
-     *
-     * @details
-     * - ONE ARITHMETIC, TWO READERS (`G6`): `fillStreams` writes these numbers onto a binding and `bindingsCurrent`
-     *   compares a binding against them, so "what this channel reads" is computed once. The slice is the reader's view
-     *   and therefore cannot be part of the upload's key (see `ChannelBinding`), which is why the row has to carry it.
-     *
-     * @param source The attribute channel as the description states it.
-     * @return The numbers, with @ref valid false for a component count Vulkan has no format for and @ref hole true for a
-     *         segment that covers nothing.
-     */
-    [[nodiscard]] static ChannelShape channelShapeOf(const vn::graphics::AttributeChannel& source) noexcept
-    {
-        if (vertexFormatOf(source.components) == VK_FORMAT_UNDEFINED) {
-            return ChannelShape{};
-        }
-        const std::size_t length  = source.values != nullptr ? source.values->size() : 0U;
-        const std::size_t scalars = vn::BufferSlice<float>::resolvedLength(length, source.offset, source.scalarCount);
-        if (scalars == 0U) {
-            return ChannelShape{ .offset = 0, .vertex_count = 0, .hole = true, .valid = true };
-        }
-        return ChannelShape{
-            .offset       = static_cast<std::uint64_t>(std::min(source.offset, length)) * sizeof(float),
-            .vertex_count = static_cast<std::uint32_t>(std::min<std::size_t>(scalars / source.components, std::numeric_limits<std::uint32_t>::max())),
-            .hole         = false,
-            .valid        = true,
-        };
-    }
-
-    /**
-     * @brief WHAT ONE PRIMITIVE'S INDICES ARE, as arithmetic: the first index and the count, or "a hole".
-     *
-     * @details
-     * - THE INDEX SIDE OF `channelShapeOf` (`G6`): one arithmetic for the resolve and for the probe, and the same reason
-     *   the slice stays out of the upload's key.
-     *
-     * @param slice The index segment the primitive names.
-     * @return The numbers, with @ref IndexShape::hole true for a segment that covers nothing.
-     */
-    [[nodiscard]] static IndexShape indexShapeOf(const vn::BufferSlice<std::uint32_t>& slice) noexcept
-    {
-        if (slice.empty()) {
-            return IndexShape{ .first_index = 0, .count = 0, .hole = true };
-        }
-        return IndexShape{
-            .first_index = static_cast<std::uint32_t>(std::min<std::size_t>(slice.begin(), std::numeric_limits<std::uint32_t>::max())),
-            .count       = static_cast<std::uint32_t>(std::min<std::size_t>(slice.size(), std::numeric_limits<std::uint32_t>::max())),
-            .hole        = false,
-        };
-    }
-
     /**
      * @brief Resolves every binding of @p entry against the cache's uploads, building the ones whose bytes are absent.
      *
@@ -1149,12 +1065,13 @@ struct ContentCaches::Impl {
             }
             ChannelBinding&                       binding = entry.streams[slot++];
             const vn::graphics::AttributeChannel& source  = channel.channel;
-            const ChannelShape                    shape   = channelShapeOf(source);
-            if (!shape.valid) {
+            if (vertexFormatOf(source.components) == VK_FORMAT_UNDEFINED) {
                 why = vn::String(u8"vk: an attribute channel states a component count Vulkan has no format for");
                 return false;
             }
-            if (shape.hole) {
+            const std::size_t length  = source.values != nullptr ? source.values->size() : 0U;
+            const std::size_t scalars = vn::BufferSlice<float>::resolvedLength(length, source.offset, source.scalarCount);
+            if (scalars == 0U) {
                 binding = ChannelBinding{}; // a hole: the segment covers nothing yet
                 continue;
             }
@@ -1163,7 +1080,11 @@ struct ContentCaches::Impl {
                 why = vn::String(u8"vk: a vertex channel's buffer could not be uploaded");
                 return false;
             }
-            binding  = ChannelBinding{ .upload = upload, .offset = shape.offset, .vertex_count = shape.vertex_count };
+            binding = ChannelBinding{
+                .upload       = upload,
+                .offset       = static_cast<std::uint64_t>(std::min(source.offset, length)) * sizeof(float),
+                .vertex_count = static_cast<std::uint32_t>(std::min<std::size_t>(scalars / source.components, std::numeric_limits<std::uint32_t>::max())),
+            };
             smallest = std::min(smallest, binding.vertex_count);
         }
         entry.vertex_count = smallest == std::numeric_limits<std::uint32_t>::max() ? 0U : smallest;
@@ -1172,8 +1093,7 @@ struct ContentCaches::Impl {
         for (std::size_t index = 0; index < primitives.size(); ++index) {
             IndexBinding&                         binding = entry.indices[index];
             const vn::BufferSlice<std::uint32_t>& slice   = primitives[index].indices;
-            const IndexShape                      shape   = indexShapeOf(slice);
-            if (shape.hole) {
+            if (slice.empty()) {
                 binding = IndexBinding{}; // a hole: the segment covers nothing yet
                 continue;
             }
@@ -1182,7 +1102,11 @@ struct ContentCaches::Impl {
                 why = vn::String(u8"vk: an index stream could not be uploaded");
                 return false;
             }
-            binding = IndexBinding{ .upload = upload, .first_index = shape.first_index, .count = shape.count };
+            binding = IndexBinding{
+                .upload      = upload,
+                .first_index = static_cast<std::uint32_t>(std::min<std::size_t>(slice.begin(), std::numeric_limits<std::uint32_t>::max())),
+                .count       = static_cast<std::uint32_t>(std::min<std::size_t>(slice.size(), std::numeric_limits<std::uint32_t>::max())),
+            };
         }
         return true;
     }

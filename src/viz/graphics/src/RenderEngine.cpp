@@ -27,22 +27,23 @@ VN_GRAPHICS_NS_BEGIN
 
 VN_OBJECT_META_IMPL(RenderEngine, vn::Object);
 RenderEngine::RenderEngine()
-  : surface_(std::make_unique<detail::SurfaceLedger>(diagnostics_))
+  : lease_cell_(std::make_shared<vn::detail::LeaseCell<RenderEngine>>())
+  , surface_(std::make_unique<detail::SurfaceLedger>(diagnostics_))
   , resources_(std::make_unique<detail::FrameResources>())
   , pump_(std::make_unique<detail::FramePump>())
   , publications_(std::make_unique<detail::PublicationStore>())
   , shape_(std::make_unique<detail::SessionShape>(diagnostics_, *publications_, *resources_))
-  // THE PUBLICATION IS THE SOURCE (see the design's 2.11): every scene pass draws the content's PUBLISHED value, so a
-  // frame's draws name nothing the content owns - which is what lets the engine half move to another thread. The
-  // per-view memo it needs (one camera drawn by two passes collects once) is the shared DrawListMemo.
+// THE PUBLICATION IS THE SOURCE (see the design's 2.11): every scene pass draws the content's PUBLISHED value, so a
+// frame's draws name nothing the content owns - which is what lets the engine half move to another thread. The
+// per-view memo it needs (one camera drawn by two passes collects once) is the shared DrawListMemo.
 {
     // The ONE default in the shading path, and it is a named program: content with no program of its
     // own is shaded with the engine's forward program until the host says otherwise. (Null would mean
     // "draw such content not at all"; nothing is ever shaded with a program nobody named.)
     default_content_program_ = forwardProgram();
-    // The validity bit every lease reads (see lease): alive from here on, and cleared in the destructor before
-    // anything the engine owns goes away.
-    lease_cell_              = std::make_shared<vn::detail::LeaseCell<RenderEngine>>();
+    // The validity bit every lease reads (see lease): MINTED BY THE INITIALISER LIST, so a constructed engine always has
+    // one - which is what lets the destructor state the death as a plain first statement, with no guard for a state the
+    // type does not have. It is STATED ALIVE last, after every body statement that may refuse (see the gate's rule 2).
     lease_cell_->announceAlive(this);
     // No implicit chain: the engine starts empty. The caller registers the
     // scene passes explicitly (addPass()) or through BuiltinPipeline::build;
@@ -71,10 +72,9 @@ RenderEngine::~RenderEngine()
     // EVERY LEASE THIS ENGINE HANDED OUT STOPS REFERRING TO IT AS THE BODY'S FIRST STATEMENT (see detail::LeaseCell):
     // before anything this destructor releases, so a holder that asks during the teardown below reads "gone" instead
     // of an engine whose members are going away - the same placement `Buffer`, `Texture` and the three descriptions
-    // follow, and the one `scripts/check_lease_announcement.py` keeps for every future owner.
-    if (lease_cell_ != nullptr) {
-        lease_cell_->announceDead();
-    }
+    // follow, and the one `scripts/check_lease_announcement.py` keeps for every future owner. No guard is needed:
+    // the initialiser list minted the cell, so a constructed engine always has one.
+    lease_cell_->announceDead();
     // A DESTRUCTOR CANNOT BE REFUSED, SO IT DOES NOT CALL A REFUSABLE VERB (`G4`): `shutdown()` answers a HOST - it
     // reports why it tore nothing down and leaves the engine whole - and a destructor has no answer to give and no
     // later call to retry with. It also never needs one: THE ENTRIES THAT RUN HOST CODE FOR A FRAME HOLD A REFERENCE

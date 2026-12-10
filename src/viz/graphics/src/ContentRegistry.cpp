@@ -27,7 +27,7 @@ ContentRegistry& ContentRegistry::instance() noexcept
     return *s_default;
 }
 
-Handle ContentRegistry::allocateHandle() noexcept
+Handle ContentRegistry::allocateHandle()
 {
     std::lock_guard lock(mutex_);
     if (free_head_ != kNone) {
