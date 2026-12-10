@@ -38,7 +38,7 @@ struct SceneSource {
     vn::raw_ptr<const vn::robotics::kinematics::Frame> root;
     /// The objects to draw, borrowed in document order.
     std::vector<vn::raw_ptr<const vn::robotics::workcell::SceneObject>> objects;
-    /// The state that poses every object and every link; null for an empty document.
+    /// The document's one state, always present (only `root` is null for an empty document); borrowed.
     vn::raw_ptr<const vn::robotics::kinematics::State> state;
 };
 

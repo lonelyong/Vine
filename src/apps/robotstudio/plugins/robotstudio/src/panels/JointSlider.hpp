@@ -81,6 +81,12 @@ class JointSlider final : public QWidget {
         return number_->text();
     }
 
+    /// The caption the row states: its degree of freedom's name.
+    [[nodiscard]] QString caption() const
+    {
+        return name_->text();
+    }
+
     /// The slider handle: what a case sends the events a hand and a wheel would.
     [[nodiscard]] QSlider* sliderHandle() const
     {

@@ -10,14 +10,20 @@
 #include <QString>
 #include <QWidget>
 
+#include <vine/String.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
 
 #include "JointSlider.hpp"
 #include "PanelBase.hpp"
 
-class QPushButton;
+QT_BEGIN_NAMESPACE
+namespace Ui
+{
+class TeachingPanel;
+}
+QT_END_NAMESPACE
+
 class QSlider;
-class QVBoxLayout;
 
 namespace vn::robotics::kinematics
 {
@@ -71,6 +77,10 @@ class JointSlider;
  * - RE-SYNCING IS NOT A REBUILD: the scene's own write announces `changed` from inside a row's commit, so a refresh
  *   that finds the same devices in the same mode only moves the rows to the state's values. Replacing the emitting
  *   widget there is the trap this rule keeps out (`C17`, `P8`).
+ * - THE ARRANGEMENT IS A FILE, THE ROWS ARE NOT: `TeachingPanel.ui` holds what every scene shows the same way - the
+ *   mode and reference pickers, the rule that closes them, the sentence and the two home verbs - while a row exists
+ *   only because a device states a degree of freedom, so the rows are built in code (`2.34`). The words are the
+ *   class's, because `lupdate` extracts a `.ui` literal under the form's own context.
  * - NO MOTION DEVICE AND NO MOVABLE JOINT ARE TWO SENTENCES: a scene without a device and a scene whose devices state
  *   only fixed joints are different facts, and a user looking at a robot that will not move needs the second one
  *   (`G4`).
@@ -78,11 +88,14 @@ class JointSlider;
 class TeachingPanel final : public PanelBase {
   public:
     /**
-     * @brief Builds the panel.
+     * @brief Builds the panel from `TeachingPanel.ui`; nothing is shown until `follow()` names a document.
      *
      * @param parent Passed to the panel's widget; a dock re-parents it when it takes the panel over.
      */
     explicit TeachingPanel(QWidget* parent = nullptr);
+
+    /// Releases the widget tree the .ui file builds.
+    ~TeachingPanel() override;
 
   public:
     /// Motion devices this panel shows rows for (a device whose joints are all fixed has none).
@@ -98,10 +111,7 @@ class TeachingPanel final : public PanelBase {
     }
 
     /// The sentence shown instead of the rows; empty while the panel shows rows.
-    QString messageText() const
-    {
-        return message_->isHidden() ? QString() : message_->text();
-    }
+    QString messageText() const;
 
     /// The name of one device's group label.
     QString deviceLabel(int device) const
@@ -129,7 +139,7 @@ class TeachingPanel final : public PanelBase {
     QString jointLabel(int slider) const
     {
         const RowInfo* info = rowInfo(slider);
-        return info != nullptr ? info->label : QString();
+        return info != nullptr ? info->row->caption() : QString();
     }
 
     /// The joint value or pose component a row currently stands for, in the model's unit.
@@ -154,10 +164,7 @@ class TeachingPanel final : public PanelBase {
     }
 
     /// Whether the mode and reference-frame controls are closed by the rule above the rows.
-    bool controlsSeparated() const
-    {
-        return controls_divider_ != nullptr && !controls_divider_->isHidden();
-    }
+    bool controlsSeparated() const;
 
     /**
      * @brief One row's slider handle: what a case sends the events a hand and a wheel would.
@@ -222,10 +229,7 @@ class TeachingPanel final : public PanelBase {
     void selectEndSolution(int device, int solution);
 
     /// The reference frame the end-effector rows are stated in.
-    QString referenceFrameText() const
-    {
-        return reference_->currentText();
-    }
+    QString referenceFrameText() const;
 
     /// The reference frames the scene offers (the world frame first).
     int referenceFrameCount() const
@@ -293,9 +297,7 @@ class TeachingPanel final : public PanelBase {
         int device{ 0 };
         /// The Q offset (joint mode) or the pose component 0..5 (end-effector mode).
         std::size_t index{ 0 };
-        /// The caption, mirrored so a seam can name a row after its widget is gone.
-        QString label;
-        /// The row widget.
+        /// The row widget; it states its own caption.
         JointSlider* row{ nullptr };
     };
 
@@ -374,19 +376,33 @@ class TeachingPanel final : public PanelBase {
      */
     void buildEndRows(int device, const vn::robotics::workcell::MotionDevice& motion);
 
-    /// Writes one device's whole configuration into the document, and never leaves a refusal silent.
-    void commitJoint(int device);
-
     /**
-     * @brief Poses one device from its rows WITHOUT writing the document: a drag's live answer (2.30).
+     * @brief Creates one row and states it.
      *
      * @details
-     * - A refusal is not reported here: the release repeats the same write as a `Commit`, and that is the one report
-     *   a gesture makes - a drag that cannot pose says so once, not once per mouse move (`G11`).
+     * - ONE SHAPE FOR BOTH MODES: a joint's degree of freedom and a pose component are the same row - a caption, a
+     *   unit, a range and one gesture - so the two builders state what differs and this function states the rest (`G1`).
+     *
+     * @param device  Index into `groups_`.
+     * @param index   The Q offset (joint mode) or the pose component 0..5 (end-effector mode).
+     * @param caption The row's caption.
+     * @param units   The unit and precision its numbers are stated in.
+     * @param bounds  The range it accepts, in the model's unit.
+     * @return The row; the layout owns it.
+     */
+    JointSlider* addRow(int device, std::size_t index, const QString& caption, const UnitSpec& units, Bounds bounds);
+
+    /**
+     * @brief Writes one device's whole configuration from its rows.
+     *
+     * @details
+     * - ONE WRITE, TWO GESTURE HALVES: a drag's move and its release state the same values, and only the `JointWrite`
+     *   says which half this is - the document's format decides what each changes (`2.30`, `2.11`).
      *
      * @param device Index into `groups_`.
+     * @param write  Whether the hand is still moving (`Preview`) or the gesture ended (`Commit`).
      */
-    void previewJoint(int device);
+    void writeRows(int device, JointWrite write);
 
     /**
      * @brief Turns one device's six pose rows into a target pose, solves IK, and applies the solution nearest the
@@ -432,7 +448,29 @@ class TeachingPanel final : public PanelBase {
     /// Repopulates the reference-frame picker, keeping the selected frame when it still exists.
     void rebuildReferenceFrames(const SceneSource& source);
 
-    /// Shows the mode, reference-frame and home controls only for a scene.
+    /// Writes the shell's fixed words; the `.ui` file holds the arrangement and no text, and the row words belong to
+    /// their builders (`2.34`).
+    void buildVocabulary();
+
+    /**
+     * @brief Why the panel shows no row, or nothing when it does.
+     *
+     * @details
+     * - THE SENTENCE IS A FUNCTION OF THE SUBJECT: four facts leave the panel without rows - no document, a device
+     *   definition, a scene without a motion device, a scene whose devices are all fixed - and each states its own
+     *   reason, so a new one cannot be added without naming why it is not the previous one (`G4`).
+     *
+     * @param document The current document; null when none is open.
+     * @param is_scene Whether the document is a scene (the only kind that stores joint values, `2.7`).
+     * @param devices  Every motion device the scene holds.
+     * @param movable  Those that state at least one degree of freedom.
+     * @return The sentence to show, or an empty string when the rows speak for themselves.
+     */
+    [[nodiscard]] static vn::String noRowsReason(const RoboticsDocument* document, bool is_scene,
+                                                 const std::vector<const vn::robotics::workcell::MotionDevice*>& devices,
+                                                 const std::vector<const vn::robotics::workcell::MotionDevice*>& movable);
+
+    /// Shows the mode, reference-frame and home controls only for a scene, and the reference picker in its own mode.
     void updateSceneControls(bool is_scene);
 
     /// Enables the home verbs only for a selected motion device of this scene.
@@ -483,24 +521,21 @@ class TeachingPanel final : public PanelBase {
     }
 
   private:
+    /// The mode one picker entry states.
+    [[nodiscard]] static Mode modeAt(int index);
+
+    /// The picker entry one mode occupies.
+    [[nodiscard]] static int modeIndex(Mode mode);
+
     /// Switches the rows between joint and end-effector teaching.
     void modeChanged(int index);
 
     /// Re-states the pose rows in the newly chosen reference frame.
-    void referenceFrameChanged(int index);
+    void referenceFrameChanged();
 
   private:
-    QWidget*     mode_row_{ nullptr };
-    QComboBox*   mode_picker_{ nullptr };
-    QWidget*     reference_row_{ nullptr };
-    QComboBox*   reference_{ nullptr };
-    /// The rule that closes the controls above the rows; shown with them, for a scene.
-    QFrame*      controls_divider_{ nullptr };
-    QWidget*     home_row_{ nullptr };
-    QPushButton* set_home_{ nullptr };
-    QPushButton* go_home_{ nullptr };
-    QLabel*      message_{ nullptr };
-    QVBoxLayout* rows_{ nullptr };
+    /// The widget tree `TeachingPanel.ui` describes: the arrangement is the file's, the words are this class's.
+    Ui::TeachingPanel* const ui_;
 
     std::vector<Group>   groups_;
     std::vector<RowInfo> rows_shown_;

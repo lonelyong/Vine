@@ -16,7 +16,6 @@
 #include <QLabel>
 #include <QLayoutItem>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStringList>
 #include <QVBoxLayout>
@@ -43,7 +42,9 @@
 #include "JointSlider.hpp"
 #include "JointUnits.hpp"
 #include "PanelBase.hpp"
+#include "ProductText.hpp"
 #include "SceneRenderView.hpp"
+#include "ui_TeachingPanel.h"
 
 namespace robotstudio
 {
@@ -178,94 +179,67 @@ SectionHeader makeSectionHeader(QWidget* parent, const QString& text, bool with_
 
 TeachingPanel::TeachingPanel(QWidget* parent)
   : PanelBase(new QWidget(parent))
+  , ui_(new Ui::TeachingPanel)
 {
-    auto* root = new QVBoxLayout(impl<QWidget>());
-    root->setContentsMargins(8, 8, 8, 8);
-    root->setSpacing(6);
+    ui_->setupUi(impl<QWidget>());
 
-    // Row titles share one width so the drop-downs of every labelled row line up; it is measured from the widest label
-    // in the installed language, so a translation that is longer still fits.
-    const int title_width =
-      impl<QWidget>()->fontMetrics().horizontalAdvance(
-        productText(vn::appfw::translate(u8"robotstudio", u8"End-Effector Teaching"))) +
-      8;
+    // The construction reads as its parts: the words, the picker entries, the signals, and the first refresh.
+    buildVocabulary();
 
-    mode_row_ = new QWidget(impl<QWidget>());
-    {
-        auto* layout = new QHBoxLayout(mode_row_);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(4);
-        auto* label = new QLabel(productText(vn::appfw::translate(u8"robotstudio", u8"Mode")), mode_row_);
-        label->setFixedWidth(title_width);
-        mode_picker_ = new QComboBox(mode_row_);
-        mode_picker_->addItem(productText(vn::appfw::translate(u8"robotstudio", u8"Joint Teaching")),
-                              static_cast<int>(Mode::Joint));
-        mode_picker_->addItem(productText(vn::appfw::translate(u8"robotstudio", u8"End-Effector Teaching")),
-                              static_cast<int>(Mode::EndEffector));
-        layout->addWidget(label);
-        layout->addWidget(mode_picker_, 1);
-        root->addWidget(mode_row_);
-    }
+    ui_->ModeCombo->addItem(productText(vn::appfw::translate(u8"robotstudio", u8"Joint Teaching")),
+                            static_cast<int>(Mode::Joint));
+    ui_->ModeCombo->addItem(productText(vn::appfw::translate(u8"robotstudio", u8"End-Effector Teaching")),
+                            static_cast<int>(Mode::EndEffector));
 
-    reference_row_ = new QWidget(impl<QWidget>());
-    {
-        auto* layout = new QHBoxLayout(reference_row_);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(4);
-        auto* label = new QLabel(productText(vn::appfw::translate(u8"robotstudio", u8"Reference Frame")),
-                                 reference_row_);
-        label->setFixedWidth(title_width);
-        reference_ = new QComboBox(reference_row_);
-        layout->addWidget(label);
-        layout->addWidget(reference_, 1);
-        reference_row_->setVisible(false);
-        root->addWidget(reference_row_);
-    }
-
-    // The controls above the rows are a block of their own: the rule says where the teaching rows begin, so the mode and
-    // reference pickers do not read as the first two rows of a device.
-    controls_divider_ = new QFrame(impl<QWidget>());
-    controls_divider_->setFrameShape(QFrame::HLine);
-    controls_divider_->setFrameShadow(QFrame::Sunken);
-    root->addWidget(controls_divider_);
-
-    message_ = new QLabel(impl<QWidget>());
-    message_->setWordWrap(true);
-    root->addWidget(message_);
-
-    // A workcell may hold a fixture, a robot and a positioner; their rows scroll rather than clip the dock.
-    auto* scroll = new QScrollArea(impl<QWidget>());
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    auto* host = new QWidget(scroll);
-    rows_      = new QVBoxLayout(host);
-    rows_->setContentsMargins(0, 0, 0, 0);
-    rows_->setSpacing(4);
-    scroll->setWidget(host);
-    root->addWidget(scroll, 1);
-
-    home_row_ = new QWidget(impl<QWidget>());
-    {
-        auto* layout = new QHBoxLayout(home_row_);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(6);
-        set_home_ = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Set as Home")), home_row_);
-        go_home_  = new QPushButton(productText(vn::appfw::translate(u8"robotstudio", u8"Go Home")), home_row_);
-        layout->addStretch(1);
-        layout->addWidget(set_home_);
-        layout->addWidget(go_home_);
-        layout->addStretch(1);
-        root->addWidget(home_row_);
-    }
-
-    QObject::connect(mode_picker_, QOverload<int>::of(&QComboBox::currentIndexChanged), mode_picker_,
+    QObject::connect(ui_->ModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), ui_->ModeCombo,
                      [this](int index) { modeChanged(index); });
-    QObject::connect(reference_, QOverload<int>::of(&QComboBox::currentIndexChanged), reference_,
-                     [this](int index) { referenceFrameChanged(index); });
-    QObject::connect(set_home_, &QPushButton::clicked, set_home_, [this](bool) { setAsHome(); });
-    QObject::connect(go_home_, &QPushButton::clicked, go_home_, [this](bool) { goHome(); });
+    QObject::connect(ui_->ReferenceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), ui_->ReferenceCombo,
+                     [this](int) { referenceFrameChanged(); });
+    QObject::connect(ui_->SetHomeButton, &QPushButton::clicked, ui_->SetHomeButton, [this](bool) { setAsHome(); });
+    QObject::connect(ui_->GoHomeButton, &QPushButton::clicked, ui_->GoHomeButton, [this](bool) { goHome(); });
 
     rebuild();
+}
+
+TeachingPanel::~TeachingPanel()
+{
+    delete ui_;
+}
+
+void TeachingPanel::buildVocabulary()
+{
+    // The SHELL'S fixed words go through `vn::appfw::translate()` with the `robotstudio` context: the .ui file holds
+    // the arrangement and no text, because `lupdate` would extract a `.ui` literal under the form's own context. A
+    // word a row builder or a sentence produces stays with that function, because it depends on the subject.
+    ui_->ModeLabel->setText(productText(vn::appfw::translate(u8"robotstudio", u8"Mode")));
+    ui_->ReferenceLabel->setText(productText(vn::appfw::translate(u8"robotstudio", u8"Reference Frame")));
+    ui_->SetHomeButton->setText(productText(vn::appfw::translate(u8"robotstudio", u8"Set as Home")));
+    ui_->GoHomeButton->setText(productText(vn::appfw::translate(u8"robotstudio", u8"Go Home")));
+}
+
+QString TeachingPanel::messageText() const
+{
+    return ui_->Message->isHidden() ? QString() : ui_->Message->text();
+}
+
+bool TeachingPanel::controlsSeparated() const
+{
+    return !ui_->ControlsDivider->isHidden();
+}
+
+QString TeachingPanel::referenceFrameText() const
+{
+    return ui_->ReferenceCombo->currentText();
+}
+
+TeachingPanel::Mode TeachingPanel::modeAt(int index)
+{
+    return index == static_cast<int>(Mode::EndEffector) ? Mode::EndEffector : Mode::Joint;
+}
+
+int TeachingPanel::modeIndex(Mode mode)
+{
+    return static_cast<int>(mode);
 }
 
 void TeachingPanel::setJointValue(int slider, double value)
@@ -280,7 +254,7 @@ void TeachingPanel::setJointValue(int slider, double value)
 
 void TeachingPanel::setEndEffectorMode(bool end)
 {
-    mode_picker_->setCurrentIndex(static_cast<int>(end ? Mode::EndEffector : Mode::Joint));
+    ui_->ModeCombo->setCurrentIndex(modeIndex(end ? Mode::EndEffector : Mode::Joint));
 }
 
 void TeachingPanel::setEndPose(int device, const std::array<double, 6>& pose)
@@ -309,8 +283,8 @@ void TeachingPanel::selectEndSolution(int device, int solution)
 
 void TeachingPanel::setReferenceFrameIndex(int index)
 {
-    if (index >= 0 && index < reference_->count()) {
-        reference_->setCurrentIndex(index);
+    if (index >= 0 && index < ui_->ReferenceCombo->count()) {
+        ui_->ReferenceCombo->setCurrentIndex(index);
     }
 }
 
@@ -343,7 +317,9 @@ void TeachingPanel::goHome()
 
 void TeachingPanel::modeChanged(int index)
 {
-    const Mode next = index == static_cast<int>(Mode::EndEffector) ? Mode::EndEffector : Mode::Joint;
+    // The picker's item data is the mode, so the index is read once here rather than re-derived from an enum value that
+    // happens to equal it.
+    const Mode next = modeAt(ui_->ModeCombo->itemData(index).toInt());
     if (next == mode_) {
         return;
     }
@@ -351,9 +327,8 @@ void TeachingPanel::modeChanged(int index)
     rebuild();
 }
 
-void TeachingPanel::referenceFrameChanged(int index)
+void TeachingPanel::referenceFrameChanged()
 {
-    (void)index;
     if (mode_ != Mode::EndEffector) {
         return;
     }
@@ -370,12 +345,8 @@ void TeachingPanel::referenceFrameChanged(int index)
     }
 
     RoboticsDocument* document = this->document();
-    if (document == nullptr) {
-        return;
-    }
-    const SceneSource source = document->sceneSource();
-    if (source.state != nullptr && !rows_shown_.empty()) {
-        syncValues(*source.state);
+    if (document != nullptr && !rows_shown_.empty()) {
+        syncValues(document->state());
     }
 }
 
@@ -385,10 +356,7 @@ void TeachingPanel::onViewStateChanged()
     // pending write and never commits, so this is safe from inside a row's own signal.
     RoboticsDocument* document = this->document();
     if (document != nullptr && !rows_shown_.empty()) {
-        const SceneSource source = document->sceneSource();
-        if (source.state != nullptr) {
-            syncValues(*source.state);
-        }
+        syncValues(document->state());
     }
     updateHomeButtons();
 }
@@ -448,13 +416,23 @@ void TeachingPanel::clearRows()
 {
     rows_shown_.clear();
     groups_.clear();
-    while (QLayoutItem* item = rows_->takeAt(0)) {
+    while (QLayoutItem* item = ui_->RowsLayout->takeAt(0)) {
         if (QWidget* widget = item->widget()) {
             widget->hide();
             widget->deleteLater();
         }
         delete item;
     }
+}
+
+JointSlider* TeachingPanel::addRow(int device, std::size_t index, const QString& caption, const UnitSpec& units,
+                                   Bounds bounds)
+{
+    auto* row = new JointSlider(impl<QWidget>());
+    row->setJoint(caption, units, bounds.lower, bounds.upper);
+    ui_->RowsLayout->addWidget(row);
+    rows_shown_.push_back(RowInfo{ .device = device, .index = index, .row = row });
+    return row;
 }
 
 void TeachingPanel::buildRows(const std::vector<const vn::robotics::workcell::MotionDevice*>& devices)
@@ -474,7 +452,7 @@ void TeachingPanel::buildRows(const std::vector<const vn::robotics::workcell::Mo
         // A group opens with its device's name; once there is more than one, a rule beside the name marks where that
         // device's rows start, so a workcell reads as sections instead of one run of rows.
         const SectionHeader header = makeSectionHeader(impl<QWidget>(), caption, devices.size() > 1);
-        rows_->addWidget(header.widget);
+        ui_->RowsLayout->addWidget(header.widget);
 
         Group group;
         group.label  = header.name;
@@ -501,7 +479,7 @@ void TeachingPanel::buildRows(const std::vector<const vn::robotics::workcell::Mo
         info.row->setValueWidth(value_width);
     }
 
-    rows_->addStretch(1);
+    ui_->RowsLayout->addStretch(1);
 }
 
 void TeachingPanel::buildJointRows(int device, const vn::robotics::workcell::MotionDevice& motion)
@@ -519,17 +497,12 @@ void TeachingPanel::buildJointRows(int device, const vn::robotics::workcell::Mot
         const std::vector<vn::robotics::kinematics::DofInfo>& dofs = joint->dofInfos();
         for (std::size_t dof = 0; dof < dofs.size(); ++dof, ++offset, ++ordinal) {
             const QString caption = dofLabel(ordinal + 1);
-            const Bounds  bounds  = teachingRange(dofs[dof]);
-
-            auto* row = new JointSlider(impl<QWidget>());
-            row->setJoint(caption, jointUnits(dofs[dof].type), bounds.lower, bounds.upper);
+            JointSlider*  row =
+              addRow(device, offset, caption, jointUnits(dofs[dof].type), teachingRange(dofs[dof]));
             // A drag poses the picture live and commits once on release: the row states both halves of the gesture,
             // and the panel turns each into the document's own answer (2.30).
-            row->on_preview = [this, device](double) { previewJoint(device); };
-            row->on_commit  = [this, device](double) { commitJoint(device); };
-            rows_->addWidget(row);
-
-            rows_shown_.push_back(RowInfo{ .device = device, .index = offset, .label = caption, .row = row });
+            row->on_preview = [this, device](double) { writeRows(device, JointWrite::Preview); };
+            row->on_commit  = [this, device](double) { writeRows(device, JointWrite::Commit); };
         }
     }
 }
@@ -551,7 +524,7 @@ void TeachingPanel::buildEndRows(int device, const vn::robotics::workcell::Motio
                                                              u8"This device has no inverse-kinematics solver");
         auto* note = new QLabel(productText(sentence), impl<QWidget>());
         note->setWordWrap(true);
-        rows_->addWidget(note);
+        ui_->RowsLayout->addWidget(note);
         groups_[static_cast<std::size_t>(device)].note     = note;
         groups_[static_cast<std::size_t>(device)].noteText = productText(sentence);
     }
@@ -563,14 +536,9 @@ void TeachingPanel::buildEndRows(int device, const vn::robotics::workcell::Motio
         const UnitSpec units  = jointUnits(spec.angular ? vn::robotics::kinematics::DofType::RevoluteJoint
                                                         : vn::robotics::kinematics::DofType::PrismaticJoint);
 
-        const QString caption = QString::fromLatin1(spec.caption);
-        auto*         row     = new JointSlider(impl<QWidget>());
-        row->setJoint(caption, units, bounds.lower, bounds.upper);
+        JointSlider* row = addRow(device, component, QString::fromLatin1(spec.caption), units, bounds);
         row->setEnabled(has_ik);
         row->on_commit = [this, device](double) { commitEnd(device); };
-        rows_->addWidget(row);
-
-        rows_shown_.push_back(RowInfo{ .device = device, .index = component, .label = caption, .row = row });
     }
 
     if (!has_ik) {
@@ -584,12 +552,12 @@ void TeachingPanel::buildEndRows(int device, const vn::robotics::workcell::Motio
     solution_layout->setContentsMargins(0, 0, 0, 0);
     solution_layout->setSpacing(4);
     auto* combo = new QComboBox(solution_row);
-    solution_layout->addWidget(makeSectionHeader(
-                                 solution_row, productText(vn::appfw::translate(u8"robotstudio", u8"IK solutions")), true)
-                                 .widget);
+    const SectionHeader solutions_header =
+      makeSectionHeader(solution_row, productText(vn::appfw::translate(u8"robotstudio", u8"IK solutions")), true);
+    solution_layout->addWidget(solutions_header.widget);
     solution_layout->addWidget(combo);
     solution_row->hide();
-    rows_->addWidget(solution_row);
+    ui_->RowsLayout->addWidget(solution_row);
 
     groups_[static_cast<std::size_t>(device)].solution_row = solution_row;
     groups_[static_cast<std::size_t>(device)].solutions    = combo;
@@ -608,11 +576,10 @@ void TeachingPanel::buildEndRows(int device, const vn::robotics::workcell::Motio
     });
 }
 
-void TeachingPanel::commitJoint(int device)
+void TeachingPanel::writeRows(int device, JointWrite write)
 {
-    RoboticsDocument*                            document = this->document();
-    const vn::robotics::workcell::MotionDevice* target   = groupDevice(device);
-    if (document == nullptr || target == nullptr) {
+    const vn::robotics::workcell::MotionDevice* target = groupDevice(device);
+    if (target == nullptr) {
         return;
     }
 
@@ -622,24 +589,7 @@ void TeachingPanel::commitJoint(int device)
             q.push_back(info.row->value());
         }
     }
-    applyQ(*target, q, JointWrite::Commit);
-}
-
-void TeachingPanel::previewJoint(int device)
-{
-    RoboticsDocument*                            document = this->document();
-    const vn::robotics::workcell::MotionDevice* target   = groupDevice(device);
-    if (document == nullptr || target == nullptr) {
-        return;
-    }
-
-    vn::robotics::kinematics::Q q;
-    for (const RowInfo& info : rows_shown_) {
-        if (info.device == device) {
-            q.push_back(info.row->value());
-        }
-    }
-    applyQ(*target, q, JointWrite::Preview);
+    applyQ(*target, q, write);
 }
 
 void TeachingPanel::commitEnd(int device)
@@ -649,12 +599,11 @@ void TeachingPanel::commitEnd(int device)
     if (document == nullptr || target == nullptr) {
         return;
     }
-    const SceneSource                          source = document->sceneSource();
-    const vn::robotics::kinematics::State*     state  = source.state;
+    const vn::robotics::kinematics::State&     state  = document->state();
     const vn::robotics::kinematics::Frame*     end    = target->getEnd(0);
     const vn::robotics::kinematics::Frame*     ref    = currentReferenceFrame();
     const vn::raw_ptr<const vn::robotics::kinematics::SerialKinematics> kinematics = target->kinematics();
-    if (state == nullptr || end == nullptr || ref == nullptr || kinematics == nullptr) {
+    if (end == nullptr || ref == nullptr || kinematics == nullptr) {
         return;
     }
 
@@ -668,13 +617,13 @@ void TeachingPanel::commitEnd(int device)
     // The rows state the end pose in the reference frame; IK runs in the device's base frame.
     const vn::math::Isometry3d pose_in_ref = poseFromZyx(values);
     const vn::math::Isometry3d ref_in_base =
-      vn::robotics::kinematics::Frame::frameInFrame(ref, target->baseFrame(), *state);
-    const vn::robotics::kinematics::Q current = target->getQ(*state);
+      vn::robotics::kinematics::Frame::frameInFrame(ref, target->baseFrame(), state);
+    const vn::robotics::kinematics::Q current = target->getQ(state);
 
     const std::vector<vn::robotics::kinematics::Q> solutions = kinematics->solveIK(ref_in_base * pose_in_ref, current);
     if (solutions.empty()) {
         report(vn::appfw::translate(u8"robotstudio", u8"No inverse-kinematics solution reaches that pose"));
-        syncValues(*state);
+        syncValues(state);
         return;
     }
 
@@ -696,10 +645,7 @@ void TeachingPanel::applyQ(const vn::robotics::workcell::MotionDevice& device, c
         report(vn::appfw::translate(u8"robotstudio", u8"Posing the scene was refused: ") + result.reason);
     }
     // The document may have announced the change already; a silent no-op or a refusal still has to match the state.
-    const SceneSource source = document->sceneSource();
-    if (source.state != nullptr) {
-        syncValues(*source.state);
-    }
+    syncValues(document->state());
 }
 
 void TeachingPanel::syncValues(const vn::robotics::kinematics::State& state)
@@ -780,19 +726,19 @@ void TeachingPanel::rebuildReferenceFrames(const SceneSource& source)
 {
     const vn::robotics::kinematics::Frame* previous = currentReferenceFrame();
 
-    const QSignalBlocker blocker(reference_);
-    reference_->clear();
+    const QSignalBlocker blocker(ui_->ReferenceCombo);
+    ui_->ReferenceCombo->clear();
     reference_frames_.clear();
 
     if (source.root != nullptr) {
-        reference_->addItem(productText(vn::appfw::translate(u8"robotstudio", u8"World")));
+        ui_->ReferenceCombo->addItem(productText(vn::appfw::translate(u8"robotstudio", u8"World")));
         reference_frames_.push_back(source.root);
     }
     for (const vn::raw_ptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
         if (object == nullptr) {
             continue;
         }
-        reference_->addItem(productText(object->name()));
+        ui_->ReferenceCombo->addItem(productText(object->name()));
         reference_frames_.push_back(object->baseFrame());
     }
 
@@ -804,23 +750,48 @@ void TeachingPanel::rebuildReferenceFrames(const SceneSource& source)
         }
     }
     if (!reference_frames_.empty()) {
-        reference_->setCurrentIndex(selected);
+        ui_->ReferenceCombo->setCurrentIndex(selected);
     }
+}
+
+vn::String TeachingPanel::noRowsReason(const RoboticsDocument* document, bool is_scene,
+                                       const std::vector<const vn::robotics::workcell::MotionDevice*>& devices,
+                                       const std::vector<const vn::robotics::workcell::MotionDevice*>& movable)
+{
+    if (document == nullptr) {
+        return vn::appfw::translate(u8"robotstudio", u8"— (no current document)");
+    }
+    if (!is_scene) {
+        return vn::appfw::translate(u8"robotstudio", u8"Teaching poses a scene, and a device definition stores no joint values");
+    }
+    if (devices.empty()) {
+        return vn::appfw::translate(u8"robotstudio", u8"No motion device in this scene");
+    }
+    if (movable.empty()) {
+        return vn::appfw::translate(u8"robotstudio", u8"No movable joint in this scene");
+    }
+    return {};
 }
 
 void TeachingPanel::updateSceneControls(bool is_scene)
 {
-    mode_row_->setVisible(is_scene);
-    controls_divider_->setVisible(is_scene);
-    home_row_->setVisible(is_scene);
-    reference_row_->setVisible(is_scene && mode_ == Mode::EndEffector);
+    // A LABELLED ROW SHOWS OR HIDES AS ONE: a caption without its field, or the reverse, is not a state the panel has.
+    const auto show = [](QWidget& label, QWidget& field, bool visible) {
+        label.setVisible(visible);
+        field.setVisible(visible);
+    };
+    show(*ui_->ModeLabel, *ui_->ModeCombo, is_scene);
+    // The reference picker is only a question in end-effector mode: joint teaching states no frame.
+    show(*ui_->ReferenceLabel, *ui_->ReferenceCombo, is_scene && mode_ == Mode::EndEffector);
+    ui_->ControlsDivider->setVisible(is_scene);
+    ui_->HomeRow->setVisible(is_scene);
 }
 
 void TeachingPanel::updateHomeButtons()
 {
     const bool has_subject = selectedMotionDevice() != nullptr;
-    set_home_->setEnabled(has_subject);
-    go_home_->setEnabled(has_subject);
+    ui_->SetHomeButton->setEnabled(has_subject);
+    ui_->GoHomeButton->setEnabled(has_subject);
 }
 
 const vn::robotics::workcell::MotionDevice* TeachingPanel::selectedMotionDevice()
@@ -850,7 +821,7 @@ const vn::robotics::workcell::MotionDevice* TeachingPanel::selectedMotionDevice(
 
 const vn::robotics::kinematics::Frame* TeachingPanel::currentReferenceFrame() const
 {
-    const int index = reference_->currentIndex();
+    const int index = ui_->ReferenceCombo->currentIndex();
     return index >= 0 && index < static_cast<int>(reference_frames_.size())
              ? reference_frames_[static_cast<std::size_t>(index)]
              : nullptr;
@@ -880,35 +851,13 @@ void TeachingPanel::rebuild()
         buildRows(movable);
     }
 
-    if (document == nullptr) {
-        message_->setText(productText(vn::appfw::translate(u8"robotstudio", u8"— (no current document)")));
-        message_->show();
-        updateHomeButtons();
-        return;
-    }
-    if (!is_scene) {
-        message_->setText(productText(vn::appfw::translate(
-          u8"robotstudio", u8"Teaching poses a scene, and a device definition stores no joint values")));
-        message_->show();
-        updateHomeButtons();
-        return;
-    }
-    if (devices.empty()) {
-        message_->setText(productText(vn::appfw::translate(u8"robotstudio", u8"No motion device in this scene")));
-        message_->show();
-        updateHomeButtons();
-        return;
-    }
-    if (movable.empty()) {
-        message_->setText(productText(vn::appfw::translate(u8"robotstudio", u8"No movable joint in this scene")));
-        message_->show();
-        updateHomeButtons();
-        return;
-    }
-    message_->hide();
-
-    if (source.state != nullptr) {
-        syncValues(*source.state);
+    // ONE SENTENCE OR NONE: the reason the panel shows no row is a function of the subject, so a fifth reason is a new
+    // case in `noRowsReason()` rather than another branch that has to remember to hide the rows.
+    const vn::String reason = noRowsReason(document, is_scene, devices, movable);
+    ui_->Message->setText(productText(reason));
+    ui_->Message->setVisible(!reason.empty());
+    if (reason.empty()) {
+        syncValues(document->state());
     }
     updateHomeButtons();
 }
