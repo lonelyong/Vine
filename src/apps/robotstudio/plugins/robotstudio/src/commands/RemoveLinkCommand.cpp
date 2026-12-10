@@ -75,9 +75,7 @@ vn::async::Task<vn::appfw::CommandResult> RemoveLinkCommand::execute(vn::appfw::
       });
     if (installed.ok && installed.changed) {
         // The removed link cannot stay selected; the device's base link is what a builder names with no link picked.
-        if (auto* view = dynamic_cast<SceneRenderView*>(context->target().view); view != nullptr) {
-            view->selectObject(device);
-        }
+        detail::selectDevice(context, *device);
     }
     co_return detail::commandResultOf(std::move(installed));
 }

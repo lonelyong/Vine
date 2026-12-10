@@ -12,6 +12,7 @@
 
 #include <robotstudio/kit/SceneEdit.hpp>
 
+#include "EditSupport.hpp"
 #include "SceneRenderView.hpp"
 #include "WorkcellDocument.hpp"
 
@@ -31,9 +32,7 @@ vn::raw_ptr<vn::robotics::workcell::SceneObject> sceneObjectOf(vn::appfw::Comman
         return cell.findObject(*argument);
     }
 
-    auto*                                                        view = context != nullptr
-                                                                         ? dynamic_cast<SceneRenderView*>(context->target().view)
-                                                                         : nullptr;
+    SceneRenderView* const                                       view     = sceneViewOf(context);
     const vn::raw_ptr<const vn::robotics::workcell::SceneObject> selected =
       view != nullptr ? view->selectedObject() : nullptr;
     if (selected == nullptr) {
@@ -57,6 +56,18 @@ ParentFrame parentFrameOf(const vn::robotics::workcell::Workcell& cell, const st
         return { nullptr, vn::appfw::translate(u8"robotstudio", u8"No scene object is named ") + *argument };
     }
     return { object->baseFrame(), {} };
+}
+
+void selectCreatedObject(vn::appfw::CommandExecutionContext* context, const vn::robotics::workcell::Workcell& cell,
+                         const vn::String& name)
+{
+    SceneRenderView* const view = sceneViewOf(context);
+    if (view == nullptr) {
+        return;
+    }
+    if (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object = cell.findObject(name); object != nullptr) {
+        view->selectObject(object);
+    }
 }
 
 } // namespace robotstudio::detail

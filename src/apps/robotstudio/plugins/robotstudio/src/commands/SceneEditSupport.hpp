@@ -66,4 +66,23 @@ struct ParentFrame {
  */
 ParentFrame parentFrameOf(const vn::robotics::workcell::Workcell& cell, const std::optional<vn::String>& argument);
 
+/**
+ * @brief Selects the scene object a scene edit just created, when the dispatch has a picture.
+ *
+ * @details
+ * - ONE RULE FOR EVERY SCENE CREATE: after an edit that produced an object, the picture selects it, which is what makes
+ *   the other panels show what was just made. The three creates (`add_device`, `add_rigid_object`, `add_coordinate`)
+ *   would otherwise each cast the target view and look the name up again, and a second lookup is where the three would
+ *   start disagreeing (`G1`, `G5`).
+ * - The name is resolved AFTER the edit, because the object belongs to the workcell only then; a name it cannot resolve
+ *   selects nothing rather than a neighbour.
+ * - A dispatch without the product's view writes nothing: the selection is view state (`2.9`).
+ *
+ * @param context The execution context; may be null.
+ * @param cell    The workcell the edit changed.
+ * @param name    The name of the object the edit created.
+ */
+void selectCreatedObject(vn::appfw::CommandExecutionContext* context, const vn::robotics::workcell::Workcell& cell,
+                         const vn::String& name);
+
 } // namespace robotstudio::detail

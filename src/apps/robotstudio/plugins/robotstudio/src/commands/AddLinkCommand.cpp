@@ -125,11 +125,10 @@ vn::async::Task<vn::appfw::CommandResult> AddLinkCommand::execute(vn::appfw::Com
         // The picture's selection names the parent when it has one; otherwise the base link does, because a chain is
         // grown from its root and "the last link" is an order rather than a structure. A definition with no links has
         // no base link and no parent at all: the new link becomes its base link (`kit::addLink`).
-        auto* view = dynamic_cast<SceneRenderView*>(context->target().view);
-        const auto links = device->links();
-        if (view != nullptr && view->selectedObject() == device && view->selectedLink() != kNoLink
-            && view->selectedLink() < links.size() && links[view->selectedLink()] != nullptr) {
-            spec.parent = links[view->selectedLink()]->name();
+        const std::uint32_t selected = detail::selectedLinkOf(context, *device);
+        const auto          links    = device->links();
+        if (selected != kNoLink && links[selected] != nullptr) {
+            spec.parent = links[selected]->name();
         }
         else if (const auto base = device->baseLink(); base != nullptr) {
             spec.parent = base->name();
@@ -147,15 +146,7 @@ vn::async::Task<vn::appfw::CommandResult> AddLinkCommand::execute(vn::appfw::Com
     }
 
     // The edit's result is the new link; selecting it is what makes the info panel show what was just created.
-    if (auto* view = dynamic_cast<SceneRenderView*>(context->target().view); view != nullptr) {
-        const auto links = device->links();
-        for (std::size_t index = 0; index < links.size(); ++index) {
-            if (links[index] != nullptr && links[index]->name() == spec.name) {
-                view->selectLink(device, static_cast<std::uint32_t>(index));
-                break;
-            }
-        }
-    }
+    detail::selectLink(context, *device, spec.name);
 
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }

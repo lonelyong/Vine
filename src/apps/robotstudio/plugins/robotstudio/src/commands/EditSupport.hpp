@@ -3,6 +3,13 @@
 #include <vine/appfw/Command.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
+namespace robotstudio
+{
+
+class SceneRenderView;
+
+} // namespace robotstudio
+
 namespace robotstudio::detail
 {
 
@@ -23,5 +30,20 @@ namespace robotstudio::detail
  * @return The command result.
  */
 vn::appfw::CommandResult commandResultOf(robotstudio::kit::EditResult edit);
+
+/**
+ * @brief The product's picture for this dispatch, or null when the target carries no view of it.
+ *
+ * @details
+ * - ONE CAST, ONE ANSWER: the framework hands a dispatch a `DocumentView*`, and only this product knows that its view
+ *   is a `SceneRenderView`. Every command that states what the picture should show asks here instead of casting the
+ *   target itself, so "does this dispatch have a picture" has one spelling (`G1`).
+ * - Null is ordinary - a console dispatch, an action with no view, a suite that registered none - and a caller then
+ *   writes no selection: a selection is view state, and an edit does not depend on one (`2.9`).
+ *
+ * @param context The execution context; may be null.
+ * @return The picture, or null.
+ */
+SceneRenderView* sceneViewOf(vn::appfw::CommandExecutionContext* context);
 
 } // namespace robotstudio::detail

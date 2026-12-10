@@ -140,11 +140,7 @@ vn::async::Task<vn::appfw::CommandResult> AddRigidObjectCommand::execute(vn::app
     }
 
     // Selecting what was just imported is what makes the other panels show it; the object is now the workcell's.
-    if (auto* view = dynamic_cast<SceneRenderView*>(context->target().view); view != nullptr) {
-        if (auto* object = document->workcell()->findObject(object_name); object != nullptr) {
-            view->selectObject(object);
-        }
-    }
+    detail::selectCreatedObject(context, *document->workcell(), object_name);
 
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }

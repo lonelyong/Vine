@@ -86,11 +86,7 @@ vn::async::Task<vn::appfw::CommandResult> AddCoordinateCommand::execute(vn::appf
     }
 
     // Selecting what was just created is what makes the other panels show it; the coordinate is now the workcell's.
-    if (auto* view = dynamic_cast<SceneRenderView*>(context->target().view); view != nullptr) {
-        if (auto* object = document->workcell()->findObject(name); object != nullptr) {
-            view->selectObject(object);
-        }
-    }
+    detail::selectCreatedObject(context, *document->workcell(), name);
 
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }

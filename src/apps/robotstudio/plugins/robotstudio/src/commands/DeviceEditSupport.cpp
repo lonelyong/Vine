@@ -15,6 +15,7 @@
 #include <robotstudio/kit/DeviceEdit.hpp>
 
 #include "DeviceDocument.hpp"
+#include "EditSupport.hpp"
 #include "SceneRenderView.hpp"
 
 namespace robotstudio::detail
@@ -28,7 +29,7 @@ DeviceDocument* deviceDocumentOf(vn::appfw::CommandExecutionContext* context)
 std::uint32_t selectedLinkOf(vn::appfw::CommandExecutionContext* context,
                              const vn::robotics::workcell::Device& device)
 {
-    auto* view = context != nullptr ? dynamic_cast<SceneRenderView*>(context->target().view) : nullptr;
+    SceneRenderView* const view = sceneViewOf(context);
     if (view == nullptr || view->selectedObject() != &device) {
         return kNoLink;
     }
@@ -58,6 +59,29 @@ std::optional<vn::String> linkNameOf(vn::appfw::CommandExecutionContext* context
         return std::nullopt;
     }
     return links[index]->name();
+}
+
+void selectLink(vn::appfw::CommandExecutionContext* context, const vn::robotics::workcell::Device& device,
+                const vn::String& link_name)
+{
+    SceneRenderView* const view = sceneViewOf(context);
+    if (view == nullptr) {
+        return;
+    }
+    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
+    for (std::size_t index = 0; index < links.size(); ++index) {
+        if (links[index] != nullptr && links[index]->name() == link_name) {
+            view->selectLink(&device, static_cast<std::uint32_t>(index));
+            return;
+        }
+    }
+}
+
+void selectDevice(vn::appfw::CommandExecutionContext* context, const vn::robotics::workcell::Device& device)
+{
+    if (SceneRenderView* const view = sceneViewOf(context); view != nullptr) {
+        view->selectObject(&device);
+    }
 }
 
 } // namespace robotstudio::detail
