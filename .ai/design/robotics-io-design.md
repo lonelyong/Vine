@@ -18,7 +18,7 @@ material libraries, packages inside packages), so the format is the in-house `<d
 
 - `RoboticsIO` as its own module: `XmlIOBase` / `DeviceIO` / `WorkcellIO`.
 - XML covers devices, workcells, materials, shapes, joints/DoF, the device-level misc parameters, and a scanner's optical parts (cameras, projectors) with its one measurement volume.
-- A location is `vn::io::Vfs + a virtual path`; a package is `.rsdev` / `.rspkg` (zip).
+- A location is `vn::io::Vfs + a virtual path`; a package is `.rsdev` / `.rscell` (zip).
 - A mesh is a native bin plus an XML description; a shared mesh is de-duplicated.
 
 ### 1.3 Non-goals
@@ -90,7 +90,7 @@ the writer's branch for that kind adds no element. Every other type is described
 | F1 | device XML | `DeviceIO::loadPkg/savePkg`, with link/joint/DoF/material/shape | landed |
 | F2 | workcell XML | `WorkcellIO::loadXml/savePkg`, with obj/children/parent_frame | landed |
 | F3 | data mapping | the model ↔ XML fields correspond one to one | landed |
-| F4 | VFS / packaging | `loadPkg/savePkg`, `.rsdev`/`.rspkg`, a package inside a package | landed |
+| F4 | VFS / packaging | `loadPkg/savePkg`, `.rsdev`/`.rscell`, a package inside a package | landed |
 | F5 | mesh storage | a native bin + an XML reference; shared meshes de-duplicated | landed |
 | F6 | BRep/STEP | `<brep>` is reserved, not implemented here | not done |
 | F7 | triangle-tree cache | a `.vbtp` travels with the package: written when a tree exists at export, restored transparently at load; a bad file counts as none | landed |

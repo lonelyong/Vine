@@ -1514,7 +1514,7 @@ TEST(RobotStudioTest, OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt)
     ASSERT_NE(nullptr, commands);
     (void)commands->registerCommand<robotstudio::OpenSceneCommand>(vn::String(u8"open_scene"));
 
-    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-scene.rspkg";
+    const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-scene.rscell";
     const auto                  saved   = robotstudio::kit::saveWorkcellFile(*cellWithOnePart(u8"part"), package);
     ASSERT_TRUE(saved.ok) << saved.reason.as_std_str();
 
@@ -1574,7 +1574,7 @@ TEST(RobotStudioTest, ReloadingADocumentAdoptsItsSourceForBothTypes)
     EXPECT_EQ(materials_in_file, device_document->device()->materials().size()) << "the file, not the unsaved edit, is adopted";
 
     // A SCENE: the same command answers its own format, so an object added in memory disappears too.
-    const std::filesystem::path scene_package = std::filesystem::temp_directory_path() / "robotstudio-reload.rspkg";
+    const std::filesystem::path scene_package = std::filesystem::temp_directory_path() / "robotstudio-reload.rscell";
     const auto                  scene_saved   = robotstudio::kit::saveWorkcellFile(*cellWithOnePart(u8"part"), scene_package);
     ASSERT_TRUE(scene_saved.ok) << scene_saved.reason.as_std_str();
 

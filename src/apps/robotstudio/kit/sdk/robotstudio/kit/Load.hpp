@@ -19,8 +19,9 @@
  * - A location is a file path here and nowhere else in the kit: the commands and the openers hand one in, and every
  *   other operation works on an in-memory object (`G2`).
  * - Reading never throws for a user-caused failure: the result carries the reason, and the command layer shows it.
- * - `.rsdev` is the product's device package and `.rspkg` the workcell package; each is the only door for its document
- *   type. Both are the zip containers `robotics::io` reads and writes, under the product's own names.
+ * - `.rsdev` is the product's device package and `.rscell` the workcell package; each is the only door for its document
+ *   type. Both are the zip containers `robotics::io` reads and writes, under the product's own names, so the suffix
+ *   names the object a file stores and never the container it is stored in.
  */
 namespace robotstudio::kit
 {
@@ -69,7 +70,7 @@ ROBOTSTUDIO_KIT_API std::vector<vn::String> deviceExtensions();
  * @brief The workcell file extensions the opener accepts, without the dot.
  *
  * @details
- * - `.rspkg` is the only workcell door, and a save writes the same format.
+ * - `.rscell` is the only workcell door, and a save writes the same format.
  *
  * @return The extensions, as the file picker takes them.
  */
@@ -113,7 +114,7 @@ ROBOTSTUDIO_KIT_API std::vector<vn::String> workcellSaveExtensions();
 ROBOTSTUDIO_KIT_API DeviceRead readDeviceFile(const std::filesystem::path& path, vn::progress::ProgressRange progress = {});
 
 /**
- * @brief Reads a workcell from its `.rspkg` package.
+ * @brief Reads a workcell from its `.rscell` package.
  *
  * @param path     The file to read.
  * @param progress Reporting range for this read; may be empty.
@@ -134,7 +135,7 @@ ROBOTSTUDIO_KIT_API SaveResult saveDeviceFile(const vn::robotics::workcell::Devi
  * @brief Writes a workcell as a workcell package.
  *
  * @param cell The workcell to write.
- * @param path The output `.rspkg` path.
+ * @param path The output `.rscell` path.
  * @return Whether the write succeeded and, when it did not, why.
  */
 ROBOTSTUDIO_KIT_API SaveResult saveWorkcellFile(const vn::robotics::workcell::Workcell& cell, const std::filesystem::path& path);

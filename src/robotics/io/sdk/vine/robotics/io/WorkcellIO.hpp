@@ -62,13 +62,13 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
     std::unique_ptr<workcell::Workcell> loadXml(const std::filesystem::path& file_path);
 
     /**
-     * @brief Loads a workcell from a workcell package (.rspkg).
+     * @brief Loads a workcell from a workcell package (.rscell).
      *
      * The package is a zip holding a workcell.xml, nested device packages
      * and optional geoms bins; it is opened in memory and never extracted to
      * disk.
      *
-     * @param pkg_path The .rspkg file path.
+     * @param pkg_path The .rscell file path.
      * @return The workcell, owned by the caller.
      * @throws std::runtime_error on failure.
      */
@@ -87,14 +87,14 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
     std::unique_ptr<workcell::Workcell> loadPkg(vn::io::Vfs& vfs);
 
     /**
-     * @brief Exports a workcell as a workcell package (.rspkg).
+     * @brief Exports a workcell as a workcell package (.rscell).
      *
      * The package is a zip holding a workcell.xml, nested device .rsdev
      * files and optional geoms bins, written directly without any temporary
      * directory.
      *
      * @param cell The workcell.
-     * @param pkg_path The output .rspkg file path.
+     * @param pkg_path The output .rscell file path.
      * @param options Save options.
      * @throws std::runtime_error on failure.
      */

@@ -157,7 +157,7 @@ TEST(RobotStudioKitTest, TheSupportedExtensionsNameTheTwoDoors)
 
     const auto workcell = robotstudio::kit::workcellExtensions();
     ASSERT_EQ(1u, workcell.size());
-    EXPECT_TRUE(vn::String(u8"rspkg") == workcell[0]) << "the product's workcell package is the only scene door";
+    EXPECT_TRUE(vn::String(u8"rscell") == workcell[0]) << "the product's workcell package is the only scene door";
 }
 
 TEST(RobotStudioKitTest, TheSaveFormatsAreThePackageAndNotTheReadOnlyLooseForm)
@@ -169,7 +169,7 @@ TEST(RobotStudioKitTest, TheSaveFormatsAreThePackageAndNotTheReadOnlyLooseForm)
 
     const auto workcell = robotstudio::kit::workcellSaveExtensions();
     ASSERT_EQ(1u, workcell.size());
-    EXPECT_TRUE(vn::String(u8"rspkg") == workcell[0]);
+    EXPECT_TRUE(vn::String(u8"rscell") == workcell[0]);
 }
 
 TEST(RobotStudioKitTest, ReadingAMissingFileAnswersAReason)
@@ -178,7 +178,7 @@ TEST(RobotStudioKitTest, ReadingAMissingFileAnswersAReason)
     EXPECT_EQ(nullptr, read.device.get());
     EXPECT_FALSE(read.reason.empty());
 
-    const auto scene = robotstudio::kit::readWorkcellFile(std::filesystem::temp_directory_path() / "robotstudio-missing.rspkg");
+    const auto scene = robotstudio::kit::readWorkcellFile(std::filesystem::temp_directory_path() / "robotstudio-missing.rscell");
     EXPECT_EQ(nullptr, scene.workcell.get());
     EXPECT_FALSE(scene.reason.empty());
 }
@@ -192,7 +192,7 @@ TEST(RobotStudioKitTest, AnUnsupportedExtensionIsRefusedRatherThanGuessed)
 
 TEST(RobotStudioKitTest, AnEmptyWorkcellRoundTripsThroughAPackage)
 {
-    const std::filesystem::path path = tempFile("robotstudio-empty.rspkg");
+    const std::filesystem::path path = tempFile("robotstudio-empty.rscell");
 
     vn::robotics::workcell::Workcell cell;
     cell.setName(vn::String(u8"planned_cell"));

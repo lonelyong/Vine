@@ -387,7 +387,7 @@ TEST(PkgIOTest, TheStoredDeviceXmlIsExactlyTheDocument)
 TEST(PkgIOTest, WorkcellPkgRoundTrip)
 {
     const TempDir temp;
-    const auto    file = temp.path() / "cell.rspkg";
+    const auto    file = temp.path() / "cell.rscell";
 
     auto cell = std::make_unique<Workcell>();
     cell->setName(u8"demo");
@@ -446,7 +446,7 @@ TEST(PkgIOTest, WorkcellPkgRoundTrip)
 TEST(PkgIOTest, ACoordinateRoundTripsAsASceneObjectWithNoBody)
 {
     const TempDir temp;
-    const auto    file = temp.path() / "cell.rspkg";
+    const auto    file = temp.path() / "cell.rscell";
 
     auto cell = std::make_unique<Workcell>();
     cell->setName(u8"demo");

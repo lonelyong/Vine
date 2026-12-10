@@ -78,3 +78,10 @@ Adopt **A**, plus the one-spelling helper that F rejects:
 
 The decision is unchanged; the suffixes it names were later rebranded: a device saves as `.rsdev` and a scene as
 `.rspkg` (`../design/robotstudio.md` 2.7). The rest of the record is unaffected.
+
+## Amendment (2026-12-10)
+
+The decision is unchanged; the scene suffix was renamed after the object it stores: a device saves as `.rsdev` and a
+scene as `.rscell` (`../design/robotstudio.md` 2.7). The zip container and the kit's two extension lists did not change
+shape, so no signature, layout or ABI changed; a saved `.rspkg` file migrates by renaming it. The rest of the record is
+unaffected.

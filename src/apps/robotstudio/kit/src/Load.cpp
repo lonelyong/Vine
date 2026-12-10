@@ -53,7 +53,7 @@ std::vector<vn::String> deviceExtensions()
 
 std::vector<vn::String> workcellExtensions()
 {
-    return { vn::String(u8"rspkg") };
+    return { vn::String(u8"rscell") };
 }
 
 std::vector<vn::String> deviceSaveExtensions()
@@ -63,7 +63,7 @@ std::vector<vn::String> deviceSaveExtensions()
 
 std::vector<vn::String> workcellSaveExtensions()
 {
-    return { vn::String(u8"rspkg") };
+    return { vn::String(u8"rscell") };
 }
 
 DeviceRead readDeviceFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
@@ -112,7 +112,7 @@ WorkcellRead readWorkcellFile(const std::filesystem::path& path, vn::progress::P
         vn::robotics::io::WorkcellIO io;
         std::unique_ptr<vn::robotics::workcell::Workcell> cell;
         const std::string extension = extensionOf(path);
-        if (extension == ".rspkg") {
+        if (extension == ".rscell") {
             cell = io.loadPkg(path);
         }
         else {
@@ -154,7 +154,7 @@ SaveResult saveDeviceFile(const vn::robotics::workcell::Device& device, const st
 SaveResult saveWorkcellFile(const vn::robotics::workcell::Workcell& cell, const std::filesystem::path& path)
 {
     if (!namesOneOf(path, workcellSaveExtensions())) {
-        return { false, vn::String(u8"a workcell is saved as a .rspkg package") };
+        return { false, vn::String(u8"a workcell is saved as a .rscell package") };
     }
 
     try {

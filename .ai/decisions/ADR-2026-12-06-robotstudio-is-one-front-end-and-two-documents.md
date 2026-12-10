@@ -78,3 +78,10 @@ and `RobotDocumentTypes` / `RobotOpeners` / `RobotPayloads` became `RoboticsDocu
 The decision is unchanged; the package names it states were later rebranded. The device package is `.rsdev` and the
 workcell package `.rspkg` (`../design/robotics-io-design.md` 1.2 / F4); the loose `.vdev` / `.vcell` XML loaders remain
 a module seam, not product doors. The structure, ownership and reasoning of this record are unaffected.
+
+## Amendment (2026-12-10)
+
+The decision is unchanged; the workcell package was renamed after the object it stores. The device package stays
+`.rsdev` and the workcell package is now `.rscell` (`../design/robotics-io-design.md` 1.2 / F4). Both are the same zip
+container, so an existing `.rspkg` file migrates by renaming it and no kit signature or layout changed. The structure,
+ownership and reasoning of this record are unaffected.

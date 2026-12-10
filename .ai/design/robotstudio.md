@@ -39,14 +39,14 @@ The reference tool this product follows ships **two separate applications** — 
 This tree already owns that business in the robotics module:
 
 - `vn::robotics::workcell` — `Workcell` (unique owner of every scene object), `Device` / `MotionDevice` (links, joints, DoF limits, home, IK), `RigidObject` (visuals + collisions), `Scanner`, and the `kinematics::Frame` / `kinematics::State` tree that poses all of them.
-- `vn::robotics::io` — `DeviceIO` (`.rsdev` package; an internal XML seam remains for the loose-workcell loader) and `WorkcellIO` (`.rspkg` package, with a loose `.vcell` loader the product does not expose), over `vn::io::Vfs`, with no temporary directory.
+- `vn::robotics::io` — `DeviceIO` (`.rsdev` package; an internal XML seam remains for the loose-workcell loader) and `WorkcellIO` (`.rscell` package, with a loose `.vcell` loader the product does not expose), over `vn::io::Vfs`, with no temporary directory.
 
 What is missing is the product: `src/apps/robotstudio/` is an empty root. MeshStudio already proves the composition contract (`apps-product-template.md` 2.1–2.11): one product root, one product library, one content plugin, contributions by id and role, and test seams that split "business without a window" from "shell with widgets". RobotStudio is the second product to use that contract and differs from MeshStudio in exactly two facts: it has **one front end**, and it has **two document types**.
 
 ### 1.2 Goals
 
 - One executable (`RobotStudio`, GUI), one content plugin and one product library (`RobotStudioKit`, SDK package `RobotStudio`).
-- Two document types: `device` — one `Device` definition, opened from its `.rsdev` package; `scene` — one `Workcell`, opened from its `.rspkg` package.
+- Two document types: `device` — one `Device` definition, opened from its `.rsdev` package; `scene` — one `Workcell`, opened from its `.rscell` package.
 - Both documents open, edit in memory, announce one change, save back to the source they were opened from, and state truthfully what a save writes.
 - One 3D view for both documents that draws the actual link geometry, picks an object and frames it.
 - A scene object tree panel, a properties panel, a teaching panel, a link list, a link's information panel and a material list; the builder surfaces rename/remove/append/re-parent a link and edit a joint through commands, the link information panel binds a library material to one of a link's visuals, the object tree adds, renames, mounts and removes scene objects through commands, and the material list adds/recolours/removes a device's named materials; a Robot ribbon tab; an Open Backstage page; every surface binds a command name.
@@ -130,7 +130,8 @@ flowchart LR
 ### 2.7 Save means what the file format stores (G4, G6)
 
 - **What**: `DeviceDocument::save()` writes the definition through `DeviceIO::savePkg` to the recorded source; `WorkcellDocument::save()` writes through `WorkcellIO::savePkg`. Joint values in a **scene** are document content (the package stores home and current q, `robotics-io-design.md` 2.3 / 3.1.2), so posing a scene device dirties the scene and the save writes it. Joint values of a **standalone device** are not part of `.rsdev`, so posing a device document is view state: it refreshes the view, announces no content change and never dirties the definition. The teaching panel is a scene surface (3.8), so that is the document family's answer rather than a surface today.
-- **Boundary**: the kit accepts only the product packages (`.rsdev` / `.rspkg`); a loose `.vdev` / `.vcell` path is not a product door. `robotics::io` keeps its loose-XML seam (`WorkcellIO::loadXml` and `DeviceIO::parseDeviceXml`) for legacy content, but the kit does not expose it, and a save to any non-package path is refused.
+- **Boundary**: the kit accepts only the product packages (`.rsdev` / `.rscell`); a loose `.vdev` / `.vcell` path is not a product door. `robotics::io` keeps its loose-XML seam (`WorkcellIO::loadXml` and `DeviceIO::parseDeviceXml`) for legacy content, but the kit does not expose it, and a save to any non-package path is refused.
+- **The suffix names the subject**: a device file is `.rsdev` and a workcell file is `.rscell`; both are the same zip container, so `pkg` would name how the bytes are packed instead of what they hold (`G1`, `G12`).
 - **Save as**: each document has ONE write path. `saveAs(source)` writes the package at `source` and records it on success; `save()` is `saveAs(source())`, so writing back and writing elsewhere cannot diverge. `saveExtensions()` answers `kit::deviceSaveExtensions()` / `kit::workcellSaveExtensions()` - the product package forms - which is the list the shell's save-as picker filters with and the list `saveDeviceFile()` / `saveWorkcellFile()` enforce (`appfw-document-model.md` 2.6). The kit gained those two lists so the suffix is stated once instead of in the writer and again in a picker.
 - **Why**: a save that promises more than the format stores is the defect a user finds after closing. Making "what changed" equal "what a save writes" is one rule read in one place (`G4`), and it follows the formats instead of inventing a policy (`G6`).
 - **Boundary**: dirty and close behaviour are the document's; no command and no panel decides them. The family
@@ -746,7 +747,7 @@ flowchart LR
 |---|---|---|---|
 | F1 | One executable and the standard boot | `RobotStudio` builds `AppConfig` from `src/apps/common`, declares splash and `Render`, and calls `runGuiFrontEnd` | landed |
 | F2 | `device` document | One `Device` from its `.rsdev` package, its own `State`, change signal and save back to that package | landed |
-| F3 | `scene` document | One `Workcell` from its `.rspkg` package, its own `State`, change signal and save back to that package | landed |
+| F3 | `scene` document | One `Workcell` from its `.rscell` package, its own `State`, change signal and save back to that package | landed |
 | F4 | Scene source and the shared view | One `SceneRenderView` registered for both type ids; pose walk, geometry, picking, highlight and framing | landed |
 | F5 | Scene object tree panel | A scene's object tree rooted at the world row (a device document states why it has none), device → link/joint expansion, per-object visibility and a selection marker, following the current document | landed |
 | F6 | Properties panel | Read-only facts of the selected object (kind, metadata, counts, DoF limits) | landed |
@@ -843,7 +844,7 @@ one control, with the exact number field after them. End-effector teaching answe
 
 ### 3.10 F9 Kit
 
-- **Behaviour**: the kit API of 2.6, one header per topic (`Load`, `SceneEdit`, `Summaries`), implementation split per topic. `readDeviceFile` / `readWorkcellFile` dispatch the product packages (`.rsdev` / `.rspkg`) and return a reason on failure; `saveDeviceFile` / `saveWorkcellFile` write to the given path; `addRigidObject` reads the mesh through `vn::MeshIO` and builds a `RigidObject`; `mountObject` validates against `Workcell::changeObjectParent`; `applyHome` / `applyQ` write the `State`.
+- **Behaviour**: the kit API of 2.6, one header per topic (`Load`, `SceneEdit`, `Summaries`), implementation split per topic. `readDeviceFile` / `readWorkcellFile` dispatch the product packages (`.rsdev` / `.rscell`) and return a reason on failure; `saveDeviceFile` / `saveWorkcellFile` write to the given path; `addRigidObject` reads the mesh through `vn::MeshIO` and builds a `RigidObject`; `mountObject` validates against `Workcell::changeObjectParent`; `applyHome` / `applyQ` write the `State`.
 - **Constraints**: `C4`, `C12`, `C15`.
 - **Requirements**: `R10`, `R11`.
 - **Acceptance**: `T2`, `T5`, `T6`.
@@ -1107,7 +1108,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `State` | one `QState` per frame tree, keyed by the tree root | `kinematics/State.hpp` |
 | `SerialKinematics` | `solveIK(pose, guess)` and the `setIKSolverType` choice | `kinematics/SerialKinematics.hpp` |
 | `DeviceIO` | `.rsdev` package load and save over a path or a `Vfs` | `robotics-io-design.md` 3.1.1 |
-| `WorkcellIO` | `.rspkg` package load and save over a path or a `Vfs` | `robotics-io-design.md` 3.1.2 |
+| `WorkcellIO` | `.rscell` package load and save over a path or a `Vfs` | `robotics-io-design.md` 3.1.2 |
 | `Document` | `typeId` / `title` / `isDirty` / `canClose` / `source` / `save` | `appfw-document-model.md` |
 | `DocumentManager` | `registerType`, `registerOpener`, `open`, `create`, `currentChanged` | same page |
 | `Scene` | the graphics scene the view fills | `graphics-scene.md` |
@@ -1434,8 +1435,8 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T27 | The link information form shows the shown link's parent, refuses a descendant without dirtying the document, installs a legal move once and disables the row for the base link | GUI suite `TheLinkInfoPanelReparentsThroughTheCommandAndRevertsACycle` |
 | T28 | Every catalogue row builds the kind it states (one base link, no joints), ids and kinds are unique, an unbuildable kind is absent, and `create_device kind=<id>` creates and selects a document of that kind with no source; a kind outside the declaration is `InvalidArguments` | kit suite `EveryBuildableKindIsOneCatalogueRow`; GUI suite `CreatingADeviceStatesItsKind`, `EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered` |
 | T29 | `create_scene` creates and selects an empty, unnamed-source scene whose workcell has no objects, and the removed scene has no source until it is saved | GUI suite `CreatingASceneStartsAnEmptyWorkcell` |
-| T30 | A device states `.rsdev` as its only save format and a scene `.rspkg`; a save-as to a loose form is refused and records nothing; a save-as to the package writes it, records it and clears dirty; `save()` then writes back to that file | GUI suite `ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource` |
-| T31 | The kit's two save lists name only the product packages (`.rsdev` for a device, `.rspkg` for a scene), so the writer and a save-as picker read one answer | headless kit suite `TheSaveFormatsAreThePackageAndNotTheReadOnlyLooseForm` |
+| T30 | A device states `.rsdev` as its only save format and a scene `.rscell`; a save-as to a loose form is refused and records nothing; a save-as to the package writes it, records it and clears dirty; `save()` then writes back to that file | GUI suite `ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource` |
+| T31 | The kit's two save lists name only the product packages (`.rsdev` for a device, `.rscell` for a scene), so the writer and a save-as picker read one answer | headless kit suite `TheSaveFormatsAreThePackageAndNotTheReadOnlyLooseForm` |
 | T32 | The chain walk answers the base first with no carrier, then each link with the joint that carries it and the index of the link that joint hangs from; a branch renders each subtree before its next sibling; a link no joint carries answers null from `carrierJoint` | headless kit suite `TheChainNamesEachLinkWithTheJointThatCarriesIt`, `AChainShowsEachLinkSubtreeBeforeItsNextSibling` |
 | T33 | A docked panel is not floating and a second panel on a side is a tab; closing hides a panel and keeps its side; restoring both rebuilds the group; a toggle follows its panel both ways | `GuiTest.DockPanel*`, `GuiTest.DockPanelToggles_FollowThePanelTheyToggle` (`appfw-dock-panels.md` 8) |
 | T34 | Both open verbs read their file on a worker, open through the payload registry and select the document; `reload_document` adopts each type's source, clears dirty, keeps the same document, and answers `NotApplicable` without a source or for a foreign document | GUI suite `OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt`, `OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt`, `ReloadingADocumentAdoptsItsSourceForBothTypes`, `ReloadingADocumentWithoutASourceIsNotApplicable` |
@@ -1989,6 +1990,10 @@ a fact read from, and a user may drag either afterwards.
   `JointEditForm`, `GeometryEditForm`) are deleted with the panel's `reparentTo` / `parentChoice` / `parentEditable`
   seams; the `set_link_parent` command and its kit function are unchanged, and the GUI suite now covers the command
   instead of the panel's parent row. No SDK signature, layout or enum width changes: the kit ABI stays `7u`.
+- The workcell package is `.rscell`, not `.rspkg` (`2.7`): the suffixes now name what each file stores (`rsdev` a
+  device, `rscell` a workcell) instead of mixing a subject and a container. The zip container and every kit signature
+  are unchanged, so an existing `.rspkg` file migrates by renaming it; a `.rspkg` path is no longer accepted and
+  `ROBOTSTUDIO_KIT_ABI_VERSION` stays `7u`.
 
 ## 10. References
 
