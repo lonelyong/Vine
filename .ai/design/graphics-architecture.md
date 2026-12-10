@@ -325,9 +325,9 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
       handed to the next one (the light set, census 2026-11-28 `Z32`);
     - **a key across the thread seam**: `(ContentId, revision)` (`ContentRef`) - a handle's generation makes a recycled
       address a different key (`../decisions/ADR-2026-11-11-content-identity-is-a-handle.md`);
-    - **a backend table**: it HOLDS the object its address key names, so the address cannot be recycled while the entry
-      is queryable, and it ends at the frame end once that share is the last (`../decisions/ADR-2026-11-09-address-keys-hold-the-object.md`,
-      review 21 `Z25`);
+    - **a backend table**: it NAMES the object its address key is, through a LEASE that keeps nothing alive, so a value
+      nobody holds can be seen to have ended; the entry ends at the frame end whose walk asks the lease and is answered
+      nothing (`../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`, review 21 `Z25`);
     - **a row across frames**: the row's REGISTRATION TICKET (`detail::PassCost::registration`,
       `SessionShape::Slot::registration`) - a whole-session plan removes a row before the replacement node is
       allocated, so the allocator often hands the removed node's block to its successor, and a join on the pass

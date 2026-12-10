@@ -1,10 +1,10 @@
 # ADR-2026-11-27: a held cache entry is withdrawn at the frame end where its share is the last
 
-- Status: accepted
+- Status: Partly superseded (the HOLDING half) by
+  `ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`; the frame-end WITHDRAWAL half stands.
 - Date: 2026-11-27
 - Related: `../design/vk-backend.md` 2.5 / N11 / D9 / D10 / T11,
   `../design/graphics-content-lifecycle.md` 2.3 / 2.5 / 2.6 / 2.9,
-  `ADR-2026-11-09-address-keys-hold-the-object.md` (the rule this one finishes),
   `../research/graphics-2026-11-27-review-19.md` `Z12`,
   `src/plugins/gfx_backend_vk/{include/vine/backend_vk/internal/ContentCaches.hpp,src/internal/ContentCaches.cpp}`
 
@@ -90,3 +90,13 @@ tree, while a `Buffer` is content DATA with no row that could say it is gone. `N
   cases are load-bearing.
 - `test_vk` 231/231, TSan 231/231 (0 warnings), ASan `RESULT: PASS`, `ctest` 31/31, the eleven gates and
   `vn_shader_check.sh` green.
+
+## Correction (2026-12-10)
+
+The HOLDING half is superseded by `ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`. An entry no longer holds
+its key; it NAMES it through a `Lease`, so `useCount()` is never consulted and the counter case of "a buffer two
+sessions hold is never swept by either" is gone - each session asks the buffer's own cell, and both withdraw. What still
+stands is this ADR's other half: an entry is withdrawn at a FRAME END, never at the instant the host lets go, and one
+withdrawal body serves the announcement and the sweep. The residual this ADR recorded for geometry entries ("withdrawn
+by the announcement only") is also gone: every entry ends at the frame end whose walk is answered nothing, which is
+`../design/vk-backend.md` 2.25.

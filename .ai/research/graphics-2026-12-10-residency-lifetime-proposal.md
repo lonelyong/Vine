@@ -1,7 +1,8 @@
 # Residency lifetime: a death the value states, a framework lease that carries it, bindings that count the readers
 
-> **Status**: draft, fourth revision. `B0` (the atomic cell in `Lease`) and `B1a` (`Buffer` + the stream table) are
-> implemented and green; the geometry / program / texture half is `B1b`.
+> **Status**: draft, fourth revision. **All four batches (`B0`, `B1a`, `B1b`, `B2`, `B3`) are implemented and green**;
+> the design is stated in `../design/vk-backend.md` 2.25 and `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`,
+> and this page is the argument behind them.
 > **Last verified**: 2026-12-10; every code line cited was read at this tree state, and the `Lease` cases named in `§8` run.
 > **Scope**: the lifetime and identity half of GPU residency in the `graphics` module and `gfx_backend_vk`: when a
 > cached entry ends, how a value's end is learned, and how readers are counted. It does **not** change the
@@ -276,7 +277,7 @@ Buffer<T>::~Buffer                     body: announceDead()       -> then data_,
 | F3 | An upload ends with its buffer | buffer death, revision move, host release, or its geometry entry's end, and a stale binding cleared by the walk | landed (`B1a`, `B2`) |
 | F4 | Readers are bindings, and only the geometry's own | entry owns channel/index bindings; a draw's instance slice lives with its buffer, a primitive's with the shape | landed (`B2`) |
 | F5 | Release reads the cached value | `peek`, no build, one entry, its bindings | landed (`B2`) |
-| F6 | Two devices, one value, one lease each | both reclaim at their own next walk | pending (`B3`) |
+| F6 | Two devices, one value, one lease each | both reclaim at their own next walk | landed (`B3`) |
 
 ### 3.1.1 F1 A watched value states its own end
 
@@ -353,7 +354,9 @@ Buffer<T>::~Buffer                     body: announceDead()       -> then data_,
 - **Constraints** (`C6`): no shared accounting, no cross-device registry, no process-global table.
 - **Acceptance** (`T6`): two `RenderDevice`s draw one `Geometry`, the host drops it on a third thread while both frame,
   and both residency ledgers read zero at their next frame end; the mutation (one device leasing only) leaves the
-  other's row.
+  other's row. **Landed (`B3`)** as `VkResidencyTest.TwoDevicesEndTheirOwnEntryForOneSharedValue`, red on BOTH devices
+  when an entry holds the value again (the pre-`B1b` shape): a device-side share keeps the description alive, so neither
+  lease empties and neither row leaves - which is the defect stated from the other side.
 - **Caveats** (`N7`): two devices still upload the bytes twice - the design fixes *when an entry ends*, not how many
   copies exist.
 
@@ -450,7 +453,7 @@ names on a `detail` cell that already existed.
 | T3 | an upload ends with its buffer; a stale binding is cleared; a persistent instance buffer uploads once | the existing five-edit case, the not-redrawn `F4` case, and an instanced draw over N frames counting `stream_builds`; mutation: restore the host-share arm → the stale-revision row survives |
 | T4 | the instance slice is not a geometry binding | landed (`B2`): `VkBuiltinProgramTest.TwoDrawsOfOneRevisionPlaceTheirOwnInstances` (two draws of one revision with different instance buffers, one frame - each lands where its own matrix places it; the mutation is a field on the entry, which would place the second with the first's), `VkResidencyTest.ReleasingAGeometryLeavesTheInstanceStreamToItsBuffer` (a geometry release keeps the command's upload) and `ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclare` (a primitive's slice, which the shape DOES own, leaves with it; red without that arm) |
 | T5 | release builds nothing | landed (`B2`): `VkResidencyTest.AReleaseReadsTheCachedValueAndNeverDescribesTheContent` (a never-drawn geometry: `cachedDescription()` is null before AND after the release, so the read built nothing; then release-edited-then-release) and `AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameEnd`; the mutation is `description()` in the verb - the null answer becomes a built value |
-| T6 | two devices, one value, both ledgers reach zero | two backends, the value dropped on a THIRD thread while both frame; mutation: let one device lease only → its row survives |
+| T6 | two devices, one value, both ledgers reach zero | landed (`B3`): `VkResidencyTest.TwoDevicesEndTheirOwnEntryForOneSharedValue` - two backends, the value dropped on a THIRD thread while both frame, both ledgers at zero with their retired counts moved, and both still drawing a fresh value; red on BOTH devices when an entry holds the value again |
 | T7 | a holder may ask from another thread while the owner dies; no race | `LeaseTest.AHolderMayAskFromAnotherThreadWhileTheOwnerDies`, and the same under TSan (`VN_TSAN_TARGET=test_core`, verified 0 warnings) |
 | T7b | a device torn down with live values leaves no entry naming a dead value | ASan/TSan teardown case (the cell is refcounted; the value's announcement reaches a cell nobody reads) |
 | T8 | the superseded-shape promise stays exact | `ASupersededShape` re-pinned: the held packet keeps it, dropping it makes it collectable at that frame end |
@@ -468,7 +471,9 @@ deleted, and `test_vk`'s suite is green - including the re-pinned instance-strea
 which now passes through the LOOKUP's stale-row withdrawal rather than the sweep. `B1b`: `GeometryDescription`,
 `ShaderProgramDescription` and `Texture` own a cell and mint `lease()`, their three entries hold the lease plus the scalars
 they need (`ProgramEntry::program` is the `ContentRef` the pipelines are keyed by), `ProgramCensus` is deleted, and every
-lookup validates the lease. `test_vk` 297 cases green, TSan 23/23 with 0 warnings, the backend ABI moved to `10u` with the
+lookup validates the lease. `B3` closed the last half: the decision is an ADR, the threading page states the no-callback
+rule, and `VkResidencyTest.TwoDevicesEndTheirOwnEntryForOneSharedValue` proves two devices end their own entry for one
+shared value. `test_vk` 304 cases green, TSan 0 warnings, the backend ABI moved to `10u` with the
 gate's extractor widened (it could not see a field whose braced initialiser calls something). Three claims carry
 the whole design: **the death path calls nothing** (`§2.7`; without it the design deadlocks), **every watched value is
 leased, `Buffer` included** (`§2.3`; without it the stream pool is a per-frame re-upload or a cross-device leak), and
@@ -531,6 +536,16 @@ warnings, all gates green.
 **B3** supersede `ADR-2026-11-09` and write the `Lease`-as-liveness ADR (`D8`/`D15`/`D16`); rewrite
 `graphics-content-lifecycle.md` 2.5/2.9/2.10 + `F5`/`F26`, `vk-backend.md` 2.5/2.25, `graphics-threading.md` (the
 no-callback rule); re-pin the two-device cases; backend ABI bump for the entry field and the four value layouts.
+
+**B3 (done)** the decision is written and the rows that stated the retired rule are repaired: `ADR-2026-11-09` is
+retired (git keeps it) and `ADR-2026-12-10-liveness-is-a-lease-the-value-states.md` states the current fact with
+`D8`/`D15`/`D16` priced as options; `graphics-threading.md` gains 2.22 + `C27` + `D15` + `T48` (a death is stated, never
+called back - one release store in the destructor body, holders evict at their own boundary); `vk-backend.md` 2.5's
+boundary and `D9`, and `graphics-architecture.md`'s "a backend table" bullet, now name the lease instead of the retired
+holding rule, and the index's 2026-11-27 entry records which half of it survives. The witness is
+`VkResidencyTest.TwoDevicesEndTheirOwnEntryForOneSharedValue` (`T6`), plus the `Lease` cases under TSan. No ABI bump was
+needed here: the four value layouts and the entry fields moved at `B1a`/`B1b`, and this batch adds no field (`10u`
+stands).
 
 ### 9.4 Questions to Settle
 
@@ -601,7 +616,8 @@ no-callback rule); re-pin the two-device cases; backend ABI bump for the entry f
 - `.ai/design/graphics-content-lifecycle.md` 2.5, 2.9, 2.10, `F5`, `F26`; `.ai/design/vk-backend.md` 2.5, 2.25;
   `.ai/design/graphics-threading.md` (to gain the no-callback rule); `.ai/design/graphics-geometry.md` 2.5 (the
   two-level revision).
-- Superseded by this design: `../decisions/ADR-2026-11-09-address-keys-hold-the-object.md`; kept as context:
+- Superseded by this design: the 2026-11-09 address-key ADR (retired with `B3`; the in-tree statement is
+  `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`); kept as context:
   `ADR-2026-11-10-gpu-residency-pinned-by-content.md`, `ADR-2026-11-11-content-identity-is-a-handle.md`,
   `ADR-2026-11-15-device-is-a-pool-sessions-own-frames.md`,
   `ADR-2026-11-26-buffer-bytes-are-caller-managed.md`.

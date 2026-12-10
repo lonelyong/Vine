@@ -18,9 +18,11 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include <vine/Buffer.hpp>
@@ -239,6 +241,18 @@ struct Content {
     draw.kind     = DrawKind::Scene;
     draw.view.camera   = identityCamera();
     draw.commands = commands;
+    return draw;
+}
+
+/**
+ * @brief A scene packet that names no content: the pass still runs and the frame's tail still sweeps.
+ */
+[[nodiscard]] DrawPacket emptyDraw()
+{
+    DrawPacket draw;
+    draw.kind        = DrawKind::Scene;
+    draw.view.camera = identityCamera();
+    draw.commands    = std::make_shared<std::vector<DrawItem>>();
     return draw;
 }
 
@@ -1295,11 +1309,7 @@ TEST(VkResidencyTest, AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce)
 
     // A FRAME THAT DRAWS NOTHING ELSE: the pass still runs and its tail still sweeps, which is the whole claim - the
     // superseded upload leaves without the geometry being drawn.
-    DrawPacket empty;
-    empty.kind     = DrawKind::Scene;
-    empty.view.camera = identityCamera();
-    empty.commands = std::make_shared<std::vector<DrawItem>>();
-    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), std::move(empty))), PresentOutcome::Skipped);
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), emptyDraw())), PresentOutcome::Skipped);
 
     const FrameReport swept = backend->frameReport();
     const std::optional<ResidencyRow> after = rowOf(swept, ResidencyKind::Geometry);
@@ -1370,4 +1380,108 @@ TEST(VkResidencyTest, ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclar
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     backend->shutdown();
+}
+
+TEST(VkResidencyTest, TwoDevicesEndTheirOwnEntryForOneSharedValue)
+{
+    // `T6` / review 43 `F1`: the residency probe is the value's OWN lease, and each device holds one of its own. Nothing
+    // is shared between the two caches, so neither device's entry can look like an outside holder to the other - which
+    // is exactly what the old entry did by holding a SHARE: two devices kept each other's rows alive for the session's
+    // life, because each read the other's share as "somebody else still wants this".
+    // What this pins, which no single-device case can: one value, two devices, the host's last reference dropped on a
+    // THIRD thread while both frame, and BOTH ledgers reaching zero at their own next frame end - with no shared
+    // accounting, no cross-device registry and no device knowing the other exists (`C6`).
+    auto first = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(first, nullptr);
+    if (!first->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto second = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(second, nullptr);
+    if (!second->initialize()) {
+        first->shutdown();
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    Content                                     content       = makeContent();
+    const intrusive_ptr<vn::graphics::Material> material      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const intrusive_ptr<RenderTarget>           first_target  = makeTarget();
+    const intrusive_ptr<RenderTarget>           second_target = makeTarget();
+
+    // BOTH DEVICES CACHE THE SAME VALUE: one geometry revision, one program revision, one pair of buffers.
+    ASSERT_EQ(first->executeFrame(drawingFrame(first_target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
+    ASSERT_EQ(second->executeFrame(drawingFrame(second_target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
+
+    const std::optional<ResidencyRow> first_open_geometry  = rowOf(first->frameReport(), ResidencyKind::Geometry);
+    const std::optional<ResidencyRow> second_open_geometry = rowOf(second->frameReport(), ResidencyKind::Geometry);
+    const std::optional<ResidencyRow> first_open_programs  = rowOf(first->frameReport(), ResidencyKind::Programs);
+    const std::optional<ResidencyRow> second_open_programs = rowOf(second->frameReport(), ResidencyKind::Programs);
+    ASSERT_TRUE(first_open_geometry.has_value());
+    ASSERT_TRUE(second_open_geometry.has_value());
+    ASSERT_TRUE(first_open_programs.has_value());
+    ASSERT_TRUE(second_open_programs.has_value());
+    EXPECT_EQ(first_open_geometry->live, 2U) << "the vertex and index streams are resident on the first device";
+    EXPECT_EQ(second_open_geometry->live, 2U) << "and on the second: each device uploaded the bytes for its own entry";
+    EXPECT_GE(first_open_programs->live, 1U);
+    EXPECT_GE(second_open_programs->live, 1U);
+
+    // THE HOST DROPS IT ON A THIRD THREAD WHILE BOTH DEVICES FRAME. After the frame above neither frame thread names the
+    // host's handles again (its packet carries no command), so the only cross-thread conversation is the one under
+    // test: a frame end asking a cell whose owner the third thread is destroying. That is `Lease`'s stated use - "a
+    // cache that EVICTS on gone" - and the reason the cell's target is atomic rather than a plain pointer.
+    std::atomic<bool> dropped{ false };
+    const auto        drive = [&dropped](vn::graphics::RenderBackend* device, RenderTarget* target) {
+        const FrameDescription sweep = drawingFrame(target, emptyDraw());
+        while (!dropped.load(std::memory_order_acquire)) {
+            (void)device->executeFrame(sweep);
+        }
+        // AND ONE FRAME END AFTER THE DEATH, which is the walk that has to see it.
+        (void)device->executeFrame(sweep);
+    };
+    std::thread first_driver(drive, first.get(), first_target.get());
+    std::thread second_driver(drive, second.get(), second_target.get());
+    std::thread dropper([&content, &dropped] {
+        content.program   = nullptr;
+        content.geometry  = nullptr;
+        content.positions = nullptr;
+        content.indices   = nullptr;
+        dropped.store(true, std::memory_order_release);
+    });
+    first_driver.join();
+    second_driver.join();
+    dropper.join();
+
+    // BOTH LEDGERS REACH ZERO AT THEIR OWN FRAME END - neither device had to know the other exists.
+    const std::optional<ResidencyRow> first_closed_geometry  = rowOf(first->frameReport(), ResidencyKind::Geometry);
+    const std::optional<ResidencyRow> second_closed_geometry = rowOf(second->frameReport(), ResidencyKind::Geometry);
+    const std::optional<ResidencyRow> first_closed_programs  = rowOf(first->frameReport(), ResidencyKind::Programs);
+    const std::optional<ResidencyRow> second_closed_programs = rowOf(second->frameReport(), ResidencyKind::Programs);
+    ASSERT_TRUE(first_closed_geometry.has_value());
+    ASSERT_TRUE(second_closed_geometry.has_value());
+    ASSERT_TRUE(first_closed_programs.has_value());
+    ASSERT_TRUE(second_closed_programs.has_value());
+    EXPECT_EQ(first_closed_geometry->live, 0U) << "the first device still names a description the third thread destroyed";
+    EXPECT_EQ(second_closed_geometry->live, 0U) << "the second device still names it: one device's entry is another's outsider";
+    EXPECT_GE(first_closed_geometry->retired.value_or(0U), 2U) << "the streams left because the value ended, not because none were there";
+    EXPECT_GE(second_closed_geometry->retired.value_or(0U), 2U);
+    EXPECT_EQ(first_closed_programs->live, 0U) << "the first device's pipeline outlived the program that named it";
+    EXPECT_EQ(second_closed_programs->live, 0U);
+    EXPECT_GE(first_closed_programs->retired.value_or(0U), 1U) << "each device compiled and then retired its own pipeline";
+    EXPECT_GE(second_closed_programs->retired.value_or(0U), 1U);
+
+    // NEITHER CACHE WAS EMPTIED RATHER THAN SWEPT: a fresh value still uploads and draws on both devices.
+    Content fresh = makeContent();
+    ASSERT_EQ(first->executeFrame(drawingFrame(first_target.get(), sceneDraw(fresh, material))), PresentOutcome::Skipped);
+    ASSERT_EQ(second->executeFrame(drawingFrame(second_target.get(), sceneDraw(fresh, material))), PresentOutcome::Skipped);
+    const ColorReadback first_read = first->readColorImage(first_target.get(), 0);
+    ASSERT_TRUE(first_read.ok());
+    EXPECT_EQ(pixelAt(first_read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+    const ColorReadback second_read = second->readColorImage(second_target.get(), 0);
+    ASSERT_TRUE(second_read.ok());
+    EXPECT_EQ(pixelAt(second_read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    EXPECT_EQ(first->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    EXPECT_EQ(second->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    first->shutdown();
+    second->shutdown();
 }
