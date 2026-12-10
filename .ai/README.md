@@ -855,14 +855,17 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   frame-end walks asking whether the lease is empty (plus one staleness comparison for streams), with
   `hostHoldsLiveCopy` and the census deleted; `N11` / `ADR-2026-11-09` are superseded; the instance slice is
   deliberately NOT a geometry binding (a draw argument - `D13`) and lives with its buffer; `releaseContent` reads the
-  cached value (never builds). The framework half and the stream pool are **implemented**: the cell's target is atomic
-  behind the owner-side verbs `announceAlive`/`announceDead` (`LeaseTest` 8/8, ThreadSanitizer clean), `Buffer` mints a
-  lease, `StreamEntry` holds it instead of a share, and `hostHoldsLiveCopy` is gone (`test_vk` green, with the
-  recycled-address case now passing through the lookup's stale-row withdrawal). Closes `F1`/`F2`/`F3`/`F6` by construction, leaves
-  `F4`/`F5`/`F7`; §2.2.1 counts what is leased (four values - the other 22 types pay nothing at all, because the cell
-  is the watched types' own member and not the counter's); §2.8 puts the announcement in the destructor body and
-  prices the base/mixin alternatives (`D16`). Four batches (B0 framework, done; B1 values + walks; B2 release +
-  staleness; B3 truth sweep + ADR); rejected: group/count, ids + registry (the liveness query is the global registry
+  cached value (never builds). The framework half, all four watched values and the release path are
+  **implemented** (B0, B1a, B1b, B2): the cell's target is atomic behind the owner-side verbs
+  `announceAlive`/`announceDead` (`LeaseTest` 8/8, ThreadSanitizer clean), `Buffer` mints a lease, `StreamEntry` holds it
+  instead of a share, the three remaining values (`GeometryDescription`, `ShaderProgramDescription`, `Texture`) own a cell
+  and their entries keep only the scalars they need (`ProgramCensus` deleted), every lookup validates the lease, and
+  `hostHoldsLiveCopy` is gone; `releaseContent` reads `cachedDescription()` (a `peek`, never a build) and the stream walk
+  clears a stale binding copy-on-write before withdrawing it. Closes `F1`-`F5` by construction; only `F6` (two devices,
+  one value) waits for `B3`; §2.2.1 counts what is leased (four values - the other 22 types pay nothing at all, because
+  the cell is the watched types' own member and not the counter's); §2.8 puts the announcement in the destructor body and
+  prices the base/mixin alternatives (`D16`). Four batches (B0 framework, B1a streams, B1b the three values + walks, B2
+  release + staleness - all done; B3 truth sweep + ADR + the two-device case); rejected: group/count, ids + registry (the liveness query is the global registry
   lock), weak `RefCounted` handles, `shared_ptr` values, a verb on `RefCounted` (`D8`), an observer list or a
   lock-free subscription stack (`D15`), an owner-side mixin (`D16`), an `InstanceBinding`, the notify-on-death queue
   (`D14`), `releaseAllContent`, OSG's live rendering. **§9.4 lists the six questions a review session should argue**

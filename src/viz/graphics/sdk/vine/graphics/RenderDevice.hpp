@@ -390,8 +390,13 @@ class VN_GRAPHICS_API RenderDevice {
      * - The release is SCHEDULED, not synchronous: rows and compiled objects are parked through the session's
      *   retirement queue, so a command buffer that already names them is past before they leave. Textures leave
      *   the image cache immediately; retained descriptor sets keep their own shares.
-     * - Call between frames, on the frame thread, like the other resource announcements. The default returns false
-     *   (a device that keeps no content residency has nothing to release).
+     * - ANY THREAD, INCLUDING DURING A FRAME (R6): the tables a release names are locked and what it finds is parked, so
+     *   a release that lands while another thread records is the case this shape exists for. It is not a between-frames
+     *   verb - the same sentence `RenderEngine::releaseContent` states, because the two layers are one contract.
+     * - WHAT IT NAMES IS THE VALUE THE OBJECT HAS CACHED, never one built to find out (graphics-content-lifecycle.md
+     *   2.4): a revision nobody has described has nothing resident, and a SUPERSEDED revision ends at the frame end that
+     *   finds its value ended. The default returns false (a device that keeps no content residency has nothing to
+     *   release).
      *
      * @param content Content object to evict; null is refused.
      * @return true when @p content was recognized and the release was accepted (scheduled, or nothing was
@@ -418,7 +423,8 @@ class VN_GRAPHICS_API RenderDevice {
      *   frame that draws it uploads the stream again - which is what this release costs. To drop the residency of
      *   every stream a geometry reads, release the Geometry.
      * - A buffer no stream was uploaded from is already released (true).
-     * - Call between frames, on the frame thread, like the other resource announcements.
+     * - ANY THREAD, INCLUDING DURING A FRAME (R6), exactly as the object overload states: the release names bytes by
+     *   their address, so the thread that announced them is irrelevant.
      *
      * @param buffer Stream buffer (a geometry's vertex channel or its instance transforms).
      * @return true when the buffer was recognized and the release was accepted (scheduled, or nothing was

@@ -271,12 +271,12 @@ Buffer<T>::~Buffer                     body: announceDead()       -> then data_,
 
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
-| F1 | A watched value states its own end | destructor body calls `announceDead()`; one release store; no callback, lock or allocation | framework done (`B0`), four values pending (`B1`) |
-| F2 | An entry ends at the walk that sees an empty lease | geometry/program+pipelines/texture entries, plus a lookup that validates | not started |
-| F3 | An upload ends with its buffer | buffer death, revision move, host release, or its geometry entry's end | not started |
-| F4 | Readers are bindings, and only the geometry's own | entry owns channel/index bindings; the instance slice lives with its buffer | not started |
-| F5 | Release reads the cached value | `peek`, no build, one entry, its bindings | not started |
-| F6 | Two devices, one value, one lease each | both reclaim at their own next walk | not started |
+| F1 | A watched value states its own end | destructor body calls `announceDead()`; one release store; no callback, lock or allocation | landed (`B0`, `B1a`, `B1b`) |
+| F2 | An entry ends at the walk that sees an empty lease | geometry/program+pipelines/texture entries, plus a lookup that validates | landed (`B1b`) |
+| F3 | An upload ends with its buffer | buffer death, revision move, host release, or its geometry entry's end, and a stale binding cleared by the walk | landed (`B1a`, `B2`) |
+| F4 | Readers are bindings, and only the geometry's own | entry owns channel/index bindings; a draw's instance slice lives with its buffer, a primitive's with the shape | landed (`B2`) |
+| F5 | Release reads the cached value | `peek`, no build, one entry, its bindings | landed (`B2`) |
+| F6 | Two devices, one value, one lease each | both reclaim at their own next walk | pending (`B3`) |
 
 ### 3.1.1 F1 A watched value states its own end
 
@@ -448,8 +448,8 @@ names on a `detail` cell that already existed.
 | T1b | the announcement is one store on the destroying thread: no lock, no allocation | mutation: take a mutex or allocate in `announceDead()` → the case's lock-order/allocation counter fires; `P1`'s hang is the same witness from the other side |
 | T2 | an entry ends at the walk that sees an empty lease, and a lookup before the walk rebuilds | `VkResidencyTest.ARecycledTextureAddressDoesNotServeThePreviousPixels` (a texture dropped and a new one allocated at its address: the fresh texel is uploaded and drawn; red with the lookup's lease arm removed) plus `ContentTheHostNoLongerHoldsLeavesResidencyBehind` (the walk); mutation: skip the lease check → the dead row is served |
 | T3 | an upload ends with its buffer; a stale binding is cleared; a persistent instance buffer uploads once | the existing five-edit case, the not-redrawn `F4` case, and an instanced draw over N frames counting `stream_builds`; mutation: restore the host-share arm → the stale-revision row survives |
-| T4 | the instance slice is not a geometry binding | two draws of one revision with different instance buffers, one frame; mutation: store it on the entry → one draw reads the other's bytes |
-| T5 | release builds nothing | count description builds around a release; the `peek` accessor case |
+| T4 | the instance slice is not a geometry binding | landed (`B2`): `VkBuiltinProgramTest.TwoDrawsOfOneRevisionPlaceTheirOwnInstances` (two draws of one revision with different instance buffers, one frame - each lands where its own matrix places it; the mutation is a field on the entry, which would place the second with the first's), `VkResidencyTest.ReleasingAGeometryLeavesTheInstanceStreamToItsBuffer` (a geometry release keeps the command's upload) and `ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclare` (a primitive's slice, which the shape DOES own, leaves with it; red without that arm) |
+| T5 | release builds nothing | landed (`B2`): `VkResidencyTest.AReleaseReadsTheCachedValueAndNeverDescribesTheContent` (a never-drawn geometry: `cachedDescription()` is null before AND after the release, so the read built nothing; then release-edited-then-release) and `AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameEnd`; the mutation is `description()` in the verb - the null answer becomes a built value |
 | T6 | two devices, one value, both ledgers reach zero | two backends, the value dropped on a THIRD thread while both frame; mutation: let one device lease only → its row survives |
 | T7 | a holder may ask from another thread while the owner dies; no race | `LeaseTest.AHolderMayAskFromAnotherThreadWhileTheOwnerDies`, and the same under TSan (`VN_TSAN_TARGET=test_core`, verified 0 warnings) |
 | T7b | a device torn down with live values leaves no entry naming a dead value | ASan/TSan teardown case (the cell is refcounted; the value's announcement reaches a cell nobody reads) |
@@ -482,7 +482,9 @@ leased, `Buffer` included** (`§2.3`; without it the stream pool is a per-frame 
   the same lock, so the window is invisible to a host; it is one frame and equals today's timing. A LOOKUP before the
   walk is answered by the lease (`C8`), which is the witness `ARecycledTextureAddressDoesNotServeThePreviousPixels`.
 - `F4`'s stale-binding clear is a deliberate one-case cost, not zero; a host that edits a buffer and never redraws
-  still pays one entry copy at that frame end.
+  still pays one entry copy at that frame end (`B2` implements it as `Impl::clearBindings`, the body `dropUploads`
+  already used; `VkResidencyTest.AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce` is the witness and goes red
+  with the clear removed).
 - `F5` (refused fill) and `F7` (whole-buffer upload) remain as recorded.
 - `D3`'s identity plumbing would be needed for cross-device telemetry or a residency panel; the trigger is a host that
   must FIND entries by content identity, and it would also need a liveness query that is not the registry's global lock.
@@ -515,7 +517,16 @@ Witnesses `T2` (`VkResidencyTest.ARecycledTextureAddressDoesNotServeThePreviousP
 `T7b` (existing teardown cases), `T8` (`ASupersededShapeLeavesTheResidencyItReplaced`) and `T9`; `test_vk` green, TSan
 0 warnings.
 
-**B2** release by the cached value (`peek`) and the staleness clear; witnesses `T4`/`T5`.
+**B2 (done)** release by the cached value and the staleness clear. `Geometry` / `ShaderProgram` gained
+`cachedDescription()` (`DescriptionCache::peek`, the spelling `MaterialValues` already has) and
+`Device::releaseContent` reads it, so a release never builds a description and answers "nothing resident" for a revision
+nobody has described; `sweepUnheldStreams` asks one question (the bytes' own `sourceIsStale`) and clears the bindings that
+still name a stale upload copy-on-write before withdrawing it, so an edit no later frame draws leaves no `VkBuffer`
+behind. Closed the two adjacent findings in the same function: `T97` (a primitive's own instance slice is the shape's, so
+`releaseGeometry` names it) and `T99`'s threading half (one "any thread, including during a frame" sentence at
+`RenderDevice` and `RenderEngine`, replacing "call between frames" on the three overloads). Witnesses `T4`/`T5` plus
+`VkResidencyTest.AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce`; `test_vk` 303 cases green, TSan 48/48 with 0
+warnings, all gates green.
 
 **B3** supersede `ADR-2026-11-09` and write the `Lease`-as-liveness ADR (`D8`/`D15`/`D16`); rewrite
 `graphics-content-lifecycle.md` 2.5/2.9/2.10 + `F5`/`F26`, `vk-backend.md` 2.5/2.25, `graphics-threading.md` (the
@@ -532,8 +543,10 @@ no-callback rule); re-pin the two-device cases; backend ABI bump for the entry f
   object's birth; the lazy variant inside `Lease` is not built until a host shows the number on its own profile.
 - **Q3** Should `releaseContent(Geometry)` keep today's "evict the shared upload too" or adopt "drop only this
   geometry's bindings"? The first is a bigger hammer on shared arenas; the second changes an existing case (`C7`).
-- **Q4** Should the stale clear run in the stream walk, or eagerly when a frame re-points the binding? Eager is local;
-  the walk is one place (`T100` records the walk's current cost).
+- **Q4** Should the stale clear run in the stream walk, or eagerly when a frame re-points the binding? **Settled at
+  `B2`: the walk.** Eager re-pointing only happens on a draw, which is exactly the case that already re-resolves the
+  binding (`bindingsCurrent`), so it would fix nothing for the geometry nobody draws again - the case the clear exists
+  for. It costs one entry copy per geometry that named the stale upload, and only while an entry IS stale.
 - **Q5** What is the ABI window? `B1` changes four value layouts and every entry; is one bump at `B1` cleaner than one
   at `B3`?
 - **Q6** Does any table read its value AFTER creation? A revision-keyed entry may not keep the description, but a

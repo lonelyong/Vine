@@ -827,6 +827,21 @@ class VN_GRAPHICS_API Geometry : public Node {
      */
     [[nodiscard]] GeometryDescriptionPtr description() const;
 
+    /**
+     * @brief Gets the description this geometry already published, WITHOUT building one - null when the revision moved
+     *        since it was built.
+     *
+     * @details
+     * - THE READ-ONLY FACE of description(): it answers the value the cache holds, and never measures into it or builds
+     *   one, so a caller that must not write the cache (and must not pay for a description it may be about to drop)
+     *   asks this.
+     * - The consumer is the release path: `RenderDevice::releaseContent(Geometry)` names the entry this object already
+     *   left, which is the cached value - a revision nobody has described has nothing resident to release.
+     *
+     * @return The value built for the current revision, or null when the revision moved since it was built.
+     */
+    [[nodiscard]] GeometryDescriptionPtr cachedDescription() const noexcept;
+
     /** @brief Announces a change to this geometry's SHAPE by reporting the revision.
      *
      * @details

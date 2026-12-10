@@ -132,16 +132,18 @@ and every cache has a witness a test can read.**
   so an edit uploads exactly the buffers whose identity moved, two geometries reading one arena copy it once, and the instance stream is one more reader of
   the same table rather than a second mechanism. The slice is NOT part of the key: it is the reader's view, and keying by it would upload one arena once per
   segment (`VkResidencyTest.TwoGeometriesReadingOneBufferShareOneUpload`, `AnArenaSlicesOneUpload`, `AShapeEditPaysOnlyForTheBufferThatChanged`).
-- **Withdrawal**: an entry ends two ways - the host's announcement (`releaseContent(Buffer)`, and
-  `releaseContent(Geometry)`, which names the buffers its shape reads), and the frame end at which nothing **outside the table** names it
-  (`sweepUnheldStreams`, called from `endFrame` after `sweepUnheldGeometries` dropped the bindings). "Outside the table" is two INDEPENDENT questions, and neither is a
-  count of the other: a READER names the entry (a geometry's binding, a frame's borrow - the entry's own share count), and anything that could still ASK for these
-  bytes (`StreamEntry::sourceIsStale`: the buffer ended, or it moved past the entry's revision). The second question is why an upload holds a **lease** of the
-  buffer and not a share: a share would keep the buffer alive for as long as the entry exists, so "the host let go" could never be observed, and a second device's
-  entry would look like an outside holder (review 43 `F1`). It is the only arm an instance stream has - its reader is a command that lives one frame - and the
-  revision half is what keeps a host that edits its instance buffer every frame from leaving one upload per revision behind
-  (`VkResidencyTest.AnInstanceBufferEditedEveryFrameLeavesOneUpload`). Cost: one walk of the stream table per frame, O(entries), under the lock `endFrame`
-  already takes (`../decisions/ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md`).
+- **Withdrawal**: an entry ends two ways - the host's announcement (`releaseContent(Buffer)`, `releaseContent(Texture)`, and
+  `releaseContent(Geometry)` / `releaseContent(ShaderProgram)`, which name the value the object has CACHED - a read, never a description built to find a key), and the
+  frame end at which nothing **outside the table** can ask for it any more (`sweepUnheldStreams`, called from `endFrame` after `sweepUnheldGeometries` dropped the
+  bindings). For an upload that question is the bytes' own answer (`StreamEntry::sourceIsStale`: the buffer ended, or it moved past the entry's revision), which is
+  why an upload holds a **lease** of the buffer and not a share: a share would keep the buffer alive for as long as the entry exists, so "the host let go" could
+  never be observed, and a second device's entry would look like an outside holder (review 43 `F1`). A binding that still names such an entry can only read the
+  PREVIOUS revision, so it is not a reader: the sweep clears it COPY-ON-WRITE (`clearBindings`, the body `dropUploads` uses for the same reason) and ends the entry
+  in the same frame end, which is what makes an edit no later frame draws leave no `VkBuffer` behind. It is the only arm an instance stream has - its reader is a
+  command that lives one frame - and the revision half is what keeps a host that edits its instance buffer every frame from leaving one upload per revision behind
+  (`VkResidencyTest.AnInstanceBufferEditedEveryFrameLeavesOneUpload`, `AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce`). Cost: one walk of the stream
+  table per frame, O(entries), under the lock `endFrame` already takes; the binding clear runs only for an entry that IS stale, one entry copy per geometry that
+  named it (`../decisions/ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md`).
 - **A refused fill is remembered** (`G11`, review 19 `Z13`): `StreamEntry::failed` records the revision an upload failed
   at, so a broken stream answers null from then on - one report, no second allocation or copy - exactly as
   `ProgramEntry::failed` and `GeometryEntry::failed` already behave. A NEW revision is new bytes, so it retries there,
@@ -1344,12 +1346,13 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   device's entry would look like an outside holder - review 43 `F1`). The key still carries `(address, revision)`, and every lookup AND the sweep ask the lease
   first (`C8`), so a row whose value ended is never served, even when a later object is allocated at the same address. The entry ends either on the host's
   announcement (`releaseContent`) or **at a frame's end once the lease is empty** (§2.25; `sweepUnheldGeometries` runs before `sweepUnheldStreams`, so an upload
-  whose last reader a withdrawal dropped leaves in the same frame end). A program entry carries the `ContentRef` its pipelines were keyed by, so withdrawal never
+  whose last reader a withdrawal dropped leaves in the same frame end), and a stale binding - one naming a revision its buffer has moved past - is cleared there
+  too, so an upload nobody may legitimately read leaves even when the geometry that bound it is never drawn again. A program entry carries the `ContentRef` its pipelines were keyed by, so withdrawal never
   reads the ended description. The property both arms protect is the same one: an entry is never left keyed by an address or an identity the caller may hand to a
   later object, and nothing resident outlives the content that asked for it
   (`VkBuiltinProgramTest.AnInstanceStreamNamesItsBufferAndEndsWhenItDies`, `ARecycledAddressDoesNotInheritThePreviousInstanceBytes`,
   `VkResidencyTest.ASupersededShapeLeavesTheResidencyItReplaced`, `ContentTheHostNoLongerHoldsLeavesResidencyBehind`,
-  `ARecycledTextureAddressDoesNotServeThePreviousPixels`). What the sweep does NOT cover: a sampler cached by VALUE has no holder to ask (`Z26`, review 21 §4),
+  `ARecycledTextureAddressDoesNotServeThePreviousPixels`, `AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce`). What the sweep does NOT cover: a sampler cached by VALUE has no holder to ask (`Z26`, review 21 §4),
   and an upload is the WHOLE buffer, so a host that fills one segment of a large arena pays for the arena (`G8`: no slice-keyed variant before a host ships
   mostly-unused arenas).
 
@@ -1655,6 +1658,8 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T27 | a LOD bias above the device's answer is CLAMPED before `vkCreateSampler`, never handed over and never refused | `VkContentDrawTest.ALodBiasAboveTheReportedCeilingIsClampedNotRefused` (the bias is the REPORTED `max_sampler_lod_bias` + 1: the validation layer is the oracle - an unclamped value reports `VUID-VkSamplerCreateInfo-mipLodBias-01069` through this device's route, verified by letting `samplerFor` pass the raw field), the picture still samples the texture, and `ContentSkipped` stays 0 - §2.27 |
 | T28 | a sampler state no driver can be handed is refused by name and the slot keeps the default sampler | `VkContentDrawTest.AnInvertedLodRangeIsRefusedAndTheSlotKeepsTheDefaultSampler` (`min_lod = 2`, `max_lod = 1`: one `vk.content.sampler_skipped`, no driver message, and the 2 x 2 texel quad reads grey - the default LINEAR state - instead of the authored NEAREST white; removing the pair check reddens both halves) - §2.27 |
 | T29 | a sampler state past the device's count is refused instead of created | `VkContentDrawTest.TheSamplerCeilingRefusesTheNextStateInsteadOfCreatingIt` (the test door lowers the cache to the two states the backend itself creates - default and shadow - so the first authored state is the one past it: one `vk.content.sampler_skipped`, no driver message, and the slot reads with the default LINEAR sampler; dropping the count check reddens the picture half) and `BackendTest`'s `max_sampler_count >= 4000` - §2.27 |
+| T30 | a release names the value the object has CACHED and builds nothing; a superseded revision ends at the frame end that finds its value ended | `VkResidencyTest.AReleaseReadsTheCachedValueAndNeverDescribesTheContent` (a never-drawn geometry answers "nothing resident" and its `cachedDescription()` is still null afterwards, so the read did not build; then release-edited-then-release) and `AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameEnd` (edit + announce + release: the superseded row stays, the next frame's describe lets the old value end and the same frame end takes its streams; with `description()` in the verb the first case reddens - §2.5) |
+| T31 | an instance slice is a DRAW argument, and a primitive's slice is the shape's | `VkBuiltinProgramTest.TwoDrawsOfOneRevisionPlaceTheirOwnInstances` (two commands of ONE revision with different buffers: each triangle lands where its own matrix places it - an entry that kept the slice would place the second with the first's), `VkResidencyTest.ReleasingAGeometryLeavesTheInstanceStreamToItsBuffer` (a geometry release drops the vertex and index uploads and keeps the command's instance upload, which then leaves on its own announcement) and `ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclare` (`T97`: a slice the SHAPE declares leaves with it - red without that arm) |
 
 ## 9. Status and Evolution
 

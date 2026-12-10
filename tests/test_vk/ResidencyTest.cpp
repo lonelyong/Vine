@@ -1092,3 +1092,282 @@ TEST(VkResidencyTest, ContentTheHostNoLongerHoldsLeavesResidencyBehind)
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     backend->shutdown();
 }
+
+TEST(VkResidencyTest, AReleaseReadsTheCachedValueAndNeverDescribesTheContent)
+{
+    // F5 / `T99`: the verb names the entry the object ALREADY left. `description()` would BUILD one for the revision the
+    // object moved on to - an allocation on a path a host calls under memory pressure, a value nobody asked to keep, and
+    // a cache slot replaced under a frame-side reader's feet.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    Content                                     content  = makeContent();
+    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+
+    // NOTHING IS RESIDENT AND NOTHING HAS BEEN DESCRIBED: the answer is "accepted, nothing was resident" - and the read
+    // itself must not leave a description behind, which is the whole point of the cached-value face.
+    ASSERT_EQ(content.geometry->cachedDescription(), nullptr) << "a geometry nobody drew has no cached description";
+    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    EXPECT_EQ(content.geometry->cachedDescription(), nullptr) << "the release built a description";
+    EXPECT_EQ(backend->frameReport().retention->released_nodes, 0U) << "nothing was resident, so nothing was released";
+
+    // THE FRAME HEAD DESCRIBES IT (the one builder), and the release names exactly that value - not a replacement.
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
+    const vn::graphics::GeometryDescriptionPtr published = content.geometry->cachedDescription();
+    ASSERT_NE(published, nullptr) << "a drawn geometry has published its shape";
+
+    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    EXPECT_EQ(content.geometry->cachedDescription(), published) << "a release replaced the value the cache held";
+    const std::optional<ResidencyRow> after = rowOf(backend->frameReport(), ResidencyKind::Geometry);
+    ASSERT_TRUE(after.has_value());
+    EXPECT_EQ(after->live, 0U) << "the released streams stayed resident";
+
+    // A SHAPE THE HOST EDITS WITHOUT DRAWING HAS NOTHING RESIDENT OF ITS OWN: the current revision was never described,
+    // so the release finds no value to name - and it must not describe one to find out.
+    content.geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(
+        new vn::Buffer<float>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F })));
+    content.geometry->bumpRevision();
+    EXPECT_EQ(content.geometry->cachedDescription(), nullptr) << "the revision moved past the cached value";
+    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    EXPECT_EQ(content.geometry->cachedDescription(), nullptr) << "the release described the revision the object moved to";
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkResidencyTest, AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameEnd)
+{
+    // THE CONSEQUENCE OF THE READ ABOVE, STATED RATHER THAN HIDDEN (`T99`): a release names the value the object has
+    // CACHED, and a shape edit produces a value the object never described. So a superseded entry stays resident until
+    // the frame that describes the new revision lets the old value end - and that frame's end is where its streams go.
+    // Building a description inside the release would hide this and pay an allocation to do it.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    Content                                     content  = makeContent();
+    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
+    ASSERT_EQ(rowOf(backend->frameReport(), ResidencyKind::Geometry)->live, 2U);
+
+    // THE EDIT AND THE ANNOUNCEMENT, AND NO FRAME IN BETWEEN. The host drops the buffer it replaced, as a geometry that
+    // regenerates its vertices does: an upload is resident while a reader binds it OR the host still holds its bytes
+    // (`F9`), so the replaced bytes have to leave the host's hands for the frame end to collect them.
+    content.geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(
+        new vn::Buffer<float>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F })));
+    content.geometry->bumpRevision();
+    content.positions = nullptr;
+
+    const std::uint64_t released_before = backend->frameReport().retention->released_nodes;
+    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    const FrameReport edited = backend->frameReport();
+    EXPECT_EQ(rowOf(edited, ResidencyKind::Geometry)->live, 2U)
+        << "the superseded entry left the release, which can only name a value the object described";
+    EXPECT_EQ(edited.retention->released_nodes, released_before) << "a release that named nothing claimed a release";
+    EXPECT_EQ(content.geometry->cachedDescription(), nullptr) << "the release described the revision the object moved to";
+
+    // THE NEXT FRAME DESCRIBES THE NEW SHAPE: the old value ends, and the same frame end takes its entry - the shared
+    // index upload stays, because the new shape still reads it.
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
+    const FrameReport swept = backend->frameReport();
+    ASSERT_TRUE(swept.uploads.has_value());
+    EXPECT_EQ(swept.uploads->stream_uploads, 1U) << "only the buffer whose identity moved was uploaded";
+    EXPECT_EQ(rowOf(swept, ResidencyKind::Geometry)->live, 2U) << "the superseded entry's streams stayed resident";
+
+    // AND THE NEW SHAPE IS THE ONE A RELEASE CAN NOW NAME.
+    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    EXPECT_EQ(rowOf(backend->frameReport(), ResidencyKind::Geometry)->live, 0U);
+
+    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkResidencyTest, ReleasingAGeometryLeavesTheInstanceStreamToItsBuffer)
+{
+    // `T4` / F4: an instance slice is a DRAW argument (`DrawItem::instance_transforms`), not one of the shape's
+    // bindings - two draws of one revision may carry different buffers. So `releaseContent(Geometry)`, which names the
+    // buffers the SHAPE reads, must leave the instance upload to its buffer's own life: its only reader is a command
+    // that lives one frame, and nothing else would keep it.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    Content                                     content  = makeContent();
+    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+
+    // ONE identity matrix: this case is about which table entry the bytes live in, not where the triangle lands.
+    auto instances = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+        1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F }));
+
+    const auto instancedFrame = [&]() {
+        DrawPacket draw = sceneDraw(content, material);
+        auto       commands = std::make_shared<std::vector<DrawItem>>(*draw.commands);
+        commands->front().instance_transforms = vn::BufferSlice<float>::whole(instances);
+        commands->front().first_instance      = 0U;
+        commands->front().instance_count      = 1U;
+        draw.commands                         = commands;
+        return drawingFrame(target.get(), std::move(draw));
+    };
+
+    ASSERT_EQ(backend->executeFrame(instancedFrame()), PresentOutcome::Skipped);
+    ASSERT_EQ(rowOf(backend->frameReport(), ResidencyKind::Geometry)->live, 3U)
+        << "the vertex channel, the index stream and the instance stream are three uploads";
+
+    // THE SHAPE'S TWO UPLOADS LEAVE, THE COMMAND'S ONE STAYS.
+    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    const FrameReport released = backend->frameReport();
+    const std::optional<ResidencyRow> after = rowOf(released, ResidencyKind::Geometry);
+    ASSERT_TRUE(after.has_value());
+    EXPECT_EQ(after->live, 1U) << "the release dropped the instance upload its shape does not bind";
+    EXPECT_EQ(after->retired.value_or(0U), 2U) << "the vertex and index uploads left";
+    EXPECT_EQ(backend->frameReport().retention->released_nodes, 1U);
+
+    // THE NEXT FRAME UPLOADS THE SHAPE AGAIN AND NOT THE INSTANCE BYTES: that is what "it stayed" means.
+    ASSERT_EQ(backend->executeFrame(instancedFrame()), PresentOutcome::Skipped);
+    const FrameReport rebuilt = backend->frameReport();
+    ASSERT_TRUE(rebuilt.uploads.has_value());
+    EXPECT_EQ(rebuilt.uploads->stream_uploads, 2U) << "the instance upload was re-made after a release that did not name it";
+    EXPECT_EQ(rowOf(rebuilt, ResidencyKind::Geometry)->live, 3U);
+
+    // AND IT LEAVES WHEN ITS OWN BYTES MOVE ON, like every other upload - not when a frame ends.
+    instances->bumpRevision();
+    ASSERT_EQ(backend->executeFrame(instancedFrame()), PresentOutcome::Skipped);
+    const FrameReport edited = backend->frameReport();
+    ASSERT_TRUE(edited.uploads.has_value());
+    EXPECT_EQ(edited.uploads->stream_uploads, 1U) << "only the instance bytes moved, so only they were uploaded";
+    EXPECT_EQ(rowOf(edited, ResidencyKind::Geometry)->live, 3U) << "the previous revision's upload stayed resident";
+
+    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkResidencyTest, AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce)
+{
+    // `T3` / F3: a stale binding is cleared COPY-ON-WRITE at the frame end, so an upload whose bytes moved on leaves even
+    // when the geometry that bound it is not drawn again. The binding can only read the PREVIOUS revision - every lookup
+    // re-resolves it (`bindingsCurrent`) - and without the clear it would keep the old `VkBuffer` for the session's life:
+    // the park waits on every share, and a geometry nobody draws again never drops this one.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    Content                                     content  = makeContent();
+    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+
+    // THE BYTES ARE THIS CASE'S OWN HANDLE (the geometry borrows them), which is what lets it edit them in place.
+    auto positions = intrusive_ptr<vn::Buffer<float>>(
+        new vn::Buffer<float>(std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F }));
+    content.geometry->setPositions(positions);
+    content.geometry->bumpRevision();
+    content.positions = positions;
+
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
+    ASSERT_EQ(rowOf(backend->frameReport(), ResidencyKind::Geometry)->live, 2U);
+
+    // THE BYTES MOVE, announced where they live (`Buffer::edit`), and the geometry's row now names the previous revision.
+    {
+        auto        edit    = positions->edit();
+        float* const values = edit.data();
+        values[0] += 0.05F; // one vertex, so the triangle still covers the centre
+    }
+
+    // A FRAME THAT DRAWS NOTHING ELSE: the pass still runs and its tail still sweeps, which is the whole claim - the
+    // superseded upload leaves without the geometry being drawn.
+    DrawPacket empty;
+    empty.kind     = DrawKind::Scene;
+    empty.view.camera = identityCamera();
+    empty.commands = std::make_shared<std::vector<DrawItem>>();
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), std::move(empty))), PresentOutcome::Skipped);
+
+    const FrameReport swept = backend->frameReport();
+    const std::optional<ResidencyRow> after = rowOf(swept, ResidencyKind::Geometry);
+    ASSERT_TRUE(after.has_value());
+    EXPECT_EQ(after->live, 1U) << "the stale binding kept the superseded upload resident";
+    EXPECT_EQ(after->retired.value_or(0U), 1U) << "the superseded upload was not let go";
+
+    // THE NEXT DRAW CARRIES THE NEW BYTES: the cleared binding is a hole, and the frame that needs it uploads once.
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
+    const FrameReport rebuilt = backend->frameReport();
+    ASSERT_TRUE(rebuilt.uploads.has_value());
+    EXPECT_EQ(rebuilt.uploads->stream_uploads, 1U) << "the edited bytes were not uploaded after their entry left";
+    EXPECT_EQ(rowOf(rebuilt, ResidencyKind::Geometry)->live, 2U);
+
+    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkResidencyTest, ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclare)
+{
+    // `T97`: a geometry release names the buffers its SHAPE reads, and a primitive's own instance slice is one of them
+    // (`Primitive::instance_transforms`; the engine copies it onto each draw). A slice only a DRAW carries is a draw
+    // argument and stays (`ReleasingAGeometryLeavesTheInstanceStreamToItsBuffer`) - the two halves of one rule.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    Content                                     content  = makeContent();
+    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+
+    auto instances = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+        1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F }));
+    Primitive primitive;
+    primitive.topology            = Topology::Triangles;
+    primitive.indices             = Primitive::IndexSpan::whole(content.indices);
+    primitive.instance_transforms = vn::BufferSlice<float>::whole(instances);
+    primitive.instance_count      = 1U;
+    content.geometry->clearPrimitives();
+    content.geometry->addPrimitive(primitive);
+    content.geometry->bumpRevision();
+
+    // THE DRAW CARRIES THE SHAPE'S SLICE, as `DrawListBake` copies it, so the upload is the shape's and nobody else's.
+    DrawPacket draw = sceneDraw(content, material);
+    auto       commands = std::make_shared<std::vector<DrawItem>>(*draw.commands);
+    commands->front().instance_transforms = primitive.instance_transforms;
+    commands->front().first_instance      = 0U;
+    commands->front().instance_count      = 1U;
+    draw.commands                         = commands;
+
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), std::move(draw))), PresentOutcome::Skipped);
+    ASSERT_EQ(rowOf(backend->frameReport(), ResidencyKind::Geometry)->live, 3U)
+        << "the vertex channel, the index stream and the primitive's instance stream are three uploads";
+
+    // THE RELEASE NAMES ALL THREE: an instance slice the SHAPE declares leaves with the shape.
+    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    const FrameReport released = backend->frameReport();
+    const std::optional<ResidencyRow> after = rowOf(released, ResidencyKind::Geometry);
+    ASSERT_TRUE(after.has_value());
+    EXPECT_EQ(after->live, 0U) << "the primitive's instance upload outlived the shape that declared it";
+    EXPECT_EQ(after->retired.value_or(0U), 3U);
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}

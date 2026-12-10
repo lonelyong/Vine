@@ -491,3 +491,46 @@ TEST(VkBuiltinProgramTest, ARecycledAddressDoesNotInheritThePreviousInstanceByte
 
     backend->shutdown();
 }
+
+TEST(VkBuiltinProgramTest, TwoDrawsOfOneRevisionPlaceTheirOwnInstances)
+{
+    // THE INSTANCE SLICE IS A DRAW ARGUMENT, NOT A FIELD OF THE REVISION-KEYED ENTRY (`graphics-content-lifecycle.md`
+    // 2.5, `T4`): two commands may name ONE geometry revision and DIFFERENT instance buffers, so the bytes a draw reads
+    // belong to the command. An entry that kept the slice would answer the second draw with the first one's matrices -
+    // an allocation on the recording path (a field re-published per draw) and one draw's picture, invisible until a
+    // host places one drawable twice in a frame.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const intrusive_ptr<RenderTarget>  target   = makeTarget();
+    const intrusive_ptr<ShaderProgram> program  = unlitProgram();
+    const intrusive_ptr<Geometry>      geometry = makeTriangle(false, false, 0.25F);
+    const intrusive_ptr<Material>      material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+
+    const intrusive_ptr<vn::Buffer<float>> left  = oneInstanceAt(-0.5F);
+    const intrusive_ptr<vn::Buffer<float>> right = oneInstanceAt(0.5F);
+    const auto                             placed = [&](const intrusive_ptr<vn::Buffer<float>>& instances) {
+        DrawItem command            = commandOf(geometry, program, material);
+        command.instance_transforms = BufferSlice<float>::whole(instances);
+        command.first_instance      = 0U;
+        command.instance_count      = 1U;
+        return command;
+    };
+
+    backend->executeFrame(frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ placed(left), placed(right) })));
+
+    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, 12, 54), (std::array<int, 4>{ 255, 0, 0, 255 })) << "the first draw did not read its own instance buffer";
+    EXPECT_EQ(pixelAt(read.values, 51, 54), (std::array<int, 4>{ 255, 0, 0, 255 }))
+        << "the second draw was placed by the first draw's instance buffer";
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, 54), (std::array<int, 4>{ 0, 0, 0, 255 }))
+        << "the un-instanced position drew something: the instance matrices were ignored";
+    EXPECT_EQ(streamsLive(backend->frameReport()), 4U) << "positions, normals and the TWO instance buffers are four uploads";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+
+    backend->shutdown();
+}

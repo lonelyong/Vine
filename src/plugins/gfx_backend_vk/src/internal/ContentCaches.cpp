@@ -228,10 +228,11 @@ struct ContentCaches::Impl {
      *   all read bytes somebody had to copy; this is the one place those copies live, and `ensureStream` is the one
      *   place they are made. A shape edit then uploads exactly the buffers whose identity moved, and two geometries
      *   reading one arena share one copy.
-     * - THE ENTRY KEEPS ITS KEY ALIVE, so a key that is still in this table names the object it was built from: the
-     *   allocator cannot hand the address to a later `Buffer`, and `revision` compares versions of ONE object. The cost
-     *   of that share is an obligation - the cache is now a strong owner of the host's bytes, so an entry whose source
-     *   nobody else holds must END (`sweepUnheldStreams`).
+     * - THE ENTRY NAMES ITS KEY, IT DOES NOT HOLD IT (`StreamEntry`): the row holds a lease of the buffer, so the
+     *   allocator CAN hand the address to a later `Buffer` - and every lookup validates the lease before serving a row
+     *   (`C8`), which is what keeps a predecessor's bytes off the new object. Naming instead of holding leaves an
+     *   obligation behind: nothing keeps the host's bytes alive for the table, so an entry whose buffer ended - or
+     *   moved past its revision - must END (`sweepUnheldStreams`).
      * - NO ADMISSION TABLE OF ITS OWN (`G8`). A stream is built inside a geometry build, and the geometry key is
      *   already admitted by `ResidencyClaims`; a second geometry reading the same buffer in the same frame finds the
      *   key absent at worst twice, uploads identical bytes twice, and the table keeps the second (`insert_or_assign`
@@ -421,7 +422,7 @@ struct ContentCaches::Impl {
      * @brief Ends ONE uploaded stream: the table's entry leaves now, its VkBuffer follows when the device says it may.
      *
      * @details
-     * - TWO TRIGGERS, ONE BODY: a host's announcement (`releaseStreams`) and the last-share sweep
+     * - TWO TRIGGERS, ONE BODY: a host's announcement (`releaseStreams`) and the staleness sweep
      *   (`sweepUnheldStreams`) both say "this entry is not ours to keep", so both run this - a second withdrawal body
      *   would be a second answer to when an entry ends.
      * - THE PARK STILL NAMES THE ENTRY. A frame that resolved a geometry binds this `StreamEntry` through it, and a
@@ -445,23 +446,64 @@ struct ContentCaches::Impl {
     }
 
     /**
-     * @brief Ends every uploaded stream whose bytes nothing can ask for any more and that no reader still names.
+     * @brief Re-points at a hole every binding whose upload @p stale accepts, by PUBLISHING a replacement entry.
      *
      * @details
-     * - TWO INDEPENDENT QUESTIONS, AND NEITHER IS A COUNT OF THE OTHER (`G1`). Does a READER still name these bytes?
-     *   That is the entry's own share count: the table holds one, and a geometry's `ChannelBinding` / `IndexBinding` or
-     *   a frame that borrowed the entry holds another. Can anything still ASK for these bytes? That is the buffer's
-     *   answer (`StreamEntry::sourceIsStale`): it ended, or it moved past this revision. The first question is about
-     *   the entry, the second about the bytes, and both are facts - where the old host probe was arithmetic over a
-     *   count that a SECOND DEVICE's entry also contributed to (review 43 `F1`).
-     * - WHY THE BUFFER ANSWERS IT: the entry holds a LEASE, not a share (`StreamEntry`), so the host dropping the
-     *   buffer is visible here. The instance stream - read by a one-frame command, bound by nobody - is exactly the
-     *   case that needed it; a host that edits its instance buffer every frame leaves no row per revision either,
-     *   because the previous revision is stale by the same test.
+     * - COPY-ON-WRITE, NEVER IN PLACE (see `GeometryEntry`): a frame of another driver records from the entry it resolved
+     *   at its head, so a binding changes only by publishing a new entry and letting the old one live until every frame
+     *   that named it has ended.
+     * - ONE BODY FOR BOTH CALLERS (`G6`): a host's announcement clears the bindings of ONE buffer (`dropUploads`), and
+     *   the frame-end sweep clears the bindings of an upload whose bytes can no longer be asked for
+     *   (`sweepUnheldStreams`). Both say "this upload is nobody's to read any more", so both run this.
+     * - A CLEARED BINDING IS A HOLE, and `bindingsCurrent` is false for it, so the next frame that needs the bytes
+     *   resolves - and uploads - them again (see `republish`).
+     *
+     * @param stale Answers whether one binding's upload is one of those leaving.
+     */
+    template <typename Stale>
+    void clearBindings(Stale&& stale)
+    {
+        for (auto& [description, entry] : geometries) {
+            (void)description;
+            const auto names = [&stale](const auto& binding) { return binding.upload != nullptr && stale(binding.upload); };
+            const bool binds =
+                std::any_of(entry->streams.begin(), entry->streams.end(), names) || std::any_of(entry->indices.begin(), entry->indices.end(), names);
+            if (!binds) {
+                continue;
+            }
+            auto replacement = std::make_shared<GeometryEntry>(*entry);
+            for (ChannelBinding& binding : replacement->streams) {
+                if (names(binding)) {
+                    binding = ChannelBinding{}; // a hole: the next frame that needs it uploads once (see fillStreams)
+                }
+            }
+            for (IndexBinding& binding : replacement->indices) {
+                if (names(binding)) {
+                    binding = IndexBinding{}; // the same hole, on the index side
+                }
+            }
+            entry = std::move(replacement);
+        }
+    }
+
+    /**
+     * @brief Ends every uploaded stream whose bytes cannot be asked for any more, and clears the bindings that name it.
+     *
+     * @details
+     * - ONE QUESTION, ASKED OF THE BYTES (`G1`): `StreamEntry::sourceIsStale` - the buffer ended, or it moved past this
+     *   entry's revision. A binding that still names such an entry can only read the PREVIOUS revision, and every lookup
+     *   refuses it too (`bindingsCurrent` re-resolves it on the next draw), so it is not a reader of these bytes: the
+     *   sweep clears it copy-on-write and ends the entry in the SAME frame end. That is what makes a host that edits a
+     *   buffer and never draws the geometry again leave no VkBuffer behind.
+     * - A REFCOUNT IS NOT A LIVENESS ANSWER (review 43 `F1`): the entry holds a LEASE of the buffer (`StreamEntry`), not
+     *   a share, so the host dropping its own bytes is visible here. What the entry's share count still answers is "does
+     *   a FRAME name this entry" - and withdrawing parks the VkBuffer behind exactly that share (`withdrawStream`), so
+     *   the frame that resolved these bytes keeps them until its watermark passes.
      * - WHY THE CACHE MUST ASK AT ALL: without this sweep an entry would keep a VkBuffer for the session's life once
      *   the host was done with the bytes. The announcement (`releaseContent(Buffer)`, `releaseContent(Geometry)`)
      *   ends an entry at once and remains how a host that KEEPS the buffer says "not resident"; this is the arm for
-     *   the host that dropped it - the shape of a host that rebuilds one every frame, and has no verb to announce.
+     *   the host that dropped it or moved it on - the shape of a host that rebuilds one every frame, and has no verb to
+     *   announce.
      * - WHERE: a frame's end, once, AFTER the geometry sweep (`ContentCaches::endFrame`): withdrawing a geometry entry
      *   drops its bindings, which is what lets an upload whose only reader left be collected in the same frame end.
      * - WHAT IT DOES NOT COVER: this backend's OTHER tables, each of which has its own sweep for its own key (a
@@ -472,9 +514,13 @@ struct ContentCaches::Impl {
         for (auto entry = streams.begin(); entry != streams.end();) {
             auto next = entry;
             ++next;
-            const std::shared_ptr<StreamEntry>& upload       = entry->second;
-            const bool                          reader_holds = upload == nullptr || upload.use_count() > 1U;
-            if (!reader_holds && upload->sourceIsStale()) {
+            const std::shared_ptr<StreamEntry>& upload = entry->second;
+            if (upload != nullptr && upload->sourceIsStale()) {
+                // THE READERS FIRST, THE TABLE SECOND (the order `dropUploads` states): a binding that names these bytes
+                // would otherwise keep the entry alive forever - the park waits on every share, and a geometry that is
+                // never drawn again would never re-resolve it.
+                const std::shared_ptr<const StreamEntry> doomed = upload;
+                clearBindings([&doomed](const std::shared_ptr<const StreamEntry>& named) { return named == doomed; });
                 (void)withdrawStream(entry);
             }
             entry = next;
@@ -498,27 +544,7 @@ struct ContentCaches::Impl {
      */
     std::size_t dropUploads(const void* buffer)
     {
-        const auto names = [buffer](const auto& binding) { return binding.upload != nullptr && binding.upload->sourceAddress() == buffer; };
-        for (auto& [description, entry] : geometries) {
-            (void)description;
-            const bool binds =
-                std::any_of(entry->streams.begin(), entry->streams.end(), names) || std::any_of(entry->indices.begin(), entry->indices.end(), names);
-            if (!binds) {
-                continue;
-            }
-            auto replacement = std::make_shared<GeometryEntry>(*entry);
-            for (ChannelBinding& binding : replacement->streams) {
-                if (names(binding)) {
-                    binding = ChannelBinding{}; // a hole: the next frame that needs it uploads once (see fillStreams)
-                }
-            }
-            for (IndexBinding& binding : replacement->indices) {
-                if (names(binding)) {
-                    binding = IndexBinding{}; // the same hole, on the index side
-                }
-            }
-            entry = std::move(replacement);
-        }
+        clearBindings([buffer](const std::shared_ptr<const StreamEntry>& upload) { return upload->sourceAddress() == buffer; });
         std::size_t dropped = 0;
         for (auto it = streams.begin(); it != streams.end();) {
             auto next = it;
@@ -2377,6 +2403,13 @@ std::size_t ContentCaches::releaseGeometry(const vn::graphics::GeometryDescripti
     for (const vn::graphics::Primitive& primitive : description->primitives()) {
         if (primitive.indices.values != nullptr) {
             (void)impl->dropUploads(primitive.indices.values.get());
+        }
+        // A PRIMITIVE'S OWN INSTANCE SLICE IS ONE OF THE SHAPE'S BUFFERS (`Primitive::instance_transforms`; the engine
+        // copies it onto each draw, see DrawListBake). A slice a DRAW carries instead is a draw argument and stays -
+        // the division `vk-backend.md` 2.5 states for every upload, and the reason this loop names the shape and not
+        // the commands a frame happened to record.
+        if (primitive.instance_transforms.values != nullptr) {
+            (void)impl->dropUploads(primitive.instance_transforms.values.get());
         }
     }
     // THE ENTRY LEAVES LAST, so nothing this call did is undone by its own withdrawal.

@@ -4363,7 +4363,12 @@ bool Device::releaseContent(vn::raw_ptr<const vn::Object> content)
     // base (see graphics-content-lifecycle.md). No two of them are related, and a Texture2D / CubeMap answers through
     // Texture.
     if (const auto* geometry = vn::obj_cast<const vn::graphics::Geometry>(content)) {
-        const vn::graphics::GeometryDescriptionPtr description = geometry->description();
+        // THE CACHED VALUE, NEVER A BUILD (`F5`): the entry a release can name is the one this object already left, and
+        // `description()` would BUILD the shape the object moved on to - an allocation, a value nobody asked to keep, and
+        // a cache slot replaced under the reader's feet. A revision nobody has described has nothing resident, so null is
+        // the truthful answer here; a SUPERSEDED revision stays until the value that keys it ends, which is the frame-end
+        // sweep's (see sweepUnheldGeometries).
+        const vn::graphics::GeometryDescriptionPtr description = geometry->cachedDescription();
         const std::size_t dropped = description != nullptr ? impl->caches.releaseGeometry(description.get()) : 0U;
         if (dropped > 0U) {
             ++impl->released_nodes;
@@ -4371,7 +4376,9 @@ bool Device::releaseContent(vn::raw_ptr<const vn::Object> content)
         return true;
     }
     if (const auto* program = vn::obj_cast<const vn::graphics::ShaderProgram>(content)) {
-        const vn::graphics::ShaderProgramDescriptionPtr description = program->description();
+        // THE SAME READ (`F5`): the compiled halves of the revision nobody can name any more end at the frame end that
+        // finds the text ended, not here.
+        const vn::graphics::ShaderProgramDescriptionPtr description = program->cachedDescription();
         const std::size_t dropped = description != nullptr ? impl->caches.releaseProgram(description.get()) : 0U;
         if (dropped > 0U) {
             ++impl->released_nodes;

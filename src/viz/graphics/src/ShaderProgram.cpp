@@ -66,6 +66,14 @@ ShaderProgramDescriptionPtr ShaderProgram::description() const
         [this](const std::uint64_t revision) { return new ShaderProgramDescription(id_, revision, name_, stages_); });
 }
 
+ShaderProgramDescriptionPtr ShaderProgram::cachedDescription() const noexcept
+{
+    // THE READ-ONLY FACE (see detail::DescriptionCache::peek): the release path names the entry this object already
+    // left, which is the cached value - and it must never compile a description of the revision the object moved on to,
+    // nor replace what the cache holds (a revision nobody described has nothing resident).
+    return description_.peek([this] { return revision_; });
+}
+
 ProgramId ShaderProgram::id() const noexcept
 {
     return id_;

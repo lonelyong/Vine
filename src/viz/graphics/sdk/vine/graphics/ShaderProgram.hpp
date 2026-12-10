@@ -240,6 +240,21 @@ class VN_GRAPHICS_API ShaderProgram : public Object, public RefCounted<ShaderPro
      */
     [[nodiscard]] ShaderProgramDescriptionPtr description() const;
 
+    /**
+     * @brief Gets the text this program already published, WITHOUT building one - null when the revision moved since
+     *        it was built.
+     *
+     * @details
+     * - THE READ-ONLY FACE of description(): it answers the value the cache holds, and never measures into it or builds
+     *   one, so a caller that must not write the cache (and must not pay for a description it may be about to drop)
+     *   asks this.
+     * - The consumer is the release path: `RenderDevice::releaseContent(ShaderProgram)` names the entry this object
+     *   already left, which is the cached value - a revision nobody has described has nothing resident to release.
+     *
+     * @return The value built for the current revision, or null when the revision moved since it was built.
+     */
+    [[nodiscard]] ShaderProgramDescriptionPtr cachedDescription() const noexcept;
+
   private:
     ProgramId                id_;
     String                   name_;

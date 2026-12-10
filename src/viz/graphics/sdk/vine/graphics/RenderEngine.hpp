@@ -1033,6 +1033,9 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * - ANY THREAD, INCLUDING DURING A FRAME: the objects leave the tables at once and are destroyed only when the
      *   device proves no submission names them, so a release that lands while a frame is being recorded is exactly the
      *   case this shape exists for (see RenderDevice::releaseContent). It is not a between-frames verb.
+     * - It names the value the object has CACHED (`Geometry::cachedDescription()` / `ShaderProgram::cachedDescription()`)
+     *   and never builds one, so it allocates nothing and writes no cache: a revision nobody has described has nothing
+     *   resident, and a superseded revision ends at the frame end that finds its value ended.
      *
      * @param content Content object to evict; null is refused.
      * @return true when the object was recognized and the release was accepted; false when it is not content,

@@ -456,6 +456,14 @@ GeometryDescriptionPtr Geometry::description() const
         });
 }
 
+GeometryDescriptionPtr Geometry::cachedDescription() const noexcept
+{
+    // THE READ-ONLY FACE (see detail::DescriptionCache::peek): the release path names the entry this object already
+    // left, which is the cached value - and it must never build the shape the object moved on to, nor replace what the
+    // cache holds (a revision nobody described has nothing resident).
+    return description_.peek([this] { return revision_; });
+}
+
 void Geometry::setRevision(std::uint64_t revision) noexcept
 {
     revision_ = revision;
