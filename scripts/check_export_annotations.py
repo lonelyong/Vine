@@ -16,11 +16,12 @@ types are defined out of line but never called across the boundary - so "defined
 by itself a reason to export there, and the list is what keeps the check meaningful.
 
 The same rule runs the other way round in appfw, and both halves are checked here because the client
-differs: a graphics mechanism is consumed by backend PLUG-INS, so it belongs in the SDK and a macro in
-src/ is a finding; appfw's mechanism headers (CommandGrammar.hpp, TokenText.hpp) are private yet the
-module's OWN TESTS include them and link the shared library, so their out-of-line declarations must
-carry VN_APPFW_API - on Windows a missing macro is an unresolved external at the test's link, and on
-Linux the macro expands to nothing, so only this gate sees the mistake.
+iffers: a graphics mechanism is consumed by backend PLUG-INS, so it belongs in the SDK and a macro in
+src/ is a finding; appfw's mechanism headers (CommandGrammar.hpp, TokenText.hpp, CommandLine.hpp and the
+two renderers the CLI tests include) are private yet the module's OWN TESTS include them and link the
+shared library, so their out-of-line declarations must carry VN_APPFW_API - on Windows a missing macro is
+an unresolved external at the test's link, and on Linux the macro expands to nothing, so only this gate
+sees the mistake.
 
 Usage: check_export_annotations.py [sdk-dir-or-file src-dir-or-file]...
 """
@@ -72,7 +73,10 @@ PRIVATE_HEADER_ROOTS = ("src/viz/graphics/src",)
 # (the alternative, compiling the mechanism into the test, would test a private COPY of what ships).
 APPFW_TEST_HEADERS = (
     ("src/fw/appfw/src/CommandGrammar.hpp", "src/fw/appfw/src/CommandGrammar.cpp"),
+    ("src/fw/appfw/src/CommandLine.hpp", "src/fw/appfw/src/CommandLine.cpp"),
+    ("src/fw/appfw/src/CommandResultText.hpp", "src/fw/appfw/src/CommandResultText.cpp"),
     ("src/fw/appfw/src/TokenText.hpp", "src/fw/appfw/src/TokenText.cpp"),
+    ("src/fw/appfw/src/cli/CliOutput.hpp", "src/fw/appfw/src/cli/CliOutput.cpp"),
 )
 
 # A member definition. The member name may be an OPERATOR (`VertexLayoutKey::operator==(`), which a

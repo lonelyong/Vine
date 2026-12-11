@@ -41,6 +41,8 @@
 
 #include "CommandGrammar.hpp"
 
+#include "CommandLine.hpp"
+
 #include "Format.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -496,14 +498,6 @@ String outputsProblem(std::span<const CommandOutput> declared, std::span<const s
     }
     return {};
 }
-
-/// Longest command line, in characters: the text typed into the text entry, or the argument text a
-/// programmatic carrier holds (tokens / value spellings summed; the command name is not counted).
-///
-/// One bound for the whole line, not one per parameter: the history keeps at most maxHistoryEntries()
-/// records, so a line bound also bounds the history's text, and it covers any single argument without a
-/// second per-parameter rule (D12 of appfw-command-arguments.md).
-constexpr std::size_t kMaxCommandLineLength = 8192;
 
 /**
  * @brief Answers whether one invocation's argument text exceeds kMaxCommandLineLength.
@@ -2269,29 +2263,30 @@ vn::async::Task<CommandResult> CommandManager::executeCommandAsync(const String&
 
 vn::async::Task<CommandResult> CommandManager::executeCommandLineAsync(const String& line, const CommandTarget& target)
 {
-    // Splitting happens here, in the one text entry point; the command name is the first
-    // token and everything after it is carried to the same validating dispatch the name
-    // entries use. This function is not a coroutine on purpose: it hands the copies to
+    // Splitting is the module-private splitCommandLine(), the same split the two hosts read when they ask what a
+    // line declares; the command name is the first token and everything after it is carried to the same validating
+    // dispatch the name entries use. This function is not a coroutine on purpose: it hands the copies to
     // executeNamedCommand(), which owns them.
     //
-    // This is also the ONE entry that may ask for what a declared command is missing: the
-    // text entry is the interactive shape, and every programmatic entry answers
-    // InvalidArguments instead of blocking on a terminal that may not be there.
+    // This is also the ONE entry that may ask for what a declared command is missing: the text entry is the
+    // interactive shape, and every programmatic entry answers InvalidArguments instead of blocking on a terminal
+    // that may not be there.
     //
-    // The line is bounded BEFORE it is split: an over-long line is a caller error, and refusing it here
-    // also keeps the tokeniser from materialising millions of tokens for input that can never run (C14).
-    if (line.size() > kMaxCommandLineLength) {
+    // The split applies the line bound BEFORE the text is tokenised: an over-long line is a caller error, and
+    // refusing it there also keeps the tokeniser from materialising millions of tokens for input that can never run
+    // (C14).
+    CommandLineSplit split = splitCommandLine(line);
+    if (split.status == CommandLineSplitStatus::TooLong) {
         return runGuarded([]() -> vn::async::Task<CommandResult> {
             co_return CommandResult(CommandStatus::InvalidArguments, commandLineTooLongProblem());
         });
     }
-
-    std::vector<String> tokens = tokenizeCommandLine(line);
-    if (tokens.empty()) {
+    if (split.status == CommandLineSplitStatus::Empty) {
         return runGuarded([]() -> vn::async::Task<CommandResult> { co_return failedResult(translate("appfw", "No command was given.")); });
     }
 
-    String name = std::move(tokens.front());
+    std::vector<String> tokens = std::move(split.tokens);
+    String             name   = std::move(tokens.front());
     tokens.erase(tokens.begin());
     return executeNamedCommand(std::move(name), CommandArguments(std::move(tokens)), target, /*prompt_missing=*/true);
 }
@@ -3248,21 +3243,6 @@ std::optional<std::vector<CommandOutput>> CommandManager::commandOutputs(const S
         return std::nullopt;
     }
     return it->second.outputs;
-}
-
-std::optional<std::vector<CommandOutput>> CommandManager::commandOutputsForLine(const String& line) const
-{
-    // The same bound the text entry applies BEFORE it splits, for the same reason (C14): a host asks this first, and an
-    // over-long line must not be materialised as tokens on the way to a dispatch that will refuse it anyway.
-    if (line.size() > kMaxCommandLineLength) {
-        return std::nullopt;
-    }
-
-    const std::vector<String> tokens = tokenizeCommandLine(line);
-    if (tokens.empty()) {
-        return std::nullopt;
-    }
-    return commandOutputs(tokens.front());
 }
 
 std::optional<String> CommandManager::canonicalName(const String& name) const

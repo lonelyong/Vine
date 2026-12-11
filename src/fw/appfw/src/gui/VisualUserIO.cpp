@@ -31,6 +31,7 @@
 #include <vine/async/DetachedTask.hpp>
 #include <vine/logging/Log.hpp>
 
+#include "CommandLine.hpp"
 #include "CommandResultText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
@@ -1017,7 +1018,7 @@ void VisualUserIO::Impl::onLineEntered(const String& text)
         // The declaration is read BEFORE the run: it gives a shaped answer its headers, and it is the table the command
         // was started under. A plugin that unloads while the command runs must not change how its result is rendered.
         const std::vector<CommandOutput> declared =
-            owner->commandManager()->commandOutputsForLine(text).value_or(std::vector<CommandOutput>{});
+            commandOutputsForLine(*owner->commandManager(), text).value_or(std::vector<CommandOutput>{});
 
         [declared](Impl* self, vn::async::Task<CommandResult> task) -> vn::async::DetachedTask {
             const auto result = co_await std::move(task);

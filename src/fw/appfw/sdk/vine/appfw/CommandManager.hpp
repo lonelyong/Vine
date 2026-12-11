@@ -478,8 +478,9 @@ class VN_APPFW_API CommandManager {
      *
      * @details
      * - This is the text entry point: the only DISPATCH entry that calls tokenizeCommandLine(), so the console, the
-     *   startup arguments, a macro replay and a test share one dialect. The one other reader of that tokeniser is
-     *   commandOutputsForLine(), which answers a QUERY about the same line instead of running it.
+     *   startup arguments, a macro replay and a test share one dialect. The line's bound and its first token are the
+     *   module-private splitCommandLine(), which the two hosts that show a result also read, so what a line names and
+     *   what it declares are answered once instead of once per host.
      * - The first token is the command name (or an alias); the rest become the execution's arguments, uninterpreted.
      * - `help [command]` is a host query answered here, not a registry entry: it answers the generated usage of the
      *   named command, or the command index when no name is given, from the registration cache. A command actually
@@ -916,23 +917,6 @@ class VN_APPFW_API CommandManager {
      * @return The declared outputs, or std::nullopt when the name does not resolve to a registered command.
      */
     std::optional<std::vector<CommandOutput>> commandOutputs(const String& name) const;
-
-    /**
-     * @brief Returns the outputs the command a LINE names declares.
-     *
-     * @details
-     * - A host that renders a result needs the declaration that gives a shaped answer its field names, and the console
-     *   hands it a line rather than a parsed name. This answers that with the tokeniser `executeCommandLineAsync()`
-     *   uses, so "which command does this line run" is never answered two ways.
-     * - Read it BEFORE the dispatch it describes: the declaration a run was started under is the one its result must
-     *   be rendered with, and a plugin that unloads while the command runs must not change the headers.
-     * - An empty line, a host query such as `help` and an unknown name answer std::nullopt; a registered command that
-     *   declares nothing answers an empty vector, exactly like commandOutputs().
-     *
-     * @param line A command line, as the text entry receives it.
-     * @return The declared outputs, or std::nullopt when the line names no registered command.
-     */
-    std::optional<std::vector<CommandOutput>> commandOutputsForLine(const String& line) const;
 
     /**
      * @brief Resolves a name (a command's or an alias's) to the canonical command name it runs.

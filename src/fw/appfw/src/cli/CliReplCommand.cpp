@@ -15,6 +15,8 @@
 
 #include "CliOutput.hpp"
 
+#include "CommandLine.hpp"
+
 VN_APPFW_NS_BEGIN
 
 VN_OBJECT_META_IMPL(CliReplCommand, Command)
@@ -144,10 +146,9 @@ vn::async::Task<CommandResult> CliReplCommand::execute(CommandExecutionContext* 
         CommandTarget target;
         target.document = documents != nullptr ? documents->current() : nullptr;
 
-        // The declaration is read BEFORE the run, by the same tokeniser dispatch uses: it names the headers of a shaped
+        // The declaration is read BEFORE the run, by the same split dispatch uses: it names the headers of a shaped
         // answer, and a plugin that unloads meanwhile must not change how the answer it produced is rendered.
-        const std::vector<CommandOutput> declared =
-            manager->commandOutputsForLine(*line).value_or(std::vector<CommandOutput>{});
+        const std::vector<CommandOutput> declared = commandOutputsForLine(*manager, *line).value_or(std::vector<CommandOutput>{});
 
         // The same renderer the one-shot entry uses: the message, the declared outputs, and the stream by status.
         const CommandResult line_result = co_await manager->executeCommandLineAsync(*line, target);

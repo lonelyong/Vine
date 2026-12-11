@@ -26,6 +26,7 @@
 #include <vine/async/Task.hpp>
 
 #include "CommandGrammar.hpp"
+#include "CommandLine.hpp"
 #include "ConsoleUserIO.hpp"
 #include "TokenText.hpp"
 
@@ -1629,17 +1630,23 @@ TEST_F(CommandArgumentsManagerTest, TheLineFormAnswersTheDeclarationTheTextEntry
     // A host holds the line, not a parsed name: the same tokeniser the text entry uses answers what the call declares,
     // BEFORE the run, so a result is rendered with the table it was produced under.
     const std::optional<std::vector<vn::appfw::CommandOutput>> by_name = manager->commandOutputs(u8"output_probe");
-    const std::optional<std::vector<vn::appfw::CommandOutput>> by_line = manager->commandOutputsForLine(u8"output_probe 3 --label x");
+    const std::optional<std::vector<vn::appfw::CommandOutput>> by_line =
+        vn::appfw::commandOutputsForLine(*manager, u8"output_probe 3 --label x");
     ASSERT_TRUE(by_name.has_value());
     ASSERT_TRUE(by_line.has_value());
     EXPECT_EQ(by_line->size(), by_name->size());
     EXPECT_EQ(by_line->front().name, by_name->front().name);
 
-    EXPECT_FALSE(manager->commandOutputsForLine(u8"").has_value()) << "an empty line names no command";
-    EXPECT_FALSE(manager->commandOutputsForLine(u8"definitely_not_a_command").has_value());
-    EXPECT_FALSE(manager->commandOutputsForLine(u8"help").has_value()) << "a host query declares nothing";
-    EXPECT_FALSE(manager->commandOutputsForLine(vn::String(9000, u8'x')).has_value())
+    EXPECT_FALSE(vn::appfw::commandOutputsForLine(*manager, u8"").has_value()) << "an empty line names no command";
+    EXPECT_FALSE(vn::appfw::commandOutputsForLine(*manager, u8"definitely_not_a_command").has_value());
+    EXPECT_FALSE(vn::appfw::commandOutputsForLine(*manager, u8"help").has_value()) << "a host query declares nothing";
+    EXPECT_FALSE(vn::appfw::commandOutputsForLine(*manager, vn::String(9000, u8'x')).has_value())
         << "an over-long line is refused before it is split, like the text entry does";
+
+    // The two readers share one split: the entry refuses the same three cases the query answers nothing for.
+    EXPECT_EQ(vn::appfw::splitCommandLine(u8"output_probe 3").status, vn::appfw::CommandLineSplitStatus::Split);
+    EXPECT_EQ(vn::appfw::splitCommandLine(u8"   ").status, vn::appfw::CommandLineSplitStatus::Empty);
+    EXPECT_EQ(vn::appfw::splitCommandLine(vn::String(9000, u8'x')).status, vn::appfw::CommandLineSplitStatus::TooLong);
 }
 
 TEST_F(CommandArgumentsManagerTest, AParentReadsAChildsDeclaredOutput)
