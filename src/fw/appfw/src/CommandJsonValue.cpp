@@ -12,20 +12,12 @@
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/CommandDocumentVocabulary.hpp>
 
+#include "QtText.hpp"
+
 VN_APPFW_NS_BEGIN
 
 namespace detail
 {
-
-QString toQString(const String& text)
-{
-    return QString::fromUtf8(text.std_str_view().data(), static_cast<int>(text.size()));
-}
-
-String fromQByteArray(const QByteArray& bytes)
-{
-    return String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
-}
 
 QJsonValue valueJson(const CommandValue& value, CommandParameterKind kind)
 {

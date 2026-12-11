@@ -36,6 +36,7 @@
 
 #include "ControlData.hpp"
 #include "GuiText.hpp"
+#include "QtText.hpp"
 #include "WindowData.hpp"
 
 VN_APPFWGUI_NS_BEGIN
@@ -46,13 +47,7 @@ VN_OBJECT_META_IMPL(Backstage, Window)
 namespace
 {
 
-/**
- * @brief Converts the framework's UTF-16 string to Qt.
- */
-QString toQString(const String& text)
-{
-    return QString::fromStdU16String(text.toUtf16());
-}
+using vn::appfw::detail::toQString;
 
 /// @brief Width of the navigation rail (the Office Backstage's left column).
 constexpr int kRailWidth = 240;

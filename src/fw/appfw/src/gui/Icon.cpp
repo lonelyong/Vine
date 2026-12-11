@@ -2,6 +2,8 @@
 
 #include <QIcon>
 
+#include "QtText.hpp"
+
 VN_APPFWGUI_NS_BEGIN
 
 struct Icon::Impl {
@@ -21,9 +23,7 @@ Icon::Icon(const QIcon& qicon)
 Icon::Icon(const String& path)
   : d(new Impl())
 {
-    auto utf16 = path.toUtf16();
-
-    d->qicon = QIcon(QString::fromStdU16String(utf16));
+    d->qicon = QIcon(vn::appfw::detail::toQString(path));
 }
 
 Icon::Icon(const Icon& other)

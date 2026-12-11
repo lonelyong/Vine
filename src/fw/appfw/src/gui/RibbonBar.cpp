@@ -17,6 +17,7 @@
 #include <vine/logging/Log.hpp>
 
 #include "ControlData.hpp"
+#include "QtText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -525,8 +526,7 @@ void RibbonBar::setApplicationText(const String& t)
     if (!bar)
         return;
     if (auto* btn = qobject_cast<SARibbonApplicationButton*>(bar->applicationButton())) {
-        auto utf16 = t.toUtf16();
-        btn->setText(QString::fromStdU16String(utf16));
+        btn->setText(vn::appfw::detail::toQString(t));
     }
 }
 
@@ -536,8 +536,7 @@ String RibbonBar::applicationText() const
     if (!bar)
         return {};
     if (auto* btn = qobject_cast<SARibbonApplicationButton*>(bar->applicationButton())) {
-        auto qs = btn->text();
-        return String::fromUtf16((const char16_t*)qs.utf16(), qs.size());
+        return vn::appfw::detail::fromQString(btn->text());
     }
     return {};
 }

@@ -7,7 +7,7 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 
-#include "Format.hpp"
+#include "QtText.hpp"
 
 VN_APPFW_NS_BEGIN
 

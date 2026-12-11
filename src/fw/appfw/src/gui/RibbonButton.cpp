@@ -15,6 +15,7 @@
 
 #include "CommandBinding.hpp"
 #include "ControlData.hpp"
+#include "QtText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -119,7 +120,7 @@ RibbonButton::RibbonButton()
             setVisible(shown);
             btn->setEnabled(enabled);
 
-            const QString desired = QString::fromStdU16String(tip.toUtf16());
+            const QString desired = vn::appfw::detail::toQString(tip);
             if (btn->toolTip() != desired) {
                 btn->setToolTip(desired);
             }
@@ -152,8 +153,7 @@ void RibbonButton::setText(const String& t)
     auto* btn = impl<SARibbonToolButton>();
     if (!btn)
         return;
-    auto utf16 = t.toUtf16();
-    btn->setText(QString::fromStdU16String(utf16));
+    btn->setText(vn::appfw::detail::toQString(t));
 }
 
 String RibbonButton::text() const
@@ -161,8 +161,7 @@ String RibbonButton::text() const
     auto* btn = impl<SARibbonToolButton>();
     if (!btn)
         return {};
-    auto qs = btn->text();
-    return String::fromUtf16((const char16_t*)qs.utf16(), qs.size());
+    return vn::appfw::detail::fromQString(btn->text());
 }
 
 void RibbonButton::setIcon(const Icon& ic)

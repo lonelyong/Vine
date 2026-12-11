@@ -10,6 +10,7 @@
 #include <vine/appfw/gui/UIElementData.hpp>
 
 #include "CommandBinding.hpp"
+#include "QtText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -72,7 +73,7 @@ RibbonAction::RibbonAction()
             act->setVisible(shown);
             act->setEnabled(enabled);
 
-            const QString desired = QString::fromStdU16String(tip.toUtf16());
+            const QString desired = vn::appfw::detail::toQString(tip);
             if (act->toolTip() != desired) {
                 act->setToolTip(desired);
             }
@@ -95,8 +96,7 @@ void RibbonAction::setText(const String& t)
     auto* act = impl<QAction>();
     if (!act)
         return;
-    auto utf16 = t.toUtf16();
-    act->setText(QString::fromStdU16String(utf16));
+    act->setText(vn::appfw::detail::toQString(t));
 }
 
 String RibbonAction::text() const
@@ -104,8 +104,7 @@ String RibbonAction::text() const
     auto* act = impl<QAction>();
     if (!act)
         return {};
-    auto qs = act->text();
-    return String::fromUtf16((const char16_t*)qs.utf16(), qs.size());
+    return vn::appfw::detail::fromQString(act->text());
 }
 
 void RibbonAction::setIcon(const Icon& ic)
@@ -129,8 +128,7 @@ void RibbonAction::setTooltip(const String& t)
     auto* act = impl<QAction>();
     if (!act)
         return;
-    auto utf16 = t.toUtf16();
-    act->setToolTip(QString::fromStdU16String(utf16));
+    act->setToolTip(vn::appfw::detail::toQString(t));
 }
 
 String RibbonAction::tooltip() const
@@ -138,8 +136,7 @@ String RibbonAction::tooltip() const
     auto* act = impl<QAction>();
     if (!act)
         return {};
-    auto qs = act->toolTip();
-    return String::fromUtf16((const char16_t*)qs.utf16(), qs.size());
+    return vn::appfw::detail::fromQString(act->toolTip());
 }
 
 void RibbonAction::setEnabled(bool on)

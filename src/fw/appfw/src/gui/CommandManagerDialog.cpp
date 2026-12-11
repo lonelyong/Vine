@@ -19,6 +19,7 @@
 
 #include "Convert.hpp"
 #include "GuiText.hpp"
+#include "QtText.hpp"
 #include "TableStyle.hpp"
 #include "WindowData.hpp"
 
@@ -50,8 +51,7 @@ String nameOfItem(const QTableWidgetItem* item)
     if (item == nullptr) {
         return {};
     }
-    const auto* text = item->text().utf16();
-    return String::fromUtf16(reinterpret_cast<const char16_t*>(text), item->text().size());
+    return vn::appfw::detail::fromQString(item->text());
 }
 
 } // namespace

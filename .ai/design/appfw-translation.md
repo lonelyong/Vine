@@ -113,6 +113,14 @@ Supporting another language otherwise means editing the source.
 - Boundary: the lookup order is fixed by three named constructors (`forQt` / `forFramework` / `forModule`) and there is no public candidate-path parameter; "no catalogue" is not an error code but an empty value (C3).
 - Cost: destroying a `QTranslator` sends `QCoreApplication` a `LanguageChange`, so the two application-level values are declared after `ApplicationData::app` and before `user_io` — the windows are destroyed first, the Qt application object last, and the removal happens in between.
 
+### 2.12 The Qt text boundary has one name and one implementation (G1, G6, G12)
+
+- What: `src/QtText.hpp` is the only place a `vn::String` becomes one of Qt's text types or comes back from one — `detail::toQString` / `fromQString` (a `QString`), `toQByteArray` / `fromQByteArray` (a document's encoded bytes) — and it also holds `formatQt`.
+- Why the header's name: `Format` in this repository means `vn::format` (`vine/Format.hpp`, the `{}` dialect). A private `Format.hpp` beside it made `#include "Format.hpp"` and `#include <vine/Format.hpp>` name two different files inside one module, which is a trap a reader cannot see and which hid one of the copies for as long as it existed.
+- Why one implementation: the conversion had eight definitions in one direction and four in the other, half of them through UTF-16, under three names (`toQString`, `toQtString`, `qtText`), and the rest were copies written inline at the call site — so a text could cross into the terminal one way and into a widget another, and only some copies carried the length, so an embedded NUL ended the text in the others (`G1`, `G6`).
+- Naming rule: a conversion is named after the Qt type it targets or reads; `toQtText` is the one exception, because it names the ARGUMENT `QString::arg` takes, and a number passes through it untranslated so that Qt, not the header, writes it.
+- Boundary: the conversions sit in `detail` and are not SDK surface, because the Qt types are the host's detail. A `gui` translation unit names them as `vn::appfw::detail::…`: `vn::appfw::gui::detail` (`CommandBinding.hpp`, `TableStyle.hpp`) is a namespace of its own and shadows the module's.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -151,7 +159,8 @@ Supporting another language otherwise means editing the source.
 |---|---|---|
 | `TranslationCatalog` (under `src/`) | the owner of one loaded catalogue: the constructor installs it, the destructor removes it | not exported and not installed; `Application` holds the two application-level ones and each `LoadedPlugin` one (C8, C9, §2.11) |
 | `vn::format(pattern, values…)` (`vine/Format.hpp`, core) | the UTF-8 `std::format`: `{}` / `{0}` / `{{`, throwing `std::format_error` on a bad template or too few arguments; there is also an overload taking a list of `String` | a public header; diagnostics and internal templates use it |
-| `formatQt(pattern, values…)` (`src/Format.hpp`, appfw-private) | the semantics of `QString::arg`: `%1`..`%99`, lowest unreplaced mark, missing values kept, nothing thrown | not exported (it needs Qt); **interface text uses `formatQt`** (N4) |
+| `formatQt(pattern, values…)` (`src/QtText.hpp`, appfw-private) | the semantics of `QString::arg`: `%1`..`%99`, lowest unreplaced mark, missing values kept, nothing thrown | not exported (it needs Qt); **interface text uses `formatQt`** (N4) |
+| `toQString` / `fromQString`, `toQByteArray` / `fromQByteArray` (`src/QtText.hpp`, appfw-private) | the one conversion between `vn::String` and the Qt type a host hands over or takes back: the length travels, so an embedded NUL is part of the text and a non-ASCII text is not re-encoded | the header is named after its subject because `Format` in this repository means `vn::format` (`vine/Format.hpp`, the `{}` dialect); a second private `Format.hpp` by that name made `#include "Format.hpp"` and `#include <vine/Format.hpp>` pick different files |
 
 ### 4.4 Build interface (a new CMake function)
 

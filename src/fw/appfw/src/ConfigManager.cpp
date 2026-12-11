@@ -31,6 +31,8 @@
 #include <vine/appfw/ConfigRegistry.hpp>
 #include <vine/appfw/ConfigSnapshot.hpp>
 
+#include "QtText.hpp"
+
 VN_APPFW_NS_BEGIN
 
 namespace
@@ -38,21 +40,12 @@ namespace
 
 using ConfigValue = std::variant<std::monostate, String, bool, int, double, std::vector<String>, std::vector<bool>, std::vector<int>, std::vector<double>>;
 
-QString toQString(const String& s)
-{
-    auto u16 = s.toUtf16();
-    return QString::fromStdU16String(u16);
-}
-
-String fromQString(const QString& qs)
-{
-    return String::fromUtf16((const char16_t*)qs.utf16(), static_cast<size_t>(qs.size()));
-}
-
-QByteArray toQByteArray(const String& s)
-{
-    return QByteArray(reinterpret_cast<const char*>(s.data()), static_cast<int>(s.size()));
-}
+// Qt's text types and the framework's text are converted by the one implementation in QtText.hpp; this file spells the
+// same names so a reader sees one vocabulary here and in the CLI and the JSON documents.
+using detail::fromQByteArray;
+using detail::fromQString;
+using detail::toQByteArray;
+using detail::toQString;
 
 // UTF-8 view of a key for logging, without allocating.
 std::string_view toUtf8View(const String& s) noexcept
@@ -710,7 +703,7 @@ String ConfigManager::toJson() const
         obj = insertNested(obj, toQString(key).split(QStringLiteral(".")), entry);
     }
     QJsonDocument doc(obj);
-    return fromQString(QString::fromUtf8(doc.toJson(QJsonDocument::Compact)));
+    return fromQByteArray(doc.toJson(QJsonDocument::Compact));
 }
 
 bool ConfigManager::loadJson(const String& json)
@@ -764,7 +757,7 @@ bool ConfigManager::load(const String& path)
     file.close();
     if (!read_ok)
         return false;
-    return loadJson(fromQString(QString::fromUtf8(data)));
+    return loadJson(fromQByteArray(data));
 }
 
 ConfigSnapshot ConfigManager::snapshot() const

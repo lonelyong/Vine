@@ -25,6 +25,7 @@
 #include <vine/appfw/gui/StatusBar.hpp>
 
 #include "MainWindowImpl.hpp"
+#include "QtText.hpp"
 #include "WindowData.hpp"
 
 VN_APPFWGUI_NS_BEGIN
@@ -99,7 +100,7 @@ MainWindow::MainWindow()
     // Application::appInfo() carries, so the title bar and the about content cannot disagree. A window built without
     // an application keeps the framework name.
     if (const auto* application = Application::current(); application != nullptr && !application->appInfo().name.empty()) {
-        impl<itype>()->setWindowTitle(QString::fromStdU16String(application->appInfo().name.toUtf16()));
+        impl<itype>()->setWindowTitle(vn::appfw::detail::toQString(application->appInfo().name));
     }
     else {
         impl<itype>()->setWindowTitle(QStringLiteral("Vine"));

@@ -7,6 +7,7 @@
 #include <QWidget>
 
 #include "ControlData.hpp"
+#include "QtText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -78,8 +79,7 @@ void StatusBar::showMessage(const String& msg, int timeout_ms)
     auto* sb = impl<QStatusBar>();
     if (!sb)
         return;
-    auto utf16 = msg.toUtf16();
-    sb->showMessage(QString::fromStdU16String(utf16), timeout_ms);
+    sb->showMessage(vn::appfw::detail::toQString(msg), timeout_ms);
 }
 
 bool StatusBar::addItem(Control* item, StatusBarSide side)

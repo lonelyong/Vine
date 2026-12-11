@@ -1,11 +1,7 @@
 #pragma once
 
-#include <QByteArray>
 #include <QJsonObject>
 #include <QJsonValue>
-#include <QString>
-
-#include <vine/String.hpp>
 
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
@@ -30,22 +26,6 @@ VN_APPFW_NS_BEGIN
  */
 namespace detail
 {
-
-/**
- * @brief Converts an SDK string to a QString.
- *
- * @param text UTF-8 text to convert.
- * @return The same text as a QString.
- */
-QString toQString(const String& text);
-
-/**
- * @brief Wraps a UTF-8 byte array from Qt back into an SDK string.
- *
- * @param bytes Encoded document produced by QJsonDocument.
- * @return The same bytes as an SDK string.
- */
-String fromQByteArray(const QByteArray& bytes);
 
 /**
  * @brief Renders one produced value in the JSON type of its DECLARED kind.

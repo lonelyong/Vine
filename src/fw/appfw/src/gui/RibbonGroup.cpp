@@ -12,6 +12,7 @@
 #include <vine/appfw/gui/RibbonComboBox.hpp>
 
 #include "ControlData.hpp"
+#include "QtText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -89,8 +90,7 @@ void RibbonGroup::setTitle(const String& t)
     dptr()->title = t;
     auto* pnl     = impl<SARibbonPanel>();
     if (pnl) {
-        auto utf16 = t.toUtf16();
-        pnl->setPanelName(QString::fromStdU16String(utf16));
+        pnl->setPanelName(vn::appfw::detail::toQString(t));
     }
 }
 

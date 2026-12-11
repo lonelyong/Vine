@@ -33,7 +33,7 @@
 #include <vine/runtime/DynamicLibraryLoader.hpp>
 
 #include "ApplicationData.hpp"
-#include "Format.hpp"
+#include "QtText.hpp"
 #include "RegistrationOwnerScope.hpp"
 #include "TranslationCatalog.hpp"
 

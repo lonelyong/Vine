@@ -28,21 +28,13 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 
 #include "ControlData.hpp"
-#include "Format.hpp"
 #include "GuiText.hpp"
+#include "QtText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
 namespace
 {
-
-/**
- * @brief vn::String is UTF-8, so the bytes are what Qt wants.
- */
-QString qtText(const String& text)
-{
-    return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
-}
 
 /**
  * @brief The page a CentralDocumentHost shows when the central area cannot show the current document: no current document, a type without a registered view, or
@@ -65,7 +57,7 @@ class MessagePage final : public Control {
     void setText(const String& text)
     {
         if (label_ != nullptr) {
-            label_->setText(qtText(text));
+            label_->setText(vn::appfw::detail::toQString(text));
         }
     }
 
@@ -416,7 +408,7 @@ struct CentralDocumentHost::Impl : public ControlData {
         // Blocked: QTabBar emits currentChanged for its own bookkeeping, and a tab added to an empty strip becomes
         // selected - which must not silently change the manager's current document (create() does not select).
         const QSignalBlocker blocker(tabs);
-        const int            index = tabs->addTab(qtText(document.title()));
+        const int            index = tabs->addTab(vn::appfw::detail::toQString(document.title()));
 
         // The tab bar owns the button and deletes it with the tab, so the callback may name the document by pointer:
         // a closed document takes its button (and this connection) with it.
@@ -533,7 +525,7 @@ struct CentralDocumentHost::Impl : public ControlData {
                 continue;
             }
 
-            const QString title = qtText(entry.document->title());
+            const QString title = vn::appfw::detail::toQString(entry.document->title());
             if (tabs != nullptr) {
                 const int index = static_cast<int>(i);
                 if (tabs->tabText(index) != title) {
@@ -959,7 +951,7 @@ void CentralDocumentHost::setFloating(vn::appfw::Document& document, bool floati
         installIntoCentralArea();
 
         auto window = std::make_unique<FloatingDocumentWindow>(
-            qtText(document.title()),
+            vn::appfw::detail::toQString(document.title()),
             [this, target] { setFloating(*target, false); },
             [this, target] {
                 if (auto* documents = dptr()->documents; documents != nullptr) {

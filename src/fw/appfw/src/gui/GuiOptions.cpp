@@ -5,28 +5,9 @@
 #include <QCoreApplication>
 #include <QStringList>
 
+#include "QtText.hpp"
+
 VN_APPFWGUI_NS_BEGIN
-
-namespace
-{
-
-/**
- * @brief Converts one Qt argument to the framework string.
- *
- * @details
- * - UTF-16 to UTF-8 is the one conversion `vn::String` does not spell itself; `String::fromUtf16()` is the shared
- *   rule for it (`ConfigManager` and the widget wrappers convert the same way), so a path outside ASCII survives the
- *   round trip on every platform.
- *
- * @param text Argument as Qt holds it.
- * @return The same text as UTF-8.
- */
-String fromQString(const QString& text)
-{
-    return String::fromUtf16(reinterpret_cast<const char16_t*>(text.utf16()), static_cast<std::size_t>(text.size()));
-}
-
-} // namespace
 
 GuiInvocation parseGuiInvocation(std::span<const String> after_program)
 {
@@ -72,7 +53,7 @@ GuiInvocation parseGuiInvocation()
         tokens.reserve(static_cast<std::size_t>(arguments.size() - 1));
         for (qsizetype index = 1; index < arguments.size(); ++index) // [0] is the program name.
         {
-            tokens.push_back(fromQString(arguments[index]));
+            tokens.push_back(vn::appfw::detail::fromQString(arguments[index]));
         }
     }
     return parseGuiInvocation(std::span<const String>(tokens));

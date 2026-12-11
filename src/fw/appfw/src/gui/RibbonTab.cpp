@@ -10,6 +10,7 @@
 #include <vine/logging/Log.hpp>
 
 #include "ControlData.hpp"
+#include "QtText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -64,8 +65,7 @@ void RibbonTab::setTitle(const String& t)
     dptr()->title = t;
     auto* cat     = impl<SARibbonCategory>();
     if (cat) {
-        auto utf16 = t.toUtf16();
-        cat->setCategoryName(QString::fromStdU16String(utf16));
+        cat->setCategoryName(vn::appfw::detail::toQString(t));
     }
 }
 

@@ -6,6 +6,7 @@
 #include <QVariant>
 
 #include "ControlData.hpp"
+#include "QtText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -46,7 +47,7 @@ void RibbonComboBox::addItem(const Icon& icon, const String& text, const String&
         return;
     }
     const QSignalBlocker blocker(combo); // an item is content, not a user selection
-    combo->addItem(icon.value(), QString::fromStdU16String(text.toUtf16()), QVariant(QString::fromStdU16String(id.toUtf16())));
+    combo->addItem(icon.value(), vn::appfw::detail::toQString(text), QVariant(vn::appfw::detail::toQString(id)));
 }
 
 void RibbonComboBox::clearItems()
@@ -72,7 +73,7 @@ String RibbonComboBox::itemText(int index) const
         return {};
     }
     const QString text = combo->itemText(index);
-    return String::fromUtf16((const char16_t*)text.utf16(), text.size());
+    return vn::appfw::detail::fromQString(text);
 }
 
 Icon RibbonComboBox::itemIcon(int index) const
@@ -91,7 +92,7 @@ String RibbonComboBox::itemId(int index) const
         return {};
     }
     const QString id = combo->itemData(index).toString();
-    return String::fromUtf16((const char16_t*)id.utf16(), id.size());
+    return vn::appfw::detail::fromQString(id);
 }
 
 int RibbonComboBox::findId(const String& id) const
@@ -100,7 +101,7 @@ int RibbonComboBox::findId(const String& id) const
     if (combo == nullptr) {
         return -1;
     }
-    return combo->findData(QString::fromStdU16String(id.toUtf16()));
+    return combo->findData(vn::appfw::detail::toQString(id));
 }
 
 int RibbonComboBox::currentIndex() const

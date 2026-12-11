@@ -4,6 +4,7 @@
 #include <QWidget>
 
 #include "ControlData.hpp"
+#include "QtText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -136,8 +137,7 @@ void Control::setTooltip(const String& t)
     auto* w = impl<QWidget>();
     if (!w)
         return;
-    auto utf16 = t.toUtf16();
-    w->setToolTip(QString::fromStdU16String(utf16));
+    w->setToolTip(vn::appfw::detail::toQString(t));
 }
 
 String Control::tooltip() const
@@ -145,8 +145,8 @@ String Control::tooltip() const
     auto* w = impl<QWidget>();
     if (!w)
         return {};
-    auto qs = w->toolTip();
-    return String::fromUtf16((const char16_t*)qs.utf16(), qs.size());
+    const QString qs = w->toolTip();
+    return vn::appfw::detail::fromQString(qs);
 }
 
 int Control::width() const

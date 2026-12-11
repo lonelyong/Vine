@@ -10,20 +10,23 @@
 #include <QStringList>
 #include <QTranslator>
 
+#include "QtText.hpp"
+
 VN_APPFW_NS_BEGIN
 
 namespace
 {
 
-QString toQString(const String& text)
-{
-    return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
-}
-
+/**
+ * @brief A filesystem path as the Qt text QFile and QTranslator take.
+ *
+ * @details
+ * - The path's own text goes through QtText.hpp, so an install path holding non-ASCII is not mangled by the platform's
+ *   narrow code page (`G1`).
+ */
 QString toQString(const std::filesystem::path& path)
 {
-    const std::u8string text = path.u8string();
-    return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
+    return detail::toQString(String(path.u8string()));
 }
 
 /**
@@ -97,7 +100,7 @@ TranslationCatalog::~TranslationCatalog() = default;
 
 TranslationCatalog TranslationCatalog::forQt(const String& language_tag)
 {
-    const QString locale = toQString(language_tag);
+    const QString locale = detail::toQString(language_tag);
     if (locale.isEmpty() || locale == QLatin1String("en")) {
         return TranslationCatalog();
     }
@@ -135,7 +138,7 @@ TranslationCatalog TranslationCatalog::forModule(const String& context, const St
 
     // Beside the module itself: no "translations" folder to remember, one rule for every module.
     const std::filesystem::path directory = module_file.parent_path();
-    return TranslationCatalog(installFirst(moduleCandidates(toQString(context), toQString(language_tag), toQString(directory))));
+    return TranslationCatalog(installFirst(moduleCandidates(detail::toQString(context), detail::toQString(language_tag), toQString(directory))));
 }
 
 bool TranslationCatalog::isInstalled() const noexcept

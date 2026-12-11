@@ -2,6 +2,7 @@
 
 #include <vine/appfw/appfw_global.hpp>
 
+#include <cstddef>
 #include <initializer_list>
 #include <string_view>
 
@@ -13,23 +14,76 @@
 
 VN_APPFW_NS_BEGIN
 
+// Qt's side of the framework's text: the ONE set of conversions between a String and the Qt types a host hands over or
+// takes back (QString, QByteArray), and `formatQt`, the `%1` dialect a catalogue sentence is filled in.
+//
+// The header is named after that subject rather than after its medium: `Format` already means core's `vn::format`
+// (`vine/Format.hpp`, the `{}` dialect), so a private `Format.hpp` beside it was a second thing by one name - and a
+// trap, because `#include "Format.hpp"` and `#include <vine/Format.hpp>` then picked different files.
+//
+// A conversion is named after the Qt type it targets or reads: `toQString` / `fromQString` (a QString),
+// `toQByteArray` / `fromQByteArray` (a document's encoded bytes). `toQtText` is the one other name, and it names the
+// ARGUMENT `QString::arg` takes rather than a type: the text types convert, and a number passes through so that Qt,
+// not this header, writes it.
 namespace detail
 {
 
 /**
- * @brief Converts a framework string to the Qt text the `QString::arg` overloads take.
+ * @brief Converts framework text to a QString, keeping every code unit of it.
+ *
+ * @details
+ * - This is the module's only String-to-QString conversion: the console renderers, the JSON formatter and the GUI all
+ *   call it, so one text cannot become a QString one way in a terminal and another in a dialog (`G1`, `G6`).
+ * - The length is carried, so an embedded NUL is part of the text rather than its end.
+ *
+ * @param value UTF-8 text to convert.
+ * @return The same text as a QString.
  */
-inline QString toQtString(const String& value)
+inline QString toQString(const String& value)
 {
-    return QString::fromUtf8(reinterpret_cast<const char*>(value.data()), static_cast<int>(value.size()));
+    const std::string_view bytes = value.std_str_view();
+    return QString::fromUtf8(bytes.data(), static_cast<int>(bytes.size()));
 }
 
 /**
- * @brief Converts formatter output back to a framework string.
+ * @brief Converts a QString back to framework text, keeping every code unit it holds.
+ *
+ * @param value Text to convert; the UTF-8 length is read, not searched for.
+ * @return The same text as a String.
  */
-inline String fromQtString(const QString& value)
+inline String fromQString(const QString& value)
 {
     const QByteArray bytes = value.toUtf8();
+    return String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+}
+
+/**
+ * @brief Wraps framework text as the encoded UTF-8 bytes a Qt writer takes.
+ *
+ * @details
+ * - The inverse of fromQByteArray, and the same care: the length is carried, so an embedded NUL is part of the text.
+ *
+ * @param value UTF-8 text to encode.
+ * @return The same bytes as a QByteArray.
+ */
+inline QByteArray toQByteArray(const String& value)
+{
+    const std::string_view bytes = value.std_str_view();
+    return QByteArray(bytes.data(), static_cast<int>(bytes.size()));
+}
+
+/**
+ * @brief Wraps a document's encoded UTF-8 bytes as framework text.
+ *
+ * @details
+ * - `QJsonDocument::toJson()` answers a QByteArray, and what the caller needs back is the document's text, not a Qt
+ *   container; so this reads the bytes where they are and names its source type, the way fromQString names its own.
+ *
+ * @param bytes Encoded document, as Qt's JSON writer produced it.
+ * @return The same bytes as a String.
+ */
+inline String fromQByteArray(const QByteArray& bytes)
+{
     return String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
 }
 
@@ -47,7 +101,7 @@ inline QString toQtText(const QStringView& value)
 
 inline QString toQtText(const String& value)
 {
-    return toQtString(value);
+    return toQString(value);
 }
 
 inline QString toQtText(const char* value)
@@ -124,14 +178,14 @@ inline void toQtText(bool) = delete;
 template <typename... Values>
 String formatQt(const String& pattern, const Values&... values)
 {
-    QString text = detail::toQtString(pattern);
+    QString text = detail::toQString(pattern);
     if constexpr (sizeof...(values) > 0) {
         // A comma fold over this "assignment pack expansion" is a syntax error on MSVC; the initializer list expands
         // the same pack and still evaluates it left to right.
         const int ordered[] = { 0, (text = text.arg(detail::toQtText(values)), 0)... };
         static_cast<void>(ordered);
     }
-    return detail::fromQtString(text);
+    return detail::fromQString(text);
 }
 
 /**
@@ -147,11 +201,11 @@ String formatQt(const String& pattern, const Values&... values)
  */
 inline String formatQt(const String& pattern, std::initializer_list<String> values)
 {
-    QString text = detail::toQtString(pattern);
+    QString text = detail::toQString(pattern);
     for (const String& value : values) {
-        text = text.arg(detail::toQtString(value));
+        text = text.arg(detail::toQString(value));
     }
-    return detail::fromQtString(text);
+    return detail::fromQString(text);
 }
 
 VN_APPFW_NS_END

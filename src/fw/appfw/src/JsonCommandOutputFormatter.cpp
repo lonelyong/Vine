@@ -11,6 +11,7 @@
 #include <vine/appfw/CommandDocumentVocabulary.hpp>
 
 #include "CommandJsonValue.hpp"
+#include "QtText.hpp"
 
 VN_APPFW_NS_BEGIN
 

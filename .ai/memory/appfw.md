@@ -552,8 +552,12 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - Source strings in the code are **English**; Chinese lives in `<module>/res/translations/<id>_zh_CN.ts`;
   there is no `en` directory, and a missing translation falls back to English.
 - A whole sentence with parameters uses `formatQt(translate("appfw", "… %1 …"), value…)`
-  (`src/Format.hpp`, the same semantics as `QString::arg`); never concatenate fragments. The standard
+  (`src/QtText.hpp`, the same semantics as `QString::arg`); never concatenate fragments. The standard
   dialect is core's `vn::format` (`vine/Format.hpp`, `{}`, plus a String-list overload).
+- A framework `String` reaches Qt's text types only through `src/QtText.hpp`
+  (`vn::appfw::detail::toQString` / `fromQString` / `toQByteArray` / `fromQByteArray`); never convert one with
+  `QString::fromUtf8` / `String::fromUtf16` at a call site. In a `gui` TU the name must be qualified:
+  `vn::appfw::gui::detail` (`CommandBinding.hpp`, `TableStyle.hpp`) shadows the module's `detail`.
 - `system` = the system language: on Windows it is the OS UI language (do not trust `LANG`, MSYS / Git Bash /
   a VS Code terminal carries one), on Unix it is `QLocale::system()`.
 - Changing a string ⇒ run `lupdate -locations none -no-obsolete <module>/src <module>/sdk -ts <file>` in the

@@ -3,23 +3,12 @@
 #include <QString>
 #include <QTextBoundaryFinder>
 
+#include "QtText.hpp"
+
 VN_APPFW_NS_BEGIN
 
 namespace detail
 {
-
-namespace
-{
-
-/**
- * @brief Converts a framework string to the Qt text the boundary finder and the pattern engine take.
- */
-QString toQString(const String& value)
-{
-    return QString::fromStdU16String(value.toUtf16());
-}
-
-} // namespace
 
 int graphemeCount(const String& text)
 {

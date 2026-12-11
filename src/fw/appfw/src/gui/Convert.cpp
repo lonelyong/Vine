@@ -1,5 +1,6 @@
 ﻿#include "Convert.hpp"
 
+#include "QtText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -79,13 +80,12 @@ DockFeatures Convert::toDockFeatures(QDockWidget::DockWidgetFeatures qfeatures)
 
 QString Convert::toQString(const String& s)
 {
-    auto u16 = s.toUtf16();
-    return QString::fromStdU16String(u16);
+    return vn::appfw::detail::toQString(s);
 }
 
 String Convert::fromQString(const QString& qs)
 {
-    return String::fromUtf16(reinterpret_cast<const char16_t*>(qs.utf16()), qs.size());
+    return vn::appfw::detail::fromQString(qs);
 }
 
 VN_APPFWGUI_NS_END

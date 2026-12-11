@@ -31,7 +31,7 @@
 
 #include "ApplicationData.hpp"
 #include "ConsoleUserIO.hpp"
-#include "Format.hpp"
+#include "QtText.hpp"
 #include "TranslationCatalog.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -58,14 +58,6 @@ constexpr const char* kRegistrationFolder = "installed.d";
 
 /// File name used when the process has no application name at all.
 constexpr const char* kFallbackAppName = "application";
-
-/**
- * @brief Converts a vn::String (UTF-8) to a QString.
- */
-QString toQString(const String& text)
-{
-    return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
-}
 
 /**
  * @brief Converts a QString to a filesystem path.
@@ -210,13 +202,13 @@ Application::Application(ApplicationData* data, const AppConfig& config, int arg
     // name. The framework assumes an organization so those paths are well formed even when the host only names the
     // application; an identity the host set before this constructor is kept.
     if (!config.organization.empty()) {
-        QCoreApplication::setOrganizationName(toQString(config.organization));
+        QCoreApplication::setOrganizationName(detail::toQString(config.organization));
     }
     else if (QCoreApplication::organizationName().isEmpty()) {
-        QCoreApplication::setOrganizationName(toQString(Application::defaultOrganizationName()));
+        QCoreApplication::setOrganizationName(detail::toQString(Application::defaultOrganizationName()));
     }
     if (!config.name.empty()) {
-        QCoreApplication::setApplicationName(toQString(config.name));
+        QCoreApplication::setApplicationName(detail::toQString(config.name));
     }
 
     dptr()->host              = config.host;
