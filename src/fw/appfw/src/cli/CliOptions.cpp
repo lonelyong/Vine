@@ -9,7 +9,6 @@
 #include <utility>
 #include <vector>
 
-#include <QByteArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
@@ -18,26 +17,17 @@
 #include <vine/appfw/AppInfo.hpp>
 #include <vine/appfw/Plugin.hpp>
 
+#include "CommandJsonText.hpp"
+
 VN_APPFW_NS_BEGIN
 
 namespace
 {
 
-/**
- * @brief Converts an SDK string to a QString without copying through std::string.
- */
-QString toQString(const String& text)
-{
-    return QString::fromUtf8(text.std_str_view().data(), static_cast<int>(text.size()));
-}
-
-/**
- * @brief Wraps a UTF-8 byte array from Qt back into an SDK string.
- */
-String fromQByteArray(const QByteArray& bytes)
-{
-    return String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
-}
+// The string conversions and the command vocabulary's JSON spelling live in CommandJsonText, so the version line,
+// the declaration listing and the result document share one implementation instead of owning three.
+using detail::fromQByteArray;
+using detail::toQString;
 
 /**
  * @brief One option that takes a value: `--name value` or `--name=value`.

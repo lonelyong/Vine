@@ -18,8 +18,8 @@ VN_APPFW_NS_BEGIN
  * @brief The JSON spelling of the command vocabulary: a value, a parameter kind, a shape and a status.
  *
  * @details
- * - TWO documents read it - a command result (`--format json`) and the declaration listing
- *   (`--list-commands --json`) - so a consumer parses both with one rule instead of learning a second spelling for
+ * - The declaration listing (`list-commands --json`) and a command result (`exec --format json`) read it, and the
+ *   version line shares the string conversions, so a consumer parses one spelling instead of learning a second for
  *   the same fact (`G1`, `G6`).
  * - Every function is pure: the DECLARATION decides the output, never the value's own storage, so a Double supplied
  *   as an integer token is still a JSON number and a Point3d is still `{x, y, z}`.
