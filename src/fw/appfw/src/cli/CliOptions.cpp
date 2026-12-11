@@ -17,15 +17,15 @@
 #include <vine/appfw/AppInfo.hpp>
 #include <vine/appfw/Plugin.hpp>
 
-#include "CommandJsonText.hpp"
+#include "CommandJsonValue.hpp"
 
 VN_APPFW_NS_BEGIN
 
 namespace
 {
 
-// The string conversions and the command vocabulary's JSON spelling live in CommandJsonText, so the version line,
-// the declaration listing and the result document share one implementation instead of owning three.
+// The string conversions live in CommandJsonValue (the private Qt mechanism); the tokens a command document spells
+// live in the SDK header CommandDocumentVocabulary. This file owns the version document, which carries neither.
 using detail::fromQByteArray;
 using detail::toQString;
 

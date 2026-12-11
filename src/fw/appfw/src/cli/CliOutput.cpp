@@ -14,8 +14,10 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <vine/appfw/CommandDocumentVocabulary.hpp>
+
 #include "CommandGrammar.hpp"
-#include "CommandJsonText.hpp"
+#include "CommandJsonValue.hpp"
 #include "CommandResultText.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -23,11 +25,10 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-// The JSON spelling of a value, a kind and a status lives in CommandJsonText: the result document and the
-// declaration listing read the same vocabulary, so neither owns a second copy of it.
+// The tokens a consumer reads come from the SDK vocabulary (CommandDocumentVocabulary.hpp); the Qt rendering of a
+// value or a shape is the private mechanism in CommandJsonValue.hpp. This file owns the DOCUMENT, not the spelling.
 using detail::fromQByteArray;
-using detail::outputKindName;
-using detail::parameterKindName;
+using detail::shapeDeclarationJson;
 using detail::toQString;
 using detail::valueJson;
 
@@ -296,7 +297,7 @@ QJsonObject parameterJson(const CommandParameter& parameter)
     QJsonObject object;
     object.insert(QStringLiteral("name"), toQString(parameter.name));
     object.insert(QStringLiteral("short_name"), shortNameText(parameter.short_name));
-    object.insert(QStringLiteral("kind"), QString::fromStdString(parameterKindName(parameter.kind)));
+    object.insert(QStringLiteral("kind"), toQString(commandParameterKindToken(parameter.kind)));
     object.insert(QStringLiteral("position"), parameter.position);
     object.insert(QStringLiteral("required"), parameter.required);
     object.insert(QStringLiteral("default"), parameter.default_value.has_value()
@@ -351,35 +352,13 @@ QJsonArray parameterSetsJson(std::span<const CommandParameterSet> sets)
 }
 
 /**
- * @brief Renders one shape as the declaration document states it, with no name.
- */
-QJsonObject shapeJson(const CommandShape& shape)
-{
-    QJsonObject object;
-    object.insert(QStringLiteral("kind"), QString::fromStdString(outputKindName(shape)));
-    if (shape.kind == CommandShape::Kind::Record) {
-        QJsonArray fields;
-        for (const CommandShape& field : shape.children) {
-            QJsonObject row = shapeJson(field);
-            row.insert(QStringLiteral("name"), toQString(field.name));
-            fields.append(row);
-        }
-        object.insert(QStringLiteral("fields"), fields);
-    }
-    else if (shape.kind == CommandShape::Kind::List) {
-        object.insert(QStringLiteral("element"), shapeJson(shape.children.front()));
-    }
-    return object;
-}
-
-/**
  * @brief Renders the declared outputs as `{name, kind}` rows; a shaped output adds its field table or element.
  */
 QJsonArray outputsJson(std::span<const CommandOutput> outputs)
 {
     QJsonArray array;
     for (const CommandOutput& output : outputs) {
-        QJsonObject object = shapeJson(output.shape);
+        QJsonObject object = shapeDeclarationJson(output.shape);
         object.insert(QStringLiteral("name"), toQString(output.name));
         array.append(object);
     }
@@ -448,6 +427,7 @@ void appendPluginRoots(std::string& text, const CliListingContext& context)
 QJsonObject pluginListingRoot(const CliListingContext& context)
 {
     QJsonObject root;
+    // The plugin listing is the front end's own document: this number versions THIS shape, not the command vocabulary.
     root.insert(QStringLiteral("schema"), 1);
     root.insert(QStringLiteral("product"), toQString(context.product));
     root.insert(QStringLiteral("product_id"), toQString(context.product_id));
@@ -473,7 +453,7 @@ QJsonObject pluginListingRoot(const CliListingContext& context)
 QJsonObject commandListingRoot(const CliListingContext& context)
 {
     QJsonObject root;
-    root.insert(QStringLiteral("schema"), 1);
+    root.insert(QStringLiteral("schema"), static_cast<int>(kCommandDocumentSchema));
     root.insert(QStringLiteral("product"), toQString(context.product));
     root.insert(QStringLiteral("product_id"), toQString(context.product_id));
 

@@ -207,6 +207,9 @@ VN_APPFW_API String cliVersionText(const AppInfo& info);
  * @details
  * - Keys: `name`, `version`, `framework`, `plugin_abi`. The object is independent of the UI language: it is a
  *   framework query, not human text.
+ * - It carries no `schema`: the command documents' number (`kCommandDocumentSchema`) versions the command vocabulary,
+ *   and this object states four identity facts of the build instead (`name` / `framework` / `plugin_abi` are already
+ *   its coordinates). A consumer reads it as one fixed record, not as a vocabulary it can meet more tokens in.
  *
  * @param info Product identity declared by the caller.
  * @return One compact JSON document.

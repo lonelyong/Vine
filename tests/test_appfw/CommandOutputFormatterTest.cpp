@@ -11,6 +11,8 @@
 #include <vine/appfw/AppConfig.hpp>
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandDeclaration.hpp>
+#include <vine/appfw/CommandDocumentVocabulary.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/CommandOutputFormatter.hpp>
 
@@ -195,6 +197,37 @@ TEST_F(CommandOutputFormatterTest, TheBuiltInJsonDocumentCannotBeRemoved)
 {
     EXPECT_FALSE(manager->unregisterCommandOutputFormatter(String(u8"json")));
     EXPECT_NE(manager->commandOutputFormatter(String(u8"json")), nullptr);
+}
+
+// The vocabulary is public because a format is: these are the tokens a consumer branches on, so a rename is a schema
+// version (`kCommandDocumentSchema`), not an edit a parser can absorb.
+TEST(CommandDocumentVocabularyTest, TheTokensAreTheContractedWords)
+{
+    EXPECT_EQ(fw::commandStatusToken(fw::CommandStatus::Success), String(u8"success"));
+    EXPECT_EQ(fw::commandStatusToken(fw::CommandStatus::NotApplicable), String(u8"not_applicable"));
+    EXPECT_EQ(fw::commandStatusToken(fw::CommandStatus::InvalidArguments), String(u8"invalid_arguments"));
+
+    EXPECT_EQ(fw::commandParameterKindToken(fw::CommandParameterKind::Point3d), String(u8"point3d"));
+    EXPECT_EQ(fw::commandParameterKindToken(fw::CommandParameterKind::Choice), String(u8"choice"));
+}
+
+// A shape's outer node is its own word; a leaf keeps its kind's word, so a scalar output's document did not change.
+TEST(CommandDocumentVocabularyTest, AShapeNamesItsOuterNodeAndALeafKeepsItsKind)
+{
+    fw::CommandShape leaf;
+    leaf.kind      = fw::CommandShape::Kind::Leaf;
+    leaf.leaf_kind = fw::CommandParameterKind::Double;
+    EXPECT_EQ(fw::commandShapeKindToken(leaf), String(u8"double"));
+
+    fw::CommandShape list;
+    list.kind = fw::CommandShape::Kind::List;
+    list.children.push_back(leaf);
+    EXPECT_EQ(fw::commandShapeKindToken(list), String(u8"list"));
+
+    fw::CommandShape record;
+    record.kind = fw::CommandShape::Kind::Record;
+    record.children.push_back(leaf);
+    EXPECT_EQ(fw::commandShapeKindToken(record), String(u8"record"));
 }
 
 } // namespace

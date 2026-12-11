@@ -1,4 +1,4 @@
-#include "CommandJsonText.hpp"
+#include "CommandJsonValue.hpp"
 
 #include <cstddef>
 #include <vector>
@@ -10,6 +10,7 @@
 
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
+#include <vine/appfw/CommandDocumentVocabulary.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -24,42 +25,6 @@ QString toQString(const String& text)
 String fromQByteArray(const QByteArray& bytes)
 {
     return String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
-}
-
-std::string parameterKindName(CommandParameterKind kind)
-{
-    switch (kind) {
-    case CommandParameterKind::String: return "string";
-    case CommandParameterKind::Integer: return "integer";
-    case CommandParameterKind::Double: return "double";
-    case CommandParameterKind::Point3d: return "point3d";
-    case CommandParameterKind::File: return "file";
-    case CommandParameterKind::Directory: return "directory";
-    case CommandParameterKind::Choice: return "choice";
-    }
-    return "string";
-}
-
-std::string statusName(CommandStatus status)
-{
-    switch (status) {
-    case CommandStatus::Success: return "success";
-    case CommandStatus::Failed: return "failed";
-    case CommandStatus::NotApplicable: return "not_applicable";
-    case CommandStatus::Cancelled: return "cancelled";
-    case CommandStatus::InvalidArguments: return "invalid_arguments";
-    }
-    return "failed";
-}
-
-std::string outputKindName(const CommandShape& shape)
-{
-    switch (shape.kind) {
-    case CommandShape::Kind::Leaf: return parameterKindName(shape.leaf_kind);
-    case CommandShape::Kind::Record: return "record";
-    case CommandShape::Kind::List: return "list";
-    }
-    return "value";
 }
 
 QJsonValue valueJson(const CommandValue& value, CommandParameterKind kind)
@@ -125,6 +90,25 @@ QJsonValue shapeValueJson(const CommandValue& value, const CommandShape& shape)
     for (std::size_t index = 0; index < shape.children.size(); ++index) {
         const CommandShape& field = shape.children[index];
         object.insert(toQString(field.name), shapeValueJson((*items)[index], field));
+    }
+    return object;
+}
+
+QJsonObject shapeDeclarationJson(const CommandShape& shape)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("kind"), toQString(commandShapeKindToken(shape)));
+    if (shape.kind == CommandShape::Kind::Record) {
+        QJsonArray fields;
+        for (const CommandShape& field : shape.children) {
+            QJsonObject row = shapeDeclarationJson(field);
+            row.insert(QStringLiteral("name"), toQString(field.name));
+            fields.append(row);
+        }
+        object.insert(QStringLiteral("fields"), fields);
+    }
+    else if (shape.kind == CommandShape::Kind::List) {
+        object.insert(QStringLiteral("element"), shapeDeclarationJson(shape.children.front()));
     }
     return object;
 }

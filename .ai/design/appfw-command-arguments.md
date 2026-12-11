@@ -155,6 +155,11 @@ Why: `G1` - one answer shown by two hosts must be one rendering, and two partial
 Paying: `G6` - the table is generic, so a bespoke line is lost: the plugin listing no longer brackets a display name, the current document is no longer marked `*`, and a 1/0 flag column reads `1` (6.18). `G10` - one renderer instead of one per host; a cell's width is counted in display columns, so an East Asian row aligns with an ASCII one.
 Boundary: the WORDS stay the command's (`message`); the framework never invents a sentence about a run, and a host's status sentence is the host's. The LABELS stay the declaration's (a field's name, a kind's label), and a value's spelling is its declared kind's, never a translated word. The declaration decides the columns and their order; the host decides width, colour and stream. Text renders one table level: a sequence inside a table cell has no text form and stays machine-only. A fire-and-forget run is not rendered at all: `presentCommandResult()` says the status sentence only, because the caller that could read a table has already dropped the result.
 
+2.26 **A command document has one spelling, one renderer and one owner per document**: the machine tokens a consumer reads (`success`, `not_applicable`, `point3d`, `record`, `list`) are SDK functions in `CommandDocumentVocabulary.hpp` - `commandStatusToken()`, `commandParameterKindToken()`, `commandShapeKindToken()` - beside `kCommandDocumentSchema`, the one number both command documents state. The Qt rendering of a value or a shape is private (`CommandJsonValue.hpp`): `valueJson()` reads a leaf in its declared kind, `shapeDeclarationJson()` renders what a command DECLARED, `shapeValueJson()` what the run PRODUCED, so the two sides of the contract sit in one file rather than one per document. Each document still assembles itself: the result in `JsonCommandOutputFormatter::format()`, the declaration listing in `CliOutput.cpp`, the version line in `CliOptions.cpp`.
+Why: `G1` - one spelling for one fact, and the shape's declaration no longer rendered in the console's file while its value is rendered in a shared one. `G4` - the tokens are the published contract (`schema`), so the extension point that WRITES a document (`ICommandOutputFormatter`, 4.7) must be able to read them; withholding them would make a plugin copy the spelling and answer one question twice across a module boundary. `G13` decides where each half lives: a token is a fact of the declaration and belongs beside it; rendering a `CommandValue` is host mechanism and names Qt, which the SDK never does.
+Paying: `G8` - the three token functions are public before an out-of-tree format exists, because the seam they serve is already public and a document's vocabulary is the part a plugin cannot derive; the rendering stays private, so the SDK grows by three tokens, not by a format.
+Boundary: a front end's own documents (the plugin listing, the version object) carry their own shape and number and are not command documents; the schema number versions the tokens only, so a document that adds a field without touching a token keeps it. A leaf's token IS its kind's token, so a scalar output's document did not change when shapes arrived.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -314,8 +319,8 @@ Boundary: the WORDS stay the command's (`message`); the framework never invents 
 - **Behaviour**: `Command::outputs()` says WHAT a result carries; an output format says how the WHOLE result - status, message and every declared output - is written as one document. `ICommandOutputFormatter` (`CommandOutputFormatter.hpp`) states three things: `name()` (a lowercase token, the registry key), `description()` (one line for `list_cmd_formats`) and `format(result, declared)`. `CommandManager` owns the table: `registerCommandOutputFormatter()` takes the instance and reads the name from it, refusing an empty or taken name and a null formatter, stamps the row with `registrationOwner()` and caches the description; `commandOutputFormatter(name)` lends it out for a render; `unregisterCommandOutputFormatter(name)` removes a plugin's row; `commandOutputFormatters()` answers the listing rows. The built-in `JsonCommandOutputFormatter` is registered by the manager's constructor - it must answer in a run that loaded no plugin - and `--format json` prints exactly the document `--json` used to (`schema`, `status`, `message`, `outputs[]`).
 - **Constraints** (C19): a format is PURE and STATELESS - no environment, clock, file, translation or viewport is read, and the same result and declaration produce the same bytes; whatever a format needs (a template pattern) is state of the registered instance, not of a call. One format has one name, and the name is the object's.
 - **Requirements** (R17): a registration is attributed like a command, so a plugin removes its formats in `unload()`; a framework built-in cannot be removed; on `exec`, `--json` is the alias for `--format json` and prints the same bytes; an unknown name is refused before the command runs, naming what is installed.
-- **Acceptance** (T22): `CommandOutputFormatterTest.*` (the built-in present, registration refusals, the listing row, removal, the built-in's protection); `CliApplicationTest.AFormatNamesTheSameDocumentAsJson`, `AnUnknownFormatIsRefusedBeforeTheCommandRuns`, `AQueryTakesAJsonDocumentAndNoFormat`, `JsonAndADifferentFormatCannotBeCombined`, `ListCommandFormatsNamesTheDocumentAFormatFlagCanAskFor`.
-- **Caveat**: a format is a DOCUMENT, not a layout: a console's table, its width and its colours stay with the host, which is why `format()` takes no width (2.25, N10). A query action (`list-commands`, `list-plugins`, `version`) prints its own one document, which is not a command result, so `--format` is an option of `exec` and `--json` is a query's one spelling (N11).
+- **Acceptance** (T22): `CommandOutputFormatterTest.*` (the built-in present, registration refusals, the listing row, removal, the built-in's protection), `CommandDocumentVocabularyTest.*` (the tokens and the shape's outer node); `CliApplicationTest.AFormatNamesTheSameDocumentAsJson`, `AnUnknownFormatIsRefusedBeforeTheCommandRuns`, `AQueryTakesAJsonDocumentAndNoFormat`, `JsonAndADifferentFormatCannotBeCombined`, `ListCommandFormatsNamesTheDocumentAFormatFlagCanAskFor`.
+- **Caveat**: a format is a DOCUMENT, not a layout: a console's table, its width and its colours stay with the host, which is why `format()` takes no width (2.25, N10). A query action (`list-commands`, `list-plugins`, `version`) prints its own one document, which is not a command result, so `--format` is an option of `exec` and `--json` is a query's one spelling (N11). The tokens a format writes come from `CommandDocumentVocabulary.hpp`, and both command documents state `kCommandDocumentSchema` (2.26), so a format that spells its own `status` values would be the second answer this page forbids.
 
 ##
 ## 4. Public Interface
@@ -418,6 +423,19 @@ Declared in `CommandOutputFormatter.hpp` (the interface and the row a listing re
 | `CommandManager::commandOutputFormatters()` | every row, sorted by name, for `list_cmd_formats` and a refusal that names what is installed |
 | `PluginLoadContext::registerCommandOutputFormatter(formatter)` | the plugin-facing form: the owner tag is set around the call, like `registerCommand()` |
 
+### 4.8 The document vocabulary
+
+Declared in `CommandDocumentVocabulary.hpp`, beside the two headers whose types it spells. It is public because `ICommandOutputFormatter` is: a plugin that writes a document reads the tokens instead of copying them, and the number it states is the schema a consumer branches on (2.26).
+
+| Interface | Contract |
+| --- | --- |
+| `kCommandDocumentSchema` | the version both command documents state; a token is renamed only with a new number |
+| `commandStatusToken(CommandStatus)` | `success` / `failed` / `not_applicable` / `cancelled` / `invalid_arguments` |
+| `commandParameterKindToken(CommandParameterKind)` | `string` / `integer` / `double` / `point3d` / `file` / `directory` / `choice` |
+| `commandShapeKindToken(const CommandShape&)` | a leaf's kind token, or `record` / `list` for the outer node |
+
+The Qt renderers (`detail::valueJson`, `detail::shapeDeclarationJson`, `detail::shapeValueJson`) are mechanism in `CommandJsonValue.hpp` and are not part of this surface.
+
 ## 5. Constraints, Requirements and Invariants
 
 | # | Constraint |
@@ -475,7 +493,7 @@ Declared in `CommandOutputFormatter.hpp` (the interface and the row a listing re
 | N6 | A prompt answer becomes a normal value: it enters the canonical form and a replay never asks again. |
 | N7 | A form row that holds nothing is omitted from the call, not sent as empty text; a numeric row always holds a value and is always sent. |
 | N10 | A format is a DOCUMENT, never a layout: it is given a result and its declaration, not a width, a colour or a status sentence, so the same format prints the same bytes in a terminal, a console panel or a pipeline. |
-| N11 | Each query action (`list-commands`, `list-plugins`, `version`) has one document of its own, which is not a command result: `--format` is an option of `exec`, and `--json` is a query's one spelling. |
+| N11 | Each query action (`list-commands`, `list-plugins`, `version`) has one document of its own, which is not a command result: `--format` is an option of `exec`, and `--json` is a query's one spelling. The tokens a command document spells are `CommandDocumentVocabulary.hpp` (2.26), so a document reader learns one vocabulary whichever document it opened. |
 
 ## 6. Caveats and Traps
 

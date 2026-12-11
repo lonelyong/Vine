@@ -8,7 +8,9 @@
 #include <QJsonObject>
 #include <QString>
 
-#include "CommandJsonText.hpp"
+#include <vine/appfw/CommandDocumentVocabulary.hpp>
+
+#include "CommandJsonValue.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -31,8 +33,8 @@ String JsonCommandOutputFormatter::description() const
 String JsonCommandOutputFormatter::format(const CommandResult& result, std::span<const CommandOutput> declared) const
 {
     QJsonObject root;
-    root.insert(QStringLiteral("schema"), 1);
-    root.insert(QStringLiteral("status"), QString::fromStdString(detail::statusName(result.status())));
+    root.insert(QStringLiteral("schema"), static_cast<int>(kCommandDocumentSchema));
+    root.insert(QStringLiteral("status"), detail::toQString(commandStatusToken(result.status())));
     root.insert(QStringLiteral("message"), detail::toQString(result.message()));
 
     // The declaration is the contract: walk IT, not the produced list, so the order is canonical and each value is
@@ -50,7 +52,7 @@ String JsonCommandOutputFormatter::format(const CommandResult& result, std::span
         }
         QJsonObject object;
         object.insert(QStringLiteral("name"), detail::toQString(output.name));
-        object.insert(QStringLiteral("kind"), QString::fromStdString(detail::outputKindName(output.shape)));
+        object.insert(QStringLiteral("kind"), detail::toQString(commandShapeKindToken(output.shape)));
         object.insert(QStringLiteral("value"), detail::shapeValueJson(entry->second, output.shape));
         outputs.append(object);
     }
