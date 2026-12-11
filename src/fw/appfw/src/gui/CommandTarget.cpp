@@ -1,5 +1,6 @@
 #include <vine/appfw/gui/CommandTarget.hpp>
 
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -7,12 +8,14 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandInputRequest.hpp>
 #include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/CommandInputFormRegistry.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/async/DetachedTask.hpp>
+#include <vine/logging/Log.hpp>
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -78,10 +81,47 @@ vn::appfw::gui::CommandInputFormRegistry* inputFormRegistry()
     return app != nullptr ? app->commandInputFormRegistry() : nullptr;
 }
 
+/**
+ * @brief Moves a dispatch entry's call to the application thread when it arrives from another one.
+ *
+ * @details
+ * - The ONE owner of the dispatch entries' thread rule (2.11 of `appfw-command-arguments.md`): a command-bearing
+ *   control lives on the application thread, and so does everything an entry touches before it asks - the Backstage,
+ *   the target, the form. Called from a worker (a command resumed there dispatching a sibling, a plugin's automation
+ *   path), the entry's own call is posted and this invocation ends, exactly like a click returning.
+ * - The posted call re-enters the entry from its first line, so the checks, the canonical name and the target are all
+ *   resolved on the application thread, never on the caller's.
+ *
+ * @param call The entry's call to itself.
+ * @return true when the caller is a worker and the call was posted (this invocation is done); false when the caller
+ *         is the application thread and the entry must go on inline.
+ *
+ * @note A worker with no event loop to post to is logged and answered like a posted call: nobody could answer a form
+ *       there, so doing nothing is the one answer that cannot hang.
+ */
+bool postedToApplicationThread(std::function<void()> call)
+{
+    if (vn::appfw::MainThreadDispatcher::isMainThread()) {
+        return false;
+    }
+    if (!vn::appfw::MainThreadDispatcher::postToMainThread(std::move(call))) {
+        VN_LOGW("A command entry was called from a worker with no event loop to reach the application thread; nothing ran");
+    }
+    return true;
+}
+
 } // namespace
 
 void executeCommandFromUi(const String& command)
 {
+    // A command-bearing control lives on the application thread, and this entry touches widgets before it asks anything
+    // (the Backstage closes, the target resolves, the form shows). Called from anywhere else - a command resumed on a
+    // worker dispatching a sibling, a plugin's automation path - it is posted as the same call and returns at once,
+    // exactly like a click: the form then appears on the application thread, whatever thread started the command.
+    if (postedToApplicationThread([command] { executeCommandFromUi(command); })) {
+        return;
+    }
+
     const std::optional<UiDispatch> dispatch = beginUiDispatch(command);
     if (!dispatch.has_value()) {
         return;
@@ -140,6 +180,12 @@ void executeCommandFromUi(const String& command)
 
 void executeCommandFromUi(const String& command, const CommandArguments& values)
 {
+    // The same thread rule as the form-asking overload: the Backstage and the dispatch resolve on the application
+    // thread, so a call from elsewhere is posted there and returns.
+    if (postedToApplicationThread([command, values] { executeCommandFromUi(command, values); })) {
+        return;
+    }
+
     const std::optional<UiDispatch> dispatch = beginUiDispatch(command);
     if (!dispatch.has_value()) {
         return;

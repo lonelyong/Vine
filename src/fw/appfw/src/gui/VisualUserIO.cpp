@@ -212,19 +212,23 @@ struct VisualUserIO::Impl {
      * @brief Collects one command's parameters through a form, preferring a registered product form over the generated one.
      *
      * The form occupies the ordinary single interaction slot: claiming it refuses a second collection, and the
-     * waiter is released by the same done event a console read uses.
+     * waiter is released by the same done event a console read uses. A form that cannot be presented answers the read
+     * as cancelled (std::nullopt) instead of leaving the caller waiting for an answer nobody can give - the same answer
+     * `readInputAsync()` gives when it already knows there is no event loop.
      *
      * @param request What to ask, for which command, and about which target.
-     * @return The answer, or std::nullopt when the read was cancelled or the slot was busy.
+     * @return The answer, or std::nullopt when the read was cancelled, the slot was busy, or no form could be shown.
      */
     vn::async::Task<std::optional<CommandArguments>> readArguments(const CommandInputRequest& request);
 
     /**
-     * @brief Queues the showing of the form on the application thread, keeping the request's declaration alive across the queue.
+     * @brief Shows the form here, or queues that show on the application thread with the request's declaration kept alive.
      *
      * @param request The ask; its fields are copied into the posted call, so the request may be a temporary.
+     * @return true when the form was shown or the show was queued; false when there is no event loop to queue it on, so
+     *         the read is answered as cancelled instead of waiting for a form nobody can present.
      */
-    void showArgumentsForm(const CommandInputRequest& request);
+    bool showArgumentsForm(const CommandInputRequest& request);
 
     /**
      * @brief Resolves, builds and shows the form of one request; application thread only.
@@ -685,7 +689,12 @@ VisualUserIO::Impl::readArguments(const CommandInputRequest& request)
     }
     const ReadScope scope{ this }; // releases the slot and dismisses the form however this ends
 
-    showArgumentsForm(request);
+    // A show that could not be queued is answered here, not swallowed: the caller must not wait for a form nobody can
+    // present (the scope releases the slot on the way out).
+    if (!showArgumentsForm(request)) {
+        VN_LOGW("A command parameter form could not be posted to the application thread; answering the read as cancelled");
+        co_return std::nullopt;
+    }
 
     co_await done;
 
@@ -697,25 +706,27 @@ VisualUserIO::Impl::readArguments(const CommandInputRequest& request)
     co_return answer;
 }
 
-void VisualUserIO::Impl::showArgumentsForm(const CommandInputRequest& request)
+bool VisualUserIO::Impl::showArgumentsForm(const CommandInputRequest& request)
 {
     // Copy what the posted call needs before anything can suspend: the request borrows its declaration, and the caller
     // is not required to keep it alive across the queue.
     std::vector<CommandParameterSet> sets(request.sets.begin(), request.sets.end());
     if (MainThreadDispatcher::isMainThread() && MainThreadDispatcher::hasEventLoop()) {
         showArgumentsFormNow(request.command, request.title, std::move(sets), request.target);
-        return;
+        return true;
     }
 
     // The lifetime token stops a queued show from touching this object after the I/O went away. readInputAsync()
-    // normally takes the inline path, but the guard keeps the seam honest.
+    // normally takes the inline path, but the guard keeps the seam honest. A false answer means the loop stopped between
+    // that check and this post: nobody can present the form, so the caller is answered as cancelled rather than left
+    // waiting for a dialog that cannot appear.
     const std::weak_ptr<Lifetime> alive = lifetime;
-    static_cast<void>(MainThreadDispatcher::postToMainThread(
+    return MainThreadDispatcher::postToMainThread(
       [this, alive, command = request.command, title = request.title, sets = std::move(sets), target = request.target]() mutable {
           if (!alive.expired()) {
               showArgumentsFormNow(command, title, std::move(sets), target);
           }
-      }));
+      });
 }
 
 void VisualUserIO::Impl::dismissArgumentsForm()
@@ -955,13 +966,16 @@ VisualUserIO::readInputAsync(const String& command, const String& title, std::sp
 vn::async::Task<std::optional<vn::appfw::CommandArguments>>
 VisualUserIO::readInputAsync(const vn::appfw::CommandInputRequest& request)
 {
-    if (MainThreadDispatcher::isMainThread() && MainThreadDispatcher::hasEventLoop()) {
-        co_return co_await d->readArguments(request);
+    // The form is a widget, so it is SHOWN on the application thread - and that is the collector's answer to "how a
+    // visual host asks", not a property of the caller's thread: readArguments() claims the one interaction slot, has
+    // the show posted when this runs elsewhere, and resumes the caller with the answer. A host with no event loop can
+    // show nothing and nobody could answer, so it refuses the read instead of waiting for an answer that cannot come;
+    // the console's item-by-item prompts are the base seam's behaviour, not this host's.
+    if (!MainThreadDispatcher::hasEventLoop()) {
+        VN_LOGW("A command parameter collection was asked for with no event loop to show the form on; refusing it");
+        co_return std::nullopt;
     }
-    // A dialog is a widget, so a caller on another thread falls back to the console panel, whose reads marshal
-    // themselves one at a time. The base implementation of the three-parameter seam is that console behaviour; calling
-    // it qualified (not through the virtual) is what keeps this fallback from looping back into the request form.
-    co_return co_await UserIO::readInputAsync(request.command, request.title, request.sets);
+    co_return co_await d->readArguments(request);
 }
 
 void VisualUserIO::Impl::onLineEntered(const String& text)

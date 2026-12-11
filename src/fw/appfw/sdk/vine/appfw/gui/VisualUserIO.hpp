@@ -121,8 +121,9 @@ class VN_APPFW_API VisualUserIO : public UserIO {
      * - The form occupies the same single interaction slot as every other read: a second collection while one is open
      *   answers `std::nullopt`, and `cancelPendingInput()` (or the application shutting down) releases the waiter and
      *   closes the form. The caller stays interactive while the form is up - it is not a nested event loop.
-     * - Runs on the application thread; a caller on another thread falls back to the console-panel prompts, which
-     *   marshal each read themselves.
+     * - May be called from any thread: the form's show is posted to the application thread and the caller resumes with
+     *   the answer, so a command that asks after a worker hop gets the same form a click gets. With no event loop to
+     *   show it on, the read answers `std::nullopt` instead of waiting for an answer nobody could give.
      */
     virtual vn::async::Task<std::optional<vn::appfw::CommandArguments>>
         readInputAsync(const String& command, const String& title, std::span<const vn::appfw::CommandParameterSet> sets) override;

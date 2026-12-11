@@ -14306,6 +14306,79 @@ TEST_F(GuiTest, ACommandItemAsksForTheDeclaredParametersAndRunsThem)
     cm->clearHistory();
 }
 
+// A command that pops a parameter form may be started from a thread that is not the application thread (a body
+// resumed on a worker dispatching a sibling, a plugin's automation path). The entry does widget work before it asks -
+// closing the Backstage, resolving the target - so it is posted to the application thread: the same form a click gets
+// appears, and the form's values reach the command.
+TEST_F(GuiTest, AFormCommandStartedFromAWorkerAsksOnTheApplicationThread)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String name(u8"form_worker_probe");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<FormProbeCommand>(name));
+    FormProbeCommand::received().clear();
+
+    std::thread clicker([&name] { guifw::executeCommandFromUi(name); });
+    clicker.join(); // the entry posts itself and returns at once
+
+    pumpUntil([&] { return findParameterForm() != nullptr; });
+    QDialog* form = findParameterForm();
+    ASSERT_NE(form, nullptr) << "the form is shown on the application thread, whatever thread started the command";
+    clickOk(form);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (FormProbeCommand::received().empty() && std::chrono::steady_clock::now() < deadline) {
+        app->mainThreadDispatcher()->deliverPostedCalls();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_FALSE(FormProbeCommand::received().empty()) << "the form's values reach the command";
+    ASSERT_EQ(FormProbeCommand::received().size(), 2u);
+    EXPECT_EQ(FormProbeCommand::received()[0], vn::String(u8"--label"));
+    EXPECT_EQ(FormProbeCommand::received()[1], vn::String(u8"default-label"));
+
+    cm->unregisterCommand(name);
+    cm->clearHistory();
+}
+
+// The values entry from a worker: posted by the same rule as the form-asking one, dispatched with exactly the values it
+// states, and it never opens a form - the surface already made the call, so there is nothing left to ask.
+TEST_F(GuiTest, AValuesCommandStartedFromAWorkerDispatchesOnTheApplicationThread)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String name(u8"form_values_probe");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<FormProbeCommand>(name));
+    FormProbeCommand::received().clear();
+
+    const auto values = vn::appfw::CommandArguments::fromValues(
+      { { u8"label", vn::appfw::CommandValue(u8"from-worker") } });
+
+    std::thread clicker([&name, values] { guifw::executeCommandFromUi(name, values); });
+    clicker.join(); // the entry posts itself and returns at once
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (FormProbeCommand::received().empty() && std::chrono::steady_clock::now() < deadline) {
+        app->mainThreadDispatcher()->deliverPostedCalls();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_FALSE(FormProbeCommand::received().empty()) << "the stated values reach the command";
+    ASSERT_EQ(FormProbeCommand::received().size(), 2u);
+    EXPECT_EQ(FormProbeCommand::received()[0], vn::String(u8"--label"));
+    EXPECT_EQ(FormProbeCommand::received()[1], vn::String(u8"from-worker")) << "the entry sends what it states, not the default";
+    EXPECT_EQ(findParameterForm(), nullptr) << "the values entry has nothing left to ask";
+
+    cm->unregisterCommand(name);
+    cm->clearHistory();
+}
+
 // 没声明参数的命令照旧直接派发：不为“空表单”弹一次窗口。
 TEST_F(GuiTest, ACommandWithoutParametersRunsWithoutAForm)
 {
@@ -14479,6 +14552,48 @@ TEST_F(GuiTest, TheParameterFormIsAnOwnedWindowOfTheMainWindow)
     QPointer<QDialog> owned = form;
     window.reset();
     EXPECT_TRUE(owned.isNull()) << "the window owns the form's widget: destroying the window destroys it";
+}
+
+// A command that needs interaction may be started from a thread that is not the application thread (a body resumed on
+// a worker after an IO read or a timer). The COLLECTOR decides how a visual host asks: the same form appears - shown
+// on the application thread - and the caller resumes with its answer. The old rule made the surface depend on the
+// caller's thread (item-by-item console prompts off the application thread) and equipped no UI at all when no console
+// panel was bound.
+TEST_F(GuiTest, ACommandNeedingInteractionFromAWorkerShowsTheForm)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* io = vn::obj_cast<guifw::VisualUserIO>(app->userIO());
+    ASSERT_NE(io, nullptr);
+
+    // A console is bound on purpose: the form must be used anyway, so this case also rules out the old fallback.
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    ASSERT_NE(output, nullptr);
+
+    vn::appfw::CommandParameter label;
+    label.name          = u8"label";
+    label.kind          = vn::appfw::CommandParameterKind::String;
+    label.default_value = vn::appfw::CommandValue(u8"from-worker");
+    std::vector<vn::appfw::CommandParameterSet> sets{ singleSet(label) };
+
+    std::optional<vn::appfw::CommandArguments> answer;
+    std::thread asker([&] { answer = io->readInputAsync(u8"probe", u8"Probe", sets).result(); });
+
+    pumpUntil([&] { return findParameterForm() != nullptr; });
+    QDialog* form = findParameterForm();
+    ASSERT_NE(form, nullptr) << "a collection from a worker still asks through the one form";
+    EXPECT_TRUE(output->toPlainText().isEmpty()) << "the console's item-by-item prompts are not this host's answer";
+    clickOk(form);
+
+    asker.join();
+    ASSERT_TRUE(answer.has_value()) << "the worker gets the answer the form produced";
+    ASSERT_EQ(answer->tokens().size(), 2u);
+    EXPECT_EQ(answer->tokens()[0], vn::String(u8"--label"));
+    EXPECT_EQ(answer->tokens()[1], vn::String(u8"from-worker"));
+
+    bindConsole(app, nullptr);
 }
 
 // 表单还开着时敲命令：必须在输入行就拦下并说明原因，不能让命令启动后自己的读取被同一个槽拒绝。

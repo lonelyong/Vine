@@ -483,6 +483,26 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   quit the application. The collector's `arguments_form` is a raw pointer, released only while
   `arguments_form_alive` (a `QPointer`) holds the widget, because the wrapper deletes itself with its widget
   (`appfw-command-arguments.md` 6.13, `ADR-2026-12-01-parameter-collection-is-one-modeless-seam.md` correction).
+- A collection may be asked for from ANY thread: `VisualUserIO::readInputAsync` has the form's show posted to the
+  application thread and resumes the caller with the answer, and answers `nullopt` when there is no event loop to show
+  it on. It does NOT fall back to the console's item-by-item prompts - that made the surface depend on the caller's
+  thread and waits forever when no console panel is bound (`appfw-command-arguments.md` 6.16 / T21,
+  `GuiTest.ACommandNeedingInteractionFromAWorkerShowsTheForm`).
+- The base `UserIO::readInputAsync()` (item-by-item prompts) is covered in `test_appfw` by `UserIOPromptTest`: it
+  derives a scripted `UserIO`, because the collector reaches only the single-item reads - no production seam is
+  needed. A host that overrides ONLY the older three-parameter seam must re-expose the request overload for its own
+  callers (`using UserIO::readInputAsync;`); the dispatcher calls through `UserIO*`, so virtual dispatch still reaches
+  its override (`appfw-command-arguments.md` T10).
+- `test_appfw`'s `CommandArgumentsManagerTest` pins `ConsoleUserIO::setNonInteractive(true)` in `SetUp`: the cases
+  assert the non-interactive answers (missing required parameter = `InvalidArguments` + usage), and `isInteractive()`
+  reads stdin - a suite run from a developer's terminal would otherwise legitimately prompt and the case would read
+  `Cancelled`. Pin a host's interactivity in the fixture; never inherit it from the terminal.
+- The GUI entries are thread-agnostic for the same reason: both `gui::executeCommandFromUi()` overloads post
+  themselves through ONE helper (`postedToApplicationThread()` in `CommandTarget.cpp`) when called elsewhere - they
+  close the Backstage and resolve the target before they ask, so those widget writes must not happen on the caller's
+  thread; the values overload dispatches what it states and opens no form
+  (`GuiTest.AFormCommandStartedFromAWorkerAsksOnTheApplicationThread`,
+  `GuiTest.AValuesCommandStartedFromAWorkerDispatchesOnTheApplicationThread`).
 - **A command is an entry point, not the home of the domain** (`appfw-command-manager.md` 2.10): the body owns the
   declaration, identity, host words (progress / cancel / worker hop / target / `UserIO` / children) and the mapping
   to `CommandResult`; the algorithm, format rule or edit rule lives in an image every consumer can link (a framework

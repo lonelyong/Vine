@@ -26,6 +26,7 @@
 #include <vine/async/Task.hpp>
 
 #include "CommandGrammar.hpp"
+#include "ConsoleUserIO.hpp"
 #include "TokenText.hpp"
 
 namespace
@@ -732,6 +733,14 @@ class CommandArgumentsManagerTest : public ::testing::Test {
         app     = std::make_unique<vn::appfw::Application>(config, 1, argv);
         manager = app->commandManager();
         ASSERT_NE(manager, nullptr);
+
+        // The cases assert the NON-interactive answers (a missing required parameter is InvalidArguments with the
+        // usage, never a prompt), so the host's interactivity is PINNED here instead of inherited from whoever runs
+        // the suite: a developer's terminal is a console, and the text entry legitimately prompts there (2.5).
+        auto* console = dynamic_cast<vn::appfw::ConsoleUserIO*>(app->userIO());
+        ASSERT_NE(console, nullptr);
+        console->setNonInteractive(true);
+
         ASSERT_TRUE(manager->registerCommand<ArgsProbeCommand>(u8"args_probe"));
         ASSERT_TRUE(manager->registerCommand<DeclaredProbeCommand>(u8"declared_probe"));
         ASSERT_TRUE(manager->registerCommand<ConstrainedProbeCommand>(u8"constrained_probe"));

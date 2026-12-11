@@ -88,6 +88,9 @@ inline DocumentView* targetView(const vn::appfw::CommandTarget& target)
  * - The call returns while the form is open; the command is dispatched from the read's continuation. The form holds
  *   the single interaction slot, so a second collection while one is open answers nothing, and host shutdown cancels
  *   the waiter through `UserIO::cancelPendingInput()`.
+ * - May be called from ANY thread: this entry closes the Backstage, resolves the target and shows the form, so a call
+ *   that arrives from elsewhere is posted to the application thread and returns - the command then asks through the
+ *   same form a click does. With no event loop to post to it logs and does nothing (nobody could answer the form).
  * - Like the console entry, this one refuses a new command while one is already running. A second click on an Open
  *   button whose first invocation is still waiting for a file would otherwise start a command whose own read is
  *   refused by that same slot, ending in "Command cancelled" with no clue what happened.
@@ -113,6 +116,8 @@ VN_APPFW_API void executeCommandFromUi(const String& command);
  *   the same check a form's values and a script's values pass (`G4`, `G6`).
  * - The checks a form-asking entry performs are shared with it: an empty name does nothing, a busy interaction slot
  *   refuses the click visibly, and the Backstage leaves before the command runs.
+ * - May be called from any thread, like the form-asking overload: a call that arrives from elsewhere is posted to the
+ *   application thread and returns, because the Backstage and the dispatch resolve there.
  * - It differs from `executeCommandFromUi(name)` in one thing only: no form is opened, because the entry has
  *   nothing left to ask.
  *
