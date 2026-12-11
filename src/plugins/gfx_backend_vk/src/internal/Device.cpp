@@ -4459,7 +4459,7 @@ Device::copyImageToHost(ReadbackStaging& staging, VkImage image, VkImageAspectFl
     staging.recordCopy(image, aspect, extent, transferReadState().layout);
     recordBarrier(impl->device_table, staging.commands(), barrierBetween(image, transferReadState(), stateOf(current), aspect));
 
-    const StagingRun run = staging.run(impl->queue, impl->queue_submit);
+    const StagingRunResult run = staging.run(impl->queue, impl->queue_submit);
     if (!run.ran()) {
         // The mechanism hands back the VkResults so the session-level fact is classified where every other queue call
         // is (see noteDeviceLost); the read itself answers Failed like any other failed transfer.

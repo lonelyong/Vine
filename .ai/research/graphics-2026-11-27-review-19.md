@@ -1136,7 +1136,7 @@ X11 window per session, both `dlopen`-ed, every failure answered with a reason, 
   the set cache before replacing the buffer, and keys a cached set by views AND samplers AND the shadow pair AND which
   layout it was allocated against (`:476`) - a key that omitted the samplers used to serve one material's sampler to
   another, silently.
-- `ReadbackStaging` keeps the three results apart (`StagingRun`), because a lost device on the submit is a session fact
+- `ReadbackStaging` keeps the three results apart (`StagingRunResult`), because a lost device on the submit is a session fact
   and an `end` that failed never reached the queue; the submit takes the device's lock and the wait does not
   (`:120-131`); `Unsupported` (no coherent type) is not `Failed`.
 - `PipelineCacheFile` refuses a foreign device, a cut-off blob and trailing bytes with three different reasons; native

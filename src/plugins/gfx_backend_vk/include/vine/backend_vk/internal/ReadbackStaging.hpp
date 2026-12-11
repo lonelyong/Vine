@@ -33,7 +33,7 @@ enum class StagingRefusal : std::uint8_t
  *   Handing the values back keeps that classification where every other queue call is classified - this unit decides
  *   nothing and reports nothing.
  */
-struct StagingRun {
+struct StagingRunResult {
     VkResult end{ VK_SUCCESS };    // The one-time command buffer closed.
     VkResult submit{ VK_SUCCESS }; // The queue took it.
     VkResult wait{ VK_SUCCESS };   // The fence signalled: the copy ran.
@@ -61,7 +61,7 @@ struct StagingRun {
  *   point. "How" is the same for colour and depth; "what" is the caller's. The order cannot be skipped: `commands()`
  *   records, `run()` is the ONE submit and wait, `bytes()` answers only after it ran, and the destructor releases the
  *   objects in the only order that is valid.
- * - IT DECIDES NOTHING: no diagnostic and no `ReadbackStatus`; the device maps `StagingRefusal` / `StagingRun` onto
+ * - IT DECIDES NOTHING: no diagnostic and no `ReadbackStatus`; the device maps `StagingRefusal` / `StagingRunResult` onto
  *   its own answer (and reports a lost device once, see `Device::noteDeviceLost`).
  * - MEMORY: the buffer is a SLICE of the device pool (see MemoryAllocator), bound at that offset and reached through
  *   the pool's persistent mapping - the same arrangement every other buffer here uses, so a copy does not allocate a
@@ -138,10 +138,10 @@ class VN_BACKEND_VK_API ReadbackStaging final
      *
      * @param queue       The queue the copy runs on (the device's one).
      * @param submit_lock The device's queue-submit lock (see the class warning; never held during the wait).
-     * @return What the end/submit/wait answered; @ref bytes is readable exactly when @ref StagingRun::ran is true and
-     *         the mapping succeeded.
+     * @return What the end/submit/wait answered; @ref bytes is readable exactly when @ref StagingRunResult::ran is true
+     *         and the buffer mapping succeeded.
      */
-    [[nodiscard]] StagingRun run(VkQueue queue, std::mutex& submit_lock) noexcept;
+    [[nodiscard]] StagingRunResult run(VkQueue queue, std::mutex& submit_lock) noexcept;
 
     /** @brief Gets the copied bytes (empty unless @ref run answered `ran` and the mapping succeeded). */
     [[nodiscard]] std::span<const std::byte> bytes() const noexcept;

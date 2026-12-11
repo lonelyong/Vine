@@ -98,9 +98,9 @@ void ReadbackStaging::recordCopy(const VkImage image, const VkImageAspectFlags a
     table_->vkCmdCopyImageToBuffer(commands_, image, layout, buffer_, 1U, &region);
 }
 
-StagingRun ReadbackStaging::run(const VkQueue queue, std::mutex& submit_lock) noexcept
+StagingRunResult ReadbackStaging::run(const VkQueue queue, std::mutex& submit_lock) noexcept
 {
-    StagingRun answered{};
+    StagingRunResult answered{};
     if (commands_ == VK_NULL_HANDLE) {
         // NOT OPENED (or already failed): answer a result `ran` refuses instead of pretending success. `end` is the
         // field the caller cannot mistake for a copy that ran.
