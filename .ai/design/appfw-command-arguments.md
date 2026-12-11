@@ -316,7 +316,7 @@ Boundary: the WORDS stay the command's (`message`); the framework never invents 
 | Interface | Contract |
 | --- | --- |
 | `tokenizeCommandLine(const String&)` | pure function, tokenises; one dialect |
-| `splitCommandLine(const String&)` / `CommandLineSplit` | a whole line as an ENTRY reads it: `kMaxCommandLineLength` applied first, then the tokens, with the reason a line yields none (`Split` / `Empty` / `TooLong`) |
+| `splitCommandLine(const String&)` / `CommandLineSplitResult` | a whole line as an ENTRY reads it: `kMaxCommandLineLength` applied first, then the tokens, with the reason a line yields none (`Split` / `Empty` / `TooLong`) |
 | `kMaxCommandLineLength` | the line bound (C14 / F14), applied before any split |
 | `CommandArguments::tokens()/size()/empty()/operator[]` | a read-only view of the tokens |
 | `CommandArguments::values()` | the converted values, in declaration order |

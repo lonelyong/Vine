@@ -2273,7 +2273,7 @@ vn::async::Task<CommandResult> CommandManager::executeCommandLineAsync(const Str
     // The split applies the line bound BEFORE the text is tokenised: an over-long line is a caller error, and
     // refusing it there also keeps the tokeniser from materialising millions of tokens for input that can never run
     // (C14).
-    CommandLineSplit split = splitCommandLine(line);
+    CommandLineSplitResult split = splitCommandLine(line);
     if (split.status == CommandLineSplitStatus::TooLong) {
         return runGuarded([]() -> vn::async::Task<CommandResult> {
             co_return CommandResult(CommandStatus::InvalidArguments, commandLineTooLongProblem());
@@ -3247,7 +3247,7 @@ std::optional<std::vector<CommandOutput>> CommandManager::commandOutputsForLine(
 {
     // The reading a whole line gets, bound first; an empty, over-long or host-query line names no command, which is
     // exactly what the registration cache answers nothing for.
-    const CommandLineSplit split = splitCommandLine(line);
+    const CommandLineSplitResult split = splitCommandLine(line);
     if (split.status != CommandLineSplitStatus::Split) {
         return std::nullopt;
     }

@@ -70,9 +70,9 @@ enum class CommandLineSplitStatus : std::uint8_t
 };
 
 /**
- * @brief The tokens of one command line, or the reason there are none.
+ * @brief What splitCommandLine() produced: the tokens of one command line, or the reason there are none.
  */
-struct CommandLineSplit
+struct CommandLineSplitResult
 {
     /// What the line turned out to be.
     CommandLineSplitStatus status = CommandLineSplitStatus::Empty;
@@ -94,7 +94,7 @@ struct CommandLineSplit
  * @param line Text to split; borrowed for the call.
  * @return The status and, for `Split`, the command name and the arguments.
  */
-VN_APPFW_API CommandLineSplit splitCommandLine(const String& line);
+VN_APPFW_API CommandLineSplitResult splitCommandLine(const String& line);
 
 /**
  * @brief One typed parameter value: the closed vocabulary a declared command uses.
