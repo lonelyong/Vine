@@ -66,19 +66,22 @@ endfunction()
 #
 # A missing directory is not an error: a header-only module has no src/, a plugin has no sdk/. What is NOT allowed is
 # a module that states the same file through two roles, which cannot happen here because one function globs them all.
+#
+# The globs carry CONFIGURE_DEPENDS so a NEW translation unit or header joins the next build on its own: a source list
+# that silently misses the file a change added is a link error three steps from its cause.
 function(_vn_module_sources prefix)
     set(sdk_dir "${CMAKE_CURRENT_SOURCE_DIR}/sdk")
     set(include_dir "${CMAKE_CURRENT_SOURCE_DIR}/include")
     set(src_dir "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-    file(GLOB_RECURSE sdk_headers LIST_DIRECTORIES false ${sdk_dir}/*.h ${sdk_dir}/*.hpp)
-    file(GLOB_RECURSE internal_headers LIST_DIRECTORIES false
+    file(GLOB_RECURSE sdk_headers CONFIGURE_DEPENDS LIST_DIRECTORIES false ${sdk_dir}/*.h ${sdk_dir}/*.hpp)
+    file(GLOB_RECURSE internal_headers CONFIGURE_DEPENDS LIST_DIRECTORIES false
         ${include_dir}/*.h ${include_dir}/*.hh ${include_dir}/*.hxx ${include_dir}/*.hpp)
-    file(GLOB_RECURSE sources LIST_DIRECTORIES false
+    file(GLOB_RECURSE sources CONFIGURE_DEPENDS LIST_DIRECTORIES false
         ${src_dir}/*.c ${src_dir}/*.cc ${src_dir}/*.cpp ${src_dir}/*.cxx)
-    file(GLOB_RECURSE private_headers LIST_DIRECTORIES false
+    file(GLOB_RECURSE private_headers CONFIGURE_DEPENDS LIST_DIRECTORIES false
         ${src_dir}/*.h ${src_dir}/*.hh ${src_dir}/*.hxx ${src_dir}/*.hpp)
-    file(GLOB_RECURSE resources LIST_DIRECTORIES false *.rc *.qrc)
+    file(GLOB_RECURSE resources CONFIGURE_DEPENDS LIST_DIRECTORIES false *.rc *.qrc)
 
     set(${prefix}_SDK_HEADERS "${sdk_headers}" PARENT_SCOPE)
     set(${prefix}_INTERNAL_HEADERS "${internal_headers}" PARENT_SCOPE)

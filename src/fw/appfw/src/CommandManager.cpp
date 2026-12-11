@@ -3250,6 +3250,21 @@ std::optional<std::vector<CommandOutput>> CommandManager::commandOutputs(const S
     return it->second.outputs;
 }
 
+std::optional<std::vector<CommandOutput>> CommandManager::commandOutputsForLine(const String& line) const
+{
+    // The same bound the text entry applies BEFORE it splits, for the same reason (C14): a host asks this first, and an
+    // over-long line must not be materialised as tokens on the way to a dispatch that will refuse it anyway.
+    if (line.size() > kMaxCommandLineLength) {
+        return std::nullopt;
+    }
+
+    const std::vector<String> tokens = tokenizeCommandLine(line);
+    if (tokens.empty()) {
+        return std::nullopt;
+    }
+    return commandOutputs(tokens.front());
+}
+
 std::optional<String> CommandManager::canonicalName(const String& name) const
 {
     std::lock_guard<std::mutex> lock(d->registry_mutex);

@@ -8,7 +8,6 @@
 #include <vine/appfw/CommandAvailability.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Translation.hpp>
-#include <vine/appfw/UserIO.hpp>
 
 #include "ListSupport.hpp"
 
@@ -49,7 +48,7 @@ vn::async::Task<vn::appfw::CommandResult> ListCommandsCommand::execute(vn::appfw
     const vn::appfw::CommandAvailabilityContext admission = context->admission();
     const String                                  filter    = context->arguments().value<String>(u8"filter").value_or(String{});
     std::vector<vn::appfw::CommandValue>          rows;
-    // 每行输出：完整命令名 [别名] 描述；commandInfos() 已按命令名字母序排列。
+    // 每行：完整命令名、描述、1/0 的 enabled；commandInfos() 已按命令名字母序排列。
     for (const auto& info : cm->commandInfos()) {
         const vn::appfw::CommandAvailability availability = info.requirements.evaluate(admission);
         if (availability.reason == vn::appfw::CommandAvailabilityReason::MissingHostCapability
@@ -70,47 +69,19 @@ vn::async::Task<vn::appfw::CommandResult> ListCommandsCommand::execute(vn::appfw
             continue;
         }
 
-        // One row serves both answers: the painted line and the record a data consumer reads. `enabled` is a 1/0
-        // fact, never the translated marker the line carries.
+        // `enabled` is a 1/0 fact, never the translated marker a line used to carry: the declaration says the column.
         rows.push_back(detail::rowValue({ vn::appfw::CommandValue(info.name),
                                           vn::appfw::CommandValue(info.description),
                                           vn::appfw::CommandValue(info.enabled ? 1 : 0) }));
-
-        if (io) {
-            String line = info.name;
-
-            if (!info.aliases.empty()) {
-                line += String(u8" (");
-                bool first = true;
-                for (const auto& alias : info.aliases) {
-                    if (!first) {
-                        line += String(u8", ");
-                    }
-                    line += alias;
-                    first = false;
-                }
-                line += String(u8")");
-            }
-
-            if (!info.description.empty()) {
-                line += String(u8"  ") + info.description;
-            }
-
-            // Disabled commands stay registered and listed; the marker explains why
-            // they cannot be started.
-            if (!info.enabled) {
-                line += vn::appfw::translate("app_shell", "  [disabled]");
-            }
-
-            io->putString(line);
-        }
-    }
-    if (io && rows.empty()) {
-        io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No command is registered")
-                                     : vn::appfw::translate("app_shell", "No command matches '") + filter + String(u8"'"));
     }
 
-    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    const String message =
+        rows.empty() ? (filter.empty()
+                            ? vn::appfw::translate("app_shell", "No command is registered")
+                            : vn::appfw::translate("app_shell", "No command matches '") + filter + String(u8"'"))
+                     : String{};
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success, message);
     result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }

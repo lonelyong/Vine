@@ -115,23 +115,22 @@ VN_APPFW_API String cliCommandListText(const CliListingContext& context, std::sp
 VN_APPFW_API String cliCommandListJson(const CliListingContext& context, std::span<const CliCommandRow> rows);
 
 /**
- * @brief Formats a command result as the console's human-readable text block.
+ * @brief Formats a command result as the CLI's human-readable text block.
  *
  * @details
- * - The message comes first; when it is empty, a non-success status gets a one-line fallback, so a result with nothing
- *   to say still reads as a failure rather than as silence.
- * - Then one `name: value` line per declared output that holds a LEAF, in the order the command produced them, with
- *   the value's canonical text (CommandValue::toString()). A sequence (a declared record or list) has no token
- *   spelling and is left to cliResultJson(): its human form is the command's own presentation, whose columns and
- *   wording belong to the subject. A successful command that produced no message and no leaf output renders as an
- *   empty string, exactly as results rendered before declared outputs existed.
+ * - The ANSWER is commandResultText() - the renderer the GUI console panel calls too, so a declared answer cannot
+ *   read two ways in the two hosts. This function adds the CLI's own chrome: when the result says nothing (its
+ *   message is empty) and did not succeed, one status line, so a failure that explains itself in no words still
+ *   reads as a failure in a script's log. The panel supplies its own translated sentence there instead, which is
+ *   why that sentence is not part of the shared renderer.
  * - This is the HUMAN rendering; cliResultJson() is the machine one. `CommandResult::data()` is never part of
  *   either channel.
  *
- * @param result Result to render.
+ * @param result   Result to render.
+ * @param declared Outputs the command declares; empty when it declares none.
  * @return The text block, ending with a newline; empty when there is nothing to say.
  */
-VN_APPFW_API String cliResultText(const CommandResult& result);
+VN_APPFW_API String cliResultText(const CommandResult& result, std::span<const CommandOutput> declared);
 
 /**
  * @brief Formats a command result as one JSON document.
@@ -171,8 +170,9 @@ VN_APPFW_API void cliPrintResultJson(const CommandResult& result, std::span<cons
  * - One writer for both the one-shot entry and the REPL, so the two modes cannot disagree about which stream a result
  *   belongs on or about how its declared outputs are shown.
  *
- * @param result Result to write.
+ * @param result   Result to write.
+ * @param declared Outputs the command declares; empty when it declares none.
  */
-VN_APPFW_API void cliPrintResult(const CommandResult& result);
+VN_APPFW_API void cliPrintResult(const CommandResult& result, std::span<const CommandOutput> declared);
 
 VN_APPFW_NS_END

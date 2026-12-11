@@ -8,7 +8,7 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
-#include <vine/appfw/UserIO.hpp>
+#include <vine/appfw/Translation.hpp>
 
 #include "ListSupport.hpp"
 
@@ -59,23 +59,21 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentsCommand::execute(vn::appf
         }
 
         // `number` is the 1-based number switch_document accepts; the row carries it, not the row's position, and the
-        // two flags are 1/0 facts rather than the marker the painted line draws.
+        // two flags are 1/0 facts - the host draws its own current/modified markers from them.
         rows.push_back(detail::rowValue({ vn::appfw::CommandValue(static_cast<int>(number + 1)),
                                           vn::appfw::CommandValue(document->title()),
                                           vn::appfw::CommandValue(document->typeId()),
                                           vn::appfw::CommandValue(document == current ? 1 : 0),
                                           vn::appfw::CommandValue(document->isDirty() ? 1 : 0) }));
-
-        if (io != nullptr) {
-            io->putString(detail::documentRow(*document, number, document == current));
-        }
-    }
-    if (io != nullptr && rows.empty()) {
-        io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No document is open")
-                                     : vn::appfw::translate("app_shell", "No document matches '") + filter + String(u8"'"));
     }
 
-    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    const String message =
+        rows.empty() ? (filter.empty()
+                            ? vn::appfw::translate("app_shell", "No document is open")
+                            : vn::appfw::translate("app_shell", "No document matches '") + filter + String(u8"'"))
+                     : String{};
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success, message);
     result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }

@@ -4,24 +4,8 @@
 <context>
     <name>app_shell</name>
     <message>
-        <source>  Type a command name in the console and press Enter to run it</source>
-        <translation>  在控制台输入命令名并按回车即可执行</translation>
-    </message>
-    <message>
-        <source>  Type clear to clear the console</source>
-        <translation>  输入 clear 清空控制台</translation>
-    </message>
-    <message>
-        <source>  Type list_commands to list every command</source>
-        <translation>  输入 list_commands 查看所有命令</translation>
-    </message>
-    <message>
         <source>Text to match in a command name, alias, group or description (case-insensitive)</source>
         <translation>按命令名、别名、分组或描述过滤（不区分大小写）</translation>
-    </message>
-    <message>
-        <source>  [disabled]</source>
-        <translation>  [已禁用]</translation>
     </message>
     <message>
         <source>No command is registered</source>
@@ -200,10 +184,6 @@
         <translation>当前没有文档</translation>
     </message>
     <message>
-        <source>  [modified]</source>
-        <translation>  [已修改]</translation>
-    </message>
-    <message>
         <source>No document is open</source>
         <translation>当前没有打开的文档</translation>
     </message>
@@ -370,6 +350,18 @@
     <message>
         <source>Vine help</source>
         <translation>Vine 帮助</translation>
+    </message>
+    <message>
+        <source>Type list_commands to list every command</source>
+        <translation>输入 list_commands 查看所有命令</translation>
+    </message>
+    <message>
+        <source>Type clear to clear the console</source>
+        <translation>输入 clear 清空控制台</translation>
+    </message>
+    <message>
+        <source>Type a command name in the console and press Enter to run it</source>
+        <translation>在控制台输入命令名并按回车即可执行</translation>
     </message>
     <message>
         <source>When on, the default log output goes to the console panel</source>
@@ -556,14 +548,6 @@
         <translation>按文档类型 id、名称或描述过滤（不区分大小写）</translation>
     </message>
     <message>
-        <source>  [new]</source>
-        <translation>  [可新建]</translation>
-    </message>
-    <message>
-        <source>  [open-only]</source>
-        <translation>  [仅可打开]</translation>
-    </message>
-    <message>
         <source>No document type is registered</source>
         <translation>没有已注册的文档类型</translation>
     </message>
@@ -596,48 +580,8 @@
         <translation>列出插件及其状态</translation>
     </message>
     <message>
-        <source>unavailable</source>
-        <translation>不可用</translation>
-    </message>
-    <message>
-        <source>shadowed</source>
-        <translation>被覆盖</translation>
-    </message>
-    <message>
-        <source>discovered</source>
-        <translation>已发现</translation>
-    </message>
-    <message>
-        <source>loaded</source>
-        <translation>已加载</translation>
-    </message>
-    <message>
-        <source>skipped by host</source>
-        <translation>被宿主跳过</translation>
-    </message>
-    <message>
-        <source>denied by policy</source>
-        <translation>被策略拒绝</translation>
-    </message>
-    <message>
-        <source>disabled by policy</source>
-        <translation>被策略禁用</translation>
-    </message>
-    <message>
-        <source>disabled by user</source>
-        <translation>被用户禁用</translation>
-    </message>
-    <message>
-        <source>blocked by a dependency</source>
-        <translation>依赖未满足</translation>
-    </message>
-    <message>
         <source>Text to match in a task title or stage (case-insensitive)</source>
         <translation>按任务标题或阶段过滤（不区分大小写）</translation>
-    </message>
-    <message>
-        <source>(unnamed task)</source>
-        <translation>（未命名任务）</translation>
     </message>
     <message>
         <source>No task is running</source>

@@ -6,6 +6,7 @@
 #include <mutex>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include <QDialog>
 #include <QPointer>
@@ -29,6 +30,8 @@
 #include <vine/async/AsyncEvent.hpp>
 #include <vine/async/DetachedTask.hpp>
 #include <vine/logging/Log.hpp>
+
+#include "CommandResultText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -1010,33 +1013,29 @@ void VisualUserIO::Impl::onLineEntered(const String& text)
 
     if (owner->commandManager()) {
         // 异步启动命令；失败信息在命令完成后回写。
-        // 命令可能在任意线程上结束（await 了定时器/异步读取），因此回写必须
-        // 编组到应用线程：控制台面板是 QWidget，只有应用线程可以碰。
-        [](Impl* self, vn::async::Task<CommandResult> task) -> vn::async::DetachedTask {
+
+        // The declaration is read BEFORE the run: it gives a shaped answer its headers, and it is the table the command
+        // was started under. A plugin that unloads while the command runs must not change how its result is rendered.
+        const std::vector<CommandOutput> declared =
+            owner->commandManager()->commandOutputsForLine(text).value_or(std::vector<CommandOutput>{});
+
+        [declared](Impl* self, vn::async::Task<CommandResult> task) -> vn::async::DetachedTask {
             const auto result = co_await std::move(task);
-            if (result.succeeded()) {
-                // A successful run usually printed through userIO already; a message it did set is the framework's
-                // answer (the generated usage behind `--help`, a command's note) and has to be shown.
-                if (!result.message().empty()) {
-                    self->appendOnApplicationThread(result.message(), ConsoleMessageType::Normal);
-                }
-                co_return;
-            }
 
-            // "Does not apply here" is a hint, not a failure: the command explained what
-            // the current context was missing, so show that as a warning - and stay quiet
-            // when it did not explain, because "命令执行失败" would be a fault report for
-            // something that never went wrong.
-            if (result.status() == CommandStatus::NotApplicable) {
-                const auto& message = result.message();
-                if (!message.empty()) {
-                    self->appendOnApplicationThread(message, ConsoleMessageType::Warning);
+            // The console shows the SAME block the CLI prints (message, then every declared output by its shape), in the
+            // panel's colours. This host's own chrome is the one sentence a script does not need: a GUI must say that
+            // something failed, where a shell reads the exit code.
+            String text = commandResultText(result, declared);
+            const ConsoleMessageType type = result.succeeded() ? ConsoleMessageType::Normal
+                                          : result.status() == CommandStatus::NotApplicable ? ConsoleMessageType::Warning
+                                                                                            : ConsoleMessageType::Error;
+            if (text.empty()) {
+                if (result.succeeded() || result.status() == CommandStatus::NotApplicable) {
+                    co_return;
                 }
-                co_return;
+                text = vn::appfw::translate("appfw", "The command failed");
             }
-
-            const auto& message = result.message();
-            self->appendOnApplicationThread(message.empty() ? vn::appfw::translate("appfw", "The command failed") : message, ConsoleMessageType::Error);
+            self->appendOnApplicationThread(text, type);
         }(this, owner->commandManager()->executeCommandLineAsync(text, resolveCommandTarget(MainWindow::current())));
     }
 }

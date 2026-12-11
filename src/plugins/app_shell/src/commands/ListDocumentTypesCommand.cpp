@@ -6,7 +6,7 @@
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/DocumentManager.hpp>
-#include <vine/appfw/UserIO.hpp>
+#include <vine/appfw/Translation.hpp>
 
 #include "ListSupport.hpp"
 
@@ -50,32 +50,20 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentTypesCommand::execute(vn::
             continue;
         }
 
-        // One row: the facts the line paints, with the two flags as 1/0 rather than translated markers.
+        // One row per type, the flags as 1/0 facts; `can_create` is the column, not a translated marker.
         rows.push_back(detail::rowValue({ vn::appfw::CommandValue(type.type_id),
                                           vn::appfw::CommandValue(type.display_name),
                                           vn::appfw::CommandValue(type.can_create ? 1 : 0),
                                           vn::appfw::CommandValue(type.owner) }));
-
-        if (io != nullptr) {
-            String line = type.type_id;
-            if (!type.display_name.empty() && type.display_name != type.type_id) {
-                line += String(u8" (") + type.display_name + String(u8")");
-            }
-            line += type.can_create ? vn::appfw::translate("app_shell", "  [new]")
-                                    : vn::appfw::translate("app_shell", "  [open-only]");
-            if (!type.owner.empty()) {
-                line += String(u8"  [") + type.owner + String(u8"]");
-            }
-            io->putString(line);
-        }
-    }
-    if (io != nullptr && rows.empty()) {
-        io->putString(filter.empty()
-                          ? vn::appfw::translate("app_shell", "No document type is registered")
-                          : vn::appfw::translate("app_shell", "No document type matches '") + filter + String(u8"'"));
     }
 
-    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    const String message =
+        rows.empty() ? (filter.empty()
+                            ? vn::appfw::translate("app_shell", "No document type is registered")
+                            : vn::appfw::translate("app_shell", "No document type matches '") + filter + String(u8"'"))
+                     : String{};
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success, message);
     result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }

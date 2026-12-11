@@ -15,6 +15,7 @@
 #include <QString>
 
 #include "CommandGrammar.hpp"
+#include "CommandResultText.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -815,38 +816,25 @@ String cliCommandListJson(const CliListingContext& context, std::span<const CliC
     return fromQByteArray(QJsonDocument(root).toJson(QJsonDocument::Compact));
 }
 
-String cliResultText(const CommandResult& result)
+String cliResultText(const CommandResult& result, std::span<const CommandOutput> declared)
 {
-    std::string text;
-    if (!result.message().empty()) {
-        text += toStdString(result.message());
-        text += '\n';
-    }
-    else if (result.status() != CommandStatus::Success) {
-        switch (result.status()) {
-        case CommandStatus::NotApplicable: text += "the command does not apply here\n"; break;
-        case CommandStatus::Cancelled: text += "the command was cancelled\n"; break;
-        case CommandStatus::InvalidArguments: text += "the command line does not match the command's parameters\n"; break;
-        case CommandStatus::Failed:
-        case CommandStatus::Success: text += "the command failed\n"; break;
-        }
+    // The answer is the shared renderer's; the CLI adds one thing of its own - the status line that stands in for words
+    // a failed run did not give. A script reads English, and the GUI panel answers the same gap with a translated
+    // sentence of its own, which is why that sentence belongs to the host and not to commandResultText().
+    const String body = commandResultText(result, declared);
+    if (!result.message().empty() || result.status() == CommandStatus::Success) {
+        return body;
     }
 
-    // The declared outputs follow the message: they are the part of the result a caller asked for by name, and the
-    // canonical spelling is what a recorded invocation and the future JSON document carry too. A sequence (a declared
-    // record or list) has no token spelling and therefore no line of its own: its human form is the command's own
-    // presentation (a table, whose columns and wording belong to the subject), and the ONE generic rendering of it is
-    // the JSON document.
-    for (const std::pair<String, CommandValue>& entry : result.outputs()) {
-        if (entry.second.kind() == CommandValue::Kind::List) {
-            continue;
-        }
-        text += toStdString(entry.first);
-        text += ": ";
-        text += toStdString(entry.second.toString());
-        text += '\n';
+    String text;
+    switch (result.status()) {
+    case CommandStatus::NotApplicable: text = String(u8"the command does not apply here\n"); break;
+    case CommandStatus::Cancelled: text = String(u8"the command was cancelled\n"); break;
+    case CommandStatus::InvalidArguments: text = String(u8"the command line does not match the command's parameters\n"); break;
+    case CommandStatus::Failed:
+    case CommandStatus::Success: text = String(u8"the command failed\n"); break;
     }
-    return String::fromUtf8(text);
+    return text + body;
 }
 
 String cliResultJson(const CommandResult& result, std::span<const CommandOutput> declared)
@@ -885,9 +873,9 @@ void cliPrintResultJson(const CommandResult& result, std::span<const CommandOutp
     std::cout.flush();
 }
 
-void cliPrintResult(const CommandResult& result)
+void cliPrintResult(const CommandResult& result, std::span<const CommandOutput> declared)
 {
-    const String text = cliResultText(result);
+    const String text = cliResultText(result, declared);
     if (text.empty()) {
         return;
     }

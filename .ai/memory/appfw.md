@@ -150,16 +150,20 @@
 - Help is generated: `commandHelpText()` = usage + description + `arguments:` / `options:` / `outputs:`. `help <command>`
   lives on the NAME entry (`executeNamedCommand`) and answers the same text as `<command> --help` / `-h`, without
   instantiating. An unknown name is `InvalidArguments` (exit 2), not `Failed`.
-- **A result is words + values, and the host renders both** (`appfw-command-arguments.md` 2.25 / C16): `message` is
-  the command's prose, `outputs` its data; the CLI prints message + leaf outputs (`cliResultText`), `--json` prints
-  the document and switches the human channel off. A command that paints its answer duplicates it in text mode
-  (`show_help` did - 6.17). Gap: the console panel renders the message only and no shaped output, so a listing still
-  paints its own table - backlog T22 (one shared renderer, commands stop painting).
-- `CommandInfo::outputs` and `commandOutputs()` cache the result declaration; `--list-commands --json` carries
-  `schema`, `parameter_sets` and `outputs` (a shaped output: `kind` = `record` + `fields`, or `list` + `element`);
+- **A result is words + values, and ONE renderer shows both** (`appfw-command-arguments.md` 2.25 / C16): `message` is
+  the command's prose, `outputs` its data. `commandResultText(result, declared)` (private `CommandResultText.hpp`)
+  prints the message then every declared output by its shape - leaf `name: value`, record as field lines, list of
+  records as a table of the declared headers, wide cell under its row, empty list nothing. The CLI (`cliResultText`:
+  + its own English status line, stdout/stderr) and the console panel (`VisualUserIO`: + its colours and a translated
+  sentence) call it. The declaration is read BEFORE the run (`commandOutputs(name)` /
+  `commandOutputsForLine(line)`). Commands never paint their answer: `list_*` / `show_render_backends` declare `rows`
+  and stop there; `show_help` / `toggle_console_log` answer in `message`; `putString` is only for non-result output.
+  Generic table's cost: flags read 1/0, no `*`/`[disabled]` markers, no bracketed display name (6.18).
+- `CommandInfo::outputs` and `commandOutputs()` cache the result declaration; `commandOutputsForLine()` answers it for
+  a raw console line (same tokeniser as `executeCommandLineAsync`); `--list-commands --json` carries `schema`,
+  `parameter_sets` and `outputs` (a shaped output: `kind` = `record` + `fields`, or `list` + `element`);
   `--json <cmd>` emits `{schema,status,message,outputs:[{name,kind,value}]}` - a shaped output's `value` is an object
-  (record) or an array (list), and `cliResultText()` prints a leaf only. `list_*` commands declare `rows` (a list of
-  records) and keep painting their human rows; `pluginStateName()` is the one stable state spelling.
+  (record) or an array (list). `pluginStateName()` is the one stable state spelling.
 - `--no-plugins` conflicts with `--plugins` / `--plugin-dir`; a list query rejects `--save-config`.
 - Tests: `tests/test_cli` (parser, formatting, in-process host against the real plugin tree) plus the
   `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` CTest smokes.

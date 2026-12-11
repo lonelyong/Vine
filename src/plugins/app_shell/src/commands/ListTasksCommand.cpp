@@ -8,7 +8,7 @@
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/ProgressHost.hpp>
-#include <vine/appfw/UserIO.hpp>
+#include <vine/appfw/Translation.hpp>
 
 #include "ListSupport.hpp"
 
@@ -37,9 +37,6 @@ std::vector<vn::appfw::CommandOutput> ListTasksCommand::outputs() const
 
 vn::async::Task<vn::appfw::CommandResult> ListTasksCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    auto* app = context ? context->application() : nullptr;
-    auto* io  = app ? app->userIO() : nullptr;
-
     const String filter = context->arguments().value<String>(u8"filter").value_or(String{});
     const std::vector<vn::appfw::ProgressHost::Snapshot> active = vn::appfw::ProgressHost::activeSnapshots();
     const std::vector<vn::appfw::ProgressHost::Snapshot> foreground = vn::appfw::ProgressHost::foregroundSnapshots();
@@ -53,30 +50,21 @@ vn::async::Task<vn::appfw::CommandResult> ListTasksCommand::execute(vn::appfw::C
             foreground, [id = snapshot.id](const vn::appfw::ProgressHost::Snapshot& row) { return row.id == id; });
         const int percent = static_cast<int>(snapshot.position * 100.0 + 0.5);
 
-        // The row keeps `title` and `label` apart (the line joins them when both exist) and states the percentage as
-        // the number it is, never as the rendered `NN%`.
+        // The row keeps `title` and `label` apart and states the percentage as the number it is - the host decides
+        // whether a cell reads `42` or `42%`.
         rows.push_back(detail::rowValue({ vn::appfw::CommandValue(foreground_row ? 1 : 0),
                                           vn::appfw::CommandValue(snapshot.title),
                                           vn::appfw::CommandValue(snapshot.label),
                                           vn::appfw::CommandValue(percent) }));
-
-        if (io != nullptr) {
-            String line = foreground_row ? String(u8"* ") : String(u8"  ");
-            const String title = snapshot.title.empty() ? snapshot.label : snapshot.title;
-            line += title.empty() ? vn::appfw::translate("app_shell", "(unnamed task)") : title;
-            if (!snapshot.title.empty() && !snapshot.label.empty()) {
-                line += String(u8"  ") + snapshot.label;
-            }
-            line += String(u8"  ") + String::fromUtf8(std::to_string(percent)) + String(u8"%");
-            io->putString(line);
-        }
-    }
-    if (io != nullptr && rows.empty()) {
-        io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No task is running")
-                                     : vn::appfw::translate("app_shell", "No task matches '") + filter + String(u8"'"));
     }
 
-    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    const String message =
+        rows.empty() ? (filter.empty()
+                            ? vn::appfw::translate("app_shell", "No task is running")
+                            : vn::appfw::translate("app_shell", "No task matches '") + filter + String(u8"'"))
+                     : String{};
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success, message);
     result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }

@@ -9,8 +9,6 @@
 #include <vine/String.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/Document.hpp>
-#include <vine/appfw/PluginManager.hpp>
-#include <vine/appfw/Translation.hpp>
 
 namespace vn::app_shell::detail
 {
@@ -134,51 +132,6 @@ inline String documentSummary(const vn::appfw::Document& document, std::size_t i
     text += document.title();
     text += String(u8" (") + document.typeId() + String(u8")");
     return text;
-}
-
-/**
- * @brief One document as a list row: the current one is marked `*`, and a dirty one carries `[modified]`.
- *
- * @param document Document to render.
- * @param index    Zero-based position in the manager's open set.
- * @param current  Whether this document is DocumentManager::current().
- * @return The row.
- */
-inline String documentRow(const vn::appfw::Document& document, std::size_t index, bool current)
-{
-    String line = current ? String(u8"* ") : String(u8"  ");
-    line += documentSummary(document, index);
-    if (document.isDirty()) {
-        line += vn::appfw::translate("app_shell", "  [modified]");
-    }
-    return line;
-}
-
-/**
- * @brief Returns the translated name of a plugin state, for a text listing.
- *
- * @details
- * - The plugin manager dialog paints the same states from its own catalogue; this is the console's spelling of the same
- *   answer, so `list_plugins` can be read without opening a window.
- *
- * @param state Resolved state of one discovered plugin.
- * @return The translated label.
- */
-inline String pluginStateLabel(vn::appfw::PluginState state)
-{
-    using vn::appfw::PluginState;
-    switch (state) {
-    case PluginState::Unavailable: return vn::appfw::translate("app_shell", "unavailable");
-    case PluginState::Shadowed: return vn::appfw::translate("app_shell", "shadowed");
-    case PluginState::Discovered: return vn::appfw::translate("app_shell", "discovered");
-    case PluginState::Loaded: return vn::appfw::translate("app_shell", "loaded");
-    case PluginState::SkippedByHost: return vn::appfw::translate("app_shell", "skipped by host");
-    case PluginState::DeniedByPolicy: return vn::appfw::translate("app_shell", "denied by policy");
-    case PluginState::DisabledByPolicy: return vn::appfw::translate("app_shell", "disabled by policy");
-    case PluginState::DisabledByUser: return vn::appfw::translate("app_shell", "disabled by user");
-    case PluginState::BlockedByDependency: return vn::appfw::translate("app_shell", "blocked by a dependency");
-    }
-    return {};
 }
 
 } // namespace vn::app_shell::detail

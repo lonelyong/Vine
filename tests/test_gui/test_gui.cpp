@@ -6978,6 +6978,55 @@ class NotApplicableCommand : public vn::appfw::Command {
 
 VN_OBJECT_META_IMPL(NotApplicableCommand, vn::appfw::Command)
 
+// 声明一张表的命令：面板与 CLI 调用同一个渲染器，所以表头、行与降级行不会在两个宿主上各写一套。
+class RowsProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"rowsProbe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"answers a declared list of records";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandOutput> outputs() const override
+    {
+        using vn::appfw::CommandOutput;
+        using vn::appfw::CommandParameterKind;
+        using vn::appfw::CommandShape;
+
+        return { CommandOutput{ .name  = u8"rows",
+                                .shape = CommandShape::list(CommandShape::record({ { u8"name", CommandParameterKind::String },
+                                                                                   { u8"state", CommandParameterKind::String } })) } };
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+        result.setOutput(u8"rows", vn::appfw::CommandValue(std::vector<vn::appfw::CommandValue>{
+                                      vn::appfw::CommandValue(std::vector<vn::appfw::CommandValue>{
+                                          vn::appfw::CommandValue(u8"app_shell"), vn::appfw::CommandValue(u8"loaded") }),
+                                  }));
+        co_return result;
+    }
+};
+
+VN_OBJECT_META_IMPL(RowsProbeCommand, vn::appfw::Command)
+
 // Undoable 命令：记录是否真的执行过，用于验证快照回调的先后与拦截。
 class UndoableProbeCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -12387,6 +12436,43 @@ TEST(UserIOTest, OutputFromAWorkerThreadIsMarshalledToTheApplicationThread)
     EXPECT_FALSE(output->toPlainText().contains(u8"from worker")) << "工作线程不得直接写控制台面板";
     ASSERT_TRUE(app->mainThreadDispatcher()->deliverPostedCalls());
     EXPECT_TRUE(output->toPlainText().contains(u8"from worker")) << "输出应已投递到应用线程";
+
+    bindConsole(app, nullptr);
+}
+
+// 声明的答案在两个宿主上是同一块文本：面板调用 CLI 也调的渲染器，表头即声明的字段名，行即声明的记录。
+TEST(UserIOTest, ADeclaredTableReachesTheConsolePanel)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const auto name = vn::String(u8"rowsProbe");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<RowsProbeCommand>(name));
+
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* input  = panel.impl<QWidget>()->findChild<QLineEdit*>();
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    ASSERT_NE(input, nullptr);
+    ASSERT_NE(output, nullptr);
+
+    input->setText(QStringLiteral("rowsProbe"));
+    QKeyEvent event(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(input, &event);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!output->toPlainText().contains(QStringLiteral("app_shell"))) {
+        ASSERT_TRUE(app->mainThreadDispatcher()->deliverPostedCalls());
+        ASSERT_LT(std::chrono::steady_clock::now(), deadline) << "声明的行没有上屏";
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+
+    const QString shown = output->toPlainText();
+    EXPECT_TRUE(shown.contains(QStringLiteral("NAME"))) << "表头来自声明的字段名";
+    EXPECT_TRUE(shown.contains(QStringLiteral("loaded"))) << "行来自声明的记录";
 
     bindConsole(app, nullptr);
 }

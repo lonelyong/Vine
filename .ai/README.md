@@ -939,7 +939,7 @@ decision is not to do them (the reason goes into an ADR).
 - `appfw-cli.md` — CLI open items (external subcommands, core/gui split, config file lock, output controls, shell completion, a hard load-time host requirement, capability-id mirror, document categories, plugin install domain, an automated `--open` case, Qt-free render seam).
 - `appfw-ribbon.md` — Ribbon open items (order, item id, custom layouts, contextual tabs, manifest, per-window state, one shell catalogue list, withdrawing the shell's tabs on unload).
 - `appfw-plugins.md` — plugin-system open items (plugin classes in the framework namespace, a per-plugin library directory, install-time file copying, the product id agreed by build and app).
-- `appfw-command-arguments.md` — what is left of command arguments (one shared result renderer with commands no longer painting answers, a text pipeline, object arguments, the form on `InputBox`).
+- `appfw-command-arguments.md` — what is left of command arguments (a text pipeline, object arguments, the form on `InputBox`; the shared result renderer landed in 2.25).
 - `appfw-eventbus.md` — EventBus open items (the O(N²) drain on a large pending set, and the enum width that belongs to the next plugin-ABI batch).
 - `appfw-app-info.md` — app-info open items (build-time version, manifest and third-party acknowledgements).
 - `appfw-translation.md` — translation open items (runtime switching, the first English catalogue, plugin metadata, the lupdate gate, the deployment rule for the override file).

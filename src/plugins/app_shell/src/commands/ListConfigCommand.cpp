@@ -11,7 +11,7 @@
 #include <vine/appfw/ConfigItem.hpp>
 #include <vine/appfw/ConfigManager.hpp>
 #include <vine/appfw/ConfigRegistry.hpp>
-#include <vine/appfw/UserIO.hpp>
+#include <vine/appfw/Translation.hpp>
 
 #include "ListSupport.hpp"
 
@@ -108,23 +108,21 @@ vn::async::Task<vn::appfw::CommandResult> ListConfigCommand::execute(vn::appfw::
                     continue;
                 }
 
-                // The value is rendered ONCE: the same text paints the line and fills the record, so a consumer reads
-                // exactly the value the console shows.
-                const String value = valueText(*config, *item);
-                rows.push_back(detail::rowValue({ vn::appfw::CommandValue(item->key()), vn::appfw::CommandValue(value) }));
-
-                if (io != nullptr) {
-                    io->putString(item->key() + String(u8" = ") + value);
-                }
+                // The value is rendered ONCE, by the item's declared type: the row's text is the value in effect, and
+                // the host lays the two columns out.
+                rows.push_back(
+                    detail::rowValue({ vn::appfw::CommandValue(item->key()), vn::appfw::CommandValue(valueText(*config, *item)) }));
             }
         }
     }
-    if (io != nullptr && rows.empty()) {
-        io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No setting is registered")
-                                     : vn::appfw::translate("app_shell", "No setting matches '") + filter + String(u8"'"));
-    }
 
-    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    const String message =
+        rows.empty() ? (filter.empty()
+                            ? vn::appfw::translate("app_shell", "No setting is registered")
+                            : vn::appfw::translate("app_shell", "No setting matches '") + filter + String(u8"'"))
+                     : String{};
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success, message);
     result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }

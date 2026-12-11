@@ -6,7 +6,7 @@
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/PluginManager.hpp>
-#include <vine/appfw/UserIO.hpp>
+#include <vine/appfw/Translation.hpp>
 
 #include "ListSupport.hpp"
 
@@ -47,41 +47,30 @@ vn::async::Task<vn::appfw::CommandResult> ListPluginsCommand::execute(vn::appfw:
     const String                          filter = context->arguments().value<String>(u8"filter").value_or(String{});
     std::vector<vn::appfw::CommandValue> rows;
     for (const vn::appfw::PluginEntry& entry : pm->pluginEntries()) {
-        const String state = detail::pluginStateLabel(entry.state);
+        // The row keeps the fields APART and in the declared order: the declaration states the columns and their
+        // headers, and the host owns the layout (2.25). The stable state spelling, never a translated label, is the
+        // fact a document consumer reads.
+        const String state = vn::appfw::pluginStateName(entry.state);
         if (!detail::matchesFilter(filter, { entry.info.name, entry.info.display_name, entry.info.description, state })) {
             continue;
         }
 
-        // The row is gathered ONCE: the same facts paint the human line and fill the declared record. The record
-        // carries the stable state spelling, because a document consumer never reads a translated word.
         rows.push_back(detail::rowValue({ vn::appfw::CommandValue(entry.info.name),
                                           vn::appfw::CommandValue(entry.info.display_name),
-                                          vn::appfw::CommandValue(vn::appfw::pluginStateName(entry.state)),
+                                          vn::appfw::CommandValue(state),
                                           vn::appfw::CommandValue(entry.info.version),
                                           vn::appfw::CommandValue(entry.info.description) }));
-
-        if (io != nullptr) {
-            // 每行：名称 (显示名) [状态] 版本  描述；空字段不占位，所以一行就是一条可读的记录。
-            String line = entry.info.name;
-            if (!entry.info.display_name.empty() && entry.info.display_name != entry.info.name) {
-                line += String(u8" (") + entry.info.display_name + String(u8")");
-            }
-            line += String(u8"  [") + state + String(u8"]");
-            if (!entry.info.version.empty()) {
-                line += String(u8"  ") + entry.info.version;
-            }
-            if (!entry.info.description.empty()) {
-                line += String(u8"  ") + entry.info.description;
-            }
-            io->putString(line);
-        }
-    }
-    if (io != nullptr && rows.empty()) {
-        io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No plugin is installed")
-                                     : vn::appfw::translate("app_shell", "No plugin matches '") + filter + String(u8"'"));
     }
 
-    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    // No rows is a WORD, not an empty table: the host renders a table only when there is one, so the command says why
+    // the answer is empty - and a format run carries the sentence in the document instead of losing it.
+    const String message =
+        rows.empty() ? (filter.empty()
+                            ? vn::appfw::translate("app_shell", "No plugin is installed")
+                            : vn::appfw::translate("app_shell", "No plugin matches '") + filter + String(u8"'"))
+                     : String{};
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success, message);
     result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }

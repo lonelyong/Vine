@@ -399,15 +399,20 @@ TEST(CliApplicationTest, ListTextCommandsQueryTheHeadlessHost)
     EXPECT_NE(tasks.out.find("No task is running"), std::string::npos);
 }
 
-TEST(CliApplicationTest, AListingCommandKeepsItsRowsInTheTextChannelOnly)
+TEST(CliApplicationTest, AListingCommandRendersItsRowsAsATable)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    // The painted rows ARE the human rendering; the declared record must not repeat them on the same channel.
+    // The command declares the rows and nothing else; the text channel renders them as one table whose headers are the
+    // declared field names, and the same block the GUI console panel shows.
     const RunOutcome plugins = runCli({ "--no-config", "list_plugins" });
     ASSERT_EQ(plugins.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(plugins.out.find("app_shell"), std::string::npos);
-    EXPECT_EQ(plugins.out.find("\nrows: "), std::string::npos) << "a sequence has no text line of its own";
+    EXPECT_NE(plugins.out.find("NAME"), std::string::npos) << "the header is the declared field's name";
+    EXPECT_NE(plugins.out.find("description:"), std::string::npos)
+        << "a description is too wide for a column and is printed under its row";
+    EXPECT_EQ(plugins.out.find("\nrows: "), std::string::npos) << "the table IS the rendering, not a second copy of it";
+    EXPECT_TRUE(plugins.err.empty()) << "a declared answer needs no painted rows on stderr";
 }
 
 TEST(CliApplicationTest, AListingCommandsJsonDocumentCarriesItsRows)
@@ -439,25 +444,27 @@ TEST(CliApplicationTest, AListingCommandsJsonDocumentCarriesItsRows)
     EXPECT_TRUE(first.contains("description"));
 }
 
-TEST(CliApplicationTest, AJsonRunPrintsNoHumanTextAtAll)
+TEST(CliApplicationTest, AJsonRunCarriesTheAnswerAsOneDocument)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    // `show_help` answers in prose - words for a person, not a declared value. A format run switches the human channel
-    // off, so that text reaches neither stream and the document carries only the outcome.
+    // `show_help` answers in prose, so it is the run's WORDS: `message` carries it, and a format run puts the same text
+    // in its one document instead of dropping it. Nothing is painted on either stream.
     const RunOutcome outcome = runCli({ "--no-config", "--json", "--", "show_help" });
     ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
-    EXPECT_EQ(outcome.out.find("Vine help"), std::string::npos) << "stdout is the document, and prose is not in it";
-    EXPECT_EQ(outcome.err.find("Vine help"), std::string::npos) << "the human channel is off";
 
     const QJsonObject document = parseJson(outcome.out);
     EXPECT_EQ(document.value("status").toString(), QStringLiteral("success"));
-    EXPECT_TRUE(document.value("outputs").toArray().isEmpty());
+    EXPECT_NE(document.value("message").toString().toStdString().find("Vine help"), std::string::npos)
+        << "the words of the run are part of the document";
+    EXPECT_TRUE(document.value("outputs").toArray().isEmpty()) << "a sentence is not a declared output";
+    EXPECT_EQ(outcome.err.find("Vine help"), std::string::npos) << "the human channel stays off";
 
-    // Text mode still paints it: the channel is off only under the format flag.
+    // Text mode shows the same words once: the message the host renders.
     const RunOutcome painted = runCli({ "--no-config", "show_help" });
     ASSERT_EQ(painted.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(painted.out.find("Vine help"), std::string::npos);
+    EXPECT_EQ(painted.out.rfind("Vine help"), painted.out.find("Vine help")) << "prose is not shown twice";
 }
 
 TEST(CliApplicationTest, ATextListingTravelsAsItsDeclaredRows)
@@ -524,10 +531,13 @@ TEST(CliApplicationTest, ListDocumentsReportsTheCurrentDocument)
         ASSERT_TRUE(installTestDocument(app, true, true, false, save_calls));
     });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
+
+    // One row per open document, in the declared columns: the number switch_document accepts, the title, the type id
+    // and the two flags - no hand-drawn `*` marker, because the host owns the drawing now.
+    EXPECT_NE(outcome.out.find("NUMBER  TITLE"), std::string::npos) << "the headers are the declared field names";
     EXPECT_NE(outcome.out.find("Test document"), std::string::npos);
     EXPECT_NE(outcome.out.find("test_document"), std::string::npos);
-    EXPECT_NE(outcome.out.find("1. Test document"), std::string::npos) << "the row carries the switchable number";
-    EXPECT_NE(outcome.out.find("*"), std::string::npos) << "the current document is marked";
+    EXPECT_EQ(outcome.out.find("1. Test document"), std::string::npos) << "the listing is a table, not numbered prose";
 }
 
 TEST(CliApplicationTest, CurrentDocumentReportsTheNumberedCurrentOne)
@@ -539,11 +549,16 @@ TEST(CliApplicationTest, CurrentDocumentReportsTheNumberedCurrentOne)
         ASSERT_TRUE(installTestDocument(app, true, true, false, save_calls));
     });
     EXPECT_EQ(with_one.code, static_cast<int>(fw::CliExitCode::Success));
-    EXPECT_NE(with_one.out.find("1. Test document"), std::string::npos);
+    // A single record is its fields, one `name: value` line each - the same shape a caller reads in the JSON document.
+    EXPECT_NE(with_one.out.find("document:"), std::string::npos);
+    EXPECT_NE(with_one.out.find("  number: 1"), std::string::npos) << "the number switch_document accepts";
+    EXPECT_NE(with_one.out.find("  title: Test document"), std::string::npos);
+    EXPECT_NE(with_one.out.find("  type_id: test_document"), std::string::npos);
 
     const RunOutcome none = runCli({ "--no-config", "current_document" });
     EXPECT_EQ(none.code, static_cast<int>(fw::CliExitCode::Success));
-    EXPECT_NE(none.out.find("No document is current"), std::string::npos);
+    EXPECT_NE(none.out.find("No document is current"), std::string::npos) << "an empty selection is a message, not a table";
+    EXPECT_EQ(none.out.find("document:"), std::string::npos) << "the declared value stays absent";
 }
 
 TEST(CliApplicationTest, SwitchDocumentAcceptsTheListedNumberOrATitle)

@@ -275,7 +275,7 @@ vn::async::Task<void> CliApplication::started()
             co_return;
         }
         const CommandResult result = co_await commandManager()->executeCommandAsync(String(u8"repl"), CommandTarget{});
-        cliPrintResult(result);
+        cliPrintResult(result, {});
         exit(static_cast<int>(exitCodeFor(result.status())));
         co_return;
     }
@@ -285,16 +285,21 @@ vn::async::Task<void> CliApplication::started()
         // must also be reached for a host query such as `help <command>` (G1: one lookup, one answer).
         CommandTarget target;
         target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
+
+        // The declaration is read BEFORE the run: it is what gives the result's shaped outputs their headers, and a
+        // plugin that unloads while the command runs must not change how the answer it already produced is rendered.
+        // A host query such as `help` declares none, which is the empty span a result with no declared outputs renders
+        // with.
+        const std::vector<CommandOutput> declared =
+            commandManager()->commandOutputs(invocation.command).value_or(std::vector<CommandOutput>{});
+
         const CommandResult result =
             co_await commandManager()->executeCommandAsync(invocation.command, invocation.arguments, target);
         if (invocation.json) {
-            // The declaration names each output's kind; a host query such as `help` declares none, which is the
-            // empty span a result with no declared outputs is rendered with.
-            const std::optional<std::vector<CommandOutput>> declared = commandManager()->commandOutputs(invocation.command);
-            cliPrintResultJson(result, declared.value_or(std::vector<CommandOutput>{}));
+            cliPrintResultJson(result, declared);
         }
         else {
-            cliPrintResult(result);
+            cliPrintResult(result, declared);
         }
         exit(static_cast<int>(exitCodeFor(result.status())));
         co_return;
