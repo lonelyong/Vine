@@ -500,15 +500,17 @@ class PluginManager {
 The CLI additions live in a `cli/` subtree of appfw:
 
 ```cpp
-enum class CliIntent : std::uint8_t {
-    RunCommand, Repl, Help, Version, ListCommands, ListPlugins,
+enum class CliAction : std::uint8_t {
+    Exec, ListCommands, ListPlugins, Repl, Version, Help,
 };
 
 struct CliInvocation {
-    CliIntent              intent = CliIntent::RunCommand;
-    String                 command;
-    CommandArguments       arguments;
-    bool                   json = false;
+    CliAction              action = CliAction::Repl;
+    String                 command;        ///< `exec` only: the registered command name.
+    CommandArguments       arguments;      ///< `exec` only: every token after it, verbatim.
+    String                 format;         ///< `exec` only: the result document; empty = human text.
+    bool                   json = false;   ///< `version` / `list-*`: that action's one document.
+    String                 help_topic;     ///< `help` only: an action name; empty = the grammar.
     bool                   quiet = false;
     bool                   verbose = false;
     bool                   non_interactive = false;
@@ -522,7 +524,7 @@ struct CliInvocation {
 };
 
 enum class CliExitCode : int {
-    Success = 0, Failed = 1, Usage = 2, NotApplicable = 3, Cancelled = 130,
+    Success = 0, Failed = 1, Usage = 2, NotApplicable = 3, Cancelled = 130, Terminated = 143,
 };
 
 class CliApplication : public Application {
@@ -535,7 +537,11 @@ class CliApplication : public Application {
 
 std::unique_ptr<CliApplication> createCliApplication(
     const AppConfig& config, CliInvocation invocation, int argc, char** argv);
+
+String cliHelpText(const String& program, const String& action = {});
 ```
+
+The action vocabulary is one table in `CliOptions.cpp` — `{action, name, usage, summary, takes_json, takes_format, preboot, arguments}` per row, indexed by the enumerator — and the parser, the refusals and both forms of `cliHelpText()` read it, so an action's name, options and summary cannot disagree with the help a user is shown.
 
 `CliInvocation::applyTo(AppConfig&)` is the single mapping from the run flags to `PluginPolicy`, `ConfigPersistence`, `built_in_plugin_dir` and the configuration path; no other layer re-reads the flags.
 

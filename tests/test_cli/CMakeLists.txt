@@ -40,10 +40,10 @@ add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 
 # Process-level smoke tests: the console subsystem and the pre-boot answers, exercised through the installed contract.
 # The version line also pins the shared product identity: "Vine Test CLI <project version>" comes from src/apps/common.
-add_test(NAME vntest_cli_version COMMAND $<TARGET_FILE:VnTestCli> --version)
+add_test(NAME vntest_cli_version COMMAND $<TARGET_FILE:VnTestCli> version)
 set_tests_properties(vntest_cli_version PROPERTIES PASS_REGULAR_EXPRESSION "Vine Test CLI [0-9]+\\.[0-9]+\\.[0-9]+")
 
-add_test(NAME vntest_cli_list_commands COMMAND $<TARGET_FILE:VnTestCli> --list-commands)
+add_test(NAME vntest_cli_list_commands COMMAND $<TARGET_FILE:VnTestCli> list-commands)
 set_tests_properties(vntest_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "list_commands")
 
 # T32: the PRODUCT plugin target deploys under plugins/vine/<id>, a shared target keeps its root, and the product root
@@ -83,11 +83,11 @@ add_test(NAME vntest_cli_preboot_creates_no_data
 # The meshstudio product's console front end: the same host contract, a second product. Its version line
 # pins the shared identity unit; its command list must include the mesh operation commands the product
 # plugin registers.
-add_test(NAME meshstudio_cli_version COMMAND $<TARGET_FILE:MeshStudioCli> --version)
+add_test(NAME meshstudio_cli_version COMMAND $<TARGET_FILE:MeshStudioCli> version)
 set_tests_properties(meshstudio_cli_version PROPERTIES
     PASS_REGULAR_EXPRESSION "Vine Mesh Studio CLI [0-9]+\\.[0-9]+\\.[0-9]+")
 
-add_test(NAME meshstudio_cli_list_commands COMMAND $<TARGET_FILE:MeshStudioCli> --list-commands)
+add_test(NAME meshstudio_cli_list_commands COMMAND $<TARGET_FILE:MeshStudioCli> list-commands)
 set_tests_properties(meshstudio_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "convert")
 
 # A processing command declares the document it acts on: one-shot `simplify` has no current document, so the
@@ -117,7 +117,7 @@ add_test(NAME meshstudio_cli_open_mesh_reports_the_document
 
 # The generation help is generated from the declaration, so a new step appears in it without a second list: this
 # pins that the batch chain is part of what the command says about itself.
-add_test(NAME meshstudio_cli_convert_usage COMMAND $<TARGET_FILE:MeshStudioCli> convert --help)
+add_test(NAME meshstudio_cli_convert_usage COMMAND $<TARGET_FILE:MeshStudioCli> exec convert --help)
 set_tests_properties(meshstudio_cli_convert_usage PROPERTIES PASS_REGULAR_EXPRESSION "--simplify")
 
 # The batch chain end to end: simplify and normals run before the export, so the written file holds fewer

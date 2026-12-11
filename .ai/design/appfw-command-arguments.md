@@ -313,9 +313,9 @@ Boundary: the WORDS stay the command's (`message`); the framework never invents 
 
 - **Behaviour**: `Command::outputs()` says WHAT a result carries; an output format says how the WHOLE result - status, message and every declared output - is written as one document. `ICommandOutputFormatter` (`CommandOutputFormatter.hpp`) states three things: `name()` (a lowercase token, the registry key), `description()` (one line for `list_cmd_formats`) and `format(result, declared)`. `CommandManager` owns the table: `registerCommandOutputFormatter()` takes the instance and reads the name from it, refusing an empty or taken name and a null formatter, stamps the row with `registrationOwner()` and caches the description; `commandOutputFormatter(name)` lends it out for a render; `unregisterCommandOutputFormatter(name)` removes a plugin's row; `commandOutputFormatters()` answers the listing rows. The built-in `JsonCommandOutputFormatter` is registered by the manager's constructor - it must answer in a run that loaded no plugin - and `--format json` prints exactly the document `--json` used to (`schema`, `status`, `message`, `outputs[]`).
 - **Constraints** (C19): a format is PURE and STATELESS - no environment, clock, file, translation or viewport is read, and the same result and declaration produce the same bytes; whatever a format needs (a template pattern) is state of the registered instance, not of a call. One format has one name, and the name is the object's.
-- **Requirements** (R17): a registration is attributed like a command, so a plugin removes its formats in `unload()`; a framework built-in cannot be removed; `--json` is the alias for `--format json` and prints the same bytes; an unknown name is refused before the command runs, naming what is installed.
-- **Acceptance** (T22): `CommandOutputFormatterTest.*` (the built-in present, registration refusals, the listing row, removal, the built-in's protection); `CliApplicationTest.AFormatNamesTheSameDocumentAsJson`, `AnUnknownFormatIsRefusedBeforeTheCommandRuns`, `AFormatDoesNotApplyToAQuery`, `JsonAndADifferentFormatCannotBeCombined`, `ListCommandFormatsNamesTheDocumentAFormatFlagCanAskFor`.
-- **Caveat**: a format is a DOCUMENT, not a layout: a console's table, its width and its colours stay with the host, which is why `format()` takes no width (2.25, N10). A query door (`--list-commands`, `--list-plugins`, `--version`) prints its own one document, which is not a command result, so `--format` applies to a command run and `json` is its one spelling there (N11).
+- **Requirements** (R17): a registration is attributed like a command, so a plugin removes its formats in `unload()`; a framework built-in cannot be removed; on `exec`, `--json` is the alias for `--format json` and prints the same bytes; an unknown name is refused before the command runs, naming what is installed.
+- **Acceptance** (T22): `CommandOutputFormatterTest.*` (the built-in present, registration refusals, the listing row, removal, the built-in's protection); `CliApplicationTest.AFormatNamesTheSameDocumentAsJson`, `AnUnknownFormatIsRefusedBeforeTheCommandRuns`, `AQueryTakesAJsonDocumentAndNoFormat`, `JsonAndADifferentFormatCannotBeCombined`, `ListCommandFormatsNamesTheDocumentAFormatFlagCanAskFor`.
+- **Caveat**: a format is a DOCUMENT, not a layout: a console's table, its width and its colours stay with the host, which is why `format()` takes no width (2.25, N10). A query action (`list-commands`, `list-plugins`, `version`) prints its own one document, which is not a command result, so `--format` is an option of `exec` and `--json` is a query's one spelling (N11).
 
 ##
 ## 4. Public Interface
@@ -461,7 +461,7 @@ Declared in `CommandOutputFormatter.hpp` (the interface and the row a listing re
 | R11 | `value<T>()` returns `std::nullopt` when the parameter is absent and no default exists; `T` must match the declared kind. |
 | R12 | The command-line bound is the framework's and covers the raw typed line and every programmatic carrier (declared, undeclared, typed, child); only the input text is bounded, not the canonical record's prefixes and defaults. |
 | R13 | Declared outputs are checked once, where every execution reports its result, so the caller, the `executed` event and the history see the checked result; an absent declared output is legal; a registered command's invalid table is refused at registration and an unregistered instance's fails its first run. |
-| R17 | An output format is registered under the name it states, attributed to `registrationOwner()` like a command, and removed by its plugin in `unload()`; `--json` is the alias for `--format json` and prints the same bytes; an unknown name is refused before the command runs, naming what is installed. |
+| R17 | An output format is registered under the name it states, attributed to `registrationOwner()` like a command, and removed by its plugin in `unload()`; on `exec`, `--json` is the alias for `--format json` and prints the same bytes; an unknown name is refused before the command runs, naming what is installed. |
 
 | # | Invariant |
 | --- | --- |
@@ -475,7 +475,7 @@ Declared in `CommandOutputFormatter.hpp` (the interface and the row a listing re
 | N6 | A prompt answer becomes a normal value: it enters the canonical form and a replay never asks again. |
 | N7 | A form row that holds nothing is omitted from the call, not sent as empty text; a numeric row always holds a value and is always sent. |
 | N10 | A format is a DOCUMENT, never a layout: it is given a result and its declaration, not a width, a colour or a status sentence, so the same format prints the same bytes in a terminal, a console panel or a pipeline. |
-| N11 | Each query door (`--list-commands`, `--list-plugins`, `--version`) has one document of its own, which is not a command result: `--format` applies to a command run, and `json` is its one spelling for a query. |
+| N11 | Each query action (`list-commands`, `list-plugins`, `version`) has one document of its own, which is not a command result: `--format` is an option of `exec`, and `--json` is a query's one spelling. |
 
 ## 6. Caveats and Traps
 

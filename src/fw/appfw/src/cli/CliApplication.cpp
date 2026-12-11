@@ -94,7 +94,7 @@ void writeStdout(const String& text)
 void writeUsageError(const String& program, const String& error)
 {
     std::cerr << program.as_std_str() << ": " << error.as_std_str() << '\n';
-    std::cerr << "Try '" << program.as_std_str() << " --help' for more information." << std::endl;
+    std::cerr << "Run '" << program.as_std_str() << " help' for the actions." << std::endl;
 }
 
 /**
@@ -208,7 +208,8 @@ UserIO* CliApplication::createUserIO()
     // The CLI owns the process streams: a result goes to stdout, a progress line is a diagnostic on stderr. `--quiet`
     // and a document run suppress the progress lines; a document run also switches the human result channel OFF,
     // because its document is the run's answer - a command that answers in text declares that text as an output.
-    const bool document = !invocation.format.empty();
+    // A query's `--json` asks for that action's own document, so it suppresses the progress lines the same way.
+    const bool document = !invocation.format.empty() || invocation.json;
     io->setProgressToStderr(true);
     io->setProgressEnabled(!invocation.quiet && !document);
     io->setResultEnabled(!document);
@@ -223,29 +224,29 @@ vn::async::Task<void> CliApplication::started()
     const CliInvocation& invocation = data->invocation;
     const String         program    = programName(*dptr(), appInfo().name);
 
-    switch (invocation.intent) {
-    case CliIntent::Help:
-        writeStdout(cliHelpText(program));
+    switch (invocation.action) {
+    case CliAction::Help:
+        writeStdout(cliHelpText(program, invocation.help_topic));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
 
-    case CliIntent::Version:
-        writeStdout(invocation.wantsJson() ? cliVersionJson(appInfo()) : cliVersionText(appInfo()));
+    case CliAction::Version:
+        writeStdout(invocation.json ? cliVersionJson(appInfo()) : cliVersionText(appInfo()));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
 
-    case CliIntent::ListPlugins: {
+    case CliAction::ListPlugins: {
         // A listing is a query of the filesystem as it is now; the load already discovered once, but a rescan makes
         // the answer independent of whether this run loaded anything at all (--no-plugins).
         pluginManager()->rescan();
         const std::vector<PluginEntry> entries = pluginManager()->pluginEntries();
         const CliListingContext        context = listingContext(*this);
-        writeStdout(invocation.wantsJson() ? cliPluginListJson(context, entries) : cliPluginListText(context, entries));
+        writeStdout(invocation.json ? cliPluginListJson(context, entries) : cliPluginListText(context, entries));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
     }
 
-    case CliIntent::ListCommands: {
+    case CliAction::ListCommands: {
         CommandTarget target;
         target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
 
@@ -264,14 +265,14 @@ vn::async::Task<void> CliApplication::started()
         }
 
         const CliListingContext context = listingContext(*this);
-        writeStdout(invocation.wantsJson() ? cliCommandListJson(context, rows) : cliCommandListText(context, rows));
+        writeStdout(invocation.json ? cliCommandListJson(context, rows) : cliCommandListText(context, rows));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
     }
 
-    case CliIntent::Repl: {
+    case CliAction::Repl: {
         if (userIO() == nullptr || !userIO()->isInteractive()) {
-            writeUsageError(program, String(u8"no command given and stdin is not a terminal"));
+            writeUsageError(program, String(u8"no action given and stdin is not a terminal"));
             exit(static_cast<int>(CliExitCode::Usage));
             co_return;
         }
@@ -281,7 +282,7 @@ vn::async::Task<void> CliApplication::started()
         co_return;
     }
 
-    case CliIntent::RunCommand: {
+    case CliAction::Exec: {
         // The name is not pre-checked here: the manager answers an unknown name with InvalidArguments, and dispatch
         // must also be reached for a host query such as `help <command>` (G1: one lookup, one answer).
         CommandTarget target;

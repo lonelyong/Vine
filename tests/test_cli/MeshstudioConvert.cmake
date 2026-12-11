@@ -4,7 +4,7 @@
 file(WRITE "${IN_OBJ}" "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
 
 execute_process(
-    COMMAND "${CLI}" --no-config convert "${IN_OBJ}" "${OUT_STL}" --encoding text
+    COMMAND "${CLI}" --no-config exec convert "${IN_OBJ}" "${OUT_STL}" --encoding text
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error)
@@ -31,7 +31,7 @@ endif()
 # English machine (G4: the exit code is the ABI, a message is not).
 set(REFUSED "${OUT_STL}.refused.gltf")
 execute_process(
-    COMMAND "${CLI}" --no-config --json convert "${IN_OBJ}" "${REFUSED}" --encoding text
+    COMMAND "${CLI}" --no-config exec --format json convert "${IN_OBJ}" "${REFUSED}" --encoding text
     RESULT_VARIABLE refused_result
     OUTPUT_VARIABLE refused_output
     ERROR_VARIABLE refused_error)
@@ -49,7 +49,7 @@ endif()
 # kinds. The declaration is what the caller reads; this run proves the renderer and the command agree.
 set(JSON_STL "${OUT_STL}.json.stl")
 execute_process(
-    COMMAND "${CLI}" --no-config --json convert "${IN_OBJ}" "${JSON_STL}" --encoding text
+    COMMAND "${CLI}" --no-config exec --format json convert "${IN_OBJ}" "${JSON_STL}" --encoding text
     RESULT_VARIABLE json_result
     OUTPUT_VARIABLE json_output
     ERROR_VARIABLE json_error)

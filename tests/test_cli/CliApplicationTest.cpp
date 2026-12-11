@@ -347,7 +347,7 @@ TEST(CliApplicationTest, GuiOnlyCommandIsNotApplicable)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "show_commands" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "show_commands" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::NotApplicable));
     EXPECT_TRUE(outcome.out.empty());
     EXPECT_FALSE(outcome.err.empty());
@@ -357,7 +357,7 @@ TEST(CliApplicationTest, TextCommandRunsHeadless)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "list_commands" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "list_commands" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(outcome.out.find("list_commands"), std::string::npos);
     EXPECT_EQ(outcome.out.find("show_commands"), std::string::npos)
@@ -368,12 +368,12 @@ TEST(CliApplicationTest, ListCommandsFiltersAndHidesTheHostsUnsupportedCommands)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome filtered = runCli({ "--no-config", "list_commands", "document" });
+    const RunOutcome filtered = runCli({ "--no-config", "exec", "list_commands", "document" });
     EXPECT_EQ(filtered.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(filtered.out.find("open_document"), std::string::npos);
     EXPECT_EQ(filtered.out.find("list_commands"), std::string::npos) << "the filter is applied, not only the host rule";
 
-    const RunOutcome empty = runCli({ "--no-config", "list_commands", "definitely_not_a_command" });
+    const RunOutcome empty = runCli({ "--no-config", "exec", "list_commands", "definitely_not_a_command" });
     EXPECT_EQ(empty.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(empty.out.find("No command matches"), std::string::npos);
 }
@@ -382,19 +382,19 @@ TEST(CliApplicationTest, ListTextCommandsQueryTheHeadlessHost)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome plugins = runCli({ "--no-config", "list_plugins" });
+    const RunOutcome plugins = runCli({ "--no-config", "exec", "list_plugins" });
     EXPECT_EQ(plugins.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(plugins.out.find("app_shell"), std::string::npos);
 
-    const RunOutcome types = runCli({ "--no-config", "list_document_types" });
+    const RunOutcome types = runCli({ "--no-config", "exec", "list_document_types" });
     EXPECT_EQ(types.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(types.out.find("demo"), std::string::npos);
 
-    const RunOutcome config = runCli({ "--no-config", "list_config" });
+    const RunOutcome config = runCli({ "--no-config", "exec", "list_config" });
     EXPECT_EQ(config.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(config.out.find("general.language"), std::string::npos);
 
-    const RunOutcome tasks = runCli({ "--no-config", "list_tasks" });
+    const RunOutcome tasks = runCli({ "--no-config", "exec", "list_tasks" });
     EXPECT_EQ(tasks.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(tasks.out.find("No task is running"), std::string::npos);
 }
@@ -405,7 +405,7 @@ TEST(CliApplicationTest, AListingCommandRendersItsRowsAsATable)
 
     // The command declares the rows and nothing else; the text channel renders them as one table whose headers are the
     // declared field names, and the same block the GUI console panel shows.
-    const RunOutcome plugins = runCli({ "--no-config", "list_plugins" });
+    const RunOutcome plugins = runCli({ "--no-config", "exec", "list_plugins" });
     ASSERT_EQ(plugins.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(plugins.out.find("app_shell"), std::string::npos);
     EXPECT_NE(plugins.out.find("NAME"), std::string::npos) << "the header is the declared field's name";
@@ -421,7 +421,7 @@ TEST(CliApplicationTest, AListingCommandsJsonDocumentCarriesItsRows)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "--json", "--", "list_plugins" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "--format", "json", "list_plugins" });
     ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     // Format mode: stdout is exactly one document, and the human result channel is OFF, so the painted rows are on no
     // stream at all - the document is the run's only answer.
@@ -451,8 +451,8 @@ TEST(CliApplicationTest, AFormatNamesTheSameDocumentAsJson)
 
     // `--json` is the alias, not a second door: the two spellings print the same bytes, because both resolve the one
     // registered `json` format.
-    const RunOutcome aliased = runCli({ "--no-config", "--json", "--", "list_plugins" });
-    const RunOutcome named   = runCli({ "--no-config", "--format", "json", "--", "list_plugins" });
+    const RunOutcome aliased = runCli({ "--no-config", "exec", "--json", "list_plugins" });
+    const RunOutcome named   = runCli({ "--no-config", "exec", "--format", "json", "list_plugins" });
 
     ASSERT_EQ(aliased.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_EQ(named.code, aliased.code);
@@ -464,33 +464,33 @@ TEST(CliApplicationTest, AnUnknownFormatIsRefusedBeforeTheCommandRuns)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "--format", "nope", "--", "list_plugins" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "--format", "nope", "list_plugins" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
     EXPECT_NE(outcome.err.find("no output format is named 'nope'"), std::string::npos);
     EXPECT_NE(outcome.err.find("json"), std::string::npos) << "the refusal names what IS installed";
     EXPECT_TRUE(outcome.out.empty()) << "the command did not run for an answer no host could print";
 }
 
-TEST(CliApplicationTest, AFormatDoesNotApplyToAQuery)
+TEST(CliApplicationTest, AQueryTakesAJsonDocumentAndNoFormat)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    // A query door prints its own one document, which is not a command result: `--json` is its only spelling, and a
-    // format name there would promise a document nothing produces.
-    const RunOutcome outcome = runCli({ "--no-config", "--format", "detail", "--list-plugins" });
-    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
-    EXPECT_NE(outcome.err.find("does not apply to a query"), std::string::npos);
+    // A query prints its own one document, which is not a command result: `--json` asks for it, and `--format` is
+    // refused at that door instead of promising a document nothing produces.
+    const RunOutcome format = runCli({ "--no-config", "list-plugins", "--format", "json" });
+    EXPECT_EQ(format.code, static_cast<int>(fw::CliExitCode::Usage));
+    EXPECT_NE(format.err.find("names a command result; a query prints '--json'"), std::string::npos);
 
-    const RunOutcome aliased = runCli({ "--no-config", "--format", "json", "--list-plugins" });
-    EXPECT_EQ(aliased.code, static_cast<int>(fw::CliExitCode::Success)) << "--json's spelling still works on a query";
-    EXPECT_FALSE(aliased.out.empty());
+    const RunOutcome json = runCli({ "--no-config", "list-plugins", "--json" });
+    EXPECT_EQ(json.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_TRUE(parseJson(json.out).contains("plugins"));
 }
 
 TEST(CliApplicationTest, JsonAndADifferentFormatCannotBeCombined)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "--json", "--format", "detail", "--", "list_plugins" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "--json", "--format", "detail", "list_plugins" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
     EXPECT_NE(outcome.err.find("ask for two different documents"), std::string::npos);
 }
@@ -499,13 +499,13 @@ TEST(CliApplicationTest, ListCommandFormatsNamesTheDocumentAFormatFlagCanAskFor)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "list_cmd_formats" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "list_cmd_formats" });
     ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(outcome.out.find("json"), std::string::npos) << "the built-in document is listed";
     EXPECT_NE(outcome.out.find("NAME"), std::string::npos) << "the table starts at its header";
 
     // The same listing as a document: one row per registered format, keyed by the declared fields.
-    const RunOutcome document = runCli({ "--no-config", "--json", "--", "list_cmd_formats" });
+    const RunOutcome document = runCli({ "--no-config", "exec", "--format", "json", "list_cmd_formats" });
     ASSERT_EQ(document.code, static_cast<int>(fw::CliExitCode::Success));
     const QJsonArray rows = parseJson(document.out).value("outputs").toArray().at(0).toObject().value("value").toArray();
     ASSERT_FALSE(rows.isEmpty());
@@ -525,7 +525,7 @@ TEST(CliApplicationTest, AJsonRunCarriesTheAnswerAsOneDocument)
 
     // `show_help` answers in prose, so it is the run's WORDS: `message` carries it, and a format run puts the same text
     // in its one document instead of dropping it. Nothing is painted on either stream.
-    const RunOutcome outcome = runCli({ "--no-config", "--json", "--", "show_help" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "--json", "show_help" });
     ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
 
     const QJsonObject document = parseJson(outcome.out);
@@ -536,7 +536,7 @@ TEST(CliApplicationTest, AJsonRunCarriesTheAnswerAsOneDocument)
     EXPECT_EQ(outcome.err.find("Vine help"), std::string::npos) << "the human channel stays off";
 
     // Text mode shows the same words once: the message the host renders.
-    const RunOutcome painted = runCli({ "--no-config", "show_help" });
+    const RunOutcome painted = runCli({ "--no-config", "exec", "show_help" });
     ASSERT_EQ(painted.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(painted.out.find("Vine help"), std::string::npos);
     EXPECT_EQ(painted.out.rfind("Vine help"), painted.out.find("Vine help")) << "prose is not shown twice";
@@ -546,13 +546,13 @@ TEST(CliApplicationTest, ATextListingTravelsAsItsDeclaredRows)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome painted = runCli({ "--no-config", "show_render_backends" });
+    const RunOutcome painted = runCli({ "--no-config", "exec", "show_render_backends" });
     ASSERT_EQ(painted.code, static_cast<int>(fw::CliExitCode::Success));
     const std::size_t newline = painted.out.find('\n');
     ASSERT_NE(newline, std::string::npos);
     const std::string first_line = painted.out.substr(0, newline);
 
-    const RunOutcome outcome = runCli({ "--no-config", "--json", "--", "show_render_backends" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "--json", "show_render_backends" });
     ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_EQ(outcome.err.find(first_line), std::string::npos) << "a format run does not paint the listing";
 
@@ -572,13 +572,13 @@ TEST(CliApplicationTest, AJsonRunAnswersNoCurrentDocumentAsAnAbsentValue)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome none = runCli({ "--no-config", "--json", "--", "current_document" });
+    const RunOutcome none = runCli({ "--no-config", "exec", "--format", "json", "current_document" });
     ASSERT_EQ(none.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_TRUE(parseJson(none.out).value("outputs").toArray().isEmpty())
         << "an empty selection is a legal state: the declared value is absent and the status stays success";
 
     int              save_calls = 0;
-    const RunOutcome with_one   = runCli({ "--no-config", "--json", "--", "current_document" }, [&save_calls](fw::Application& app) {
+    const RunOutcome with_one   = runCli({ "--no-config", "exec", "--format", "json", "current_document" }, [&save_calls](fw::Application& app) {
         ASSERT_TRUE(installTestDocument(app, true, true, false, save_calls));
     });
     ASSERT_EQ(with_one.code, static_cast<int>(fw::CliExitCode::Success));
@@ -602,7 +602,7 @@ TEST(CliApplicationTest, ListDocumentsReportsTheCurrentDocument)
     QStandardPaths::setTestModeEnabled(true);
 
     int              save_calls = 0;
-    const RunOutcome outcome    = runCli({ "--no-config", "list_documents" }, [&save_calls](fw::Application& app) {
+    const RunOutcome outcome    = runCli({ "--no-config", "exec", "list_documents" }, [&save_calls](fw::Application& app) {
         ASSERT_TRUE(installTestDocument(app, true, true, false, save_calls));
     });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
@@ -620,7 +620,7 @@ TEST(CliApplicationTest, CurrentDocumentReportsTheNumberedCurrentOne)
     QStandardPaths::setTestModeEnabled(true);
 
     int              save_calls = 0;
-    const RunOutcome with_one   = runCli({ "--no-config", "current_document" }, [&save_calls](fw::Application& app) {
+    const RunOutcome with_one   = runCli({ "--no-config", "exec", "current_document" }, [&save_calls](fw::Application& app) {
         ASSERT_TRUE(installTestDocument(app, true, true, false, save_calls));
     });
     EXPECT_EQ(with_one.code, static_cast<int>(fw::CliExitCode::Success));
@@ -630,7 +630,7 @@ TEST(CliApplicationTest, CurrentDocumentReportsTheNumberedCurrentOne)
     EXPECT_NE(with_one.out.find("  title: Test document"), std::string::npos);
     EXPECT_NE(with_one.out.find("  type_id: test_document"), std::string::npos);
 
-    const RunOutcome none = runCli({ "--no-config", "current_document" });
+    const RunOutcome none = runCli({ "--no-config", "exec", "current_document" });
     EXPECT_EQ(none.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(none.out.find("No document is current"), std::string::npos) << "an empty selection is a message, not a table";
     EXPECT_EQ(none.out.find("document:"), std::string::npos) << "the declared value stays absent";
@@ -646,15 +646,15 @@ TEST(CliApplicationTest, SwitchDocumentAcceptsTheListedNumberOrATitle)
         ASSERT_NE(app.documentManager()->create(u8"test_document"), nullptr);
     };
 
-    const RunOutcome by_number = runCli({ "--no-config", "switch_document", "2" }, two_documents);
+    const RunOutcome by_number = runCli({ "--no-config", "exec", "switch_document", "2" }, two_documents);
     EXPECT_EQ(by_number.code, static_cast<int>(fw::CliExitCode::Success));
 
-    const RunOutcome out_of_range = runCli({ "--no-config", "switch_document", "9" }, two_documents);
+    const RunOutcome out_of_range = runCli({ "--no-config", "exec", "switch_document", "9" }, two_documents);
     EXPECT_EQ(out_of_range.code, static_cast<int>(fw::CliExitCode::NotApplicable));
     EXPECT_NE(out_of_range.err.find("No document number 9"), std::string::npos);
 
     int              one_save = 0;
-    const RunOutcome by_title = runCli({ "--no-config", "switch_document", "Test document" }, [&one_save](fw::Application& app) {
+    const RunOutcome by_title = runCli({ "--no-config", "exec", "switch_document", "Test document" }, [&one_save](fw::Application& app) {
         ASSERT_TRUE(installTestDocument(app, true, true, false, one_save));
     });
     EXPECT_EQ(by_title.code, static_cast<int>(fw::CliExitCode::Success));
@@ -664,7 +664,7 @@ TEST(CliApplicationTest, UnknownCommandIsAUsageError)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "definitely_not_a_command" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "definitely_not_a_command" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
     EXPECT_NE(outcome.err.find("is not registered"), std::string::npos);
 }
@@ -675,7 +675,7 @@ TEST(CliApplicationTest, NonInteractiveCommandWithMissingParametersIsAUsageError
 
     // The one-shot run is the NAME entry: it never asks, so a declared command with missing
     // required parameters answers InvalidArguments (the usage exit code) instead of blocking.
-    const RunOutcome outcome = runCli({ "--no-config", "--non-interactive", "test_createbox" });
+    const RunOutcome outcome = runCli({ "--no-config", "--non-interactive", "exec", "test_createbox" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
     EXPECT_NE(outcome.err.find("--length"), std::string::npos);
 }
@@ -686,7 +686,7 @@ TEST(CliApplicationTest, MalformedCommandLineIsAUsageError)
 
     // A command line that does not match the declaration is a caller error (exit 2), not a
     // command that ran and failed (exit 1).
-    const RunOutcome outcome = runCli({ "--no-config", "test_createbox", "--bogus" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "test_createbox", "--bogus" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
     EXPECT_NE(outcome.err.find("--bogus"), std::string::npos);
 }
@@ -697,7 +697,7 @@ TEST(CliApplicationTest, CommandHelpIsSuccess)
 
     // `--help` as the first argument token is answered by the framework with the generated usage
     // (Success, exit 0) instead of running the command; the declaration is read, not the instance.
-    const RunOutcome outcome = runCli({ "--no-config", "test_createbox", "--help" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "test_createbox", "--help" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(outcome.out.find("usage: test_createbox"), std::string::npos);
     EXPECT_NE(outcome.out.find("<length:number>"), std::string::npos);
@@ -710,15 +710,15 @@ TEST(CliApplicationTest, HelpCommandAnswersTheSameTextAsTheHelpOption)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    // `help <command>` is a host query on the NAME entry, so a one-shot call reaches the same generated text as
-    // `<command> --help`; it never instantiates the command.
-    const RunOutcome viaQuery = runCli({ "--no-config", "help", "test_createbox" });
-    const RunOutcome viaFlag  = runCli({ "--no-config", "test_createbox", "--help" });
+    // `exec help <command>` is a host query on the NAME entry, so a one-shot call reaches the same generated text as
+    // `<command> --help`; it never instantiates the command. The `help` ACTION answers about actions instead.
+    const RunOutcome viaQuery = runCli({ "--no-config", "exec", "help", "test_createbox" });
+    const RunOutcome viaFlag  = runCli({ "--no-config", "exec", "test_createbox", "--help" });
     EXPECT_EQ(viaQuery.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_EQ(viaFlag.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_EQ(viaQuery.out, viaFlag.out);
 
-    const RunOutcome shortFlag = runCli({ "--no-config", "test_createbox", "-h" });
+    const RunOutcome shortFlag = runCli({ "--no-config", "exec", "test_createbox", "-h" });
     EXPECT_EQ(shortFlag.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_EQ(shortFlag.out, viaFlag.out);
 }
@@ -727,7 +727,7 @@ TEST(CliApplicationTest, ListPluginsReportsLoadedSharedPlugins)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome  outcome = runCli({ "--no-config", "--list-plugins", "--json" });
+    const RunOutcome  outcome = runCli({ "--no-config", "list-plugins", "--json" });
     const QJsonObject root    = parseJson(outcome.out);
 
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
@@ -743,12 +743,12 @@ TEST(CliApplicationTest, NoPluginsDoesNotLoadButStillLists)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome  listed  = runCli({ "--no-config", "--no-plugins", "--list-plugins", "--json" });
+    const RunOutcome  listed  = runCli({ "--no-config", "--no-plugins", "list-plugins", "--json" });
     const QJsonObject root    = parseJson(listed.out);
     const QJsonObject shell   = pluginRow(root, QStringLiteral("app_shell"));
     EXPECT_EQ(shell.value("state").toString(), QStringLiteral("discovered"));
 
-    const RunOutcome command = runCli({ "--no-config", "--no-plugins", "list_commands" });
+    const RunOutcome command = runCli({ "--no-config", "--no-plugins", "exec", "list_commands" });
     EXPECT_EQ(command.code, static_cast<int>(fw::CliExitCode::Usage));
 }
 
@@ -756,7 +756,7 @@ TEST(CliApplicationTest, AllowListSelectsRoots)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome  outcome = runCli({ "--no-config", "--plugins", "app_shell", "--list-plugins", "--json" });
+    const RunOutcome  outcome = runCli({ "--no-config", "--plugins", "app_shell", "list-plugins", "--json" });
     const QJsonObject root    = parseJson(outcome.out);
 
     EXPECT_EQ(pluginRow(root, QStringLiteral("app_shell")).value("state").toString(), QStringLiteral("loaded"));
@@ -767,7 +767,7 @@ TEST(CliApplicationTest, SkipListWinsOverTheLoad)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome  outcome = runCli({ "--no-config", "--skip-plugin", "app_shell", "--list-plugins", "--json" });
+    const RunOutcome  outcome = runCli({ "--no-config", "--skip-plugin", "app_shell", "list-plugins", "--json" });
     const QJsonObject root    = parseJson(outcome.out);
 
     EXPECT_EQ(pluginRow(root, QStringLiteral("app_shell")).value("state").toString(), QStringLiteral("skipped-by-host"));
@@ -777,7 +777,7 @@ TEST(CliApplicationTest, ListCommandsReportsRequirementsAndAvailability)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome  outcome = runCli({ "--no-config", "--list-commands", "--json" });
+    const RunOutcome  outcome = runCli({ "--no-config", "list-commands", "--json" });
     const QJsonObject root    = parseJson(outcome.out);
 
     const QJsonObject show = commandRow(root, QStringLiteral("show_commands"));
@@ -802,7 +802,7 @@ TEST(CliApplicationTest, CommandListPrintsGeneratedUsage)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "--list-commands" });
+    const RunOutcome outcome = runCli({ "--no-config", "list-commands" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(outcome.out.find("usage: test_createbox"), std::string::npos);
 }
@@ -818,7 +818,7 @@ TEST(CliApplicationTest, ReadOnlyQueryLeavesTheFileUnchanged)
     writeFile(file, original);
 
     const RunOutcome outcome =
-        runCli({ String(u8"--config"), String(file.u8string()), String(u8"--list-plugins"), String(u8"--json") });
+        runCli({ String(u8"--config"), String(file.u8string()), String(u8"list-plugins"), String(u8"--json") });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_EQ(readFile(file), original);
 }
@@ -834,7 +834,8 @@ TEST(CliApplicationTest, SaveConfigWritesOnExit)
     writeFile(file, original);
 
     const RunOutcome outcome =
-        runCli({ String(u8"--config"), String(file.u8string()), String(u8"--save-config"), String(u8"list_commands") });
+        runCli({ String(u8"--config"), String(file.u8string()), String(u8"--save-config"), String(u8"exec"),
+                 String(u8"list_commands") });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(readFile(file), original);
 }
@@ -845,7 +846,7 @@ TEST(CliApplicationTest, OpenDocumentCreatesAndSelectsTheType)
 
     // Success is the command's own answer that create() and setCurrent() both happened: demo_plugin registers a
     // creatable type and this is the console shape of the GUI's --open <type-id>.
-    const RunOutcome outcome = runCli({ "--no-config", "open_document", "demo" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "open_document", "demo" });
 
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success)) << outcome.err;
 }
@@ -854,7 +855,7 @@ TEST(CliApplicationTest, OpenDocumentUnknownTypeNamesWhatIsRegistered)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "open_document", "definitely_not_a_type" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "open_document", "definitely_not_a_type" });
 
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Failed));
     EXPECT_NE(outcome.err.find("definitely_not_a_type"), std::string::npos);
@@ -866,7 +867,7 @@ TEST(CliApplicationTest, SaveDocumentWithoutADocumentIsNotApplicable)
     QStandardPaths::setTestModeEnabled(true);
 
     // NeedsDocument refuses before the body: an explanation (exit 3), not a failure (exit 1).
-    const RunOutcome outcome = runCli({ "--no-config", "save_document" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "save_document" });
 
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::NotApplicable));
     EXPECT_NE(outcome.err.find("needs an open document"), std::string::npos);
@@ -877,7 +878,7 @@ TEST(CliApplicationTest, SaveDocumentWithoutASourceIsNotApplicable)
     QStandardPaths::setTestModeEnabled(true);
     int save_calls = 0;
 
-    const RunOutcome outcome = runCli({ "--no-config", "save_document" }, [&save_calls](fw::Application& app) {
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "save_document" }, [&save_calls](fw::Application& app) {
         ASSERT_TRUE(installTestDocument(app, /*has_source=*/false, /*save_succeeds=*/true, /*dirty=*/true, save_calls));
     });
 
@@ -891,7 +892,7 @@ TEST(CliApplicationTest, SaveDocumentWritesTheDocument)
     QStandardPaths::setTestModeEnabled(true);
     int save_calls = 0;
 
-    const RunOutcome outcome = runCli({ "--no-config", "save_document" }, [&save_calls](fw::Application& app) {
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "save_document" }, [&save_calls](fw::Application& app) {
         ASSERT_TRUE(installTestDocument(app, /*has_source=*/true, /*save_succeeds=*/true, /*dirty=*/true, save_calls));
     });
 
@@ -904,7 +905,7 @@ TEST(CliApplicationTest, SaveDocumentReportsAWriteFailure)
     QStandardPaths::setTestModeEnabled(true);
     int save_calls = 0;
 
-    const RunOutcome outcome = runCli({ "--no-config", "save_document" }, [&save_calls](fw::Application& app) {
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "save_document" }, [&save_calls](fw::Application& app) {
         ASSERT_TRUE(installTestDocument(app, /*has_source=*/true, /*save_succeeds=*/false, /*dirty=*/true, save_calls));
     });
 
@@ -919,7 +920,7 @@ TEST(CliApplicationTest, SaveDocumentAsWithoutASaveFormatIsNotApplicable)
     int save_as_calls = 0;
 
     // 类型没声明保存格式：没有可问的问题，也不该去问（NotApplicable 而不是 Failed）。
-    const RunOutcome outcome = runCli({ "--no-config", "save_document_as" }, [&save_as_calls](fw::Application& app) {
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "save_document_as" }, [&save_as_calls](fw::Application& app) {
         ASSERT_TRUE(installSaveAsDocument(app, {}, save_as_calls));
     });
 
@@ -935,7 +936,7 @@ TEST(CliApplicationTest, SaveDocumentAsIsCancelledWhenNoFileIsChosen)
 
     // --non-interactive：宿主声明没人能答，读取直接拒绝而不是把命令挂在 stdin 上。
     const RunOutcome outcome =
-      runCli({ "--no-config", "--non-interactive", "save_document_as" }, [&save_as_calls](fw::Application& app) {
+      runCli({ "--no-config", "--non-interactive", "exec", "save_document_as" }, [&save_as_calls](fw::Application& app) {
           ASSERT_TRUE(installSaveAsDocument(app, { vn::String(u8"vdevpkg") }, save_as_calls));
       });
 
@@ -972,7 +973,7 @@ TEST(CliApplicationTest, ListCommandsShowsTheDocumentCommands)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "--list-commands" });
+    const RunOutcome outcome = runCli({ "--no-config", "list-commands" });
 
     ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(outcome.out.find("open_document"), std::string::npos);

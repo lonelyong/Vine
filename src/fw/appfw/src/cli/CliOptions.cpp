@@ -1,6 +1,8 @@
 #include <vine/appfw/cli/CliOptions.hpp>
 
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -48,40 +50,45 @@ struct OptionValue
     bool ok = false;
     /// The value when ok is true.
     String value;
+    /// Tokens this option used: 1 for the `=` form, 2 for the separate form, 0 when unmatched.
+    std::size_t consumed = 0;
 };
 
 /**
- * @brief Matches one value-taking option and consumes its value.
+ * @brief Matches one value-taking option and reports how many tokens it used.
  *
  * @details
  * - Both spellings are accepted; the `=` form must not be empty, because an empty plugin list or path is a mistake
  *   rather than "use the default".
- * - A missing value leaves the index untouched and reports ok = false; the caller turns that into a usage error.
+ * - The caller advances its own index by `consumed`, so a refusal leaves the position where it was.
  *
  * @param token Current token.
  * @param tokens All tokens.
- * @param index Current token index; advanced past the value when the separate form is used.
+ * @param index Index of `token` in `tokens`.
  * @param name Option spelling, including the leading dashes.
- * @return The match and value.
+ * @return The match, the value and the number of tokens used.
  */
-OptionValue takeOptionValue(const String& token, std::span<const String> tokens, std::size_t& index, const String& name)
+OptionValue takeOptionValue(const String& token, std::span<const String> tokens, std::size_t index, const String& name)
 {
     OptionValue result;
     if (token == name) {
-        result.matched = true;
+        result.matched  = true;
+        result.consumed = 1;
         if (index + 1 >= tokens.size()) {
             return result;
         }
-        result.value = tokens[++index];
-        result.ok    = !result.value.empty();
+        result.value    = tokens[index + 1];
+        result.consumed = 2;
+        result.ok       = !result.value.empty();
         return result;
     }
 
     const String prefix = name + String(u8"=");
     if (token.startsWith(prefix)) {
-        result.matched = true;
-        result.value   = token.substr(prefix.size());
-        result.ok      = !result.value.empty();
+        result.matched  = true;
+        result.consumed = 1;
+        result.value    = token.substr(prefix.size());
+        result.ok       = !result.value.empty();
     }
     return result;
 }
@@ -121,38 +128,139 @@ CliParseResult usageError(String message)
     return result;
 }
 
+/// How an action reads the tokens that follow its options.
+enum class ActionArguments : std::uint8_t
+{
+    Command, ///< One command name, then every token verbatim.
+    None,    ///< No positional token.
+    Topic,   ///< Zero or one action name.
+};
+
+/**
+ * @brief One row of the action vocabulary: everything the parser, `help` and the refusals read.
+ *
+ * @details
+ * - The array is indexed by `CliAction` (checked at compile time), so the row of an action is an index rather than a
+ *   search and a forgotten row cannot compile.
+ * - `preboot` marks the actions answered before an `Application` exists: they accept no option, because no option
+ *   could be acted on yet.
+ */
+struct ActionSpec
+{
+    CliAction       action;
+    const char*     name;    ///< The word that selects it.
+    const char*     usage;   ///< The line `help` prints for it, after the program name.
+    const char*     summary; ///< One sentence for the action table.
+    bool            takes_json;
+    bool            takes_format;
+    bool            preboot;
+    ActionArguments arguments;
+};
+
+constexpr ActionSpec kActions[] = {
+    { CliAction::Exec, "exec", "exec <command> [tokens...]", "Run one registered command",
+      true, true, false, ActionArguments::Command },
+    { CliAction::ListCommands, "list-commands", "list-commands",
+      "List every registered command and its declaration", true, false, false, ActionArguments::None },
+    { CliAction::ListPlugins, "list-plugins", "list-plugins",
+      "List every discovered plugin with its state and origin", true, false, false, ActionArguments::None },
+    { CliAction::Repl, "repl", "repl", "Read command lines from the terminal",
+      false, false, false, ActionArguments::None },
+    { CliAction::Version, "version", "version", "Print the product and framework version",
+      true, false, true, ActionArguments::None },
+    { CliAction::Help, "help", "help [action]", "Show this help, or one action's usage",
+      false, false, true, ActionArguments::Topic },
+};
+
+constexpr std::size_t kActionCount = sizeof(kActions) / sizeof(kActions[0]);
+
+/**
+ * @brief Answers whether every enumerator has its row at its own index.
+ */
+constexpr bool actionsAreIndexed()
+{
+    for (std::size_t index = 0; index < kActionCount; ++index) {
+        if (static_cast<std::size_t>(kActions[index].action) != index) {
+            return false;
+        }
+    }
+    return kActionCount == static_cast<std::size_t>(CliAction::Help) + 1;
+}
+
+static_assert(actionsAreIndexed(), "kActions holds one row per CliAction, in enumerator order");
+
+/**
+ * @brief Returns the action whose name is exactly `name`, or nullptr.
+ */
+const ActionSpec* findAction(const String& name)
+{
+    for (const ActionSpec& spec : kActions) {
+        if (name == String::fromUtf8(spec.name)) {
+            return &spec;
+        }
+    }
+    return nullptr;
+}
+
+/**
+ * @brief Returns the row of an action; total because kActions is indexed by the enumerator.
+ */
+const ActionSpec& specFor(CliAction action)
+{
+    return kActions[static_cast<std::size_t>(action)];
+}
+
+/**
+ * @brief Returns an action's name as an SDK string, for a diagnostic.
+ */
+String actionName(CliAction action)
+{
+    return String::fromUtf8(specFor(action).name);
+}
+
+/**
+ * @brief Returns the action name a removed option spelling now wants, or nullptr.
+ *
+ * @details
+ * - These spellings are refused, not bridged: the message names the action so the caller can retype the line. A
+ *   silent rewrite would keep the old grammar alive and postpone the error to the release that removes it.
+ *
+ * @param token Option-like token the process level did not recognise.
+ * @return The action's name, or nullptr when the token is simply unknown.
+ */
+const char* replacementForRemovedSpelling(const String& token)
+{
+    if (token == u8"-h" || token == u8"--help") {
+        return "help";
+    }
+    if (token == u8"-v" || token == u8"--version") {
+        return "version";
+    }
+    if (token == u8"--list-commands") {
+        return "list-commands";
+    }
+    if (token == u8"--list-plugins") {
+        return "list-plugins";
+    }
+    return nullptr;
+}
+
 } // namespace
 
 CliParseResult parseCliInvocation(std::span<const String> tokens)
 {
     CliInvocation invocation;
 
-    bool          intent_set = false;
-    bool          json_seen  = false; // `--json` was typed; an alias for `--format json`.
-    String        intent_option;
-    String        error;
-    std::size_t   index = 0;
+    String      error;
+    std::size_t index               = 0;
+    bool        process_option_seen = false;
+    bool        format_alias_seen   = false; // `--json` was typed on `exec`, where it spells `--format json`.
 
-    const auto setIntent = [&](CliIntent intent, const String& option) {
-        if (intent_set) {
-            error = String(u8"'") + option + u8"' cannot be combined with '" + intent_option + u8"'";
-            return false;
-        }
-        invocation.intent = intent;
-        intent_option     = option;
-        intent_set        = true;
-        return true;
-    };
-
-    const auto failMissing = [&](const String& option) {
-        error = String(u8"'") + option + u8"' needs a value";
-        return false;
-    };
-
-    for (; index < tokens.size(); ++index) {
+    // 1. Process options describe the run. They end at `--`, at the action token, or at the first token that is not an
+    //    option. An option this level does not know is a mistake, not an action: the action never starts with '-'.
+    while (index < tokens.size()) {
         const String& token = tokens[index];
 
-        // A global option ends at `--`, at the first non-option token, or at a lone "-" (a command name, not an option).
         if (token == u8"--") {
             ++index;
             break;
@@ -161,57 +269,38 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
             break;
         }
 
-        if (token == u8"-h" || token == u8"--help") {
-            if (!setIntent(CliIntent::Help, token)) {
-                return usageError(std::move(error));
-            }
-            continue;
-        }
-        if (token == u8"-v" || token == u8"--version") {
-            if (!setIntent(CliIntent::Version, token)) {
-                return usageError(std::move(error));
-            }
-            continue;
-        }
-        if (token == u8"--list-commands") {
-            if (!setIntent(CliIntent::ListCommands, token)) {
-                return usageError(std::move(error));
-            }
-            continue;
-        }
-        if (token == u8"--list-plugins") {
-            if (!setIntent(CliIntent::ListPlugins, token)) {
-                return usageError(std::move(error));
-            }
-            continue;
-        }
-        if (token == u8"--json") {
-            invocation.format = String(u8"json");
-            json_seen         = true;
-            continue;
-        }
+        // Reaching the checks below means the token is an option of this level: every branch below consumes it, and the
+        // two refusals return. So this flag is "a process option was given", read only once the line parsed.
+        process_option_seen = true;
+
         if (token == u8"--quiet") {
             invocation.quiet = true;
+            ++index;
             continue;
         }
         if (token == u8"--verbose") {
             invocation.verbose = true;
+            ++index;
             continue;
         }
         if (token == u8"--debug") {
             invocation.debug = true;
+            ++index;
             continue;
         }
         if (token == u8"--non-interactive") {
             invocation.non_interactive = true;
+            ++index;
             continue;
         }
         if (token == u8"--on-quit=cancel") {
             invocation.quit_policy = QuitPolicy::CancelWork;
+            ++index;
             continue;
         }
         if (token == u8"--on-quit=wait") {
             invocation.quit_policy = QuitPolicy::WaitForWork;
+            ++index;
             continue;
         }
         if (token.startsWith(u8"--on-quit=")) {
@@ -220,24 +309,20 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
         }
         if (token == u8"--no-plugins") {
             invocation.no_plugins = true;
+            ++index;
             continue;
         }
         if (token == u8"--no-config") {
             invocation.no_config = true;
+            ++index;
             continue;
         }
         if (token == u8"--save-config") {
             invocation.save_config = true;
+            ++index;
             continue;
         }
 
-        if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--format"); value.matched) {
-            if (!value.ok) {
-                return usageError(String(u8"'--format' needs a format name"));
-            }
-            invocation.format = value.value;
-            continue;
-        }
         if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--plugins"); value.matched) {
             if (!value.ok) {
                 return usageError(String(u8"'--plugins' needs a value"));
@@ -245,6 +330,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
             if (!splitPluginNames(value.value, invocation.allow_plugins, error)) {
                 return usageError(std::move(error));
             }
+            index += value.consumed;
             continue;
         }
         if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--skip-plugin"); value.matched) {
@@ -252,6 +338,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
                 return usageError(String(u8"'--skip-plugin' needs a value"));
             }
             invocation.skip_plugins.push_back(value.value);
+            index += value.consumed;
             continue;
         }
         if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--plugin-dir"); value.matched) {
@@ -259,6 +346,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
                 return usageError(String(u8"'--plugin-dir' needs a value"));
             }
             invocation.plugin_dir = std::filesystem::path(value.value.as_std_u8str());
+            index += value.consumed;
             continue;
         }
         if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--config"); value.matched) {
@@ -266,50 +354,132 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
                 return usageError(String(u8"'--config' needs a value"));
             }
             invocation.config_file = std::filesystem::path(value.value.as_std_u8str());
+            index += value.consumed;
             continue;
         }
 
-        // A token that starts with '-' and names no known option is a mistake, not a command: only `--` makes the next
-        // token a command.
-        return usageError(String(u8"unknown option '") + token + u8"'");
-    }
-
-    if (!error.empty()) {
-        return usageError(std::move(error));
-    }
-
-    if (index < tokens.size()) {
-        if (intent_set) {
-            return usageError(String(u8"a command cannot be combined with '") + intent_option + u8"'");
+        // A spelling this grammar replaced is named with its replacement; anything else is simply not a process option.
+        if (const char* replacement = replacementForRemovedSpelling(token); replacement != nullptr) {
+            return usageError(String(u8"unknown option '") + token + u8"'; the action is '" + String::fromUtf8(replacement)
+                              + u8"'");
         }
-        invocation.command = tokens[index++];
+        return usageError(String(u8"unknown option '") + token + u8"'; process options come before the action");
+    }
+
+    // 2. The action is the next token, and its name is the whole vocabulary: a token that names no action is refused
+    //    with the spelling that would run it as a command.
+    CliAction action = CliAction::Repl;
+    if (index < tokens.size()) {
+        const String& name = tokens[index];
+        if (const ActionSpec* found = findAction(name); found != nullptr) {
+            action = found->action;
+            ++index;
+        }
+        else {
+            return usageError(String(u8"unknown action '") + name + u8"'; to run a command, use 'exec " + name + u8"'");
+        }
+    }
+    invocation.action = action;
+
+    const ActionSpec& spec = specFor(action);
+
+    // A pre-boot action answers before the process exists, so no process option could have been acted on: refusing it
+    // is the honest answer, and it is a usage error rather than a silent no-op.
+    if (spec.preboot && process_option_seen) {
+        return usageError(actionName(action) + u8" reads no option; it answers before the process exists");
+    }
+
+    // 3. Action options belong to the action's own table; the same token is a mistake at the other level.
+    while (index < tokens.size()) {
+        const String& token = tokens[index];
+
+        if (token == u8"--") {
+            ++index;
+            break;
+        }
+        if (token.empty() || token == u8"-" || !token.startsWith(u8"-")) {
+            break;
+        }
+
+        if (token == u8"--json") {
+            if (spec.takes_json && spec.takes_format) {
+                // `exec`: the documented alias of the one result format the manager registers by name.
+                invocation.format = String(u8"json");
+                format_alias_seen = true;
+                ++index;
+                continue;
+            }
+            if (spec.takes_json) {
+                invocation.json = true;
+                ++index;
+                continue;
+            }
+            if (spec.preboot) {
+                return usageError(actionName(action) + u8" reads no option; it answers before the process exists");
+            }
+            return usageError(String(u8"'--json' is not an option of '") + actionName(action) + u8"'");
+        }
+        if (spec.takes_format) {
+            if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--format"); value.matched) {
+                if (!value.ok) {
+                    return usageError(String(u8"'--format' needs a format name"));
+                }
+                invocation.format = value.value;
+                index += value.consumed;
+                continue;
+            }
+        }
+        // A query prints exactly one document, so a format name there is not a typo but the wrong vocabulary: say
+        // which one it is instead of only rejecting the token.
+        if (spec.takes_json) {
+            if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--format"); value.matched) {
+                return usageError(String(u8"'--format' names a command result; a query prints '--json'"));
+            }
+        }
+        if (spec.preboot) {
+            return usageError(actionName(action) + u8" reads no option; it answers before the process exists");
+        }
+        return usageError(String(u8"'") + token + u8"' is not an option of '" + actionName(action) + u8"'");
+    }
+
+    // 4. The action's arguments, per its own rule.
+    switch (spec.arguments) {
+    case ActionArguments::Command: {
+        if (index >= tokens.size()) {
+            return usageError(String(u8"exec needs a command name"));
+        }
+        invocation.command = tokens[index];
+        ++index;
         std::vector<String> arguments;
         arguments.reserve(tokens.size() - index);
         for (; index < tokens.size(); ++index) {
             arguments.push_back(tokens[index]);
         }
         invocation.arguments = CommandArguments(std::move(arguments));
-        invocation.intent    = CliIntent::RunCommand;
+        break;
     }
-    else if (!intent_set) {
-        invocation.intent = CliIntent::Repl;
+    case ActionArguments::Topic: {
+        if (index < tokens.size()) {
+            const String& topic = tokens[index];
+            if (findAction(topic) == nullptr) {
+                return usageError(String(u8"'") + topic
+                                  + u8"' is not an action; for a command's help, use 'exec help " + topic + u8"'");
+            }
+            invocation.help_topic = topic;
+            ++index;
+        }
+        break;
+    }
+    case ActionArguments::None: break;
     }
 
+    if (index < tokens.size()) {
+        return usageError(actionName(action) + u8" takes no arguments (got '" + tokens[index] + u8"')");
+    }
+
+    // 5. The combinations no single option row can express.
     if (static_cast<int>(invocation.quiet) + static_cast<int>(invocation.verbose) + static_cast<int>(invocation.debug) > 1) {
         return usageError(String(u8"'--quiet', '--verbose' and '--debug' cannot be combined"));
-    }
-    if (json_seen && !invocation.wantsJson()) {
-        return usageError(String(u8"'--json' and '--format ") + invocation.format + u8"' ask for two different documents");
-    }
-    if (!invocation.format.empty() && invocation.intent == CliIntent::Help) {
-        return usageError(String(u8"'--format' is not valid with '--help'"));
-    }
-    if (!invocation.format.empty() && invocation.intent == CliIntent::Repl) {
-        return usageError(String(u8"'--format' is not valid with the interactive shell"));
-    }
-    if (!invocation.format.empty() && invocation.intent != CliIntent::RunCommand && !invocation.wantsJson()) {
-        return usageError(String(u8"'--format ") + invocation.format + u8"' does not apply to a query; '--json' is the "
-                                u8"one document a query prints");
     }
     if (invocation.no_plugins && (!invocation.allow_plugins.empty() || !invocation.plugin_dir.empty())) {
         return usageError(String(u8"'--no-plugins' cannot be combined with '--plugins' or '--plugin-dir'"));
@@ -317,9 +487,11 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
     if (invocation.no_config && (invocation.save_config || !invocation.config_file.empty())) {
         return usageError(String(u8"'--no-config' cannot be combined with '--save-config' or '--config'"));
     }
-    if (invocation.save_config
-        && (invocation.intent == CliIntent::ListCommands || invocation.intent == CliIntent::ListPlugins)) {
+    if (invocation.save_config && (action == CliAction::ListCommands || action == CliAction::ListPlugins)) {
         return usageError(String(u8"a list query never writes the configuration; drop '--save-config'"));
+    }
+    if (format_alias_seen && invocation.format != String(u8"json")) {
+        return usageError(String(u8"'--json' and '--format ") + invocation.format + u8"' ask for two different documents");
     }
 
     CliParseResult result;
@@ -402,38 +574,75 @@ String cliVersionJson(const AppInfo& info)
     return fromQByteArray(QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
 
-String cliHelpText(const String& program)
+String cliHelpText(const String& program, const String& action)
 {
     const std::string name = program.as_std_str();
     std::string       text;
-    text += "Usage: " + name + " [options] [command [arguments...]]\n";
-    text += "\n";
-    text += "Global options:\n";
-    text += "  -h, --help                 Show this help and exit\n";
-    text += "  -v, --version              Show the product and framework version and exit\n";
-    text += "      --list-commands        List every registered command with its requirements and availability\n";
-    text += "      --list-plugins         List every discovered plugin with its state, domain and scope\n";
-    text += "      --json                 Print a framework query or a command result as one JSON document\n";
-    text += "      --format <name>        Print a command result as the document that format defines (json, ...)\n";
-    text += "      --no-plugins           Load no plugins in this run\n";
-    text += "      --plugins <names>      Load only these plugin roots (comma separated; dependencies are pulled in)\n";
-    text += "      --skip-plugin <name>   Skip one plugin in this run (repeatable)\n";
-    text += "      --plugin-dir <dir>     Built-in plugin directory (overrides the default)\n";
-    text += "      --config <file>        Configuration file to read\n";
-    text += "      --no-config            Neither read nor write the configuration\n";
-    text += "      --save-config          Write the configuration on exit (commands only)\n";
-    text += "      --non-interactive      Refuse commands that need user input\n";
-    text += "      --on-quit <when>       What a quit request does while work runs: cancel (130/143) or wait\n";
-    text += "      --quiet                Log errors only\n";
-    text += "      --verbose              Log informational messages (the default is warnings and errors only)\n";
-    text += "      --debug                Log debug messages\n";
-    text += "      --                     End global options; the next token is the command\n";
-    text += "\n";
-    text += "Global options come before the command; everything after the command name belongs to the command.\n";
-    text += "\n";
-    text += "Without a command, an interactive shell starts when stdin is a terminal.\n";
-    text += "\n";
-    text += "Exit codes: 0 success, 1 failed, 2 usage error, 3 not applicable, 130 cancelled.\n";
+
+    const ActionSpec* spec = action.empty() ? nullptr : findAction(action);
+    if (spec != nullptr) {
+        text += "Usage: " + name + " ";
+        text += spec->usage;
+        text += "\n\n";
+        text += spec->summary;
+        text += "\n\nOptions:\n";
+        if (spec->takes_format) {
+            text += "      --format <name>  Print the command result as the document that format defines\n";
+            text += "      --json           The same as '--format json'\n";
+            text += "      --               Let the command name itself start with '-'\n";
+        }
+        else if (spec->takes_json) {
+            text += "      --json           Print this action's one document\n";
+        }
+        else {
+            text += "      (none)\n";
+        }
+        text += "\n";
+        if (spec->preboot) {
+            text += "This action answers before the process exists: it reads no option and loads no plugin.\n";
+        }
+        else {
+            text += "Process options come before the action; run '" + name + " help' for the grammar.\n";
+        }
+        return String::fromUtf8(text);
+    }
+
+    text += "Usage: " + name + " [process options] <action> [action options] [arguments]\n\n";
+    text += "Actions:\n";
+    std::size_t width = 0;
+    for (const ActionSpec& row : kActions) {
+        const std::size_t length = std::strlen(row.usage);
+        if (length > width) {
+            width = length;
+        }
+    }
+    for (const ActionSpec& row : kActions) {
+        text += "  ";
+        text += row.usage;
+        text += std::string(width - std::strlen(row.usage) + 3, ' ');
+        text += row.summary;
+        text += "\n";
+    }
+
+    text += "\nProcess options (before the action):\n";
+    text += "      --quiet              Log errors only\n";
+    text += "      --verbose            Log informational messages (the default is warnings and errors only)\n";
+    text += "      --debug              Log debug messages\n";
+    text += "      --no-plugins         Load no plugins in this run\n";
+    text += "      --plugins <names>    Load only these plugin roots (comma separated; dependencies are pulled in)\n";
+    text += "      --skip-plugin <name> Skip one plugin in this run (repeatable)\n";
+    text += "      --plugin-dir <dir>   Built-in plugin directory (overrides the default)\n";
+    text += "      --config <file>      Configuration file to read\n";
+    text += "      --no-config          Neither read nor write the configuration\n";
+    text += "      --save-config        Write the configuration on exit (a command run only)\n";
+    text += "      --non-interactive    Refuse commands that need user input\n";
+    text += "      --on-quit <when>     What a quit request does while work runs: cancel (130/143) or wait\n";
+    text += "\n'exec' takes --format <name> ('--json' is '--format json'); every token after the command\n";
+    text += "is the command's own. A query takes '--json' only. '--' right after exec lets a command\n";
+    text += "name itself start with '-'.\n";
+    text += "\nWithout an action, an interactive shell starts when stdin is a terminal.\n";
+    text += "\nExit codes: 0 success, 1 failed, 2 usage error, 3 not applicable, 130 cancelled, 143 terminated.\n";
+    text += "\nRun '" + name + " help <action>' for an action's options.\n";
     return String::fromUtf8(text);
 }
 

@@ -4,7 +4,7 @@
 # user's UI language, so a test that greps for its English words passes only on an English machine (G4: the exit code
 # is the ABI, a message is not).
 execute_process(
-    COMMAND "${CLI}" --no-config --json simplify
+    COMMAND "${CLI}" --no-config exec --format json simplify
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error)

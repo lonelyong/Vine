@@ -17,7 +17,7 @@ endif()
 
 # $1 is the CLI path; the other $ markers are shell variables and must not be expanded by CMake (bracket argument).
 set(wait_script [=[
-"$1" --no-config --on-quit=wait test_wait 3 &
+"$1" --no-config --on-quit=wait exec test_wait 3 &
 pid=$!
 sleep 1
 kill -INT "$pid"
@@ -27,7 +27,7 @@ echo "exit:$status"
 ]=])
 
 set(escalation_script [=[
-"$1" --no-config --on-quit=wait test_wait 10 &
+"$1" --no-config --on-quit=wait exec test_wait 10 &
 pid=$!
 sleep 1
 kill -INT "$pid"
@@ -39,7 +39,7 @@ echo "exit:$status"
 ]=])
 
 set(terminate_script [=[
-"$1" --no-config test_wait 10 &
+"$1" --no-config exec test_wait 10 &
 pid=$!
 sleep 1
 kill -TERM "$pid"

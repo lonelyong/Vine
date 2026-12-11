@@ -16,7 +16,7 @@ endif()
 
 # $1 is the CLI path; the other $ markers are shell variables and must not be expanded by CMake (bracket argument).
 set(script [=[
-"$1" --no-config test_wait &
+"$1" --no-config exec test_wait &
 pid=$!
 sleep 2
 kill -INT "$pid"

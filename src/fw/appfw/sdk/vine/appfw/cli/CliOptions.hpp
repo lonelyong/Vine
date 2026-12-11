@@ -19,20 +19,25 @@ struct AppConfig;
 struct AppInfo;
 
 /**
- * @brief What one command line asks the process to do.
+ * @brief What one command line asks the process to do: the action.
  *
  * @details
- * - One value answers "which door": run a command once, enter the REPL, print a query, or return before an application
- *   exists. The doors are exclusive by construction, so a caller never has to combine flags into a fourth meaning.
+ * - The action is the first positional token of the line, and its name is a closed vocabulary: `exec`,
+ *   `list-commands`, `list-plugins`, `repl`, `version`, `help`. A process runs exactly one of them, so the value is a
+ *   discriminant rather than a flag, and every "which door" rule reads one field.
+ * - A hyphenated action names a PROCESS operation. An underscored command name (`list_commands`) is a session
+ *   operation: it runs through `Exec` and is owned by the command registry, which the action table never touches.
+ * - `Version` and `Help` answer before an `Application` exists, which is why the vocabulary cannot be the command
+ *   registry: the registry is filled by plugins that have not loaded yet.
  */
-enum class CliIntent : std::uint8_t
+enum class CliAction : std::uint8_t
 {
-    RunCommand,   ///< Execute the named command with the remaining tokens.
-    Repl,         ///< Read command lines from the terminal until `quit`, `exit` or end of input.
-    Help,         ///< Print the usage text; no application is constructed.
-    Version,      ///< Print the product/framework/ABI line; no application is constructed.
-    ListCommands, ///< Boot, then list every registered command with its requirements and declared availability.
-    ListPlugins,  ///< Boot, then list every discovered plugin with its resolved state.
+    Exec,         ///< `exec <command> [tokens...]`: run one registered command.
+    ListCommands, ///< `list-commands`: every registered command with its requirements and declared availability.
+    ListPlugins,  ///< `list-plugins`: every discovered plugin with its resolved state, domain and scope.
+    Repl,         ///< `repl`: read command lines until `quit`, `exit` or end of input.
+    Version,      ///< `version`: the product/framework/ABI line; no application is constructed.
+    Help,         ///< `help [action]`: the grammar or one action's usage; no application is constructed.
 };
 
 /**
@@ -54,32 +59,41 @@ enum class CliExitCode : int
 };
 
 /**
- * @brief The parsed command line: one intent, the command tokens, and the run overrides.
+ * @brief The parsed command line: one action, the command tokens and the run overrides.
  *
  * @details
- * - Global options stop at the first non-option token or at `--`; the first non-option token is the command and every
- *   token after it is the command's argument, verbatim (R9). The REPL line is the only text that is tokenised.
- * - The query flags (`--list-*`, `--version`, `--help`) are exclusive; combining one with a command or with another
- *   query is a usage error.
+ * - The grammar is `app [process options] <action> [action options] [arguments]`. Process options describe the run and
+ *   end at the action; every token after the action is read under that action's own table, so an option at the wrong
+ *   level is a usage error instead of a silent no-op.
+ * - `Exec` carries its command name and every token after it verbatim into `arguments` (R9); no other layer
+ *   re-tokenises them, and dispatch is the only validator of what they mean.
+ * - `--format` names a COMMAND RESULT's document, so it belongs to `Exec` alone; a query prints exactly one document
+ *   and `json` asks for it. Keeping the two fields apart is what stops one flag meaning two documents depending on an
+ *   earlier token.
  * - The run overrides (plugin policy, persistence, paths) are applied by applyTo(), so no other layer re-reads the
  *   flags.
  */
 struct VN_APPFW_API CliInvocation
 {
-    /// Which door this invocation uses.
-    CliIntent intent = CliIntent::Repl;
+    /// Which action this invocation runs.
+    CliAction action = CliAction::Repl;
 
-    /// Command to run; used when intent == RunCommand.
+    /// Command to run; `Exec` only.
     String command;
 
-    /// Tokens after the command name, verbatim; empty when none.
+    /// Tokens after the command name, verbatim; `Exec` only.
     CommandArguments arguments;
 
-    /// Document format this run asks for (`--format`); empty means the host's own human rendering.
+    /// Document format an `Exec` run asks for (`--format`, or `--json` as its alias); empty = the host's human text.
     ///
-    /// `--json` is the same request spelled as the alias for `--format json`. A format answers the WHOLE result, so
-    /// the host adds no chrome of its own and the human result channel is off for the run.
+    /// A format answers the WHOLE result, so the host adds no chrome of its own and the human result channel is off.
     String format;
+
+    /// Print the action's own one document (`Version`, `ListCommands`, `ListPlugins`); never a command result.
+    bool json = false;
+
+    /// The action `help` describes; empty asks for the grammar.
+    String help_topic;
 
     /// Log errors only; suppress progress lines.
     bool quiet = false;
@@ -131,20 +145,6 @@ struct VN_APPFW_API CliInvocation
      * @param config Configuration to update; the caller's value is modified.
      */
     void applyTo(AppConfig& config) const;
-
-    /**
-     * @brief Answers whether the run asked for the JSON document.
-     *
-     * @details
-     * - The query doors (`--list-commands`, `--list-plugins`, `--version`) have one machine document each, and `--json`
-     *   selects it; `format` is what a command RESULT asks for, and `json` is its only name for those doors.
-     *
-     * @return true when `format` names `json`.
-     */
-    [[nodiscard]] bool wantsJson() const
-    {
-        return format == String(u8"json");
-    }
 };
 
 /**
@@ -214,11 +214,19 @@ VN_APPFW_API String cliVersionText(const AppInfo& info);
 VN_APPFW_API String cliVersionJson(const AppInfo& info);
 
 /**
- * @brief Formats the global usage text.
+ * @brief Formats the usage text: the grammar, or one action's block.
  *
- * @param program Program name to show in the usage line and the hint.
+ * @details
+ * - Both forms are generated from the same action table the parser reads, so an action's name, usage line, accepted
+ *   options and summary cannot drift from the text a user is shown.
+ * - The text is a process contract read by scripts as much as by people: it names every action, every process option,
+ *   where `--` is legal, and every exit code.
+ *
+ * @param program Program name to show in the usage line.
+ * @param action  An action name for its own block; empty prints the whole grammar. A name that is not an action prints
+ *                the grammar, which is the answer a missing topic asks for.
  * @return The multi-line help text.
  */
-VN_APPFW_API String cliHelpText(const String& program);
+VN_APPFW_API String cliHelpText(const String& program, const String& action = {});
 
 VN_APPFW_NS_END

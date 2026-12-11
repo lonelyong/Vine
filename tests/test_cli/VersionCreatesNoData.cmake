@@ -1,4 +1,4 @@
-# Proves the pre-boot answers leave no trace: `vntest-cli --version` and `--help` must not construct an Application, so
+# Proves the pre-boot answers leave no trace: `vntest-cli version` and `help` must not construct an Application, so
 # they must not create the user data directory (or a log/config directory under it). The environment is redirected into
 # one throw-away root; any directory the process creates appears below it.
 if(NOT DEFINED CLI)
@@ -10,7 +10,7 @@ endif()
 
 file(REMOVE_RECURSE "${ROOT}")
 
-foreach(_option IN ITEMS --version --help)
+foreach(_option IN ITEMS version help)
     execute_process(
         COMMAND ${CMAKE_COMMAND} -E env
             "HOME=${ROOT}/home"
@@ -29,8 +29,8 @@ foreach(_option IN ITEMS --version --help)
     if(NOT _out MATCHES "vntest-cli|Vine Test CLI")
         message(FATAL_ERROR "${_option} printed nothing recognisable: ${_out}")
     endif()
-    if(_option STREQUAL "--version" AND NOT _out MATCHES "plugin ABI")
-        message(FATAL_ERROR "--version does not carry the plugin ABI: ${_out}")
+    if(_option STREQUAL "version" AND NOT _out MATCHES "plugin ABI")
+        message(FATAL_ERROR "version does not carry the plugin ABI: ${_out}")
     endif()
 endforeach()
 

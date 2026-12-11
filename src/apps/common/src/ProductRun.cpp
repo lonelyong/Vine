@@ -169,16 +169,16 @@ int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv)
     // The pre-boot answers come first: no QCoreApplication, no configuration read, no data directory, no crash handler.
     if (!parsed.ok) {
         std::cerr << program.as_std_str() << ": " << parsed.error.as_std_str() << '\n';
-        std::cerr << appfw::cliHelpText(program).as_std_str() << std::endl;
+        std::cerr << "Run '" << program.as_std_str() << " help' for the actions." << std::endl;
         return static_cast<int>(appfw::CliExitCode::Usage);
     }
-    if (parsed.invocation.intent == appfw::CliIntent::Version) {
-        std::cout << (parsed.invocation.wantsJson() ? appfw::cliVersionJson(config.info) : appfw::cliVersionText(config.info)).as_std_str()
+    if (parsed.invocation.action == appfw::CliAction::Version) {
+        std::cout << (parsed.invocation.json ? appfw::cliVersionJson(config.info) : appfw::cliVersionText(config.info)).as_std_str()
                   << std::endl;
         return static_cast<int>(appfw::CliExitCode::Success);
     }
-    if (parsed.invocation.intent == appfw::CliIntent::Help) {
-        std::cout << appfw::cliHelpText(program).as_std_str() << std::endl;
+    if (parsed.invocation.action == appfw::CliAction::Help) {
+        std::cout << appfw::cliHelpText(program, parsed.invocation.help_topic).as_std_str() << std::endl;
         return static_cast<int>(appfw::CliExitCode::Success);
     }
 

@@ -13,7 +13,7 @@ if(NOT DEFINED PLUGIN_ROOT OR NOT DEFINED LIB_DIR OR NOT DEFINED PRODUCT_ID)
     message(FATAL_ERROR "ProductPluginDeploys.cmake: PLUGIN_ROOT / LIB_DIR / PRODUCT_ID are not set")
 endif()
 
-execute_process(COMMAND "${CLI}" --no-config --list-plugins --json
+execute_process(COMMAND "${CLI}" --no-config list-plugins --json
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE errors)

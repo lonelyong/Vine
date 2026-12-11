@@ -5,7 +5,7 @@
 file(WRITE "${IN_OBJ}" "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
 
 execute_process(
-    COMMAND "${CLI}" --no-config open_mesh "${IN_OBJ}"
+    COMMAND "${CLI}" --no-config exec open_mesh "${IN_OBJ}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error)
