@@ -87,7 +87,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenMeshPathCommand::execute(vn::appfw
     // scale, and the document is created back on the application thread in the second (meshstudio.md 2.17).
     const std::filesystem::path path(input->as_std_u8str());
     co_return co_await readAndInstallModelFile(
-        context, path, vn::appfw::translate("meshstudio", "Opening"), [documents](ModelFileRead&& read) -> vn::appfw::CommandResult {
+        context, path, vn::appfw::translate("meshstudio", "Opening"), [documents](ModelFileReadResult&& read) -> vn::appfw::CommandResult {
             // The document door stays the opener: this payload carries the read result with the identity
             // `readModelFile()` computed, so no second parse and no second naming rule.
             LoadedModelPayload payload;

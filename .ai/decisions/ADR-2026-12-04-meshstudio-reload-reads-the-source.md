@@ -83,3 +83,10 @@ prompt, and doing it earlier would trap a dirty document that cannot be saved an
   `smoothNormals(*mesh)` in place, the fact that makes a shared "pristine" mesh rot today.
 - `Command.hpp`'s `NotApplicable` note uses "reload the current document with no document open" as its own
   example, so the status this design uses for "no source" is the one the framework already names.
+
+## Amendment (2026-12-11)
+
+The decision is unchanged; the type the reader answers was renamed after the fact that it IS an answer.
+`readModelFile()` now answers `ModelFileReadResult{ model, reason }` - the same two exclusive fields, the same
+one reading rule in `ModelRead.hpp` (`../design/meshstudio-reload.md` 2.3). No signature, ownership or call
+order changed. The structure, ownership and reasoning of this record are unaffected.

@@ -70,7 +70,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
     // install below; `source()` was already copied into `path` on the application thread.
     const std::filesystem::path path = vn::appfw::fileSourcePath(source);
     co_return co_await readAndInstallModelFile(
-        context, path, vn::appfw::translate("meshstudio", "Reload"), [document](ModelFileRead&& read) -> vn::appfw::CommandResult {
+        context, path, vn::appfw::translate("meshstudio", "Reload"), [document](ModelFileReadResult&& read) -> vn::appfw::CommandResult {
             // `adoptSourceModel()` announces the new content, and the views subscribed to it rebuild their scene and
             // draw a frame synchronously inside this block, so the bar is still moving while the picture is made.
             document->adoptSourceModel(std::move(read.model));

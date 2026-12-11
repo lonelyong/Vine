@@ -95,7 +95,7 @@ original.**
 
 - **What**: the file opener is split into `readModelFile(path)` and the document that names it. `readModelFile()`
   runs `kit::loadModel`, then the viewer's ONE acceptance rule (`prepareModelForViewer()`: refuse a model with no
-  triangle entry, fill missing normals), and answers `ModelFileRead{ model, reason }`: the model, or the sentence
+  triangle entry, fill missing normals), and answers `ModelFileReadResult{ model, reason }`: the model, or the sentence
   that says why there is none. `openMeshFilePayload()` logs that reason and returns null; `reload_document` puts it
   in its `Failed` result. The rule lives in `ModelRead.hpp` and every document door applies it - the file read, the
   file payload, the in-memory mesh payload and the already-read payload - so a payload producer cannot hand the
@@ -243,11 +243,11 @@ ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::intrusive_p
 void adoptSourceModel(vn::intrusive_ptr<vn::models::Model> model);  // content = the source's; clean; one changed()
 
 // meshstudio  (the product plugin, MeshFileOpener.hpp)
-struct ModelFileRead {
+struct ModelFileReadResult {
     vn::intrusive_ptr<vn::models::Model> model;   // null when the read was refused
     vn::String                           reason;  // why it was refused; empty when model is set
 };
-ModelFileRead readModelFile(const std::filesystem::path& path);
+ModelFileReadResult readModelFile(const std::filesystem::path& path);
 
 // meshstudio::ReloadDocumentCommand  (the product plugin, commands/)
 // name u8"reload_document"; group "Model"; document_types = { ModelDocument::kTypeId }; no parameters

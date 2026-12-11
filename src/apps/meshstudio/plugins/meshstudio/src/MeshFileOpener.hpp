@@ -77,7 +77,7 @@ inline vn::appfw::Document* openMeshPayload(const MeshPayload& payload)
  */
 inline vn::appfw::Document* openMeshFilePayload(const MeshFilePayload& payload)
 {
-    const ModelFileRead read = readModelFile(payload.file_path);
+    const ModelFileReadResult read = readModelFile(payload.file_path);
     if (read.model == nullptr) {
         return detail::rejectModel(read.reason);
     }

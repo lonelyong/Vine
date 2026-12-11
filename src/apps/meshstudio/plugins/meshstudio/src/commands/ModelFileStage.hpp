@@ -58,7 +58,7 @@ auto readAndInstallModelFile(vn::appfw::CommandExecutionContext* context, const 
     vn::progress::ProgressScope root       = vn::appfw::beginOperationProgress(progress, stage_label);
     vn::progress::ProgressRange read_stage = vn::appfw::workerStage(root);
 
-    ModelFileRead read;
+    ModelFileReadResult read;
     try {
         read = co_await vn::appfw::runOnWorker(progress, std::move(read_stage), stage_label, [path](vn::progress::ProgressRange read_progress) {
             return readModelFile(path, std::move(read_progress));

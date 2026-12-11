@@ -179,7 +179,7 @@ class VN_WINDOWING_API Window : public Object, public RefCounted<Window> {
  *
  * @details
  * - Exactly one member is set: a window with an empty reason, or no window with a non-empty reason. This is the repo's
- *   failure shape (`ModelFileRead`, `IoError`), not a `bool` with the reason left in a log.
+ *   failure shape (`ModelFileReadResult`, `IoError`), not a `bool` with the reason left in a log.
  */
 struct WindowCreateResult {
     intrusive_ptr<Window> window; ///< The created window; null when the platform refused.

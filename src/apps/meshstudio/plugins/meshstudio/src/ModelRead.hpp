@@ -110,7 +110,7 @@ inline std::optional<vn::String> prepareModelForViewer(vn::models::Model& model)
  * - The two fields are exclusive: a non-null `model` means the read succeeded (`reason` is empty), otherwise `reason`
  *   states why not, and the identity fields are empty.
  */
-struct ModelFileRead {
+struct ModelFileReadResult {
     /// The read model, or null when the read was refused or cancelled.
     vn::intrusive_ptr<vn::models::Model> model;
     /// The document's display name; the file name on success.
@@ -139,9 +139,9 @@ struct ModelFileRead {
  * @param progress Portion of the caller's scale this read reports into, consumed by the call; empty = unobserved.
  * @return The model and its identity, or the sentence that says why there is none.
  */
-inline ModelFileRead readModelFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
+inline ModelFileReadResult readModelFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
 {
-    ModelFileRead read;
+    ModelFileReadResult read;
     if (path.empty()) {
         read.reason = vn::String(u8"no file was named");
         return read;
@@ -194,7 +194,7 @@ inline ModelFileRead readModelFile(const std::filesystem::path& path, vn::progre
  * @param path The file to read.
  * @return The model and its identity, or the sentence that says why there is none.
  */
-inline ModelFileRead readModelFile(const std::filesystem::path& path)
+inline ModelFileReadResult readModelFile(const std::filesystem::path& path)
 {
     return readModelFile(path, vn::progress::ProgressRange{});
 }
