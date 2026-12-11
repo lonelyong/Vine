@@ -32,7 +32,8 @@ std::vector<vn::appfw::CommandOutput> ListDocumentsCommand::outputs() const
                             .shape = detail::rowsShape({ { u8"number", CommandParameterKind::Integer },
                                                          { u8"title", CommandParameterKind::String },
                                                          { u8"type_id", CommandParameterKind::String },
-                                                         { u8"current", CommandParameterKind::Integer } }) } };
+                                                         { u8"current", CommandParameterKind::Integer },
+                                                         { u8"modified", CommandParameterKind::Integer } }) } };
 }
 
 vn::async::Task<vn::appfw::CommandResult> ListDocumentsCommand::execute(vn::appfw::CommandExecutionContext* context)
@@ -57,11 +58,13 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentsCommand::execute(vn::appf
             continue;
         }
 
-        // `number` is the 1-based number switch_document accepts; the row carries it, not the row's position.
+        // `number` is the 1-based number switch_document accepts; the row carries it, not the row's position, and the
+        // two flags are 1/0 facts rather than the marker the painted line draws.
         rows.push_back(detail::rowValue({ vn::appfw::CommandValue(static_cast<int>(number + 1)),
                                           vn::appfw::CommandValue(document->title()),
                                           vn::appfw::CommandValue(document->typeId()),
-                                          vn::appfw::CommandValue(document == current ? 1 : 0) }));
+                                          vn::appfw::CommandValue(document == current ? 1 : 0),
+                                          vn::appfw::CommandValue(document->isDirty() ? 1 : 0) }));
 
         if (io != nullptr) {
             io->putString(detail::documentRow(*document, number, document == current));

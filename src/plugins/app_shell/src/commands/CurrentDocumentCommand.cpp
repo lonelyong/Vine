@@ -15,6 +15,20 @@ namespace vn::app_shell
 
 VN_OBJECT_META_IMPL(CurrentDocumentCommand, vn::appfw::Command)
 
+std::vector<vn::appfw::CommandOutput> CurrentDocumentCommand::outputs() const
+{
+    using vn::appfw::CommandOutput;
+    using vn::appfw::CommandParameterKind;
+
+    // The SAME record shape list_documents rows use, so a caller reads the current document as one of those rows.
+    return { CommandOutput{ .name  = u8"document",
+                            .shape = detail::rowShape({ { u8"number", CommandParameterKind::Integer },
+                                                        { u8"title", CommandParameterKind::String },
+                                                        { u8"type_id", CommandParameterKind::String },
+                                                        { u8"current", CommandParameterKind::Integer },
+                                                        { u8"modified", CommandParameterKind::Integer } }) } };
+}
+
 vn::async::Task<vn::appfw::CommandResult> CurrentDocumentCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
@@ -25,27 +39,35 @@ vn::async::Task<vn::appfw::CommandResult> CurrentDocumentCommand::execute(vn::ap
                                            vn::appfw::translate("app_shell", "The document manager is not ready"));
     }
 
-    if (io == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
-                                           vn::appfw::translate("app_shell", "User I/O is not ready"));
-    }
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
 
     const vn::appfw::Document* current = dm->current();
     if (current == nullptr) {
-        io->putString(vn::appfw::translate("app_shell", "No document is current"));
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+        // An empty selection is a legal state, not a failure: the text says so and the declared value stays absent.
+        if (io != nullptr) {
+            io->putString(vn::appfw::translate("app_shell", "No document is current"));
+        }
+        co_return result;
     }
 
     // The number is the document's position in the manager's open set, which is the number `switch_document` reads.
     std::size_t index = 0;
     for (const vn::appfw::Document* document : dm->documents()) {
         if (document == current) {
-            io->putString(detail::documentRow(*document, index, true));
+            if (io != nullptr) {
+                io->putString(detail::documentRow(*document, index, true));
+            }
+            result.setOutput(u8"document",
+                             detail::rowValue({ vn::appfw::CommandValue(static_cast<int>(index + 1)),
+                                                 vn::appfw::CommandValue(document->title()),
+                                                 vn::appfw::CommandValue(document->typeId()),
+                                                 vn::appfw::CommandValue(1),
+                                                 vn::appfw::CommandValue(document->isDirty() ? 1 : 0) }));
             break;
         }
         ++index;
     }
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    co_return result;
 }
 
 } // namespace vn::app_shell

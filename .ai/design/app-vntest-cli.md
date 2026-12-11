@@ -96,9 +96,9 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 - What: command output, `--list-*` tables and JSON go to stdout; logs, progress, usage and errors go to stderr.
 - Why: a script can capture the result without filtering the log, and `--json` stays one parseable document.
 - Boundary: the two channels are chosen by the FORMAT, not only by the status.
-  - Text mode: `cliResultText()` renders the message (or the status fallback) followed by one `name: value` line per declared output, and `cliPrintResult()` writes it to stdout on success and to stderr otherwise.
-  - Format mode: `--json` writes one document through `cliPrintResultJson()` to stdout for EVERY status; the process exit code carries the outcome. Every human text channel a command body uses (`putString`, `clear`) moves to stderr through `ConsoleUserIO::setResultToStderr()`, so stdout is exactly one document even for a command that paints text.
-  - `ConsoleProgressReporter` and the logging sink already write to stderr; `--quiet` and `--json` suppress the progress lines.
+  - Text mode: `cliResultText()` renders the message (or the status fallback) followed by one `name: value` line per declared LEAF output, and `cliPrintResult()` writes it to stdout on success and to stderr otherwise. A shaped output has no generic table yet: its command still paints it (`list_*`, `show_render_backends`), and `show_help` still paints its prose - the rendering gap `../design/appfw-command-arguments.md` 2.25 / 9.2 records (backlog T22).
+  - Format mode: `--json` writes one document through `cliPrintResultJson()` to stdout for EVERY status; the process exit code carries the outcome. The human channel is switched OFF (`ConsoleUserIO::setResultEnabled(false)`), so a command body's text reaches neither stream - the document is the run's only answer, and a command that wants a machine answer declares `outputs` (a list whose element is a record for a listing, a record for one row).
+  - `ConsoleProgressReporter` and the logging sink already write to stderr; `--quiet` and `--json` suppress the progress lines. `--quiet` is a log level and does not touch the result channel either way.
 
 ### 2.9 Two execution modes, one command system (G1, G3, G6)
 
@@ -167,7 +167,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 | `-v`, `--version` | product, framework and ABI line, no application |
 | `--list-commands` | command table or JSON |
 | `--list-plugins` | plugin table or JSON |
-| `--json` | one document for a query or a command result; not the REPL |
+| `--json` | one document for a query or a command result, and the human result text is off; not the REPL |
 | `--no-plugins` | product policy disables plugin loading |
 | `--plugins a,b` | product policy allow roots |
 | `--skip-plugin <name>` | run skip list |
@@ -203,7 +203,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 3.1.5 F5 Command dispatch
 
-- **Behaviour**: resolve the command name, build a `CommandAvailabilityContext` with the current document, no view, no `Widgets`/`Render` and the `UserIO` interactive flag, then execute with a `{current document, nullptr}` target. The manager evaluates the command's requirements before the body; the result is printed on stdout (`Success`) or stderr (`Failed` / `InvalidArguments` / `Cancelled` / `NotApplicable`) and mapped to the exit code. The printed block is the message (or a one-line status fallback) followed by one `name: value` line per declared LEAF output (`cliResultText()`), so a command's typed result reaches the shell instead of being dropped; a shaped output (a record or a list) has no text line of its own and is rendered only by the machine document. Under `--json` the same result is one document (`cliResultJson()`: status, message and the declared outputs with their shapes - a list as an array, a record as an object keyed by its declared field names), on stdout for every status. A first argument token `--help` / `-h` is answered by the manager with the generated HELP (`commandHelpText()`: usage, description, arguments, options, outputs) with `Success` and exit 0; `help <command>` reaches the same text through the name entry, and the command never runs.
+- **Behaviour**: resolve the command name, build a `CommandAvailabilityContext` with the current document, no view, no `Widgets`/`Render` and the `UserIO` interactive flag, then execute with a `{current document, nullptr}` target. The manager evaluates the command's requirements before the body; the result is printed on stdout (`Success`) or stderr (`Failed` / `InvalidArguments` / `Cancelled` / `NotApplicable`) and mapped to the exit code. The printed block is the message (or a one-line status fallback) followed by one `name: value` line per declared LEAF output (`cliResultText()`), so a command's typed result reaches the shell instead of being dropped; a shaped output (a record or a list) has no generic text line of its own - `cliResultText` does not render one, and the command paints its table until backlog T22 moves that to the host (2.8, `../design/appfw-command-arguments.md` 2.25). Under `--json` the same result is one document (`cliResultJson()`: status, message and the declared outputs with their shapes - a list as an array, a record as an object keyed by its declared field names), on stdout for every status, and the command's own human text is switched off (§2.8), so the document is the run's only output. A first argument token `--help` / `-h` is answered by the manager with the generated HELP (`commandHelpText()`: usage, description, arguments, options, outputs) with `Success` and exit 0; `help <command>` reaches the same text through the name entry, and the command never runs.
 - **Constraints** (C3, C5): no second command type; `NotApplicable` is not a failure; a static requirement failure runs no body.
 - **Requirements** (R6, R11, R16, R17, R18): `NeedsView` returns 3 (a console host has no view); a document-type command checks the current `typeId()`; a view ability is the command's own check and never reaches a console host; the manager and binding use the same evaluator.
 - **Acceptance** (T5, T6, T17, T18, T19, T27).
@@ -350,8 +350,8 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 ### 6.4 A listing's rows live in its declared result, not in the `--json` text
 
 - How it fails: a consumer (a parent command through `executeChild`, a GUI surface, a host embedding the manager) has no argv and cannot run `--list-plugins`, so it reads the command result; a result that carried only a `count` (or nothing) forced it to parse the human rows, which are text a translation may change.
-- How to detect it: `--json -- list_plugins` answers one document whose only output is a count while the rows sit on stderr as text.
-- How to prevent it: a listing declares its rows as one shaped output (`rows`: a list of records, one per listed row, each record's fields named and typed by the declaration), the command gathers each row once and both paints it and sets it, and `--json` renders the records by the declaration - a list becomes an array, a record an object keyed by its field names. A record or a list is a declared SHAPE, never a kind (`../design/appfw-command-arguments.md` D21); the front end's `--list-plugins --json` document stays the richer diagnostic surface.
+- How to detect it: `--json -- list_plugins` answers one document whose only output is a count while the human rows are the only place the records exist.
+- How to prevent it: a listing declares its rows as one shaped output (`rows`: a list of records, one per listed row, each record's fields named and typed by the declaration), the command gathers each row once and both paints it and sets it, and `--json` renders the records by the declaration - a list becomes an array, a record an object keyed by its field names - while the painted table is not printed at all. A record or a list is a declared SHAPE, never a kind (`../design/appfw-command-arguments.md` D21); the front end's `--list-plugins --json` document stays the richer diagnostic surface.
 
 ### 6.5 The CLI writes the GUI's configuration
 
@@ -385,9 +385,9 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 
 ### 6.10 Command output under `--json`
 
-- How it fails: a command writes through `UserIO` to stdout, so the JSON document has a human prefix or suffix.
-- How to detect it: the first byte is not `{`, or more than one document appears.
-- How to prevent it: `--json` sets `ConsoleUserIO::setResultToStderr()`, so every human text channel moves to stderr; stdout is written only by `cliPrintResultJson()`. A command that wants machine output declares `outputs`; `--json` never turns its text into data.
+- How it fails: a command writes through `UserIO`, so the human answer shares a stream with the document or the reader has to filter it out.
+- How to detect it: the first byte is not `{`, or more than one document appears, or the run prints a table beside the document.
+- How to prevent it: `--json` switches the human result channel OFF (`ConsoleUserIO::setResultEnabled(false)`) and stdout is written only by `cliPrintResultJson()`, so the document is the run's only output - no prefix, no suffix, no shadow copy on stderr. A command that wants a machine answer declares `outputs` (shapes for a row or a list of rows); a command that answers in prose has no machine form and answers with its status only, which is honest rather than a half-protocol.
 
 ### 6.11 A CLI plugin installed in the shared root
 
@@ -435,7 +435,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T12 | `quit` / `exit` / EOF end the REPL with 0; a document that cannot close refuses the exit instead (T28) | `test_cli` REPL case |
 | T13 | `--list-plugins --json` is one valid document with requirements | `test_cli` JSON case |
 | T14 | Windows smoke test sees the version on stdout | CTest with `PASS_REGULAR_EXPRESSION` |
-| T15 | `--json -- list_plugins` is one document whose `rows` output is the listed records (a list of objects keyed by the declared field names, each carrying the stable `state` spelling), with the painted rows still on stderr and no `rows:` line in the text channel | `CliApplicationTest.AListingCommandsJsonDocumentCarriesItsRows`; `CliApplicationTest.AListingCommandKeepsItsRowsInTheTextChannelOnly` |
+| T15 | `--json -- list_plugins` is one document whose `rows` output is the listed records (a list of objects keyed by the declared field names, each carrying the stable `state` spelling), and the run prints no human text on either stream; the text mode still paints the table and adds no `rows:` line | `CliApplicationTest.AListingCommandsJsonDocumentCarriesItsRows`; `CliApplicationTest.AListingCommandKeepsItsRowsInTheTextChannelOnly`; `CliApplicationTest.AJsonRunPrintsNoHumanTextAtAll`; `CliApplicationTest.ATextListingTravelsAsItsDeclaredRows`; `CliApplicationTest.AJsonRunAnswersNoCurrentDocumentAsAnAbsentValue` |
 | T16 | `--no-plugins` lists only host commands | `vntest-cli --no-plugins --list-commands` |
 | T17 | `app_shell` shading is available on any document whose view has a 3D area and `NotApplicable` on a view without one (the command's own check, a failed `gui::View3D` cast) | `AppShellDisplayTest` + `DocumentViewTest` |
 | T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
@@ -452,7 +452,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T29 | `open_document` creates and selects a registered type; `save_document` saves the dispatch target or explains why it cannot; `save_document_as` refuses a type with no save format and answers Cancelled when a non-interactive host cannot ask | `CliApplicationTest.OpenDocument*`, `CliApplicationTest.SaveDocument*`, `CliApplicationTest.ListCommandsShowsTheDocumentCommands` |
 | T30 | `help <command>`, `<command> --help` and `-h` answer the same generated help (usage, description, arguments/options, outputs), from the registration cache | `CliApplicationTest.CommandHelpIsSuccess`, `CliApplicationTest.HelpCommandAnswersTheSameTextAsTheHelpOption`, `CommandArgumentsManagerTest.HelpLineAnswersTheUsageOrTheIndex` |
 | T31 | `--list-commands --json` is versioned (`schema`) and carries each command's `parameter_sets` (kind, position, required, typed default, choices, constraint) and `outputs` | `CliOutputTest.CommandJsonCarriesRequirementsAndAvailability`, `test_cli` schema case |
-| T32 | `--json <command>` prints one document on stdout for every status (declared outputs, declared kinds); a command's `putString` text goes to stderr | `CliOutputTest.ResultJsonUsesTheDeclaredKindsAndOrder`, `meshstudio_cli_convert` JSON case |
+| T32 | `--json <command>` prints one document on stdout for every status (declared outputs, declared kinds) and prints no human text on either stream; a command's `putString` text is off in a format run | `CliOutputTest.ResultJsonUsesTheDeclaredKindsAndOrder`, `meshstudio_cli_convert` JSON case, `CliApplicationTest.AJsonRunPrintsNoHumanTextAtAll` |
 | T33 | An unknown name is `InvalidArguments` at every entry (command, `help <command>`, policy-excluded name), never `Failed` | `CliApplicationTest.UnknownCommandIsAUsageError`, `CommandPolicyTest.*`, `CommandArgumentsManagerTest.HelpLineAnswersTheUsageOrTheIndex` |
 | T34 | A process-level CLI case asserts the exit code and (where a sentence would be the only evidence) the `--json` status, so it passes whatever UI language the machine runs in | `meshstudio_cli_simplify_needs_document` (`MeshstudioNeedsDocument.cmake`: exit 3 plus `"status":"not_applicable"`), the refusal case of `meshstudio_cli_convert` (exit 2 plus `"status":"invalid_arguments"`) |
 
@@ -460,7 +460,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 
 ### 9.1 Current Status
 
-Draft. The `vntest-cli` target, invocation parser, pre-boot answers, queries, command dispatch, REPL, ReadOnly configuration, the host's prompts and SIGINT cancellation are implemented. A result now prints its declared outputs through the shared `cliResultText()` renderer, the REPL refuses a quit that would discard documents (`quit!` forces), and `app_shell`'s `open_document` / `save_document` give the session its open/save loop; `test_cli` and the `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` / `vntest_cli_sigint` CTest smokes pass. The product id is `vntest` and both front ends declare it, so the console half loads the GUI's product tree plus the shared root. The build contract (F8 in `appfw-app-hosts.md`) is implemented: `vn_add_product(VnTestCli CONSOLE NAME vntest-cli)` under the root's `vn_begin_product(vntest)` writes the executable contract, `vn_add_plugin(... PRODUCT vntest)` writes the product domain for `demo_plugin` and `test_plugin`, and the shared identity unit under `src/apps/common` carries the version, links and credits.
+Draft. The `vntest-cli` target, invocation parser, pre-boot answers, queries, command dispatch, REPL, ReadOnly configuration, the host's prompts and SIGINT cancellation are implemented. A result now prints its declared outputs through `cliResultText()`, the REPL refuses a quit that would discard documents (`quit!` forces), and `app_shell`'s `open_document` / `save_document` give the session its open/save loop; `test_cli` and the `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` / `vntest_cli_sigint` CTest smokes pass. The product id is `vntest` and both front ends declare it, so the console half loads the GUI's product tree plus the shared root. The build contract (F8 in `appfw-app-hosts.md`) is implemented: `vn_add_product(VnTestCli CONSOLE NAME vntest-cli)` under the root's `vn_begin_product(vntest)` writes the executable contract, `vn_add_plugin(... PRODUCT vntest)` writes the product domain for `demo_plugin` and `test_plugin`, and the shared identity unit under `src/apps/common` carries the version, links and credits.
 
 ### 9.2 Known Gaps and Backlog
 

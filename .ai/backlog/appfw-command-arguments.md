@@ -7,7 +7,13 @@ drives parsing, defaults and prompting for every carrier, a malformed invocation
 instead of `Failed`, and every result value is checked against the command's declaration before the result
 leaves the manager. What follows is what is still not in the tree.
 
-## 1. Trigger-gated
+## 1. Actionable Now (No Trigger)
+
+| # | Item | What | Trigger | Source |
+|---|---|---|---|---|
+| T22 | One result renderer, and no answer is painted | The human rendering of a result is ONE function in appfw's public surface - the message, then one `name: value` line per leaf output, then a table for a list of records whose headers are the declared field names - called by the CLI's `cliPrintResult` and by the console panel after a dispatch (`VisualUserIO` already holds the result when it appends the message), so the panel shows a declared answer it cannot show today. The six `list_*` commands and `show_render_backends` stop painting their table; `show_help` and `toggle_console_log` move their sentence to `message`; `UserIO::putString` keeps only output that is not a result, and `clear` stays a rendering request. Cost, stated: the generic table replaces a bespoke line, so a phrasing such as `No plugin matches 'x'` is lost or becomes the message. | None - a defect of the result contract: two partial renderers (the CLI's private one and the panel's message-only one) answer one question, and the panel's consumer exists today (`../design/appfw-command-arguments.md` 2.25, 6.17, 9.2). | `../design/appfw-command-arguments.md` 2.25, C16, 6.17, 9.2; `../design/appfw-userio.md` 2.5; `../design/app-vntest-cli.md` 2.8 |
+
+## 2. Trigger-gated
 
 | # | Item | What | Trigger | Source |
 |---|---|---|---|---|

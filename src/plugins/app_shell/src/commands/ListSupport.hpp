@@ -72,12 +72,27 @@ inline vn::appfw::CommandParameterSet filterParameterSet(const String& descripti
 }
 
 /**
- * @brief The shape a `list_*` command declares for its rows: a list whose element is a record of leaf fields.
+ * @brief The shape of one listed row: a record of leaf fields, in the order a row carries them.
+ *
+ * @details
+ * - One field per column, and the first field is the row's subject (its name, number or key); the same record shape
+ *   serves a list of rows and a query that answers one row, so the two cannot state a row two ways.
+ *
+ * @param fields One `(name, kind)` pair per column, in the order a row carries them.
+ * @return The declared record shape.
+ */
+inline vn::appfw::CommandShape rowShape(
+    std::initializer_list<std::pair<vn::String, vn::appfw::CommandParameterKind>> fields)
+{
+    return vn::appfw::CommandShape::record(fields);
+}
+
+/**
+ * @brief The shape a `list_*` command declares for its rows: a list whose element is rowShape()'s record.
  *
  * @details
  * - One row per listed match, and the field order given here IS the order rowValue() must produce, so a listing
  *   states its columns once and its data answer cannot drift from them.
- * - The first field is the row's subject (its name, number or key); the rest are the facts a caller filters on.
  *
  * @param fields One `(name, kind)` pair per column, in the order a row carries them.
  * @return The declared `rows` shape.
@@ -85,7 +100,7 @@ inline vn::appfw::CommandParameterSet filterParameterSet(const String& descripti
 inline vn::appfw::CommandShape rowsShape(
     std::initializer_list<std::pair<vn::String, vn::appfw::CommandParameterKind>> fields)
 {
-    return vn::appfw::CommandShape::list(vn::appfw::CommandShape::record(fields));
+    return vn::appfw::CommandShape::list(rowShape(fields));
 }
 
 /**

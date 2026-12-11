@@ -29,6 +29,8 @@ vn::async::Task<vn::appfw::CommandResult> ToggleConsoleLogCommand::execute(vn::a
     const bool   enabled = !cfg->getBool(key, true);
     cfg->setBool(key, enabled); // 触发 changed，AppShellPlugin 同步 sink 的原子开关
 
+    // The state is already owned by the configuration key (`list_config` reads it); this sentence is its human
+    // presentation, not a second declaration of the fact.
     if (io) {
         io->putString(enabled ? vn::appfw::translate("app_shell", "Logging to the console: on")
                               : vn::appfw::translate("app_shell", "Logging to the console: off"));

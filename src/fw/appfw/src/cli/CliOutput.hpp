@@ -156,8 +156,8 @@ VN_APPFW_API String cliResultJson(const CommandResult& result, std::span<const C
  *
  * @details
  * - Unlike cliPrintResult(), the document goes to stdout for EVERY status: under a format flag the answer is the
- *   document and the exit code carries success or failure. Human text a command painted moves to stderr (see
- *   ConsoleUserIO::setResultToStderr()).
+ *   document and the exit code carries success or failure. The human result channel is off in such a run
+ *   (ConsoleUserIO::setResultEnabled()), so the document is the only answer printed.
  *
  * @param result   Result to write.
  * @param declared Outputs the command declares.

@@ -417,10 +417,11 @@ TEST(CliApplicationTest, AListingCommandsJsonDocumentCarriesItsRows)
     const RunOutcome outcome = runCli({ "--no-config", "--json", "--", "list_plugins" });
     ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
 
-    // Format mode: stdout is exactly one document, and the human rows still reach stderr because they are text.
+    // Format mode: stdout is exactly one document, and the human result channel is OFF, so the painted rows are on no
+    // stream at all - the document is the run's only answer.
     const QJsonObject document = parseJson(outcome.out);
     EXPECT_EQ(document.value("status").toString(), QStringLiteral("success"));
-    EXPECT_NE(outcome.err.find("app_shell"), std::string::npos) << "the painted rows are stderr text";
+    EXPECT_EQ(outcome.err.find("app_shell"), std::string::npos) << "a format run does not print the human rows";
 
     const QJsonArray outputs = document.value("outputs").toArray();
     ASSERT_EQ(outputs.size(), 1);
@@ -436,6 +437,82 @@ TEST(CliApplicationTest, AListingCommandsJsonDocumentCarriesItsRows)
     EXPECT_FALSE(first.value("name").toString().isEmpty());
     EXPECT_FALSE(first.value("state").toString().isEmpty()) << "the record carries the stable state spelling";
     EXPECT_TRUE(first.contains("description"));
+}
+
+TEST(CliApplicationTest, AJsonRunPrintsNoHumanTextAtAll)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    // `show_help` answers in prose - words for a person, not a declared value. A format run switches the human channel
+    // off, so that text reaches neither stream and the document carries only the outcome.
+    const RunOutcome outcome = runCli({ "--no-config", "--json", "--", "show_help" });
+    ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_EQ(outcome.out.find("Vine help"), std::string::npos) << "stdout is the document, and prose is not in it";
+    EXPECT_EQ(outcome.err.find("Vine help"), std::string::npos) << "the human channel is off";
+
+    const QJsonObject document = parseJson(outcome.out);
+    EXPECT_EQ(document.value("status").toString(), QStringLiteral("success"));
+    EXPECT_TRUE(document.value("outputs").toArray().isEmpty());
+
+    // Text mode still paints it: the channel is off only under the format flag.
+    const RunOutcome painted = runCli({ "--no-config", "show_help" });
+    ASSERT_EQ(painted.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(painted.out.find("Vine help"), std::string::npos);
+}
+
+TEST(CliApplicationTest, ATextListingTravelsAsItsDeclaredRows)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome painted = runCli({ "--no-config", "show_render_backends" });
+    ASSERT_EQ(painted.code, static_cast<int>(fw::CliExitCode::Success));
+    const std::size_t newline = painted.out.find('\n');
+    ASSERT_NE(newline, std::string::npos);
+    const std::string first_line = painted.out.substr(0, newline);
+
+    const RunOutcome outcome = runCli({ "--no-config", "--json", "--", "show_render_backends" });
+    ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_EQ(outcome.err.find(first_line), std::string::npos) << "a format run does not paint the listing";
+
+    const QJsonArray outputs = parseJson(outcome.out).value("outputs").toArray();
+    ASSERT_EQ(outputs.size(), 1);
+    const QJsonObject rows_output = outputs.at(0).toObject();
+    EXPECT_EQ(rows_output.value("name").toString(), QStringLiteral("rows"));
+    EXPECT_EQ(rows_output.value("kind").toString(), QStringLiteral("list"));
+
+    const QJsonArray rows = rows_output.value("value").toArray();
+    ASSERT_FALSE(rows.isEmpty()) << "the backend plugin is loaded";
+    EXPECT_TRUE(rows.at(0).toObject().contains("name"));
+    EXPECT_TRUE(rows.at(0).toObject().contains("api")) << "the record keeps the fields apart, not the line's brackets";
+}
+
+TEST(CliApplicationTest, AJsonRunAnswersNoCurrentDocumentAsAnAbsentValue)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome none = runCli({ "--no-config", "--json", "--", "current_document" });
+    ASSERT_EQ(none.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_TRUE(parseJson(none.out).value("outputs").toArray().isEmpty())
+        << "an empty selection is a legal state: the declared value is absent and the status stays success";
+
+    int              save_calls = 0;
+    const RunOutcome with_one   = runCli({ "--no-config", "--json", "--", "current_document" }, [&save_calls](fw::Application& app) {
+        ASSERT_TRUE(installTestDocument(app, true, true, false, save_calls));
+    });
+    ASSERT_EQ(with_one.code, static_cast<int>(fw::CliExitCode::Success));
+
+    const QJsonArray outputs = parseJson(with_one.out).value("outputs").toArray();
+    ASSERT_EQ(outputs.size(), 1);
+    const QJsonObject document = outputs.at(0).toObject();
+    EXPECT_EQ(document.value("name").toString(), QStringLiteral("document"));
+    EXPECT_EQ(document.value("kind").toString(), QStringLiteral("record"));
+
+    const QJsonObject row = document.value("value").toObject();
+    EXPECT_EQ(row.value("number").toInt(), 1);
+    EXPECT_EQ(row.value("title").toString(), QStringLiteral("Test document"));
+    EXPECT_EQ(row.value("type_id").toString(), QStringLiteral("test_document"));
+    EXPECT_EQ(row.value("current").toInt(), 1);
+    EXPECT_TRUE(row.contains("modified")) << "the row carries the same fields list_documents rows do";
 }
 
 TEST(CliApplicationTest, ListDocumentsReportsTheCurrentDocument)

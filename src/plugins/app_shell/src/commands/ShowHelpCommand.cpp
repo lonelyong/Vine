@@ -14,6 +14,8 @@ vn::async::Task<vn::appfw::CommandResult> ShowHelpCommand::execute(vn::appfw::Co
     auto* app = context ? context->application() : nullptr;
     auto* io  = app ? app->userIO() : nullptr;
 
+    // Prose, not a contract: the help is words for a person, so it is painted on the human channel rather than declared
+    // as a value (`G1`); a format run turns that channel off and answers with its status only.
     if (io) {
         io->putString(vn::appfw::translate("app_shell", "Vine help"));
         io->putString(vn::appfw::translate("app_shell", "  Type list_commands to list every command"));

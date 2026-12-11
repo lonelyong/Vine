@@ -110,10 +110,13 @@ void ConsoleUserIO::putString(const String& str)
 
 void ConsoleUserIO::writeLine(const String& str)
 {
+    if (!result_enabled_.load(std::memory_order_relaxed)) {
+        return;
+    }
+
     // The stream is shared: a command writes from whatever thread it resumed on.
     std::lock_guard lock(output_mutex_);
-    std::ostream&     stream = result_to_stderr_.load(std::memory_order_relaxed) ? std::cerr : std::cout;
-    stream << str.as_std_str() << std::endl;
+    std::cout << str.as_std_str() << std::endl;
 }
 
 void ConsoleUserIO::writeProgressLine(const String& str)
@@ -143,17 +146,20 @@ void ConsoleUserIO::setProgressEnabled(bool enabled)
     progress_enabled_.store(enabled, std::memory_order_relaxed);
 }
 
-void ConsoleUserIO::setResultToStderr(bool to_stderr)
+void ConsoleUserIO::setResultEnabled(bool enabled)
 {
-    result_to_stderr_.store(to_stderr, std::memory_order_relaxed);
+    result_enabled_.store(enabled, std::memory_order_relaxed);
 }
 
 void ConsoleUserIO::clear()
 {
+    if (!result_enabled_.load(std::memory_order_relaxed)) {
+        return;
+    }
+
     std::lock_guard lock(output_mutex_);
     // ANSI: clear the screen and move the cursor home.
-    std::ostream& stream = result_to_stderr_.load(std::memory_order_relaxed) ? std::cerr : std::cout;
-    stream << "\033[2J\033[1;1H" << std::flush;
+    std::cout << "\033[2J\033[1;1H" << std::flush;
 }
 
 bool ConsoleUserIO::isInteractive() const

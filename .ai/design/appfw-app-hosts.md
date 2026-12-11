@@ -557,7 +557,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **C6** The CLI target is a console executable on Windows (`WIN32_EXECUTABLE FALSE`).
 - **C7** The plugin output/install directory is computed from the build/install layout, not from an app target.
 - **C8** `argv` tokens enter `CommandArguments` verbatim; only a text line is tokenised.
-- **C9** `--json` writes one document to stdout for a query and for a command run; a command body's human text moves to stderr, and the document carries the declared outputs only (`app-vntest-cli.md` C4, C9).
+- **C9** `--json` writes one document to stdout for a query and for a command run and switches the human result channel off, so the document carries the whole answer: the declared outputs, or the status alone when a command answers in prose (`app-vntest-cli.md` C4, C9).
 - **C10** CLI and GUI share the product data directory by default.
 - **C11** `CommandRequirements` is typed data; no string `when` expression is evaluated.
 - **C12** A dynamic condition - including a target ability the declared facts cannot name - lives in `Command::availability()` or the command body and refuses with `NotApplicable` and a `detail`; an `availability()` override may also name a `CommandAvailabilityReason`.
@@ -692,7 +692,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 - How it fails: `--json` parses a stream where a command printed human text or progress.
 - How to detect it: the output is not one JSON document.
-- How to prevent it: `--json` moves every human text channel to stderr and writes one document for every status; a command's machine payload is its declared `outputs`, never its text.
+- How to prevent it: `--json` switches the human text channel off and writes one document for every status; a command's machine payload is its declared `outputs`, never its text.
 
 ### 6.14 A shared plugin depends on a product plugin
 

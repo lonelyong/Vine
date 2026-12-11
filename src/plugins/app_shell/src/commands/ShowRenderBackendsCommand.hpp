@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <vector>
+
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
@@ -34,6 +36,13 @@ class ShowRenderBackendsCommand : public vn::appfw::Command {
     {
         return vn::appfw::CommandFlags::None;
     }
+
+    /**
+     * @brief Declares the listed backends as `rows`, one record per registered backend.
+     *
+     * @return The `rows` list-of-records output.
+     */
+    std::vector<vn::appfw::CommandOutput> outputs() const override;
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };

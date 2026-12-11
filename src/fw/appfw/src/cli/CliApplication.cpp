@@ -205,12 +205,12 @@ UserIO* CliApplication::createUserIO()
 
     auto* io = new ConsoleUserIO;
     io->setNonInteractive(invocation.non_interactive);
-    // The CLI owns the process streams: a result goes to stdout, a progress line is a diagnostic on stderr. --quiet and
-    // a JSON run suppress the progress lines entirely. Under --json the human result channel moves to stderr too, so
-    // stdout carries exactly one document even when a command body paints text through UserIO.
+    // The CLI owns the process streams: a result goes to stdout, a progress line is a diagnostic on stderr. `--quiet`
+    // and a JSON run suppress the progress lines; a JSON run also switches the human result channel OFF, because its
+    // document is the run's answer - a command that answers in text declares that text as an output instead.
     io->setProgressToStderr(true);
     io->setProgressEnabled(!invocation.quiet && !invocation.json);
-    io->setResultToStderr(invocation.json);
+    io->setResultEnabled(!invocation.json);
     return io;
 }
 

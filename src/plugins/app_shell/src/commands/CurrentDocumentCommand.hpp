@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
@@ -35,6 +37,13 @@ class CurrentDocumentCommand : public vn::appfw::Command {
     {
         return vn::appfw::CommandFlags::None;
     }
+
+    /**
+     * @brief Declares the one row this query answers (`document`), absent when no document is current.
+     *
+     * @return The `document` record, the same fields `list_documents` rows carry.
+     */
+    std::vector<vn::appfw::CommandOutput> outputs() const override;
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
