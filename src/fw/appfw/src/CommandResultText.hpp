@@ -18,9 +18,13 @@ VN_APPFW_NS_BEGIN
  *   states: a leaf as `name: value`; a record as `name:` followed by one `field: value` line per field; a list of
  *   records as a table whose headers are the element's field names; a list of leaves as `name:` and one item per
  *   line. A declared output the result does not carry renders nothing.
+ * - A table carries NO name line: the header row is the declared field names, so the block starts with it. A name is
+ *   printed only where the value cannot state its own subject - a leaf (`name: value`) and a record (`name:` plus its
+ *   fields) - and an output's name is a machine identity (`rows`) that no translation reaches, so it never becomes a
+ *   heading above a table that already titles itself.
  * - An empty list renders nothing, not even its header: a table of no rows is noise, and "none" is a WORD the
  *   command says in `message` (2.25 - the words stay the command's).
- * - A table cell longer than 40 UTF-8 units, or holding a line break, moves out of its column to an indented
+ * - A table cell wider than 40 DISPLAY columns, or holding a line break, moves out of its column to an indented
  *   `field: value` line under its row. That is how a paragraph (a description) stays readable beside the short
  *   facts of the same record, without the declaration having to mark which field is long.
  * - This is the ANSWER only: a frame around it (a status sentence for a run that says nothing, a translated

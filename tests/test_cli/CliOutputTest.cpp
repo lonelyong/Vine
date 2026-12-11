@@ -330,9 +330,9 @@ TEST(CliOutputTest, ResultTextRendersAListOfRecordsAsATable)
     };
 
     // The headers are the DECLARED field names, and the columns are as wide as their content: one table for every
-    // list of records, whatever the subject.
+    // list of records, whatever the subject. The output's name is not a heading - the table titles itself.
     EXPECT_EQ(vn::appfw::commandResultText(result, declared).as_std_str(),
-              "rows:\n  NAME       STATE\n  app_shell  loaded\n  demo       discovered\n");
+              "NAME       STATE\napp_shell  loaded\ndemo       discovered\n");
 }
 
 TEST(CliOutputTest, ResultTextAlignsByDisplayWidthNotByBytes)
@@ -353,7 +353,7 @@ TEST(CliOutputTest, ResultTextAlignsByDisplayWidthNotByBytes)
     // "演示" is two display columns per character, so the STATE column starts at the same place on both rows; a byte
     // count would push the Chinese row one column right.
     EXPECT_EQ(vn::appfw::commandResultText(result, declared).as_std_str(),
-              "rows:\n  NAME  STATE\n  app   loaded\n  演示  loaded\n");
+              "NAME  STATE\napp   loaded\n演示  loaded\n");
 }
 
 TEST(CliOutputTest, ResultTextMovesALongCellUnderItsOwnRow)
@@ -374,7 +374,7 @@ TEST(CliOutputTest, ResultTextMovesALongCellUnderItsOwnRow)
     // A value too wide for a column leaves it and is printed under its row: the short facts stay in a table, and the
     // paragraph stays readable.
     EXPECT_EQ(vn::appfw::commandResultText(result, declared).as_std_str(),
-              std::string("rows:\n  NAME\n  app_shell\n    description: ") + description.as_std_str() + "\n");
+              std::string("NAME\napp_shell\n  description: ") + description.as_std_str() + "\n");
 }
 
 TEST(CliOutputTest, ResultTextRendersAnEmptyListAsNothing)

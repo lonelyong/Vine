@@ -332,6 +332,13 @@ String commandResultText(const CommandResult& result, std::span<const CommandOut
             if (items == nullptr || items->empty()) {
                 continue;
             }
+            // A TABLE STATES ITS OWN SUBJECT: its header row is the declared field names, so the output's name (a
+            // machine identity such as `rows`, which no translation reaches) is not printed above it. A leaf or a
+            // record keeps its name, because that line is the only label such a value has.
+            if (output.shape.children.front().kind == CommandShape::Kind::Record) {
+                appendSequence(out, output.shape, *items, std::string{});
+                continue;
+            }
         }
 
         appendField(out, output.name, output.shape, *value, std::string{});

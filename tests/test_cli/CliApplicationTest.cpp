@@ -411,7 +411,9 @@ TEST(CliApplicationTest, AListingCommandRendersItsRowsAsATable)
     EXPECT_NE(plugins.out.find("NAME"), std::string::npos) << "the header is the declared field's name";
     EXPECT_NE(plugins.out.find("description:"), std::string::npos)
         << "a description is too wide for a column and is printed under its row";
-    EXPECT_EQ(plugins.out.find("\nrows: "), std::string::npos) << "the table IS the rendering, not a second copy of it";
+    EXPECT_EQ(plugins.out.rfind("NAME", 0), 0) << "the table's own header starts the block";
+    EXPECT_EQ(plugins.out.find("rows:"), std::string::npos)
+        << "the table IS the rendering: an output's name is never a heading above it";
     EXPECT_TRUE(plugins.err.empty()) << "a declared answer needs no painted rows on stderr";
 }
 

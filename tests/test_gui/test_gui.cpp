@@ -12473,6 +12473,7 @@ TEST(UserIOTest, ADeclaredTableReachesTheConsolePanel)
     const QString shown = output->toPlainText();
     EXPECT_TRUE(shown.contains(QStringLiteral("NAME"))) << "表头来自声明的字段名";
     EXPECT_TRUE(shown.contains(QStringLiteral("loaded"))) << "行来自声明的记录";
+    EXPECT_FALSE(shown.contains(QStringLiteral("rows:"))) << "表格自带表头，输出名不是标题";
 
     bindConsole(app, nullptr);
 }
