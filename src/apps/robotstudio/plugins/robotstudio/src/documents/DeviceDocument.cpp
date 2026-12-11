@@ -35,7 +35,7 @@ kit::EditResult DeviceDocument::reload()
     if (!source().valid()) {
         return { false, false, vn::String(u8"the document has no source to reload from") };
     }
-    robotstudio::kit::DeviceRead read = robotstudio::kit::readDeviceFile(vn::appfw::fileSourcePath(source()));
+    robotstudio::kit::DeviceReadResult read = robotstudio::kit::readDeviceFile(vn::appfw::fileSourcePath(source()));
     if (read.device == nullptr) {
         return { false, false, std::move(read.reason) };
     }

@@ -43,7 +43,7 @@ std::vector<vn::appfw::CommandParameterSet> OpenDeviceCommand::parameterSets() c
 
 vn::async::Task<vn::appfw::CommandResult> OpenDeviceCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    co_return co_await detail::openRobotFile<robotstudio::kit::DeviceRead>(
+    co_return co_await detail::openRobotFile<robotstudio::kit::DeviceReadResult>(
       context,
       detail::OpenFileWords{
         .missing_input = vn::appfw::translate("robotstudio", "open_device needs an input path"),
@@ -55,7 +55,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenDeviceCommand::execute(vn::appfw::
       [](const std::filesystem::path& path, vn::progress::ProgressRange progress) {
           return robotstudio::kit::readDeviceFile(path, std::move(progress));
       },
-      [](robotstudio::kit::DeviceRead& read, const std::filesystem::path& path) -> std::unique_ptr<vn::Object> {
+      [](robotstudio::kit::DeviceReadResult& read, const std::filesystem::path& path) -> std::unique_ptr<vn::Object> {
           if (read.device == nullptr) {
               return nullptr;
           }

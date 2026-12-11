@@ -81,7 +81,7 @@ std::unique_ptr<vn::robotics::workcell::Device> newScanner(const vn::String& nam
 /// Appends one camera/projector mount (a link on a FIXED joint) to a scanner and installs the result.
 void appendMount(vn::robotics::workcell::Device& scanner, const vn::String& name)
 {
-    robotstudio::kit::DefinitionEdit edit =
+    robotstudio::kit::DefinitionEditResult edit =
       robotstudio::kit::addLink(scanner, { .name = name, .parent = vn::String(robotstudio::kit::kBaseLinkName) });
     ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
     scanner.init(std::move(edit.definition));
@@ -96,7 +96,7 @@ void appendMount(vn::robotics::workcell::Device& scanner, const vn::String& name
  * @param z    Depth; ignored by a cylinder or a sphere.
  * @return The build; a rejected dimension leaves no shape.
  */
-robotstudio::kit::ShapeBuild primitiveShape(const vn::Type* type, double x, double y = 0.0, double z = 0.0)
+robotstudio::kit::ShapeBuildResult primitiveShape(const vn::Type* type, double x, double y = 0.0, double z = 0.0)
 {
     robotstudio::kit::GeometrySource source;
     source.type    = type;
@@ -606,7 +606,7 @@ TEST(RobotStudioKitTest, ALinkCollisionBodyIsCreatedFromOnePrimitiveAndRemovedBy
 {
     auto device = newRobot(vn::String(u8"robot"));
 
-    const robotstudio::kit::ShapeBuild box = primitiveShape(vn::models::Box::desc(), 120.0, 60.0, 30.0);
+    const robotstudio::kit::ShapeBuildResult box = primitiveShape(vn::models::Box::desc(), 120.0, 60.0, 30.0);
     ASSERT_TRUE(box) << box.reason.as_std_str();
 
     robotstudio::kit::GeometryPlacement placement;
@@ -648,13 +648,13 @@ TEST(RobotStudioKitTest, ALinkCollisionBodyIsCreatedFromOnePrimitiveAndRemovedBy
     device->init(std::move(removed_visual.definition));
     EXPECT_TRUE(device->links().front()->visuals().empty());
 
-    const robotstudio::kit::ShapeBuild cylinder = primitiveShape(vn::models::Cylinder::desc(), 30.0, 200.0);
+    const robotstudio::kit::ShapeBuildResult cylinder = primitiveShape(vn::models::Cylinder::desc(), 30.0, 200.0);
     ASSERT_TRUE(cylinder) << cylinder.reason.as_std_str();
     auto cylinder_edit = robotstudio::kit::addLinkCollision(*device, vn::String(u8"base"), cylinder.shape, {});
     ASSERT_NE(nullptr, cylinder_edit.definition.get()) << cylinder_edit.reason.as_std_str();
     device->init(std::move(cylinder_edit.definition));
 
-    const robotstudio::kit::ShapeBuild sphere = primitiveShape(vn::models::Sphere::desc(), 25.0);
+    const robotstudio::kit::ShapeBuildResult sphere = primitiveShape(vn::models::Sphere::desc(), 25.0);
     ASSERT_TRUE(sphere) << sphere.reason.as_std_str();
     auto sphere_edit = robotstudio::kit::addLinkCollision(*device, vn::String(u8"base"), sphere.shape, {});
     ASSERT_NE(nullptr, sphere_edit.definition.get()) << sphere_edit.reason.as_std_str();
@@ -670,7 +670,7 @@ TEST(RobotStudioKitTest, ALinkCollisionBodyIsCreatedFromOnePrimitiveAndRemovedBy
     EXPECT_FALSE(unknown.reason.empty());
 
     // A dimension the row reads must be positive; the build is the one place that refuses it.
-    const robotstudio::kit::ShapeBuild flat = primitiveShape(vn::models::Box::desc(), 10.0, 0.0, 10.0);
+    const robotstudio::kit::ShapeBuildResult flat = primitiveShape(vn::models::Box::desc(), 10.0, 0.0, 10.0);
     EXPECT_FALSE(flat) << "a dimension the shape reads must be positive";
     EXPECT_FALSE(flat.reason.empty());
 
@@ -701,7 +701,7 @@ TEST(RobotStudioKitTest, ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefuse
     part->visuals().push_back(visual);
     ASSERT_TRUE(robotstudio::kit::addRigidObject(*cell, std::move(part)).ok);
 
-    const robotstudio::kit::ShapeBuild cylinder = primitiveShape(vn::models::Cylinder::desc(), 20.0, 100.0);
+    const robotstudio::kit::ShapeBuildResult cylinder = primitiveShape(vn::models::Cylinder::desc(), 20.0, 100.0);
     ASSERT_TRUE(cylinder) << cylinder.reason.as_std_str();
 
     const auto added =
@@ -715,7 +715,7 @@ TEST(RobotStudioKitTest, ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefuse
     EXPECT_EQ(vn::models::ShapeType::Cylinder, object->collisions().front().shape()->shapeType());
 
     // The visual slot is the same rule: one shape and placement, appended to the other list.
-    const robotstudio::kit::ShapeBuild box = primitiveShape(vn::models::Box::desc(), 50.0, 50.0, 50.0);
+    const robotstudio::kit::ShapeBuildResult box = primitiveShape(vn::models::Box::desc(), 50.0, 50.0, 50.0);
     ASSERT_TRUE(box) << box.reason.as_std_str();
     const auto visual_added = robotstudio::kit::addObjectVisual(*cell, vn::String(u8"part"), box.shape, {});
     ASSERT_TRUE(visual_added.ok) << visual_added.reason.as_std_str();
@@ -754,8 +754,8 @@ TEST(RobotStudioKitTest, AReplacedBodyKeepsItsRowAndAVisualKeepsItsMaterial)
     // A DEVICE whose base link carries two collision bodies and one visual bound to the library's `red`: a replacement
     // has a neighbour to keep in place and a material to keep bound.
     auto device = deviceWithMaterials();
-    const robotstudio::kit::ShapeBuild box    = primitiveShape(vn::models::Box::desc(), 100.0, 60.0, 40.0);
-    const robotstudio::kit::ShapeBuild sphere = primitiveShape(vn::models::Sphere::desc(), 25.0);
+    const robotstudio::kit::ShapeBuildResult box    = primitiveShape(vn::models::Box::desc(), 100.0, 60.0, 40.0);
+    const robotstudio::kit::ShapeBuildResult sphere = primitiveShape(vn::models::Sphere::desc(), 25.0);
     ASSERT_TRUE(box) << box.reason.as_std_str();
     ASSERT_TRUE(sphere) << sphere.reason.as_std_str();
 
@@ -775,7 +775,7 @@ TEST(RobotStudioKitTest, AReplacedBodyKeepsItsRowAndAVisualKeepsItsMaterial)
     placement.offset_mm    = vn::math::Vec3d(10.0, 0.0, 0.0);
     placement.rotation_deg = vn::math::Vec3d(0.0, 0.0, 45.0);
 
-    const robotstudio::kit::ShapeBuild taller = primitiveShape(vn::models::Box::desc(), 200.0, 30.0, 10.0);
+    const robotstudio::kit::ShapeBuildResult taller = primitiveShape(vn::models::Box::desc(), 200.0, 30.0, 10.0);
     ASSERT_TRUE(taller) << taller.reason.as_std_str();
 
     auto replaced = robotstudio::kit::setLinkCollision(*device, vn::String(u8"base"), 0, taller.shape, placement);
@@ -835,9 +835,9 @@ TEST(RobotStudioKitTest, ASceneObjectBodyIsReplacedInPlace)
     part->visuals().push_back(visual);
     ASSERT_TRUE(robotstudio::kit::addRigidObject(*cell, std::move(part)).ok);
 
-    const robotstudio::kit::ShapeBuild cylinder = primitiveShape(vn::models::Cylinder::desc(), 20.0, 100.0);
-    const robotstudio::kit::ShapeBuild box      = primitiveShape(vn::models::Box::desc(), 50.0, 40.0, 30.0);
-    const robotstudio::kit::ShapeBuild sphere   = primitiveShape(vn::models::Sphere::desc(), 12.0);
+    const robotstudio::kit::ShapeBuildResult cylinder = primitiveShape(vn::models::Cylinder::desc(), 20.0, 100.0);
+    const robotstudio::kit::ShapeBuildResult box      = primitiveShape(vn::models::Box::desc(), 50.0, 40.0, 30.0);
+    const robotstudio::kit::ShapeBuildResult sphere   = primitiveShape(vn::models::Sphere::desc(), 12.0);
     ASSERT_TRUE(cylinder) << cylinder.reason.as_std_str();
     ASSERT_TRUE(box) << box.reason.as_std_str();
     ASSERT_TRUE(sphere) << sphere.reason.as_std_str();
@@ -972,7 +972,7 @@ TEST(RobotStudioKitTest, AMetadataEditStoresEveryFieldAndDetectsANoOp)
     metadata.modified_time      = vn::String(u8"2026-12-10T10:00:00Z");
     metadata.ik_solver_type     = vn::robotics::kinematics::IKSolverType::None;
 
-    robotstudio::kit::DefinitionEdit edit = robotstudio::kit::setMetadata(*device, metadata);
+    robotstudio::kit::DefinitionEditResult edit = robotstudio::kit::setMetadata(*device, metadata);
     ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
     EXPECT_TRUE(edit.changed);
     device->init(std::move(edit.definition));
@@ -990,7 +990,7 @@ TEST(RobotStudioKitTest, AMetadataEditStoresEveryFieldAndDetectsANoOp)
     EXPECT_TRUE(stored.modified_time == metadata.modified_time) << "a timestamp the caller states is content too";
     EXPECT_EQ(vn::robotics::kinematics::IKSolverType::None, stored.ik_solver_type);
 
-    const robotstudio::kit::DefinitionEdit again = robotstudio::kit::setMetadata(*device, metadata);
+    const robotstudio::kit::DefinitionEditResult again = robotstudio::kit::setMetadata(*device, metadata);
     ASSERT_NE(nullptr, again.definition.get()) << again.reason.as_std_str();
     EXPECT_FALSE(again.changed) << "re-stating the metadata is not an edit";
 }
@@ -1004,7 +1004,7 @@ TEST(RobotStudioKitTest, ARecordedIkSolverIsAppliedWhenADefinitionIsInstalled)
 
     vn::robotics::workcell::DeviceMetadata metadata = device->metadata();
     metadata.ik_solver_type                         = vn::robotics::kinematics::IKSolverType::Pieper;
-    robotstudio::kit::DefinitionEdit edit           = robotstudio::kit::setMetadata(*device, metadata);
+    robotstudio::kit::DefinitionEditResult edit           = robotstudio::kit::setMetadata(*device, metadata);
     ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
     device->init(std::move(edit.definition));
 
@@ -1018,7 +1018,7 @@ TEST(RobotStudioKitTest, ARecordedIkSolverIsAppliedWhenADefinitionIsInstalled)
     // iterative solver is the model's answer (the same rule the loader has always applied).
     auto fixed = deviceWithChain();
     metadata.ik_solver_type = vn::robotics::kinematics::IKSolverType::Pieper;
-    robotstudio::kit::DefinitionEdit fallback = robotstudio::kit::setMetadata(*fixed, metadata);
+    robotstudio::kit::DefinitionEditResult fallback = robotstudio::kit::setMetadata(*fixed, metadata);
     ASSERT_NE(nullptr, fallback.definition.get()) << fallback.reason.as_std_str();
     fixed->init(std::move(fallback.definition));
     ASSERT_NE(nullptr, fixed->kinematics());
@@ -1033,20 +1033,20 @@ TEST(RobotStudioKitTest, AdditionalParametersAreWrittenAsOneMapAndAnEmptyKeyIsRe
         { vn::String(u8"vendor"), vn::String(u8"acme") },
         { vn::String(u8"calibration_date"), vn::String(u8"2026-12-10") },
     };
-    robotstudio::kit::DefinitionEdit edit = robotstudio::kit::setAdditionalParameters(*device, parameters);
+    robotstudio::kit::DefinitionEditResult edit = robotstudio::kit::setAdditionalParameters(*device, parameters);
     ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
     EXPECT_TRUE(edit.changed);
     device->init(std::move(edit.definition));
     ASSERT_EQ(2u, device->additionalParameters().size());
     EXPECT_TRUE(device->additionalParameters().at(vn::String(u8"vendor")) == vn::String(u8"acme"));
 
-    const robotstudio::kit::DefinitionEdit again = robotstudio::kit::setAdditionalParameters(*device, parameters);
+    const robotstudio::kit::DefinitionEditResult again = robotstudio::kit::setAdditionalParameters(*device, parameters);
     ASSERT_NE(nullptr, again.definition.get()) << again.reason.as_std_str();
     EXPECT_FALSE(again.changed) << "re-stating the map is not an edit";
 
     // The file writes each entry as `<string name="..."/>`, so an unnamed one cannot be represented.
     vn::robotics::workcell::DeviceData::AdditionalParameters unnamed{ { vn::String{}, vn::String(u8"value") } };
-    const robotstudio::kit::DefinitionEdit refusal = robotstudio::kit::setAdditionalParameters(*device, unnamed);
+    const robotstudio::kit::DefinitionEditResult refusal = robotstudio::kit::setAdditionalParameters(*device, unnamed);
     EXPECT_EQ(nullptr, refusal.definition.get());
     EXPECT_FALSE(refusal.reason.empty());
     EXPECT_EQ(2u, device->additionalParameters().size()) << "a refused edit changes nothing";
@@ -2018,7 +2018,7 @@ TEST(RobotStudioKitTest, AScannerPackageRoundTripsItsRig)
     const robotstudio::kit::SaveResult saved = robotstudio::kit::saveDeviceFile(*device, package);
     ASSERT_TRUE(saved.ok) << saved.reason.as_std_str();
 
-    const robotstudio::kit::DeviceRead read = robotstudio::kit::readDeviceFile(package);
+    const robotstudio::kit::DeviceReadResult read = robotstudio::kit::readDeviceFile(package);
     ASSERT_NE(nullptr, read.device.get()) << read.reason.as_std_str();
     EXPECT_EQ(vn::robotics::workcell::DeviceKind::Scanner, read.device->deviceKind());
     EXPECT_TRUE(robotstudio::kit::isScanner(*read.device));

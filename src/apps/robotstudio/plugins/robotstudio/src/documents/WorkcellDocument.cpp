@@ -31,7 +31,7 @@ kit::EditResult WorkcellDocument::reload()
     if (!source().valid()) {
         return { false, false, vn::String(u8"the document has no source to reload from") };
     }
-    robotstudio::kit::WorkcellRead read = robotstudio::kit::readWorkcellFile(vn::appfw::fileSourcePath(source()));
+    robotstudio::kit::WorkcellReadResult read = robotstudio::kit::readWorkcellFile(vn::appfw::fileSourcePath(source()));
     if (read.workcell == nullptr) {
         return { false, false, std::move(read.reason) };
     }

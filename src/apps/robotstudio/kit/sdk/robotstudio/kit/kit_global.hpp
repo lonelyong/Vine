@@ -16,8 +16,8 @@
  * @brief The kit's ABI revision: a consumer compiled against a different one must be rebuilt.
  *
  * @details
- * - Bumped by a change a compiler cannot absorb from the header alone: a signature, a struct's layout (`DeviceRead`,
- *   `WorkcellRead`, `SaveResult`, `EditResult`, `DeviceSummary`, `SceneSummary`, `LinkSpec`, `DefinitionEdit`,
+ * - Bumped by a change a compiler cannot absorb from the header alone: a signature, a struct's layout (`DeviceReadResult`,
+ *   `WorkcellReadResult`, `SaveResult`, `EditResult`, `DeviceSummary`, `SceneSummary`, `LinkSpec`, `DefinitionEditResult`,
  *   `JointSpec`, `DeviceKindInfo`) or an enum's width. Adding a function does not bump it: an old consumer never
  *   calls one it does not know; adding a field to a struct it already passes or returns does.
  * - 3u replaced `createDevice(name)` with the kind catalogue (`DeviceKindInfo`, `deviceKinds()`, `findDeviceKind()`):

@@ -43,7 +43,7 @@ std::vector<vn::appfw::CommandParameterSet> OpenSceneCommand::parameterSets() co
 
 vn::async::Task<vn::appfw::CommandResult> OpenSceneCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    co_return co_await detail::openRobotFile<robotstudio::kit::WorkcellRead>(
+    co_return co_await detail::openRobotFile<robotstudio::kit::WorkcellReadResult>(
       context,
       detail::OpenFileWords{
         .missing_input = vn::appfw::translate("robotstudio", "open_scene needs an input path"),
@@ -55,7 +55,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenSceneCommand::execute(vn::appfw::C
       [](const std::filesystem::path& path, vn::progress::ProgressRange progress) {
           return robotstudio::kit::readWorkcellFile(path, std::move(progress));
       },
-      [](robotstudio::kit::WorkcellRead& read, const std::filesystem::path& path) -> std::unique_ptr<vn::Object> {
+      [](robotstudio::kit::WorkcellReadResult& read, const std::filesystem::path& path) -> std::unique_ptr<vn::Object> {
           if (read.workcell == nullptr) {
               return nullptr;
           }

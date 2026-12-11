@@ -107,7 +107,7 @@ vn::async::Task<vn::appfw::CommandResult> AddRigidObjectCommand::execute(vn::app
 
     auto       root  = vn::appfw::beginOperationProgress(progress, label);
     auto       stage = vn::appfw::workerStage(root);
-    robotstudio::kit::RigidObjectRead read;
+    robotstudio::kit::RigidObjectReadResult read;
     try {
         read = co_await vn::appfw::runOnWorker(progress, std::move(stage), label, [path, name](vn::progress::ProgressRange read_progress) {
             return robotstudio::kit::readRigidObject(path, name, std::move(read_progress));

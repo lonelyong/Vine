@@ -94,7 +94,7 @@ concept ReadWithReason = requires(const Read& read) { read.reason; };
  *   then carries the read's own reason (a generic sentence only when it stated none). The payload's runtime type is
  *   what `DocumentManager::open()` resolves through the openers `installRobotStudioOpeners()` registered.
  *
- * @tparam Read           The kit's read result (`kit::DeviceRead` / `kit::WorkcellRead`).
+ * @tparam Read           The kit's read result (`kit::DeviceReadResult` / `kit::WorkcellReadResult`).
  * @tparam ReadFunction   `(const std::filesystem::path&, vn::progress::ProgressRange) -> Read`.
  * @tparam PayloadFunction `(Read&, const std::filesystem::path&) -> std::unique_ptr<vn::Object>`; null refuses.
  *

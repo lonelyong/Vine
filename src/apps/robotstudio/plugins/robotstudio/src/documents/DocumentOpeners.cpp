@@ -29,7 +29,7 @@ vn::String displayNameOf(const std::filesystem::path& path)
 
 vn::appfw::Document* openDeviceFilePayload(const DeviceFilePayload& payload)
 {
-    robotstudio::kit::DeviceRead read = robotstudio::kit::readDeviceFile(payload.path);
+    robotstudio::kit::DeviceReadResult read = robotstudio::kit::readDeviceFile(payload.path);
     if (read.device == nullptr) {
         VN_LOGW("robotstudio: could not open a device: {}", read.reason.as_std_str());
         return nullptr;
@@ -48,7 +48,7 @@ vn::appfw::Document* openLoadedDevicePayload(const LoadedDevicePayload& payload)
 
 vn::appfw::Document* openWorkcellFilePayload(const WorkcellFilePayload& payload)
 {
-    robotstudio::kit::WorkcellRead read = robotstudio::kit::readWorkcellFile(payload.path);
+    robotstudio::kit::WorkcellReadResult read = robotstudio::kit::readWorkcellFile(payload.path);
     if (read.workcell == nullptr) {
         VN_LOGW("robotstudio: could not open a workcell: {}", read.reason.as_std_str());
         return nullptr;

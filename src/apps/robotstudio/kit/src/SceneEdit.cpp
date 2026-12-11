@@ -120,7 +120,7 @@ EditResult addCoordinate(vn::robotics::workcell::Workcell& cell, const vn::Strin
     return { true, true, {} };
 }
 
-RigidObjectRead readRigidObject(const std::filesystem::path& path, const vn::String& name, vn::progress::ProgressRange progress)
+RigidObjectReadResult readRigidObject(const std::filesystem::path& path, const vn::String& name, vn::progress::ProgressRange progress)
 {
     if (path.empty()) {
         return { nullptr, vn::String(u8"no mesh file was named") };
@@ -128,7 +128,7 @@ RigidObjectRead readRigidObject(const std::filesystem::path& path, const vn::Str
 
     // ONE MESH DOOR: the geometry row and this reader ask the same function, so the formats, the unit scaling and the
     // error sentence are stated once (`G1`).
-    const ShapeBuild built = readShapeFile(vn::String(path.u8string()), std::move(progress));
+    const ShapeBuildResult built = readShapeFile(vn::String(path.u8string()), std::move(progress));
     if (!built) {
         return { nullptr, built.reason };
     }
@@ -145,7 +145,7 @@ RigidObjectRead readRigidObject(const std::filesystem::path& path, const vn::Str
 EditResult addRigidObjectFromFile(vn::robotics::workcell::Workcell& cell, const std::filesystem::path& path, const vn::String& name,
                                   vn::raw_ptr<vn::robotics::kinematics::Frame> parent, vn::progress::ProgressRange progress)
 {
-    RigidObjectRead read = readRigidObject(path, name, std::move(progress));
+    RigidObjectReadResult read = readRigidObject(path, name, std::move(progress));
     if (read.object == nullptr) {
         return { false, false, std::move(read.reason) };
     }

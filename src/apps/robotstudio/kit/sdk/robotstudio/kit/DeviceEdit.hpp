@@ -88,7 +88,7 @@ struct ROBOTSTUDIO_KIT_API LinkSpec {
  *   replace every frame and dirty the document for nothing (`G3`, `G10`).
  * - `reason` is a complete English sentence when `definition` is null, and empty otherwise.
  */
-struct ROBOTSTUDIO_KIT_API DefinitionEdit {
+struct ROBOTSTUDIO_KIT_API DefinitionEditResult {
     /// The new definition, or null when the edit refused.
     std::unique_ptr<vn::robotics::workcell::DeviceData> definition;
     /// true when `definition` differs from the live definition; false for a no-op or a refusal.
@@ -145,7 +145,7 @@ struct ROBOTSTUDIO_KIT_API JointSpec {
  * @param spec   The link, its parent and the joint that carries it.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit addLink(const vn::robotics::workcell::Device& device, const LinkSpec& spec);
+ROBOTSTUDIO_KIT_API DefinitionEditResult addLink(const vn::robotics::workcell::Device& device, const LinkSpec& spec);
 
 /**
  * @brief Reads one joint's editable state, including the pose the UI shows as XYZ + RPY.
@@ -180,7 +180,7 @@ ROBOTSTUDIO_KIT_API JointSpec jointSpec(const vn::robotics::workcell::Joint& joi
  * @param spec       The new editable state.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit setJoint(const vn::robotics::workcell::Device& device, const vn::String& joint_name,
+ROBOTSTUDIO_KIT_API DefinitionEditResult setJoint(const vn::robotics::workcell::Device& device, const vn::String& joint_name,
                                             const JointSpec& spec);
 
 /**
@@ -197,7 +197,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit setJoint(const vn::robotics::workcell::Device
  * @param new_name  The new name; non-empty and unused.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit renameLink(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+ROBOTSTUDIO_KIT_API DefinitionEditResult renameLink(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                                               const vn::String& new_name);
 
 /**
@@ -213,7 +213,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit renameLink(const vn::robotics::workcell::Devi
  * @param link_name The link to remove.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit removeLink(const vn::robotics::workcell::Device& device, const vn::String& link_name);
+ROBOTSTUDIO_KIT_API DefinitionEditResult removeLink(const vn::robotics::workcell::Device& device, const vn::String& link_name);
 
 /**
  * @brief Moves one link under another parent by re-pointing the joint that carries it.
@@ -234,7 +234,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit removeLink(const vn::robotics::workcell::Devi
  * @param parent_name The link that becomes its parent; must exist and must not sit below it.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit setLinkParent(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+ROBOTSTUDIO_KIT_API DefinitionEditResult setLinkParent(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                                                  const vn::String& parent_name);
 
 /**
@@ -255,7 +255,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit setLinkParent(const vn::robotics::workcell::D
  * @param metadata The complete metadata to store.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit setMetadata(const vn::robotics::workcell::Device& device,
+ROBOTSTUDIO_KIT_API DefinitionEditResult setMetadata(const vn::robotics::workcell::Device& device,
                                                const vn::robotics::workcell::DeviceMetadata& metadata);
 
 /**
@@ -273,7 +273,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit setMetadata(const vn::robotics::workcell::Dev
  * @param parameters The complete key/value map to store; a key must be non-empty.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit setAdditionalParameters(
+ROBOTSTUDIO_KIT_API DefinitionEditResult setAdditionalParameters(
   const vn::robotics::workcell::Device& device, const vn::robotics::workcell::DeviceData::AdditionalParameters& parameters);
 
 /**
@@ -296,7 +296,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit setAdditionalParameters(
  * @param placement Where it sits in the link's base frame.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit addLinkCollision(const vn::robotics::workcell::Device& device,
+ROBOTSTUDIO_KIT_API DefinitionEditResult addLinkCollision(const vn::robotics::workcell::Device& device,
                                                     const vn::String& link_name,
                                                     const vn::intrusive_ptr<vn::models::Shape>& shape,
                                                     const GeometryPlacement& placement);
@@ -316,7 +316,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit addLinkCollision(const vn::robotics::workcell
  * @param placement Where it sits in the link's base frame.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit addLinkVisual(const vn::robotics::workcell::Device& device,
+ROBOTSTUDIO_KIT_API DefinitionEditResult addLinkVisual(const vn::robotics::workcell::Device& device,
                                                  const vn::String& link_name,
                                                  const vn::intrusive_ptr<vn::models::Shape>& shape,
                                                  const GeometryPlacement& placement);
@@ -335,7 +335,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit addLinkVisual(const vn::robotics::workcell::D
  * @param collision_index The geometry's index in the link's collision list.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit removeLinkCollision(const vn::robotics::workcell::Device& device,
+ROBOTSTUDIO_KIT_API DefinitionEditResult removeLinkCollision(const vn::robotics::workcell::Device& device,
                                                        const vn::String& link_name, std::size_t collision_index);
 
 /**
@@ -349,7 +349,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit removeLinkCollision(const vn::robotics::workc
  * @param visual_index The geometry's index in the link's visual list.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit removeLinkVisual(const vn::robotics::workcell::Device& device,
+ROBOTSTUDIO_KIT_API DefinitionEditResult removeLinkVisual(const vn::robotics::workcell::Device& device,
                                                     const vn::String& link_name, std::size_t visual_index);
 
 /**
@@ -371,7 +371,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit removeLinkVisual(const vn::robotics::workcell
  * @param placement       The geometry's placement in the link's base frame.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit setLinkCollision(const vn::robotics::workcell::Device& device,
+ROBOTSTUDIO_KIT_API DefinitionEditResult setLinkCollision(const vn::robotics::workcell::Device& device,
                                                     const vn::String& link_name, std::size_t collision_index,
                                                     const vn::intrusive_ptr<vn::models::Shape>& shape,
                                                     const GeometryPlacement& placement);
@@ -391,7 +391,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit setLinkCollision(const vn::robotics::workcell
  * @param placement    The geometry's placement in the link's base frame.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit setLinkVisual(const vn::robotics::workcell::Device& device,
+ROBOTSTUDIO_KIT_API DefinitionEditResult setLinkVisual(const vn::robotics::workcell::Device& device,
                                                  const vn::String& link_name, std::size_t visual_index,
                                                  const vn::intrusive_ptr<vn::models::Shape>& shape,
                                                  const GeometryPlacement& placement);
@@ -425,7 +425,7 @@ struct ROBOTSTUDIO_KIT_API MaterialSpec {
  * @param spec   The material's name and colour.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit addMaterial(const vn::robotics::workcell::Device& device, const MaterialSpec& spec);
+ROBOTSTUDIO_KIT_API DefinitionEditResult addMaterial(const vn::robotics::workcell::Device& device, const MaterialSpec& spec);
 
 /**
  * @brief Removes one material from a device's material library.
@@ -438,7 +438,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit addMaterial(const vn::robotics::workcell::Dev
  * @param name   The material to remove.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit removeMaterial(const vn::robotics::workcell::Device& device, const vn::String& name);
+ROBOTSTUDIO_KIT_API DefinitionEditResult removeMaterial(const vn::robotics::workcell::Device& device, const vn::String& name);
 
 /**
  * @brief Replaces one colour material's base colour, keeping every visual that references it pointing at the new value.
@@ -459,7 +459,7 @@ ROBOTSTUDIO_KIT_API DefinitionEdit removeMaterial(const vn::robotics::workcell::
  * @param color  The new base colour (linear RGBA, 0..1).
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit setMaterialColor(const vn::robotics::workcell::Device& device, const vn::String& name,
+ROBOTSTUDIO_KIT_API DefinitionEditResult setMaterialColor(const vn::robotics::workcell::Device& device, const vn::String& name,
                                                     const vn::Colorf& color);
 
 /**
@@ -497,7 +497,7 @@ ROBOTSTUDIO_KIT_API std::size_t materialUseCount(const vn::robotics::workcell::D
  * @param material_name The library entry to bind; non-empty and present in the library.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit assignVisualMaterial(const vn::robotics::workcell::Device& device,
+ROBOTSTUDIO_KIT_API DefinitionEditResult assignVisualMaterial(const vn::robotics::workcell::Device& device,
                                                         const vn::String& link_name, std::size_t visual_index,
                                                         const vn::String& material_name);
 

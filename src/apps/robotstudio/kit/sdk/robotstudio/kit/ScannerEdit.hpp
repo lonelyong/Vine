@@ -150,7 +150,7 @@ ROBOTSTUDIO_KIT_API LinkRole linkRole(const vn::robotics::workcell::Device& devi
  * @param role      The role to store; `None` clears it.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit setLinkRole(const vn::robotics::workcell::Device& device,
+ROBOTSTUDIO_KIT_API DefinitionEditResult setLinkRole(const vn::robotics::workcell::Device& device,
                                                const vn::String& link_name, LinkRole role);
 
 /**
@@ -179,7 +179,7 @@ ROBOTSTUDIO_KIT_API std::optional<PinholeSpec> pinholeSpec(const vn::robotics::w
  * @param spec      The new numbers.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit setPinhole(const vn::robotics::workcell::Device& device,
+ROBOTSTUDIO_KIT_API DefinitionEditResult setPinhole(const vn::robotics::workcell::Device& device,
                                               const vn::String& link_name, const PinholeSpec& spec);
 
 /**
@@ -209,7 +209,7 @@ measurementParameters(const vn::robotics::workcell::Device& device);
  * @param parameters The new volume; its `origin_frame` pointer is ignored.
  * @return The new definition, or the sentence that refused the edit.
  */
-ROBOTSTUDIO_KIT_API DefinitionEdit
+ROBOTSTUDIO_KIT_API DefinitionEditResult
 setMeasurementParameters(const vn::robotics::workcell::Device& device,
                          const vn::robotics::workcell::Scanner::MeasurementParameters& parameters);
 

@@ -133,7 +133,7 @@ bool sameMetadata(const vn::robotics::workcell::DeviceMetadata& left,
 
 } // namespace
 
-DefinitionEdit addLink(const vn::robotics::workcell::Device& device, const LinkSpec& spec)
+DefinitionEditResult addLink(const vn::robotics::workcell::Device& device, const LinkSpec& spec)
 {
     if (spec.name.empty()) {
         return refuse(vn::String(u8"a link needs a name"));
@@ -230,7 +230,7 @@ JointSpec jointSpec(const vn::robotics::workcell::Joint& joint)
     return spec;
 }
 
-DefinitionEdit setJoint(const vn::robotics::workcell::Device& device, const vn::String& joint_name, const JointSpec& spec)
+DefinitionEditResult setJoint(const vn::robotics::workcell::Device& device, const vn::String& joint_name, const JointSpec& spec)
 {
     if (!isFinite(spec.axis) || !isFinite(spec.offset) || !isFinite(spec.rotation) || !isFinite(spec.lower) || !isFinite(spec.upper) ||
         !isFinite(spec.velocity_limit) || !isFinite(spec.acceleration_limit)) {
@@ -284,7 +284,7 @@ DefinitionEdit setJoint(const vn::robotics::workcell::Device& device, const vn::
     return draft.take();
 }
 
-DefinitionEdit renameLink(const vn::robotics::workcell::Device& device, const vn::String& link_name, const vn::String& new_name)
+DefinitionEditResult renameLink(const vn::robotics::workcell::Device& device, const vn::String& link_name, const vn::String& new_name)
 {
     if (new_name.empty()) {
         return refuse(vn::String(u8"a link needs a name"));
@@ -306,7 +306,7 @@ DefinitionEdit renameLink(const vn::robotics::workcell::Device& device, const vn
     return draft.take();
 }
 
-DefinitionEdit removeLink(const vn::robotics::workcell::Device& device, const vn::String& link_name)
+DefinitionEditResult removeLink(const vn::robotics::workcell::Device& device, const vn::String& link_name)
 {
     Draft draft(device);
     vn::robotics::workcell::Link* const link = draft.link(link_name);
@@ -325,7 +325,7 @@ DefinitionEdit removeLink(const vn::robotics::workcell::Device& device, const vn
     return draft.take();
 }
 
-DefinitionEdit setLinkParent(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+DefinitionEditResult setLinkParent(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                              const vn::String& parent_name)
 {
     if (parent_name.empty()) {
@@ -359,7 +359,7 @@ DefinitionEdit setLinkParent(const vn::robotics::workcell::Device& device, const
     return draft.take();
 }
 
-DefinitionEdit setMetadata(const vn::robotics::workcell::Device& device,
+DefinitionEditResult setMetadata(const vn::robotics::workcell::Device& device,
                            const vn::robotics::workcell::DeviceMetadata& metadata)
 {
     Draft draft(device);
@@ -372,7 +372,7 @@ DefinitionEdit setMetadata(const vn::robotics::workcell::Device& device,
     return draft.take();
 }
 
-DefinitionEdit setAdditionalParameters(const vn::robotics::workcell::Device& device,
+DefinitionEditResult setAdditionalParameters(const vn::robotics::workcell::Device& device,
                                        const vn::robotics::workcell::DeviceData::AdditionalParameters& parameters)
 {
     // The file format writes a parameter as `<string name="..."/>`, so an unnamed one cannot be represented; every
@@ -393,7 +393,7 @@ DefinitionEdit setAdditionalParameters(const vn::robotics::workcell::Device& dev
     return draft.take();
 }
 
-DefinitionEdit addMaterial(const vn::robotics::workcell::Device& device, const MaterialSpec& spec)
+DefinitionEditResult addMaterial(const vn::robotics::workcell::Device& device, const MaterialSpec& spec)
 {
     if (spec.name.empty()) {
         return refuse(vn::String(u8"a material needs a name"));
@@ -413,7 +413,7 @@ DefinitionEdit addMaterial(const vn::robotics::workcell::Device& device, const M
     return draft.take();
 }
 
-DefinitionEdit removeMaterial(const vn::robotics::workcell::Device& device, const vn::String& name)
+DefinitionEditResult removeMaterial(const vn::robotics::workcell::Device& device, const vn::String& name)
 {
     Draft draft(device);
     vn::robotics::workcell::DeviceMaterial* const entry = draft.material(name);
@@ -432,7 +432,7 @@ DefinitionEdit removeMaterial(const vn::robotics::workcell::Device& device, cons
     return draft.take();
 }
 
-DefinitionEdit setMaterialColor(const vn::robotics::workcell::Device& device, const vn::String& name, const vn::Colorf& color)
+DefinitionEditResult setMaterialColor(const vn::robotics::workcell::Device& device, const vn::String& name, const vn::Colorf& color)
 {
     if (!isUnitColor(color)) {
         return refuse(vn::String(u8"the colour is not an RGBA value in 0..1"));
@@ -494,7 +494,7 @@ std::size_t materialUseCount(const vn::robotics::workcell::Device& device, const
     return count;
 }
 
-DefinitionEdit assignVisualMaterial(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+DefinitionEditResult assignVisualMaterial(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                                     std::size_t visual_index, const vn::String& material_name)
 {
     if (material_name.empty()) {
@@ -534,7 +534,7 @@ DefinitionEdit assignVisualMaterial(const vn::robotics::workcell::Device& device
     return draft.take();
 }
 
-DefinitionEdit addLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+DefinitionEditResult addLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                                 const vn::intrusive_ptr<vn::models::Shape>& shape,
                                 const GeometryPlacement& placement)
 {
@@ -552,7 +552,7 @@ DefinitionEdit addLinkCollision(const vn::robotics::workcell::Device& device, co
     return draft.take();
 }
 
-DefinitionEdit addLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+DefinitionEditResult addLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                              const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
 {
     Draft draft(device);
@@ -567,7 +567,7 @@ DefinitionEdit addLinkVisual(const vn::robotics::workcell::Device& device, const
     return draft.take();
 }
 
-DefinitionEdit removeLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+DefinitionEditResult removeLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                                    std::size_t collision_index)
 {
     Draft draft(device);
@@ -582,7 +582,7 @@ DefinitionEdit removeLinkCollision(const vn::robotics::workcell::Device& device,
     return draft.take();
 }
 
-DefinitionEdit removeLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+DefinitionEditResult removeLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                                 std::size_t visual_index)
 {
     Draft draft(device);
@@ -597,7 +597,7 @@ DefinitionEdit removeLinkVisual(const vn::robotics::workcell::Device& device, co
     return draft.take();
 }
 
-DefinitionEdit setLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+DefinitionEditResult setLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                                 std::size_t collision_index, const vn::intrusive_ptr<vn::models::Shape>& shape,
                                 const GeometryPlacement& placement)
 {
@@ -627,7 +627,7 @@ DefinitionEdit setLinkCollision(const vn::robotics::workcell::Device& device, co
     return draft.take();
 }
 
-DefinitionEdit setLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+DefinitionEditResult setLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                              std::size_t visual_index, const vn::intrusive_ptr<vn::models::Shape>& shape,
                              const GeometryPlacement& placement)
 {

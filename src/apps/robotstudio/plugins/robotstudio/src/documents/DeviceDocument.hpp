@@ -119,7 +119,7 @@ class DeviceDocument final : public RoboticsDocument {
      *   replaces every joint frame and dirties the document for nothing (`G3`, `G10`); a change goes through
      *   `installDefinition()`, the one place that hands a definition to `Device::init()` (`2.16`).
      *
-     * @tparam Edit `(const vn::robotics::workcell::Device&) -> kit::DefinitionEdit`.
+     * @tparam Edit `(const vn::robotics::workcell::Device&) -> kit::DefinitionEditResult`.
      *
      * @param edit The kit call, invoked with this document's device.
      * @return The kit's answer, or this document's sentence when there is nothing to edit.
@@ -130,7 +130,7 @@ class DeviceDocument final : public RoboticsDocument {
         if (device_ == nullptr) {
             return { false, false, vn::String(u8"the document has no device definition to edit") };
         }
-        kit::DefinitionEdit result = edit(*device_);
+        kit::DefinitionEditResult result = edit(*device_);
         if (result.definition == nullptr) {
             return { false, false, std::move(result.reason) };
         }

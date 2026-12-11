@@ -29,7 +29,7 @@ namespace robotstudio::kit
 /**
  * @brief Result of reading a device file: the device, or the sentence that says why there is none.
  */
-struct ROBOTSTUDIO_KIT_API DeviceRead {
+struct ROBOTSTUDIO_KIT_API DeviceReadResult {
     /// The loaded device; null when the read failed.
     std::unique_ptr<vn::robotics::workcell::Device> device;
     /// Why the read produced no device; empty on success.
@@ -39,7 +39,7 @@ struct ROBOTSTUDIO_KIT_API DeviceRead {
 /**
  * @brief Result of reading a workcell file: the workcell, or the sentence that says why there is none.
  */
-struct ROBOTSTUDIO_KIT_API WorkcellRead {
+struct ROBOTSTUDIO_KIT_API WorkcellReadResult {
     /// The loaded workcell; null when the read failed.
     std::unique_ptr<vn::robotics::workcell::Workcell> workcell;
     /// Why the read produced no workcell; empty on success.
@@ -111,7 +111,7 @@ ROBOTSTUDIO_KIT_API std::vector<vn::String> workcellSaveExtensions();
  * @param progress Reporting range for this read; may be empty.
  * @return The device, or the reason there is none.
  */
-ROBOTSTUDIO_KIT_API DeviceRead readDeviceFile(const std::filesystem::path& path, vn::progress::ProgressRange progress = {});
+ROBOTSTUDIO_KIT_API DeviceReadResult readDeviceFile(const std::filesystem::path& path, vn::progress::ProgressRange progress = {});
 
 /**
  * @brief Reads a workcell from its `.rscell` package.
@@ -120,7 +120,7 @@ ROBOTSTUDIO_KIT_API DeviceRead readDeviceFile(const std::filesystem::path& path,
  * @param progress Reporting range for this read; may be empty.
  * @return The workcell, or the reason there is none.
  */
-ROBOTSTUDIO_KIT_API WorkcellRead readWorkcellFile(const std::filesystem::path& path, vn::progress::ProgressRange progress = {});
+ROBOTSTUDIO_KIT_API WorkcellReadResult readWorkcellFile(const std::filesystem::path& path, vn::progress::ProgressRange progress = {});
 
 /**
  * @brief Writes a device as a device package.

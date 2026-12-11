@@ -401,7 +401,7 @@ LinkRole linkRole(const vn::robotics::workcell::Device& device, const vn::String
     return linkOptics(device, link_name).role;
 }
 
-DefinitionEdit setLinkRole(const vn::robotics::workcell::Device& device, const vn::String& link_name, LinkRole role)
+DefinitionEditResult setLinkRole(const vn::robotics::workcell::Device& device, const vn::String& link_name, LinkRole role)
 {
     OpticalTarget target = opticalTarget(device, link_name);
     if (!target.refusal.empty()) {
@@ -456,7 +456,7 @@ std::optional<PinholeSpec> pinholeSpec(const vn::robotics::workcell::Device& dev
     return linkOptics(device, link_name).pinhole;
 }
 
-DefinitionEdit setPinhole(const vn::robotics::workcell::Device& device, const vn::String& link_name,
+DefinitionEditResult setPinhole(const vn::robotics::workcell::Device& device, const vn::String& link_name,
                           const PinholeSpec& spec)
 {
     if (spec.width < 0 || spec.height < 0) {
@@ -503,7 +503,7 @@ measurementParameters(const vn::robotics::workcell::Device& device)
     return data != nullptr ? data->measurement_parameters : kUnset;
 }
 
-DefinitionEdit setMeasurementParameters(const vn::robotics::workcell::Device& device,
+DefinitionEditResult setMeasurementParameters(const vn::robotics::workcell::Device& device,
                                         const vn::robotics::workcell::Scanner::MeasurementParameters& parameters)
 {
     if (!isScanner(device)) {

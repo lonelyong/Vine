@@ -300,7 +300,7 @@ vn::async::Task<GeometryRequest> readGeometry(vn::appfw::CommandExecutionContext
         request.placement.rotation_deg = { rotation->x, rotation->y, rotation->z };
     }
 
-    robotstudio::kit::ShapeBuild built;
+    robotstudio::kit::ShapeBuildResult built;
     if (row->file_extensions.empty()) {
         const std::optional<vn::math::Point3d> size = context->arguments().value<vn::math::Point3d>(u8"size");
         if (!size.has_value()) {

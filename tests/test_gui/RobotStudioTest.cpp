@@ -246,7 +246,7 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithRobot(const char8_t*  
         return std::make_shared<vn::robotics::workcell::Workcell>();
     }
     for (const robotstudio::kit::LinkSpec& spec : links) {
-        robotstudio::kit::DefinitionEdit edit = robotstudio::kit::addLink(*device, spec);
+        robotstudio::kit::DefinitionEditResult edit = robotstudio::kit::addLink(*device, spec);
         EXPECT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
         if (edit.definition == nullptr) {
             break;
@@ -296,7 +296,7 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithTwoRobots(const char8_
         spec.name   = vn::String(u8"arm");
         spec.parent = vn::String(u8"base");
         spec.joint  = robotstudio::kit::LinkJoint::Revolute;
-        robotstudio::kit::DefinitionEdit edit = robotstudio::kit::addLink(*device, spec);
+        robotstudio::kit::DefinitionEditResult edit = robotstudio::kit::addLink(*device, spec);
         EXPECT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
         if (edit.definition == nullptr) {
             continue;
@@ -403,7 +403,7 @@ std::shared_ptr<vn::robotics::workcell::Device> scannerWithMount(const vn::Strin
     if (scanner == nullptr) {
         return scanner;
     }
-    robotstudio::kit::DefinitionEdit edit =
+    robotstudio::kit::DefinitionEditResult edit =
       robotstudio::kit::addLink(*scanner, { .name = mount, .parent = vn::String(robotstudio::kit::kBaseLinkName) });
     EXPECT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
     if (edit.definition != nullptr) {
@@ -2021,7 +2021,7 @@ TEST(RobotStudioTest, ReloadingADocumentAdoptsItsSourceForBothTypes)
     const auto                  scene_saved   = robotstudio::kit::saveWorkcellFile(*cellWithOnePart(u8"part"), scene_package);
     ASSERT_TRUE(scene_saved.ok) << scene_saved.reason.as_std_str();
 
-    robotstudio::kit::WorkcellRead scene_read = robotstudio::kit::readWorkcellFile(scene_package);
+    robotstudio::kit::WorkcellReadResult scene_read = robotstudio::kit::readWorkcellFile(scene_package);
     ASSERT_NE(nullptr, scene_read.workcell) << scene_read.reason.as_std_str();
 
     robotstudio::LoadedWorkcellPayload payload;
@@ -2707,7 +2707,7 @@ TEST(RobotStudioTest, TheTeachingPanelGivesAnUnboundedJointTheEditorsRange)
     spec.parent = vn::String(u8"base");
     spec.joint  = robotstudio::kit::LinkJoint::Revolute;
     spec.offset = vn::math::Vec3d(0.0, 0.0, 100.0);
-    robotstudio::kit::DefinitionEdit edit = robotstudio::kit::addLink(*built, spec);
+    robotstudio::kit::DefinitionEditResult edit = robotstudio::kit::addLink(*built, spec);
     ASSERT_NE(nullptr, edit.definition.get()) << edit.reason.as_std_str();
     ASSERT_NO_THROW(built->init(std::move(edit.definition)));
 

@@ -56,7 +56,7 @@ inline bool visualReferences(const vn::robotics::workcell::Visual& visual, const
  * @param reason The complete sentence to show.
  * @return A result carrying no definition.
  */
-inline DefinitionEdit refuse(vn::String reason)
+inline DefinitionEditResult refuse(vn::String reason)
 {
     return { nullptr, false, std::move(reason) };
 }
@@ -261,13 +261,13 @@ class Draft {
     }
 
     /// Hands the changed definition to the caller.
-    DefinitionEdit take()
+    DefinitionEditResult take()
     {
         return { std::move(data_), true, {} };
     }
 
     /// Hands an unchanged definition to the caller, which must not install it.
-    DefinitionEdit unchanged()
+    DefinitionEditResult unchanged()
     {
         return { std::move(data_), false, {} };
     }

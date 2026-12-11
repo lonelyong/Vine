@@ -102,7 +102,7 @@ vn::async::Task<vn::appfw::CommandResult> AddDeviceCommand::execute(vn::appfw::C
 
     auto                       root  = vn::appfw::beginOperationProgress(progress, label);
     auto                       stage = vn::appfw::workerStage(root);
-    robotstudio::kit::DeviceRead read;
+    robotstudio::kit::DeviceReadResult read;
     try {
         read = co_await vn::appfw::runOnWorker(progress, std::move(stage), label, [path](vn::progress::ProgressRange read_progress) {
             return robotstudio::kit::readDeviceFile(path, std::move(read_progress));

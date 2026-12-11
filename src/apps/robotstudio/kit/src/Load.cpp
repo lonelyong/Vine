@@ -66,7 +66,7 @@ std::vector<vn::String> workcellSaveExtensions()
     return { vn::String(u8"rscell") };
 }
 
-DeviceRead readDeviceFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
+DeviceReadResult readDeviceFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
 {
     if (path.empty()) {
         return { {}, vn::String(u8"no file was named") };
@@ -99,7 +99,7 @@ DeviceRead readDeviceFile(const std::filesystem::path& path, vn::progress::Progr
     }
 }
 
-WorkcellRead readWorkcellFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
+WorkcellReadResult readWorkcellFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
 {
     if (path.empty()) {
         return { {}, vn::String(u8"no file was named") };

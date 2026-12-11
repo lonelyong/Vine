@@ -105,7 +105,7 @@ ROBOTSTUDIO_KIT_API EditResult addCoordinate(vn::robotics::workcell::Workcell& c
  * - The read is separated from the edit so a command can run it on a worker: a mesh file is I/O and parsing, while
  *   installing it is a workcell edit that must stay on the document's thread.
  */
-struct ROBOTSTUDIO_KIT_API RigidObjectRead {
+struct ROBOTSTUDIO_KIT_API RigidObjectReadResult {
     /// The object, or null when the read failed.
     std::unique_ptr<vn::robotics::workcell::RigidObject> object;
     /// Why the read failed; empty on success.
@@ -125,7 +125,7 @@ struct ROBOTSTUDIO_KIT_API RigidObjectRead {
  * @param progress Reporting range for the read; may be empty.
  * @return The object, or the reason it could not be read.
  */
-ROBOTSTUDIO_KIT_API RigidObjectRead readRigidObject(const std::filesystem::path& path, const vn::String& name,
+ROBOTSTUDIO_KIT_API RigidObjectReadResult readRigidObject(const std::filesystem::path& path, const vn::String& name,
                                                     vn::progress::ProgressRange progress = {});
 
 /**

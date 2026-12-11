@@ -410,7 +410,7 @@ bool LinkInfoPanel::appendDefaultGeometry(GeometryPage::Slot slot)
 
     // The list is the subject and the fields edit its row, so Add appends what a fresh body is - the table's first
     // kind at the product's default size - and selects it; every field then edits that row (`2.34`, `G3`).
-    const robotstudio::kit::ShapeBuild built = robotstudio::kit::buildShape(GeometryPage::defaultSource());
+    const robotstudio::kit::ShapeBuildResult built = robotstudio::kit::buildShape(GeometryPage::defaultSource());
     if (!built) {
         report(built.reason);
         return false;
@@ -566,7 +566,7 @@ bool LinkInfoPanel::applyGeometry(GeometryPage& fields)
     // point cloud is editable without its file and without a rebuild (`2.36`, `N17`).
     vn::intrusive_ptr<vn::models::Shape> shape = slot->shape;
     if (delta.shapeChanged()) {
-        const robotstudio::kit::ShapeBuild built = robotstudio::kit::buildShape(fields.source());
+        const robotstudio::kit::ShapeBuildResult built = robotstudio::kit::buildShape(fields.source());
         if (!built) {
             report(built.reason);
             fields.stateFields();

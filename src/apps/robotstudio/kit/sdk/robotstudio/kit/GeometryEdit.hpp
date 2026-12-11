@@ -100,7 +100,7 @@ struct ROBOTSTUDIO_KIT_API GeometrySpec {
  * - Exactly one half is set: a shape on success, a reason on failure. The conversion names the success case so a
  *   caller does not read the pointer by convention.
  */
-struct ROBOTSTUDIO_KIT_API ShapeBuild {
+struct ROBOTSTUDIO_KIT_API ShapeBuildResult {
     /// The built shape; null when the build refused.
     vn::intrusive_ptr<vn::models::Shape> shape;
     /// Why the build refused; empty on success.
@@ -118,7 +118,7 @@ struct ROBOTSTUDIO_KIT_API ShapeBuild {
 };
 
 /// One row's factory: makes the shape, or answers why it cannot.
-using ShapeFactory = ShapeBuild (*)(const GeometrySource& source, vn::progress::ProgressRange portion);
+using ShapeFactory = ShapeBuildResult (*)(const GeometrySource& source, vn::progress::ProgressRange portion);
 
 /// One row's size reader: answers a stored primitive's dimensions, or nothing for a kind it does not state.
 using ShapeSizeReader = std::optional<vn::math::Vec3d> (*)(const vn::models::Shape& shape);
@@ -215,7 +215,7 @@ ROBOTSTUDIO_KIT_API const GeometryTypeInfo* geometryTypeFromToken(const vn::Stri
  * @param portion The progress range a file read reports into; empty runs unobserved.
  * @return The shape, or the sentence that refused it.
  */
-ROBOTSTUDIO_KIT_API ShapeBuild buildShape(const GeometrySource& source, vn::progress::ProgressRange portion = {});
+ROBOTSTUDIO_KIT_API ShapeBuildResult buildShape(const GeometrySource& source, vn::progress::ProgressRange portion = {});
 
 /**
  * @brief Reads one mesh file as a shape, or answers why it cannot.
@@ -229,7 +229,7 @@ ROBOTSTUDIO_KIT_API ShapeBuild buildShape(const GeometrySource& source, vn::prog
  * @param portion The progress range the read reports into; empty runs unobserved.
  * @return The mesh, or the sentence that refused it.
  */
-ROBOTSTUDIO_KIT_API ShapeBuild readShapeFile(const vn::String& file, vn::progress::ProgressRange portion = {});
+ROBOTSTUDIO_KIT_API ShapeBuildResult readShapeFile(const vn::String& file, vn::progress::ProgressRange portion = {});
 
 /**
  * @brief Reads a stored shape's dimensions in millimetres, when its row states them.

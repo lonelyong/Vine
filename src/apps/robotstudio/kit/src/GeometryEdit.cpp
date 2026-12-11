@@ -46,7 +46,7 @@ std::vector<vn::String> meshExtensions()
  * @param portion Unused: a primitive reads no file.
  * @return The box, or the refusal.
  */
-ShapeBuild buildBox(const GeometrySource& source, vn::progress::ProgressRange portion)
+ShapeBuildResult buildBox(const GeometrySource& source, vn::progress::ProgressRange portion)
 {
     (void)portion;
     if (!detail::dimensionsPositive(source.size_mm, kDimensionX | kDimensionY | kDimensionZ)) {
@@ -65,7 +65,7 @@ ShapeBuild buildBox(const GeometrySource& source, vn::progress::ProgressRange po
  * @param portion Unused: a primitive reads no file.
  * @return The cylinder, or the refusal.
  */
-ShapeBuild buildCylinder(const GeometrySource& source, vn::progress::ProgressRange portion)
+ShapeBuildResult buildCylinder(const GeometrySource& source, vn::progress::ProgressRange portion)
 {
     (void)portion;
     if (!detail::dimensionsPositive(source.size_mm, kDimensionX | kDimensionY)) {
@@ -83,7 +83,7 @@ ShapeBuild buildCylinder(const GeometrySource& source, vn::progress::ProgressRan
  * @param portion Unused: a primitive reads no file.
  * @return The sphere, or the refusal.
  */
-ShapeBuild buildSphere(const GeometrySource& source, vn::progress::ProgressRange portion)
+ShapeBuildResult buildSphere(const GeometrySource& source, vn::progress::ProgressRange portion)
 {
     (void)portion;
     if (!detail::dimensionsPositive(source.size_mm, kDimensionX)) {
@@ -99,7 +99,7 @@ ShapeBuild buildSphere(const GeometrySource& source, vn::progress::ProgressRange
  * @param portion Unused: a primitive reads no file.
  * @return The cone, or the refusal.
  */
-ShapeBuild buildCone(const GeometrySource& source, vn::progress::ProgressRange portion)
+ShapeBuildResult buildCone(const GeometrySource& source, vn::progress::ProgressRange portion)
 {
     (void)portion;
     if (!detail::dimensionsPositive(source.size_mm, kDimensionX | kDimensionY)) {
@@ -117,7 +117,7 @@ ShapeBuild buildCone(const GeometrySource& source, vn::progress::ProgressRange p
  * @param portion Unused: a primitive reads no file.
  * @return The ellipsoid, or the refusal.
  */
-ShapeBuild buildEllipsoid(const GeometrySource& source, vn::progress::ProgressRange portion)
+ShapeBuildResult buildEllipsoid(const GeometrySource& source, vn::progress::ProgressRange portion)
 {
     (void)portion;
     if (!detail::dimensionsPositive(source.size_mm, kDimensionX | kDimensionY | kDimensionZ)) {
@@ -136,7 +136,7 @@ ShapeBuild buildEllipsoid(const GeometrySource& source, vn::progress::ProgressRa
  * @param portion The progress range the read reports into.
  * @return The mesh, or the refusal.
  */
-ShapeBuild buildMesh(const GeometrySource& source, vn::progress::ProgressRange portion)
+ShapeBuildResult buildMesh(const GeometrySource& source, vn::progress::ProgressRange portion)
 {
     if (source.file.empty()) {
         return { {}, vn::String(u8"a mesh geometry needs a file") };
@@ -282,7 +282,7 @@ const GeometryTypeInfo* geometryTypeFromToken(const vn::String& token) noexcept
     return nullptr;
 }
 
-ShapeBuild buildShape(const GeometrySource& source, vn::progress::ProgressRange portion)
+ShapeBuildResult buildShape(const GeometrySource& source, vn::progress::ProgressRange portion)
 {
     const GeometryTypeInfo* const row = geometryTypeOf(source.type);
     if (row == nullptr || row->create == nullptr) {
@@ -291,7 +291,7 @@ ShapeBuild buildShape(const GeometrySource& source, vn::progress::ProgressRange 
     return row->create(source, std::move(portion));
 }
 
-ShapeBuild readShapeFile(const vn::String& file, vn::progress::ProgressRange portion)
+ShapeBuildResult readShapeFile(const vn::String& file, vn::progress::ProgressRange portion)
 {
     if (file.empty()) {
         return { {}, vn::String(u8"a mesh geometry needs a file") };
