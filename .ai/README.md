@@ -936,7 +936,7 @@ decision is not to do them (the reason goes into an ADR).
 - `appfw-command-manager.md` — CommandManager open items (per-target serialization, a task queue, a `Background` command flag, a distinct busy refusal reason).
 - `appfw-close-and-quit.md` — close/quit open items (a command that closes its own target, the refusal reason reaching the initiator, a window close gate, naming the blocking command, the abandonment warning as a test).
 - `appfw-progress.md` — progress presenter open items (finished-task history, the badge locating its row, elapsed time, console cancel for a background task).
-- `appfw-cli.md` — CLI open items (external subcommands, core/gui split, config file lock, output controls, shell completion, a hard load-time host requirement, capability-id mirror, document categories, plugin install domain, an automated `--open` case, Qt-free render seam).
+- `appfw-cli.md` — CLI open items (external subcommands, core/gui split, config file lock, output controls, shell completion, a hard load-time host requirement, capability-id mirror, document categories, plugin install domain, a list-valued output, an automated `--open` case, Qt-free render seam).
 - `appfw-ribbon.md` — Ribbon open items (order, item id, custom layouts, contextual tabs, manifest, per-window state, one shell catalogue list, withdrawing the shell's tabs on unload).
 - `appfw-plugins.md` — plugin-system open items (plugin classes in the framework namespace, a per-plugin library directory, install-time file copying, the product id agreed by build and app).
 - `appfw-command-arguments.md` — what is left of command arguments (help/completion, child arguments, declared outputs, a text pipeline, object arguments, length limits).

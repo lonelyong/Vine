@@ -77,6 +77,11 @@ std::vector<vn::appfw::CommandParameterSet> ListConfigCommand::parameterSets() c
         vn::appfw::translate("app_shell", "Text to match in a configuration key or label (case-insensitive)")) };
 }
 
+std::vector<vn::appfw::CommandOutput> ListConfigCommand::outputs() const
+{
+    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+}
+
 vn::async::Task<vn::appfw::CommandResult> ListConfigCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app      = context ? context->application() : nullptr;
@@ -89,7 +94,7 @@ vn::async::Task<vn::appfw::CommandResult> ListConfigCommand::execute(vn::appfw::
     }
 
     const String filter  = context->arguments().value<String>(u8"filter").value_or(String{});
-    bool         printed = false;
+    int          shown   = 0;
     if (io != nullptr) {
         for (const vn::appfw::ConfigCategory* category : registry->categories()) {
             for (const vn::appfw::ConfigGroup* group : category->groups()) {
@@ -98,16 +103,19 @@ vn::async::Task<vn::appfw::CommandResult> ListConfigCommand::execute(vn::appfw::
                         continue;
                     }
                     io->putString(item->key() + String(u8" = ") + valueText(*config, *item));
-                    printed = true;
+                    ++shown;
                 }
             }
         }
-        if (!printed) {
+        if (shown == 0) {
             io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No setting is registered")
                                          : vn::appfw::translate("app_shell", "No setting matches '") + filter + String(u8"'"));
         }
     }
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    co_return result;
 }
 
 } // namespace vn::app_shell

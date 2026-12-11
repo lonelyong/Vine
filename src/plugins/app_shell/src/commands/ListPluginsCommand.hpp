@@ -43,6 +43,13 @@ class ListPluginsCommand : public vn::appfw::Command {
      */
     std::vector<vn::appfw::CommandParameterSet> parameterSets() const override;
 
+    /**
+     * @brief Declares the one scalar the listing answers with.
+     *
+     * @return One `count` output: the rows this run listed after its filter; the rows themselves stay text.
+     */
+    std::vector<vn::appfw::CommandOutput> outputs() const override;
+
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 

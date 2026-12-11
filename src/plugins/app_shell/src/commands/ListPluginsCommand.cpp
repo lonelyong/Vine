@@ -20,6 +20,11 @@ std::vector<vn::appfw::CommandParameterSet> ListPluginsCommand::parameterSets() 
         vn::appfw::translate("app_shell", "Text to match in a plugin name or description (case-insensitive)")) };
 }
 
+std::vector<vn::appfw::CommandOutput> ListPluginsCommand::outputs() const
+{
+    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+}
+
 vn::async::Task<vn::appfw::CommandResult> ListPluginsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
@@ -31,7 +36,7 @@ vn::async::Task<vn::appfw::CommandResult> ListPluginsCommand::execute(vn::appfw:
     }
 
     const String filter  = context->arguments().value<String>(u8"filter").value_or(String{});
-    bool         printed = false;
+    int          shown   = 0;
     if (io != nullptr) {
         for (const vn::appfw::PluginEntry& entry : pm->pluginEntries()) {
             const String state = detail::pluginStateLabel(entry.state);
@@ -52,14 +57,17 @@ vn::async::Task<vn::appfw::CommandResult> ListPluginsCommand::execute(vn::appfw:
                 line += String(u8"  ") + entry.info.description;
             }
             io->putString(line);
-            printed = true;
+            ++shown;
         }
-        if (!printed) {
+        if (shown == 0) {
             io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No plugin is installed")
                                          : vn::appfw::translate("app_shell", "No plugin matches '") + filter + String(u8"'"));
         }
     }
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    co_return result;
 }
 
 } // namespace vn::app_shell

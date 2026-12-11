@@ -22,6 +22,11 @@ std::vector<vn::appfw::CommandParameterSet> ListDocumentsCommand::parameterSets(
         vn::appfw::translate("app_shell", "Text to match in a document title or type id (case-insensitive)")) };
 }
 
+std::vector<vn::appfw::CommandOutput> ListDocumentsCommand::outputs() const
+{
+    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+}
+
 vn::async::Task<vn::appfw::CommandResult> ListDocumentsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
@@ -34,7 +39,7 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentsCommand::execute(vn::appf
 
     const String              filter  = context->arguments().value<String>(u8"filter").value_or(String{});
     const vn::appfw::Document* current = dm->current();
-    bool                      printed = false;
+    int                       shown   = 0;
     if (io != nullptr) {
         std::size_t index = 0;
         for (const vn::appfw::Document* document : dm->documents()) {
@@ -45,14 +50,17 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentsCommand::execute(vn::appf
                 continue;
             }
             io->putString(detail::documentRow(*document, number, document == current));
-            printed = true;
+            ++shown;
         }
-        if (!printed) {
+        if (shown == 0) {
             io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No document is open")
                                          : vn::appfw::translate("app_shell", "No document matches '") + filter + String(u8"'"));
         }
     }
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    co_return result;
 }
 
 } // namespace vn::app_shell

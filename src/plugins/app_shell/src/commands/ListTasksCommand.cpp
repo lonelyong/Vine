@@ -22,6 +22,11 @@ std::vector<vn::appfw::CommandParameterSet> ListTasksCommand::parameterSets() co
         vn::appfw::translate("app_shell", "Text to match in a task title or stage (case-insensitive)")) };
 }
 
+std::vector<vn::appfw::CommandOutput> ListTasksCommand::outputs() const
+{
+    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+}
+
 vn::async::Task<vn::appfw::CommandResult> ListTasksCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
@@ -30,7 +35,7 @@ vn::async::Task<vn::appfw::CommandResult> ListTasksCommand::execute(vn::appfw::C
     const String filter = context->arguments().value<String>(u8"filter").value_or(String{});
     const std::vector<vn::appfw::ProgressHost::Snapshot> active = vn::appfw::ProgressHost::activeSnapshots();
     const std::vector<vn::appfw::ProgressHost::Snapshot> foreground = vn::appfw::ProgressHost::foregroundSnapshots();
-    bool printed = false;
+    int shown = 0;
     if (io != nullptr) {
         for (const vn::appfw::ProgressHost::Snapshot& snapshot : active) {
             if (!detail::matchesFilter(filter, { snapshot.title, snapshot.label })) {
@@ -49,14 +54,17 @@ vn::async::Task<vn::appfw::CommandResult> ListTasksCommand::execute(vn::appfw::C
             const int percent = static_cast<int>(snapshot.position * 100.0 + 0.5);
             line += String(u8"  ") + String::fromUtf8(std::to_string(percent)) + String(u8"%");
             io->putString(line);
-            printed = true;
+            ++shown;
         }
-        if (!printed) {
+        if (shown == 0) {
             io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No task is running")
                                          : vn::appfw::translate("app_shell", "No task matches '") + filter + String(u8"'"));
         }
     }
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    co_return result;
 }
 
 } // namespace vn::app_shell

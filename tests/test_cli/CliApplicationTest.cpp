@@ -399,6 +399,41 @@ TEST(CliApplicationTest, ListTextCommandsQueryTheHeadlessHost)
     EXPECT_NE(tasks.out.find("No task is running"), std::string::npos);
 }
 
+TEST(CliApplicationTest, AListingCommandAnswersHowManyRowsItListed)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    // The rows are the command's text channel; its declared result carries the one scalar a caller reads without
+    // parsing that text.
+    const RunOutcome plugins = runCli({ "--no-config", "list_plugins" });
+    ASSERT_EQ(plugins.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(plugins.out.find("\ncount: "), std::string::npos) << "the count follows the rows";
+
+    const RunOutcome none = runCli({ "--no-config", "list_documents", "no_such_document" });
+    ASSERT_EQ(none.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(none.out.find("\ncount: 0"), std::string::npos) << "nothing matched the filter";
+}
+
+TEST(CliApplicationTest, AListingCommandsJsonDocumentCarriesItsCount)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome outcome = runCli({ "--no-config", "--json", "--", "list_plugins" });
+    ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
+
+    // Format mode: stdout is exactly one document, and the ROWS move to stderr because they are text, not data.
+    const QJsonObject document = parseJson(outcome.out);
+    EXPECT_EQ(document.value("status").toString(), QStringLiteral("success"));
+    EXPECT_NE(outcome.err.find("app_shell"), std::string::npos) << "the rows are stderr text";
+
+    const QJsonArray outputs = document.value("outputs").toArray();
+    ASSERT_EQ(outputs.size(), 1);
+    const QJsonObject count = outputs.at(0).toObject();
+    EXPECT_EQ(count.value("name").toString(), QStringLiteral("count"));
+    EXPECT_EQ(count.value("kind").toString(), QStringLiteral("integer"));
+    EXPECT_GE(count.value("value").toInt(), 1) << "the shared plugin tree is loaded";
+}
+
 TEST(CliApplicationTest, ListDocumentsReportsTheCurrentDocument)
 {
     QStandardPaths::setTestModeEnabled(true);

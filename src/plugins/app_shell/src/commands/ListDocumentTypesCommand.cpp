@@ -20,6 +20,11 @@ std::vector<vn::appfw::CommandParameterSet> ListDocumentTypesCommand::parameterS
         vn::appfw::translate("app_shell", "Text to match in a document type id, name or description (case-insensitive)")) };
 }
 
+std::vector<vn::appfw::CommandOutput> ListDocumentTypesCommand::outputs() const
+{
+    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+}
+
 vn::async::Task<vn::appfw::CommandResult> ListDocumentTypesCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
@@ -31,7 +36,7 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentTypesCommand::execute(vn::
     }
 
     const String filter  = context->arguments().value<String>(u8"filter").value_or(String{});
-    bool         printed = false;
+    int          shown   = 0;
     if (io != nullptr) {
         for (const vn::appfw::DocumentTypeInfo& type : dm->types()) {
             if (!detail::matchesFilter(filter, { type.type_id, type.display_name, type.description })) {
@@ -48,15 +53,18 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentTypesCommand::execute(vn::
                 line += String(u8"  [") + type.owner + String(u8"]");
             }
             io->putString(line);
-            printed = true;
+            ++shown;
         }
-        if (!printed) {
+        if (shown == 0) {
             io->putString(filter.empty()
                             ? vn::appfw::translate("app_shell", "No document type is registered")
                             : vn::appfw::translate("app_shell", "No document type matches '") + filter + String(u8"'"));
         }
     }
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    co_return result;
 }
 
 } // namespace vn::app_shell

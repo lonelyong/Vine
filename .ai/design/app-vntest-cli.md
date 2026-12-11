@@ -127,7 +127,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 ### 2.13 Command names express operations, not UI (G1, G12)
 
 - What: a command that only makes sense with a presentation target declares `NeedsView` (presence) and checks the ability it needs itself (a render control, a capability interface) - a console host never has one, so the declaration is enough there; a command for one document type declares `document_types`; a command that opens a dialog declares `host_capabilities = Widgets`; a command intended for both front ends is named for the operation (`convert`, `inspect`) rather than the widget that usually triggers it.
-- What: a text listing reads the same declared answer. `list_commands` omits a command whose requirements this host cannot satisfy (`MissingHostCapability`, `NotInteractive`) and keeps a momentary refusal (no document, no view, busy) listed; `--list-commands` still reports every registered command with its reason, because it is the diagnostic surface. The `list_*` commands are the text counterparts of the shell's windows: `list_plugins`, `list_documents`, `list_document_types`, `list_tasks` and `list_config` each take an optional `filter` and run headless.
+- What: a text listing reads the same declared answer. `list_commands` omits a command whose requirements this host cannot satisfy (`MissingHostCapability`, `NotInteractive`) and keeps a momentary refusal (no document, no view, busy) listed; `--list-commands` still reports every registered command with its reason, because it is the diagnostic surface. The `list_*` commands are the text counterparts of the shell's windows: `list_plugins`, `list_documents`, `list_document_types`, `list_tasks` and `list_config` each take an optional `filter` and run headless, and each declares one `count` output: the rows it listed after the filter. The rows themselves stay text, because `CommandValue` has no record kind (backlog T18).
 - What: `list_documents` numbers each row (1-based, DocumentManager's open order), and `switch_document` accepts that number, a title or a type id as its optional `document` argument; with no argument it still prompts. `current_document` answers the same numbered row for the current document.
 - Why: a UI-shaped name in a script is misleading, and the requirements are the framework's applicability contract.
 - Boundary: the naming rule is a convention; the enforcement is the command's `CommandRequirements` plus its own dynamic `availability()`.
@@ -347,11 +347,11 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - How to detect it: compare the tokens the command receives with the shell's argv.
 - How to prevent it: fill `CommandArguments` from argv; reserve `tokenizeCommandLine()` for the REPL.
 
-### 6.4 A listing command under `--json` carries no rows
+### 6.4 A listing command under `--json` carries a count, not the rows
 
-- How it fails: `--json -- list_plugins` answers `{"message":"","outputs":[],"schema":1,"status":"success"}`; the rows are stderr text, so a machine consumer reads a success with nothing in it.
-- How to detect it: stdout parses as one document whose `outputs` is empty while the human rows sit on stderr.
-- How to prevent it: a listing's machine answer is the front end's query flag (`--list-plugins --json` / `--list-commands --json`); a command that answers with data declares `outputs` (`F5`, `N3`), and `--json` never turns its text into data (§6.10).
+- How it fails: `--json -- list_plugins` answers `{"message":"","outputs":[{"kind":"integer","name":"count","value":3}],"schema":1,"status":"success"}`; the rows themselves are stderr text, so a consumer that wanted the records reads a count and nothing else.
+- How to detect it: stdout parses as one document whose `outputs` names only `count` while the human rows sit on stderr.
+- How to prevent it: a listing's machine answer (the records) is the front end's query flag (`--list-plugins --json` / `--list-commands --json`); the command's result stays scalar because `CommandValue` has no record kind, and `--json` never turns a command's text into data (§6.10, backlog T18).
 
 ### 6.5 The CLI writes the GUI's configuration
 
@@ -435,7 +435,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T12 | `quit` / `exit` / EOF end the REPL with 0; a document that cannot close refuses the exit instead (T28) | `test_cli` REPL case |
 | T13 | `--list-plugins --json` is one valid document with requirements | `test_cli` JSON case |
 | T14 | Windows smoke test sees the version on stdout | CTest with `PASS_REGULAR_EXPRESSION` |
-| T15 | `--json -- list_plugins` is one document whose `outputs` is empty and whose rows are stderr text; the machine listing is `--list-plugins --json` | `meshstudio-cli --json -- list_plugins`; `meshstudio-cli --json --list-plugins` |
+| T15 | `--json -- list_plugins` is one document whose only output is `count`, with the rows on stderr; the machine listing (the records) is `--list-plugins --json` | `CliApplicationTest.AListingCommandsJsonDocumentCarriesItsCount`; `CliApplicationTest.AListingCommandAnswersHowManyRowsItListed` |
 | T16 | `--no-plugins` lists only host commands | `vntest-cli --no-plugins --list-commands` |
 | T17 | `app_shell` shading is available on any document whose view has a 3D area and `NotApplicable` on a view without one (the command's own check, a failed `gui::View3D` cast) | `AppShellDisplayTest` + `DocumentViewTest` |
 | T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |

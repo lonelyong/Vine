@@ -22,6 +22,11 @@ std::vector<vn::appfw::CommandParameterSet> ListCommandsCommand::parameterSets()
         vn::appfw::translate("app_shell", "Text to match in a command name, alias, group or description (case-insensitive)")) };
 }
 
+std::vector<vn::appfw::CommandOutput> ListCommandsCommand::outputs() const
+{
+    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+}
+
 vn::async::Task<vn::appfw::CommandResult> ListCommandsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
@@ -36,7 +41,7 @@ vn::async::Task<vn::appfw::CommandResult> ListCommandsCommand::execute(vn::appfw
     // used, so "the host cannot run it" is judged once, by the evaluator every surface shares.
     const vn::appfw::CommandAvailabilityContext admission = context->admission();
     const String                                  filter    = context->arguments().value<String>(u8"filter").value_or(String{});
-    bool                                          printed   = false;
+    int                                           shown     = 0;
     if (io) {
         // 每行输出：完整命令名 [别名] 描述；commandInfos() 已按命令名字母序排列。
         for (const auto& info : cm->commandInfos()) {
@@ -85,14 +90,17 @@ vn::async::Task<vn::appfw::CommandResult> ListCommandsCommand::execute(vn::appfw
             }
 
             io->putString(line);
-            printed = true;
+            ++shown;
         }
-        if (!printed) {
+        if (shown == 0) {
             io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No command is registered")
                                          : vn::appfw::translate("app_shell", "No command matches '") + filter + String(u8"'"));
         }
     }
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    co_return result;
 }
 
 } // namespace vn::app_shell
