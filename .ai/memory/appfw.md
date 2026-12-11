@@ -1,6 +1,6 @@
 # appfw notes (`src/fw/appfw`)
 
-> **Last verified**: 2026-11-30.
+> **Last verified**: 2026-12-12.
 > The current design is split by module across the appfw pages under `.ai/design/`; this file holds only
 > the cross-module rules a working session must recall immediately.
 > History, rejected options and round-by-round review records are in git; open items are in
@@ -137,14 +137,15 @@
   `ninja meshstudio` therefore builds `bin/meshstudio`, and `ninja vn_plugin_meshstudio` builds the plugin. (Before
   2026-12-02 the target was the short name, so ninja's output alias shadowed it - `apps-product-template.md` 2.10.)
 - `CliApplication` serves its intent in `started()` (not `startup()`: the boot's progress sink is a foreground host and
-  commands are refused while it is current). `--version` / `--help` are answered in `runCliFrontEnd()` before any
-  `Application`.
+  commands are refused while it is current). The `version` / `help` ACTIONS are answered in `runCliFrontEnd()` before
+  any `Application`; `-v`, `--version`, `-h` and `--help` are refused with the action they now name.
 - Parser and help/version text: `sdk/vine/appfw/cli/CliOptions.hpp`; host leaf: `CliApplication.hpp` / `CliAppBuilder.hpp`;
-  table/JSON formatting: private `src/cli/CliOutput.hpp`; the REPL is the host command `repl`.
+  listings: private `src/cli/CliListing.hpp` (spellings in `CliListingFacts.hpp`, one TU per medium: `CliListingText.cpp`
+  / `CliListingJson.cpp`); one run's result: `CliResult.hpp`; the REPL is the host command `repl`.
 - Exit codes: 0 success, 1 failed, 2 usage, 3 not applicable, 130 cancelled. Config defaults to `ReadOnly`;
   `--save-config` is the only opt-in. `--json` is a query OR a command result: one document on stdout, human text
   switched OFF (`ConsoleUserIO::setResultEnabled(false)`), so the document is the run's only output - a command that
-  answers in prose answers a format run with its status only; refused for the REPL and `--help`.
+  answers in prose answers a format run with its status only; refused for the REPL and the `help` action.
 - Log levels: the sink is installed BEFORE `createCliApplication()` (`Application::initialize()` logs the language
   decision); the one-shot default is `Warn`, `--verbose` = `Info`, `--debug` = `Debug`, `--quiet` = `Error`.
 - Help is generated: `commandHelpText()` = usage + description + `arguments:` / `options:` / `outputs:`. `help <command>`
@@ -470,7 +471,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `GateState` and fires only when the ANSWER moves, so a command's own host push/pop stays silent. Without this,
   the catalogue built during the boot stays greyed forever (the startup host is gone but nothing announced it).
 - `CommandAvailabilityReason` has two values beyond the declared checks: `NotApplicable` (the command's own
-  refuse) and `Unavailable` (it could not be asked); `CliOutput.cpp`'s `reasonName()` must spell both.
+  refuse) and `Unavailable` (it could not be asked); `CliListingFacts.cpp`'s `availabilityReasonName()` must spell both.
 - `AppConfig::commands` (`CommandPolicy`) is the PRODUCT's answer, fixed at construction: `excluded` is refused by
   `registerCommand()` before the factory runs (info log, not a warning) and by `registerAlias()` for an excluded
   spelling or target (`CommandPolicy::isExcluded()` is the one predicate both funnels read), so the name is unknown

@@ -8,11 +8,20 @@
 #include <vine/String.hpp>
 
 #include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandAvailability.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/HostProfile.hpp>
 #include <vine/appfw/PluginManager.hpp>
 
 VN_APPFW_NS_BEGIN
+
+// What a console ACTION answers about the process: the plugin listing and the command listing, each as a text table
+// (`--json` off) or as one document (`--json`).
+//
+// The two answers print the same facts, so the spelling of a fact - a host kind, a plugin domain or scope, an
+// availability reason, a command's execution flags - has one home in CliListingFacts.hpp, and each renderer owns
+// only its own medium: CliListingText.cpp lays rows and columns out, CliListingJson.cpp assembles document nodes.
+// The rendering of one command RESULT is a different subject and lives in CliResult.hpp.
 
 /**
  * @brief Facts a CLI listing prints beside the rows.
@@ -47,9 +56,12 @@ struct CliListingContext
  * @brief One command row: metadata, execution characteristics and the declared answer.
  *
  * @details
- * - The flags come from the registry cache (`CommandManager::commandFlags()`); the requirements are the effective ones
- *   cached at registration (legacy target flags already merged). Both are snapshots, because the manager resolves the
- *   state once and the listing only renders it.
+ * - The row exists because the registry answers its two halves separately: `CommandInfo` is the metadata a listing
+ *   walks, while the flags and the declared availability are resolved per row by the caller. A plugin row needs no
+ *   such wrapper, because `PluginEntry` already carries every fact its row prints.
+ * - The flags come from the registry cache (`CommandManager::commandFlags()`) and are the EXECUTION characteristics
+ *   only; a target requirement is stated once, by `info.requirements`, which the manager built by merging the legacy
+ *   target flags. Repeating `needs-document` in both would be one fact answered twice in one row.
  */
 struct CliCommandRow
 {
@@ -76,7 +88,9 @@ VN_APPFW_API String cliPluginListText(const CliListingContext& context, std::spa
  * @brief Formats the plugin listing as one JSON document.
  *
  * @details
- * - The schema is stable: `product`, `product_id`, `host { kind, capabilities }`, `plugin_directory`,
+ * - The schema is stable and carries its own number (`schema`, `1`): the plugin listing is a front end's answer, not a
+ *   command document, so this number versions THIS shape alone and moves independently of `kCommandDocumentSchema`.
+ * - Keys: `product`, `product_id`, `host { kind, capabilities }`, `plugin_directory`,
  *   `product_plugin_directory` (present when set) and `plugins []`. Every plugin row carries name, display name,
  *   version, description, vendor, domain, product id, scope, state, blocked_by, shadowed_by, detail, framework version,
  *   dependencies and path.
@@ -113,35 +127,5 @@ VN_APPFW_API String cliCommandListText(const CliListingContext& context, std::sp
  * @return One compact JSON document.
  */
 VN_APPFW_API String cliCommandListJson(const CliListingContext& context, std::span<const CliCommandRow> rows);
-
-/**
- * @brief Formats a command result as the CLI's human-readable text block.
- *
- * @details
- * - The ANSWER is commandResultText() - the renderer the GUI console panel calls too, so a declared answer cannot
- *   read two ways in the two hosts. This function adds the CLI's own chrome: when the result says nothing (its
- *   message is empty) and did not succeed, one status line, so a failure that explains itself in no words still
- *   reads as a failure in a script's log. The panel supplies its own translated sentence there instead, which is
- *   why that sentence is not part of the shared renderer.
- * - This is the HUMAN rendering; the machine one is a registered `ICommandOutputFormatter` (`--format json` prints
- *   the `JsonCommandOutputFormatter` document). `CommandResult::data()` is never part of either channel.
- *
- * @param result   Result to render.
- * @param declared Outputs the command declares; empty when it declares none.
- * @return The text block, ending with a newline; empty when there is nothing to say.
- */
-VN_APPFW_API String cliResultText(const CommandResult& result, std::span<const CommandOutput> declared);
-
-/**
- * @brief Writes cliResultText() to stdout on success and to stderr otherwise.
- *
- * @details
- * - One writer for both the one-shot entry and the REPL, so the two modes cannot disagree about which stream a result
- *   belongs on or about how its declared outputs are shown.
- *
- * @param result   Result to write.
- * @param declared Outputs the command declares; empty when it declares none.
- */
-VN_APPFW_API void cliPrintResult(const CommandResult& result, std::span<const CommandOutput> declared);
 
 VN_APPFW_NS_END

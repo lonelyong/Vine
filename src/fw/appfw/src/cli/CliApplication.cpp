@@ -20,8 +20,9 @@
 
 #include "../ApplicationData.hpp"
 #include "../ConsoleUserIO.hpp"
-#include "CliOutput.hpp"
+#include "CliListing.hpp"
 #include "CliReplCommand.hpp"
+#include "CliResult.hpp"
 #include "CliStopWatcher.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -226,7 +227,7 @@ vn::async::Task<void> CliApplication::started()
 
     switch (invocation.action) {
     case CliAction::Help:
-        writeStdout(cliHelpText(program, invocation.help_topic));
+        writeStdout(cliHelpText(program, invocation.help_action));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
 

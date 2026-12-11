@@ -3,7 +3,7 @@
 > **Status**: living (F1–F8 are in the tree; §9.3 records what each batch changed)
 > **Last verified**: 2026-12-09
 > **Scope**: what a declared command parameter may say about the VALUES it accepts — text length, whole-string pattern, numeric interval — where that fact is checked, where it is rendered, and which rules deliberately stay outside it. The declaration's other facts (kind, required, defaults, choices, `extensions` / `require_existing` / `names_object`) and the argument grammar itself belong to `appfw-command-arguments.md`.
-> **Sources**: `CommandDeclaration.hpp`, `CommandGrammar.hpp`, `CommandGrammar.cpp`, `CommandManager.cpp`, `CommandParameterDialog.cpp`, `UserIO.cpp`, `TokenText.hpp`, `ConfigItem.hpp`, `ConfigItem.cpp`, `CliOutput.cpp`, `MaterialEditSupport.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_gui/test_gui.cpp`
+> **Sources**: `CommandDeclaration.hpp`, `CommandGrammar.hpp`, `CommandGrammar.cpp`, `CommandManager.cpp`, `CommandParameterDialog.cpp`, `UserIO.cpp`, `TokenText.hpp`, `ConfigItem.hpp`, `ConfigItem.cpp`, `CliListingText.cpp`, `CliListingJson.cpp`, `MaterialEditSupport.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_gui/test_gui.cpp`
 > **Backlog**: ../backlog/appfw-command-arguments.md
 
 ## 1. Overview

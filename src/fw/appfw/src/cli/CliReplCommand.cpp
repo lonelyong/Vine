@@ -13,7 +13,7 @@
 #include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/cli/CliApplication.hpp>
 
-#include "CliOutput.hpp"
+#include "CliResult.hpp"
 
 VN_APPFW_NS_BEGIN
 

@@ -313,7 +313,7 @@ String commandResultText(const CommandResult& result, std::span<const CommandOut
     }
 
     // The declaration is the contract: walk IT, not the produced list, so the order is canonical and a value is read
-    // with the shape the command declared for it (the same walk cliResultJson does).
+    // with the shape the command declared for it (the same walk JsonCommandOutputFormatter does).
     for (const CommandOutput& output : declared) {
         const CommandValue* value = nullptr;
         for (const std::pair<String, CommandValue>& entry : result.outputs()) {

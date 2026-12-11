@@ -93,7 +93,10 @@ struct VN_APPFW_API CliInvocation
     bool json = false;
 
     /// The action `help` describes; empty asks for the grammar.
-    String help_topic;
+    ///
+    /// It is an ACTION name and nothing else: `help` refuses any other word and points at `exec help <command>`, so
+    /// the field carries the grammar's own noun instead of a second word for the same thing.
+    String help_action;
 
     /// Log errors only; suppress progress lines.
     bool quiet = false;

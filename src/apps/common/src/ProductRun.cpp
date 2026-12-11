@@ -178,7 +178,7 @@ int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv)
         return static_cast<int>(appfw::CliExitCode::Success);
     }
     if (parsed.invocation.action == appfw::CliAction::Help) {
-        std::cout << appfw::cliHelpText(program, parsed.invocation.help_topic).as_std_str() << std::endl;
+        std::cout << appfw::cliHelpText(program, parsed.invocation.help_action).as_std_str() << std::endl;
         return static_cast<int>(appfw::CliExitCode::Success);
     }
 

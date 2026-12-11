@@ -121,9 +121,9 @@ CliParseResult usageError(String message)
 /// How an action reads the tokens that follow its options.
 enum class ActionArguments : std::uint8_t
 {
-    Command, ///< One command name, then every token verbatim.
-    None,    ///< No positional token.
-    Topic,   ///< Zero or one action name.
+    Command,    ///< One command name, then every token verbatim.
+    None,       ///< No positional token.
+    ActionName, ///< Zero or one action name.
 };
 
 /**
@@ -132,8 +132,9 @@ enum class ActionArguments : std::uint8_t
  * @details
  * - The array is indexed by `CliAction` (checked at compile time), so the row of an action is an index rather than a
  *   search and a forgotten row cannot compile.
- * - `preboot` marks the actions answered before an `Application` exists: they accept no option, because no option
- *   could be acted on yet.
+ * - `preboot` marks the actions answered before an `Application` exists: they take no PROCESS option, because an
+ *   option describes the run that this answer arrives before. `--json`, which chooses which of the action's own
+ *   documents to print, is not one of those and stays legal.
  */
 struct ActionSpec
 {
@@ -159,7 +160,7 @@ constexpr ActionSpec kActions[] = {
     { CliAction::Version, "version", "version", "Print the product and framework version",
       true, false, true, ActionArguments::None },
     { CliAction::Help, "help", "help [action]", "Show this help, or one action's usage",
-      false, false, true, ActionArguments::Topic },
+      false, false, true, ActionArguments::ActionName },
 };
 
 constexpr std::size_t kActionCount = sizeof(kActions) / sizeof(kActions[0]);
@@ -376,7 +377,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
     // A pre-boot action answers before the process exists, so no process option could have been acted on: refusing it
     // is the honest answer, and it is a usage error rather than a silent no-op.
     if (spec.preboot && process_option_seen) {
-        return usageError(actionName(action) + u8" reads no option; it answers before the process exists");
+        return usageError(actionName(action) + u8" takes no process option; it answers before the process exists");
     }
 
     // 3. Action options belong to the action's own table; the same token is a mistake at the other level.
@@ -405,7 +406,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
                 continue;
             }
             if (spec.preboot) {
-                return usageError(actionName(action) + u8" reads no option; it answers before the process exists");
+                return usageError(actionName(action) + u8" takes no process option; it answers before the process exists");
             }
             return usageError(String(u8"'--json' is not an option of '") + actionName(action) + u8"'");
         }
@@ -427,7 +428,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
             }
         }
         if (spec.preboot) {
-            return usageError(actionName(action) + u8" reads no option; it answers before the process exists");
+            return usageError(actionName(action) + u8" takes no process option; it answers before the process exists");
         }
         return usageError(String(u8"'") + token + u8"' is not an option of '" + actionName(action) + u8"'");
     }
@@ -448,14 +449,14 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
         invocation.arguments = CommandArguments(std::move(arguments));
         break;
     }
-    case ActionArguments::Topic: {
+    case ActionArguments::ActionName: {
         if (index < tokens.size()) {
-            const String& topic = tokens[index];
-            if (findAction(topic) == nullptr) {
-                return usageError(String(u8"'") + topic
-                                  + u8"' is not an action; for a command's help, use 'exec help " + topic + u8"'");
+            const String& action_name = tokens[index];
+            if (findAction(action_name) == nullptr) {
+                return usageError(String(u8"'") + action_name
+                                  + u8"' is not an action; for a command's help, use 'exec help " + action_name + u8"'");
             }
-            invocation.help_topic = topic;
+            invocation.help_action = action_name;
             ++index;
         }
         break;
@@ -589,7 +590,7 @@ String cliHelpText(const String& program, const String& action)
         }
         text += "\n";
         if (spec->preboot) {
-            text += "This action answers before the process exists: it reads no option and loads no plugin.\n";
+            text += "This action answers before the process exists: it takes no process option and loads no plugin.\n";
         }
         else {
             text += "Process options come before the action; run '" + name + " help' for the grammar.\n";

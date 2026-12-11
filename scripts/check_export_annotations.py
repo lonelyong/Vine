@@ -74,7 +74,11 @@ APPFW_TEST_HEADERS = (
     ("src/fw/appfw/src/CommandGrammar.hpp", "src/fw/appfw/src/CommandGrammar.cpp"),
     ("src/fw/appfw/src/CommandResultText.hpp", "src/fw/appfw/src/CommandResultText.cpp"),
     ("src/fw/appfw/src/TokenText.hpp", "src/fw/appfw/src/TokenText.cpp"),
-    ("src/fw/appfw/src/cli/CliOutput.hpp", "src/fw/appfw/src/cli/CliOutput.cpp"),
+    # One renderer per medium: the listing header's four functions are defined in two translation units, so the
+    # header states itself once per unit rather than forcing the two media back into one file.
+    ("src/fw/appfw/src/cli/CliListing.hpp", "src/fw/appfw/src/cli/CliListingText.cpp"),
+    ("src/fw/appfw/src/cli/CliListing.hpp", "src/fw/appfw/src/cli/CliListingJson.cpp"),
+    ("src/fw/appfw/src/cli/CliResult.hpp", "src/fw/appfw/src/cli/CliResult.cpp"),
 )
 
 # A member definition. The member name may be an OPERATOR (`VertexLayoutKey::operator==(`), which a

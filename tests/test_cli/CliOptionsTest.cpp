@@ -274,8 +274,10 @@ TEST(CliOptionsTest, HelpTextIsGeneratedFromTheActionTable)
     EXPECT_NE(exec.find("--format <name>"), std::string::npos);
 
     const std::string version = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), String(u8"version")));
-    EXPECT_NE(version.find("reads no option"), std::string::npos)
+    EXPECT_NE(version.find("takes no process option"), std::string::npos)
         << "the pre-boot rule is in the help, not only in a message";
+    EXPECT_NE(version.find("--json"), std::string::npos)
+        << "and the one option it does take is named beside the rule";
 
     const std::string unknown = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), String(u8"nope")));
     EXPECT_EQ(unknown, help) << "an unknown topic asks for the grammar";
@@ -341,17 +343,17 @@ TEST(CliOptionsTest, AQueryTakesNoArguments)
     EXPECT_NE(text(escaped.error).find("takes no arguments"), std::string::npos);
 }
 
-TEST(CliOptionsTest, APreBootActionReadsNoOption)
+TEST(CliOptionsTest, APreBootActionTakesNoProcessOption)
 {
-    // An option that cannot be acted on is refused rather than ignored; `version --json` is the one exception, because
-    // it chooses which of that action's two documents to print.
+    // A process option describes a run this action answers before, so it is refused rather than ignored; `version
+    // --json` is legal, because an ACTION option only chooses which of that action's two documents to print.
     const CliParseResult before = parse({ "--no-config", "version" });
     EXPECT_FALSE(before.ok);
-    EXPECT_NE(text(before.error).find("version reads no option"), std::string::npos);
+    EXPECT_NE(text(before.error).find("version takes no process option"), std::string::npos);
 
     const CliParseResult after = parse({ "version", "--no-config" });
     EXPECT_FALSE(after.ok);
-    EXPECT_NE(text(after.error).find("reads no option"), std::string::npos);
+    EXPECT_NE(text(after.error).find("takes no process option"), std::string::npos);
 
     EXPECT_FALSE(parse({ "help", "--quiet" }).ok);
 
@@ -362,9 +364,9 @@ TEST(CliOptionsTest, APreBootActionReadsNoOption)
 
 TEST(CliOptionsTest, HelpTakesOneActionName)
 {
-    const CliParseResult topic = parse({ "help", "exec" });
-    ASSERT_TRUE(topic.ok) << text(topic.error);
-    EXPECT_EQ(topic.invocation.help_topic, String(u8"exec"));
+    const CliParseResult help = parse({ "help", "exec" });
+    ASSERT_TRUE(help.ok) << text(help.error);
+    EXPECT_EQ(help.invocation.help_action, String(u8"exec"));
 
     const CliParseResult command = parse({ "help", "test_createbox" });
     EXPECT_FALSE(command.ok);
