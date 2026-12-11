@@ -12063,17 +12063,17 @@ namespace
  * 于是"并非所有重载都可访问"。转发只挑得出的那一份。
  */
 struct PathCheckProbe : vn::appfw::UserIO {
-    static PathCheck check(const vn::String& text, const vn::appfw::UserIO::FileReadOptions& options)
+    static PathCheckResult check(const vn::String& text, const vn::appfw::UserIO::FileReadOptions& options)
     {
         return checkPath(text, options);
     }
 
-    static PathCheck check(const vn::String& text, const vn::appfw::UserIO::DirReadOptions& options)
+    static PathCheckResult check(const vn::String& text, const vn::appfw::UserIO::DirReadOptions& options)
     {
         return checkPath(text, options);
     }
 
-    static PathLineCheck checkLine(const vn::String& text, const vn::appfw::UserIO::FileReadOptions& options)
+    static PathLineCheckResult checkLine(const vn::String& text, const vn::appfw::UserIO::FileReadOptions& options)
     {
         return checkPathLine(text, options);
     }

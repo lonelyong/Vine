@@ -365,7 +365,7 @@ class VN_APPFW_API UserIO : public Object {
      * @note The message is the whole interaction contract on the headless side (it is the only thing the user sees) and
      *       the re-prompt text on the visual side, so both backends report the same words for the same refusal.
      */
-    struct PathCheck {
+    struct PathCheckResult {
         bool                  ok{ false }; // True when the text is a path the options accept.
         std::filesystem::path path;        // The path, valid only when ok.
         String                message;     // Why it was refused; empty when ok.
@@ -374,7 +374,7 @@ class VN_APPFW_API UserIO : public Object {
     /**
      * @brief Outcome of checking one text that may hold several paths (one per ';').
      */
-    struct PathLineCheck {
+    struct PathLineCheckResult {
         bool     ok{ false }; // True when every entry passed and at least one was there.
         PathList paths;       // The paths, valid only when ok.
         String   message;     // Why it was refused; empty when ok.
@@ -391,7 +391,7 @@ class VN_APPFW_API UserIO : public Object {
      * @param options What the read accepts; extensions are ignored here.
      * @return The path and an empty message, or a reason the user is shown.
      */
-    static PathCheck checkPath(const String& text, const FileReadOptions& options);
+    static PathCheckResult checkPath(const String& text, const FileReadOptions& options);
 
     /**
      * @brief Checks one text as a single directory.
@@ -400,7 +400,7 @@ class VN_APPFW_API UserIO : public Object {
      * @param options What the read accepts.
      * @return The path and an empty message, or a reason the user is shown.
      */
-    static PathCheck checkPath(const String& text, const DirReadOptions& options);
+    static PathCheckResult checkPath(const String& text, const DirReadOptions& options);
 
     /**
      * @brief Checks one text as one or more paths separated by ';'.
@@ -412,7 +412,7 @@ class VN_APPFW_API UserIO : public Object {
      * @param options What the read accepts; the extensions apply to every entry.
      * @return The paths in order and an empty message, or a reason the user is shown.
      */
-    static PathLineCheck checkPathLine(const String& text, const FileReadOptions& options);
+    static PathLineCheckResult checkPathLine(const String& text, const FileReadOptions& options);
 
     /**
      * @brief Checks one text as one or more directories separated by ';'.
@@ -421,7 +421,7 @@ class VN_APPFW_API UserIO : public Object {
      * @param options What the read accepts.
      * @return The paths in order and an empty message, or a reason the user is shown.
      */
-    static PathLineCheck checkPathLine(const String& text, const DirReadOptions& options);
+    static PathLineCheckResult checkPathLine(const String& text, const DirReadOptions& options);
 
     /**
      * @brief Turns the accepted extensions into Qt-style patterns.
@@ -480,7 +480,7 @@ class VN_APPFW_API UserIO : public Object {
      * @param options   What the read accepts; extensions are ignored for a directory.
      * @return The path and an empty message, or a reason the user is shown.
      */
-    static PathCheck checkPath(const String& text, bool directory, const FileReadOptions& options);
+    static PathCheckResult checkPath(const String& text, bool directory, const FileReadOptions& options);
 
     CommandManager* command_manager_{ nullptr };
 };

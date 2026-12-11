@@ -261,12 +261,12 @@ vn::async::Task<std::optional<CommandArguments>> UserIO::readInputAsync(const Co
     co_return co_await readInputAsync(request.command, request.title, request.sets);
 }
 
-UserIO::PathCheck UserIO::checkPath(const String& text, const FileReadOptions& options)
+UserIO::PathCheckResult UserIO::checkPath(const String& text, const FileReadOptions& options)
 {
     return checkPath(text, /*directory=*/false, options);
 }
 
-UserIO::PathCheck UserIO::checkPath(const String& text, const DirReadOptions& options)
+UserIO::PathCheckResult UserIO::checkPath(const String& text, const DirReadOptions& options)
 {
     FileReadOptions file_options;
     file_options.require_existing = options.require_existing;
@@ -274,7 +274,7 @@ UserIO::PathCheck UserIO::checkPath(const String& text, const DirReadOptions& op
     return checkPath(text, /*directory=*/true, file_options);
 }
 
-UserIO::PathCheck UserIO::checkPath(const String& text, bool directory, const FileReadOptions& options)
+UserIO::PathCheckResult UserIO::checkPath(const String& text, bool directory, const FileReadOptions& options)
 {
     // 路径从前端复制过来常带一层成对的引号；空白无所谓，不剥就是"不存在"。
     String path_text = text.trimmed();
@@ -282,7 +282,7 @@ UserIO::PathCheck UserIO::checkPath(const String& text, bool directory, const Fi
         path_text = path_text.substr(1, path_text.size() - 2).trimmed();
     }
     if (path_text.empty()) {
-        return PathCheck{ false, {}, translate("appfw", "Enter a path") };
+        return PathCheckResult{ false, {}, translate("appfw", "Enter a path") };
     }
 
     const std::filesystem::path path(path_text.as_std_u8str());
@@ -291,15 +291,15 @@ UserIO::PathCheck UserIO::checkPath(const String& text, bool directory, const Fi
 
     if (options.require_existing && !exists) {
         if (directory)
-            return PathCheck{ false, {}, formatQt(translate("appfw", "Directory does not exist: %1"), path_text) };
-        return PathCheck{ false, {}, formatQt(translate("appfw", "File does not exist: %1"), path_text) };
+            return PathCheckResult{ false, {}, formatQt(translate("appfw", "Directory does not exist: %1"), path_text) };
+        return PathCheckResult{ false, {}, formatQt(translate("appfw", "File does not exist: %1"), path_text) };
     }
 
     // 存在就核对类型："另存为"给了一个已存在的目录同样算错，而尚不存在的路径只看名字（后缀那一步）。
     if (exists && directory != std::filesystem::is_directory(path, error)) {
         if (directory)
-            return PathCheck{ false, {}, formatQt(translate("appfw", "%1 is not a directory"), path_text) };
-        return PathCheck{ false, {}, formatQt(translate("appfw", "%1 is not a file"), path_text) };
+            return PathCheckResult{ false, {}, formatQt(translate("appfw", "%1 is not a directory"), path_text) };
+        return PathCheckResult{ false, {}, formatQt(translate("appfw", "%1 is not a file"), path_text) };
     }
 
     if (!directory && !options.extensions.empty()) {
@@ -317,16 +317,16 @@ UserIO::PathCheck UserIO::checkPath(const String& text, bool directory, const Fi
             }
         }
         if (!matched) {
-            return PathCheck{ false, {}, formatQt(translate("appfw", "Unsupported extension (only %1): %2"), extensionBody(options.extensions), path_text) };
+            return PathCheckResult{ false, {}, formatQt(translate("appfw", "Unsupported extension (only %1): %2"), extensionBody(options.extensions), path_text) };
         }
     }
 
-    return PathCheck{ true, path, {} };
+    return PathCheckResult{ true, path, {} };
 }
 
-UserIO::PathLineCheck UserIO::checkPathLine(const String& text, const FileReadOptions& options)
+UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const FileReadOptions& options)
 {
-    PathLineCheck result;
+    PathLineCheckResult result;
 
     // split(…, false) 丢掉空段，于是尾随/重复的 ';' 无害；只剩空白的段同理（"a; ;b" 里的中间那段）。
     for (const String& entry : text.split(u8';', false)) {
@@ -335,7 +335,7 @@ UserIO::PathLineCheck UserIO::checkPathLine(const String& text, const FileReadOp
             continue;
         }
 
-        const PathCheck one = checkPath(trimmed, options);
+        const PathCheckResult one = checkPath(trimmed, options);
         if (!one.ok) {
             result.message = one.message; // 第一条不合法的就够用户改了
             return result;
@@ -352,7 +352,7 @@ UserIO::PathLineCheck UserIO::checkPathLine(const String& text, const FileReadOp
     return result;
 }
 
-UserIO::PathLineCheck UserIO::checkPathLine(const String& text, const DirReadOptions& options)
+UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const DirReadOptions& options)
 {
     FileReadOptions file_options;
     file_options.require_existing = options.require_existing;
