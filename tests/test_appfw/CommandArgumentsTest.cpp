@@ -495,9 +495,13 @@ class OutputProbeCommand : public vn::appfw::Command {
     {
         using vn::appfw::CommandOutput;
         using vn::appfw::CommandParameterKind;
+        using vn::appfw::CommandShape;
 
-        return { CommandOutput{ .name = u8"count", .kind = CommandParameterKind::Integer },
-                 CommandOutput{ .name = u8"label", .kind = CommandParameterKind::String } };
+        return { CommandOutput{ .name = u8"count", .shape = CommandShape::leaf(CommandParameterKind::Integer) },
+                 CommandOutput{ .name = u8"label", .shape = CommandShape::leaf(CommandParameterKind::String) },
+                 CommandOutput{ .name  = u8"rows",
+                                .shape = CommandShape::list(CommandShape::record({ { u8"name", CommandParameterKind::String },
+                                                                                   { u8"state", CommandParameterKind::String } })) } };
     }
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
@@ -532,8 +536,27 @@ class OutputProbeCommand : public vn::appfw::Command {
             result = CommandResult(CommandStatus::Cancelled);
             result.setOutput(u8"count", CommandValue(3));
             break;
+        case 7: // Conforming rows: a list of records, each row in field order.
+            result.setOutput(u8"rows", CommandValue(std::vector<CommandValue>{ row(u8"alpha", u8"loaded"),
+                                                                                row(u8"beta", u8"disabled-by-user") }));
+            break;
+        case 8: // A row field of the wrong kind.
+            result.setOutput(u8"rows", CommandValue(std::vector<CommandValue>{ row(u8"alpha", 1) }));
+            break;
+        case 9: // A row carrying one value where the record declares two fields.
+            result.setOutput(u8"rows", CommandValue(std::vector<CommandValue>{ CommandValue(std::vector<CommandValue>{ CommandValue(u8"alpha") }) }));
+            break;
+        case 10: // A leaf where the declared shape is a list.
+            result.setOutput(u8"rows", CommandValue(1));
+            break;
         }
         co_return result;
+    }
+
+    /// One declared row: the two fields of the `rows` record, in order.
+    static vn::appfw::CommandValue row(const vn::String& name, const vn::appfw::CommandValue& state)
+    {
+        return vn::appfw::CommandValue(std::vector<vn::appfw::CommandValue>{ vn::appfw::CommandValue(name), state });
     }
 
     /// Which result shape the next execution produces; set before the run.
@@ -566,14 +589,24 @@ class InvalidOutputDeclarationCommand : public vn::appfw::Command {
     {
         using vn::appfw::CommandOutput;
         using vn::appfw::CommandParameterKind;
+        using vn::appfw::CommandShape;
 
         switch (s_variant) {
         case 0: // The same name twice.
-            return { CommandOutput{ .name = u8"x" }, CommandOutput{ .name = u8"x", .kind = CommandParameterKind::Integer } };
+            return { CommandOutput{ .name = u8"x" },
+                     CommandOutput{ .name = u8"x", .shape = CommandShape::leaf(CommandParameterKind::Integer) } };
         case 1: // Not a single token.
             return { CommandOutput{ .name = u8"two words" } };
-        default: // A choice has no list to choose from.
-            return { CommandOutput{ .name = u8"x", .kind = CommandParameterKind::Choice } };
+        case 2: // A choice has no list to choose from.
+            return { CommandOutput{ .name = u8"x", .shape = CommandShape::leaf(CommandParameterKind::Choice) } };
+        case 3: // A record that names one field twice.
+            return { CommandOutput{ .name  = u8"x",
+                                    .shape = CommandShape::record({ { u8"a", CommandParameterKind::String },
+                                                                    { u8"a", CommandParameterKind::Integer } }) } };
+        case 4: // A list that declares no element shape.
+            return { CommandOutput{ .name = u8"x", .shape = CommandShape{ .kind = CommandShape::Kind::List } } };
+        default: // A record with no field at all.
+            return { CommandOutput{ .name = u8"x", .shape = CommandShape{ .kind = CommandShape::Kind::Record } } };
         }
     }
 
@@ -612,8 +645,9 @@ class OutputRelayCommand : public vn::appfw::Command {
     {
         using vn::appfw::CommandOutput;
         using vn::appfw::CommandParameterKind;
+        using vn::appfw::CommandShape;
 
-        return { CommandOutput{ .name = u8"doubled", .kind = CommandParameterKind::Integer } };
+        return { CommandOutput{ .name = u8"doubled", .shape = CommandShape::leaf(CommandParameterKind::Integer) } };
     }
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
@@ -1671,9 +1705,67 @@ TEST_F(CommandArgumentsManagerTest, OutputsOfACancelledRunAreKept)
     EXPECT_EQ(*result.output<int>(u8"count"), 3);
 }
 
+TEST_F(CommandArgumentsManagerTest, ADeclaredRecordAndListTravelWithTheResult)
+{
+    OutputProbeCommand::s_variant = 7;
+
+    const auto result = manager->executeCommandAndWait(u8"output_probe");
+
+    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success);
+    ASSERT_EQ(result.outputs().size(), 1u) << "a list of records is one declared value";
+    EXPECT_EQ(result.outputs().front().first, vn::String(u8"rows"));
+    EXPECT_FALSE(result.output<int>(u8"rows").has_value()) << "the leaf read refuses a sequence";
+
+    const std::vector<vn::appfw::CommandValue>* rows = result.outputItems(u8"rows");
+    ASSERT_NE(rows, nullptr) << "the shaped read answers the record/list storage, and the declaration says which it is";
+    ASSERT_EQ(rows->size(), 2u);
+
+    const std::vector<vn::appfw::CommandValue>* first = (*rows)[0].listValue();
+    ASSERT_NE(first, nullptr) << "one row is the record's field values, in declaration order";
+    ASSERT_EQ(first->size(), 2u);
+    ASSERT_NE((*first)[0].stringValue(), nullptr);
+    EXPECT_EQ(*(*first)[0].stringValue(), vn::String(u8"alpha"));
+    ASSERT_NE((*first)[1].stringValue(), nullptr);
+    EXPECT_EQ(*(*first)[1].stringValue(), vn::String(u8"loaded"));
+}
+
+TEST_F(CommandArgumentsManagerTest, ARowOfTheWrongShapeFailsTheExecution)
+{
+    OutputProbeCommand::s_variant = 8;
+    const auto wrong_field        = manager->executeCommandAndWait(u8"output_probe");
+    EXPECT_EQ(wrong_field.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_NE(wrong_field.message().as_std_str().find("output 'rows' item 1 field 'state' is declared text but produced an integer"),
+              std::string::npos)
+        << "the refusal names the row and the field, not only the output";
+
+    OutputProbeCommand::s_variant = 9;
+    const auto short_row          = manager->executeCommandAndWait(u8"output_probe");
+    EXPECT_EQ(short_row.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_NE(short_row.message().as_std_str().find("output 'rows' item 1 is declared a record of 2 fields but produced one value"),
+              std::string::npos);
+
+    OutputProbeCommand::s_variant = 10;
+    const auto not_a_list         = manager->executeCommandAndWait(u8"output_probe");
+    EXPECT_EQ(not_a_list.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_NE(not_a_list.message().as_std_str().find("output 'rows' is declared a list of a record of 2 fields but produced an integer"),
+              std::string::npos);
+}
+
+TEST_F(CommandArgumentsManagerTest, AnInvalidShapeNamesTheFieldItRejects)
+{
+    // The instance entry has no registration step, so the run-time declaration check is where a bad shape surfaces.
+    InvalidOutputDeclarationCommand::s_variant = 3;
+    InvalidOutputDeclarationCommand command;
+
+    const auto result = manager->executeCommandAndWait(&command);
+
+    EXPECT_EQ(result.status(), vn::appfw::CommandStatus::Failed);
+    EXPECT_NE(result.message().as_std_str().find("output 'x' declares field 'a' twice"), std::string::npos);
+}
+
 TEST_F(CommandArgumentsManagerTest, AnInvalidOutputDeclarationIsRefusedAtRegistration)
 {
-    for (int variant = 0; variant < 3; ++variant) {
+    for (int variant = 0; variant < 6; ++variant) {
         InvalidOutputDeclarationCommand::s_variant = variant;
         EXPECT_FALSE(manager->registerCommand<InvalidOutputDeclarationCommand>(vn::format(u8"invalid_output_{}", variant))) << "variant " << variant;
     }

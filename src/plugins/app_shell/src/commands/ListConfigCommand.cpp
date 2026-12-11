@@ -2,6 +2,7 @@
 
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <vine/appfw/Application.hpp>
@@ -79,7 +80,12 @@ std::vector<vn::appfw::CommandParameterSet> ListConfigCommand::parameterSets() c
 
 std::vector<vn::appfw::CommandOutput> ListConfigCommand::outputs() const
 {
-    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+    using vn::appfw::CommandOutput;
+    using vn::appfw::CommandParameterKind;
+
+    return { CommandOutput{ .name  = u8"rows",
+                            .shape = detail::rowsShape({ { u8"key", CommandParameterKind::String },
+                                                         { u8"value", CommandParameterKind::String } }) } };
 }
 
 vn::async::Task<vn::appfw::CommandResult> ListConfigCommand::execute(vn::appfw::CommandExecutionContext* context)
@@ -93,28 +99,33 @@ vn::async::Task<vn::appfw::CommandResult> ListConfigCommand::execute(vn::appfw::
                                            vn::appfw::translate("app_shell", "The configuration is not ready"));
     }
 
-    const String filter  = context->arguments().value<String>(u8"filter").value_or(String{});
-    int          shown   = 0;
-    if (io != nullptr) {
-        for (const vn::appfw::ConfigCategory* category : registry->categories()) {
-            for (const vn::appfw::ConfigGroup* group : category->groups()) {
-                for (const vn::appfw::ConfigItem* item : group->items()) {
-                    if (item == nullptr || !detail::matchesFilter(filter, { item->key(), item->label() })) {
-                        continue;
-                    }
-                    io->putString(item->key() + String(u8" = ") + valueText(*config, *item));
-                    ++shown;
+    const String                        filter = context->arguments().value<String>(u8"filter").value_or(String{});
+    std::vector<vn::appfw::CommandValue> rows;
+    for (const vn::appfw::ConfigCategory* category : registry->categories()) {
+        for (const vn::appfw::ConfigGroup* group : category->groups()) {
+            for (const vn::appfw::ConfigItem* item : group->items()) {
+                if (item == nullptr || !detail::matchesFilter(filter, { item->key(), item->label() })) {
+                    continue;
+                }
+
+                // The value is rendered ONCE: the same text paints the line and fills the record, so a consumer reads
+                // exactly the value the console shows.
+                const String value = valueText(*config, *item);
+                rows.push_back(detail::rowValue({ vn::appfw::CommandValue(item->key()), vn::appfw::CommandValue(value) }));
+
+                if (io != nullptr) {
+                    io->putString(item->key() + String(u8" = ") + value);
                 }
             }
         }
-        if (shown == 0) {
-            io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No setting is registered")
-                                         : vn::appfw::translate("app_shell", "No setting matches '") + filter + String(u8"'"));
-        }
+    }
+    if (io != nullptr && rows.empty()) {
+        io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No setting is registered")
+                                     : vn::appfw::translate("app_shell", "No setting matches '") + filter + String(u8"'"));
     }
 
     vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
-    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }
 

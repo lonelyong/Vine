@@ -96,6 +96,19 @@ String kindLabel(CommandParameterKind kind)
     return String(u8"value");
 }
 
+String shapeLabel(const CommandShape& shape)
+{
+    switch (shape.kind) {
+    case CommandShape::Kind::Record: return String(u8"a record of ") + vn::format(u8"{}", shape.children.size()) + u8" fields";
+    case CommandShape::Kind::List:
+        // A list always declares exactly one element shape (checked at registration); the empty case is unreachable
+        // for a validated declaration and still has to answer something for a diagnostic.
+        return shape.children.empty() ? String(u8"a list") : String(u8"a list of ") + shapeLabel(shape.children.front());
+    case CommandShape::Kind::Leaf: return kindLabel(shape.leaf_kind);
+    }
+    return String(u8"a value");
+}
+
 String parameterTypeLabel(const CommandParameter& parameter)
 {
     if (parameter.kind == CommandParameterKind::File && !parameter.require_existing) {
@@ -737,7 +750,7 @@ String commandHelpText(const String& command_name, const String& description, st
             text += u8"\n  ";
             text += output.name;
             text += u8": ";
-            text += detail::kindLabel(output.kind);
+            text += detail::shapeLabel(output.shape);
         }
     }
     return text;

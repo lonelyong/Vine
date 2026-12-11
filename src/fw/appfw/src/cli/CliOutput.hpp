@@ -120,9 +120,11 @@ VN_APPFW_API String cliCommandListJson(const CliListingContext& context, std::sp
  * @details
  * - The message comes first; when it is empty, a non-success status gets a one-line fallback, so a result with nothing
  *   to say still reads as a failure rather than as silence.
- * - Then one `name: value` line per declared output, in the order the command produced them, with the value's
- *   canonical text (CommandValue::toString()). A successful command that produced no message and no output renders as
- *   an empty string, exactly as results rendered before declared outputs existed.
+ * - Then one `name: value` line per declared output that holds a LEAF, in the order the command produced them, with
+ *   the value's canonical text (CommandValue::toString()). A sequence (a declared record or list) has no token
+ *   spelling and is left to cliResultJson(): its human form is the command's own presentation, whose columns and
+ *   wording belong to the subject. A successful command that produced no message and no leaf output renders as an
+ *   empty string, exactly as results rendered before declared outputs existed.
  * - This is the HUMAN rendering; cliResultJson() is the machine one. `CommandResult::data()` is never part of
  *   either channel.
  *
@@ -136,7 +138,8 @@ VN_APPFW_API String cliResultText(const CommandResult& result);
  *
  * @details
  * - The shape is stable and versioned (`schema`): `status`, `message` and `outputs []`, where an output is
- *   `{name, kind, value}`.
+ *   `{name, kind, value}`. `kind` is the leaf kind for a scalar output (`integer`, `text`, ...) and `record` or
+ *   `list` for a shaped one; a record's `value` is an object keyed by its declared field names, a list's is an array.
  * - The DECLARATION is the contract: outputs are rendered in declaration order, and each value's kind is the
  *   declared kind, never inferred from the value. A result is validated against its declaration before it reaches
  *   the caller, so a produced value the declaration does not name cannot appear here.

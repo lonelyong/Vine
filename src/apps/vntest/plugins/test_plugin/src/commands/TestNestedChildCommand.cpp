@@ -35,7 +35,7 @@ std::vector<vn::appfw::CommandOutput> TestNestedChildCommand::outputs() const
     using vn::appfw::CommandParameterKind;
 
     // 父命令按名字读取本命令实际完成的步数：声明输出让结果可检查、可按类型取值。
-    return { CommandOutput{ .name = u8"steps_completed", .kind = CommandParameterKind::Integer } };
+    return { CommandOutput{ .name = u8"steps_completed", .shape = vn::appfw::CommandShape::leaf(CommandParameterKind::Integer) } };
 }
 
 vn::async::Task<vn::appfw::CommandResult> TestNestedChildCommand::execute(vn::appfw::CommandExecutionContext* context)

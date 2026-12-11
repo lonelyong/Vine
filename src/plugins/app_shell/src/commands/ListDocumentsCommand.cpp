@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <vine/appfw/Application.hpp>
@@ -24,7 +25,14 @@ std::vector<vn::appfw::CommandParameterSet> ListDocumentsCommand::parameterSets(
 
 std::vector<vn::appfw::CommandOutput> ListDocumentsCommand::outputs() const
 {
-    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+    using vn::appfw::CommandOutput;
+    using vn::appfw::CommandParameterKind;
+
+    return { CommandOutput{ .name  = u8"rows",
+                            .shape = detail::rowsShape({ { u8"number", CommandParameterKind::Integer },
+                                                         { u8"title", CommandParameterKind::String },
+                                                         { u8"type_id", CommandParameterKind::String },
+                                                         { u8"current", CommandParameterKind::Integer } }) } };
 }
 
 vn::async::Task<vn::appfw::CommandResult> ListDocumentsCommand::execute(vn::appfw::CommandExecutionContext* context)
@@ -37,29 +45,35 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentsCommand::execute(vn::appf
                                            vn::appfw::translate("app_shell", "The document manager is not ready"));
     }
 
-    const String              filter  = context->arguments().value<String>(u8"filter").value_or(String{});
-    const vn::appfw::Document* current = dm->current();
-    int                       shown   = 0;
-    if (io != nullptr) {
-        std::size_t index = 0;
-        for (const vn::appfw::Document* document : dm->documents()) {
-            // The number is the position in the FULL open set, not in the filtered rows: `switch_document N` resolves
-            // the same list, so a filtered row must still show its switchable number.
-            const std::size_t number = index++;
-            if (!detail::matchesFilter(filter, { document->title(), document->typeId() })) {
-                continue;
-            }
+    const String                        filter  = context->arguments().value<String>(u8"filter").value_or(String{});
+    const vn::appfw::Document*          current = dm->current();
+    std::vector<vn::appfw::CommandValue> rows;
+    std::size_t                         index = 0;
+    for (const vn::appfw::Document* document : dm->documents()) {
+        // The number is the position in the FULL open set, not in the filtered rows: `switch_document N` resolves
+        // the same list, so a filtered row must still show its switchable number.
+        const std::size_t number = index++;
+        if (!detail::matchesFilter(filter, { document->title(), document->typeId() })) {
+            continue;
+        }
+
+        // `number` is the 1-based number switch_document accepts; the row carries it, not the row's position.
+        rows.push_back(detail::rowValue({ vn::appfw::CommandValue(static_cast<int>(number + 1)),
+                                          vn::appfw::CommandValue(document->title()),
+                                          vn::appfw::CommandValue(document->typeId()),
+                                          vn::appfw::CommandValue(document == current ? 1 : 0) }));
+
+        if (io != nullptr) {
             io->putString(detail::documentRow(*document, number, document == current));
-            ++shown;
         }
-        if (shown == 0) {
-            io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No document is open")
-                                         : vn::appfw::translate("app_shell", "No document matches '") + filter + String(u8"'"));
-        }
+    }
+    if (io != nullptr && rows.empty()) {
+        io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No document is open")
+                                     : vn::appfw::translate("app_shell", "No document matches '") + filter + String(u8"'"));
     }
 
     vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
-    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }
 

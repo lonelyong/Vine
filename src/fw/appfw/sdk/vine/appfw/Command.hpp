@@ -306,6 +306,8 @@ class VN_APPFW_API CommandResult {
      * - `T` must match the declared kind: `String` for a text, file or directory output; `int` for an
      *   integer; `double` for a number; `math::Point3d` for a point. A mismatch is a bug in the
      *   caller, not a user error, and answers `std::nullopt`.
+     * - This is the LEAF read; a declared record or list is read with outputItems(), and asking this
+     *   function for one answers `std::nullopt`.
      *
      * @param name Declared output name.
      * @return The value, or `std::nullopt` when the output is absent or holds another kind.
@@ -320,6 +322,20 @@ class VN_APPFW_API CommandResult {
         }
         return std::nullopt;
     }
+
+    /**
+     * @brief Returns the items of one declared output that carries a record or a list.
+     *
+     * @details
+     * - The read of a SHAPED output, beside the leaf read above: a record's items are its fields in
+     *   declaration order and a list's are its elements, and the command's own declaration says which,
+     *   so a caller walks the items with the field table it declared (Command::outputs()).
+     * - The view is borrowed from this result, like outputs(), and lives as long as it does.
+     *
+     * @param name Declared output name.
+     * @return The items, or nullptr when the output is absent or holds a leaf.
+     */
+    const std::vector<CommandValue>* outputItems(const String& name) const noexcept;
 
   private:
     CommandStatus status_ = CommandStatus::Success;
@@ -734,9 +750,8 @@ class VN_APPFW_API Command : public Object {
      *   instead of being handed on half-trusted (appfw-command-arguments.md C15, R13).
      * - A declared value may be absent from a result: absence is a legal answer and reads as
      *   std::nullopt (unlike a parameter, an output has no `required`).
-     * - Unlike parameterSets(), this table is NOT cached: nothing reads an output before the run, so the
-     *   run itself is the one reader and the one place the table is checked. A listing or JSON contract
-     *   for outputs arrives with the text-pipeline backlog item that needs it.
+     * - The table IS cached beside the parameter sets (`CommandInfo::outputs`): the generated help and the machine
+     *   listing name an output's shape before a run, and the run-time check still reads the instance's own table.
      * - The declaration is data: keep it cheap and constant. A registered command whose table is invalid
      *   is refused at registration; an unregistered instance fails its first execution.
      *

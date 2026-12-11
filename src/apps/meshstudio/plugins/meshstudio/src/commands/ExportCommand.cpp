@@ -100,8 +100,8 @@ std::vector<vn::appfw::CommandParameterSet> ExportCommand::parameterSets() const
 std::vector<vn::appfw::CommandOutput> ExportCommand::outputs() const
 {
     vn::appfw::CommandOutput written;
-    written.name = u8"output";
-    written.kind = vn::appfw::CommandParameterKind::File;
+    written.name  = u8"output";
+    written.shape = vn::appfw::CommandShape::leaf(vn::appfw::CommandParameterKind::File);
     return { written };
 }
 

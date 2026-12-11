@@ -47,8 +47,12 @@ VN_APPFW_API std::vector<String> tokenizeCommandLine(const String& line);
  *   second convention beside it.
  * - File and directory paths travel as text; the kind that declares them belongs to
  *   CommandParameter, not to the stored value.
+ * - A declared OUTPUT may additionally carry records and lists (CommandShape): that is ONE storage
+ *   alternative - an ordered sequence of values - and whether a sequence is a record or a list is the
+ *   declaration's word, never the value's. A parameter still converts to a leaf, so a sequence appears
+ *   only in a command result.
  * - The type has value semantics and its canonical spelling is CommandValue::toString(), which
- *   is what the recorded invocation carries.
+ *   is what the recorded invocation carries; a sequence has no such spelling (see toString()).
  */
 class VN_APPFW_API CommandValue {
   public:
@@ -58,6 +62,9 @@ class VN_APPFW_API CommandValue {
      * @details
      * - String covers CommandParameterKind::String, `File`, `Directory` and `Choice`: the
      *   declaration says what the text means, the value only carries it.
+     * - List covers a declared output's record and list shapes alike: both are an ordered sequence of
+     *   values, and only the declaration's shape says whether the positions are named fields or a
+     *   repeated element.
      */
     enum class Kind : std::uint8_t
     {
@@ -66,6 +73,7 @@ class VN_APPFW_API CommandValue {
         Integer, ///< A whole number.
         Double,  ///< A finite number.
         Point3d, ///< Three finite numbers.
+        List,    ///< An ordered sequence of values (a declared record or list).
     };
 
   public:
@@ -108,6 +116,17 @@ class VN_APPFW_API CommandValue {
      * @param value The point.
      */
     CommandValue(math::Point3d value);
+
+    /**
+     * @brief Constructs a sequence value: a declared record's fields or a declared list's items.
+     *
+     * @details
+     * - The items are the raw storage of either shape; the declaration decides how they are read, so an
+     *   empty sequence is an empty record or an empty list depending on the shape it is checked against.
+     *
+     * @param items The values in order; taken over.
+     */
+    CommandValue(std::vector<CommandValue> items);
 
   public:
     /**
@@ -153,19 +172,28 @@ class VN_APPFW_API CommandValue {
     const math::Point3d* pointValue() const noexcept;
 
     /**
+     * @brief Returns the items when the value holds a sequence.
+     *
+     * @return The items, or nullptr for another kind.
+     */
+    const std::vector<CommandValue>* listValue() const noexcept;
+
+    /**
      * @brief Returns the canonical text of the value.
      *
      * @details
      * - A number is written in its shortest round-trip spelling, a point as `x,y,z`; the text
      *   is what a recorded invocation carries, so tokenizeCommandLine() plus the declaration
      *   reproduces this value.
+     * - A sequence has no token spelling, because no declared parameter converts to one and no
+     *   canonical record carries one; it answers empty, the same as an empty value.
      *
-     * @return The canonical text; empty for an empty value.
+     * @return The canonical text; empty for an empty value and for a sequence.
      */
     String toString() const;
 
   private:
-    std::variant<std::monostate, String, int, double, math::Point3d> value_;
+    std::variant<std::monostate, String, int, double, math::Point3d, std::vector<CommandValue>> value_;
 };
 
 /**

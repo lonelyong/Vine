@@ -3,7 +3,9 @@
 #include "appfw_global.hpp"
 
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -213,16 +215,108 @@ struct CommandParameter
 };
 
 /**
+ * @brief The shape of one declared result value: a leaf, a record of named shapes, or a list of one shape.
+ *
+ * @details
+ * - A LEAF is one of CommandParameterKind: the value holds that kind exactly.
+ * - A RECORD is an ordered field table: the value holds one item per field, in declaration order, each fitting its
+ *   field's shape. The field NAMES belong to the declaration, never to the value, so one storage serves a record and
+ *   a list and only the declaration says which it is.
+ * - A LIST repeats one element shape: the value holds any number of items, each fitting that shape.
+ * - The variant is closed and recursive: a record field may itself be a list or a record (`list of record` is how a
+ *   listing answers its rows), and a container is a shape the declaration carries rather than a kind of its own
+ *   (`appfw-command-arguments.md` D21): `Point3d` stays a leaf because its token grammar and prompt are its own.
+ * - Registration checks the shape once (a leaf is not `Choice`, a record has at least one uniquely named field, a
+ *   list has exactly one element shape), and the result funnel checks a produced value against it, so a record and a
+ *   list are promises the framework can keep (`G4`).
+ * - A shape is declaration data, fixed for the process lifetime: keep it cheap and constant.
+ */
+struct CommandShape
+{
+    /// What this node is: one leaf kind, an ordered field table, or one shape repeated.
+    enum class Kind : std::uint8_t
+    {
+        Leaf,   ///< The value holds CommandShape::leaf_kind exactly.
+        Record, ///< The value holds one item per child, in order, each fitting that child.
+        List,   ///< The value holds any number of items, each fitting children[0].
+    };
+
+    /// What this node is; the fields below are read according to it.
+    Kind kind{ Kind::Leaf };
+
+    /// The declared kind when `kind` is `Leaf`; `String` otherwise (unread).
+    CommandParameterKind leaf_kind{ CommandParameterKind::String };
+
+    /// This node's field name inside a record; empty for the outermost shape and for a list's element.
+    String name;
+
+    /// A record's fields, in declaration order, or a list's single element shape; empty for a leaf.
+    std::vector<CommandShape> children;
+
+    /**
+     * @brief Builds a leaf shape of one kind.
+     *
+     * @param kind The kind the value holds exactly; `Choice` is refused by registration.
+     * @return The leaf shape, unnamed.
+     */
+    static CommandShape leaf(CommandParameterKind kind);
+
+    /**
+     * @brief Builds a list shape that repeats one element shape.
+     *
+     * @param element The shape every item fits; taken over.
+     * @return The list shape, unnamed.
+     */
+    static CommandShape list(CommandShape element);
+
+    /**
+     * @brief Builds a record shape of named leaf fields, in the order given.
+     *
+     * @param fields One `(name, kind)` pair per field; the order is the value's field order.
+     * @return The record shape, unnamed.
+     */
+    static CommandShape record(std::initializer_list<std::pair<String, CommandParameterKind>> fields);
+};
+
+inline CommandShape CommandShape::leaf(CommandParameterKind kind)
+{
+    CommandShape shape;
+    shape.leaf_kind = kind;
+    return shape;
+}
+
+inline CommandShape CommandShape::list(CommandShape element)
+{
+    CommandShape shape;
+    shape.kind = Kind::List;
+    shape.children.push_back(std::move(element));
+    return shape;
+}
+
+inline CommandShape CommandShape::record(std::initializer_list<std::pair<String, CommandParameterKind>> fields)
+{
+    CommandShape shape;
+    shape.kind = Kind::Record;
+    shape.children.reserve(fields.size());
+    for (const std::pair<String, CommandParameterKind>& field : fields) {
+        CommandShape child = leaf(field.second);
+        child.name         = field.first;
+        shape.children.push_back(std::move(child));
+    }
+    return shape;
+}
+
+/**
  * @brief One result value a command declares.
  *
  * @details
  * - The declaration is the contract a parent command or a host reads a result with: the body sets the
  *   value by this name (CommandResult::setOutput()) and the framework checks every produced value
- *   against this kind before the result reaches a caller, the executed event or the history.
+ *   against this shape before the result reaches a caller, the executed event or the history.
  * - An output is never required: a result may omit a declared value, and a reader then gets
  *   std::nullopt (a "find" command that found nothing produces nothing).
  * - The name is one token (no whitespace, no leading '-'), like a parameter name, and is unique within
- *   the table; `Choice` is refused as a kind because an output has no list to choose from. A registered
+ *   the table; a leaf of `Choice` is refused because an output has no list to choose from. A registered
  *   command with an invalid table is refused at registration; an unregistered instance fails its
  *   first execution.
  */
@@ -231,8 +325,8 @@ struct CommandOutput
     /// Name a caller reads the value with (CommandResult::output<T>()); non-empty, one token.
     String name;
 
-    /// The kind the produced value must hold exactly.
-    CommandParameterKind kind{ CommandParameterKind::String };
+    /// The shape the produced value must fit exactly; a scalar output states one leaf kind.
+    CommandShape shape;
 };
 
 /**

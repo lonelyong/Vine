@@ -68,6 +68,21 @@ enum class PluginState : std::uint8_t
 };
 
 /**
+ * @brief The stable machine spelling of a plugin state, the vocabulary a listing document carries.
+ *
+ * @details
+ * - Lowercase and hyphenated (`loaded`, `disabled-by-user`), and independent of the UI language: a document consumer
+ *   compares these words, so they never change when a sentence does. The word a person reads is the host's own
+ *   translation, not this.
+ * - One spelling serves every reader of a state - the CLI's plugin document and a command that lists plugins - so two
+ *   surfaces cannot name one state two ways.
+ *
+ * @param state State to name.
+ * @return The stable spelling.
+ */
+VN_APPFW_API String pluginStateName(PluginState state);
+
+/**
  * @brief A plugin library found in one of the configured plugin locations.
  *
  * Discovery is independent of loading: a plugin that the user disabled, that the host

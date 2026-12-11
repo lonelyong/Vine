@@ -19,7 +19,7 @@ std::vector<vn::appfw::CommandOutput> TestNestedProgressCommand::outputs() const
 
     // 成功时转发子命令的完成步数；子命令失败/取消时整份子结果原样返回，
     // 所以本命令声明同样的输出（转发即声明，见 appfw-command-arguments.md 6.9）。
-    return { CommandOutput{ .name = u8"steps_completed", .kind = CommandParameterKind::Integer } };
+    return { CommandOutput{ .name = u8"steps_completed", .shape = vn::appfw::CommandShape::leaf(CommandParameterKind::Integer) } };
 }
 
 vn::async::Task<vn::appfw::CommandResult> TestNestedProgressCommand::execute(vn::appfw::CommandExecutionContext* context)

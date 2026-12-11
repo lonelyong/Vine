@@ -2562,6 +2562,22 @@ const char* stateName(PluginState state)
 
 } // namespace
 
+String pluginStateName(PluginState state)
+{
+    switch (state) {
+    case PluginState::Unavailable: return String(u8"unavailable");
+    case PluginState::Shadowed: return String(u8"shadowed");
+    case PluginState::Discovered: return String(u8"discovered");
+    case PluginState::Loaded: return String(u8"loaded");
+    case PluginState::SkippedByHost: return String(u8"skipped-by-host");
+    case PluginState::DeniedByPolicy: return String(u8"denied-by-policy");
+    case PluginState::DisabledByPolicy: return String(u8"disabled-by-policy");
+    case PluginState::DisabledByUser: return String(u8"disabled-by-user");
+    case PluginState::BlockedByDependency: return String(u8"blocked-by-dependency");
+    }
+    return String(u8"discovered");
+}
+
 std::vector<PluginEntry> PluginManager::pluginEntries() const
 {
     // One snapshot for the whole list: a UI rebuilds it on every refresh and every selection change, so the

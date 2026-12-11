@@ -277,6 +277,59 @@ bool convertToken(const String& token, const CommandParameter& parameter, Comman
 }
 
 /**
+ * @brief Checks one shape nested in an output declaration: the static half of C15.
+ *
+ * @details
+ * - The rule is one recursion because a shape is one recursion: a leaf holds a kind other than `Choice`; a record has
+ *   at least one field, every field uniquely named with a declaration name, and a valid field shape; a list declares
+ *   exactly one element shape.
+ * - `place` names the node in the sentence ("output 'rows' field 'state'"), so the refusal points at the field the
+ *   declaration got wrong instead of at the output as a whole.
+ *
+ * @param shape Shape to check.
+ * @param place Where this node sits in the refusal sentence.
+ * @return What is wrong, or an empty string when the shape is valid.
+ */
+String shapeDeclarationProblem(const CommandShape& shape, const String& place)
+{
+    switch (shape.kind) {
+    case CommandShape::Kind::Leaf:
+        if (shape.leaf_kind == CommandParameterKind::Choice) {
+            return place + u8" cannot be a choice: an output has no list to choose from";
+        }
+        return {};
+    case CommandShape::Kind::List:
+        if (shape.children.size() != 1) {
+            return place + u8" is a list of " + String::fromUtf8(std::to_string(shape.children.size()))
+                 + u8" element shapes; exactly one is required";
+        }
+        return shapeDeclarationProblem(shape.children.front(), place);
+    case CommandShape::Kind::Record: {
+        if (shape.children.empty()) {
+            return place + u8" is a record with no field";
+        }
+
+        std::vector<String> names;
+        for (const CommandShape& field : shape.children) {
+            if (!detail::isDeclarationName(field.name)) {
+                return place + u8" has a field name that is not a single token";
+            }
+            if (std::ranges::find(names, field.name) != names.end()) {
+                return place + u8" declares field '" + field.name + u8"' twice";
+            }
+            names.push_back(field.name);
+            if (const String problem = shapeDeclarationProblem(field, place + u8" field '" + field.name + u8"'");
+                !problem.empty()) {
+                return problem;
+            }
+        }
+        return {};
+    }
+    }
+    return {};
+}
+
+/**
  * @brief Checks a command's output declaration: the static half of C15.
  *
  * @param outputs Declaration to check.
@@ -289,13 +342,14 @@ String outputDeclarationProblem(std::span<const CommandOutput> outputs)
         if (!detail::isDeclarationName(output.name)) {
             return String(u8"output name '") + output.name + u8"' is not a single token";
         }
-        if (output.kind == CommandParameterKind::Choice) {
-            return String(u8"output '") + output.name + u8"' cannot be a choice: an output has no list to choose from";
-        }
         if (std::ranges::find(names, output.name) != names.end()) {
             return String(u8"output '") + output.name + u8"' is declared twice";
         }
         names.push_back(output.name);
+        if (const String problem = shapeDeclarationProblem(output.shape, String(u8"output '") + output.name + u8"'");
+            !problem.empty()) {
+            return problem;
+        }
     }
     return {};
 }
@@ -340,8 +394,77 @@ String producedValueLabel(const CommandValue& value)
     case CommandValue::Kind::Integer: return String(u8"an integer");
     case CommandValue::Kind::Double: return String(u8"a number");
     case CommandValue::Kind::Point3d: return String(u8"a point");
+    case CommandValue::Kind::List: return String(u8"a list");
     }
     return String(u8"a value");
+}
+
+/**
+ * @brief The noun phrase a record-arity refusal uses for the values it was given.
+ *
+ * @param count How many items the produced sequence held.
+ * @return "one value" or "N values".
+ */
+String valueCountLabel(std::size_t count)
+{
+    return count == 1 ? String(u8"one value") : String::fromUtf8(std::to_string(count)) + u8" values";
+}
+
+/**
+ * @brief Checks one produced value against one declared shape: the run-time half of C15.
+ *
+ * @details
+ * - The check recurses with the declaration, so a record's field and a list's item are each compared and the refusal
+ *   names the exact position ("output 'rows' item 2 field 'state'"). A record compares its field COUNT first, because
+ *   a wrong count makes the per-field comparison meaningless.
+ * - `place` is the subject of the sentence; the caller prefixes the output's own name once, so one declaration and one
+ *   value are described with one voice.
+ *
+ * @param value Produced value.
+ * @param shape Declared shape to fit.
+ * @param place Where this node sits in the refusal sentence.
+ * @return The refusal sentence (without "is declared"), or `std::nullopt` when the value fits.
+ */
+std::optional<String> valueShapeProblem(const CommandValue& value, const CommandShape& shape, const String& place)
+{
+    const auto refusal = [&place](const CommandShape& declared, const CommandValue& produced) {
+        return place + u8" is declared " + detail::shapeLabel(declared) + u8" but produced " + producedValueLabel(produced);
+    };
+
+    if (shape.kind == CommandShape::Kind::Leaf) {
+        if (valueFitsKind(value, shape.leaf_kind)) {
+            return std::nullopt;
+        }
+        return refusal(shape, value);
+    }
+
+    const std::vector<CommandValue>* items = value.listValue();
+    if (items == nullptr) {
+        return refusal(shape, value);
+    }
+
+    if (shape.kind == CommandShape::Kind::List) {
+        // A list declares exactly one element shape (outputDeclarationProblem refuses the rest).
+        const CommandShape& element = shape.children.front();
+        for (std::size_t index = 0; index < items->size(); ++index) {
+            const String item_place = place + u8" item " + String::fromUtf8(std::to_string(index + 1));
+            if (std::optional<String> problem = valueShapeProblem((*items)[index], element, item_place)) {
+                return problem;
+            }
+        }
+        return std::nullopt;
+    }
+
+    if (items->size() != shape.children.size()) {
+        return place + u8" is declared " + detail::shapeLabel(shape) + u8" but produced " + valueCountLabel(items->size());
+    }
+    for (std::size_t index = 0; index < shape.children.size(); ++index) {
+        const CommandShape& field = shape.children[index];
+        if (std::optional<String> problem = valueShapeProblem((*items)[index], field, place + u8" field '" + field.name + u8"'")) {
+            return problem;
+        }
+    }
+    return std::nullopt;
 }
 
 /**
@@ -367,9 +490,8 @@ String outputsProblem(std::span<const CommandOutput> declared, std::span<const s
         if (output == nullptr) {
             return String(u8"output '") + entry.first + u8"' is not declared";
         }
-        if (!valueFitsKind(entry.second, output->kind)) {
-            return String(u8"output '") + entry.first + u8"' is declared " + detail::kindLabel(output->kind) + u8" but produced "
-                 + producedValueLabel(entry.second);
+        if (std::optional<String> problem = valueShapeProblem(entry.second, output->shape, String(u8"output '") + entry.first + u8"'")) {
+            return *problem;
         }
     }
     return {};

@@ -42,6 +42,18 @@ std::span<const std::pair<String, CommandValue>> CommandResult::outputs() const 
     return outputs_;
 }
 
+const std::vector<CommandValue>* CommandResult::outputItems(const String& name) const noexcept
+{
+    // The shaped read: a sequence is the ONE storage a declared record and a declared list share, so the caller
+    // walks the items and its own declaration says whether they are named fields or elements.
+    for (const auto& entry : outputs_) {
+        if (entry.first == name) {
+            return entry.second.listValue();
+        }
+    }
+    return nullptr;
+}
+
 void CommandResult::setOutput(const String& name, CommandValue value)
 {
     // Set, not append: a name names one value, so setting it twice keeps the last one instead of

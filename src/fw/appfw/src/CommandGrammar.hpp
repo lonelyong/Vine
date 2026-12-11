@@ -324,6 +324,19 @@ VN_APPFW_API bool equalsIgnoreCase(const String& left, const String& right);
 VN_APPFW_API String kindLabel(CommandParameterKind kind);
 
 /**
+ * @brief The text a usage line, the generated help and an error message use for one declared output shape.
+ *
+ * @details
+ * - A leaf answers kindLabel(); a record is `a record of N fields`; a list is `a list of ` followed by its element's
+ *   label. One spelling serves the help row and the refusal sentence, so a declaration and a produced value are
+ *   compared in words the caller can match to the declaration (`G6`).
+ *
+ * @param shape Shape to name.
+ * @return A lowercase label.
+ */
+VN_APPFW_API String shapeLabel(const CommandShape& shape);
+
+/**
  * @brief The text a usage line and an error message use for a parameter: its kind, plus the direction of a path.
  *
  * @details

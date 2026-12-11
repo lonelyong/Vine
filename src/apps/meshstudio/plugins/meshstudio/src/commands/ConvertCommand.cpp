@@ -86,15 +86,15 @@ std::vector<vn::appfw::CommandParameterSet> ConvertCommand::parameterSets() cons
 std::vector<vn::appfw::CommandOutput> ConvertCommand::outputs() const
 {
     vn::appfw::CommandOutput written;
-    written.name = u8"output";
-    written.kind = vn::appfw::CommandParameterKind::File;
+    written.name  = u8"output";
+    written.shape = vn::appfw::CommandShape::leaf(vn::appfw::CommandParameterKind::File);
 
     // A Choice is not a valid output kind (an output has no set to choose from), so the resolved format is named as
     // text. It matters when `--format` is absent: the run then writes the format the OUTPUT EXTENSION named, and a
     // caller would otherwise learn the path but not what the bytes are (C4).
     vn::appfw::CommandOutput format;
-    format.name = u8"format";
-    format.kind = vn::appfw::CommandParameterKind::String;
+    format.name  = u8"format";
+    format.shape = vn::appfw::CommandShape::leaf(vn::appfw::CommandParameterKind::String);
     return { written, format };
 }
 

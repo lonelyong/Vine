@@ -3,6 +3,8 @@
 #include <initializer_list>
 #include <cstddef>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <vine/String.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
@@ -67,6 +69,34 @@ inline vn::appfw::CommandParameterSet filterParameterSet(const String& descripti
         .description = description,
     });
     return set;
+}
+
+/**
+ * @brief The shape a `list_*` command declares for its rows: a list whose element is a record of leaf fields.
+ *
+ * @details
+ * - One row per listed match, and the field order given here IS the order rowValue() must produce, so a listing
+ *   states its columns once and its data answer cannot drift from them.
+ * - The first field is the row's subject (its name, number or key); the rest are the facts a caller filters on.
+ *
+ * @param fields One `(name, kind)` pair per column, in the order a row carries them.
+ * @return The declared `rows` shape.
+ */
+inline vn::appfw::CommandShape rowsShape(
+    std::initializer_list<std::pair<vn::String, vn::appfw::CommandParameterKind>> fields)
+{
+    return vn::appfw::CommandShape::list(vn::appfw::CommandShape::record(fields));
+}
+
+/**
+ * @brief One row as a value: the column values in the order rowsShape() declares them.
+ *
+ * @param fields One value per declared column, in the same order.
+ * @return The sequence a declared record value holds.
+ */
+inline vn::appfw::CommandValue rowValue(std::initializer_list<vn::appfw::CommandValue> fields)
+{
+    return vn::appfw::CommandValue(std::vector<vn::appfw::CommandValue>(fields));
 }
 
 /**

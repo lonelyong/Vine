@@ -74,7 +74,7 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **22u** (22u: `CommandContext` → `CommandAvailabilityContext` (exported),
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **33u** (33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
   `CommandExecutionContext::context()` → `admission()` returning the admission value the gate evaluated,
   `CommandContext::documentType()` → `documentTypeId()`, `makeCommandContext()` → `makeCommandAvailabilityContext()`;
   21u: `CommandExecutionContext::progress()` returns the execution's `OperationProgress` surface, so a background task
@@ -150,7 +150,10 @@
   lives on the NAME entry (`executeNamedCommand`) and answers the same text as `<command> --help` / `-h`, without
   instantiating. An unknown name is `InvalidArguments` (exit 2), not `Failed`.
 - `CommandInfo::outputs` and `commandOutputs()` cache the result declaration; `--list-commands --json` carries
-  `schema`, `parameter_sets` and `outputs`; `--json <cmd>` emits `{schema,status,message,outputs:[{name,kind,value}]}`.
+  `schema`, `parameter_sets` and `outputs` (a shaped output: `kind` = `record` + `fields`, or `list` + `element`);
+  `--json <cmd>` emits `{schema,status,message,outputs:[{name,kind,value}]}` - a shaped output's `value` is an object
+  (record) or an array (list), and `cliResultText()` prints a leaf only. `list_*` commands declare `rows` (a list of
+  records) and keep painting their human rows; `pluginStateName()` is the one stable state spelling.
 - `--no-plugins` conflicts with `--plugins` / `--plugin-dir`; a list query rejects `--save-config`.
 - Tests: `tests/test_cli` (parser, formatting, in-process host against the real plugin tree) plus the
   `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` CTest smokes.

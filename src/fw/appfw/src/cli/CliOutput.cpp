@@ -118,25 +118,6 @@ std::string scopeName(PluginScope scope)
 }
 
 /**
- * @brief Returns the stable spelling of a plugin state.
- */
-std::string stateName(PluginState state)
-{
-    switch (state) {
-    case PluginState::Unavailable: return "unavailable";
-    case PluginState::Shadowed: return "shadowed";
-    case PluginState::Discovered: return "discovered";
-    case PluginState::Loaded: return "loaded";
-    case PluginState::SkippedByHost: return "skipped-by-host";
-    case PluginState::DeniedByPolicy: return "denied-by-policy";
-    case PluginState::DisabledByPolicy: return "disabled-by-policy";
-    case PluginState::DisabledByUser: return "disabled-by-user";
-    case PluginState::BlockedByDependency: return "blocked-by-dependency";
-    }
-    return "discovered";
-}
-
-/**
  * @brief Returns the stable spelling of an availability reason; empty for "available".
  */
 std::string reasonName(CommandAvailabilityReason reason)
@@ -458,15 +439,93 @@ QJsonArray parameterSetsJson(std::span<const CommandParameterSet> sets)
 }
 
 /**
- * @brief Renders the declared outputs as `{name, kind}` rows.
+ * @brief Renders one produced value as the JSON shape its DECLARED shape states.
+ *
+ * @details
+ * - A leaf is valueJson() of its kind; a record is an object keyed by the declared field names; a list is an array of
+ *   its element's renderings. The declaration decides, so a sequence value needs no tag of its own (`G4`).
+ * - A value that does not fit the shape is a framework invariant (the result funnel refused it); the fallback to the
+ *   canonical text keeps a diagnostic readable instead of dropping the field, and a record of another arity is one
+ *   such case rather than an out-of-bounds read.
+ */
+QJsonValue shapeValueJson(const CommandValue& value, const CommandShape& shape)
+{
+    if (shape.kind == CommandShape::Kind::Leaf) {
+        return valueJson(value, shape.leaf_kind);
+    }
+
+    const std::vector<CommandValue>* items = value.listValue();
+    if (items == nullptr) {
+        return toQString(value.toString());
+    }
+
+    if (shape.kind == CommandShape::Kind::List) {
+        QJsonArray array;
+        for (const CommandValue& item : *items) {
+            array.append(shapeValueJson(item, shape.children.front()));
+        }
+        return array;
+    }
+
+    if (items->size() != shape.children.size()) {
+        return toQString(value.toString());
+    }
+    QJsonObject object;
+    for (std::size_t index = 0; index < shape.children.size(); ++index) {
+        const CommandShape& field = shape.children[index];
+        object.insert(toQString(field.name), shapeValueJson((*items)[index], field));
+    }
+    return object;
+}
+
+/**
+ * @brief Returns the stable machine spelling of a declared output shape's outer node.
+ *
+ * @details
+ * - A leaf keeps the kind vocabulary (`integer`, `text`, ...), so a scalar output's document does not change when
+ *   shapes arrive; a record and a list are named by their shape.
+ */
+std::string outputKindName(const CommandShape& shape)
+{
+    switch (shape.kind) {
+    case CommandShape::Kind::Leaf: return parameterKindName(shape.leaf_kind);
+    case CommandShape::Kind::Record: return "record";
+    case CommandShape::Kind::List: return "list";
+    }
+    return "value";
+}
+
+/**
+ * @brief Renders one shape as the declaration document states it, with no name.
+ */
+QJsonObject shapeJson(const CommandShape& shape)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("kind"), QString::fromStdString(outputKindName(shape)));
+    if (shape.kind == CommandShape::Kind::Record) {
+        QJsonArray fields;
+        for (const CommandShape& field : shape.children) {
+            QJsonObject row = shapeJson(field);
+            row.insert(QStringLiteral("name"), toQString(field.name));
+            fields.append(row);
+        }
+        object.insert(QStringLiteral("fields"), fields);
+    }
+    else if (shape.kind == CommandShape::Kind::List) {
+        object.insert(QStringLiteral("element"), shapeJson(shape.children.front()));
+    }
+    return object;
+}
+
+/**
+ * @brief Renders the declared outputs as `{name, kind}` rows; a shaped output adds its field table or element.
  */
 QJsonArray outputsJson(std::span<const CommandOutput> outputs)
 {
     QJsonArray array;
     for (const CommandOutput& output : outputs) {
-        QJsonObject object;
+        QJsonObject object = shapeJson(output.shape);
         object.insert(QStringLiteral("name"), toQString(output.name));
-        object.insert(QStringLiteral("kind"), QString::fromStdString(parameterKindName(output.kind)));
         array.append(object);
     }
     return array;
@@ -589,7 +648,7 @@ String cliPluginListText(const CliListingContext& context, std::span<const Plugi
                             toStdString(entry.info.version),
                             domainName(entry.domain),
                             scopeName(entry.scope),
-                            stateName(entry.state) });
+                            toStdString(pluginStateName(entry.state)) });
     }
 
     std::array<std::size_t, 5> widths{};
@@ -649,7 +708,7 @@ String cliPluginListJson(const CliListingContext& context, std::span<const Plugi
         row.insert(QStringLiteral("domain"), QString::fromStdString(domainName(entry.domain)));
         row.insert(QStringLiteral("product_id"), toQString(entry.product_id));
         row.insert(QStringLiteral("scope"), QString::fromStdString(scopeName(entry.scope)));
-        row.insert(QStringLiteral("state"), QString::fromStdString(stateName(entry.state)));
+        row.insert(QStringLiteral("state"), toQString(pluginStateName(entry.state)));
         row.insert(QStringLiteral("blocked_by"), toQString(entry.blocked_by));
         row.insert(QStringLiteral("shadowed_by"), toQString(entry.shadowed_by));
         row.insert(QStringLiteral("detail"), toQString(entry.detail));
@@ -774,8 +833,14 @@ String cliResultText(const CommandResult& result)
     }
 
     // The declared outputs follow the message: they are the part of the result a caller asked for by name, and the
-    // canonical spelling is what a recorded invocation and the future JSON document carry too.
+    // canonical spelling is what a recorded invocation and the future JSON document carry too. A sequence (a declared
+    // record or list) has no token spelling and therefore no line of its own: its human form is the command's own
+    // presentation (a table, whose columns and wording belong to the subject), and the ONE generic rendering of it is
+    // the JSON document.
     for (const std::pair<String, CommandValue>& entry : result.outputs()) {
+        if (entry.second.kind() == CommandValue::Kind::List) {
+            continue;
+        }
         text += toStdString(entry.first);
         text += ": ";
         text += toStdString(entry.second.toString());
@@ -805,8 +870,8 @@ String cliResultJson(const CommandResult& result, std::span<const CommandOutput>
         }
         QJsonObject object;
         object.insert(QStringLiteral("name"), toQString(output.name));
-        object.insert(QStringLiteral("kind"), QString::fromStdString(parameterKindName(output.kind)));
-        object.insert(QStringLiteral("value"), valueJson(entry->second, output.kind));
+        object.insert(QStringLiteral("kind"), QString::fromStdString(outputKindName(output.shape)));
+        object.insert(QStringLiteral("value"), shapeValueJson(entry->second, output.shape));
         outputs.append(object);
     }
     root.insert(QStringLiteral("outputs"), outputs);

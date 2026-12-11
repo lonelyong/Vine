@@ -1,6 +1,7 @@
 ﻿#include "ListCommandsCommand.hpp"
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <vine/appfw/Application.hpp>
@@ -24,7 +25,13 @@ std::vector<vn::appfw::CommandParameterSet> ListCommandsCommand::parameterSets()
 
 std::vector<vn::appfw::CommandOutput> ListCommandsCommand::outputs() const
 {
-    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+    using vn::appfw::CommandOutput;
+    using vn::appfw::CommandParameterKind;
+
+    return { CommandOutput{ .name  = u8"rows",
+                            .shape = detail::rowsShape({ { u8"name", CommandParameterKind::String },
+                                                         { u8"description", CommandParameterKind::String },
+                                                         { u8"enabled", CommandParameterKind::Integer } }) } };
 }
 
 vn::async::Task<vn::appfw::CommandResult> ListCommandsCommand::execute(vn::appfw::CommandExecutionContext* context)
@@ -41,29 +48,35 @@ vn::async::Task<vn::appfw::CommandResult> ListCommandsCommand::execute(vn::appfw
     // used, so "the host cannot run it" is judged once, by the evaluator every surface shares.
     const vn::appfw::CommandAvailabilityContext admission = context->admission();
     const String                                  filter    = context->arguments().value<String>(u8"filter").value_or(String{});
-    int                                           shown     = 0;
-    if (io) {
-        // 每行输出：完整命令名 [别名] 描述；commandInfos() 已按命令名字母序排列。
-        for (const auto& info : cm->commandInfos()) {
-            const vn::appfw::CommandAvailability availability = info.requirements.evaluate(admission);
-            if (availability.reason == vn::appfw::CommandAvailabilityReason::MissingHostCapability
-                || availability.reason == vn::appfw::CommandAvailabilityReason::NotInteractive) {
-                continue;
-            }
+    std::vector<vn::appfw::CommandValue>          rows;
+    // 每行输出：完整命令名 [别名] 描述；commandInfos() 已按命令名字母序排列。
+    for (const auto& info : cm->commandInfos()) {
+        const vn::appfw::CommandAvailability availability = info.requirements.evaluate(admission);
+        if (availability.reason == vn::appfw::CommandAvailabilityReason::MissingHostCapability
+            || availability.reason == vn::appfw::CommandAvailabilityReason::NotInteractive) {
+            continue;
+        }
 
-            bool matched = detail::matchesFilter(filter, { info.name, info.group, info.description });
-            if (!matched) {
-                for (const String& alias : info.aliases) {
-                    if (detail::matchesFilter(filter, { alias })) {
-                        matched = true;
-                        break;
-                    }
+        bool matched = detail::matchesFilter(filter, { info.name, info.group, info.description });
+        if (!matched) {
+            for (const String& alias : info.aliases) {
+                if (detail::matchesFilter(filter, { alias })) {
+                    matched = true;
+                    break;
                 }
             }
-            if (!matched) {
-                continue;
-            }
+        }
+        if (!matched) {
+            continue;
+        }
 
+        // One row serves both answers: the painted line and the record a data consumer reads. `enabled` is a 1/0
+        // fact, never the translated marker the line carries.
+        rows.push_back(detail::rowValue({ vn::appfw::CommandValue(info.name),
+                                          vn::appfw::CommandValue(info.description),
+                                          vn::appfw::CommandValue(info.enabled ? 1 : 0) }));
+
+        if (io) {
             String line = info.name;
 
             if (!info.aliases.empty()) {
@@ -90,16 +103,15 @@ vn::async::Task<vn::appfw::CommandResult> ListCommandsCommand::execute(vn::appfw
             }
 
             io->putString(line);
-            ++shown;
         }
-        if (shown == 0) {
-            io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No command is registered")
-                                         : vn::appfw::translate("app_shell", "No command matches '") + filter + String(u8"'"));
-        }
+    }
+    if (io && rows.empty()) {
+        io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No command is registered")
+                                     : vn::appfw::translate("app_shell", "No command matches '") + filter + String(u8"'"));
     }
 
     vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
-    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }
 

@@ -1,6 +1,7 @@
 #include "ListDocumentTypesCommand.hpp"
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <vine/appfw/Application.hpp>
@@ -22,7 +23,14 @@ std::vector<vn::appfw::CommandParameterSet> ListDocumentTypesCommand::parameterS
 
 std::vector<vn::appfw::CommandOutput> ListDocumentTypesCommand::outputs() const
 {
-    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+    using vn::appfw::CommandOutput;
+    using vn::appfw::CommandParameterKind;
+
+    return { CommandOutput{ .name  = u8"rows",
+                            .shape = detail::rowsShape({ { u8"type_id", CommandParameterKind::String },
+                                                         { u8"display_name", CommandParameterKind::String },
+                                                         { u8"can_create", CommandParameterKind::Integer },
+                                                         { u8"owner", CommandParameterKind::String } }) } };
 }
 
 vn::async::Task<vn::appfw::CommandResult> ListDocumentTypesCommand::execute(vn::appfw::CommandExecutionContext* context)
@@ -35,14 +43,20 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentTypesCommand::execute(vn::
                                            vn::appfw::translate("app_shell", "The document manager is not ready"));
     }
 
-    const String filter  = context->arguments().value<String>(u8"filter").value_or(String{});
-    int          shown   = 0;
-    if (io != nullptr) {
-        for (const vn::appfw::DocumentTypeInfo& type : dm->types()) {
-            if (!detail::matchesFilter(filter, { type.type_id, type.display_name, type.description })) {
-                continue;
-            }
+    const String                        filter = context->arguments().value<String>(u8"filter").value_or(String{});
+    std::vector<vn::appfw::CommandValue> rows;
+    for (const vn::appfw::DocumentTypeInfo& type : dm->types()) {
+        if (!detail::matchesFilter(filter, { type.type_id, type.display_name, type.description })) {
+            continue;
+        }
 
+        // One row: the facts the line paints, with the two flags as 1/0 rather than translated markers.
+        rows.push_back(detail::rowValue({ vn::appfw::CommandValue(type.type_id),
+                                          vn::appfw::CommandValue(type.display_name),
+                                          vn::appfw::CommandValue(type.can_create ? 1 : 0),
+                                          vn::appfw::CommandValue(type.owner) }));
+
+        if (io != nullptr) {
             String line = type.type_id;
             if (!type.display_name.empty() && type.display_name != type.type_id) {
                 line += String(u8" (") + type.display_name + String(u8")");
@@ -53,17 +67,16 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentTypesCommand::execute(vn::
                 line += String(u8"  [") + type.owner + String(u8"]");
             }
             io->putString(line);
-            ++shown;
         }
-        if (shown == 0) {
-            io->putString(filter.empty()
-                            ? vn::appfw::translate("app_shell", "No document type is registered")
-                            : vn::appfw::translate("app_shell", "No document type matches '") + filter + String(u8"'"));
-        }
+    }
+    if (io != nullptr && rows.empty()) {
+        io->putString(filter.empty()
+                          ? vn::appfw::translate("app_shell", "No document type is registered")
+                          : vn::appfw::translate("app_shell", "No document type matches '") + filter + String(u8"'"));
     }
 
     vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
-    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }
 

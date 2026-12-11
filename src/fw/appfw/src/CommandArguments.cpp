@@ -98,6 +98,10 @@ CommandValue::CommandValue(math::Point3d value)
   : value_(value)
 {}
 
+CommandValue::CommandValue(std::vector<CommandValue> items)
+  : value_(std::move(items))
+{}
+
 CommandValue::Kind CommandValue::kind() const noexcept
 {
     // The indices are the variant's alternative order; keep them in step with value_.
@@ -106,6 +110,7 @@ CommandValue::Kind CommandValue::kind() const noexcept
     case 2: return Kind::Integer;
     case 3: return Kind::Double;
     case 4: return Kind::Point3d;
+    case 5: return Kind::List;
     default: return Kind::None;
     }
 }
@@ -133,6 +138,11 @@ const double* CommandValue::doubleValue() const noexcept
 const math::Point3d* CommandValue::pointValue() const noexcept
 {
     return std::get_if<math::Point3d>(&value_);
+}
+
+const std::vector<CommandValue>* CommandValue::listValue() const noexcept
+{
+    return std::get_if<std::vector<CommandValue>>(&value_);
 }
 
 String CommandValue::toString() const

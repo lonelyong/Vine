@@ -213,6 +213,12 @@
  * usage, help and the generated form read it. Every declared table crosses the boundary by value, so every plugin is
  * rebuilt; a command that states no constraint behaves exactly as before.
  *
+ * 33u: a declared output carries a shape. `CommandOutput` states a `CommandShape` - a leaf kind, a record of named
+ * shapes, or a list of one shape - instead of a bare kind, and `CommandValue` gained one sequence alternative that
+ * holds either a record's fields or a list's items (the declaration says which). A produced value is checked against
+ * its shape at the same result funnel, so a listing can answer its rows as data. Both types cross the plugin boundary
+ * by value, so every plugin is rebuilt; a scalar output states `CommandShape::leaf(kind)` and behaves as before.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -222,7 +228,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 32u
+#define VN_APPFW_PLUGIN_ABI_VERSION 33u
 
 VN_APPFW_NS_BEGIN
 

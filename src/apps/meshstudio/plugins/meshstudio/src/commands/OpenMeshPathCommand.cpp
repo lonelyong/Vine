@@ -58,12 +58,12 @@ std::vector<vn::appfw::CommandParameterSet> OpenMeshPathCommand::parameterSets()
 std::vector<vn::appfw::CommandOutput> OpenMeshPathCommand::outputs() const
 {
     vn::appfw::CommandOutput document;
-    document.name = u8"document";
-    document.kind = vn::appfw::CommandParameterKind::String;
+    document.name  = u8"document";
+    document.shape = vn::appfw::CommandShape::leaf(vn::appfw::CommandParameterKind::String);
 
     vn::appfw::CommandOutput type;
-    type.name = u8"type";
-    type.kind = vn::appfw::CommandParameterKind::String;
+    type.name  = u8"type";
+    type.shape = vn::appfw::CommandShape::leaf(vn::appfw::CommandParameterKind::String);
 
     return { document, type };
 }

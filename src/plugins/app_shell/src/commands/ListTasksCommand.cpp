@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <vine/appfw/Application.hpp>
@@ -24,7 +25,14 @@ std::vector<vn::appfw::CommandParameterSet> ListTasksCommand::parameterSets() co
 
 std::vector<vn::appfw::CommandOutput> ListTasksCommand::outputs() const
 {
-    return { vn::appfw::CommandOutput{ .name = u8"count", .kind = vn::appfw::CommandParameterKind::Integer } };
+    using vn::appfw::CommandOutput;
+    using vn::appfw::CommandParameterKind;
+
+    return { CommandOutput{ .name  = u8"rows",
+                            .shape = detail::rowsShape({ { u8"foreground", CommandParameterKind::Integer },
+                                                         { u8"title", CommandParameterKind::String },
+                                                         { u8"label", CommandParameterKind::String },
+                                                         { u8"percent", CommandParameterKind::Integer } }) } };
 }
 
 vn::async::Task<vn::appfw::CommandResult> ListTasksCommand::execute(vn::appfw::CommandExecutionContext* context)
@@ -35,35 +43,41 @@ vn::async::Task<vn::appfw::CommandResult> ListTasksCommand::execute(vn::appfw::C
     const String filter = context->arguments().value<String>(u8"filter").value_or(String{});
     const std::vector<vn::appfw::ProgressHost::Snapshot> active = vn::appfw::ProgressHost::activeSnapshots();
     const std::vector<vn::appfw::ProgressHost::Snapshot> foreground = vn::appfw::ProgressHost::foregroundSnapshots();
-    int shown = 0;
-    if (io != nullptr) {
-        for (const vn::appfw::ProgressHost::Snapshot& snapshot : active) {
-            if (!detail::matchesFilter(filter, { snapshot.title, snapshot.label })) {
-                continue;
-            }
+    std::vector<vn::appfw::CommandValue>                  rows;
+    for (const vn::appfw::ProgressHost::Snapshot& snapshot : active) {
+        if (!detail::matchesFilter(filter, { snapshot.title, snapshot.label })) {
+            continue;
+        }
 
-            const bool foreground_row = std::ranges::any_of(
-                foreground, [id = snapshot.id](const vn::appfw::ProgressHost::Snapshot& row) { return row.id == id; });
+        const bool foreground_row = std::ranges::any_of(
+            foreground, [id = snapshot.id](const vn::appfw::ProgressHost::Snapshot& row) { return row.id == id; });
+        const int percent = static_cast<int>(snapshot.position * 100.0 + 0.5);
 
+        // The row keeps `title` and `label` apart (the line joins them when both exist) and states the percentage as
+        // the number it is, never as the rendered `NN%`.
+        rows.push_back(detail::rowValue({ vn::appfw::CommandValue(foreground_row ? 1 : 0),
+                                          vn::appfw::CommandValue(snapshot.title),
+                                          vn::appfw::CommandValue(snapshot.label),
+                                          vn::appfw::CommandValue(percent) }));
+
+        if (io != nullptr) {
             String line = foreground_row ? String(u8"* ") : String(u8"  ");
             const String title = snapshot.title.empty() ? snapshot.label : snapshot.title;
             line += title.empty() ? vn::appfw::translate("app_shell", "(unnamed task)") : title;
             if (!snapshot.title.empty() && !snapshot.label.empty()) {
                 line += String(u8"  ") + snapshot.label;
             }
-            const int percent = static_cast<int>(snapshot.position * 100.0 + 0.5);
             line += String(u8"  ") + String::fromUtf8(std::to_string(percent)) + String(u8"%");
             io->putString(line);
-            ++shown;
         }
-        if (shown == 0) {
-            io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No task is running")
-                                         : vn::appfw::translate("app_shell", "No task matches '") + filter + String(u8"'"));
-        }
+    }
+    if (io != nullptr && rows.empty()) {
+        io->putString(filter.empty() ? vn::appfw::translate("app_shell", "No task is running")
+                                     : vn::appfw::translate("app_shell", "No task matches '") + filter + String(u8"'"));
     }
 
     vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
-    result.setOutput(u8"count", vn::appfw::CommandValue(shown));
+    result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
     co_return result;
 }
 

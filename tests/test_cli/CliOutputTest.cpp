@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -29,6 +30,7 @@ using vn::appfw::CommandParameterKind;
 using vn::appfw::CommandParameterSet;
 using vn::appfw::CommandRequirements;
 using vn::appfw::CommandResult;
+using vn::appfw::CommandShape;
 using vn::appfw::CommandStatus;
 using vn::appfw::HostCapability;
 using vn::appfw::HostKind;
@@ -186,7 +188,7 @@ TEST(CliOutputTest, CommandJsonCarriesRequirementsAndAvailability)
     set.is_default  = true;
     set.parameters  = { length, unit };
     info.parameter_sets = { set };
-    info.outputs         = { CommandOutput{ String(u8"count"), CommandParameterKind::Integer } };
+    info.outputs         = { CommandOutput{ String(u8"count"), CommandShape::leaf(CommandParameterKind::Integer) } };
 
     CliCommandRow row;
     row.info         = info;
@@ -240,9 +242,9 @@ TEST(CliOutputTest, ResultJsonUsesTheDeclaredKindsAndOrder)
 
     // `note` is declared but not produced: an output is never required. The order follows the DECLARATION, and the
     // kind decides the JSON type, never the value's storage.
-    const CommandOutput declared[]{ { String(u8"count"), CommandParameterKind::Integer },
-                                    { String(u8"at"), CommandParameterKind::Point3d },
-                                    { String(u8"note"), CommandParameterKind::String } };
+    const CommandOutput declared[]{ { String(u8"count"), CommandShape::leaf(CommandParameterKind::Integer) },
+                                    { String(u8"at"), CommandShape::leaf(CommandParameterKind::Point3d) },
+                                    { String(u8"note"), CommandShape::leaf(CommandParameterKind::String) } };
 
     const QJsonObject root = parseObject(vn::appfw::cliResultJson(result, declared));
     EXPECT_EQ(root.value("schema").toInt(), 1);
@@ -257,6 +259,74 @@ TEST(CliOutputTest, ResultJsonUsesTheDeclaredKindsAndOrder)
     const QJsonObject point = outputs.at(1).toObject().value("value").toObject();
     EXPECT_DOUBLE_EQ(point.value("x").toDouble(), 1.0);
     EXPECT_DOUBLE_EQ(point.value("z").toDouble(), 3.0);
+}
+
+TEST(CliOutputTest, ResultJsonRendersAListOfRecordsByTheirDeclaration)
+{
+    CommandResult result{ CommandStatus::Success };
+    result.setOutput(u8"rows",
+                     vn::appfw::CommandValue(std::vector<vn::appfw::CommandValue>{
+                         vn::appfw::CommandValue(std::vector<vn::appfw::CommandValue>{ vn::appfw::CommandValue(u8"app_shell"),
+                                                                                     vn::appfw::CommandValue(3) }),
+                         vn::appfw::CommandValue(std::vector<vn::appfw::CommandValue>{ vn::appfw::CommandValue(u8"demo"),
+                                                                                     vn::appfw::CommandValue(1) }),
+                     }));
+
+    const CommandOutput declared[]{
+        { String(u8"rows"), CommandShape::list(CommandShape::record({ { u8"name", CommandParameterKind::String },
+                                                                      { u8"count", CommandParameterKind::Integer } })) }
+    };
+
+    // The DECLARATION decides the rendering: a list is an array, a record an object keyed by its field names, so the
+    // value needs no tag of its own.
+    const QJsonObject root    = parseObject(vn::appfw::cliResultJson(result, declared));
+    const QJsonArray  outputs = root.value("outputs").toArray();
+    ASSERT_EQ(outputs.size(), 1);
+    const QJsonObject rows_output = outputs.at(0).toObject();
+    EXPECT_EQ(rows_output.value("name").toString(), QStringLiteral("rows"));
+    EXPECT_EQ(rows_output.value("kind").toString(), QStringLiteral("list"));
+
+    const QJsonArray rows = rows_output.value("value").toArray();
+    ASSERT_EQ(rows.size(), 2);
+    EXPECT_EQ(rows.at(0).toObject().value("name").toString(), QStringLiteral("app_shell"));
+    EXPECT_EQ(rows.at(0).toObject().value("count").toInt(), 3);
+    EXPECT_EQ(rows.at(1).toObject().value("count").toInt(), 1);
+}
+
+TEST(CliOutputTest, ResultTextLeavesAShapedOutputToTheMachineDocument)
+{
+    CommandResult result;
+    result.setOutput(u8"count", vn::appfw::CommandValue(2));
+    result.setOutput(u8"rows", vn::appfw::CommandValue(std::vector<vn::appfw::CommandValue>{}));
+
+    EXPECT_EQ(vn::appfw::cliResultText(result).as_std_str(), "count: 2\n")
+        << "a sequence has no token spelling: its human form is the command's own presentation";
+}
+
+TEST(CliOutputTest, CommandJsonStatesAShapedOutput)
+{
+    CommandInfo info;
+    info.name    = u8"list_plugins";
+    info.outputs = { CommandOutput{ String(u8"rows"),
+                                    CommandShape::list(CommandShape::record({ { u8"name", CommandParameterKind::String },
+                                                                              { u8"state", CommandParameterKind::String } })) } };
+
+    const CliCommandRow rows[]{ CliCommandRow{ info } };
+    const QJsonObject   root = parseObject(vn::appfw::cliCommandListJson(context(), rows));
+
+    const QJsonArray outputs = root.value("commands").toArray().at(0).toObject().value("outputs").toArray();
+    ASSERT_EQ(outputs.size(), 1);
+    const QJsonObject output = outputs.at(0).toObject();
+    EXPECT_EQ(output.value("name").toString(), QStringLiteral("rows"));
+    EXPECT_EQ(output.value("kind").toString(), QStringLiteral("list"));
+
+    const QJsonObject element = output.value("element").toObject();
+    EXPECT_EQ(element.value("kind").toString(), QStringLiteral("record"));
+    const QJsonArray fields = element.value("fields").toArray();
+    ASSERT_EQ(fields.size(), 2);
+    EXPECT_EQ(fields.at(0).toObject().value("name").toString(), QStringLiteral("name"));
+    EXPECT_EQ(fields.at(0).toObject().value("kind").toString(), QStringLiteral("string"));
+    EXPECT_EQ(fields.at(1).toObject().value("name").toString(), QStringLiteral("state"));
 }
 
 TEST(CliOutputTest, EmptyListingsSaySo)
