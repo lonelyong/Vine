@@ -155,13 +155,13 @@
   prints the message then every declared output by its shape - leaf `name: value`, record as field lines, list of
   records as a table of the declared headers, wide cell under its row, empty list nothing. The CLI (`cliResultText`:
   + its own English status line, stdout/stderr) and the console panel (`VisualUserIO`: + its colours and a translated
-  sentence) call it. The declaration is read BEFORE the run (`commandOutputs(name)`, or the module-private
-  `commandOutputsForLine()` of `CommandLine.hpp` for a console line). Commands never paint their answer: `list_*` / `show_render_backends` declare `rows`
+  sentence) call it. The declaration is read BEFORE the run (`commandOutputs(name)` or
+  `commandOutputsForLine(line)`, the latter splitting the line with `splitCommandLine()`). Commands never paint their answer: `list_*` / `show_render_backends` declare `rows`
   and stop there; `show_help` / `toggle_console_log` answer in `message`; `putString` is only for non-result output.
   Generic table's cost: flags read 1/0, no `*`/`[disabled]` markers, no bracketed display name (6.18).
-- `CommandInfo::outputs` and `commandOutputs()` cache the result declaration; the module-private
-  `commandOutputsForLine()` (`CommandLine.hpp`) answers it for a raw console line through the same
-  `splitCommandLine()` the text entry dispatches; `--list-commands --json` carries `schema`,
+- `CommandInfo::outputs` and `commandOutputs()` cache the result declaration; `commandOutputsForLine()` answers it for
+  a raw console line through `splitCommandLine()` (the whole-line reading in `CommandArguments.hpp`, beside
+  `tokenizeCommandLine`); `--list-commands --json` carries `schema`,
   `parameter_sets` and `outputs` (a shaped output: `kind` = `record` + `fields`, or `list` + `element`);
   `--json <cmd>` emits `{schema,status,message,outputs:[{name,kind,value}]}` - a shaped output's `value` is an object
   (record) or an array (list). `pluginStateName()` is the one stable state spelling.

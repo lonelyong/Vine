@@ -416,7 +416,7 @@ The system in one table - the four questions a command name can answer, and who 
 | --- | --- | --- |
 | `executeCommandAsync(Command*)` / `(std::unique_ptr<Command>)` | top-level async | the pointer is borrowed for the whole execution, the `unique_ptr` is owned by the task |
 | `executeCommandAsync(name, args, target)` / `executeCommandAndWait(name, args, target)` / `executeDetached(name, args, target)` | the name entries carrying arguments | arguments are only carried |
-| `executeCommandLineAsync(line, target)` | the text entry | the dispatch entry that calls `tokenizeCommandLine`; the bound and the first-token split are the module-private `CommandLine.hpp`, which the two hosts read to know what a line declares |
+| `executeCommandLineAsync(line, target)` | the text entry | the dispatch entry that calls `tokenizeCommandLine`; the bound and the first-token split are `splitCommandLine()` (`CommandArguments.hpp`) |
 | `executeCommandAndWait(...)` | blocking | tools / tests |
 | `executeDetached(...)` | fire-and-forget | a failure goes to `UserIO` through `presentCommandResult()` |
 | `presentCommandResult(result)` | the one presentation of a programmatic run's answer | free function in `CommandManager.hpp`; silent on `Success` and `Cancelled`, an explanation for `NotApplicable`, an error for the rest; marshals to the application thread |
@@ -426,7 +426,7 @@ The system in one table - the four questions a command name can answer, and who 
 | `unmatchedCommandPolicyNames()` | the policy names this boot never applied, `excluded` first | logged as warnings by `Application::run()`; empty without an application |
 | `setCommandEnabled()` / `isCommandEnabled()` / `disabledCommands()` | disabling | persisted |
 | `names()` / `commandInfos()` / `isRegistered()` | enumeration / existence | disabled commands are still listed |
-| `commandOutputs(name)` | the declared outputs of a command | the declaration a result is rendered with, read BEFORE the run (`appfw-command-arguments.md` 2.25); the line form is the module-private `commandOutputsForLine()` in `CommandLine.hpp`; a host query such as `help` answers `nullopt` |
+| `commandOutputs(name)` / `commandOutputsForLine(line)` | the declared outputs of a command or of a line | the declaration a result is rendered with, read BEFORE the run (`appfw-command-arguments.md` 2.25); a host query such as `help` answers `nullopt` |
 | `commandFlags()` / `commandDescription()` | one entry's flags / description (cached at registration, aliases resolved) | the command UI is in `appfw-command-binding.md` |
 | `commandRequirements(name)` / `declaredCommandAvailability(name, context)` | the effective declared requirements and the declared answer | never instantiates the command; aliases resolve |
 | `commandAvailability(name, context)` / `notifyAvailabilityChanged()` | the declared answer, then the busy fact for a document-target command (never `Exclusive`), then the command's own `availability()`; the announcement fires once when the slot is claimed and once when it is released | builds one instance per query; the GUI binding's path |

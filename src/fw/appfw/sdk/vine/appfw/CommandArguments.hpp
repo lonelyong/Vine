@@ -29,11 +29,72 @@ VN_APPFW_NS_BEGIN
  *   which is what the C runtime does too.
  * - Every text source (console, startup arguments, macro replay, tests) calls this one
  *   implementation, so there is exactly one dialect.
+ * - This is the DIALECT only, and it never refuses: a whole line as an ENTRY receives it is read with
+ *   splitCommandLine() below, which applies the line's bound before this split and names why a line yields no token.
  *
  * @param line Text to split.
  * @return The tokens, in input order; empty when the line holds no token.
  */
 VN_APPFW_API std::vector<String> tokenizeCommandLine(const String& line);
+
+/**
+ * @brief Longest command line, in characters: the text typed into the text entry, or the argument text a
+ * programmatic carrier holds (tokens / value spellings summed; the command name is not counted).
+ *
+ * @details
+ * - One bound for the whole line, not one per parameter: it also keeps the text the history records bounded, and it
+ *   covers any single argument without a second per-parameter rule (D12 of appfw-command-arguments.md, C14).
+ * - It is applied BEFORE a line is split (splitCommandLine()), so an over-long text is never materialised as tokens:
+ *   input that can never run must not cost the dispatcher, or a host asking what the line declares, the split.
+ */
+inline constexpr std::size_t kMaxCommandLineLength = 8192;
+
+/**
+ * @brief What splitCommandLine() made of a line.
+ *
+ * @details
+ * - Three states, because the readers report them differently: the text entry refuses `Empty` and `TooLong` with
+ *   different sentences, while a host asking what the line declares renders nothing for either. Collapsing them into
+ *   an empty token list would make one reader re-derive the reason from the text.
+ */
+enum class CommandLineSplitStatus : std::uint8_t
+{
+    /// The line holds at least a command name; `tokens` carries the name and the arguments, in order.
+    Split,
+
+    /// The line holds no token: it is blank or only whitespace.
+    Empty,
+
+    /// The line is longer than kMaxCommandLineLength and was NOT split.
+    TooLong,
+};
+
+/**
+ * @brief The tokens of one command line, or the reason there are none.
+ */
+struct CommandLineSplit
+{
+    /// What the line turned out to be.
+    CommandLineSplitStatus status = CommandLineSplitStatus::Empty;
+
+    /// The command name followed by its arguments; empty unless the status is Split.
+    std::vector<String> tokens;
+};
+
+/**
+ * @brief Splits one command line the way a text ENTRY does: the bound first, then the tokens.
+ *
+ * @details
+ * - This is the ONE place the ordering rule is expressed (C14): an over-long line is refused BEFORE it is split, so
+ *   neither the dispatch entry nor a host asking what the line declares can materialise tokens for input that can
+ *   never run. A reader that checked the bound itself would be a second answer to the same question (G1).
+ * - The dialect is tokenizeCommandLine() above (whitespace separated, double quotes group, backslashes follow the
+ *   Windows C runtime rules); the difference is the bound and the named reason a line yields no token.
+ *
+ * @param line Text to split; borrowed for the call.
+ * @return The status and, for `Split`, the command name and the arguments.
+ */
+VN_APPFW_API CommandLineSplit splitCommandLine(const String& line);
 
 /**
  * @brief One typed parameter value: the closed vocabulary a declared command uses.

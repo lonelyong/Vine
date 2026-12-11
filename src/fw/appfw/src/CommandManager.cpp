@@ -41,8 +41,6 @@
 
 #include "CommandGrammar.hpp"
 
-#include "CommandLine.hpp"
-
 #include "Format.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -2263,9 +2261,9 @@ vn::async::Task<CommandResult> CommandManager::executeCommandAsync(const String&
 
 vn::async::Task<CommandResult> CommandManager::executeCommandLineAsync(const String& line, const CommandTarget& target)
 {
-    // Splitting is the module-private splitCommandLine(), the same split the two hosts read when they ask what a
-    // line declares; the command name is the first token and everything after it is carried to the same validating
-    // dispatch the name entries use. This function is not a coroutine on purpose: it hands the copies to
+    // Splitting is splitCommandLine() (CommandArguments.hpp): the whole-line reading the two hosts also reach through
+    // commandOutputsForLine(). The command name is the first token and everything after it is carried to the same
+    // validating dispatch the name entries use. This function is not a coroutine on purpose: it hands the copies to
     // executeNamedCommand(), which owns them.
     //
     // This is also the ONE entry that may ask for what a declared command is missing: the text entry is the
@@ -3243,6 +3241,17 @@ std::optional<std::vector<CommandOutput>> CommandManager::commandOutputs(const S
         return std::nullopt;
     }
     return it->second.outputs;
+}
+
+std::optional<std::vector<CommandOutput>> CommandManager::commandOutputsForLine(const String& line) const
+{
+    // The reading a whole line gets, bound first; an empty, over-long or host-query line names no command, which is
+    // exactly what the registration cache answers nothing for.
+    const CommandLineSplit split = splitCommandLine(line);
+    if (split.status != CommandLineSplitStatus::Split) {
+        return std::nullopt;
+    }
+    return commandOutputs(split.tokens.front());
 }
 
 std::optional<String> CommandManager::canonicalName(const String& name) const
