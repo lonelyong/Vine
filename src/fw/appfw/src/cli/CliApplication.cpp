@@ -206,11 +206,12 @@ UserIO* CliApplication::createUserIO()
     auto* io = new ConsoleUserIO;
     io->setNonInteractive(invocation.non_interactive);
     // The CLI owns the process streams: a result goes to stdout, a progress line is a diagnostic on stderr. `--quiet`
-    // and a JSON run suppress the progress lines; a JSON run also switches the human result channel OFF, because its
-    // document is the run's answer - a command that answers in text declares that text as an output instead.
+    // and a document run suppress the progress lines; a document run also switches the human result channel OFF,
+    // because its document is the run's answer - a command that answers in text declares that text as an output.
+    const bool document = !invocation.format.empty();
     io->setProgressToStderr(true);
-    io->setProgressEnabled(!invocation.quiet && !invocation.json);
-    io->setResultEnabled(!invocation.json);
+    io->setProgressEnabled(!invocation.quiet && !document);
+    io->setResultEnabled(!document);
     return io;
 }
 
@@ -229,7 +230,7 @@ vn::async::Task<void> CliApplication::started()
         co_return;
 
     case CliIntent::Version:
-        writeStdout(invocation.json ? cliVersionJson(appInfo()) : cliVersionText(appInfo()));
+        writeStdout(invocation.wantsJson() ? cliVersionJson(appInfo()) : cliVersionText(appInfo()));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
 
@@ -239,7 +240,7 @@ vn::async::Task<void> CliApplication::started()
         pluginManager()->rescan();
         const std::vector<PluginEntry> entries = pluginManager()->pluginEntries();
         const CliListingContext        context = listingContext(*this);
-        writeStdout(invocation.json ? cliPluginListJson(context, entries) : cliPluginListText(context, entries));
+        writeStdout(invocation.wantsJson() ? cliPluginListJson(context, entries) : cliPluginListText(context, entries));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
     }
@@ -263,7 +264,7 @@ vn::async::Task<void> CliApplication::started()
         }
 
         const CliListingContext context = listingContext(*this);
-        writeStdout(invocation.json ? cliCommandListJson(context, rows) : cliCommandListText(context, rows));
+        writeStdout(invocation.wantsJson() ? cliCommandListJson(context, rows) : cliCommandListText(context, rows));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
     }
@@ -286,6 +287,26 @@ vn::async::Task<void> CliApplication::started()
         CommandTarget target;
         target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
 
+        // The requested document is resolved BEFORE the run, so a name nobody registered refuses the line instead of
+        // running the command for an answer no host can print. The manager owns the format and lends it for the run.
+        raw_ptr<const ICommandOutputFormatter> formatter = nullptr;
+        if (!invocation.format.empty()) {
+            formatter = commandManager()->commandOutputFormatter(invocation.format);
+            if (formatter == nullptr) {
+                std::string installed;
+                for (const CommandOutputFormatterInfo& row : commandManager()->commandOutputFormatters()) {
+                    if (!installed.empty()) {
+                        installed += ", ";
+                    }
+                    installed += row.name.as_std_str();
+                }
+                writeUsageError(program, String(u8"no output format is named '") + invocation.format + u8"'; installed: "
+                                             + String::fromUtf8(installed));
+                exit(static_cast<int>(CliExitCode::Usage));
+                co_return;
+            }
+        }
+
         // The declaration is read BEFORE the run: it is what gives the result's shaped outputs their headers, and a
         // plugin that unloads while the command runs must not change how the answer it already produced is rendered.
         // A host query such as `help` declares none, which is the empty span a result with no declared outputs renders
@@ -295,8 +316,9 @@ vn::async::Task<void> CliApplication::started()
 
         const CommandResult result =
             co_await commandManager()->executeCommandAsync(invocation.command, invocation.arguments, target);
-        if (invocation.json) {
-            cliPrintResultJson(result, declared);
+        if (formatter != nullptr) {
+            // stdout for every status: the document IS the answer, and the process exit code carries the outcome.
+            writeStdout(formatter->format(result, declared));
         }
         else {
             cliPrintResult(result, declared);

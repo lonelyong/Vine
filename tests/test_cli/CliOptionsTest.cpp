@@ -56,8 +56,7 @@ TEST(CliOptionsTest, NoArgumentsStartsTheRepl)
     EXPECT_TRUE(result.invocation.arguments.empty());
 }
 
-TEST(CliOptionsTest, QueryOptionsAreExclusive)
-{
+TEST(CliOptionsTest, QueryOptionsAreExclusive){
     EXPECT_FALSE(parse({ "--list-plugins", "--list-commands" }).ok);
     EXPECT_FALSE(parse({ "--version", "--help" }).ok);
 }
@@ -121,7 +120,7 @@ TEST(CliOptionsTest, DoubleDashEndsGlobalOptions)
     EXPECT_EQ(result.invocation.command, String(u8"--weird-command"));
     ASSERT_EQ(result.invocation.arguments.size(), 1u);
     EXPECT_EQ(result.invocation.arguments[0], String(u8"--json"));
-    EXPECT_FALSE(result.invocation.json);
+    EXPECT_TRUE(result.invocation.format.empty());
 }
 
 TEST(CliOptionsTest, PluginsListIsSplitAndTrimmed)
@@ -239,4 +238,44 @@ TEST(CliOptionsTest, HelpTextNamesTheProgramAndTheOptions)
     EXPECT_NE(help.find("--list-plugins"), std::string::npos);
     EXPECT_NE(help.find("--no-plugins"), std::string::npos);
     EXPECT_NE(help.find("--save-config"), std::string::npos);
+    EXPECT_NE(help.find("--format <name>"), std::string::npos);
+}
+
+TEST(CliOptionsTest, FormatNamesTheDocumentACommandResultAsksFor)
+{
+    const CliParseResult separate = parse({ "--format", "yaml", "--", "list_plugins" });
+    ASSERT_TRUE(separate.ok) << text(separate.error);
+    EXPECT_EQ(separate.invocation.intent, CliIntent::RunCommand);
+    EXPECT_EQ(separate.invocation.format, String(u8"yaml"));
+
+    const CliParseResult attached = parse({ "--format=xml", "list_plugins" });
+    ASSERT_TRUE(attached.ok) << text(attached.error);
+    EXPECT_EQ(attached.invocation.format, String(u8"xml"));
+
+    const CliParseResult empty = parse({ "--format", "", "list_plugins" });
+    EXPECT_FALSE(empty.ok) << "an empty name is not a format";
+}
+
+TEST(CliOptionsTest, JsonIsTheAliasForTheJsonFormat)
+{
+    const CliParseResult aliased = parse({ "--json", "list_plugins" });
+    ASSERT_TRUE(aliased.ok) << text(aliased.error);
+    EXPECT_EQ(aliased.invocation.format, String(u8"json"));
+    EXPECT_TRUE(aliased.invocation.wantsJson());
+
+    // The two spellings of one document are the same request; two different documents are a usage error.
+    EXPECT_TRUE(parse({ "--json", "--format", "json", "list_plugins" }).ok);
+    const CliParseResult conflict = parse({ "--json", "--format", "yaml", "list_plugins" });
+    EXPECT_FALSE(conflict.ok);
+    EXPECT_NE(text(conflict.error).find("two different documents"), std::string::npos);
+}
+
+TEST(CliOptionsTest, AFormatIsOnlyForACommandResult)
+{
+    // A query door prints its own one document, and `json` is its only spelling.
+    EXPECT_TRUE(parse({ "--format", "json", "--list-plugins" }).ok);
+    EXPECT_FALSE(parse({ "--format", "yaml", "--list-plugins" }).ok);
+    EXPECT_FALSE(parse({ "--format", "yaml", "--version" }).ok);
+    EXPECT_FALSE(parse({ "--format", "yaml", "--help" }).ok) << "help is text before any host exists";
+    EXPECT_FALSE(parse({ "--format", "yaml" }).ok) << "the interactive shell is text, not a document";
 }

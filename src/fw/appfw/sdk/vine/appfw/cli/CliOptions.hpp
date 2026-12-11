@@ -75,10 +75,11 @@ struct VN_APPFW_API CliInvocation
     /// Tokens after the command name, verbatim; empty when none.
     CommandArguments arguments;
 
-    /// Print a framework query or a command result as one JSON document on stdout.
+    /// Document format this run asks for (`--format`); empty means the host's own human rendering.
     ///
-    /// Valid for the list queries, --version and a command run; not for the REPL, whose lines are text.
-    bool json = false;
+    /// `--json` is the same request spelled as the alias for `--format json`. A format answers the WHOLE result, so
+    /// the host adds no chrome of its own and the human result channel is off for the run.
+    String format;
 
     /// Log errors only; suppress progress lines.
     bool quiet = false;
@@ -130,6 +131,20 @@ struct VN_APPFW_API CliInvocation
      * @param config Configuration to update; the caller's value is modified.
      */
     void applyTo(AppConfig& config) const;
+
+    /**
+     * @brief Answers whether the run asked for the JSON document.
+     *
+     * @details
+     * - The query doors (`--list-commands`, `--list-plugins`, `--version`) have one machine document each, and `--json`
+     *   selects it; `format` is what a command RESULT asks for, and `json` is its only name for those doors.
+     *
+     * @return true when `format` names `json`.
+     */
+    [[nodiscard]] bool wantsJson() const
+    {
+        return format == String(u8"json");
+    }
 };
 
 /**

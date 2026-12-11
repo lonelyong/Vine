@@ -423,7 +423,6 @@ TEST(CliApplicationTest, AListingCommandsJsonDocumentCarriesItsRows)
 
     const RunOutcome outcome = runCli({ "--no-config", "--json", "--", "list_plugins" });
     ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
-
     // Format mode: stdout is exactly one document, and the human result channel is OFF, so the painted rows are on no
     // stream at all - the document is the run's only answer.
     const QJsonObject document = parseJson(outcome.out);
@@ -444,6 +443,80 @@ TEST(CliApplicationTest, AListingCommandsJsonDocumentCarriesItsRows)
     EXPECT_FALSE(first.value("name").toString().isEmpty());
     EXPECT_FALSE(first.value("state").toString().isEmpty()) << "the record carries the stable state spelling";
     EXPECT_TRUE(first.contains("description"));
+}
+
+TEST(CliApplicationTest, AFormatNamesTheSameDocumentAsJson)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    // `--json` is the alias, not a second door: the two spellings print the same bytes, because both resolve the one
+    // registered `json` format.
+    const RunOutcome aliased = runCli({ "--no-config", "--json", "--", "list_plugins" });
+    const RunOutcome named   = runCli({ "--no-config", "--format", "json", "--", "list_plugins" });
+
+    ASSERT_EQ(aliased.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_EQ(named.code, aliased.code);
+    EXPECT_EQ(named.out, aliased.out) << "one format, one document";
+    EXPECT_EQ(named.err, aliased.err);
+}
+
+TEST(CliApplicationTest, AnUnknownFormatIsRefusedBeforeTheCommandRuns)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome outcome = runCli({ "--no-config", "--format", "nope", "--", "list_plugins" });
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
+    EXPECT_NE(outcome.err.find("no output format is named 'nope'"), std::string::npos);
+    EXPECT_NE(outcome.err.find("json"), std::string::npos) << "the refusal names what IS installed";
+    EXPECT_TRUE(outcome.out.empty()) << "the command did not run for an answer no host could print";
+}
+
+TEST(CliApplicationTest, AFormatDoesNotApplyToAQuery)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    // A query door prints its own one document, which is not a command result: `--json` is its only spelling, and a
+    // format name there would promise a document nothing produces.
+    const RunOutcome outcome = runCli({ "--no-config", "--format", "detail", "--list-plugins" });
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
+    EXPECT_NE(outcome.err.find("does not apply to a query"), std::string::npos);
+
+    const RunOutcome aliased = runCli({ "--no-config", "--format", "json", "--list-plugins" });
+    EXPECT_EQ(aliased.code, static_cast<int>(fw::CliExitCode::Success)) << "--json's spelling still works on a query";
+    EXPECT_FALSE(aliased.out.empty());
+}
+
+TEST(CliApplicationTest, JsonAndADifferentFormatCannotBeCombined)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome outcome = runCli({ "--no-config", "--json", "--format", "detail", "--", "list_plugins" });
+    EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
+    EXPECT_NE(outcome.err.find("ask for two different documents"), std::string::npos);
+}
+
+TEST(CliApplicationTest, ListCommandFormatsNamesTheDocumentAFormatFlagCanAskFor)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome outcome = runCli({ "--no-config", "list_cmd_formats" });
+    ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
+    EXPECT_NE(outcome.out.find("json"), std::string::npos) << "the built-in document is listed";
+    EXPECT_NE(outcome.out.find("NAME"), std::string::npos) << "the table starts at its header";
+
+    // The same listing as a document: one row per registered format, keyed by the declared fields.
+    const RunOutcome document = runCli({ "--no-config", "--json", "--", "list_cmd_formats" });
+    ASSERT_EQ(document.code, static_cast<int>(fw::CliExitCode::Success));
+    const QJsonArray rows = parseJson(document.out).value("outputs").toArray().at(0).toObject().value("value").toArray();
+    ASSERT_FALSE(rows.isEmpty());
+    bool found = false;
+    for (const QJsonValue& row : rows) {
+        if (row.toObject().value("name").toString() == QStringLiteral("json")) {
+            found = true;
+            EXPECT_FALSE(row.toObject().value("description").toString().isEmpty());
+        }
+    }
+    EXPECT_TRUE(found);
 }
 
 TEST(CliApplicationTest, AJsonRunCarriesTheAnswerAsOneDocument)

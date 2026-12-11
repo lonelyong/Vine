@@ -173,7 +173,7 @@ int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv)
         return static_cast<int>(appfw::CliExitCode::Usage);
     }
     if (parsed.invocation.intent == appfw::CliIntent::Version) {
-        std::cout << (parsed.invocation.json ? appfw::cliVersionJson(config.info) : appfw::cliVersionText(config.info)).as_std_str()
+        std::cout << (parsed.invocation.wantsJson() ? appfw::cliVersionJson(config.info) : appfw::cliVersionText(config.info)).as_std_str()
                   << std::endl;
         return static_cast<int>(appfw::CliExitCode::Success);
     }

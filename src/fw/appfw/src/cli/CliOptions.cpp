@@ -128,6 +128,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
     CliInvocation invocation;
 
     bool          intent_set = false;
+    bool          json_seen  = false; // `--json` was typed; an alias for `--format json`.
     String        intent_option;
     String        error;
     std::size_t   index = 0;
@@ -185,7 +186,8 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
             continue;
         }
         if (token == u8"--json") {
-            invocation.json = true;
+            invocation.format = String(u8"json");
+            json_seen         = true;
             continue;
         }
         if (token == u8"--quiet") {
@@ -229,6 +231,13 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
             continue;
         }
 
+        if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--format"); value.matched) {
+            if (!value.ok) {
+                return usageError(String(u8"'--format' needs a format name"));
+            }
+            invocation.format = value.value;
+            continue;
+        }
         if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--plugins"); value.matched) {
             if (!value.ok) {
                 return usageError(String(u8"'--plugins' needs a value"));
@@ -289,11 +298,18 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
     if (static_cast<int>(invocation.quiet) + static_cast<int>(invocation.verbose) + static_cast<int>(invocation.debug) > 1) {
         return usageError(String(u8"'--quiet', '--verbose' and '--debug' cannot be combined"));
     }
-    if (invocation.json && invocation.intent == CliIntent::Help) {
-        return usageError(String(u8"'--json' is not valid with '--help'"));
+    if (json_seen && !invocation.wantsJson()) {
+        return usageError(String(u8"'--json' and '--format ") + invocation.format + u8"' ask for two different documents");
     }
-    if (invocation.json && invocation.intent == CliIntent::Repl) {
-        return usageError(String(u8"'--json' is not valid with the interactive shell"));
+    if (!invocation.format.empty() && invocation.intent == CliIntent::Help) {
+        return usageError(String(u8"'--format' is not valid with '--help'"));
+    }
+    if (!invocation.format.empty() && invocation.intent == CliIntent::Repl) {
+        return usageError(String(u8"'--format' is not valid with the interactive shell"));
+    }
+    if (!invocation.format.empty() && invocation.intent != CliIntent::RunCommand && !invocation.wantsJson()) {
+        return usageError(String(u8"'--format ") + invocation.format + u8"' does not apply to a query; '--json' is the "
+                                u8"one document a query prints");
     }
     if (invocation.no_plugins && (!invocation.allow_plugins.empty() || !invocation.plugin_dir.empty())) {
         return usageError(String(u8"'--no-plugins' cannot be combined with '--plugins' or '--plugin-dir'"));
@@ -398,6 +414,7 @@ String cliHelpText(const String& program)
     text += "      --list-commands        List every registered command with its requirements and availability\n";
     text += "      --list-plugins         List every discovered plugin with its state, domain and scope\n";
     text += "      --json                 Print a framework query or a command result as one JSON document\n";
+    text += "      --format <name>        Print a command result as the document that format defines (json, ...)\n";
     text += "      --no-plugins           Load no plugins in this run\n";
     text += "      --plugins <names>      Load only these plugin roots (comma separated; dependencies are pulled in)\n";
     text += "      --skip-plugin <name>   Skip one plugin in this run (repeatable)\n";

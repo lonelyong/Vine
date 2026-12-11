@@ -15,6 +15,7 @@
 #include <QString>
 
 #include "CommandGrammar.hpp"
+#include "CommandJsonText.hpp"
 #include "CommandResultText.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -22,21 +23,13 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-/**
- * @brief Converts an SDK string to a QString.
- */
-QString toQString(const String& text)
-{
-    return QString::fromUtf8(text.std_str_view().data(), static_cast<int>(text.size()));
-}
-
-/**
- * @brief Converts a Qt byte array to an SDK string.
- */
-String fromQByteArray(const QByteArray& bytes)
-{
-    return String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
-}
+// The JSON spelling of a value, a kind and a status lives in CommandJsonText: the result document and the
+// declaration listing read the same vocabulary, so neither owns a second copy of it.
+using detail::fromQByteArray;
+using detail::outputKindName;
+using detail::parameterKindName;
+using detail::toQString;
+using detail::valueJson;
 
 /**
  * @brief Copies an SDK string into a std::string for the text tables.
@@ -244,42 +237,6 @@ std::string availabilityText(const CommandAvailability& availability)
 }
 
 /**
- * @brief Returns the stable machine spelling of a parameter kind.
- *
- * @details
- * - This is the schema vocabulary (`string`, `integer`, `double`, `point3d`, `file`, `directory`, `choice`), not the
- *   human phrase kindLabel() renders: a machine contract does not change when a sentence does (G4).
- */
-std::string parameterKindName(CommandParameterKind kind)
-{
-    switch (kind) {
-    case CommandParameterKind::String: return "string";
-    case CommandParameterKind::Integer: return "integer";
-    case CommandParameterKind::Double: return "double";
-    case CommandParameterKind::Point3d: return "point3d";
-    case CommandParameterKind::File: return "file";
-    case CommandParameterKind::Directory: return "directory";
-    case CommandParameterKind::Choice: return "choice";
-    }
-    return "string";
-}
-
-/**
- * @brief Returns the stable machine spelling of a command status.
- */
-std::string statusName(CommandStatus status)
-{
-    switch (status) {
-    case CommandStatus::Success: return "success";
-    case CommandStatus::Failed: return "failed";
-    case CommandStatus::NotApplicable: return "not_applicable";
-    case CommandStatus::Cancelled: return "cancelled";
-    case CommandStatus::InvalidArguments: return "invalid_arguments";
-    }
-    return "failed";
-}
-
-/**
  * @brief Renders a short option name; empty text when the parameter declares none.
  */
 QString shortNameText(char8_t short_name)
@@ -289,52 +246,6 @@ QString shortNameText(char8_t short_name)
     }
     const char text[2] = { static_cast<char>(short_name), '\0' };
     return QString::fromUtf8(text, 1);
-}
-
-/**
- * @brief Renders one produced value in the JSON type of its DECLARED kind.
- *
- * @details
- * - The kind decides the shape, never the value's own storage: a Double is a JSON number even when it was supplied
- *   as an integer token, and a Point3d is an object with x/y/z rather than the record's `x,y,z` text.
- * - A value that does not hold the declared kind is a framework invariant (dispatch converts it); the fallback to
- *   the canonical text keeps a diagnostic readable instead of dropping the field.
- */
-QJsonValue valueJson(const CommandValue& value, CommandParameterKind kind)
-{
-    switch (kind) {
-    case CommandParameterKind::Integer:
-        if (const int* number = value.integerValue()) {
-            return QJsonValue(*number);
-        }
-        break;
-    case CommandParameterKind::Double:
-        if (const double* number = value.doubleValue()) {
-            return QJsonValue(*number);
-        }
-        if (const int* number = value.integerValue()) {
-            return QJsonValue(static_cast<double>(*number));
-        }
-        break;
-    case CommandParameterKind::Point3d:
-        if (const math::Point3d* point = value.pointValue()) {
-            QJsonObject object;
-            object.insert(QStringLiteral("x"), point->x);
-            object.insert(QStringLiteral("y"), point->y);
-            object.insert(QStringLiteral("z"), point->z);
-            return object;
-        }
-        break;
-    case CommandParameterKind::String:
-    case CommandParameterKind::File:
-    case CommandParameterKind::Directory:
-    case CommandParameterKind::Choice:
-        if (const String* text = value.stringValue()) {
-            return toQString(*text);
-        }
-        break;
-    }
-    return toQString(value.toString());
 }
 
 /**
@@ -437,63 +348,6 @@ QJsonArray parameterSetsJson(std::span<const CommandParameterSet> sets)
         array.append(object);
     }
     return array;
-}
-
-/**
- * @brief Renders one produced value as the JSON shape its DECLARED shape states.
- *
- * @details
- * - A leaf is valueJson() of its kind; a record is an object keyed by the declared field names; a list is an array of
- *   its element's renderings. The declaration decides, so a sequence value needs no tag of its own (`G4`).
- * - A value that does not fit the shape is a framework invariant (the result funnel refused it); the fallback to the
- *   canonical text keeps a diagnostic readable instead of dropping the field, and a record of another arity is one
- *   such case rather than an out-of-bounds read.
- */
-QJsonValue shapeValueJson(const CommandValue& value, const CommandShape& shape)
-{
-    if (shape.kind == CommandShape::Kind::Leaf) {
-        return valueJson(value, shape.leaf_kind);
-    }
-
-    const std::vector<CommandValue>* items = value.listValue();
-    if (items == nullptr) {
-        return toQString(value.toString());
-    }
-
-    if (shape.kind == CommandShape::Kind::List) {
-        QJsonArray array;
-        for (const CommandValue& item : *items) {
-            array.append(shapeValueJson(item, shape.children.front()));
-        }
-        return array;
-    }
-
-    if (items->size() != shape.children.size()) {
-        return toQString(value.toString());
-    }
-    QJsonObject object;
-    for (std::size_t index = 0; index < shape.children.size(); ++index) {
-        const CommandShape& field = shape.children[index];
-        object.insert(toQString(field.name), shapeValueJson((*items)[index], field));
-    }
-    return object;
-}
-
-/**
- * @brief Returns the stable machine spelling of a declared output shape's outer node.
- *
- * @details
- * - A leaf keeps the kind vocabulary (`integer`, `text`, ...), so a scalar output's document does not change when
- *   shapes arrive; a record and a list are named by their shape.
- */
-std::string outputKindName(const CommandShape& shape)
-{
-    switch (shape.kind) {
-    case CommandShape::Kind::Leaf: return parameterKindName(shape.leaf_kind);
-    case CommandShape::Kind::Record: return "record";
-    case CommandShape::Kind::List: return "list";
-    }
-    return "value";
 }
 
 /**
@@ -835,42 +689,6 @@ String cliResultText(const CommandResult& result, std::span<const CommandOutput>
     case CommandStatus::Success: text = String(u8"the command failed\n"); break;
     }
     return text + body;
-}
-
-String cliResultJson(const CommandResult& result, std::span<const CommandOutput> declared)
-{
-    QJsonObject root;
-    root.insert(QStringLiteral("schema"), 1);
-    root.insert(QStringLiteral("status"), QString::fromStdString(statusName(result.status())));
-    root.insert(QStringLiteral("message"), toQString(result.message()));
-
-    // The declaration is the contract: walk IT, not the produced list, so the order is canonical and each value is
-    // read with the kind the declaration states. Dispatch has already refused a produced value the table does not
-    // declare, so the missing case here is a framework invariant, not a caller-visible possibility.
-    const auto produced = result.outputs();
-    QJsonArray outputs;
-    for (const CommandOutput& output : declared) {
-        const auto entry = std::find_if(produced.begin(), produced.end(), [&output](const std::pair<String, CommandValue>& candidate) {
-            return candidate.first == output.name;
-        });
-        if (entry == produced.end()) {
-            continue;
-        }
-        QJsonObject object;
-        object.insert(QStringLiteral("name"), toQString(output.name));
-        object.insert(QStringLiteral("kind"), QString::fromStdString(outputKindName(output.shape)));
-        object.insert(QStringLiteral("value"), shapeValueJson(entry->second, output.shape));
-        outputs.append(object);
-    }
-    root.insert(QStringLiteral("outputs"), outputs);
-    return fromQByteArray(QJsonDocument(root).toJson(QJsonDocument::Compact));
-}
-
-void cliPrintResultJson(const CommandResult& result, std::span<const CommandOutput> declared)
-{
-    // stdout for every status: the document IS the answer, and the process exit code carries the outcome.
-    std::cout << cliResultJson(result, declared).as_std_str() << '\n';
-    std::cout.flush();
 }
 
 void cliPrintResult(const CommandResult& result, std::span<const CommandOutput> declared)

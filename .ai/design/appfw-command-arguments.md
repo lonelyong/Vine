@@ -1,6 +1,6 @@
 # appfw's command arguments
 
-> **Status**: living (F1-F4 and F7-F17 are in the tree)
+> **Status**: living (F1-F4 and F7-F18 are in the tree)
 > **Last verified**: 2026-12-08
 > **Scope**: tokenising one line of text; the declared parameter model (kinds, parameter sets); the three carriers (text tokens, typed values, an instance); dispatch validation, defaults and the prompting policy; the invocation entries and their prompt / error / exit behaviour; help, completion and the canonical record; declared outputs and the result-to-input boundary. Object parameters, record/list results, a text pipeline, units and dimensions are not covered.
 > **Sources**: `Command.hpp`, `CommandDeclaration.hpp`, `CommandAvailability.hpp`, `CommandInputRequest.hpp`, `CommandGrammar.hpp`, `CommandArguments.hpp`, `CommandManager.hpp`, `CommandManager.cpp`, `CommandAvailability.cpp`, `CommandGrammar.cpp`, `UserIO.hpp`, `gui/CommandInputForm.hpp`, `gui/CommandInputFormRegistry.hpp`, `CliApplication.cpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_cli/CliApplicationTest.cpp`, `tests/test_gui/test_gui.cpp`
@@ -176,6 +176,7 @@ Boundary: the WORDS stay the command's (`message`); the framework never invents 
 | F15 | Declared outputs | `Command::outputs()` names each result value and its kind; every produced value is checked at the report funnel | landed (T8) |
 | F16 | GUI parameter form | a command item asks for the declared parameters through a form built from the declaration (`label` as the caption, `description` as the placeholder or tooltip, and a `names_object` row listing the target's own names through `objectNames()`), then dispatches the answer | landed (T18) |
 | F17 | Product input forms | a product registers its own form for a command (which may read the dispatch target); the collector prefers it over the generated form | landed (T19) |
+| F18 | Command output formats | `ICommandOutputFormatter` writes a whole result as one document; the manager registers them by the format's own name, `--format` selects one and `--json` is its `json` alias | landed (T22) |
 
 ### 3.1.1 F1 Tokenising text
 
@@ -308,6 +309,14 @@ Boundary: the WORDS stay the command's (`message`); the framework never invents 
 - **Acceptance** (T19): `CommandInputFormRegistryTest.ADuplicateIsRefusedAndUnregisterRestoresTheFallback`, `GuiTest.ARegisteredFormAnswersThroughTheCollectorAndSeesTheTarget`, `GuiTest.AFallingBackFactoryUsesTheGeneratedForm`, `GuiTest.AFormIsAskedForACommandWithoutADeclaration`; `robotstudio`'s `ProductInputForm` - the generated dialog plus the open document's names - is the worked consumer, and `CommandParameterDialogTest.ANamedObjectRowOffersTheNamesTheTargetStates` drives the hook it overrides.
 - **Caveat**: a form that re-implements a command's rule, or supplies a value the user never saw, forks the rule the declaration and the command body own (N8, §6.11, §6.15). The form's initial row may NAME the command's rule in its placeholder and prefill a choice the user can change; that is presenting a default, not inventing one. An installed `robotstudio` definition always has a base link (`deviceKinds()` creates `base`), so the product's form never meets a zero-link definition.
 
+### 3.1.18 F18 Command output formats
+
+- **Behaviour**: `Command::outputs()` says WHAT a result carries; an output format says how the WHOLE result - status, message and every declared output - is written as one document. `ICommandOutputFormatter` (`CommandOutputFormatter.hpp`) states three things: `name()` (a lowercase token, the registry key), `description()` (one line for `list_cmd_formats`) and `format(result, declared)`. `CommandManager` owns the table: `registerCommandOutputFormatter()` takes the instance and reads the name from it, refusing an empty or taken name and a null formatter, stamps the row with `registrationOwner()` and caches the description; `commandOutputFormatter(name)` lends it out for a render; `unregisterCommandOutputFormatter(name)` removes a plugin's row; `commandOutputFormatters()` answers the listing rows. The built-in `JsonCommandOutputFormatter` is registered by the manager's constructor - it must answer in a run that loaded no plugin - and `--format json` prints exactly the document `--json` used to (`schema`, `status`, `message`, `outputs[]`).
+- **Constraints** (C19): a format is PURE and STATELESS - no environment, clock, file, translation or viewport is read, and the same result and declaration produce the same bytes; whatever a format needs (a template pattern) is state of the registered instance, not of a call. One format has one name, and the name is the object's.
+- **Requirements** (R17): a registration is attributed like a command, so a plugin removes its formats in `unload()`; a framework built-in cannot be removed; `--json` is the alias for `--format json` and prints the same bytes; an unknown name is refused before the command runs, naming what is installed.
+- **Acceptance** (T22): `CommandOutputFormatterTest.*` (the built-in present, registration refusals, the listing row, removal, the built-in's protection); `CliApplicationTest.AFormatNamesTheSameDocumentAsJson`, `AnUnknownFormatIsRefusedBeforeTheCommandRuns`, `AFormatDoesNotApplyToAQuery`, `JsonAndADifferentFormatCannotBeCombined`, `ListCommandFormatsNamesTheDocumentAFormatFlagCanAskFor`.
+- **Caveat**: a format is a DOCUMENT, not a layout: a console's table, its width and its colours stay with the host, which is why `format()` takes no width (2.25, N10). A query door (`--list-commands`, `--list-plugins`, `--version`) prints its own one document, which is not a command result, so `--format` applies to a command run and `json` is its one spelling there (N11).
+
 ##
 ## 4. Public Interface
 
@@ -395,6 +404,20 @@ Declared in `CommandInputRequest.hpp` (the request and its two includes: `Comman
 | `VisualUserIO::setCommandInputFormRegistry(...)` | borrowed; bound by the application that created both, read only while collecting |
 | `CommandManager::canonicalName(name)` | the canonical command name an alias resolves to, read without instantiating; `nullopt` for an unresolved name |
 
+### 4.7 Command output formats
+
+Declared in `CommandOutputFormatter.hpp` (the interface and the row a listing reports). It is a header of its own because its signature names both `CommandResult` (`Command.hpp`) and `CommandOutput` (`CommandDeclaration.hpp`), and `Command.hpp` includes the latter - the format is the rendering side of the same declaration, not a second copy of it (`G2`).
+
+| Interface | Contract |
+| --- | --- |
+| `ICommandOutputFormatter` | `name()` (the registry key; a lowercase token), `description()` (one line for `list_cmd_formats`) and `format(result, declared)` - the whole result as one document; pure and stateless (C19) |
+| `CommandOutputFormatterInfo` | one listing row: `name`, `owner` (a plugin, or empty for the framework's) and the cached `description` |
+| `CommandManager::registerCommandOutputFormatter(formatter)` | takes the instance, keys it by `formatter->name()`, refuses an empty/taken name or a null formatter, and stamps `registrationOwner()` |
+| `CommandManager::unregisterCommandOutputFormatter(name)` | removes a plugin's row; a framework built-in is refused, a name nobody registered answers `false` |
+| `CommandManager::commandOutputFormatter(name)` | the borrowed format, valid until it is unregistered (`nullptr` when the name is not registered) |
+| `CommandManager::commandOutputFormatters()` | every row, sorted by name, for `list_cmd_formats` and a refusal that names what is installed |
+| `PluginLoadContext::registerCommandOutputFormatter(formatter)` | the plugin-facing form: the owner tag is set around the call, like `registerCommand()` |
+
 ## 5. Constraints, Requirements and Invariants
 
 | # | Constraint |
@@ -418,6 +441,7 @@ Declared in `CommandInputRequest.hpp` (the request and its two includes: `Comman
 | C14 | One command line is at most 8192 characters - the typed line, or the argument text a programmatic carrier holds (tokens / value spellings summed; the command name is not counted); a longer one is `InvalidArguments` in every entry, before the command is instantiated. Per-parameter and separate token-count bounds do not exist (D12). |
 | C15 | An output declaration is a name that is one token, unique within the table, and a shape whose every leaf is a kind other than `Choice`, whose every record has at least one uniquely named field and whose every list has exactly one element shape. Every produced value carries a declared name and fits the declared shape exactly (a record's field count and every field, a list's every item), with a value in it; a result that breaks this - or a command whose declaration does - is reported as `Failed` with the problem, replacing the body's status and message. |
 | C16 | A result reaches a person through `message` and `outputs` only: `message` is the command's words and `outputs` its data, and the HOST renders both (the CLI's text block or JSON document, the console panel's own text). A command that paints its answer through `UserIO::putString` produces a second answer on one surface and none on the other; `putString` is for output that is not the result, and `clear` is a rendering request. |
+| C19 | An output format is pure and stateless: it reads no environment, clock, file, translation or viewport, and the same result and declaration produce the same bytes. Its name is the object's (`name()`), so a registration cannot rename it; a framework built-in cannot be removed. |
 
 | # | Requirement |
 | --- | --- |
@@ -437,6 +461,7 @@ Declared in `CommandInputRequest.hpp` (the request and its two includes: `Comman
 | R11 | `value<T>()` returns `std::nullopt` when the parameter is absent and no default exists; `T` must match the declared kind. |
 | R12 | The command-line bound is the framework's and covers the raw typed line and every programmatic carrier (declared, undeclared, typed, child); only the input text is bounded, not the canonical record's prefixes and defaults. |
 | R13 | Declared outputs are checked once, where every execution reports its result, so the caller, the `executed` event and the history see the checked result; an absent declared output is legal; a registered command's invalid table is refused at registration and an unregistered instance's fails its first run. |
+| R17 | An output format is registered under the name it states, attributed to `registrationOwner()` like a command, and removed by its plugin in `unload()`; `--json` is the alias for `--format json` and prints the same bytes; an unknown name is refused before the command runs, naming what is installed. |
 
 | # | Invariant |
 | --- | --- |
@@ -449,6 +474,8 @@ Declared in `CommandInputRequest.hpp` (the request and its two includes: `Comman
 | N5 | An instance-entry execution records empty arguments. |
 | N6 | A prompt answer becomes a normal value: it enters the canonical form and a replay never asks again. |
 | N7 | A form row that holds nothing is omitted from the call, not sent as empty text; a numeric row always holds a value and is always sent. |
+| N10 | A format is a DOCUMENT, never a layout: it is given a result and its declaration, not a width, a colour or a status sentence, so the same format prints the same bytes in a terminal, a console panel or a pipeline. |
+| N11 | Each query door (`--list-commands`, `--list-plugins`, `--version`) has one document of its own, which is not a command result: `--format` applies to a command run, and `json` is its one spelling for a query. |
 
 ## 6. Caveats and Traps
 

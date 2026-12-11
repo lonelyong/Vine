@@ -1,0 +1,60 @@
+#pragma once
+
+#include <span>
+
+#include <vine/String.hpp>
+
+#include <vine/appfw/Command.hpp>
+#include <vine/appfw/CommandDeclaration.hpp>
+#include <vine/appfw/CommandOutputFormatter.hpp>
+#include <vine/appfw/appfw_global.hpp>
+
+VN_APPFW_NS_BEGIN
+
+/**
+ * @brief The JSON document `--format json` (and `--json`) prints for one command result.
+ *
+ * @details
+ * - The schema is stable and versioned (`schema`): `status`, `message` and `outputs []`, where an output is
+ *   `{name, kind, value}`. `kind` is the leaf kind for a scalar output (`integer`, `text`, ...) and `record` or
+ *   `list` for a shaped one; a record's `value` is an object keyed by its declared field names, a list's is an array.
+ * - The DECLARATION is the contract: outputs are rendered in declaration order, and each value's kind is the
+ *   declared kind, never inferred from the value. A result is validated against its declaration before it reaches
+ *   the caller, so a produced value the declaration does not name cannot appear here.
+ * - `CommandResult::data()` is never serialised: it is an opaque host payload with no contract.
+ * - It is an internal class (this header is not installed): the built-in registered by the manager under the name
+ *   `json`, and the document a script consumes.
+ */
+class JsonCommandOutputFormatter final : public ICommandOutputFormatter
+{
+    VN_OBJECT_META_DECL;
+
+  public:
+    JsonCommandOutputFormatter();
+    ~JsonCommandOutputFormatter() override;
+
+    /**
+     * @brief The name this document is registered and selected under.
+     *
+     * @return `json`.
+     */
+    String name() const override;
+
+    /**
+     * @brief States what this document carries, in one line, for `list_cmd_formats`.
+     *
+     * @return The description, in English.
+     */
+    String description() const override;
+
+    /**
+     * @brief Renders the result as one compact JSON document.
+     *
+     * @param result   Result to render.
+     * @param declared Outputs the command declared; empty when it declared none.
+     * @return One compact JSON document.
+     */
+    String format(const CommandResult& result, std::span<const CommandOutput> declared) const override;
+};
+
+VN_APPFW_NS_END

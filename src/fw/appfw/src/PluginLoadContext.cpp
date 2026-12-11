@@ -123,4 +123,17 @@ std::vector<const ConfigItem*> PluginLoadContext::registeredConfigs() const
     return reg ? reg->itemsForPlugin(d->plugin_name) : std::vector<const ConfigItem*>{};
 }
 
+bool PluginLoadContext::registerCommandOutputFormatter(std::unique_ptr<ICommandOutputFormatter> formatter)
+{
+    CommandManager* const commands = commandManager();
+    if (commands == nullptr) {
+        return false;
+    }
+
+    // The tag is set around THIS call, exactly as registerCommand() does it: a hook that registers after a `co_await`
+    // is still attributed to its plugin, and nothing the main thread delivers while the hook is suspended is.
+    RegistrationOwnerScope owner_scope(commands, d->plugin_name);
+    return commands->registerCommandOutputFormatter(std::move(formatter));
+}
+
 VN_APPFW_NS_END

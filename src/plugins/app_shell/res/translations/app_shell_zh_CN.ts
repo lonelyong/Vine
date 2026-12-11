@@ -272,8 +272,20 @@
         <translation>应用未就绪</translation>
     </message>
     <message>
+        <source>Text to match in a format name, owner or description (case-insensitive)</source>
+        <translation>在格式名、所属插件或描述中匹配的文本（不区分大小写）</translation>
+    </message>
+    <message>
         <source>The command manager is not ready</source>
         <translation>命令管理器未就绪</translation>
+    </message>
+    <message>
+        <source>No output format is registered</source>
+        <translation>没有注册任何输出格式</translation>
+    </message>
+    <message>
+        <source>No output format matches &apos;</source>
+        <translation>没有输出格式匹配 &apos;</translation>
     </message>
     <message>
         <source>The configuration manager is unavailable</source>
@@ -602,6 +614,10 @@
     <message>
         <source>Switch the current document by number, title or type id</source>
         <translation>按序号、标题或类型 id 切换当前文档</translation>
+    </message>
+    <message>
+        <source>List the output formats --format can name</source>
+        <translation>列出 --format 可以指定的输出格式</translation>
     </message>
 </context>
 </TS>

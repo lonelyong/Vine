@@ -14,6 +14,7 @@
 #include <vine/Type.hpp>
 #include <vine/raw_ptr.hpp>
 
+#include "CommandOutputFormatter.hpp"
 #include "ConfigStandard.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -180,6 +181,20 @@ class VN_APPFW_API PluginLoadContext {
      * @return The plugin's registered items.
      */
     std::vector<const ConfigItem*> registeredConfigs() const;
+
+    /**
+     * @brief Registers an output format owned by this plugin.
+     *
+     * @details
+     * - Same ownership rule as registerCommand(): the owner tag names this plugin only for the duration of the call,
+     *   so the format is a row the plugin removes in `unload()` and the plugin manager can account for it.
+     * - The manager takes ownership of @p formatter and lends it out per render, so a host never keeps it; the name
+     *   the format states is the key it is registered under.
+     *
+     * @param formatter The format; ownership transfers to the manager.
+     * @return true when registered; false when there is no command manager, or the name is empty or taken.
+     */
+    bool registerCommandOutputFormatter(std::unique_ptr<ICommandOutputFormatter> formatter);
 
   private:
     struct Impl;

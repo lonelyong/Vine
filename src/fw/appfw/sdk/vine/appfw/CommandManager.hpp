@@ -15,6 +15,7 @@
 #include <vine/Events.hpp>
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/CommandOutputFormatter.hpp>
 #include <vine/raw_ptr.hpp>
 
 VN_APPFW_NS_BEGIN
@@ -142,7 +143,6 @@ struct CommandInfo {
     /// Effective availability requirements cached at registration (flags merged): the listing and the item's
     /// enabled state read this instead of instantiating the command.
     CommandRequirements requirements;
-
     /// Declared parameter sets cached at registration (empty when the command declares none).
     ///
     /// The dispatcher reads this to validate an invocation, and listing/help/completion read it
@@ -154,6 +154,24 @@ struct CommandInfo {
     /// The listing and the machine-readable result renderer name an output's kind from here; it is the
     /// declaration fact Command::outputs() states, with the same lifetime as the parameter sets.
     std::vector<CommandOutput> outputs;
+};
+
+/**
+ * @brief Metadata of one registered output format, as the listings report it.
+ *
+ * @details
+ * - The row is read from the registered formatter (its description) and from the manager's owner tag, so a listing
+ *   never instantiates a command and never keeps a borrowed formatter.
+ */
+struct CommandOutputFormatterInfo {
+    /// Name `--format` and the configuration state select.
+    String name;
+
+    /// Name of the plugin that registered the format; empty for the framework's built-ins.
+    String owner;
+
+    /// The formatter's one-line description.
+    String description;
 };
 
 /**
@@ -1099,6 +1117,62 @@ class VN_APPFW_API CommandManager {
      *         value keeps the read safe against a concurrent plugin unload.
      */
     String registrationOwner() const;
+
+    /**
+     * @brief Registers one output format, under the name it states.
+     *
+     * @details
+     * - The manager OWNS @p formatter and lends it out for a render (`commandOutputFormatter()`); the key is
+     *   `formatter->name()`, so a format cannot be listed under one name and selected by another (`G1`).
+     * - The registration is attributed to `registrationOwner()`, exactly as a command is, so a plugin's formats are
+     *   the rows it removes in `unload()`; a framework built-in is not removable.
+     * - A name is a flat vocabulary shared by every host: the built-in `json` is registered by the constructor, so a
+     *   re-registration of it, an empty name and a null formatter are refused.
+     * - Thread-safe; the registration does not instantiate a command and fires no command event.
+     *
+     * @param formatter The format; ownership transfers to the manager.
+     * @return true when registered, false when the name is empty or taken, or the formatter is null.
+     */
+    bool registerCommandOutputFormatter(std::unique_ptr<ICommandOutputFormatter> formatter);
+
+    /**
+     * @brief Removes the output format named @p name.
+     *
+     * @details
+     * - The one way a plugin takes back what it registered; a name nobody registered is not an error, it is a
+     *   `false`, the same answer `unregisterCommand()` gives.
+     * - A framework built-in is refused: `json` is part of the manager's vocabulary, and a plugin removing it would
+     *   break `--json` for every host.
+     * - A borrowed pointer from commandOutputFormatter() must not be used after this call.
+     *
+     * @param name Name of the format to remove.
+     * @return true when a plugin's format was removed.
+     */
+    bool unregisterCommandOutputFormatter(const String& name);
+
+    /**
+     * @brief Lends out the output format registered under @p name.
+     *
+     * @details
+     * - The host renders with the returned object and does not keep it: the manager owns it and destroys it when the
+     *   format is unregistered.
+     * - Thread-safe; the caller may hold the pointer for one render, not across a plugin unload.
+     *
+     * @param name Name the format was registered under.
+     * @return The format, or nullptr when no format is registered under that name.
+     */
+    [[nodiscard]] raw_ptr<const ICommandOutputFormatter> commandOutputFormatter(const String& name) const;
+
+    /**
+     * @brief Returns every registered output format, sorted by name.
+     *
+     * @details
+     * - What `list_cmd_formats` and an unknown-name refusal report; the description was cached at registration, so a
+     *   listing reads data and never calls a plugin's virtual.
+     *
+     * @return One row per registered format, ordered by name.
+     */
+    std::vector<CommandOutputFormatterInfo> commandOutputFormatters() const;
 
     /**
      * @brief Sets the handler invoked before an Undoable command executes.

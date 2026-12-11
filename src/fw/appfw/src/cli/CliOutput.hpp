@@ -123,45 +123,14 @@ VN_APPFW_API String cliCommandListJson(const CliListingContext& context, std::sp
  *   message is empty) and did not succeed, one status line, so a failure that explains itself in no words still
  *   reads as a failure in a script's log. The panel supplies its own translated sentence there instead, which is
  *   why that sentence is not part of the shared renderer.
- * - This is the HUMAN rendering; cliResultJson() is the machine one. `CommandResult::data()` is never part of
- *   either channel.
+ * - This is the HUMAN rendering; the machine one is a registered `ICommandOutputFormatter` (`--format json` prints
+ *   the `JsonCommandOutputFormatter` document). `CommandResult::data()` is never part of either channel.
  *
  * @param result   Result to render.
  * @param declared Outputs the command declares; empty when it declares none.
  * @return The text block, ending with a newline; empty when there is nothing to say.
  */
 VN_APPFW_API String cliResultText(const CommandResult& result, std::span<const CommandOutput> declared);
-
-/**
- * @brief Formats a command result as one JSON document.
- *
- * @details
- * - The shape is stable and versioned (`schema`): `status`, `message` and `outputs []`, where an output is
- *   `{name, kind, value}`. `kind` is the leaf kind for a scalar output (`integer`, `text`, ...) and `record` or
- *   `list` for a shaped one; a record's `value` is an object keyed by its declared field names, a list's is an array.
- * - The DECLARATION is the contract: outputs are rendered in declaration order, and each value's kind is the
- *   declared kind, never inferred from the value. A result is validated against its declaration before it reaches
- *   the caller, so a produced value the declaration does not name cannot appear here.
- * - `CommandResult::data()` is never serialised: it is an opaque host payload with no contract.
- *
- * @param result   Result to render.
- * @param declared Outputs the command declares; empty when it declares none.
- * @return One compact JSON document.
- */
-VN_APPFW_API String cliResultJson(const CommandResult& result, std::span<const CommandOutput> declared);
-
-/**
- * @brief Writes cliResultJson() to stdout as the process's only document.
- *
- * @details
- * - Unlike cliPrintResult(), the document goes to stdout for EVERY status: under a format flag the answer is the
- *   document and the exit code carries success or failure. The human result channel is off in such a run
- *   (ConsoleUserIO::setResultEnabled()), so the document is the only answer printed.
- *
- * @param result   Result to write.
- * @param declared Outputs the command declares.
- */
-VN_APPFW_API void cliPrintResultJson(const CommandResult& result, std::span<const CommandOutput> declared);
 
 /**
  * @brief Writes cliResultText() to stdout on success and to stderr otherwise.
