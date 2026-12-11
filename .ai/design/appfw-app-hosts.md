@@ -55,7 +55,7 @@ Industry practice converges on three layers: a host descriptor (VS Code `engines
 - No product plugin in the shared root; the build helper and the install path keep the domains apart.
 - No sidecar manifest and no discovery cache; discovery still answers metadata by loading the library.
 - No minimum framework version comparison; the ABI handshake is the structural gate.
-- No command-level JSON contract; `--json` covers framework queries only.
+- No free-form command payload: a command's `--json` document carries its declared outputs only, and `CommandResult::data()` is never serialised (`app-vntest-cli.md` §1.3).
 - No plugin marketplace, repository or signature verification.
 - No second command system for the CLI.
 
@@ -557,7 +557,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **C6** The CLI target is a console executable on Windows (`WIN32_EXECUTABLE FALSE`).
 - **C7** The plugin output/install directory is computed from the build/install layout, not from an app target.
 - **C8** `argv` tokens enter `CommandArguments` verbatim; only a text line is tokenised.
-- **C9** `--json` is valid only for framework queries in this revision; command execution with `--json` is a usage error.
+- **C9** `--json` writes one document to stdout for a query and for a command run; a command body's human text moves to stderr, and the document carries the declared outputs only (`app-vntest-cli.md` C4, C9).
 - **C10** CLI and GUI share the product data directory by default.
 - **C11** `CommandRequirements` is typed data; no string `when` expression is evaluated.
 - **C12** A dynamic condition - including a target ability the declared facts cannot name - lives in `Command::availability()` or the command body and refuses with `NotApplicable` and a `detail`; an `availability()` override may also name a `CommandAvailabilityReason`.
@@ -833,7 +833,7 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` -
 
 ### 9.2 Known Gaps and Backlog
 
-- Command-level JSON payloads, external subcommand executables, a config file lock, and an `AppfwCore` / `AppfwGui` split: see `../backlog/appfw-cli.md`.
+- External subcommand executables, a config file lock and an `AppfwCore` / `AppfwGui` split: see `../backlog/appfw-cli.md`.
 - The declared framework floor is no longer a gap: every plugin states `PluginInfo::min_framework_version` and the manager refuses a library this host cannot serve before it runs (`appfw-plugin-system.md` §2.9 / F11).
 - A plugin whose static initialization cannot be host-neutral *and* whose metadata has to be computed at run time still needs a per-host deployment (§6.1); that is a packaging choice, not framework work.
 - A hard load-time host gate (for a plugin whose `load()` cannot be made host-neutral) is deferred until a consumer exists.

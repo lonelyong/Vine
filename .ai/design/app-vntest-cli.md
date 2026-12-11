@@ -36,7 +36,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 ### 1.3 Non-goals
 
 - No rendering and no windows; the CLI declares neither `Widgets` nor `Render`.
-- No command-level JSON payloads; `--json` covers framework queries only.
+- No free-form command payloads: `--json` carries a command's DECLARED outputs only, never `CommandResult::data()`; a listing's machine schema stays the front end's `--list-*` document.
 - No external subcommand executables (`vntest-cli-<name>`) in this revision.
 - No shell completion scripts.
 - No new command hierarchy or a second argument parser.
@@ -347,11 +347,11 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 - How to detect it: compare the tokens the command receives with the shell's argv.
 - How to prevent it: fill `CommandArguments` from argv; reserve `tokenizeCommandLine()` for the REPL.
 
-### 6.4 JSON polluted by command output
+### 6.4 A listing command under `--json` carries no rows
 
-- How it fails: a command prints human text or a progress line on stdout; the JSON consumer sees two documents.
-- How to detect it: parse the output; it is not one document.
-- How to prevent it: `--json` is a framework-query flag; command execution with `--json` exits 2.
+- How it fails: `--json -- list_plugins` answers `{"message":"","outputs":[],"schema":1,"status":"success"}`; the rows are stderr text, so a machine consumer reads a success with nothing in it.
+- How to detect it: stdout parses as one document whose `outputs` is empty while the human rows sit on stderr.
+- How to prevent it: a listing's machine answer is the front end's query flag (`--list-plugins --json` / `--list-commands --json`); a command that answers with data declares `outputs` (`F5`, `N3`), and `--json` never turns its text into data (§6.10).
 
 ### 6.5 The CLI writes the GUI's configuration
 
@@ -435,7 +435,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliIntent`, `C
 | T12 | `quit` / `exit` / EOF end the REPL with 0; a document that cannot close refuses the exit instead (T28) | `test_cli` REPL case |
 | T13 | `--list-plugins --json` is one valid document with requirements | `test_cli` JSON case |
 | T14 | Windows smoke test sees the version on stdout | CTest with `PASS_REGULAR_EXPRESSION` |
-| T15 | `--json` plus a command exits 2 | `test_cli` usage case |
+| T15 | `--json -- list_plugins` is one document whose `outputs` is empty and whose rows are stderr text; the machine listing is `--list-plugins --json` | `meshstudio-cli --json -- list_plugins`; `meshstudio-cli --json --list-plugins` |
 | T16 | `--no-plugins` lists only host commands | `vntest-cli --no-plugins --list-commands` |
 | T17 | `app_shell` shading is available on any document whose view has a 3D area and `NotApplicable` on a view without one (the command's own check, a failed `gui::View3D` cast) | `AppShellDisplayTest` + `DocumentViewTest` |
 | T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
