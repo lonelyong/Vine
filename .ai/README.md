@@ -465,6 +465,11 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
 
 - `appfw-command-capabilities-2026-12-01.md` — proposal for open document/view capability IDs as a listable mirror of target-owned ability interfaces, including the headless CLI boundary and ABI/test implications (T12).
 
+- `cli-2026-12-11-action-front-end.md` — proposal to give the console hosts one action discriminant
+  (`exec`, `list-commands`, `list-plugins`, `list-formats`, `repl`, `version`, `help`) instead of half a positional
+  token and five boolean doors, with process options before the action, action options after it, `--` owned by
+  `exec`, and one release of alias bridge; the argument, the parse algorithm, the type change and the work order.
+
 - `graphics-2026-11-18-audit-4.md` — the third-round audit's open items (`B3`-`B14`, `T-04`-`T-16`)
   re-established against the tree, plus the drift the re-check found (`A4-01`-`A4-04`).
 - `graphics-2026-11-18-review-5.md` — the fifth pass: the first-contact example that did not compile,
