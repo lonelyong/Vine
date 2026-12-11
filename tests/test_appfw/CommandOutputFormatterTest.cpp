@@ -3,6 +3,7 @@
 #include <memory>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include <QStandardPaths>
 
@@ -199,16 +200,16 @@ TEST_F(CommandOutputFormatterTest, TheBuiltInJsonDocumentCannotBeRemoved)
     EXPECT_NE(manager->commandOutputFormatter(String(u8"json")), nullptr);
 }
 
-// The vocabulary is public because a format is: these are the tokens a consumer branches on, so a rename is a schema
+// The vocabulary is public because a format is: these are the names a consumer branches on, so a rename is a schema
 // version (`kCommandDocumentSchema`), not an edit a parser can absorb.
-TEST(CommandDocumentVocabularyTest, TheTokensAreTheContractedWords)
+TEST(CommandDocumentVocabularyTest, TheNamesAreTheContractedWords)
 {
-    EXPECT_EQ(fw::commandStatusToken(fw::CommandStatus::Success), String(u8"success"));
-    EXPECT_EQ(fw::commandStatusToken(fw::CommandStatus::NotApplicable), String(u8"not_applicable"));
-    EXPECT_EQ(fw::commandStatusToken(fw::CommandStatus::InvalidArguments), String(u8"invalid_arguments"));
+    EXPECT_EQ(fw::commandStatusName(fw::CommandStatus::Success), String(u8"success"));
+    EXPECT_EQ(fw::commandStatusName(fw::CommandStatus::NotApplicable), String(u8"not_applicable"));
+    EXPECT_EQ(fw::commandStatusName(fw::CommandStatus::InvalidArguments), String(u8"invalid_arguments"));
 
-    EXPECT_EQ(fw::commandParameterKindToken(fw::CommandParameterKind::Point3d), String(u8"point3d"));
-    EXPECT_EQ(fw::commandParameterKindToken(fw::CommandParameterKind::Choice), String(u8"choice"));
+    EXPECT_EQ(fw::commandParameterKindName(fw::CommandParameterKind::Point3d), String(u8"point3d"));
+    EXPECT_EQ(fw::commandParameterKindName(fw::CommandParameterKind::Choice), String(u8"choice"));
 }
 
 // A shape's outer node is its own word; a leaf keeps its kind's word, so a scalar output's document did not change.
@@ -217,17 +218,39 @@ TEST(CommandDocumentVocabularyTest, AShapeNamesItsOuterNodeAndALeafKeepsItsKind)
     fw::CommandShape leaf;
     leaf.kind      = fw::CommandShape::Kind::Leaf;
     leaf.leaf_kind = fw::CommandParameterKind::Double;
-    EXPECT_EQ(fw::commandShapeKindToken(leaf), String(u8"double"));
+    EXPECT_EQ(fw::commandShapeKindName(leaf), String(u8"double"));
 
     fw::CommandShape list;
     list.kind = fw::CommandShape::Kind::List;
     list.children.push_back(leaf);
-    EXPECT_EQ(fw::commandShapeKindToken(list), String(u8"list"));
+    EXPECT_EQ(fw::commandShapeKindName(list), String(u8"list"));
 
     fw::CommandShape record;
     record.kind = fw::CommandShape::Kind::Record;
     record.children.push_back(leaf);
-    EXPECT_EQ(fw::commandShapeKindToken(record), String(u8"record"));
+    EXPECT_EQ(fw::commandShapeKindName(record), String(u8"record"));
+}
+
+// The DECLARATION listing's own fields are named here too, so a second host reads one vocabulary: a row's flags are its
+// execution characteristics, and the target requirement beside them is stated once by CommandRequirements.
+TEST(CommandDocumentVocabularyTest, TheListingFieldsAreNamedHereAndARequirementIsNotAFlag)
+{
+    EXPECT_EQ(fw::commandAvailabilityReasonName(fw::CommandAvailabilityReason::None), String{})
+        << "available is 'available: true'; a refusing word beside it would be a second answer";
+    EXPECT_EQ(fw::commandAvailabilityReasonName(fw::CommandAvailabilityReason::MissingHostCapability),
+              String(u8"missing-host-capability"));
+
+    const std::vector<String> flags = fw::commandFlagNames(fw::CommandFlags::NeedsDocument | fw::CommandFlags::Undoable);
+    ASSERT_EQ(flags.size(), 1) << "a target requirement is not an execution characteristic";
+    EXPECT_EQ(flags.front(), String(u8"undoable"));
+
+    EXPECT_EQ(fw::hostKindName(fw::HostKind::Console), String(u8"console"));
+    const std::vector<String> capabilities = fw::hostCapabilityNames(fw::HostCapability::Widgets | fw::HostCapability::Render);
+    ASSERT_EQ(capabilities.size(), 2);
+    EXPECT_EQ(capabilities[0], String(u8"widgets"));
+    EXPECT_EQ(capabilities[1], String(u8"render"));
+    EXPECT_TRUE(fw::hostCapabilityNames(fw::HostCapability::None).empty())
+        << "a document consumer counts the entries; no word means nothing";
 }
 
 } // namespace

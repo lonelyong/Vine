@@ -140,8 +140,9 @@
   commands are refused while it is current). The `version` / `help` ACTIONS are answered in `runCliFrontEnd()` before
   any `Application`; `-v`, `--version`, `-h` and `--help` are refused with the action they now name.
 - Parser and help/version text: `sdk/vine/appfw/cli/CliOptions.hpp`; host leaf: `CliApplication.hpp` / `CliAppBuilder.hpp`;
-  listings: private `src/cli/CliListing.hpp` (spellings in `CliListingFacts.hpp`, one TU per medium: `CliListingText.cpp`
-  / `CliListingJson.cpp`); one run's result: `CliResult.hpp`; the REPL is the host command `repl`.
+  listings: private `src/cli/CliListing.hpp` (words from `CommandDocumentVocabulary.hpp` and `PluginManager.hpp`, one TU
+  per medium: `CliListingText.cpp` / `CliListingJson.cpp`); one run's result: `CliResult.hpp`; the REPL is the host
+  command `repl`.
 - Exit codes: 0 success, 1 failed, 2 usage, 3 not applicable, 130 cancelled. Config defaults to `ReadOnly`;
   `--save-config` is the only opt-in. `--json` is a query OR a command result: one document on stdout, human text
   switched OFF (`ConsoleUserIO::setResultEnabled(false)`), so the document is the run's only output - a command that
@@ -165,7 +166,9 @@
   `tokenizeCommandLine`); `--list-commands --json` carries `schema`,
   `parameter_sets` and `outputs` (a shaped output: `kind` = `record` + `fields`, or `list` + `element`);
   `--json <cmd>` emits `{schema,status,message,outputs:[{name,kind,value}]}` - a shaped output's `value` is an object
-  (record) or an array (list). `pluginStateName()` is the one stable state spelling.
+  (record) or an array (list). A document's words are SDK names (`commandStatusName()` etc. in
+  `CommandDocumentVocabulary.hpp`); `pluginStateName()` / `pluginDomainName()` / `pluginScopeName()` are the plugin
+  model's.
 - `--no-plugins` conflicts with `--plugins` / `--plugin-dir`; a list query rejects `--save-config`.
 - Tests: `tests/test_cli` (parser, formatting, in-process host against the real plugin tree) plus the
   `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` CTest smokes.
@@ -471,7 +474,8 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `GateState` and fires only when the ANSWER moves, so a command's own host push/pop stays silent. Without this,
   the catalogue built during the boot stays greyed forever (the startup host is gone but nothing announced it).
 - `CommandAvailabilityReason` has two values beyond the declared checks: `NotApplicable` (the command's own
-  refuse) and `Unavailable` (it could not be asked); `CliListingFacts.cpp`'s `availabilityReasonName()` must spell both.
+  refuse) and `Unavailable` (it could not be asked); `commandAvailabilityReasonName()` (CommandDocumentVocabulary.hpp)
+  must name both.
 - `AppConfig::commands` (`CommandPolicy`) is the PRODUCT's answer, fixed at construction: `excluded` is refused by
   `registerCommand()` before the factory runs (info log, not a warning) and by `registerAlias()` for an excluded
   spelling or target (`CommandPolicy::isExcluded()` is the one predicate both funnels read), so the name is unknown

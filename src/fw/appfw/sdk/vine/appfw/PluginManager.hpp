@@ -83,6 +83,33 @@ enum class PluginState : std::uint8_t
 VN_APPFW_API String pluginStateName(PluginState state);
 
 /**
+ * @brief The stable machine name of a plugin's domain: `shared` or `product`.
+ *
+ * @details
+ * - Same rule as pluginStateName(): lowercase and independent of the UI language. The word a person reads is the
+ *   host's own translation, built from the value, not from this string.
+ * - It is the `domain` field of the plugin listing, and it is here rather than in that listing because the domain is
+ *   a fact of the plugin model: the next surface that names an origin reads this function instead of copying the
+ *   spelling (`G1`).
+ *
+ * @param domain Domain to name.
+ * @return The name; one lowercase word.
+ */
+VN_APPFW_API String pluginDomainName(PluginDomain domain);
+
+/**
+ * @brief The stable machine name of an install scope: `builtin`, `user` or `all-users`.
+ *
+ * @details
+ * - `builtin` is the shipped spelling (a released token of the plugin listing): a rename would be a schema change,
+ *   not a typo fix, so it stays as published even beside `all-users`.
+ *
+ * @param scope Scope to name.
+ * @return The name; one lowercase word.
+ */
+VN_APPFW_API String pluginScopeName(PluginScope scope);
+
+/**
  * @brief A plugin library found in one of the configured plugin locations.
  *
  * Discovery is independent of loading: a plugin that the user disabled, that the host

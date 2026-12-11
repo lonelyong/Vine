@@ -2578,6 +2578,21 @@ String pluginStateName(PluginState state)
     return String(u8"discovered");
 }
 
+String pluginDomainName(PluginDomain domain)
+{
+    return domain == PluginDomain::Product ? String(u8"product") : String(u8"shared");
+}
+
+String pluginScopeName(PluginScope scope)
+{
+    switch (scope) {
+    case PluginScope::BuiltIn: return String(u8"builtin");
+    case PluginScope::User: return String(u8"user");
+    case PluginScope::AllUsers: return String(u8"all-users");
+    }
+    return String(u8"builtin");
+}
+
 std::vector<PluginEntry> PluginManager::pluginEntries() const
 {
     // One snapshot for the whole list: a UI rebuilds it on every refresh and every selection change, so the

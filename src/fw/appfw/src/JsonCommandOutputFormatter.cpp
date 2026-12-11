@@ -34,7 +34,7 @@ String JsonCommandOutputFormatter::format(const CommandResult& result, std::span
 {
     QJsonObject root;
     root.insert(QStringLiteral("schema"), static_cast<int>(kCommandDocumentSchema));
-    root.insert(QStringLiteral("status"), detail::toQString(commandStatusToken(result.status())));
+    root.insert(QStringLiteral("status"), detail::toQString(commandStatusName(result.status())));
     root.insert(QStringLiteral("message"), detail::toQString(result.message()));
 
     // The declaration is the contract: walk IT, not the produced list, so the order is canonical and each value is
@@ -52,7 +52,7 @@ String JsonCommandOutputFormatter::format(const CommandResult& result, std::span
         }
         QJsonObject object;
         object.insert(QStringLiteral("name"), detail::toQString(output.name));
-        object.insert(QStringLiteral("kind"), detail::toQString(commandShapeKindToken(output.shape)));
+        object.insert(QStringLiteral("kind"), detail::toQString(commandShapeKindName(output.shape)));
         object.insert(QStringLiteral("value"), detail::shapeValueJson(entry->second, output.shape));
         outputs.append(object);
     }

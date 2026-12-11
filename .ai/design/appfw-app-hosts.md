@@ -881,7 +881,7 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` -
 - `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the facts every front end shares.
 - `src/apps/common/vine/apps/ProductRun.hpp`, `src/apps/common/src/ProductRun.cpp`: the standard GUI and console boot the front ends call.
 - `src/apps/vntest/`: the harness product root - `cli/` (console front end), `gui/` (GUI front end) and `plugins/` (`demo_plugin`, `test_plugin`); `src/apps/meshstudio/`: the meshstudio product root - `gui/` (`meshstudio` executable) and `plugins/meshstudio`; `src/plugins/`: the plugins every product loads (`app_shell`, the render backends).
-- `sdk/vine/appfw/cli/CliOptions.hpp`, `CliApplication.hpp`, `CliAppBuilder.hpp`: the CLI surface; `src/cli/CliApplication.cpp`, `CliOptions.cpp`, `CliAppBuilder.cpp`, `CliListing.hpp` (`CliListingText.cpp` / `CliListingJson.cpp` / `CliListingFacts.cpp`), `CliResult.cpp`, `CliReplCommand.cpp`: its implementation.
+- `sdk/vine/appfw/cli/CliOptions.hpp`, `CliApplication.hpp`, `CliAppBuilder.hpp`: the CLI surface; `src/cli/CliApplication.cpp`, `CliOptions.cpp`, `CliAppBuilder.cpp`, `CliListing.hpp` (`CliListingText.cpp` / `CliListingJson.cpp`), `CliResult.cpp`, `CliReplCommand.cpp`: its implementation.
 - `command_export.hpp`: the module command queue behind `VN_DECLARE_COMMAND`, copied into each `CommandManager`.
 - Tests: `tests/test_appfw`, `tests/test_cli`, `tests/test_gui`.
 
@@ -896,7 +896,6 @@ src/fw/appfw/src/cli/CliApplication.cpp
 src/fw/appfw/src/cli/CliOptions.cpp
 src/fw/appfw/src/cli/CliAppBuilder.cpp
 src/fw/appfw/src/cli/CliListing.hpp
-src/fw/appfw/src/cli/CliListingFacts.cpp
 src/fw/appfw/src/cli/CliListingJson.cpp
 src/fw/appfw/src/cli/CliListingText.cpp
 src/fw/appfw/src/cli/CliResult.cpp

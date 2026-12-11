@@ -132,11 +132,11 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 - Why: a UI-shaped name in a script is misleading, and the requirements are the framework's applicability contract.
 - Boundary: the naming rule is a convention; the enforcement is the command's `CommandRequirements` plus its own dynamic `availability()`.
 
-### 2.14 One spelling per listing fact, one renderer per medium (G1, G6, G12)
+### 2.14 The SDK names every fact; the console owns the medium (G1, G6, G12, G14)
 
-- What: the two listing actions print the same facts in two media, so each fact's stable spelling has ONE owner - `CliListingFacts.hpp` for the front end's own words (`console`, `shared`, `builtin`, `all-users`, `missing-host-capability`, `long-running`) and the SDK's `pluginStateName()` for a plugin state - and each medium has one renderer: `CliListingText.cpp` owns columns, padding and a row's indented lines; `CliListingJson.cpp` owns nodes, keys and key order. `CliResult.cpp` renders ONE run's result and is a different subject; `CliListing.hpp` states the four listing functions and `CliResult.hpp` the two result ones.
-- Why: G1 and G6 - a fact spelled in two files drifts (the same listing answering `builtin` in one medium and `built-in` in the other is the failure this prevents), and a file named for its medium says which half of a change belongs in it. G12 - the boundary shows what each file owns: spellings, layout, document shape, result channel.
-- Boundary: a target requirement is printed once per row, from `CommandRequirements`; the legacy `CommandFlags::NeedsDocument` / `NeedsView` do not reappear in the flags list, because `Command::effectiveRequirements()` already merged them and two answers could disagree. A released token keeps its shipped spelling even where its siblings are hyphenated (`builtin` beside `all-users`): changing a token is a schema change with a version number, not a typo fix, so it waits for a document that needs a new number.
+- What: the two listing actions print the same facts in two media, and every word they print is an SDK name: a command document's fields are named by `CommandDocumentVocabulary.hpp` (`hostKindName()`, `hostCapabilityNames()`, `commandFlagNames()`, `commandAvailabilityReasonName()`), a plugin's own facts by `PluginManager.hpp` (`pluginStateName()`, `pluginDomainName()`, `pluginScopeName()`). The console keeps media only: `CliListingText.cpp` owns columns, padding and a row's indented lines; `CliListingJson.cpp` owns nodes, keys and key order; `CliResult.cpp` owns one run's result. `CliListing.hpp` states the four listing functions and `CliResult.hpp` the two result ones.
+- Why: G1 and G6 - a word copied into a renderer drifts (the private copy this batch deleted made it possible for one medium to answer `builtin` while another answered `built-in`), and a second host would have to copy it a third time. G14 - a word describes the FACT (a command's availability, a plugin's origin), not the renderer that prints it, so its home is the fact's owner. G12 - the file names state the split.
+- Boundary: a target requirement is printed once per row, from `CommandRequirements`; the legacy `CommandFlags::NeedsDocument` / `NeedsView` do not reappear in the flags list, because `Command::effectiveRequirements()` already merged them and `commandFlagNames()` names the execution characteristics only. A released name keeps its shipped spelling even where its siblings are hyphenated (`builtin` beside `all-users`): renaming one is a schema change with a version number, not a typo fix, so it waits for a document that needs a new number.
 
 ## 3. Features
 
@@ -510,8 +510,6 @@ src/fw/appfw/src/cli/CliOptions.cpp
 src/fw/appfw/src/cli/CliApplication.cpp
 src/fw/appfw/src/cli/CliAppBuilder.cpp
 src/fw/appfw/src/cli/CliListing.hpp
-src/fw/appfw/src/cli/CliListingFacts.hpp
-src/fw/appfw/src/cli/CliListingFacts.cpp
 src/fw/appfw/src/cli/CliListingText.cpp
 src/fw/appfw/src/cli/CliListingJson.cpp
 src/fw/appfw/src/cli/CliResult.hpp

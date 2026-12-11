@@ -18,10 +18,10 @@ VN_APPFW_NS_BEGIN
 // What a console ACTION answers about the process: the plugin listing and the command listing, each as a text table
 // (`--json` off) or as one document (`--json`).
 //
-// The two answers print the same facts, so the spelling of a fact - a host kind, a plugin domain or scope, an
-// availability reason, a command's execution flags - has one home in CliListingFacts.hpp, and each renderer owns
-// only its own medium: CliListingText.cpp lays rows and columns out, CliListingJson.cpp assembles document nodes.
-// The rendering of one command RESULT is a different subject and lives in CliResult.hpp.
+// The words are SDK names, not front-end ones: a command document's fields are named by CommandDocumentVocabulary.hpp,
+// a plugin's state/domain/scope by PluginManager.hpp, so a second host reads the same vocabulary. This file and its two
+// renderers own their MEDIUM only - CliListingText.cpp lays rows and columns out, CliListingJson.cpp assembles nodes -
+// and the rendering of one command RESULT is a different subject, in CliResult.hpp.
 
 /**
  * @brief Facts a CLI listing prints beside the rows.

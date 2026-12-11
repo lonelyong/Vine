@@ -83,7 +83,7 @@ QJsonValue shapeValueJson(const CommandValue& value, const CommandShape& shape);
  *
  * @details
  * - A record states its field table and a list its element, so a consumer reads a declaration without a run; the
- *   outer kind is `commandShapeKindToken()` from the SDK vocabulary.
+ *   outer kind is `commandShapeKindName()` from the SDK vocabulary.
  * - The name belongs to the owner of the shape (an output's name, a record field's name), so the caller inserts it;
  *   this function never invents one.
  *

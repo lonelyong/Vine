@@ -7,9 +7,9 @@
 #include <string_view>
 #include <vector>
 
+#include <vine/appfw/CommandDocumentVocabulary.hpp>
 #include <vine/appfw/PluginManager.hpp>
 
-#include "CliListingFacts.hpp"
 #include "CommandGrammar.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -17,8 +17,9 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-// The spellings are DETAIL (CliListingFacts.hpp); this file owns the table: padding, columns and the indented lines a
-// row's long facts go on. Nothing here knows a JSON node, and nothing in CliListingJson.cpp knows a column.
+// The words are the SDK's (CommandDocumentVocabulary.hpp for the command documents' fields, PluginManager.hpp for a
+// plugin's own facts); this file owns the TABLE: padding, columns and the indented lines a row's long facts go on.
+// Nothing here knows a JSON node, and nothing in CliListingJson.cpp knows a column.
 
 /**
  * @brief Copies an SDK string into a std::string for the text tables.
@@ -26,6 +27,27 @@ namespace
 std::string toStdString(const String& text)
 {
     return std::string(text.std_str_view());
+}
+
+/**
+ * @brief Copies a path into a std::string as UTF-8.
+ */
+std::string pathText(const std::filesystem::path& path)
+{
+    return toStdString(String(path.u8string()));
+}
+
+/**
+ * @brief Copies a list of SDK names into std::strings, for one join with ", ".
+ */
+std::vector<std::string> toStdStrings(const std::vector<String>& names)
+{
+    std::vector<std::string> text;
+    text.reserve(names.size());
+    for (const String& name : names) {
+        text.push_back(toStdString(name));
+    }
+    return text;
 }
 
 /**
@@ -80,7 +102,7 @@ std::string requirementsText(const CommandRequirements& requirements)
         parts.emplace_back("view");
     }
     if (requirements.host_capabilities != HostCapability::None) {
-        parts.push_back("host: " + joinOrNone(detail::capabilityNames(requirements.host_capabilities)));
+        parts.push_back("host: " + joinOrNone(toStdStrings(hostCapabilityNames(requirements.host_capabilities))));
     }
     if (requirements.interactive) {
         parts.emplace_back("interactive");
@@ -98,7 +120,7 @@ std::string availabilityText(const CommandAvailability& availability)
     }
 
     std::string text = "no (";
-    text += detail::availabilityReasonName(availability.reason);
+    text += toStdString(commandAvailabilityReasonName(availability.reason));
     if (!availability.detail.empty()) {
         text += ": ";
         text += toStdString(availability.detail);
@@ -141,8 +163,8 @@ std::string listingHeader(const CliListingContext& context, const char* count_la
     if (!context.product_id.empty()) {
         text += " (" + toStdString(context.product_id) + ")";
     }
-    text += "\nHost: " + detail::hostKindName(context.host_kind);
-    text += " (capabilities: " + joinOrNone(detail::capabilityNames(context.capabilities)) + ")\n";
+    text += "\nHost: " + toStdString(hostKindName(context.host_kind));
+    text += " (capabilities: " + joinOrNone(toStdStrings(hostCapabilityNames(context.capabilities))) + ")\n";
     text += std::string(count_label) + ": " + std::to_string(count) + "\n";
     return text;
 }
@@ -153,10 +175,10 @@ std::string listingHeader(const CliListingContext& context, const char* count_la
 void appendPluginRoots(std::string& text, const CliListingContext& context)
 {
     if (!context.plugin_directory.empty()) {
-        text += "Plugin directory: " + detail::pathText(context.plugin_directory) + "\n";
+        text += "Plugin directory: " + pathText(context.plugin_directory) + "\n";
     }
     if (!context.product_plugin_directory.empty()) {
-        text += "Product plugin directory: " + detail::pathText(context.product_plugin_directory) + "\n";
+        text += "Product plugin directory: " + pathText(context.product_plugin_directory) + "\n";
     }
 }
 
@@ -177,8 +199,8 @@ String cliPluginListText(const CliListingContext& context, std::span<const Plugi
     for (const PluginEntry& entry : entries) {
         rows.push_back(Row{ toStdString(entry.info.name),
                             toStdString(entry.info.version),
-                            detail::pluginDomainName(entry.domain),
-                            detail::pluginScopeName(entry.scope),
+                            toStdString(pluginDomainName(entry.domain)),
+                            toStdString(pluginScopeName(entry.scope)),
                             toStdString(pluginStateName(entry.state)) });
     }
 
@@ -215,7 +237,7 @@ String cliPluginListText(const CliListingContext& context, std::span<const Plugi
             text += "  detail: " + toStdString(entry.detail) + "\n";
         }
         if (!entry.path.empty()) {
-            text += "  path: " + detail::pathText(entry.path) + "\n";
+            text += "  path: " + pathText(entry.path) + "\n";
         }
     }
     if (rows.empty()) {
@@ -246,7 +268,7 @@ String cliCommandListText(const CliListingContext& context, std::span<const CliC
             aliases.push_back(toStdString(alias));
         }
         appendUsageBlock(text, commandUsageText(row.info.name, row.info.parameter_sets));
-        text += "  flags: " + joinOrNone(detail::commandFlagNames(row.flags)) + "; aliases: " + joinOrNone(aliases) + "\n";
+        text += "  flags: " + joinOrNone(toStdStrings(commandFlagNames(row.flags))) + "; aliases: " + joinOrNone(aliases) + "\n";
         text += "  requirements: " + requirementsText(row.info.requirements) + "\n";
         text += "  availability: " + availabilityText(row.availability) + "\n\n";
     }

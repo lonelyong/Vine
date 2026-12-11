@@ -12,7 +12,6 @@
 
 #include <vine/appfw/CommandDocumentVocabulary.hpp>
 
-#include "CliListingFacts.hpp"
 #include "CommandGrammar.hpp"
 #include "CommandJsonValue.hpp"
 
@@ -21,9 +20,9 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-// The tokens a consumer reads come from the SDK vocabulary (CommandDocumentVocabulary.hpp); the Qt rendering of a
-// value or a shape is the private mechanism in CommandJsonValue.hpp; the spelling of a listing fact is
-// CliListingFacts.hpp's. This file owns the DOCUMENT: which node, in which order, under which key.
+// The names a consumer reads come from the SDK vocabulary (CommandDocumentVocabulary.hpp) and the plugin model's own
+// header; the Qt rendering of a value or a shape is the private mechanism in CommandJsonValue.hpp. This file owns the
+// DOCUMENT: which node, in which order, under which key.
 
 using detail::fromQByteArray;
 using detail::shapeDeclarationJson;
@@ -39,8 +38,8 @@ constexpr std::uint32_t kPluginListingSchema = 1;
 QJsonArray capabilitiesJson(HostCapability capabilities)
 {
     QJsonArray array;
-    for (const std::string& name : detail::capabilityNames(capabilities)) {
-        array.append(QString::fromStdString(name));
+    for (const String& name : hostCapabilityNames(capabilities)) {
+        array.append(toQString(name));
     }
     return array;
 }
@@ -105,7 +104,7 @@ QJsonObject parameterJson(const CommandParameter& parameter)
     QJsonObject object;
     object.insert(QStringLiteral("name"), toQString(parameter.name));
     object.insert(QStringLiteral("short_name"), shortNameText(parameter.short_name));
-    object.insert(QStringLiteral("kind"), toQString(commandParameterKindToken(parameter.kind)));
+    object.insert(QStringLiteral("kind"), toQString(commandParameterKindName(parameter.kind)));
     object.insert(QStringLiteral("position"), parameter.position);
     object.insert(QStringLiteral("required"), parameter.required);
     object.insert(QStringLiteral("default"), parameter.default_value.has_value()
@@ -183,7 +182,7 @@ QJsonObject listingRoot(const CliListingContext& context)
     root.insert(QStringLiteral("product_id"), toQString(context.product_id));
 
     QJsonObject host;
-    host.insert(QStringLiteral("kind"), QString::fromStdString(detail::hostKindName(context.host_kind)));
+    host.insert(QStringLiteral("kind"), toQString(hostKindName(context.host_kind)));
     host.insert(QStringLiteral("capabilities"), capabilitiesJson(context.capabilities));
     root.insert(QStringLiteral("host"), host);
     return root;
@@ -198,11 +197,11 @@ QJsonObject pluginListingRoot(const CliListingContext& context)
     root.insert(QStringLiteral("schema"), static_cast<int>(kPluginListingSchema));
 
     if (!context.plugin_directory.empty()) {
-        root.insert(QStringLiteral("plugin_directory"), QString::fromStdString(detail::pathText(context.plugin_directory)));
+        root.insert(QStringLiteral("plugin_directory"), toQString(String(context.plugin_directory.u8string())));
     }
     if (!context.product_plugin_directory.empty()) {
         root.insert(QStringLiteral("product_plugin_directory"),
-                    QString::fromStdString(detail::pathText(context.product_plugin_directory)));
+                    toQString(String(context.product_plugin_directory.u8string())));
     }
     return root;
 }
@@ -231,15 +230,15 @@ String cliPluginListJson(const CliListingContext& context, std::span<const Plugi
         row.insert(QStringLiteral("version"), toQString(entry.info.version));
         row.insert(QStringLiteral("description"), toQString(entry.info.description));
         row.insert(QStringLiteral("vendor"), toQString(entry.info.vendor));
-        row.insert(QStringLiteral("domain"), QString::fromStdString(detail::pluginDomainName(entry.domain)));
+        row.insert(QStringLiteral("domain"), toQString(pluginDomainName(entry.domain)));
         row.insert(QStringLiteral("product_id"), toQString(entry.product_id));
-        row.insert(QStringLiteral("scope"), QString::fromStdString(detail::pluginScopeName(entry.scope)));
+        row.insert(QStringLiteral("scope"), toQString(pluginScopeName(entry.scope)));
         row.insert(QStringLiteral("state"), toQString(pluginStateName(entry.state)));
         row.insert(QStringLiteral("blocked_by"), toQString(entry.blocked_by));
         row.insert(QStringLiteral("shadowed_by"), toQString(entry.shadowed_by));
         row.insert(QStringLiteral("detail"), toQString(entry.detail));
         row.insert(QStringLiteral("framework_version"), toQString(entry.framework_version));
-        row.insert(QStringLiteral("path"), QString::fromStdString(detail::pathText(entry.path)));
+        row.insert(QStringLiteral("path"), toQString(String(entry.path.u8string())));
 
         QJsonArray dependencies;
         for (const String& dependency : entry.info.dependencies) {
@@ -273,8 +272,8 @@ String cliCommandListJson(const CliListingContext& context, std::span<const CliC
         command.insert(QStringLiteral("aliases"), aliases);
 
         QJsonArray flags;
-        for (const std::string& flag : detail::commandFlagNames(row.flags)) {
-            flags.append(QString::fromStdString(flag));
+        for (const String& flag : commandFlagNames(row.flags)) {
+            flags.append(toQString(flag));
         }
         command.insert(QStringLiteral("flags"), flags);
 
@@ -299,8 +298,7 @@ String cliCommandListJson(const CliListingContext& context, std::span<const CliC
 
         QJsonObject availability;
         availability.insert(QStringLiteral("available"), row.availability.isAvailable());
-        availability.insert(QStringLiteral("reason"),
-                            QString::fromStdString(detail::availabilityReasonName(row.availability.reason)));
+        availability.insert(QStringLiteral("reason"), toQString(commandAvailabilityReasonName(row.availability.reason)));
         availability.insert(QStringLiteral("detail"), toQString(row.availability.detail));
         command.insert(QStringLiteral("availability"), availability);
 

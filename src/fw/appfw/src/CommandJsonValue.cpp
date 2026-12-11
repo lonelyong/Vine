@@ -97,7 +97,7 @@ QJsonValue shapeValueJson(const CommandValue& value, const CommandShape& shape)
 QJsonObject shapeDeclarationJson(const CommandShape& shape)
 {
     QJsonObject object;
-    object.insert(QStringLiteral("kind"), toQString(commandShapeKindToken(shape)));
+    object.insert(QStringLiteral("kind"), toQString(commandShapeKindName(shape)));
     if (shape.kind == CommandShape::Kind::Record) {
         QJsonArray fields;
         for (const CommandShape& field : shape.children) {

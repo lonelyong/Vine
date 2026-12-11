@@ -247,6 +247,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | `setPluginEnabledForProduct()` / `productDisabledConfigKey(product_id)` | the same preference narrowed to this process's product | writes `plugins.disabled.<product_id>`; refused without a product id, for a BuiltIn plugin, and for an enable the every-product key overrides |
 | `setSkipList()` / `isSkipped()` | in-process hard switch | wins over everything |
 | `setProductId()` / `productId()` / `productPluginDirectory()` | product domain | the id names the product root; empty scans only the shared domain |
+| `pluginStateName()` / `pluginDomainName()` / `pluginScopeName()` | the stable machine names of a plugin's state, domain and scope | one spelling per fact, never translated; a listing or a command row reads them instead of copying the words |
 | `installPlugin(path, scope, domain)` / `uninstallPlugin(id, scope, domain)` | one plugin per install: copies the module and its private directory into `<install root>/<id>/` and writes the registration; uninstall removes the registration and that bundle | BuiltIn is refused; a product install needs a product id; the plugin's data directory is never touched |
 
 ### 4.3 `Application` (the plugin directories)
