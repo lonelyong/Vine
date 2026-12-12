@@ -184,7 +184,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 ### 3.1.6 F6 Shared Text Mechanics
 
-- **Behaviour**: one private header and unit hold `graphemeCount(const String&)` and the anchored whole-string compile/match; `ConfigItem.cpp` and the command checker both call them.
+- **Behaviour**: one private header and unit (`src/TextRules.hpp`) hold `graphemeCount(const String&)` and the anchored whole-string compile/match; `ConfigItem.cpp` and the command checker both call them.
 - **Constraints** (C6, C7): one measurement, one dialect.
 - **Requirements** (R7): `ConfigItem`'s behaviour is unchanged.
 - **Acceptance** (T2, T11): see §8.
@@ -228,7 +228,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | `assembleCall` | Fills defaults and builds the record; now also refuses the first offending value | existing symbol; no signature change |
 | `declarationProblem` | States every self-contradiction, including the constraint's | existing symbol; more sentences |
 
-### 4.3 The Shared Text Mechanics (`src/TextShape.hpp`, `src/TokenText.hpp`, private)
+### 4.3 The Shared Text Mechanics (`src/TextRules.hpp`, `src/TokenText.hpp`, private)
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
@@ -236,6 +236,8 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | `compileWholeStringPattern` | Compiles the declared dialect anchored to the whole value; empty = matches every text | `ConfigItem.cpp` and the command checker both call it |
 | `matchesWholeString` | Whole-value membership of a compiled pattern | the one match both readers use |
 | `isTokenSeparator` / `tokenNeedsQuoting` / `quotedToken` | What splits a line, and the token's spelling inside it (quoted and escaped only when it has to be) | moved out of `CommandArguments.cpp`; the canonical record and a usage line's default both read it |
+
+`TextRules.hpp` is named after the two rules it holds, not after a metaphor: `Shape` already means a declared output's structure in this module (`CommandShape`, `commandShapeKindName`, `shapeDeclarationJson`), so the header's former name `TextShape` read as a second meaning of the word.
 
 ## 5. Constraints, Requirements and Invariants
 

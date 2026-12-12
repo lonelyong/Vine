@@ -8,7 +8,7 @@
 
 #include <vine/Format.hpp>
 
-#include "TextShape.hpp"
+#include "TextRules.hpp"
 #include "TokenText.hpp"
 
 VN_APPFW_NS_BEGIN

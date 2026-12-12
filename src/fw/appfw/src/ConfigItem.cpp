@@ -10,7 +10,7 @@
 
 #include <QRegularExpression>
 
-#include "TextShape.hpp"
+#include "TextRules.hpp"
 
 VN_APPFW_NS_BEGIN
 

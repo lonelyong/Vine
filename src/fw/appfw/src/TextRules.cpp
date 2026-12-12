@@ -1,4 +1,4 @@
-#include "TextShape.hpp"
+#include "TextRules.hpp"
 
 #include <QString>
 #include <QTextBoundaryFinder>

@@ -23,7 +23,7 @@
 
 #include "Convert.hpp"
 #include "GuiText.hpp"
-#include "TextShape.hpp"
+#include "TextRules.hpp"
 #include "WindowData.hpp"
 
 VN_APPFWGUI_NS_BEGIN

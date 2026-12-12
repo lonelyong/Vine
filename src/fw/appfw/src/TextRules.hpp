@@ -8,11 +8,18 @@
 
 VN_APPFW_NS_BEGIN
 
-// One measurement and one anchored compile for every reader that asks "how long is this text" or "does it match".
-// This is MECHANISM, not SDK surface (`ConfigItem.cpp` and `CommandGrammar.cpp` are its only readers), so the
-// declarations carry no export macro: only the module itself links them. A test that needs one adds this header to its
-// include root - and the declaration then needs VN_APPFW_API, because an in-tree test is an executable linking the
-// module's shared library (`check_export_annotations.py`).
+// The RULES a declared text states, applied to one value: how many user-perceived characters it has, and whether it
+// matches the declared whole-value pattern. One implementation for every reader that asks either question, so
+// `ConfigItem.cpp` and the command checker cannot measure or match the same text differently.
+//
+// The name says that subject, not a metaphor: `Shape` already names a declared output's structure in this module
+// (`CommandShape`, `commandShapeKindName`, `shapeDeclarationJson`), so a `TextShape` beside it read as a second meaning
+// of the word rather than as these two rules.
+//
+// This is MECHANISM, not SDK surface (`ConfigItem.cpp`, `CommandGrammar.cpp` and the command parameter form are its only
+// readers), so the declarations carry no export macro: only the module itself links them. A test that needs one adds
+// this header to its include root - and the declaration then needs VN_APPFW_API, because an in-tree test is an
+// executable linking the module's shared library (`check_export_annotations.py`).
 namespace detail
 {
 
