@@ -330,7 +330,7 @@ ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter, const 
         if (parameter.constraint.has_value()) {
             if (const auto* text_constraint = std::get_if<CommandTextConstraint>(&*parameter.constraint)) {
                 if (!text_constraint->pattern.empty()) {
-                    const QRegularExpression pattern = detail::compileWholeStringPattern(text_constraint->pattern);
+                    const QRegularExpression pattern = detail::compileWholeTextPattern(text_constraint->pattern);
                     if (pattern.isValid()) {
                         edit->setValidator(new QRegularExpressionValidator(pattern, edit));
                     }

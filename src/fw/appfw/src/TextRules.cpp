@@ -10,7 +10,7 @@ VN_APPFW_NS_BEGIN
 namespace detail
 {
 
-int graphemeCount(const String& text)
+int graphemeClusterCount(const String& text)
 {
     const QString              qtext = toQString(text);
     QTextBoundaryFinder        finder(QTextBoundaryFinder::Grapheme, qtext);
@@ -21,7 +21,7 @@ int graphemeCount(const String& text)
     return count;
 }
 
-QRegularExpression compileWholeStringPattern(const String& pattern)
+QRegularExpression compileWholeTextPattern(const String& pattern)
 {
     if (pattern.empty()) {
         // A default-constructed expression is valid and matches every text, which is the answer "no pattern".
@@ -30,7 +30,7 @@ QRegularExpression compileWholeStringPattern(const String& pattern)
     return QRegularExpression(QRegularExpression::anchoredPattern(toQString(pattern)));
 }
 
-bool matchesWholeString(const QRegularExpression& pattern, const String& text)
+bool matchesTextPattern(const QRegularExpression& pattern, const String& text)
 {
     return pattern.match(toQString(text)).hasMatch();
 }

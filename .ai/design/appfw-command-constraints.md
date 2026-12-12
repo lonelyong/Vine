@@ -1,8 +1,8 @@
 # appfw's parameter value constraints
 
 > **Status**: living (F1–F8 are in the tree; §9.3 records what each batch changed)
-> **Last verified**: 2026-12-09
-> **Scope**: what a declared command parameter may say about the VALUES it accepts — text length, whole-string pattern, numeric interval — where that fact is checked, where it is rendered, and which rules deliberately stay outside it. The declaration's other facts (kind, required, defaults, choices, `extensions` / `require_existing` / `names_object`) and the argument grammar itself belong to `appfw-command-arguments.md`.
+> **Last verified**: 2026-12-12
+> **Scope**: what a declared command parameter may say about the VALUES it accepts — text length, whole-text pattern, numeric interval — where that fact is checked, where it is rendered, and which rules deliberately stay outside it. The declaration's other facts (kind, required, defaults, choices, `extensions` / `require_existing` / `names_object`) and the argument grammar itself belong to `appfw-command-arguments.md`.
 > **Sources**: `CommandDeclaration.hpp`, `CommandGrammar.hpp`, `CommandGrammar.cpp`, `CommandManager.cpp`, `CommandParameterDialog.cpp`, `UserIO.cpp`, `TokenText.hpp`, `ConfigItem.hpp`, `ConfigItem.cpp`, `CliListingText.cpp`, `CliListingJson.cpp`, `MaterialEditSupport.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_gui/test_gui.cpp`
 > **Backlog**: ../backlog/appfw-command-arguments.md
 
@@ -184,7 +184,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 ### 3.1.6 F6 Shared Text Mechanics
 
-- **Behaviour**: one private header and unit (`src/TextRules.hpp`) hold `graphemeCount(const String&)` and the anchored whole-string compile/match; `ConfigItem.cpp` and the command checker both call them.
+- **Behaviour**: one private header and unit (`src/TextRules.hpp`) hold `graphemeClusterCount(const String&)` and the anchored whole-text compile/match; `ConfigItem.cpp` and the command checker both call them.
 - **Constraints** (C6, C7): one measurement, one dialect.
 - **Requirements** (R7): `ConfigItem`'s behaviour is unchanged.
 - **Acceptance** (T2, T11): see §8.
@@ -232,9 +232,9 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `graphemeCount` | User-perceived character count of a text | moved out of `ConfigItem.cpp`'s anonymous namespace |
-| `compileWholeStringPattern` | Compiles the declared dialect anchored to the whole value; empty = matches every text | `ConfigItem.cpp` and the command checker both call it |
-| `matchesWholeString` | Whole-value membership of a compiled pattern | the one match both readers use |
+| `graphemeClusterCount` | User-perceived character count of a text | moved out of `ConfigItem.cpp`'s anonymous namespace |
+| `compileWholeTextPattern` | Compiles the declared dialect anchored to the whole value; empty = matches every text | `ConfigItem.cpp` and the command checker both call it |
+| `matchesTextPattern` | Applies a compiled pattern; whole-value matching comes from `compileWholeTextPattern` | the one match both readers use |
 | `isTokenSeparator` / `tokenNeedsQuoting` / `quotedToken` | What splits a line, and the token's spelling inside it (quoted and escaped only when it has to be) | moved out of `CommandArguments.cpp`; the canonical record and a usage line's default both read it |
 
 `TextRules.hpp` is named after the two rules it holds, not after a metaphor: `Shape` already means a declared output's structure in this module (`CommandShape`, `commandShapeKindName`, `shapeDeclarationJson`), so the header's former name `TextShape` read as a second meaning of the word.

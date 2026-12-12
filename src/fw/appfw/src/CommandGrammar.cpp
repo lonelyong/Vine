@@ -250,14 +250,14 @@ String constraintProblem(const CommandParameter& parameter, const CommandValue& 
     if (const auto* text_constraint = std::get_if<CommandTextConstraint>(&*parameter.constraint)) {
         if (const String* text = value.stringValue()) {
             if (text_constraint->min_length.has_value() || text_constraint->max_length.has_value()) {
-                const int count = graphemeCount(*text);
+                const int count = graphemeClusterCount(*text);
                 fits            = !(text_constraint->min_length.has_value() && count < *text_constraint->min_length)
                        && !(text_constraint->max_length.has_value() && count > *text_constraint->max_length);
             }
             if (fits && !text_constraint->pattern.empty()) {
-                const QRegularExpression pattern = compileWholeStringPattern(text_constraint->pattern);
+                const QRegularExpression pattern = compileWholeTextPattern(text_constraint->pattern);
                 // A pattern that does not compile is a declaration defect registration refuses; it admits here.
-                fits = !pattern.isValid() || matchesWholeString(pattern, *text);
+                fits = !pattern.isValid() || matchesTextPattern(pattern, *text);
             }
         }
     }
@@ -513,7 +513,7 @@ String constraintDeclarationProblem(const CommandParameter& parameter)
             && *text_constraint->max_length < *text_constraint->min_length) {
             return String(u8"parameter '") + parameter.name + u8"' declares a length range whose maximum is below its minimum";
         }
-        if (!text_constraint->pattern.empty() && !detail::compileWholeStringPattern(text_constraint->pattern).isValid()) {
+        if (!text_constraint->pattern.empty() && !detail::compileWholeTextPattern(text_constraint->pattern).isValid()) {
             return String(u8"parameter '") + parameter.name + u8"' declares a pattern that does not compile";
         }
         return {};

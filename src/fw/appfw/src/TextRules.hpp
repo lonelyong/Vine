@@ -35,7 +35,7 @@ namespace detail
  * @param text Text to measure.
  * @return The number of grapheme clusters; 0 for an empty text.
  */
-int graphemeCount(const String& text);
+int graphemeClusterCount(const String& text);
 
 /**
  * @brief Compiles a pattern that must match a WHOLE value, in the dialect a declared text constraint states.
@@ -49,16 +49,20 @@ int graphemeCount(const String& text);
  * @return The compiled pattern; `isValid()` is false when the text is not a usable expression, which registration
  *         refuses for a command declaration and a configuration description reports at construction.
  */
-QRegularExpression compileWholeStringPattern(const String& pattern);
+QRegularExpression compileWholeTextPattern(const String& pattern);
 
 /**
- * @brief Whether a text matches a whole-value pattern compiled by compileWholeStringPattern().
+ * @brief Whether a text matches a pattern compiled by compileWholeTextPattern().
+ *
+ * @details
+ * - This applies the supplied pattern; it does not add whole-value anchors. Use compileWholeTextPattern() for the
+ *   declared text-constraint dialect, which matches the entire value.
  *
  * @param pattern Compiled pattern.
  * @param text    Text to test.
- * @return true when the pattern matches the entire text.
+ * @return true when the pattern matches the text.
  */
-bool matchesWholeString(const QRegularExpression& pattern, const String& text);
+bool matchesTextPattern(const QRegularExpression& pattern, const String& text);
 
 } // namespace detail
 

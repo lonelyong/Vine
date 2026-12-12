@@ -22,10 +22,10 @@ bool matchesString(const String& value, const std::optional<QRegularExpression>&
 {
     if (value.empty())
         return !required;
-    const int size = detail::graphemeCount(value);
+    const int size = detail::graphemeClusterCount(value);
     if ((min && size < *min) || (max && size > *max))
         return false;
-    return !expression || detail::matchesWholeString(*expression, value);
+    return !expression || detail::matchesTextPattern(*expression, value);
 }
 
 } // namespace
@@ -292,7 +292,7 @@ ConfigItem& ConfigItem::regularExpression(const String& expression)
 
     std::optional<QRegularExpression> compiled;
     if (!expression.empty()) {
-        compiled.emplace(detail::compileWholeStringPattern(expression));
+        compiled.emplace(detail::compileWholeTextPattern(expression));
         if (!compiled->isValid())
             throw std::invalid_argument("regularExpression() requires a valid Qt regular expression");
     }
