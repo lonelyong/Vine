@@ -32,6 +32,7 @@
 #include <vine/appfw/ConfigSnapshot.hpp>
 
 #include "QtText.hpp"
+#include "Utf8Text.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -46,12 +47,7 @@ using detail::fromQByteArray;
 using detail::fromQString;
 using detail::toQByteArray;
 using detail::toQString;
-
-// UTF-8 view of a key for logging, without allocating.
-std::string_view toUtf8View(const String& s) noexcept
-{
-    return { reinterpret_cast<const char*>(s.data()), s.size() };
-}
+using detail::toUtf8View;
 
 // Converts a JSON integer to int, clamping and reporting an out-of-range value.
 //

@@ -390,12 +390,15 @@ SurfaceWindow::SurfaceWindow(QWidget* host)
         }
     });
 
-    // 构造只组装：这里**不选后端、不 attach**。第一次 attach 排在事件循环第一拍（兜底），所以宿主"new 之后
-    // 立刻配置"的同步代码（engine()->setDevice()、view()->setOptions()、装内容）天生排在它前面 —— 这正是
-    // SDK 写的次序（构造 ⇒ setDevice() ⇒ init()），也是"配置窗口"永远打开的原因。
+    // The constructor only assembles: it **picks no backend and does not attach** here. The first attach is queued for
+    // the event loop's first turn (the fallback), so the host's synchronous "configure right after new" code
+    // (engine()->setDevice(), view()->setOptions(), installing content) naturally runs before it - which is exactly the
+    // order the SDK documents (construct => setDevice() => init()), and the reason that configuration window is always
+    // open.
     //
-    // 兜底不是竞争者：宿主显式调 init()/initAsync()（同步、幂等）就是立刻 attach；窗口事件（show / resize /
-    // 句柄重建）也照旧接力。谁先到谁算。
+    // The fallback does not compete: a host that calls init()/initAsync() explicitly (synchronous, idempotent)
+    // attaches at once, and window events (show / resize / handle recreation) still take their turn. Whichever
+    // arrives first wins.
     QTimer::singleShot(0, this, [this] { init(); });
 
     // A window moving to another screen can change the device pixel ratio without changing the logical size: the

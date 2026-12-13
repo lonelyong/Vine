@@ -35,21 +35,10 @@ class ApplicationData;
 class VN_APPFW_API Application : public Object {
     VN_OBJECT_META_DECL;
 
-  protected:
-    /**
-     * @brief Returns the private data block (see the private ApplicationData): leaves read their state through this, and nothing outside the framework can name
-     *   the type (its header is private and not installed).
-     */
-    ApplicationData*       dptr();
-    const ApplicationData* dptr() const;
-
   private:
     /// The plugin loader installs each plugin's catalog in the language resolved by initialize(), so it reads that one
     /// fact from the data block instead of keeping a copy of it.
     friend class PluginManager;
-
-    /// The data block. Private on purpose: a leaf reaches it through dptr() and never replaces it.
-    std::unique_ptr<ApplicationData> d;
 
   public:
     /**
@@ -869,6 +858,18 @@ class VN_APPFW_API Application : public Object {
      * same one the manager events use (`DocumentManager.cpp`'s `fireEvent()`).
      */
     void fireBootFinished();
+
+  protected:
+    /**
+     * @brief Returns the private data block (see the private ApplicationData): leaves read their state through this, and nothing outside the framework can name
+     *   the type (its header is private and not installed).
+     */
+    ApplicationData*       dptr();
+    const ApplicationData* dptr() const;
+
+  private:
+    /// The data block. Private on purpose: a leaf reaches it through dptr() and never replaces it.
+    std::unique_ptr<ApplicationData> d;
 };
 
 VN_APPFW_NS_END

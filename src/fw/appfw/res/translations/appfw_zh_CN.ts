@@ -724,6 +724,14 @@
         <translation>请选择</translation>
     </message>
     <message>
+        <source>(%1)</source>
+        <translation>（%1）</translation>
+    </message>
+    <message>
+        <source>(%1; %2)</source>
+        <translation>（%1，%2）</translation>
+    </message>
+    <message>
         <source>Separate several with ;</source>
         <translation>多个用 ; 分隔</translation>
     </message>

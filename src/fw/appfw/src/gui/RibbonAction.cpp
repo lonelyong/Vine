@@ -7,10 +7,10 @@
 #include <QIcon>
 
 #include <vine/appfw/gui/CommandTarget.hpp>
-#include <vine/appfw/gui/UIElementData.hpp>
 
 #include "CommandBinding.hpp"
 #include "QtText.hpp"
+#include "UIElementData.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 

@@ -306,9 +306,10 @@ BootSplash::BootSplash(const SplashConfig& config)
     auto* header = new QHBoxLayout();
     header->setSpacing(16);
 
-    // 启动期**不提供关闭**（2026-09-26 决定）：框上没有取消按钮，也拒掉窗口系统送来的关闭请求
-    // （见 SplashWindow::closeEvent()）。取消的机器仍然在（`StartupProgress::requestCancel()` → 宿主的 stop
-    // token，宿主/工具/无头场景照用），只是启动期不把它接到界面上。
+    // The boot offers **no close** (decided 2026-09-26): the frame has no cancel button and refuses the close request
+    // the window system sends (see SplashWindow::closeEvent()). The cancellation machinery still exists
+    // (`StartupProgress::requestCancel()` -> the host's stop token; hosts, tools and headless runs keep using it); the
+    // boot simply does not wire it to the UI.
 
     data->logo = new QLabel(root);
     data->logo->setFixedSize(kLogoSize, kLogoSize);
@@ -337,8 +338,8 @@ BootSplash::BootSplash(const SplashConfig& config)
 
     layout->addStretch(1);
 
-    // 一行：在动的指示器 + 在做什么。没有百分比——没人知道这次启动一共有多少（见 StartupProgress），
-    // 所以框只说“在动”和“在干什么”这两件事。
+    // One row: the moving indicator plus what is happening. No percentage - nobody knows how much a boot has in total
+    // (see StartupProgress), so the frame states only "it is moving" and "what it is doing".
     auto* status_row = new QHBoxLayout();
     status_row->setSpacing(10);
 

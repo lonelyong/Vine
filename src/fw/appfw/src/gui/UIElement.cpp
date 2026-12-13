@@ -2,8 +2,7 @@
 
 #include <QAction>
 
-#include <vine/appfw/gui/UIElementData.hpp>
-
+#include "UIElementData.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 

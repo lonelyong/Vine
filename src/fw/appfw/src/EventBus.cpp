@@ -19,19 +19,14 @@
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/logging/Log.hpp>
 
+#include "Utf8Text.hpp"
+
 VN_APPFW_NS_BEGIN
 
 namespace
 {
 
-/**
- * @brief Views a String's UTF-8 bytes without allocating. The calls that use it sit inside catch blocks, where an allocation or a logger failure would turn a
- *   handled subscriber failure into a std::terminate().
- */
-std::string_view toUtf8View(const String& s) noexcept
-{
-    return { reinterpret_cast<const char*>(s.data()), s.size() };
-}
+using detail::toUtf8View;
 
 /**
  * @brief Visits a class's interfaces and, transitively, the interfaces they extend.

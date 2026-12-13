@@ -36,40 +36,15 @@
 #include "QtText.hpp"
 #include "RegistrationOwnerScope.hpp"
 #include "TranslationCatalog.hpp"
+#include "Utf8Text.hpp"
 
 VN_APPFW_NS_BEGIN
 
 namespace
 {
 
-/**
- * @brief Converts a String to a std::string for fmt-based logging.
- */
-std::string toUtf8(const String& s)
-{
-    return std::string(reinterpret_cast<const char*>(s.data()), s.size());
-}
-
-/**
- * @brief Returns a UTF-8 text view of a String, for file output.
- */
-std::string_view toUtf8View(const String& s)
-{
-    return std::string_view(reinterpret_cast<const char*>(s.data()), s.size());
-}
-
-/**
- * @brief Converts a filesystem path to UTF-8 text, for logging.
- *
- * path::string() uses the native narrow encoding, which throws for characters
- * the ANSI code page cannot represent; the project is UTF-8 throughout, so paths
- * are converted through u8string().
- */
-std::string toUtf8(const std::filesystem::path& path)
-{
-    const std::u8string text = path.u8string();
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
-}
+using detail::toUtf8;
+using detail::toUtf8View;
 
 /**
  * @brief Returns the text without surrounding spaces, tabs and newlines.

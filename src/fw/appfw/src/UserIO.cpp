@@ -154,8 +154,9 @@ raw_ptr<CommandManager> UserIO::commandManager() const
     return command_manager_;
 }
 
-// 默认实现不做假承诺：这一层读不出来的实现（比如将来的远端/脚本 IO）必须自己 override，
-// 否则一次"读到了路径"的假象会让调用方拿一个 std::nullopt 之外的错误。两个内置实现都 override。
+// The default implementation makes no false promise: an implementation that cannot read at this layer (a future
+// remote or script I/O) has to override it, or a fake "path was read" would hand the caller an error other than
+// std::nullopt. Both built-in implementations override it.
 vn::async::Task<std::optional<std::filesystem::path>> UserIO::getFileAsync(const String&, const FileReadOptions&)
 {
     VN_LOGW("getFileAsync() is not implemented by this UserIO; returning nullopt");
@@ -276,7 +277,8 @@ UserIO::PathCheckResult UserIO::checkPath(const String& text, const DirReadOptio
 
 UserIO::PathCheckResult UserIO::checkPath(const String& text, bool directory, const FileReadOptions& options)
 {
-    // 路径从前端复制过来常带一层成对的引号；空白无所谓，不剥就是"不存在"。
+    // A path copied from a front end often carries one pair of quotes; surrounding whitespace does not matter, but an
+    // unpeeled pair would read as "does not exist".
     String path_text = text.trimmed();
     if (path_text.size() >= 2 && path_text.startsWith(u8'"') && path_text.endsWith(u8'"')) {
         path_text = path_text.substr(1, path_text.size() - 2).trimmed();
@@ -295,7 +297,8 @@ UserIO::PathCheckResult UserIO::checkPath(const String& text, bool directory, co
         return PathCheckResult{ false, {}, formatQt(translate("appfw", "File does not exist: %1"), path_text) };
     }
 
-    // 存在就核对类型："另存为"给了一个已存在的目录同样算错，而尚不存在的路径只看名字（后缀那一步）。
+    // When it exists, check its type too: a "save as" naming an existing directory is equally wrong, while a path that
+    // does not exist yet is judged by its name alone (the extension step below).
     if (exists && directory != std::filesystem::is_directory(path, error)) {
         if (directory)
             return PathCheckResult{ false, {}, formatQt(translate("appfw", "%1 is not a directory"), path_text) };
@@ -310,7 +313,8 @@ UserIO::PathCheckResult UserIO::checkPath(const String& text, bool directory, co
             if (normalized.empty()) {
                 continue;
             }
-            // 比尾部的 ".后缀" 而不是 extension()：多段后缀（"tar.gz"）才写得出来，且 ".stl" 这样的点文件不算命中。
+            // Compare the trailing ".suffix" rather than extension(): only that spelling expresses a multi-part
+            // suffix ("tar.gz"), and a dot file such as ".stl" does not count as a match.
             if (name.size() > normalized.size() + 1 && name.endsWith(String(u8".") + normalized)) {
                 matched = true;
                 break;
@@ -328,7 +332,8 @@ UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const File
 {
     PathLineCheckResult result;
 
-    // split(…, false) 丢掉空段，于是尾随/重复的 ';' 无害；只剩空白的段同理（"a; ;b" 里的中间那段）。
+    // split(..., false) drops empty segments, so a trailing or repeated ';' is harmless; a whitespace-only segment is
+    // the same case (the middle one in "a; ;b").
     for (const String& entry : text.split(u8';', false)) {
         const String trimmed = entry.trimmed();
         if (trimmed.empty()) {
@@ -337,7 +342,7 @@ UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const File
 
         const PathCheckResult one = checkPath(trimmed, options);
         if (!one.ok) {
-            result.message = one.message; // 第一条不合法的就够用户改了
+            result.message = one.message; // The first invalid entry is enough for the user to correct
             return result;
         }
         result.paths.push_back(one.path);
@@ -376,17 +381,18 @@ std::vector<String> UserIO::filterPatterns(const FileReadOptions& options)
 
 String UserIO::requirementSummary(const std::vector<String>& extensions, bool multiple)
 {
-    String body = extensionBody(extensions);
+    // The wrapper and the list separator are translatable, not hardcoded punctuation: the English source states ASCII
+    // ("(.stl .obj; separate several with ;)"), and a catalog can restore the full-width spelling its language uses.
+    const String note = translate("appfw", "Separate several with ;");
+    const String body = extensionBody(extensions);
     if (multiple) {
-        if (!body.empty()) {
-            body += u8"，";
-        }
-        body += translate("appfw", "Separate several with ;");
+        return body.empty() ? formatQt(translate("appfw", "(%1)"), note)
+                            : formatQt(translate("appfw", "(%1; %2)"), body, note);
     }
     if (body.empty()) {
         return {};
     }
-    return String(u8"（") + body + u8"）";
+    return formatQt(translate("appfw", "(%1)"), body);
 }
 
 String UserIO::promptWithRequirements(const String& prompt, const String& summary)
@@ -395,8 +401,8 @@ String UserIO::promptWithRequirements(const String& prompt, const String& summar
         return prompt;
     }
 
-    // 提示末尾若是分隔符（"网格文件: " / "输入名称> "），摘要在它**前面** —— 读起来才是
-    // "网格文件（.stl .obj）: " 而不是 "网格文件: （.stl .obj）"。
+    // When the prompt ends in a separator ("Mesh file: " / "Name> "), the summary goes BEFORE it: that reads as
+    // "Mesh file(.stl .obj): ", not "Mesh file: (.stl .obj)".
     for (const char8_t* tail : { u8": ", u8"：", u8":", u8"> ", u8">" }) {
         const String separator(tail);
         if (prompt.endsWith(separator)) {

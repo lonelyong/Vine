@@ -43,6 +43,7 @@
 
 #include "JsonCommandOutputFormatter.hpp"
 #include "QtText.hpp"
+#include "Utf8Text.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -88,6 +89,8 @@ const CommandArguments& CommandExecutedEventArgs::arguments() const
 
 namespace
 {
+
+using detail::toUtf8View;
 
 /**
  * @brief A registered command: its meta class, a no-arg factory, the plugin
@@ -157,16 +160,6 @@ struct RegisteredOutputFormatter {
     /// cannot remove one.
     bool built_in{ false };
 };
-
-/**
- * @brief Views a String's UTF-8 bytes without allocating. Several log calls sit inside catch blocks and inside detached coroutines, where an allocation or a
- *   logger failure would turn a handled error into a std::terminate(). Logging guarantees the second half (see Logger: no level function, log() or
- *   defaultLogger() call throws); passing a view instead of a std::string keeps this side allocation-free as well.
- */
-std::string_view toUtf8View(const String& s) noexcept
-{
-    return { reinterpret_cast<const char*>(s.data()), s.size() };
-}
 
 /**
  * @brief Parses the WHOLE token as an integer.

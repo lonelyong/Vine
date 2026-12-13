@@ -14,18 +14,14 @@
 #include <vine/logging/Log.hpp>
 
 #include "CommandGrammar.hpp"
+#include "Utf8Text.hpp"
 
 VN_APPFW_NS_BEGIN
 
 namespace
 {
 
-// UTF-8 view of a text for logging, without allocating (the same one-line helper ConfigManager.cpp and
-// PluginManager.cpp carry; vn::String is UTF-8-backed, so this is a view over the same bytes).
-std::string_view toUtf8View(const String& s) noexcept
-{
-    return { reinterpret_cast<const char*>(s.data()), s.size() };
-}
+using detail::toUtf8View;
 
 /**
  * @brief Fires one event without letting a handler's exception reach the manager (a handler is user code: see the class note, and CommandManager for the same
@@ -133,7 +129,8 @@ struct DocumentManager::Impl {
     }
 
     /**
-     * @brief 一个文档进集合的唯一入口：create() 与 openPayload() 都把校验过的实例交给它（保证两者的行为一致）。
+     * @brief The one entry a document takes into the open set: create() and openPayload() both hand their checked
+     *   instance to it, so the two paths cannot behave differently.
      */
     Document* adopt(std::unique_ptr<Document> created, const String& type_id, const String& origin);
 };
@@ -145,7 +142,8 @@ Document* DocumentManager::Impl::adopt(std::unique_ptr<Document> created, const 
         return nullptr;
     }
     if (created->typeId() != type_id) {
-        // 注册与实例必须一致：管理器里的一切都以 id 为键，报另一个 id 的文档会被列在它并不应答的类型下。
+        // The registration and the instance must agree: everything in this manager is keyed by id, so a document
+        // reporting another id would be listed under a type it does not answer to.
         VN_LOGW("{} registered as '{}' created a '{}' document; refused", toUtf8View(origin), toUtf8View(type_id), toUtf8View(created->typeId()));
         return nullptr;
     }

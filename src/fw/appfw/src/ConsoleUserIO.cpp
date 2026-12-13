@@ -366,7 +366,7 @@ vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::readPathAsy
 
     const PathCheckResult check = directory ? checkPath(*line, DirReadOptions{ options.require_existing, options.suggested_path }) : checkPath(*line, options);
     if (!check.ok) {
-        // 无头侧不重提示（那会要求一个人重打）：把原因打出来，读到此为止。
+        // The headless side does not re-prompt (that would ask a person to retype): print the reason and end the read.
         putString(check.message);
         co_return std::nullopt;
     }

@@ -439,16 +439,16 @@ class VN_APPFW_API UserIO : public Object {
      *
      * @param extensions Accepted extensions, if any.
      * @param multiple   Whether several paths may be given in one answer.
-     * @return Text to place in the prompt - "（.stl .obj，多个用 ; 分隔）" - or an empty string when there is nothing to
-     *         say.
+     * @return Text to place in the prompt - "(.stl .obj; separate several with ;)" - or an empty string when there is
+     *         nothing to say.
      */
     static String requirementSummary(const std::vector<String>& extensions, bool multiple);
 
     /**
      * @brief Weaves a requirement summary into a prompt text.
      *
-     * The summary goes before a trailing separator when the prompt has one ("网格文件: " ⇒ "网格文件（.stl）: "), because
-     * that is where a reader expects the qualification, and is appended otherwise.
+     * The summary goes before a trailing separator when the prompt has one ("Mesh file: " => "Mesh file(.stl): "),
+     * because that is where a reader expects the qualification, and is appended otherwise.
      *
      * @param prompt  Prompt text as the caller wrote it.
      * @param summary Requirement summary from requirementSummary(), possibly empty.

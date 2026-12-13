@@ -6,7 +6,7 @@
 #include <vine/CancellationToken.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 
-#include "async/Scheduler.hpp"
+#include "Scheduler.hpp"
 
 #include <QCoreApplication>
 #include <QThread>

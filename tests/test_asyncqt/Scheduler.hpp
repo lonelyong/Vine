@@ -17,8 +17,11 @@ namespace async
  * - Construct it on the thread whose event loop should drive the coroutines; `co_await scheduler.schedule()` moves the
  *   continuation there, wherever the awaiting coroutine was resumed from.
  * - The scheduler must outlive every coroutine scheduled on it, and the owning thread must run an event loop.
+ * - TEST-OWNED: this is the Qt coroutine glue the async tests need, not framework vocabulary; the framework's own
+ *   production seam is MainThreadDispatcher::resumeOnMainThread(). It lives here so the shipped library carries no
+ *   extension point without a production consumer (`G8`).
  */
-class VN_APPFW_API Scheduler final : public QObject {
+class Scheduler final : public QObject {
   public:
     /**
      * @brief The awaiter `schedule()` hands a coroutine: it always suspends, then resumes through this scheduler.

@@ -887,7 +887,8 @@ String pickerFilter(const std::vector<String>& patterns)
         joined += pattern;
     }
 
-    // 标题由框架定：读请求说的是"要什么格式"（extensions），给它起名字是选择器的事（与提示文案同源）。
+    // The framework states the title: the read request says WHICH FORMATS (extensions), and naming the picker is the
+    // picker's business (from the same source as the prompt text).
     return vn::appfw::translate("appfw", "Supported formats (") + joined + vn::appfw::translate("appfw", ");;All files (*)");
 }
 
@@ -1012,7 +1013,7 @@ void VisualUserIO::Impl::onLineEntered(const String& text)
     appendOnApplicationThread(text, ConsoleMessageType::Command);
 
     if (owner->commandManager()) {
-        // 异步启动命令；失败信息在命令完成后回写。
+        // Start the command asynchronously; a failure is written back once the command finishes.
 
         // The declaration is read BEFORE the run: it gives a shaped answer its headers, and it is the table the command
         // was started under. A plugin that unloads while the command runs must not change how its result is rendered.

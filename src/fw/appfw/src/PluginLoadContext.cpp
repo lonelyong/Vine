@@ -11,19 +11,14 @@
 #include <vine/logging/Log.hpp>
 
 #include "RegistrationOwnerScope.hpp"
+#include "Utf8Text.hpp"
 
 VN_APPFW_NS_BEGIN
 
 namespace
 {
 
-/**
- * @brief Converts a String to a std::string for fmt-based logging.
- */
-std::string toUtf8(const String& s)
-{
-    return std::string(reinterpret_cast<const char*>(s.data()), s.size());
-}
+using detail::toUtf8;
 
 } // namespace
 
