@@ -25,7 +25,7 @@ VN_APPFW_NS_BEGIN
  * - It is an internal class (this header is not installed): the built-in registered by the manager under the name
  *   `json`, and the document a script consumes.
  */
-class JsonCommandOutputFormatter final : public ICommandOutputFormatter
+class VN_APPFW_API JsonCommandOutputFormatter final : public ICommandOutputFormatter
 {
     VN_OBJECT_META_DECL;
 

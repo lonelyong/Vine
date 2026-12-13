@@ -14,7 +14,7 @@
 
 #include "CommandGrammar.hpp"
 #include "CommandJsonValue.hpp"
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 
 VN_APPFW_NS_BEGIN
 

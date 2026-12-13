@@ -7,7 +7,7 @@
 #include <vine/logging/Log.hpp>
 
 #include "CommandGrammar.hpp"
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 
 VN_APPFW_NS_BEGIN
 

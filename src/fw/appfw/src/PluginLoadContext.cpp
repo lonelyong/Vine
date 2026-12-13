@@ -11,7 +11,7 @@
 #include <vine/logging/Log.hpp>
 
 #include "RegistrationOwnerScope.hpp"
-#include "Utf8Text.hpp"
+#include "TextConversion.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -86,7 +86,7 @@ std::filesystem::path PluginLoadContext::ensureDataDirectory()
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     if (ec) {
-        VN_LOGW("Could not create the data directory '{}' for plugin '{}': {}", dir.string(), toUtf8(d->plugin_name), ec.message());
+        VN_LOGW("Could not create the data directory '{}' for plugin '{}': {}", toUtf8(dir), toUtf8(d->plugin_name), ec.message());
         return {};
     }
     return dir;

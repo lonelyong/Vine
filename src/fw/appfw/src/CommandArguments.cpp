@@ -5,7 +5,7 @@
 
 #include <vine/Format.hpp>
 
-#include "TokenText.hpp"
+#include "CommandLineToken.hpp"
 
 VN_APPFW_NS_BEGIN
 

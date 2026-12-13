@@ -31,8 +31,7 @@
 #include <vine/appfw/ConfigRegistry.hpp>
 #include <vine/appfw/ConfigSnapshot.hpp>
 
-#include "QtText.hpp"
-#include "Utf8Text.hpp"
+#include "TextConversion.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -41,7 +40,7 @@ namespace
 
 using ConfigValue = std::variant<std::monostate, String, bool, int, double, std::vector<String>, std::vector<bool>, std::vector<int>, std::vector<double>>;
 
-// Qt's text types and the framework's text are converted by the one implementation in QtText.hpp; this file spells the
+// Qt's text types and the framework's text are converted by the one implementation in TextConversion.hpp; this file
 // same names so a reader sees one vocabulary here and in the CLI and the JSON documents.
 using detail::fromQByteArray;
 using detail::fromQString;

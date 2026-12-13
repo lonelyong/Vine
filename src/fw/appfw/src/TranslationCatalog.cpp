@@ -3,40 +3,18 @@
 #include <string>
 #include <utility>
 
-#include <QByteArray>
 #include <QCoreApplication>
 #include <QLibraryInfo>
 #include <QString>
 #include <QStringList>
 #include <QTranslator>
 
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 
 VN_APPFW_NS_BEGIN
 
 namespace
 {
-
-/**
- * @brief A filesystem path as the Qt text QFile and QTranslator take.
- *
- * @details
- * - The path's own text goes through QtText.hpp, so an install path holding non-ASCII is not mangled by the platform's
- *   narrow code page (`G1`).
- */
-QString toQString(const std::filesystem::path& path)
-{
-    return detail::toQString(String(path.u8string()));
-}
-
-/**
- * @brief Through the UTF-8 bytes, so a non-ASCII install path is not mangled by the platform's narrow code page.
- */
-std::filesystem::path toPath(const QString& text)
-{
-    const QByteArray bytes = text.toUtf8();
-    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(bytes.constData()), static_cast<std::size_t>(bytes.size())));
-}
 
 /**
  * @brief `<context>_<locale>.qm`: one naming rule for Qt, the framework and every plugin.
@@ -127,7 +105,7 @@ TranslationCatalog TranslationCatalog::forFramework(const String& language_tag)
 {
     // The framework's catalog follows the same rule as any module's: beside the binary, then inside it. The binary here
     // is the executable, because that is the path a deployed tree can rely on for the framework module as well.
-    return forModule(String::fromUtf8(kFrameworkContext), language_tag, toPath(QCoreApplication::applicationFilePath()));
+    return forModule(String::fromUtf8(kFrameworkContext), language_tag, detail::toPath(QCoreApplication::applicationFilePath()));
 }
 
 TranslationCatalog TranslationCatalog::forModule(const String& context, const String& language_tag, const std::filesystem::path& module_file)
@@ -138,7 +116,7 @@ TranslationCatalog TranslationCatalog::forModule(const String& context, const St
 
     // Beside the module itself: no "translations" folder to remember, one rule for every module.
     const std::filesystem::path directory = module_file.parent_path();
-    return TranslationCatalog(installFirst(moduleCandidates(detail::toQString(context), detail::toQString(language_tag), toQString(directory))));
+    return TranslationCatalog(installFirst(moduleCandidates(detail::toQString(context), detail::toQString(language_tag), detail::toQString(directory))));
 }
 
 bool TranslationCatalog::isInstalled() const noexcept

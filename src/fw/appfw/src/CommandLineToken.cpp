@@ -1,15 +1,24 @@
-#include "TokenText.hpp"
+#include "CommandLineToken.hpp"
 
 VN_APPFW_NS_BEGIN
 
 namespace detail
 {
 
-bool isTokenSeparator(char8_t ch) noexcept
+namespace
 {
-    return ch == u8' ' || ch == u8'\t' || ch == u8'\r' || ch == u8'\n';
-}
 
+/**
+ * @brief Whether a token has to be quoted to survive tokenizeCommandLine() unchanged.
+ *
+ * @details
+ * - The predicate behind quotedToken(): an empty token, or one holding a separator or a quote, needs the quotes.
+ * - File-local on purpose: no other reader asks this question, so the header names only the two shared facts
+ *   (`G8`).
+ *
+ * @param token Token to test.
+ * @return true for an empty token or one holding whitespace or a quote.
+ */
 bool tokenNeedsQuoting(const String& token) noexcept
 {
     if (token.empty()) {
@@ -22,6 +31,13 @@ bool tokenNeedsQuoting(const String& token) noexcept
         }
     }
     return false;
+}
+
+} // namespace
+
+bool isTokenSeparator(char8_t ch) noexcept
+{
+    return ch == u8' ' || ch == u8'\t' || ch == u8'\r' || ch == u8'\n';
 }
 
 String quotedToken(const String& token)

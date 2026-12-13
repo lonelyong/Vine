@@ -12,7 +12,7 @@
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/CommandDocumentVocabulary.hpp>
 
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 
 VN_APPFW_NS_BEGIN
 

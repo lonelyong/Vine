@@ -17,7 +17,7 @@ by itself a reason to export there, and the list is what keeps the check meaning
 
 The same rule runs the other way round in appfw, and both halves are checked here because the client
 iffers: a graphics mechanism is consumed by backend PLUG-INS, so it belongs in the SDK and a macro in
-src/ is a finding; appfw's mechanism headers (CommandGrammar.hpp, TokenText.hpp and the two renderers the CLI
+src/ is a finding; appfw's mechanism headers (CommandGrammar.hpp, CommandLineToken.hpp and the two renderers the CLI
 tests include) are private yet the module's OWN TESTS include them and link the shared library, so their
 out-of-line declarations must carry VN_APPFW_API - on Windows a missing macro is an unresolved external at
 the test's link, and on Linux the macro expands to nothing, so only this gate sees the mistake.
@@ -73,7 +73,8 @@ PRIVATE_HEADER_ROOTS = ("src/viz/graphics/src",)
 APPFW_TEST_HEADERS = (
     ("src/fw/appfw/src/CommandGrammar.hpp", "src/fw/appfw/src/CommandGrammar.cpp"),
     ("src/fw/appfw/src/CommandResultText.hpp", "src/fw/appfw/src/CommandResultText.cpp"),
-    ("src/fw/appfw/src/TokenText.hpp", "src/fw/appfw/src/TokenText.cpp"),
+    ("src/fw/appfw/src/CommandLineToken.hpp", "src/fw/appfw/src/CommandLineToken.cpp"),
+    ("src/fw/appfw/src/JsonCommandOutputFormatter.hpp", "src/fw/appfw/src/JsonCommandOutputFormatter.cpp"),
     # One renderer per medium: the listing header's four functions are defined in two translation units, so the
     # header states itself once per unit rather than forcing the two media back into one file.
     ("src/fw/appfw/src/cli/CliListing.hpp", "src/fw/appfw/src/cli/CliListingText.cpp"),

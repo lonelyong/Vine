@@ -1,6 +1,6 @@
 ﻿#include "Convert.hpp"
 
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 

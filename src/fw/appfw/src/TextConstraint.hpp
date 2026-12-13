@@ -8,13 +8,14 @@
 
 VN_APPFW_NS_BEGIN
 
-// The RULES a declared text states, applied to one value: how many user-perceived characters it has, and whether it
-// matches the declared whole-value pattern. One implementation for every reader that asks either question, so
-// `ConfigItem.cpp` and the command checker cannot measure or match the same text differently.
+// The RULES of a declared text constraint, applied to one value: how many user-perceived characters it has, and
+// whether it matches the declared whole-value pattern. One implementation for every reader that asks either question,
+// so `ConfigItem.cpp` and the command checker cannot measure or match the same text differently.
 //
-// The name says that subject, not a metaphor: `Shape` already names a declared output's structure in this module
-// (`CommandShape`, `commandShapeKindName`, `shapeDeclarationJson`), so a `TextShape` beside it read as a second meaning
-// of the word rather than as these two rules.
+// The name is the domain's own word: `CommandTextConstraint` and `ConfigItem`'s text description both declare a text
+// constraint, and this header is its mechanism. `Shape` was not available: it already names a declared output's
+// structure in this module (`CommandShape`, `commandShapeKindName`, `shapeDeclarationJson`), so `TextShape` read as a
+// second meaning of the word.
 //
 // This is MECHANISM, not SDK surface (`ConfigItem.cpp`, `CommandGrammar.cpp` and the command parameter form are its only
 // readers), so the declarations carry no export macro: only the module itself links them. A test that needs one adds

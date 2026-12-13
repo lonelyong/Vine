@@ -1,9 +1,9 @@
-#include "TextRules.hpp"
+#include "TextConstraint.hpp"
 
 #include <QString>
 #include <QTextBoundaryFinder>
 
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 
 VN_APPFW_NS_BEGIN
 

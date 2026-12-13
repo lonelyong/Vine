@@ -19,7 +19,7 @@ VN_APPFW_NS_BEGIN
 //
 // A word here is a NAME: `<thing>Name` is the stable machine spelling a document compares, `<thing>Label`
 // (ConfigStandard.hpp) is translated text a person reads, and `token` is reserved for a word of a command LINE
-// (`CommandArguments::tokens()`, `TokenText.hpp`) - a different fact, which must not borrow the same word.
+// (`CommandArguments::tokens()`, `CommandLineToken.hpp`) - a different fact, which must not borrow the same word.
 //
 // What is NOT here: a word only a front end's own document carries. A plugin's state, domain and scope are facts of
 // the plugin model, so they are spelled on `PluginManager.hpp` beside their type; the plugin listing reuses those

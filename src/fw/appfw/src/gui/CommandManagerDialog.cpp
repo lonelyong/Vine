@@ -19,7 +19,7 @@
 
 #include "Convert.hpp"
 #include "GuiText.hpp"
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 #include "TableStyle.hpp"
 #include "WindowData.hpp"
 

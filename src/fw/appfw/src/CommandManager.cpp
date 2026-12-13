@@ -42,8 +42,7 @@
 #include "CommandGrammar.hpp"
 
 #include "JsonCommandOutputFormatter.hpp"
-#include "QtText.hpp"
-#include "Utf8Text.hpp"
+#include "TextConversion.hpp"
 
 VN_APPFW_NS_BEGIN
 

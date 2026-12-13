@@ -31,7 +31,7 @@
 
 #include "ApplicationData.hpp"
 #include "ConsoleUserIO.hpp"
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 #include "TranslationCatalog.hpp"
 
 VN_APPFW_NS_BEGIN

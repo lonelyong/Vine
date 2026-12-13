@@ -9,7 +9,7 @@
 #include <vine/appfw/gui/CommandTarget.hpp>
 
 #include "CommandBinding.hpp"
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 #include "UIElementData.hpp"
 
 VN_APPFWGUI_NS_BEGIN

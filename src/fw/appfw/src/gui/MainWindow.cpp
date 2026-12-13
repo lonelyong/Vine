@@ -25,7 +25,7 @@
 #include <vine/appfw/gui/StatusBar.hpp>
 
 #include "MainWindowImpl.hpp"
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 #include "WindowData.hpp"
 
 VN_APPFWGUI_NS_BEGIN

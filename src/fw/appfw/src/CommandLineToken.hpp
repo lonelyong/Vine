@@ -8,8 +8,9 @@
 
 VN_APPFW_NS_BEGIN
 
-// The token vocabulary - what separates a line into tokens and how one token is spelled inside it. Like
-// CommandGrammar.hpp this is MECHANISM, not SDK surface, and it lives in src/ for that reason.
+// The token vocabulary of a command line: what separates a line into tokens and how one token is spelled inside it.
+// The name is the domain plus the unit - a token of a command LINE - and, like CommandGrammar.hpp, this is MECHANISM,
+// not SDK surface, which is why it lives in src/.
 //
 // The declarations carry VN_APPFW_API because the module's own tests include this header and link the shared library:
 // on Windows an unannotated declaration is an unresolved external at the test's link, while on Linux the macro is empty
@@ -28,14 +29,6 @@ namespace detail
  * @return true when ch separates tokens outside quotes.
  */
 VN_APPFW_API bool isTokenSeparator(char8_t ch) noexcept;
-
-/**
- * @brief Whether a token has to be quoted to survive tokenizeCommandLine() unchanged.
- *
- * @param token Token to test.
- * @return true for an empty token or one holding whitespace or a quote.
- */
-VN_APPFW_API bool tokenNeedsQuoting(const String& token) noexcept;
 
 /**
  * @brief The token's spelling inside a command line: itself, or quoted and escaped when it has to be.

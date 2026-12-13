@@ -8,7 +8,7 @@ find_package(Qt6 CONFIG QUIET COMPONENTS LinguistTools)
 add_executable(${TEST_NAME} ${SRC_FILE_LIST})
 set_target_properties(${TEST_NAME} PROPERTIES FOLDER test)
 
-# 格式化器（src/QtText.hpp）是 appfw 的内部头：它要用 Qt 的文本类型，所以不进已安装的 SDK。
+# 格式化器（src/TextConversion.hpp）是 appfw 的内部头：它要用 Qt 的文本类型，所以不进已安装的 SDK。
 # 用例直接包含源码目录里的那一份，才能对拍 QString::arg 与 std::format，并钉住 String 与 QString 的往返。
 target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/src/fw/appfw/src)
 

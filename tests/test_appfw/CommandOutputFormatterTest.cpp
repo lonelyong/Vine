@@ -112,8 +112,11 @@ class CommandOutputFormatterTest : public ::testing::Test
 // plugin being installed.
 TEST_F(CommandOutputFormatterTest, TheJsonDocumentIsRegisteredByTheManagerItself)
 {
-    const fw::CommandOutputFormatterInfo* json = nullptr;
-    for (const fw::CommandOutputFormatterInfo& row : manager->commandOutputFormatters()) {
+    // The registry answers a value, so the container has to outlive the loop that finds the row: a pointer into the
+    // temporary would read freed memory (an uninitialised description was how that trap showed itself).
+    const std::vector<fw::CommandOutputFormatterInfo> rows = manager->commandOutputFormatters();
+    const fw::CommandOutputFormatterInfo*             json = nullptr;
+    for (const fw::CommandOutputFormatterInfo& row : rows) {
         if (row.name == String(u8"json")) {
             json = &row;
         }

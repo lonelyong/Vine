@@ -8,8 +8,8 @@
 
 #include <vine/Format.hpp>
 
-#include "TextRules.hpp"
-#include "TokenText.hpp"
+#include "CommandLineToken.hpp"
+#include "TextConstraint.hpp"
 
 VN_APPFW_NS_BEGIN
 

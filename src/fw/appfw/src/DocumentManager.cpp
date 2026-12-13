@@ -14,7 +14,7 @@
 #include <vine/logging/Log.hpp>
 
 #include "CommandGrammar.hpp"
-#include "Utf8Text.hpp"
+#include "TextConversion.hpp"
 
 VN_APPFW_NS_BEGIN
 

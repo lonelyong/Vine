@@ -11,7 +11,7 @@
 
 #include <vine/String.hpp>
 
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 
 namespace
 {

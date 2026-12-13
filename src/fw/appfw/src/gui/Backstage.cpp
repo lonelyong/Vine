@@ -36,7 +36,7 @@
 
 #include "ControlData.hpp"
 #include "GuiText.hpp"
-#include "QtText.hpp"
+#include "TextConversion.hpp"
 #include "WindowData.hpp"
 
 VN_APPFWGUI_NS_BEGIN

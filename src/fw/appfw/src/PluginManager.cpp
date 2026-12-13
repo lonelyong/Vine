@@ -33,10 +33,9 @@
 #include <vine/runtime/DynamicLibraryLoader.hpp>
 
 #include "ApplicationData.hpp"
-#include "QtText.hpp"
 #include "RegistrationOwnerScope.hpp"
+#include "TextConversion.hpp"
 #include "TranslationCatalog.hpp"
-#include "Utf8Text.hpp"
 
 VN_APPFW_NS_BEGIN
 

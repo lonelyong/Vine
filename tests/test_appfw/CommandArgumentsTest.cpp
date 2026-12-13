@@ -27,7 +27,7 @@
 
 #include "CommandGrammar.hpp"
 #include "ConsoleUserIO.hpp"
-#include "TokenText.hpp"
+#include "CommandLineToken.hpp"
 
 namespace
 {

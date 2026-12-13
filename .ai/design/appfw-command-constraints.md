@@ -3,7 +3,7 @@
 > **Status**: living (F1–F8 are in the tree; §9.3 records what each batch changed)
 > **Last verified**: 2026-12-12
 > **Scope**: what a declared command parameter may say about the VALUES it accepts — text length, whole-text pattern, numeric interval — where that fact is checked, where it is rendered, and which rules deliberately stay outside it. The declaration's other facts (kind, required, defaults, choices, `extensions` / `require_existing` / `names_object`) and the argument grammar itself belong to `appfw-command-arguments.md`.
-> **Sources**: `CommandDeclaration.hpp`, `CommandGrammar.hpp`, `CommandGrammar.cpp`, `CommandManager.cpp`, `CommandParameterDialog.cpp`, `UserIO.cpp`, `TokenText.hpp`, `ConfigItem.hpp`, `ConfigItem.cpp`, `CliListingText.cpp`, `CliListingJson.cpp`, `MaterialEditSupport.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_gui/test_gui.cpp`
+> **Sources**: `CommandDeclaration.hpp`, `CommandGrammar.hpp`, `CommandGrammar.cpp`, `CommandManager.cpp`, `CommandParameterDialog.cpp`, `UserIO.cpp`, `CommandLineToken.hpp`, `ConfigItem.hpp`, `ConfigItem.cpp`, `CliListingText.cpp`, `CliListingJson.cpp`, `MaterialEditSupport.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_gui/test_gui.cpp`
 > **Backlog**: ../backlog/appfw-command-arguments.md
 
 ## 1. Overview
@@ -184,7 +184,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 ### 3.1.6 F6 Shared Text Mechanics
 
-- **Behaviour**: one private header and unit (`src/TextRules.hpp`) hold `graphemeClusterCount(const String&)` and the anchored whole-text compile/match; `ConfigItem.cpp` and the command checker both call them.
+- **Behaviour**: one private header and unit (`src/TextConstraint.hpp`) hold `graphemeClusterCount(const String&)` and the anchored whole-text compile/match; `ConfigItem.cpp` and the command checker both call them.
 - **Constraints** (C6, C7): one measurement, one dialect.
 - **Requirements** (R7): `ConfigItem`'s behaviour is unchanged.
 - **Acceptance** (T2, T11): see §8.
@@ -228,16 +228,16 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | `assembleCall` | Fills defaults and builds the record; now also refuses the first offending value | existing symbol; no signature change |
 | `declarationProblem` | States every self-contradiction, including the constraint's | existing symbol; more sentences |
 
-### 4.3 The Shared Text Mechanics (`src/TextRules.hpp`, `src/TokenText.hpp`, private)
+### 4.3 The Shared Text Mechanics (`src/TextConstraint.hpp`, `src/CommandLineToken.hpp`, private)
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
 | `graphemeClusterCount` | User-perceived character count of a text | moved out of `ConfigItem.cpp`'s anonymous namespace |
 | `compileWholeTextPattern` | Compiles the declared dialect anchored to the whole value; empty = matches every text | `ConfigItem.cpp` and the command checker both call it |
 | `matchesTextPattern` | Applies a compiled pattern; whole-value matching comes from `compileWholeTextPattern` | the one match both readers use |
-| `isTokenSeparator` / `tokenNeedsQuoting` / `quotedToken` | What splits a line, and the token's spelling inside it (quoted and escaped only when it has to be) | moved out of `CommandArguments.cpp`; the canonical record and a usage line's default both read it |
+| `isTokenSeparator` / `quotedToken` | What splits a line, and the token's spelling inside it (quoted and escaped only when it has to be) | moved out of `CommandArguments.cpp`; the canonical record and a usage line's default both read it, and the needs-quoting predicate stays file-local |
 
-`TextRules.hpp` is named after the two rules it holds, not after a metaphor: `Shape` already means a declared output's structure in this module (`CommandShape`, `commandShapeKindName`, `shapeDeclarationJson`), so the header's former name `TextShape` read as a second meaning of the word.
+`TextConstraint.hpp` is named after the concept it implements - the text constraint `CommandTextConstraint` and `ConfigItem`'s text description both declare - not after a metaphor: `Shape` already means a declared output's structure in this module (`CommandShape`, `commandShapeKindName`, `shapeDeclarationJson`), so the former name `TextShape` read as a second meaning of the word. `CommandLineToken.hpp` is named after its domain and its unit: a token of a command LINE.
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -428,7 +428,7 @@ An ADR lands with batch A if the decision is re-litigated — the argument for "
 
 - `CommandDeclaration.hpp` — the vocabulary an author declares.
 - `CommandGrammar.hpp` / `CommandGrammar.cpp` — the operations on a declaration: `declarationProblem`, `checkArguments`, `assembleCall`, the kind and type labels, the expectation phrase, and the usage generator.
-- `TokenText.hpp` / `TokenText.cpp` — what splits a line and how a token is spelled; the canonical record and the usage default both read it.
+- `CommandLineToken.hpp` / `CommandLineToken.cpp` — what splits a command line and how a token is spelled; the canonical record and the usage default both read it.
 - `CommandManager.cpp` — the token entry and its conversion, the only other caller of `assembleCall`.
 - `CommandParameterDialog.cpp` — the generated form and the widget it builds per kind.
 - `ConfigItem.hpp` / `ConfigItem.cpp` — the existing declaration with `lengthRange()`, `regularExpression()` and `range()`, and the grapheme/pattern mechanics this design shares.
