@@ -55,10 +55,10 @@ enum class ConsoleInputKind
 struct ConsoleInputAction {
     /// What to pick; None removes the offer again (which is what a finished read does).
     ConsoleInputKind kind{ ConsoleInputKind::None };
-    /// Name filter handed to the dialog as it stands, e.g. "网格文件 (*.stl *.obj);;所有文件 (*)"; empty = no filter.
+    /// Name filter handed to the dialog as it stands, e.g. "Mesh file (*.stl *.obj);;All files (*)"; empty = no filter.
     /// This string is built by the caller - the panel passes it through without looking inside.
     String filter;
-    /// Hover text and accessible name of the button, e.g. "选择文件…（.stl .obj，可多选）".
+    /// Hover text and accessible name of the button, e.g. "Choose a file... (.stl .obj, multiple allowed)".
     String tooltip;
 };
 

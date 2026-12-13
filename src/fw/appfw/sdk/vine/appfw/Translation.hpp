@@ -55,7 +55,7 @@ VN_APPFW_API String translate(const char8_t* context, const char8_t* source);
  * @brief Returns the key of the configuration item that holds the UI language.
  *
  * @details
- * - The key is `general.language`: the item sits in the standard "通用 / 语言" node of the configuration window.
+ * - The key is `general.language`: the item sits in the standard "General / Language" node of the configuration window.
  * - The stored value is a language tag or kLanguageSystem, not a display label.
  *
  * @return The configuration key.

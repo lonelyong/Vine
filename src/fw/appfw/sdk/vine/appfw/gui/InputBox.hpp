@@ -28,12 +28,12 @@ VN_APPFWGUI_NS_BEGIN
  * @code
  * using namespace vn::appfw::gui;
  *
- * InputBox::StringField name(u8"名称", u8"", true, 1, 32);
- * InputBox::IntField    copies(u8"份数", 1, true, 1, 999);
- * InputBox::DoubleField scale(u8"比例", 1.0, true, 0.01, 100.0, 3);
- * InputBox::IndexField  align(u8"对齐", 0, true, { u8"左", u8"中", u8"右" });
+ * InputBox::StringField name(u8"Name", u8"", true, 1, 32);
+ * InputBox::IntField    copies(u8"Copies", 1, true, 1, 999);
+ * InputBox::DoubleField scale(u8"Scale", 1.0, true, 0.01, 100.0, 3);
+ * InputBox::IndexField  align(u8"Align", 0, true, { u8"Left", u8"Center", u8"Right" });
  *
- * if (InputBox::showAndWait(parent, u8"新建对象", u8"请输入下列参数",
+ * if (InputBox::showAndWait(parent, u8"New object", u8"Enter the parameters",
  *                           &name, &copies, &scale, &align)) {
  *     // ... use name.value / copies.value / scale.value / align.value
  * }

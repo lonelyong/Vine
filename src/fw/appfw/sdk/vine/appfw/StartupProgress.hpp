@@ -72,7 +72,7 @@ class VN_APPFW_API StartupProgress {
      * - The scale is reset to zero, so a stage that follows a counted one shows "busy" rather than that stage's
      *   finished 100 %. The previous stage is ended before the reset, so none of its remainder lands here.
      *
-     * @param name Status text, e.g. "正在查找插件".
+     * @param name Status text, e.g. "Finding plugins".
      */
     void stage(const String& name);
 
@@ -81,7 +81,7 @@ class VN_APPFW_API StartupProgress {
      *
      * The bar returns to its start and follows setDone(); total <= 0 is equivalent to stage(name).
      *
-     * @param name Status text, e.g. "正在加载插件".
+     * @param name Status text, e.g. "Loading plugins".
      * @param total Number of units the stage consists of.
      */
     void stage(const String& name, double total);
@@ -100,7 +100,7 @@ class VN_APPFW_API StartupProgress {
     /**
      * @brief Updates the status text without changing how the current stage is counted.
      *
-     * This is how "what is happening" is said down to the plugin ("正在加载插件 app_shell (2/3)") while the bar keeps
+     * This is how "what is happening" is said down to the plugin ("Loading plugins app_shell (2/3)") while the bar keeps
      * following the stage as a whole.
      *
      * @param text The new status text.

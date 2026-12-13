@@ -98,6 +98,30 @@ class ScriptedUserIO : public vn::appfw::UserIO {
     {
         return false;
     }
+
+    /**
+     * @brief Exposes UserIO::requirementSummary() to a case.
+     *
+     * @param extensions Accepted extensions, as the base takes them.
+     * @param multiple   Whether several paths may be given in one answer.
+     * @return The requirement summary.
+     */
+    static String requirementSummary(const std::vector<String>& extensions, bool multiple)
+    {
+        return vn::appfw::UserIO::requirementSummary(extensions, multiple);
+    }
+
+    /**
+     * @brief Exposes UserIO::promptWithRequirements() to a case.
+     *
+     * @param prompt  Prompt text as the caller wrote it.
+     * @param summary Requirement summary from requirementSummary().
+     * @return The prompt to show.
+     */
+    static String promptWithRequirements(const String& prompt, const String& summary)
+    {
+        return vn::appfw::UserIO::promptWithRequirements(prompt, summary);
+    }
 };
 
 VN_OBJECT_META_IMPL(ScriptedUserIO, vn::appfw::UserIO)
@@ -352,6 +376,26 @@ TEST(UserIOPromptTest, ARequestIsAnsweredThroughTheOlderSeam)
     EXPECT_EQ(io.seen_command, String(u8"probe"));
     EXPECT_EQ(io.seen_title, String(u8"Probe"));
     EXPECT_EQ(io.seen_sets, 1u) << "the request reached the seam with its declaration";
+}
+
+/**
+ * @brief Pins the requirement summary's SOURCE-language spelling: no catalog, no inherited Chinese punctuation.
+ *
+ * @details
+ * - The wrapper and the list separator are translatable format strings, not hardcoded full-width punctuation: an
+ *   English UI gets the ASCII source text, and `appfw_zh_CN.ts` supplies "（%1）" / "（%1，%2）" for Chinese.
+ * - The case constructs no Application and installs no catalog, which is the source-language state every headless
+ *   tool and test starts in.
+ */
+TEST(UserIOPromptTest, TheRequirementSummaryUsesTheSourceLanguagePunctuation)
+{
+    EXPECT_EQ(ScriptedUserIO::requirementSummary({ String(u8"stl"), String(u8"*.obj") }, false),
+              String(u8"(.stl .obj)"));
+    EXPECT_EQ(ScriptedUserIO::requirementSummary({}, true), String(u8"(Separate several with ;)"));
+    EXPECT_EQ(ScriptedUserIO::requirementSummary({ String(u8"stl") }, true),
+              String(u8"(.stl; Separate several with ;)"));
+    EXPECT_EQ(ScriptedUserIO::promptWithRequirements(String(u8"Mesh file: "), String(u8"(.stl)")),
+              String(u8"Mesh file(.stl): "));
 }
 
 } // namespace

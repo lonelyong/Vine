@@ -48,15 +48,15 @@ enum class MessageBoxIcon : uint8_t
  *
  * @code
  * MessageBox box(parent);
- * box.setWindowTitle(u8"删除");
- * box.setText(u8"确定删除该对象？");
+ * box.setWindowTitle(u8"Delete");
+ * box.setText(u8"Delete this object?");
  * box.setIcon(MessageBoxIcon::Question);
  * box.setButtons(MessageBoxButton::Yes | MessageBoxButton::No | MessageBoxButton::Cancel);
  * if (box.exec() == MessageBoxButton::Yes) {
  *     // ...
  * }
  *
- * MessageBox::warning(this, u8"名称无效", u8"名称不能为空。");
+ * MessageBox::warning(this, u8"Invalid name", u8"Name must not be empty.");
  * @endcode
  *
  * The native box must be created and shown on the GUI thread. The static

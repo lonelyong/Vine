@@ -12,7 +12,7 @@ VN_APPFWGUI_NS_BEGIN
  * @brief Startup frame: the frameless window shown while an application boots.
  *
  * Draws the application's identity (logo, title, subtitle) and the boot itself: the status line says what is happening
- * right now ("正在加载插件 app_shell (2/3)") next to a small indicator that keeps turning. There is no bar and no
+ * right now ("Loading plugins app_shell (2/3)") next to a small indicator that keeps turning. There is no bar and no
  * percentage: a boot has no known total (see StartupProgress), so the frame reports *what* is happening and *that* it is
  * happening, and nothing about how far along it is. The content comes from StartupProgress, so the frame renders
  * whatever the framework and the application report and needs no application-side presentation code: it subscribes to
