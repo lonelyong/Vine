@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -15,9 +17,13 @@
 
 #include "CommandResultText.hpp"
 #include "JsonCommandOutputSerializer.hpp"
+#include "TextTable.hpp"
 
 namespace
 {
+
+/// The width these cases pin: the renderer's documented fallback (the host states its own in a real run).
+constexpr std::size_t kTextColumns = vn::appfw::detail::kDefaultTextColumns;
 
 using vn::String;
 using vn::appfw::CommandOutput;
@@ -112,7 +118,7 @@ TEST(CliResultTest, ResultTextRendersADeclaredRecordAsItsFields)
 
     // A record is the fields of ONE item: the declaration names them, so the host need not invent a header for a
     // single row - it prints the fields it was given.
-    EXPECT_EQ(vn::appfw::commandResultText(result, declared).as_std_str(),
+    EXPECT_EQ(vn::appfw::commandResultText(result, declared, kTextColumns).as_std_str(),
               "document:\n  number: 1\n  title: Test document\n  current: 1\n");
 }
 
@@ -133,7 +139,7 @@ TEST(CliResultTest, ResultTextRendersAListOfRecordsAsATable)
 
     // The headers are the DECLARED field names, and the columns are as wide as their content: one table for every
     // list of records, whatever the subject. The output's name is not a heading - the table titles itself.
-    EXPECT_EQ(vn::appfw::commandResultText(result, declared).as_std_str(),
+    EXPECT_EQ(vn::appfw::commandResultText(result, declared, kTextColumns).as_std_str(),
               "NAME       STATE\napp_shell  loaded\ndemo       discovered\n");
 }
 
@@ -154,7 +160,7 @@ TEST(CliResultTest, ResultTextAlignsByDisplayWidthNotByBytes)
 
     // "演示" is two display columns per character, so the STATE column starts at the same place on both rows; a byte
     // count would push the Chinese row one column right.
-    EXPECT_EQ(vn::appfw::commandResultText(result, declared).as_std_str(),
+    EXPECT_EQ(vn::appfw::commandResultText(result, declared, kTextColumns).as_std_str(),
               "NAME  STATE\napp   loaded\n演示  loaded\n");
 }
 
@@ -175,7 +181,7 @@ TEST(CliResultTest, ResultTextMovesALongCellUnderItsOwnRow)
 
     // A value too wide for a column leaves it and is printed under its row: the short facts stay in a table, and the
     // paragraph stays readable.
-    EXPECT_EQ(vn::appfw::commandResultText(result, declared).as_std_str(),
+    EXPECT_EQ(vn::appfw::commandResultText(result, declared, kTextColumns).as_std_str(),
               std::string("NAME\napp_shell\n  description: ") + description.as_std_str() + "\n");
 }
 
@@ -189,7 +195,7 @@ TEST(CliResultTest, ResultTextRendersAnEmptyListAsNothing)
     };
 
     // "None" is a WORD the command says in `message`; a header with no rows would be a table of nothing.
-    EXPECT_TRUE(vn::appfw::commandResultText(result, declared).empty());
+    EXPECT_TRUE(vn::appfw::commandResultText(result, declared, kTextColumns).empty());
 }
 
 TEST(CliResultTest, ResultTextPrintsTheMessageAndDeclaredOutputs)
@@ -205,7 +211,7 @@ TEST(CliResultTest, ResultTextPrintsTheMessageAndDeclaredOutputs)
                                     { String(u8"label"), CommandShape::leaf(CommandParameterKind::String) },
                                     { String(u8"at"), CommandShape::leaf(CommandParameterKind::Point3d) } };
 
-    EXPECT_EQ(vn::appfw::cliResultText(result, declared).as_std_str(), "count: 7\nlabel: seven\nat: 1,2,3\n")
+    EXPECT_EQ(vn::appfw::cliResultText(result, declared, kTextColumns).as_std_str(), "count: 7\nlabel: seven\nat: 1,2,3\n")
         << "declared outputs follow the message, in declaration order, in canonical spelling";
 }
 
@@ -218,15 +224,18 @@ TEST(CliResultTest, ResultTextFallsBackToTheStatusAndKeepsPartialOutputs)
 
     const CommandOutput declared[]{ { String(u8"steps_completed"), CommandShape::leaf(CommandParameterKind::Integer) } };
 
-    EXPECT_EQ(vn::appfw::cliResultText(result, declared).as_std_str(), "the command was cancelled\nsteps_completed: 3\n");
+    EXPECT_EQ(vn::appfw::cliResultText(result, declared, kTextColumns).as_std_str(),
+              "the command was cancelled\nsteps_completed: 3\n");
 }
 
 TEST(CliResultTest, ASuccessfulResultWithNothingToSayRendersNothing)
 {
-    EXPECT_TRUE(vn::appfw::cliResultText(vn::appfw::CommandResult{}, {}).empty())
+    EXPECT_TRUE(vn::appfw::cliResultText(vn::appfw::CommandResult{}, {}, kTextColumns).empty())
         << "a silent success must stay silent, exactly as before declared outputs existed";
 
     // The shared renderer knows no status sentence at all: that frame belongs to the host, which is why the panel can
     // answer a failure in the user's language while a script reads the CLI's English.
-    EXPECT_TRUE(vn::appfw::commandResultText(vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed), {}).empty());
+    EXPECT_TRUE(
+        vn::appfw::commandResultText(vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed), {}, kTextColumns)
+            .empty());
 }

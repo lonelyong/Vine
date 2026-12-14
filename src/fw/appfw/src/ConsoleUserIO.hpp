@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -58,6 +59,19 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
      * @return true when a person may be asked through stdin.
      */
     bool isInteractive() const override;
+
+    /**
+     * @brief Reports the display columns of the terminal this process writes to.
+     *
+     * @details
+     * - Asked of stdout, then stderr (`tool | less` has stdout on a pipe, but a person still reads the terminal), then
+     *   the `COLUMNS` fallback; when none answers, the documented default width (80) keeps a pipe's or a CI log's
+     *   output deterministic.
+     * - A cheap query, not cached: a REPL asks once per result, so a resized window is honoured.
+     *
+     * @return The terminal's width in display columns, or the documented default.
+     */
+    std::size_t terminalColumns() const;
 
     /**
      * @brief Forces the non-interactive answer regardless of the terminal.

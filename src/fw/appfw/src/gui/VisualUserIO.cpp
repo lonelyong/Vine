@@ -32,6 +32,7 @@
 #include <vine/logging/Log.hpp>
 
 #include "CommandResultText.hpp"
+#include "TextTable.hpp"
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -1025,8 +1026,10 @@ void VisualUserIO::Impl::onLineEntered(const String& text)
 
             // The console shows the SAME block the CLI prints (message, then every declared output by its shape), in the
             // panel's colours. This host's own chrome is the one sentence a script does not need: a GUI must say that
-            // something failed, where a shell reads the exit code.
-            String text = commandResultText(result, declared);
+            // something failed, where a shell reads the exit code. The panel IS the medium, so it states the width.
+            const std::size_t columns =
+                self->console != nullptr ? self->console->columns() : vn::appfw::detail::kDefaultTextColumns;
+            String text = commandResultText(result, declared, columns);
             const ConsoleMessageType type = result.succeeded() ? ConsoleMessageType::Normal
                                           : result.status() == CommandStatus::NotApplicable ? ConsoleMessageType::Warning
                                                                                             : ConsoleMessageType::Error;

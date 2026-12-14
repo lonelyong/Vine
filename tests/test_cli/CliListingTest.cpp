@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <span>
 #include <string>
 #include <vector>
@@ -14,9 +15,13 @@
 #include <vine/appfw/PluginManager.hpp>
 
 #include "cli/CliListing.hpp"
+#include "TextTable.hpp"
 
 namespace
 {
+
+/// The width these cases pin: the renderer's documented fallback (the host states its own in a real run).
+constexpr std::size_t kTextColumns = vn::appfw::detail::kDefaultTextColumns;
 
 using vn::String;
 using vn::appfw::CliCommandRow;
@@ -87,7 +92,7 @@ TEST(CliListingTest, PluginTextNamesTheStateDomainScopeAndPath)
 {
     const PluginEntry entry = pluginEntry();
     const std::string text =
-        vn::appfw::cliPluginListText(context(), std::span<const PluginEntry>(&entry, 1)).as_std_str();
+        vn::appfw::cliPluginListText(context(), std::span<const PluginEntry>(&entry, 1), kTextColumns).as_std_str();
     EXPECT_NE(text.find("app_shell"), std::string::npos);
     EXPECT_NE(text.find("1.2.3"), std::string::npos);
     EXPECT_NE(text.find("shared"), std::string::npos);
@@ -95,6 +100,22 @@ TEST(CliListingTest, PluginTextNamesTheStateDomainScopeAndPath)
     EXPECT_NE(text.find("loaded"), std::string::npos);
     EXPECT_NE(text.find("/opt/vine/plugins/vine/app_shell.so"), std::string::npos);
     EXPECT_NE(text.find("vntest"), std::string::npos);
+}
+
+TEST(CliListingTest, PluginTextStacksWhatDoesNotFitTheTerminal)
+{
+    const PluginEntry entry = pluginEntry();
+    const std::string text =
+        vn::appfw::cliPluginListText(context(), std::span<const PluginEntry>(&entry, 1), 24).as_std_str();
+
+    // 24 columns: the name is the row's identity and keeps its column, the version still fits, and every later fact
+    // moves under the row instead of widening it.
+    EXPECT_NE(text.find("NAME       VERSION\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("app_shell  1.2.3\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("  domain: shared\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("  scope: builtin\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("  state: loaded\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("  path: /opt/vine/plugins/vine/app_shell.so\n"), std::string::npos) << text;
 }
 
 TEST(CliListingTest, PluginJsonCarriesEveryListingFact)
@@ -131,7 +152,7 @@ TEST(CliListingTest, BlockedAndShadowedPluginRowsNameTheirReason)
     shadowed.shadowed_by = u8"/opt/vine/plugins/vine/app_shell.so";
 
     const PluginEntry entries[]{ blocked, shadowed };
-    const std::string text = vn::appfw::cliPluginListText(context(), entries).as_std_str();
+    const std::string text = vn::appfw::cliPluginListText(context(), entries, kTextColumns).as_std_str();
 
     EXPECT_NE(text.find("blocked by: app_shell"), std::string::npos);
     EXPECT_NE(text.find("shadowed by: /opt/vine/plugins/vine/app_shell.so"), std::string::npos);
@@ -271,6 +292,6 @@ TEST(CliListingTest, CommandJsonStatesAShapedOutput)
 
 TEST(CliListingTest, EmptyListingsSaySo)
 {
-    EXPECT_NE(vn::appfw::cliPluginListText(context(), {}).as_std_str().find("no plugins"), std::string::npos);
+    EXPECT_NE(vn::appfw::cliPluginListText(context(), {}, kTextColumns).as_std_str().find("no plugins"), std::string::npos);
     EXPECT_NE(vn::appfw::cliCommandListText(context(), {}).as_std_str().find("no commands"), std::string::npos);
 }

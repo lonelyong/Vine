@@ -1,24 +1,18 @@
 #include "CommandResultText.hpp"
 
-#include <algorithm>
 #include <cctype>
 #include <cstddef>
-#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "TextTable.hpp"
+
 VN_APPFW_NS_BEGIN
 
 namespace
 {
-
-/// Widest value a table column keeps; a longer one moves to its own line under the row.
-constexpr std::size_t kMaxCellWidth = 40;
-
-/// Spaces between two table columns.
-constexpr std::size_t kGutter = 2;
 
 /// One nesting level.
 constexpr std::string_view kStep = "  ";
@@ -34,81 +28,8 @@ std::string upper(std::string text)
     return text;
 }
 
-/**
- * @brief Returns the display columns one UTF-8 value occupies.
- *
- * @details
- * - 2 for an East Asian wide character (the CJK blocks a table usually carries), 0 for a combining mark, 1 otherwise.
- *   A byte count would misalign every row whose text is not ASCII, which is most rows of a product's own listings.
- */
-std::size_t codePointWidth(std::uint32_t code_point)
-{
-    if (code_point >= 0x0300 && code_point <= 0x036F) {
-        return 0;
-    }
-    if ((code_point >= 0x1100 && code_point <= 0x115F) || (code_point >= 0x2E80 && code_point <= 0xA4CF)
-        || (code_point >= 0xAC00 && code_point <= 0xD7A3) || (code_point >= 0xF900 && code_point <= 0xFAFF)
-        || (code_point >= 0xFE30 && code_point <= 0xFE6F) || (code_point >= 0xFF00 && code_point <= 0xFF60)
-        || (code_point >= 0xFFE0 && code_point <= 0xFFE6) || (code_point >= 0x1F300 && code_point <= 0x1F64F)
-        || (code_point >= 0x1F900 && code_point <= 0x1F9FF) || code_point >= 0x20000) {
-        return 2;
-    }
-    return 1;
-}
-
-/**
- * @brief Returns how wide a UTF-8 text is when printed: a code point count, not a byte count.
- */
-std::size_t displayWidth(const std::string& text)
-{
-    std::size_t width = 0;
-    for (std::size_t index = 0; index < text.size();) {
-        const auto    lead       = static_cast<unsigned char>(text[index]);
-        std::uint32_t code_point = lead;
-        std::size_t   length     = 1;
-        if (lead >= 0xF0) {
-            code_point = lead & 0x07;
-            length     = 4;
-        }
-        else if (lead >= 0xE0) {
-            code_point = lead & 0x0F;
-            length     = 3;
-        }
-        else if (lead >= 0xC0) {
-            code_point = lead & 0x1F;
-            length     = 2;
-        }
-        for (std::size_t offset = 1; offset < length && index + offset < text.size(); ++offset) {
-            code_point = (code_point << 6) | (static_cast<unsigned char>(text[index + offset]) & 0x3F);
-        }
-        width += codePointWidth(code_point);
-        index += length;
-    }
-    return width;
-}
-
-/**
- * @brief Pads a cell to a column width (a cell wider than its column is left as it is).
- */
-std::string padded(const std::string& text, std::size_t width)
-{
-    const std::size_t actual = displayWidth(text);
-    if (actual >= width) {
-        return text;
-    }
-    return text + std::string(width - actual, ' ');
-}
-
-/**
- * @brief Answers whether a value is too wide for a column, or carries its own line break.
- */
-bool needsOwnLine(const std::string& text)
-{
-    return displayWidth(text) > kMaxCellWidth || text.find('\n') != std::string::npos;
-}
-
 void appendSequence(std::string& out, const CommandShape& shape, const std::vector<CommandValue>& items,
-                    const std::string& indent);
+                    const std::string& indent, std::size_t width);
 
 /**
  * @brief Appends one `name: value` entry; a value that is not a leaf opens a block beneath the name.
@@ -120,7 +41,7 @@ void appendSequence(std::string& out, const CommandShape& shape, const std::vect
  *   the same rule renders a top-level answer and a record nested in it.
  */
 void appendField(std::string& out, const String& name, const CommandShape& shape, const CommandValue& value,
-                 const std::string& indent)
+                 const std::string& indent, std::size_t width)
 {
     if (shape.kind == CommandShape::Kind::Leaf) {
         const std::string text = value.toString().as_std_str();
@@ -160,99 +81,80 @@ void appendField(std::string& out, const String& name, const CommandShape& shape
         // The result funnel refused a value that does not fit its shape; there is nothing to render here.
         return;
     }
-    appendSequence(out, shape, *items, indent + std::string(kStep));
+    appendSequence(out, shape, *items, indent + std::string(kStep), width);
 }
 
 /**
  * @brief Appends a table: the header from the declared field names, one line per record.
  *
  * @details
- * - A column is INLINE unless one of its values needs its own line (wider than kMaxCellWidth, or multi-line) or the
- *   field is not a leaf at all. A value that leaves a column is printed as `field: value` under its own row, so a
- *   description never widens the table of short facts beside it.
+ * - The host's width decides which columns fit: a short fact stays a column, and a column that does not fit (or whose
+ *   value is not a leaf, which text renders one level of) prints as an indented `field: value` under its row.
  * - An empty list renders nothing at all: the command says "none" in its message, and a header without rows would be
  *   a table of nothing.
  */
 void appendTable(std::string& out, const CommandShape& record, const std::vector<CommandValue>& rows,
-                 const std::string& indent)
+                 const std::string& indent, std::size_t width)
 {
     if (rows.empty() || record.children.empty()) {
         return;
     }
 
-    const std::size_t                     columns = record.children.size();
-    std::vector<std::vector<std::string>> cells(rows.size(), std::vector<std::string>(columns));
-    std::vector<bool>                    inline_column(columns, true);
+    std::vector<detail::TextTableColumn> columns;
+    columns.reserve(record.children.size());
+    for (const CommandShape& child : record.children) {
+        detail::TextTableColumn column;
+        column.header    = upper(child.name.as_std_str());
+        column.note_name = child.name.as_std_str();
+        column.block     = child.kind != CommandShape::Kind::Leaf;
+        columns.push_back(std::move(column));
+    }
 
-    for (std::size_t row = 0; row < rows.size(); ++row) {
-        const std::vector<CommandValue>* items = rows[row].listValue();
-        if (items == nullptr || items->size() != columns) {
-            inline_column.assign(columns, false);
+    std::vector<detail::TextTableRow> text_rows;
+    text_rows.reserve(rows.size());
+    for (const CommandValue& row : rows) {
+        const std::vector<CommandValue>* items = row.listValue();
+        if (items == nullptr || items->size() != columns.size()) {
+            text_rows.clear();
             break;
         }
-        for (std::size_t column = 0; column < columns; ++column) {
-            if (record.children[column].kind != CommandShape::Kind::Leaf) {
-                inline_column[column] = false;
+        detail::TextTableRow text_row;
+        text_row.cells.reserve(items->size());
+        for (std::size_t column = 0; column < items->size(); ++column) {
+            const CommandShape& child = record.children[column];
+            if (child.kind == CommandShape::Kind::Leaf) {
+                text_row.cells.push_back((*items)[column].toString().as_std_str());
                 continue;
             }
-            cells[row][column] = (*items)[column].toString().as_std_str();
-            if (needsOwnLine(cells[row][column])) {
-                inline_column[column] = false;
+            // A nested shape has no table form: pre-render it as the block it is, and the layout moves it under the
+            // row like any other value that leaves a column.
+            std::string block;
+            appendField(block, child.name, child, (*items)[column], std::string{}, width);
+            if (!block.empty() && block.back() == '\n') {
+                block.pop_back();
             }
+            text_row.cells.push_back(std::move(block));
         }
+        text_rows.push_back(std::move(text_row));
+    }
+    if (text_rows.empty()) {
+        return;
     }
 
-    std::vector<std::size_t> column_indices;
-    std::vector<std::size_t> widths;
-    for (std::size_t column = 0; column < columns; ++column) {
-        if (!inline_column[column]) {
-            continue;
-        }
-        std::size_t width = displayWidth(upper(record.children[column].name.as_std_str()));
-        for (const auto& row_cells : cells) {
-            width = std::max(width, displayWidth(row_cells[column]));
-        }
-        column_indices.push_back(column);
-        widths.push_back(width);
+    std::string table = detail::textTable(columns, text_rows, width);
+    if (indent.empty()) {
+        out += table;
+        return;
     }
-
-    if (!column_indices.empty()) {
+    for (std::size_t begin = 0; begin < table.size();) {
+        const std::size_t end = table.find('\n', begin);
         out += indent;
-        for (std::size_t slot = 0; slot < column_indices.size(); ++slot) {
-            const std::string header = upper(record.children[column_indices[slot]].name.as_std_str());
-            // The last column is written as it is: padding it would leave trailing spaces on every line.
-            out += slot + 1 == column_indices.size() ? header : padded(header, widths[slot]);
-            if (slot + 1 != column_indices.size()) {
-                out.append(kGutter, ' ');
-            }
-        }
+        out.append(table, begin, (end == std::string::npos ? table.size() : end) - begin);
         out += '\n';
-    }
-
-    for (std::size_t row = 0; row < rows.size(); ++row) {
-        if (!column_indices.empty()) {
-            out += indent;
-            for (std::size_t slot = 0; slot < column_indices.size(); ++slot) {
-                const std::string& cell = cells[row][column_indices[slot]];
-                out += slot + 1 == column_indices.size() ? cell : padded(cell, widths[slot]);
-                if (slot + 1 != column_indices.size()) {
-                    out.append(kGutter, ' ');
-                }
-            }
-            out += '\n';
+        if (end == std::string::npos) {
+            break;
         }
-
-        const std::vector<CommandValue>* items = rows[row].listValue();
-        if (items == nullptr || items->size() != columns) {
-            continue;
-        }
-        for (std::size_t column = 0; column < columns; ++column) {
-            if (inline_column[column]) {
-                continue;
-            }
-            appendField(out, record.children[column].name, record.children[column], (*items)[column],
-                        indent + std::string(kStep));
-        }
+        begin = end + 1;
     }
 }
 
@@ -260,7 +162,7 @@ void appendTable(std::string& out, const CommandShape& record, const std::vector
  * @brief Appends a sequence in the form its declared shape gives it: lines, fields, or a table.
  */
 void appendSequence(std::string& out, const CommandShape& shape, const std::vector<CommandValue>& items,
-                    const std::string& indent)
+                    const std::string& indent, std::size_t width)
 {
     switch (shape.kind) {
     case CommandShape::Kind::Leaf:
@@ -275,7 +177,7 @@ void appendSequence(std::string& out, const CommandShape& shape, const std::vect
             return;
         }
         for (std::size_t index = 0; index < items.size(); ++index) {
-            appendField(out, shape.children[index].name, shape.children[index], items[index], indent);
+            appendField(out, shape.children[index].name, shape.children[index], items[index], indent, width);
         }
         return;
     case CommandShape::Kind::List:
@@ -287,7 +189,7 @@ void appendSequence(std::string& out, const CommandShape& shape, const std::vect
     }
     const CommandShape& element = shape.children.front();
     if (element.kind == CommandShape::Kind::Record) {
-        appendTable(out, element, items, indent);
+        appendTable(out, element, items, indent, width);
         return;
     }
     for (const CommandValue& item : items) {
@@ -298,13 +200,13 @@ void appendSequence(std::string& out, const CommandShape& shape, const std::vect
             out += '\n';
             continue;
         }
-        appendSequence(out, element, *nested, indent);
+        appendSequence(out, element, *nested, indent, width);
     }
 }
 
 } // namespace
 
-String commandResultText(const CommandResult& result, std::span<const CommandOutput> declared)
+String commandResultText(const CommandResult& result, std::span<const CommandOutput> declared, std::size_t width)
 {
     std::string out;
     if (!result.message().empty()) {
@@ -336,12 +238,12 @@ String commandResultText(const CommandResult& result, std::span<const CommandOut
             // machine identity such as `rows`, which no translation reaches) is not printed above it. A leaf or a
             // record keeps its name, because that line is the only label such a value has.
             if (output.shape.children.front().kind == CommandShape::Kind::Record) {
-                appendSequence(out, output.shape, *items, std::string{});
+                appendSequence(out, output.shape, *items, std::string{}, width);
                 continue;
             }
         }
 
-        appendField(out, output.name, output.shape, *value, std::string{});
+        appendField(out, output.name, output.shape, *value, std::string{}, width);
     }
     return String::fromUtf8(out);
 }

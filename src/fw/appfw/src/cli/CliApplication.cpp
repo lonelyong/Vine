@@ -242,7 +242,8 @@ vn::async::Task<void> CliApplication::started()
         pluginManager()->rescan();
         const std::vector<PluginEntry> entries = pluginManager()->pluginEntries();
         const CliListingContext        context = listingContext(*this);
-        writeStdout(invocation.json ? cliPluginListJson(context, entries) : cliPluginListText(context, entries));
+        writeStdout(invocation.json ? cliPluginListJson(context, entries)
+                                   : cliPluginListText(context, entries, static_cast<ConsoleUserIO*>(userIO())->terminalColumns()));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
     }
@@ -278,7 +279,7 @@ vn::async::Task<void> CliApplication::started()
             co_return;
         }
         const CommandResult result = co_await commandManager()->executeCommandAsync(String(u8"repl"), CommandTarget{});
-        cliPrintResult(result, {});
+        cliPrintResult(result, {}, static_cast<ConsoleUserIO*>(userIO())->terminalColumns());
         exit(static_cast<int>(exitCodeFor(result.status())));
         co_return;
     }
@@ -324,7 +325,8 @@ vn::async::Task<void> CliApplication::started()
             writeStdout(serializer->serialize(result, declared));
         }
         else {
-            cliPrintResult(result, declared);
+            // The CLI host's UserIO is the ConsoleUserIO createUserIO() built, so the medium reports its own width.
+            cliPrintResult(result, declared, static_cast<ConsoleUserIO*>(userIO())->terminalColumns());
         }
         exit(static_cast<int>(exitCodeFor(result.status())));
         co_return;

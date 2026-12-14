@@ -13,6 +13,7 @@
 #include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/cli/CliApplication.hpp>
 
+#include "../ConsoleUserIO.hpp"
 #include "CliResult.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -150,8 +151,9 @@ vn::async::Task<CommandResult> CliReplCommand::execute(CommandExecutionContext* 
             manager->commandOutputsForLine(*line).value_or(std::vector<CommandOutput>{});
 
         // The same renderer the one-shot entry uses: the message, the declared outputs, and the stream by status.
+        // This shell exists only in the console host, whose UserIO is the ConsoleUserIO that owns the streams.
         const CommandResult line_result = co_await manager->executeCommandLineAsync(*line, target);
-        cliPrintResult(line_result, declared);
+        cliPrintResult(line_result, declared, static_cast<ConsoleUserIO*>(io)->terminalColumns());
 
         // A quit request that is being served by "let the work finish" has been served by this line: end the session
         // with the line's own outcome, so an automated caller reads what actually happened rather than 130.

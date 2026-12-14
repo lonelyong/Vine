@@ -6,12 +6,12 @@
 
 VN_APPFW_NS_BEGIN
 
-String cliResultText(const CommandResult& result, std::span<const CommandOutput> declared)
+String cliResultText(const CommandResult& result, std::span<const CommandOutput> declared, std::size_t columns)
 {
     // The answer is the shared renderer's; the CLI adds one thing of its own - the status line that stands in for words
     // a failed run did not give. A script reads English, and the GUI panel answers the same gap with a translated
     // sentence of its own, which is why that sentence belongs to the host and not to commandResultText().
-    const String body = commandResultText(result, declared);
+    const String body = commandResultText(result, declared, columns);
     if (!result.message().empty() || result.status() == CommandStatus::Success) {
         return body;
     }
@@ -27,9 +27,9 @@ String cliResultText(const CommandResult& result, std::span<const CommandOutput>
     return text + body;
 }
 
-void cliPrintResult(const CommandResult& result, std::span<const CommandOutput> declared)
+void cliPrintResult(const CommandResult& result, std::span<const CommandOutput> declared, std::size_t columns)
 {
-    const String text = cliResultText(result, declared);
+    const String text = cliResultText(result, declared, columns);
     if (text.empty()) {
         return;
     }

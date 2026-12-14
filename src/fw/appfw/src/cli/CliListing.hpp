@@ -2,6 +2,7 @@
 
 #include <vine/appfw/appfw_global.hpp>
 
+#include <cstddef>
 #include <filesystem>
 #include <span>
 
@@ -80,9 +81,11 @@ struct CliCommandRow
  *
  * @param context Facts printed in the header.
  * @param entries Plugins to list, in the manager's order.
+ * @param columns Display columns the terminal offers (the table stacks what does not fit).
  * @return The text, ending with a newline.
  */
-VN_APPFW_API String cliPluginListText(const CliListingContext& context, std::span<const PluginEntry> entries);
+VN_APPFW_API String cliPluginListText(const CliListingContext& context, std::span<const PluginEntry> entries,
+                                      std::size_t columns);
 
 /**
  * @brief Formats the plugin listing as one JSON document.

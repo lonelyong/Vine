@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <cstddef>
 #include <vector>
 
 #include <vine/Signal.hpp>
@@ -150,6 +151,20 @@ class VN_APPFW_API ConsolePanel : public Control {
      * @brief Returns the current color scheme.
      */
     const ConsoleTheme& theme() const;
+
+    /**
+     * @brief Reports the display columns the output view offers the layout.
+     *
+     * @details
+     * - The panel is fixed-pitch (the constructor sets the platform's fixed font on the output and the input line), so
+     *   one `M` advance is one cell and a CJK glyph renders two cells - the display-column width the text renderer
+     *   counts.
+     * - Read at append time: a scrollbar or a resized window changes the viewport, and a result is laid out for the
+     *   width it lands in.
+     *
+     * @return Columns in the output viewport, or the documented default when it has no usable width yet.
+     */
+    std::size_t columns() const;
 
     /// Fired when the user submits a line (Enter).
     vn::Signal<const String&> lineEntered;

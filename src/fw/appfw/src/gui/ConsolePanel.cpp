@@ -13,6 +13,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
+#include <QFontDatabase>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -33,6 +35,7 @@
 #include "ControlData.hpp"
 #include "Convert.hpp"
 #include "GuiText.hpp"
+#include "TextTable.hpp"
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
@@ -347,6 +350,13 @@ ConsolePanel::ConsolePanel(QWidget* parent)
 
     data->input = new InputLine(root);
 
+    // A console is fixed-pitch: the result renderer lays facts out in display columns, and only a fixed font makes a
+    // space-padded column align. The platform's fixed font is the one a terminal would use, and the input line shares
+    // it so a typed command and its output start at the same column.
+    const QFont fixed = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    data->output->setFont(fixed);
+    data->input->setFont(fixed);
+
     // The pending underline: it marks the input line as "answering something". Hidden by default and never visible for
     // a plain command line (see updateAccent()).
     data->accent = new QWidget(root);
@@ -459,6 +469,19 @@ void ConsolePanel::setTheme(const ConsoleTheme& theme)
 const ConsoleTheme& ConsolePanel::theme() const
 {
     return dptr()->theme;
+}
+
+std::size_t ConsolePanel::columns() const
+{
+    const auto*            data    = dptr();
+    const QFontMetricsF    metrics(data->output->font());
+    const qreal            advance = metrics.horizontalAdvance(QLatin1Char('M'));
+    const int              viewport = data->output->viewport()->width();
+    if (advance <= 0.0) {
+        return appfw::detail::kDefaultTextColumns;
+    }
+    const auto columns = static_cast<std::size_t>(viewport / advance);
+    return columns == 0 ? appfw::detail::kDefaultTextColumns : columns;
 }
 
 void ConsolePanel::applyAppTheme()

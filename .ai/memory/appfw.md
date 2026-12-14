@@ -164,6 +164,12 @@
   Vocabulary: `--format` selects an output FORMAT (a document kind, `json`); the SDK object that writes it is a
   **serializer** (`ICommandOutputSerializer::serialize()`); the human text is the **renderer** (`commandResultText`).
   No `formatter` spelling exists - json/xml are documents, not layouts.
+- **The medium states the width** (2.25): `commandResultText(result, declared, columns)` and
+  `cliPluginListText(..., columns)`; the CLI asks `ConsoleUserIO::terminalColumns()` (`TIOCGWINSZ` /
+  `GetConsoleScreenBufferInfo` on stdout then stderr, then `COLUMNS`, then the documented 80), the GUI asks
+  `ConsolePanel::columns()` (fixed font advance over the viewport). `src/TextTable.hpp/.cpp` owns the table: the first
+  eligible column is the row identity and always stays, later columns join while they fit the budget, the rest print as
+  `field: value` under the row, the last column is unpadded, and prose lines are never wrapped by us.
 - `CommandInfo::outputs` and `commandOutputs()` cache the result declaration; `commandOutputsForLine()` answers it for
   a raw console line through `splitCommandLine()` (the whole-line reading in `CommandArguments.hpp`, beside
   `tokenizeCommandLine`); `--list-commands --json` carries `schema`,

@@ -1,7 +1,5 @@
 #include "CliListing.hpp"
 
-#include <algorithm>
-#include <array>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -10,6 +8,7 @@
 #include <vine/appfw/CommandDocumentVocabulary.hpp>
 #include <vine/appfw/PluginManager.hpp>
 
+#include "../TextTable.hpp"
 #include "CommandGrammar.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -18,8 +17,9 @@ namespace
 {
 
 // The words are the SDK's (CommandDocumentVocabulary.hpp for the command documents' fields, PluginManager.hpp for a
-// plugin's own facts); this file owns the TABLE: padding, columns and the indented lines a row's long facts go on.
-// Nothing here knows a JSON node, and nothing in CliListingJson.cpp knows a column.
+// plugin's own facts); this file owns what each listing PRINTS - the header facts, the table's own words and the
+// facts a row states under it. The column layout (budget, padding, stacked facts) is TextTable.cpp's, one engine for
+// every table the console shows. Nothing here knows a JSON node, and nothing in CliListingJson.cpp knows a column.
 
 /**
  * @brief Copies an SDK string into a std::string for the text tables.
@@ -67,18 +67,6 @@ std::string joinOrNone(const std::vector<std::string>& names)
         text += name;
     }
     return text;
-}
-
-/**
- * @brief Pads a text to a column width (bytes; the listing's vocabulary is ASCII).
- */
-std::string padded(std::string_view text, std::size_t width)
-{
-    std::string cell(text);
-    if (cell.size() < width) {
-        cell.append(width - cell.size(), ' ');
-    }
-    return cell;
 }
 
 /**
@@ -184,64 +172,45 @@ void appendPluginRoots(std::string& text, const CliListingContext& context)
 
 } // namespace
 
-String cliPluginListText(const CliListingContext& context, std::span<const PluginEntry> entries)
+String cliPluginListText(const CliListingContext& context, std::span<const PluginEntry> entries, std::size_t columns)
 {
     std::string text = listingHeader(context, "Plugins", entries.size());
     appendPluginRoots(text, context);
     text += "\n";
 
-    // Five table columns; the details and the path belong to their row but not in the table, because either can be a
-    // long diagnostic or an absolute path. Keeping them on their own indented line makes the listing readable in a
-    // terminal and keeps one plugin's row from wrapping into the next one's.
-    using Row = std::array<std::string, 5>;
-    std::vector<Row> rows;
+    // Five short table columns; the details and the path belong to their row but not in the table, because either can
+    // be a long diagnostic or an absolute path. The engine stacks whatever does not fit the terminal, so one plugin's
+    // row neither widens the table nor wraps into the next one's.
+    const detail::TextTableColumn table_columns[]{
+        { "NAME", "name", false },       { "VERSION", "version", false }, { "DOMAIN", "domain", false },
+        { "SCOPE", "scope", false },     { "STATE", "state", false },
+    };
+    std::vector<detail::TextTableRow> rows;
     rows.reserve(entries.size());
     for (const PluginEntry& entry : entries) {
-        rows.push_back(Row{ toStdString(entry.info.name),
-                            toStdString(entry.info.version),
-                            toStdString(pluginDomainName(entry.domain)),
-                            toStdString(pluginScopeName(entry.scope)),
-                            toStdString(pluginStateName(entry.state)) });
-    }
-
-    std::array<std::size_t, 5> widths{};
-    const Row                  header{ "NAME", "VERSION", "DOMAIN", "SCOPE", "STATE" };
-    for (const Row& row : rows) {
-        for (std::size_t column = 0; column < widths.size(); ++column) {
-            widths[column] = std::max(widths[column], row[column].size());
-        }
-    }
-    for (std::size_t column = 0; column < widths.size(); ++column) {
-        widths[column] = std::max(widths[column], header[column].size());
-    }
-
-    const auto append_row = [&text, &widths](const Row& row) {
-        for (std::size_t column = 0; column < widths.size(); ++column) {
-            text += padded(row[column], widths[column] + 2);
-        }
-        text += "\n";
-    };
-
-    append_row(header);
-    for (std::size_t index = 0; index < entries.size(); ++index) {
-        append_row(rows[index]);
-
-        const PluginEntry& entry = entries[index];
+        detail::TextTableRow row;
+        row.cells = { toStdString(entry.info.name), toStdString(entry.info.version),
+                      toStdString(pluginDomainName(entry.domain)), toStdString(pluginScopeName(entry.scope)),
+                      toStdString(pluginStateName(entry.state)) };
         if (!entry.blocked_by.empty()) {
-            text += "  blocked by: " + toStdString(entry.blocked_by) + "\n";
+            row.notes.emplace_back("blocked by", toStdString(entry.blocked_by));
         }
         if (!entry.shadowed_by.empty()) {
-            text += "  shadowed by: " + toStdString(entry.shadowed_by) + "\n";
+            row.notes.emplace_back("shadowed by", toStdString(entry.shadowed_by));
         }
         if (!entry.detail.empty()) {
-            text += "  detail: " + toStdString(entry.detail) + "\n";
+            row.notes.emplace_back("detail", toStdString(entry.detail));
         }
         if (!entry.path.empty()) {
-            text += "  path: " + pathText(entry.path) + "\n";
+            row.notes.emplace_back("path", pathText(entry.path));
         }
+        rows.push_back(std::move(row));
     }
     if (rows.empty()) {
         text += "(no plugins found)\n";
+    }
+    else {
+        text += detail::textTable(table_columns, rows, columns);
     }
     return String::fromUtf8(text);
 }

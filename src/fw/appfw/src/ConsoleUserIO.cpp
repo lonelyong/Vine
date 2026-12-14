@@ -2,17 +2,22 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <thread>
 
 #if defined(_WIN32)
+#include <Windows.h>
 #include <io.h>
 #else
+#include <sys/ioctl.h>
 #include <unistd.h>
 #endif
 
 #include <vine/logging/Log.hpp>
+
+#include "TextTable.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -28,6 +33,52 @@ namespace
 /// refused with an error instead of silently starting it. Sequential readers are ordinary - a reader ends at EOF or
 /// after the line that follows the destructor's `stopping` flag, and this counter then drops back to zero.
 std::atomic<int> s_live_readers{ 0 };
+
+/**
+ * @brief Returns the display columns a terminal handle reports, or 0 when it is not a console.
+ */
+#if defined(_WIN32)
+std::size_t columnsOf(DWORD handle)
+{
+    const HANDLE console = GetStdHandle(handle);
+    if (console == nullptr || console == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (GetConsoleScreenBufferInfo(console, &info) == 0) {
+        return 0;
+    }
+    // The WINDOW's width, not the buffer's: a console buffer may be far wider than what a person sees.
+    const int width = info.srWindow.Right - info.srWindow.Left + 1;
+    return width > 0 ? static_cast<std::size_t>(width) : 0;
+}
+#else
+std::size_t columnsOf(int descriptor)
+{
+    winsize size;
+    if (ioctl(descriptor, TIOCGWINSZ, &size) != 0 || size.ws_col == 0) {
+        return 0;
+    }
+    return static_cast<std::size_t>(size.ws_col);
+}
+#endif
+
+/**
+ * @brief Reads the `COLUMNS` fallback (a shell exports it only sometimes; the terminal is asked first).
+ */
+std::size_t columnsFromEnvironment()
+{
+    const char* text = std::getenv("COLUMNS");
+    if (text == nullptr || *text == '\0') {
+        return 0;
+    }
+    char*                    end   = nullptr;
+    const unsigned long      value = std::strtoul(text, &end, 10);
+    if (end == text || *end != '\0' || value == 0) {
+        return 0;
+    }
+    return static_cast<std::size_t>(value);
+}
 
 } // namespace
 
@@ -172,6 +223,29 @@ bool ConsoleUserIO::isInteractive() const
 #else
     return isatty(fileno(stdin)) != 0;
 #endif
+}
+
+std::size_t ConsoleUserIO::terminalColumns() const
+{
+#if defined(_WIN32)
+    if (const std::size_t width = columnsOf(STD_OUTPUT_HANDLE)) {
+        return width;
+    }
+    if (const std::size_t width = columnsOf(STD_ERROR_HANDLE)) {
+        return width;
+    }
+#else
+    if (const std::size_t width = columnsOf(STDOUT_FILENO)) {
+        return width;
+    }
+    if (const std::size_t width = columnsOf(STDERR_FILENO)) {
+        return width;
+    }
+#endif
+    if (const std::size_t width = columnsFromEnvironment()) {
+        return width;
+    }
+    return detail::kDefaultTextColumns;
 }
 
 bool ConsoleUserIO::hasPendingInput() const
