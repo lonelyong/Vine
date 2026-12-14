@@ -1,7 +1,7 @@
 # appfw's configuration subsystem
 
 > **Status**: current
-> **Last verified**: 2026-11-02
+> **Last verified**: 2026-12-14
 > **Scope**: the three-layer division of work and the contracts of `ConfigManager` / `ConfigRegistry` / `gui::ConfigWindow`.
 > **Sources**: `ConfigManager.hpp`, `ConfigRegistry.hpp`, `gui/ConfigWindow.hpp`, `tests/test_gui`.
 > **Backlog**: none (open items are in `../backlog/`)
@@ -46,6 +46,10 @@ when a value really changes, and an empty key means "the whole configuration cha
   or UI type. Internally a `shared_mutex`, and events fire outside the lock.
 - **Input boundary**: a JSON item's value must match its declared type, and a mismatching item is warned about and skipped; `ConfigItem` validates numeric constraints
   and String editing constraints, and the value layer validates none of them.
+- **One value type** (G1, G4): `ConfigValue` is the closed set `variant<bool, int, double, String>`, and a choice option, an item's default and
+  `ConfigManager::setValue()` all carry it - a value that travels through the layers never becomes a type-erased box each reader casts back. The
+  typed `get*`/`set*` accessors keep their names (the bare type names are keywords), and there is deliberately no generic getter: the caller's type is
+  what decides which stored value answers, so `getString()` ignores a stored int instead of guessing one.
 
 ### 2.2 The description layer: `ConfigRegistry`
 
@@ -166,6 +170,7 @@ when a value really changes, and an empty key means "the whole configuration cha
 | --- | --- | --- |
 | `getString/getBool/getInt/getDouble` and the array forms | reads; never throws | a type mismatch returns the default |
 | `set*` | writes; fires `changed` only on a real change | the same value is silent |
+| `setValue(key, ConfigValue)` | the write whose value's type is a runtime fact (a choice's option); the alternative selects the setter | no generic getter: the caller's type decides which stored value answers |
 | `clear()` / `remove(key)` | whole / single-key deletion | clearing an empty configuration fires nothing |
 | `save()` / `loadJson()` / `load()` | atomic write / whole replacement | the host creates the parent directory |
 | `changed` | `Signal<ConfigChangedEventArgs>` | an empty key = the whole configuration changed |
@@ -186,6 +191,7 @@ when a value really changes, and an empty key means "the whole configuration cha
 | --- | --- | --- |
 | fluent builder / `required()` / `isRequired()` / typed validators | the item's description and constraints; required holds for every type | the full contract is in `ConfigItem.hpp` |
 | `regularExpression()` / `lengthRange()` / `isValidString()` | declare and validate String editing constraints | length in Unicode grapheme clusters; not extended into the value layer |
+| `defaultValue()` / `defaultType()` / typed default and range accessors | the configured default as a `ConfigValue`, its type, and typed narrowings | the narrowings' precondition is `hasDefault()` / `defaultType()` / `hasRange()`; an empty or wrong alternative answers the standard `bad_optional_access` / `bad_variant_access` |
 | `isRestartRequired()` / `restartRequired(bool)` | declare / read the restart policy | the same shape as `isReadOnly()` / `readOnly(bool)` |
 | `gui::ConfigWindow` | builds editors from the description tree | a snapshot + key pairing |
 | `Application::pendingRestartKeys()` | the keys with a policy whose value differs from the startup snapshot | the state belongs to this run |
@@ -197,7 +203,7 @@ when a value really changes, and an empty key means "the whole configuration cha
 
 | # | Constraint |
 | --- | --- |
-| C1 | The storage type is exactly what the API can express; an int is an `int`. |
+| C1 | The storage type is exactly what the API can express; an int is an `int`, and a value that travels through the description layer is a `ConfigValue`, never a type-erased box. |
 | C2 | `changed` fires outside the lock; subscribing and unsubscribing take no lock. |
 | C3 | `save()` checks every step; on failure the old file is untouched. |
 | C4 | Keys are unique across the tree; the owner is a cache, cleaned by the delete paths. |
@@ -263,7 +269,7 @@ when a value really changes, and an empty key means "the whole configuration cha
 | D2 | fsync | `QSaveFile` already guarantees old-or-new; atomicity of the write is what matters. | — |
 | D3 | a default-value parameter for `getStringArray` | "a default" means little under array semantics. | — |
 | D4 | erroring on an out-of-range integer | it would fail the whole configuration load; clamping + a warning is more controllable. | — |
-| D5 | replacing `ConfigItem`'s `std::any` with `optional` | it would change the published `bad_any_cast` contract. | — |
+| D5 | returning `std::optional` from the typed default/range accessors | the absence is already stated by `hasDefault()` / `defaultType()` / `hasRange()`, and an `optional` would make every caller handle the same absence twice. | — |
 | D6 | letting `ConfigWindow` watch the registry and rebuild itself | the window is a snapshot, and rebuilding is the host's decision. | — |
 | D7 | writing "needs a restart" into every item's `description()` | every party writes it once more and one omission fails silently; a tooltip is only seen on hover (G7). | — |
 | D8 | a deferred write (keep the old value until the restart) | the window would show the old value and the user would think the edit failed; it needs a draft layer and a crash-time trade-off (G7). | — |
@@ -283,7 +289,7 @@ when a value really changes, and an empty key means "the whole configuration cha
 | T8 | pending only on policy items, based on this run, revertible | `ConfigTest.OnlyRestartRequiredItemsCanBePending`, `ConfigTest.TheBaselineIsThisRunNotTheProcess` |
 | T9 | the per-row hint + the top bar appear and disappear with the values | `GuiTest.ConfigWindowMarksRestartRequiredItemsAndReportsThePendingChange` |
 | T10 | an empty key never becomes an item; a wrongly typed JSON item is skipped; correct entries still load; a non-finite double write is refused | `GuiTest.ConfigManager_NotifiesOnlyOnRealChanges`, `GuiTest.ConfigManager_BadEntriesAreIgnoredNotFatal`, `GuiTest.ConfigManager_RejectsEmptyKeysAndNonFiniteDoubles` |
-| T11 | range, default and step reject invalid combinations; a typed validator checks type, finiteness and range | `GuiTest.ConfigItem_RejectsInvalidNumericConstraints`, `GuiTest.ConfigItem_RangeAny` |
+| T11 | range, default and step reject invalid combinations; a typed validator checks type, finiteness and range | `GuiTest.ConfigItem_RejectsInvalidNumericConstraints`, `GuiTest.ConfigItem_RangeAndStep` |
 | T12 | when a background thread changes configuration, the restart hint updates on the GUI thread | `GuiTest.ConfigWindowMarksRestartRequiredItemsAndReportsThePendingChange` |
 | T13 | whole-string matching, grapheme length, invalid constraints and the editor refusing to write | `ConfigItem_ValidatesStringPatternAndGraphemeLength`, `ConfigWindowTest.StringConstraintsPreventInvalidValuesFromBeingWritten` |
 | T14 | unset for every type, the required guard and an explicit reset to the default | `ConfigWindowTest.OptionalValuesCanBeUnsetAcrossTypes`, `ConfigWindowTest.RequiredValuesAreNotUnsetByTheEditor` |
@@ -300,7 +306,8 @@ None; the duplication of the `RenderTarget` enum and `PixelFormat` is not this m
 
 ### 9.3 Compatibility / migration
 
-`ConfigItem`'s `std::any` and `bad_any_cast` contract are kept; other modules' migrations are out of this page's scope.
+`ConfigItem` and `ConfigChoice` carry their values as `ConfigValue` (a closed `std::variant`) since plugin ABI 41u; a plugin built against 40u or earlier
+is refused by the ABI handshake rather than reading a value at the wrong offset. Other modules' migrations are out of this page's scope.
 
 ## 10. References
 

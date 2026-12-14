@@ -188,7 +188,7 @@ class VN_APPFW_API UserIO : public Object {
      *
      * @param manager Command manager, or nullptr to unbind.
      */
-    virtual void setCommandManager(CommandManager* manager);
+    virtual void setCommandManager(raw_ptr<CommandManager> manager);
 
     /**
      * @brief Cancels the read that is currently waiting for user input, if any.
@@ -486,7 +486,7 @@ class VN_APPFW_API UserIO : public Object {
      */
     static PathCheckResult checkPath(const String& text, bool directory, const FileReadOptions& options);
 
-    CommandManager* command_manager_{ nullptr };
+    raw_ptr<CommandManager> command_manager_{ nullptr };
 };
 
 using UserIOPtr = raw_ptr<UserIO>;

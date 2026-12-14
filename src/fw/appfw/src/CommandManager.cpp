@@ -48,7 +48,7 @@ VN_APPFW_NS_BEGIN
 
 VN_OBJECT_META_IMPL(CommandExecutingEventArgs, EventArgs)
 
-CommandExecutingEventArgs::CommandExecutingEventArgs(Command* command, const CommandArguments& arguments)
+CommandExecutingEventArgs::CommandExecutingEventArgs(raw_ptr<Command> command, const CommandArguments& arguments)
   : command_(command)
   , arguments_(arguments)
 {}
@@ -65,7 +65,7 @@ const CommandArguments& CommandExecutingEventArgs::arguments() const
 
 VN_OBJECT_META_IMPL(CommandExecutedEventArgs, EventArgs)
 
-CommandExecutedEventArgs::CommandExecutedEventArgs(Command* command, const CommandResult& result, const CommandArguments& arguments)
+CommandExecutedEventArgs::CommandExecutedEventArgs(raw_ptr<Command> command, const CommandResult& result, const CommandArguments& arguments)
   : command_(command)
   , result_(&result)
   , arguments_(arguments)
@@ -2172,7 +2172,7 @@ class CommandManager::Context : public CommandExecutionContext {
     bool child_running_ = false;
 };
 
-CommandManager::CommandManager(Application* app)
+CommandManager::CommandManager(raw_ptr<Application> app)
   : d(new Impl(app))
 {
     d->watchAmbientHosts(*this);
@@ -2223,7 +2223,7 @@ raw_ptr<Application> CommandManager::application() const noexcept
     return d->app;
 }
 
-CommandResult CommandManager::executeCommandAndWait(Command* command, const CommandTarget& target)
+CommandResult CommandManager::executeCommandAndWait(raw_ptr<Command> command, const CommandTarget& target)
 {
     return executeCommandAsync(command, target).result();
 }
@@ -2238,7 +2238,7 @@ CommandResult CommandManager::executeCommandAndWait(const String& name, const Co
     return executeCommandAsync(name, args, target).result();
 }
 
-vn::async::Task<CommandResult> CommandManager::executeCommandAsync(Command* command, const CommandTarget& target)
+vn::async::Task<CommandResult> CommandManager::executeCommandAsync(raw_ptr<Command> command, const CommandTarget& target)
 {
     // The disabled-instance check is inside the funnel on purpose: it calls
     // command->name() (user code) and copies the name (allocates).

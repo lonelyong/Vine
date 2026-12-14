@@ -943,3 +943,37 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 
 
 
+
+## A value states its own type; a borrowed reference says so (2026-12-14, plugin ABI 41u)
+
+- **ConfigValue is the config layer's value vocabulary** (`ConfigValue.hpp`): `std::variant<bool, int, double,
+  String>`. `ConfigChoice::value`, `ConfigItem`'s stored default and `ConfigManager::setValue()` all carry it, so a
+  value never travels as a type-erased `std::any` that each reader casts back. The internal store alias in
+  `ConfigManager.cpp` was renamed `StoredValue` (it adds `monostate` and the four array types) so the two names cannot
+  be confused.
+- **`ConfigItem` answers the value once**: `defaultValue()` returns `optional<ConfigValue>`; `defaultType()` derives
+  from the alternative instead of a second field, and the typed accessors are narrowings whose failure is the standard
+  `bad_optional_access` / `bad_variant_access` (no invented `std::bad_any_cast`, no `std::any` left in the header).
+  `min_value` / `max_value` / `step_value` are `optional<double>` - they always held a double.
+- **`ConfigManager::setValue()` is the one generic write** - a choice's selected option has a runtime type. There is
+  deliberately no generic getter: the caller's type is what decides which stored value answers (`getString()` ignores
+  a stored int instead of guessing). `configItemDefault<T>` collapsed to `get_if<T>` on the item's `defaultValue()`:
+  the builder already refuses a default that does not fit the item type, so the extra type comparisons repeated a
+  guarantee.
+- **`ConfigWindow` writes and compares values, not types**: the choice editor calls `setValue(key, option.value)`,
+  `choiceIndex` compares with the typed getters through a `visit`, and `reset()` writes `item->defaultValue()` (the
+  empty-String-for-optional rule stays).
+- **`Application::createUserIO()` answers `std::unique_ptr<UserIO>`**; `setupUserIO()` assigns it. The three leaves
+  (base, CLI, GUI) answer `std::make_unique`.
+- **The raw_ptr rule, now stated**: an appfw public signature spells a borrowed object `raw_ptr` when it OUTLIVES THE
+  CALL or is an ANSWER (`EventBus`'s dispatcher, `CommandTarget` / `CommandAvailabilityContext`, `CommandManager`'s
+  command entries and event arguments, `UserIO::setCommandManager()`, `OperationProgress`'s host,
+  `ProgressHost::foregroundHost()`, `Plugin::configItems()`, `PluginManager::configItemsForPlugin()`). A call-scoped
+  context object (`Command::execute(CommandExecutionContext*)`, a plugin hook's `PluginLoadContext*`) stays a plain
+  pointer: the framework hands it over for the duration of the call and the callee cannot keep it.
+- Trap: `*optional` on an empty optional is UB, not `bad_optional_access`; use `optional::value()`. Caught by
+  `GuiTest.ConfigItem_DefaultTypeCheck` in the debug build.
+- Witnesses: `GuiTest.ConfigItem_Descriptor` (choice values read with `std::get`), `GuiTest.ConfigItem_DefaultTypeCheck`
+  (`bad_optional_access`), `GuiTest.ConfigItem_RangeAndStep`,
+  `TranslationTest.TheLanguageItemDescribesAChoiceWithTheSystemDefault`,
+  `ConfigManager_UsesRegisteredItemDefaultsWithoutStoringThem`.

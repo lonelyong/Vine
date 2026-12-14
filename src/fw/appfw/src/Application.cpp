@@ -302,8 +302,8 @@ void Application::initialize(const AppConfig& config)
 
 void Application::setupUserIO()
 {
-    if (dptr()->user_io == nullptr) {
-        dptr()->user_io.reset(createUserIO());
+    if (!dptr()->user_io) {
+        dptr()->user_io = createUserIO();
         dptr()->user_io->setCommandManager(dptr()->command_manager.get());
     }
 }
@@ -318,9 +318,9 @@ StartupProgress* Application::beginStartupProgress()
     return dptr()->startup_progress.get();
 }
 
-UserIO* Application::createUserIO()
+std::unique_ptr<UserIO> Application::createUserIO()
 {
-    return new ConsoleUserIO;
+    return std::make_unique<ConsoleUserIO>();
 }
 
 vn::async::Task<void> Application::startupStart()

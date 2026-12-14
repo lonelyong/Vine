@@ -113,12 +113,12 @@ class VN_APPFW_API Application : public Object {
     /**
      * @brief Creates the application's UserIO.
      *
-     * The base implementation returns a headless ConsoleUserIO; GUI
-     * applications override it to return a visual implementation.
+     * The base implementation answers a headless ConsoleUserIO; GUI applications override it to answer a visual
+     * implementation.
      *
-     * @return The newly created UserIO, owned by the application.
+     * @return The new UserIO; this application takes ownership of what it answers.
      */
-    virtual UserIO* createUserIO();
+    virtual std::unique_ptr<UserIO> createUserIO();
 
     /**
      * @brief Creates and stores the application's UserIO.

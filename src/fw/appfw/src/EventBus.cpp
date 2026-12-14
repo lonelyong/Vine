@@ -889,7 +889,7 @@ std::shared_ptr<const EventBusErrorHandler> EventBus::Impl::currentErrorHandler(
     return error_handler;
 }
 
-EventBus::EventBus(MainThreadDispatcher* dispatcher)
+EventBus::EventBus(raw_ptr<MainThreadDispatcher> dispatcher)
   : d(new Impl)
   , dispatcher_(dispatcher)
 {}

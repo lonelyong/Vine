@@ -2,27 +2,29 @@
 
 #include "appfw_global.hpp"
 
-#include <any>
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include <vine/String.hpp>
 
+#include "ConfigValue.hpp"
+
 VN_APPFW_NS_BEGIN
 
 /**
- * @brief A choice option: a typed value paired with its display description.
+ * @brief A choice option: a value paired with its display description.
  *
- * The value is held in std::any and stores an int, double or String depending
- * on which choices() overload set it. Qt-free.
+ * The value is a ConfigValue, so the option states what it holds instead of leaving every reader to cast it back;
+ * the choices() overloads take int, double and String, which is why a generated choice is one of those three. Qt-free.
  */
 struct ConfigChoice {
-    std::any value; // int / double / String
-    String   description;
+    ConfigValue value;
+    String      description;
 };
 
 /**
@@ -89,14 +91,27 @@ class VN_APPFW_API ConfigItem {
      */
     bool hasDefault() const;
     /**
+     * @brief The configured default, or nothing when the item declares none.
+     *
+     * @details
+     * - The value-layer answer: the alternative says what the default is, so a reader that hands the value on (a
+     *   reset, a config write) does not unpack it first.
+     * - The typed accessors below are narrowings of this answer; defaultType() is the same fact in the
+     *   descriptor's vocabulary, which is the one an editor switch reads.
+     *
+     * @return The default, or std::nullopt when none is configured.
+     */
+    std::optional<ConfigValue> defaultValue() const;
+    /**
      * @brief The stored type of the default value (Bool/Int/Double/String; String when unset).
      */
     ConfigItemType defaultType() const;
 
     /**
-     * @brief Default String value; valid when hasDefault() is true.
+     * @brief Default String value; the configured default must be a String.
      *
-     * @throws std::bad_any_cast if no default is set or the stored type differs.
+     * @throws std::bad_optional_access when no default is set, and std::bad_variant_access when it is not a String;
+     *         hasDefault() and defaultType() are the questions that rule the call in.
      */
     const String& defaultString() const;
     /**
@@ -106,16 +121,16 @@ class VN_APPFW_API ConfigItem {
      */
     bool hasLengthRange() const;
     /**
-     * @brief Minimum user-perceived character count.
+     * @brief Minimum user-perceived character count; hasLengthRange() must be true.
      *
-     * @throws std::bad_any_cast if no string length range is set.
+     * @throws std::bad_optional_access when no string length range is set.
      * @return The inclusive minimum.
      */
     int minLength() const;
     /**
-     * @brief Maximum user-perceived character count.
+     * @brief Maximum user-perceived character count; hasLengthRange() must be true.
      *
-     * @throws std::bad_any_cast if no string length range is set.
+     * @throws std::bad_optional_access when no string length range is set.
      * @return The inclusive maximum.
      */
     int maxLength() const;
@@ -138,16 +153,16 @@ class VN_APPFW_API ConfigItem {
     bool isValidString(const String& value) const;
 
     /**
-     * @brief Default bool value.
+     * @brief Default bool value; the configured default must be a bool.
      *
-     * @throws std::bad_any_cast if no default is set or the stored type differs.
+     * @throws std::bad_optional_access when no default is set, and std::bad_variant_access when it is not a bool.
      */
     bool defaultBool() const;
 
     /**
-     * @brief Default int value.
+     * @brief Default int value; the configured default must be an int.
      *
-     * @throws std::bad_any_cast if no default is set or the stored type differs.
+     * @throws std::bad_optional_access when no default is set, and std::bad_variant_access when it is not an int.
      */
     int defaultInt() const;
     /**
@@ -157,15 +172,15 @@ class VN_APPFW_API ConfigItem {
      */
     bool hasRange() const;
     /**
-     * @brief Minimum int value.
+     * @brief Minimum int value; hasRange() must be true.
      *
-     * @throws std::bad_any_cast if no range is set.
+     * @throws std::bad_optional_access when no range is set.
      */
     int minInt() const;
     /**
-     * @brief Maximum int value.
+     * @brief Maximum int value; hasRange() must be true.
      *
-     * @throws std::bad_any_cast if no range is set.
+     * @throws std::bad_optional_access when no range is set.
      */
     int maxInt() const;
     /**
@@ -177,21 +192,21 @@ class VN_APPFW_API ConfigItem {
     bool isValidInt(int value) const;
 
     /**
-     * @brief Default double value.
+     * @brief Default double value; the configured default must be a double.
      *
-     * @throws std::bad_any_cast if no default is set or the stored type differs.
+     * @throws std::bad_optional_access when no default is set, and std::bad_variant_access when it is not a double.
      */
     double defaultDouble() const;
     /**
-     * @brief Minimum double value.
+     * @brief Minimum double value; hasRange() must be true.
      *
-     * @throws std::bad_any_cast if no range is set.
+     * @throws std::bad_optional_access when no range is set.
      */
     double minDouble() const;
     /**
-     * @brief Maximum double value.
+     * @brief Maximum double value; hasRange() must be true.
      *
-     * @throws std::bad_any_cast if no range is set.
+     * @throws std::bad_optional_access when no range is set.
      */
     double maxDouble() const;
     /**
@@ -367,12 +382,15 @@ class VN_APPFW_API ConfigItem {
      */
     ConfigItem& choices(std::initializer_list<const char8_t*> cs);
     /**
-     * @brief Sets choice options as value-description pairs; the value type
-     * (int/double/String) is inferred from each literal.
+     * @brief Sets choice options as value-description pairs.
+     *
+     * @details
+     * - Each value is one alternative of ConfigValue, so the option states what it holds; a bool option is legal (a
+     *   two-state list built by hand), while the generated kinds are int, double and String.
      *
      * @param cs Option values and their display descriptions.
      */
-    ConfigItem& choices(std::initializer_list<std::pair<std::variant<int, double, String>, String>> cs);
+    ConfigItem& choices(std::initializer_list<std::pair<ConfigValue, String>> cs);
     /**
      * @brief Sets the read-only flag.
      *

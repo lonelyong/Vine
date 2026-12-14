@@ -200,11 +200,11 @@ void CliApplication::requestStop(int signal_number)
     }
 }
 
-UserIO* CliApplication::createUserIO()
+std::unique_ptr<UserIO> CliApplication::createUserIO()
 {
     const CliInvocation& invocation = static_cast<CliApplicationData*>(dptr())->invocation;
 
-    auto* io = new ConsoleUserIO;
+    auto io = std::make_unique<ConsoleUserIO>();
     io->setNonInteractive(invocation.non_interactive);
     // The CLI owns the process streams: a result goes to stdout, a progress line is a diagnostic on stderr. `--quiet`
     // and a document run suppress the progress lines; a document run also switches the human result channel OFF,

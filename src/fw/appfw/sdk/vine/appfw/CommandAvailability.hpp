@@ -7,6 +7,7 @@
 
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
+#include <vine/raw_ptr.hpp>
 
 #include <vine/appfw/HostProfile.hpp>
 
@@ -121,10 +122,10 @@ enum class CommandRefusalPolicy : std::uint8_t
  */
 struct CommandTarget {
     /// The document the execution acts on, or nullptr.
-    Document* document = nullptr;
+    raw_ptr<Document> document = nullptr;
 
     /// The presentation the execution acts on (a document view in the GUI layer), or nullptr.
-    vn::Object* view = nullptr;
+    raw_ptr<vn::Object> view = nullptr;
 
     /**
      * @brief Returns whether neither layer is present.
@@ -152,7 +153,7 @@ struct CommandTarget {
  */
 struct VN_APPFW_API CommandAvailabilityContext {
     /// The application whose host profile and user IO answer the host facts; may be null in a fixture.
-    Application* application = nullptr;
+    raw_ptr<Application> application = nullptr;
 
     /// What the execution acts on.
     CommandTarget target;
@@ -248,6 +249,6 @@ struct VN_APPFW_API CommandRequirements {
  * @param target What the dispatch resolved (or the listing is about).
  * @return The context.
  */
-VN_APPFW_API CommandAvailabilityContext makeCommandAvailabilityContext(Application* application, const CommandTarget& target);
+VN_APPFW_API CommandAvailabilityContext makeCommandAvailabilityContext(raw_ptr<Application> application, const CommandTarget& target);
 
 VN_APPFW_NS_END

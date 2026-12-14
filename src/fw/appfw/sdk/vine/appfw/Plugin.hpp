@@ -17,6 +17,7 @@
 #include <vine/Object.hpp>
 #include <vine/Uuid.hpp>
 #include <vine/async/Task.hpp>
+#include <vine/raw_ptr.hpp>
 #include <vine/appfw/CommandInfo.hpp>
 
 /**
@@ -272,6 +273,17 @@
  * does not clear another's. `UserIO`'s path checks answer `std::optional` + message instead of a bool beside fields
  * that are only valid "when ok". Every symbol changed, so every plugin is rebuilt.
  *
+ * 41u: a value states its own type. `ConfigChoice::value` is a `std::variant<bool, int, double, String>` (ConfigValue)
+ * instead of `std::any`, `ConfigItem` keeps its default and numeric range without `std::any` (it answers
+ * `defaultValue()`, and its typed accessors throw `bad_optional_access` / `bad_variant_access` instead of
+ * `bad_any_cast`), and `ConfigManager::setValue()` stores a scalar through the setter its alternative names.
+ * `Application::createUserIO()` answers `std::unique_ptr<UserIO>`. A borrowed object that OUTLIVES THE CALL, or that
+ * an entry point answers with, is spelled `raw_ptr`: `EventBus`'s dispatcher, `CommandTarget` /
+ * `CommandAvailabilityContext`, `CommandManager`'s command entries and event arguments, `UserIO::setCommandManager()`,
+ * `OperationProgress`'s host, `ProgressHost::foregroundHost()` and `Plugin::configItems()` /
+ * `PluginManager::configItemsForPlugin()`; a call-scoped context object (`Command::execute()`'s, a plugin hook's)
+ * stays a plain pointer. The choice value's layout changed, so every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -281,7 +293,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 40u
+#define VN_APPFW_PLUGIN_ABI_VERSION 41u
 
 VN_APPFW_NS_BEGIN
 
@@ -1096,7 +1108,7 @@ class VN_APPFW_API Plugin : public Object {
      *
      * @return The plugin's config items (may be empty).
      */
-    std::vector<const ConfigItem*> configItems() const;
+    std::vector<raw_ptr<const ConfigItem>> configItems() const;
 
   public:
     /**

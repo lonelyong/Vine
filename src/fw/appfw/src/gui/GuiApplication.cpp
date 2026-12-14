@@ -394,9 +394,9 @@ GuiApplication::~GuiApplication()
     }
 }
 
-UserIO* GuiApplication::createUserIO()
+std::unique_ptr<UserIO> GuiApplication::createUserIO()
 {
-    auto* io = new VisualUserIO;
+    auto io = std::make_unique<VisualUserIO>();
 
     // The form table is built with the application data, so it exists before this call and is bound once here: a product
     // never binds one, and the collector (VisualUserIO) consults it before the generated form.

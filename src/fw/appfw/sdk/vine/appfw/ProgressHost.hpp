@@ -11,6 +11,7 @@
 
 #include <vine/Signal.hpp>
 #include <vine/String.hpp>
+#include <vine/raw_ptr.hpp>
 
 #include <vine/progress/ProgressIndicator.hpp>
 #include <vine/progress/ProgressRange.hpp>
@@ -176,7 +177,7 @@ class VN_APPFW_API ProgressHost {
      *
      * @return The host that drives the bar, or nullptr when the stack is empty.
      */
-    static ProgressHost* foregroundHost();
+    static raw_ptr<ProgressHost> foregroundHost();
 
     /**
      * @brief Returns whether a host currently owns the main progress bar.

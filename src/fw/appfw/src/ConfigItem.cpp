@@ -1,10 +1,10 @@
 ﻿#include <vine/appfw/ConfigItem.hpp>
 
-#include <any>
 #include <cmath>
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -36,12 +36,12 @@ struct ConfigItem::Impl {
     String         description;
     ConfigItemType type = ConfigItemType::String;
 
-    std::any default_value;
+    std::optional<ConfigValue> default_value;
 
-    std::any min_value;
-    std::any max_value;
-    std::any step_value;
-    String    regular_expression;
+    std::optional<double> min_value;
+    std::optional<double> max_value;
+    std::optional<double> step_value;
+    String                regular_expression;
     std::optional<QRegularExpression> compiled_expression;
     std::optional<int> min_length;
     std::optional<int> max_length;
@@ -111,37 +111,50 @@ bool ConfigItem::hasDefault() const
     return d->default_value.has_value();
 }
 
+std::optional<ConfigValue> ConfigItem::defaultValue() const
+{
+    return d->default_value;
+}
+
 const String& ConfigItem::defaultString() const
 {
-    return std::any_cast<const String&>(d->default_value);
+    return std::get<String>(d->default_value.value());
 }
 
 bool ConfigItem::defaultBool() const
 {
-    return std::any_cast<bool>(d->default_value);
+    return std::get<bool>(d->default_value.value());
 }
 
 int ConfigItem::defaultInt() const
 {
-    return std::any_cast<int>(d->default_value);
+    return std::get<int>(d->default_value.value());
 }
 
 double ConfigItem::defaultDouble() const
 {
-    return std::any_cast<double>(d->default_value);
+    return std::get<double>(d->default_value.value());
 }
 
 ConfigItemType ConfigItem::defaultType() const
 {
-    // Every type the item can store answers itself; a Bool default is a value like any other and reading it as a
-    // String was one type's answer standing in for all of them.
-    if (std::any_cast<bool>(&d->default_value) != nullptr)
-        return ConfigItemType::Bool;
-    if (std::any_cast<int>(&d->default_value) != nullptr)
-        return ConfigItemType::Int;
-    if (std::any_cast<double>(&d->default_value) != nullptr)
-        return ConfigItemType::Double;
-    return ConfigItemType::String;
+    // Every alternative answers itself; the value's alternative is the only statement of the default's type, so this
+    // reads it instead of keeping a second field that could disagree with it.
+    if (!d->default_value)
+        return ConfigItemType::String;
+    return std::visit(
+        [](const auto& value) -> ConfigItemType {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, bool>)
+                return ConfigItemType::Bool;
+            else if constexpr (std::is_same_v<T, int>)
+                return ConfigItemType::Int;
+            else if constexpr (std::is_same_v<T, double>)
+                return ConfigItemType::Double;
+            else
+                return ConfigItemType::String;
+        },
+        *d->default_value);
 }
 
 bool ConfigItem::hasRange() const
@@ -151,12 +164,12 @@ bool ConfigItem::hasRange() const
 
 int ConfigItem::minInt() const
 {
-    return static_cast<int>(std::any_cast<double>(d->min_value));
+    return static_cast<int>(d->min_value.value());
 }
 
 int ConfigItem::maxInt() const
 {
-    return static_cast<int>(std::any_cast<double>(d->max_value));
+    return static_cast<int>(d->max_value.value());
 }
 
 bool ConfigItem::isValidInt(int value) const
@@ -166,12 +179,12 @@ bool ConfigItem::isValidInt(int value) const
 
 double ConfigItem::minDouble() const
 {
-    return std::any_cast<double>(d->min_value);
+    return d->min_value.value();
 }
 
 double ConfigItem::maxDouble() const
 {
-    return std::any_cast<double>(d->max_value);
+    return d->max_value.value();
 }
 
 bool ConfigItem::isValidDouble(double value) const
@@ -182,9 +195,7 @@ bool ConfigItem::isValidDouble(double value) const
 
 double ConfigItem::step() const
 {
-    if (!d->step_value.has_value())
-        return 1.0; // default step when none is set
-    return std::any_cast<double>(d->step_value);
+    return d->step_value.value_or(1.0); // a step nobody set is 1.0
 }
 
 bool ConfigItem::hasLengthRange() const
@@ -194,16 +205,12 @@ bool ConfigItem::hasLengthRange() const
 
 int ConfigItem::minLength() const
 {
-    if (!d->min_length)
-        throw std::bad_any_cast();
-    return *d->min_length;
+    return d->min_length.value();
 }
 
 int ConfigItem::maxLength() const
 {
-    if (!d->max_length)
-        throw std::bad_any_cast();
-    return *d->max_length;
+    return d->max_length.value();
 }
 
 const String& ConfigItem::regularExpression() const
@@ -250,7 +257,7 @@ ConfigItem& ConfigItem::defaultValue(const String& v)
     if (d->type == ConfigItemType::String
         && !matchesString(v, d->compiled_expression, d->min_length, d->max_length, d->required))
         throw std::invalid_argument("defaultValue(String) does not satisfy the configured string constraints");
-    d->default_value = v;
+    d->default_value = ConfigValue{ v };
     return *this;
 }
 
@@ -263,7 +270,7 @@ ConfigItem& ConfigItem::defaultValue(bool v)
 {
     if (d->type != ConfigItemType::Bool)
         throw std::invalid_argument("defaultValue(bool) on a non-Bool item");
-    d->default_value = v;
+    d->default_value = ConfigValue{ v };
     return *this;
 }
 
@@ -273,7 +280,7 @@ ConfigItem& ConfigItem::defaultValue(int v)
         throw std::invalid_argument("defaultValue(int) on a non-Int/Choice item");
     if (d->type == ConfigItemType::Int && !isValidInt(v))
         throw std::invalid_argument("defaultValue(int) is outside the configured range");
-    d->default_value = v;
+    d->default_value = ConfigValue{ v };
     return *this;
 }
 
@@ -285,7 +292,7 @@ ConfigItem& ConfigItem::defaultValue(double v)
         throw std::invalid_argument("defaultValue(double) must be finite");
     if (d->type == ConfigItemType::Double && !isValidDouble(v))
         throw std::invalid_argument("defaultValue(double) is outside the configured range");
-    d->default_value = v;
+    d->default_value = ConfigValue{ v };
     return *this;
 }
 
@@ -301,7 +308,7 @@ ConfigItem& ConfigItem::regularExpression(const String& expression)
             throw std::invalid_argument("regularExpression() requires a valid Qt regular expression");
     }
 
-    if (const auto* value = std::any_cast<String>(&d->default_value);
+    if (const String* value = d->default_value ? std::get_if<String>(&*d->default_value) : nullptr;
         value != nullptr && !matchesString(*value, compiled, d->min_length, d->max_length, d->required))
         throw std::invalid_argument("regularExpression() excludes the configured default");
 
@@ -317,7 +324,7 @@ ConfigItem& ConfigItem::lengthRange(int min, int max)
     if (min < 0 || max < 0 || min > max)
         throw std::invalid_argument("lengthRange() requires non-negative bounds with min <= max");
 
-    if (const auto* value = std::any_cast<String>(&d->default_value);
+    if (const String* value = d->default_value ? std::get_if<String>(&*d->default_value) : nullptr;
         value != nullptr && !matchesString(*value, d->compiled_expression, min, max, d->required))
         throw std::invalid_argument("lengthRange() excludes the configured default");
 
@@ -329,7 +336,7 @@ ConfigItem& ConfigItem::lengthRange(int min, int max)
 ConfigItem& ConfigItem::required(bool on)
 {
     if (d->type == ConfigItemType::String) {
-        if (const auto* value = std::any_cast<String>(&d->default_value);
+        if (const String* value = d->default_value ? std::get_if<String>(&*d->default_value) : nullptr;
             value != nullptr && !matchesString(*value, d->compiled_expression, d->min_length, d->max_length, on))
             throw std::invalid_argument("required() excludes the configured default");
     }
@@ -354,11 +361,11 @@ ConfigItem& ConfigItem::range(double min, double max)
             || max > std::numeric_limits<int>::max()))
         throw std::invalid_argument("range() on an Int item requires int bounds");
     if (d->default_value.has_value()) {
-        if (const auto* value = std::any_cast<int>(&d->default_value)) {
+        if (const auto* value = std::get_if<int>(&*d->default_value)) {
             if (static_cast<double>(*value) < min || static_cast<double>(*value) > max)
                 throw std::invalid_argument("range() excludes the configured default");
         }
-        else if (const auto* value = std::any_cast<double>(&d->default_value)) {
+        else if (const auto* value = std::get_if<double>(&*d->default_value)) {
             if (*value < min || *value > max)
                 throw std::invalid_argument("range() excludes the configured default");
         }
@@ -398,15 +405,12 @@ ConfigItem& ConfigItem::choices(std::initializer_list<const char8_t*> cs)
     return *this;
 }
 
-ConfigItem& ConfigItem::choices(std::initializer_list<std::pair<std::variant<int, double, String>, String>> cs)
+ConfigItem& ConfigItem::choices(std::initializer_list<std::pair<ConfigValue, String>> cs)
 {
     std::vector<ConfigChoice> out;
     out.reserve(cs.size());
     for (const auto& c : cs) {
-        ConfigChoice choice;
-        choice.value       = std::visit([](const auto& v) { return std::any(v); }, c.first);
-        choice.description = c.second;
-        out.push_back(std::move(choice));
+        out.push_back(ConfigChoice{ c.first, c.second });
     }
     d->choices = std::move(out);
     return *this;

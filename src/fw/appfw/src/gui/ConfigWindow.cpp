@@ -1,8 +1,9 @@
 ﻿#include <vine/appfw/gui/ConfigWindow.hpp>
 
-#include <any>
 #include <limits>
 #include <optional>
+#include <type_traits>
+#include <variant>
 #include <vector>
 
 #include <QCheckBox>
@@ -310,15 +311,7 @@ QWidget* makeEditorWidget(ConfigManager* config, const ConfigItem& item)
             idx -= offset;
             if (idx < 0 || static_cast<size_t>(idx) >= choices.size())
                 return;
-            const auto& v = choices[static_cast<size_t>(idx)].value;
-            if (const auto* as_int = std::any_cast<int>(&v))
-                config->setInt(key, *as_int);
-            else if (const auto* as_double = std::any_cast<double>(&v))
-                config->setDouble(key, *as_double);
-            else {
-                const String* as_string = std::any_cast<String>(&v);
-                config->setString(key, as_string != nullptr ? *as_string : String());
-            }
+            config->setValue(key, choices[static_cast<size_t>(idx)].value);
         });
         return e;
     }
@@ -331,24 +324,27 @@ int choiceIndex(const ConfigManager& config, const ConfigItem& item)
 {
     const String& key    = item.key();
     const bool    stored = config.contains(key);
-    if (!stored && !item.isRequired())
-        return 0;
+    if (!stored)
+        return item.isRequired() ? -1 : 0;
     const auto& cs = item.choices();
 
     for (size_t i = 0; i < cs.size(); ++i) {
-        const auto& v = cs[i].value;
-        if (const auto* as_int = std::any_cast<int>(&v)) {
-            if (stored && config.getInt(key, *as_int) == *as_int)
-                return static_cast<int>(i) + (item.isRequired() ? 0 : 1);
-        }
-        else if (const auto* as_double = std::any_cast<double>(&v)) {
-            if (stored && config.getDouble(key, *as_double) == *as_double)
-                return static_cast<int>(i) + (item.isRequired() ? 0 : 1);
-        }
-        else if (const auto* as_string = std::any_cast<String>(&v)) {
-            if (stored && config.getString(key, *as_string) == *as_string)
-                return static_cast<int>(i) + (item.isRequired() ? 0 : 1);
-        }
+        // The stored value of THIS option's type is the question, so a String option cannot match an int setting.
+        const bool matches = std::visit(
+            [&](const auto& option) -> bool {
+                using T = std::decay_t<decltype(option)>;
+                if constexpr (std::is_same_v<T, String>)
+                    return config.getString(key) == option;
+                else if constexpr (std::is_same_v<T, bool>)
+                    return config.getBool(key) == option;
+                else if constexpr (std::is_same_v<T, int>)
+                    return config.getInt(key) == option;
+                else
+                    return config.getDouble(key) == option;
+            },
+            cs[i].value);
+        if (matches)
+            return static_cast<int>(i) + (item.isRequired() ? 0 : 1);
     }
     return -1;
 }
@@ -535,29 +531,19 @@ void ConfigWindow::reset()
         const ConfigItem* item = data->registry->item(editor.key);
         if (item == nullptr)
             continue; // the registry changed after the window was built
-        if (!item->hasDefault()) {
+        const std::optional<ConfigValue> value = item->defaultValue();
+        if (!value) {
             if (!item->isRequired())
                 data->config->remove(item->key());
             continue;
         }
-        switch (item->type()) {
-        case ConfigItemType::String:
-            if (item->defaultString().empty() && !item->isRequired())
-                data->config->remove(item->key());
-            else
-                data->config->setString(item->key(), item->defaultString());
-            break;
-        case ConfigItemType::Bool: data->config->setBool(item->key(), item->defaultBool()); break;
-        case ConfigItemType::Int: data->config->setInt(item->key(), item->defaultInt()); break;
-        case ConfigItemType::Double: data->config->setDouble(item->key(), item->defaultDouble()); break;
-        case ConfigItemType::Choice:
-            switch (item->defaultType()) {
-            case ConfigItemType::Int: data->config->setInt(item->key(), item->defaultInt()); break;
-            case ConfigItemType::Double: data->config->setDouble(item->key(), item->defaultDouble()); break;
-            default: data->config->setString(item->key(), item->defaultString()); break;
-            }
-            break;
+        // An optional String item whose default is empty resets to "not set": storing "" would make the key present
+        // and the panel would then claim a value the user never chose.
+        if (const auto* text = std::get_if<String>(&*value); text != nullptr && text->empty() && !item->isRequired()) {
+            data->config->remove(item->key());
+            continue;
         }
+        data->config->setValue(item->key(), *value);
     }
     refresh();
 }

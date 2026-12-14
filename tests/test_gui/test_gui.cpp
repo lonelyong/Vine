@@ -4094,7 +4094,7 @@ TEST_F(GuiTest, ConfigItem_DefaultTypeCheck)
     // No default set -> hasDefault() false; wrong-type getter throws.
     ConfigItem none(u8"k", u8"K", ConfigItemType::Int);
     EXPECT_FALSE(none.hasDefault());
-    EXPECT_THROW(none.defaultInt(), std::bad_any_cast);
+    EXPECT_THROW(none.defaultInt(), std::bad_optional_access);
 
     // Correct type accepted.
     ConfigItem i(u8"size", u8"大小", ConfigItemType::Int);
@@ -4114,7 +4114,7 @@ TEST_F(GuiTest, ConfigItem_DefaultTypeCheck)
     EXPECT_THROW(ConfigItem(u8"x", u8"X", ConfigItemType::Double).defaultValue(true), std::invalid_argument);
 }
 
-TEST_F(GuiTest, ConfigItem_RangeAny)
+TEST_F(GuiTest, ConfigItem_RangeAndStep)
 {
     using vn::appfw::ConfigItem;
     using vn::appfw::ConfigItemType;
@@ -4124,7 +4124,7 @@ TEST_F(GuiTest, ConfigItem_RangeAny)
     EXPECT_FALSE(none.hasRange());
     EXPECT_TRUE(none.isValidInt(-100));
     EXPECT_FALSE(none.isValidDouble(1.0));
-    EXPECT_THROW(none.minInt(), std::bad_any_cast);
+    EXPECT_THROW(none.minInt(), std::bad_optional_access);
     EXPECT_EQ(none.step(), 1.0);
 
     // Int range with default step, then override.
@@ -4262,7 +4262,7 @@ TEST_F(GuiTest, ConfigItem_TypedChoices)
         .defaultValue(1);
     ASSERT_EQ(i.choices().size(), 3u);
     EXPECT_TRUE(i.choices()[0].description == u8"浅色");
-    EXPECT_EQ(*std::any_cast<int>(&i.choices()[1].value), 1);
+    EXPECT_EQ(std::get<int>(i.choices()[1].value), 1);
     EXPECT_TRUE(i.hasDefault());
     EXPECT_EQ(i.defaultType(), ConfigItemType::Int);
     EXPECT_EQ(i.defaultInt(), 1);
@@ -4274,7 +4274,7 @@ TEST_F(GuiTest, ConfigItem_TypedChoices)
       { 14.0, u8"中" }
     });
     ASSERT_EQ(d.choices().size(), 2u);
-    EXPECT_EQ(*std::any_cast<double>(&d.choices()[1].value), 14.0);
+    EXPECT_EQ(std::get<double>(d.choices()[1].value), 14.0);
 
     // String-valued choices (value + description).
     ConfigItem s(u8"enc", u8"编码", ConfigItemType::Choice);
@@ -4282,7 +4282,7 @@ TEST_F(GuiTest, ConfigItem_TypedChoices)
       { u8"utf8", u8"UTF-8" },
       { u8"gbk",  u8"GBK"   }
     });
-    EXPECT_TRUE(*std::any_cast<String>(&s.choices()[0].value) == u8"utf8");
+    EXPECT_TRUE(std::get<String>(s.choices()[0].value) == u8"utf8");
     EXPECT_TRUE(s.choices()[0].description == u8"UTF-8");
 }
 

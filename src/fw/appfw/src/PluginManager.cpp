@@ -3181,10 +3181,10 @@ std::vector<CommandInfo> PluginManager::commandInfosForPlugin(const String& name
     return instance ? instance->commandInfos() : std::vector<CommandInfo>{};
 }
 
-std::vector<const ConfigItem*> PluginManager::configItemsForPlugin(const String& name) const
+std::vector<raw_ptr<const ConfigItem>> PluginManager::configItemsForPlugin(const String& name) const
 {
     auto* instance = plugin(name);
-    return instance ? instance->configItems() : std::vector<const ConfigItem*>{};
+    return instance ? instance->configItems() : std::vector<raw_ptr<const ConfigItem>>{};
 }
 
 VN_APPFW_NS_END

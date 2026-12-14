@@ -688,7 +688,7 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return The plugin's config items (may be empty).
      */
-    [[nodiscard]] std::vector<const ConfigItem*> configItemsForPlugin(const String& name) const;
+    [[nodiscard]] std::vector<raw_ptr<const ConfigItem>> configItemsForPlugin(const String& name) const;
 
     /**
      * @brief Returns the effective enabled state of a plugin.

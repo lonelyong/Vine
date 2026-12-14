@@ -39,7 +39,7 @@ class VN_APPFW_API CommandExecutingEventArgs : public EventArgs {
      * @param command   Command that is about to execute; must outlive the notification.
      * @param arguments Arguments the execution carries; copied into the notification.
      */
-    explicit CommandExecutingEventArgs(Command* command, const CommandArguments& arguments);
+    explicit CommandExecutingEventArgs(raw_ptr<Command> command, const CommandArguments& arguments);
 
   public:
     /**
@@ -57,7 +57,7 @@ class VN_APPFW_API CommandExecutingEventArgs : public EventArgs {
     const CommandArguments& arguments() const;
 
   private:
-    Command* command_;
+    raw_ptr<Command> command_;
 
     /// Copied, not referenced: a handler may keep it after the notification returns.
     CommandArguments arguments_;
@@ -84,7 +84,7 @@ class VN_APPFW_API CommandExecutedEventArgs : public EventArgs {
      * @param result    Execution outcome; referenced, not copied, and valid for the notification only.
      * @param arguments Arguments the execution carried; copied into the notification.
      */
-    explicit CommandExecutedEventArgs(Command* command, const CommandResult& result, const CommandArguments& arguments);
+    explicit CommandExecutedEventArgs(raw_ptr<Command> command, const CommandResult& result, const CommandArguments& arguments);
 
   public:
     /**
@@ -109,10 +109,10 @@ class VN_APPFW_API CommandExecutedEventArgs : public EventArgs {
     const CommandArguments& arguments() const;
 
   private:
-    Command* command_;
+    raw_ptr<Command> command_;
 
     /// Result owned by the manager for the duration of the notification.
-    const CommandResult* result_;
+    raw_ptr<const CommandResult> result_;
 
     /// Copied, so a handler pairing executing/executed sees the same arguments both times.
     CommandArguments arguments_;
@@ -225,7 +225,7 @@ class VN_APPFW_API CommandManager {
      *
      * @param app Hosting application; borrowed, and it must outlive the manager.
      */
-    explicit CommandManager(Application* app);
+    explicit CommandManager(raw_ptr<Application> app);
     /**
      * @brief Destroys the manager; live chains must be drained first (cancelAllAndWait()).
      */
@@ -345,13 +345,13 @@ class VN_APPFW_API CommandManager {
      * @return The execution outcome; Failed when the command's name is registered
      *         and disabled, so this entry point cannot bypass setCommandEnabled().
      */
-    CommandResult executeCommandAndWait(Command* command, const CommandTarget& target = {});
+    CommandResult executeCommandAndWait(raw_ptr<Command> command, const CommandTarget& target = {});
 
     /**
      * @brief Starts a registered command by name, blocking until it finishes.
      *
      * Creates a fresh instance through the registered factory and runs it as a
-     * top-level command, exactly like executeCommandAndWait(Command*): own chain,
+     * top-level command, exactly like executeCommandAndWait(raw_ptr<Command>): own chain,
      * subject to the serialization gate, caller blocked.
      *
      * @param name Registered command name.
@@ -398,15 +398,15 @@ class VN_APPFW_API CommandManager {
      *         is registered and disabled, so this entry point cannot bypass
      *         setCommandEnabled().
      */
-    vn::async::Task<CommandResult> executeCommandAsync(Command* command, const CommandTarget& target = {});
+    vn::async::Task<CommandResult> executeCommandAsync(raw_ptr<Command> command, const CommandTarget& target = {});
 
     /**
      * @brief Executes a command the caller hands over, asynchronously.
      *
      * @details
-     * - The owning shape of executeCommandAsync(Command*): the task's frame owns the instance, so a caller that built
-     *   the command on the spot does not have to outlive the execution - abandoning the task destroys it without
-     *   running anything.
+     * - The owning shape of executeCommandAsync(raw_ptr<Command>): the task's frame owns the instance, so a caller
+     *   that built the command on the spot does not have to outlive the execution - abandoning the task destroys it
+     *   without running anything.
      * - Same execution path otherwise: own chain, the serialization gate, and the disabled-instance rule.
      *
      * @param command Command to execute; null is refused with `Failed` rather than run.
@@ -418,7 +418,7 @@ class VN_APPFW_API CommandManager {
     /**
      * @brief Executes a registered command by name asynchronously.
      *
-     * Same as executeCommandAsync(Command*) with the instance created through
+     * Same as executeCommandAsync(raw_ptr<Command>) with the instance created through
      * the registered factory. The returned task owns a copy of the name, so it stays
      * valid until it is awaited even when the argument was a temporary.
      *

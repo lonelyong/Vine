@@ -11,6 +11,7 @@
 #include <utility>
 
 #include <vine/Object.hpp>
+#include <vine/raw_ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -199,7 +200,7 @@ class VN_APPFW_API EventBus {
      * @param dispatcher Main-thread marshaller, or nullptr for a bus that always
      *                   delivers on the publishing thread; must outlive the bus.
      */
-    explicit EventBus(MainThreadDispatcher* dispatcher = nullptr);
+    explicit EventBus(raw_ptr<MainThreadDispatcher> dispatcher = nullptr);
 
     /**
      * @brief Stops the bus and waits for the calls that are still inside.
@@ -362,7 +363,7 @@ class VN_APPFW_API EventBus {
     struct Impl;
 
     std::unique_ptr<Impl>       d;
-    MainThreadDispatcher* const dispatcher_;
+    raw_ptr<MainThreadDispatcher> const dispatcher_;
 };
 
 template <TypeDescribed TEvent>

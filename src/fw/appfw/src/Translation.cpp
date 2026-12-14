@@ -84,16 +84,14 @@ const String& languageConfigKey()
 
 ConfigItem languageConfigItem()
 {
-    using Value = std::variant<int, double, String>;
-
     // The context is a literal here on purpose: lupdate extracts a translate() call only when it can read the context,
     // so a constant (kFrameworkContext) would leave these texts out of the catalog while the call still compiled.
     ConfigItem item(languageConfigKey(), translate("appfw", "UI language"), ConfigItemType::Choice);
     item.description(translate("appfw", "Choose the UI language; it is loaded once at startup"))
         .choices({
-          { Value(String(kLanguageSystem)), translate("appfw", "Follow the system") },
-          { Value(String(u8"zh_CN")),       translate("appfw", "Chinese")           },
-          { Value(String(u8"en")),          translate("appfw", "English")           }
+          { String(kLanguageSystem), translate("appfw", "Follow the system") },
+          { String(u8"zh_CN"),       translate("appfw", "Chinese")            },
+          { String(u8"en"),          translate("appfw", "English")            }
     })
         .defaultValue(kLanguageSystem)
         .restartRequired(true);

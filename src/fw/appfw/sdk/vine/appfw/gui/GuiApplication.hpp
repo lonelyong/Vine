@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <cstdint>
+#include <memory>
 
 #include <vine/appfw/Application.hpp>
 
@@ -164,7 +165,7 @@ class VN_APPFW_API GuiApplication : public Application {
     Signal<Theme> theme_changed;
 
   protected:
-    UserIO* createUserIO() override;
+    std::unique_ptr<UserIO> createUserIO() override;
 
     /**
      * @brief Phase three of the boot: takes the startup frame away and shows the main window for the first time.

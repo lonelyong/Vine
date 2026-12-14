@@ -38,7 +38,7 @@ VN_APPFW_NS_BEGIN
 namespace
 {
 
-using ConfigValue = std::variant<std::monostate, String, bool, int, double, std::vector<String>, std::vector<bool>, std::vector<int>, std::vector<double>>;
+using StoredValue = std::variant<std::monostate, String, bool, int, double, std::vector<String>, std::vector<bool>, std::vector<int>, std::vector<double>>;
 
 // Qt's text types and the framework's text are converted by the one implementation in TextConversion.hpp; this file
 // same names so a reader sees one vocabulary here and in the CLI and the JSON documents.
@@ -118,7 +118,7 @@ void warnInvalidJsonEntry(const String& key, const QString& type)
 // that normalizes a value back to the one already stored would otherwise loop
 // through its own change event.
 template <typename T>
-bool assignValue(std::map<String, ConfigValue>& values, const String& key, T&& value)
+bool assignValue(std::map<String, StoredValue>& values, const String& key, T&& value)
 {
     using V       = std::remove_cvref_t<T>;
     const auto it = values.find(key);
@@ -135,7 +135,7 @@ bool assignValue(std::map<String, ConfigValue>& values, const String& key, T&& v
 
 // Reads a value, falling back to def when the key is absent or holds another type.
 template <typename T>
-T readValue(const std::map<String, ConfigValue>& values, const String& key, const T& def)
+T readValue(const std::map<String, StoredValue>& values, const String& key, const T& def)
 {
     const auto it = values.find(key);
     if (it == values.end())
@@ -145,7 +145,7 @@ T readValue(const std::map<String, ConfigValue>& values, const String& key, cons
 }
 
 template <typename T>
-std::optional<T> readOptionalValue(const std::map<String, ConfigValue>& values, const String& key)
+std::optional<T> readOptionalValue(const std::map<String, StoredValue>& values, const String& key)
 {
     const auto it = values.find(key);
     if (it == values.end())
@@ -163,33 +163,22 @@ const ConfigItem* registeredConfigItem(const ConfigManager& manager, const Strin
     return registry != nullptr ? registry->item(key) : nullptr;
 }
 
+// Reads the registered item's default when it is a T, and nothing otherwise.
+//
+// The default's own alternative is the whole rule: a setter refuses a default that does not fit the item's type, so a
+// second comparison against the item type could only repeat an answer already guaranteed when the item was built.
 template <typename T>
 std::optional<T> configItemDefault(const ConfigManager& manager, const String& key)
 {
     const ConfigItem* item = registeredConfigItem(manager, key);
-    if (item == nullptr || !item->hasDefault())
+    if (item == nullptr)
         return std::nullopt;
 
-    if constexpr (std::is_same_v<T, String>) {
-        if ((item->type() == ConfigItemType::String || item->type() == ConfigItemType::Choice)
-            && item->defaultType() == ConfigItemType::String)
-            return item->defaultString();
-    }
-    else if constexpr (std::is_same_v<T, bool>) {
-        if (item->type() == ConfigItemType::Bool)
-            return item->defaultBool();
-    }
-    else if constexpr (std::is_same_v<T, int>) {
-        if ((item->type() == ConfigItemType::Int || item->type() == ConfigItemType::Choice)
-            && item->defaultType() == ConfigItemType::Int)
-            return item->defaultInt();
-    }
-    else if constexpr (std::is_same_v<T, double>) {
-        if ((item->type() == ConfigItemType::Double || item->type() == ConfigItemType::Choice)
-            && item->defaultType() == ConfigItemType::Double)
-            return item->defaultDouble();
-    }
-    return std::nullopt;
+    const std::optional<ConfigValue> value = item->defaultValue();
+    if (!value)
+        return std::nullopt;
+    const auto* stored = std::get_if<T>(&*value);
+    return stored != nullptr ? std::optional<T>(*stored) : std::nullopt;
 }
 
 // Notifies subscribers that a key changed.
@@ -222,7 +211,7 @@ QJsonObject insertNested(QJsonObject obj, const QStringList& path, const QJsonOb
 //
 // Entries that do not follow that shape are reported and skipped: a typo in a
 // hand-edited file must not drop a setting without a trace.
-void flattenJson(const QJsonObject& obj, const QString& prefix, std::map<String, ConfigValue>& out)
+void flattenJson(const QJsonObject& obj, const QString& prefix, std::map<String, StoredValue>& out)
 {
     for (auto it = obj.begin(); it != obj.end(); ++it) {
         const QString    name = it.key();
@@ -350,12 +339,12 @@ const String& ConfigChangedEventArgs::key() const
 }
 
 struct ConfigManager::Impl {
-    std::map<String, ConfigValue> values;
+    std::map<String, StoredValue> values;
     std::shared_mutex             mutex;
 };
 
 struct ConfigSnapshot::Impl {
-    std::map<String, ConfigValue> values;
+    std::map<String, StoredValue> values;
 };
 
 ConfigSnapshot::ConfigSnapshot()
@@ -640,6 +629,25 @@ std::vector<double> ConfigManager::getDoubleArray(const String& key) const
     return readValue<std::vector<double>>(d->values, key, {});
 }
 
+void ConfigManager::setValue(const String& key, const ConfigValue& value)
+{
+    // The alternative IS the choice of setter: no cast, and the last branch names String so that a fifth alternative
+    // added to ConfigValue becomes a compile error here instead of a write that silently stores nothing.
+    std::visit(
+        [this, &key](const auto& v) {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, bool>)
+                setBool(key, v);
+            else if constexpr (std::is_same_v<T, int>)
+                setInt(key, v);
+            else if constexpr (std::is_same_v<T, double>)
+                setDouble(key, v);
+            else
+                setString(key, v);
+        },
+        value);
+}
+
 String ConfigManager::toJson() const
 {
     std::shared_lock lock(d->mutex);
@@ -710,7 +718,7 @@ bool ConfigManager::loadJson(const String& json)
 
     // Expand nested objects into dotted keys on a local map, then swap it in
     // under the lock so parsing never holds the mutex.
-    std::map<String, ConfigValue> parsed;
+    std::map<String, StoredValue> parsed;
     flattenJson(doc.object(), QString(), parsed);
     bool replaced = false;
     {

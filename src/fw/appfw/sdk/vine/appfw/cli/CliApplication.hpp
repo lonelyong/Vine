@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include <vine/appfw/appfw_global.hpp>
 
 #include <vine/async/Task.hpp>
@@ -100,7 +102,7 @@ class VN_APPFW_API CliApplication : public Application
 
   protected:
     vn::async::Task<void> started() override;
-    UserIO*               createUserIO() override;
+    std::unique_ptr<UserIO> createUserIO() override;
 };
 
 VN_APPFW_NS_END

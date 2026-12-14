@@ -9,6 +9,8 @@
 #include <vine/Events.hpp>
 #include <vine/String.hpp>
 
+#include "ConfigValue.hpp"
+
 VN_APPFW_NS_BEGIN
 
 class ConfigSnapshot;
@@ -42,7 +44,10 @@ class VN_APPFW_API ConfigChangedEventArgs : public EventArgs {
  *
  * @note Typed accessors keep the get/set prefix (getString/getInt/setString/...):
  * the bare type names (int/bool/double) are keywords and cannot be method names,
- * and the getter/setter pair shares the key parameter.
+ * and the getter/setter pair shares the key parameter. setValue() is the one write
+ * whose value's type is a runtime fact (a choice's option); there is no generic
+ * getter, because the caller's type is what decides which stored value answers -
+ * getString() ignores a stored int instead of guessing one.
  * @note This is a concrete manager, not a base class: it has no virtual member and no override point, so a host that
  * wants different storage behaviour composes it instead of deriving from it.
  * @note Scalar getters return the stored value, or the matching ConfigItem
@@ -178,6 +183,21 @@ class VN_APPFW_API ConfigManager {
      */
     void                setDoubleArray(const String& key, const std::vector<double>& values);
     std::vector<double> getDoubleArray(const String& key) const;
+
+    /**
+     * @brief Stores one scalar value, choosing the typed setter its alternative names.
+     *
+     * @details
+     * - This is the write for a value whose type is a RUNTIME fact - a choice's selected option is the case it
+     *   exists for; code that knows the type calls setString()/setBool()/setInt()/setDouble() directly.
+     * - The rules are the typed setters': an empty key and a non-finite double are refused, and changed fires only
+     *   when the value actually changed.
+     * - A ConfigValue names a scalar; the arrays keep their own setters.
+     *
+     * @param key   Configuration key.
+     * @param value Value to store; its alternative selects the setter.
+     */
+    void setValue(const String& key, const ConfigValue& value);
 
   public:
     /**

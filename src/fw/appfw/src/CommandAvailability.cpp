@@ -18,7 +18,7 @@ String CommandAvailabilityContext::documentTypeId() const
     return target.document != nullptr ? target.document->typeId() : String();
 }
 
-CommandAvailabilityContext makeCommandAvailabilityContext(Application* application, const CommandTarget& target)
+CommandAvailabilityContext makeCommandAvailabilityContext(raw_ptr<Application> application, const CommandTarget& target)
 {
     CommandAvailabilityContext context;
     context.application = application;

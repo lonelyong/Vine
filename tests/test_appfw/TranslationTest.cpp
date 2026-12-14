@@ -166,9 +166,9 @@ TEST(TranslationTest, TheLanguageItemDescribesAChoiceWithTheSystemDefault)
     // 三个选项的值就是 resolveLanguageTag() 认得的取值；显示文字随语言变，值不变。
     const auto& choices = item.choices();
     ASSERT_EQ(choices.size(), 3u);
-    EXPECT_EQ(std::any_cast<vn::String>(choices.at(0).value), vn::String(vn::appfw::kLanguageSystem));
-    EXPECT_EQ(std::any_cast<vn::String>(choices.at(1).value), vn::String(u8"zh_CN"));
-    EXPECT_EQ(std::any_cast<vn::String>(choices.at(2).value), vn::String(u8"en"));
+    EXPECT_EQ(std::get<vn::String>(choices.at(0).value), vn::String(vn::appfw::kLanguageSystem));
+    EXPECT_EQ(std::get<vn::String>(choices.at(1).value), vn::String(u8"zh_CN"));
+    EXPECT_EQ(std::get<vn::String>(choices.at(2).value), vn::String(u8"en"));
     EXPECT_FALSE(choices.at(2).description.empty());
 }
 
