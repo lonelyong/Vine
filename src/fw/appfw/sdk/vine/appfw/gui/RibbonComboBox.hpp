@@ -23,12 +23,12 @@ VN_APPFWGUI_NS_BEGIN
  * - AN ITEM IS A LABEL, AN OPTIONAL ICON AND A STABLE ID. The label is presentation (translated, may change); the
  *   icon is presentation too, and either may be omitted; the id is what the caller reads back, so a consumer does not
  *   depend on the item order, on a title or on an icon. `findId()` resolves an id to its index.
- * - `selectionChanged` STATES A USER CHOICE (click or keyboard). `addItem()`, `clearItems()` and `setCurrentIndex()`
+ * - `selection_changed` STATES A USER CHOICE (click or keyboard). `addItem()`, `clearItems()` and `setCurrentIndex()`
  *   are the PROGRAMMATIC writes and never raise it, so a control that mirrors some state into the combo cannot feed
  *   its own change back as if the user had picked it.
  *
  * @note The combo is a VALUE control, not a command: it carries no command name and runs nothing on selection. A
- *       host that wants a pick to run a command connects `selectionChanged` and calls the command itself.
+ *       host that wants a pick to run a command connects `selection_changed` and calls the command itself.
  */
 class VN_APPFW_API RibbonComboBox : public Control {
     VN_OBJECT_META_DECL
@@ -67,7 +67,7 @@ class VN_APPFW_API RibbonComboBox : public Control {
      */
     void addItem(const Icon& icon, const String& text, const String& id = String());
 
-    /** @brief Removes every entry (and sets the current index to -1) without raising `selectionChanged`. */
+    /** @brief Removes every entry (and sets the current index to -1) without raising `selection_changed`. */
     void clearItems();
 
     /**
@@ -120,7 +120,7 @@ class VN_APPFW_API RibbonComboBox : public Control {
      * @brief Selects an entry programmatically.
      *
      * @details
-     * - This is the MIRROR write: it does not raise `selectionChanged` (see the class note), so a control that shows
+     * - This is the MIRROR write: it does not raise `selection_changed` (see the class note), so a control that shows
      *   external state can update itself without reporting a user choice back to the state's owner.
      *
      * @param index Entry index; -1 clears the selection, and an out-of-range value behaves like -1.
@@ -150,7 +150,7 @@ class VN_APPFW_API RibbonComboBox : public Control {
 
   public:
     /// A user selection (click or keyboard); programmatic writes never raise it (see the class note).
-    Event<RibbonComboBox, EventArgs> selectionChanged;
+    Event<RibbonComboBox, EventArgs> selection_changed;
 
   private:
     struct Impl;

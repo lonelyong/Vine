@@ -763,7 +763,7 @@ void ConsolePanel::Impl::onEscape()
         clearCompletion();
         return;
     }
-    panel->escapePressed.trigger();
+    panel->escape_pressed.trigger();
 }
 
 void ConsolePanel::Impl::onReturnPressed()
@@ -779,7 +779,7 @@ void ConsolePanel::Impl::onReturnPressed()
     if (!answering) {
         history.add(text);
     }
-    panel->lineEntered.trigger(text);
+    panel->line_entered.trigger(text);
 }
 
 void ConsolePanel::Impl::onHistoryUp()

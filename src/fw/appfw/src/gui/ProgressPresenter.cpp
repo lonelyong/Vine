@@ -201,7 +201,7 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
     data->background_button->setObjectName(QStringLiteral("progressBackground"));
     data->background_button->setVisible(false);
     // A badge, not a command button: flat, frameless, and it only SAYS how many operations run beside the bar.
-    // Clicking it asks the shell for the list that names them (tasksRequested), which is why it is a button at all.
+    // Clicking it asks the shell for the list that names them (tasks_requested), which is why it is a button at all.
     data->background_button->setFlat(true);
     data->background_button->setCursor(Qt::PointingHandCursor);
     layout->addWidget(data->background_button);
@@ -224,7 +224,7 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
     // keeps the same rule for every other item appfw creates).
     QObject::connect(data->background_button, &QPushButton::clicked, root, [data] {
         EventArgs args;
-        data->self->tasksRequested.trigger(*data->self, args);
+        data->self->tasks_requested.trigger(*data->self, args);
     });
 
     data->timer = new QTimer(root);

@@ -26,7 +26,7 @@ namespace robotstudio
 void PanelBase::follow(vn::appfw::DocumentManager& documents, vn::appfw::gui::MainWindow& window)
 {
     window_ = &window;
-    current_connection_ = documents.currentChanged.connect(
+    current_connection_ = documents.current_changed.connect(
       [this](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs&) { setDocument(owner.current()); });
     setDocument(documents.current());
 }

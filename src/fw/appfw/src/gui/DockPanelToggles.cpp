@@ -34,7 +34,7 @@ DockPanelToggles::DockPanelToggles(RibbonGroup& group, std::span<DockPanel* cons
         // The check state has ONE owner: the panel announces every transition it makes - including its own close
         // button - and this subscription mirrors it. Setting it here as well would be a second answer that can
         // disagree with the window.
-        on_screen_.push_back(panel->onScreenChanged.connect(
+        on_screen_.push_back(panel->on_screen_changed.connect(
           [panel, button](DockPanel&, EventArgs&) { button->setChecked(panel->isOnScreen()); }));
 
         group.addButton(button);

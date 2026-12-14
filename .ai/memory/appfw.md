@@ -866,6 +866,17 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `.refusal()` / `.isRemoved()`; `PluginLifecycleTest.InstallWritesRegistrationFile` pins the success path and the
   refusal kinds, and `PluginLifecycleTest.InstallIdFollowsTheNameOrTheStem` pins `InvalidId` on the uninstall side.
 
+## Signal members are fields, so snake_case (2026-12-14)
+
+- Public `Signal`/`Event` members now follow the field rule: `commands_changed`, `availability_changed`,
+  `current_changed`, `on_screen_changed`, `line_entered`, `escape_pressed`, `selection_changed`, `tasks_requested`.
+  Single-word members keep their spelling (`executing`, `executed`, `opened`, `closed`, `clicked`, `triggered`,
+  `changed`, `first_paint`). The GUI module already used `<property>_changed`; the rest caught up.
+- No plugin ABI bump: a signal member's NAME is source-level; its layout is unchanged, so an existing binary keeps the
+  offset, but every plugin is rebuilt to compile the new spelling. `CommandManager`/`DocumentManager`/`DockPanel`/
+  `ConsolePanel`/`RibbonComboBox`/`ProgressPresenter` are the renamed declarations.
+
+
 
 
 

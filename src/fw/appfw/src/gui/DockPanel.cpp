@@ -298,7 +298,7 @@ bool DockPanel::isOnScreen() const
 void DockPanel::announceOnScreen()
 {
     EventArgs args;
-    onScreenChanged.trigger(*this, args);
+    on_screen_changed.trigger(*this, args);
 }
 
 DockAreas DockPanel::liveSide() const

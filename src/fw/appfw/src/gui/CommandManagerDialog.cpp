@@ -64,7 +64,7 @@ struct CommandManagerDialog::Impl : public WindowData {
     QTableWidget*              table         = nullptr;
     QPushButton*               toggle_btn    = nullptr;
     QLabel*                    message_label = nullptr;
-    /// Connection on the manager's commandsChanged(), dropped by the destructor.
+    /// Connection on the manager's commands_changed(), dropped by the destructor.
     vn::Connection commands_handler{};
 
     /**
@@ -148,7 +148,7 @@ CommandManagerDialog::CommandManagerDialog(vn::appfw::CommandManager* manager)
     // set, while the rows are widgets - so off the application thread it is posted, and the queued call checks the
     // dialog is still there (it captures the widget, not the Impl).
     if (data->manager != nullptr) {
-        data->commands_handler = data->manager->commandsChanged.connect([this](vn::appfw::CommandManager&, vn::EventArgs&) {
+        data->commands_handler = data->manager->commands_changed.connect([this](vn::appfw::CommandManager&, vn::EventArgs&) {
             if (MainThreadDispatcher::isMainThread()) {
                 refresh();
                 return;
@@ -273,7 +273,7 @@ void CommandManagerDialog::toggleSelectedEnabled()
         return;
     }
 
-    // Taken out of the table before the manager is touched: setCommandEnabled() fires commandsChanged(), the dialog
+    // Taken out of the table before the manager is touched: setCommandEnabled() fires commands_changed(), the dialog
     // refreshes itself from it, and every item of the old rows - this one included - is gone by the time it returns.
     const String  name  = nameOfItem(name_item);
     const QString label = name_item->text();

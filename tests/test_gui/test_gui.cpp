@@ -5031,7 +5031,7 @@ TEST_F(GuiTest, DockPanel_TheCloseButtonHidesThePanel)
 TEST_F(GuiTest, DockPanel_OnScreenChangedFollowsThePanel)
 {
     int fired = 0;
-    auto connection = panelLeft->onScreenChanged.connect(
+    auto connection = panelLeft->on_screen_changed.connect(
       [&fired](guifw::DockPanel&, vn::EventArgs&) { ++fired; });
 
     panelLeft->collapse();
@@ -6585,7 +6585,7 @@ TEST(ProgressPresenterTest, BackgroundBadgeReportsItsActivation)
     guifw::ProgressPresenter presenter;
 
     int  asked      = 0;
-    auto connection = presenter.tasksRequested.connect([&asked](guifw::ProgressPresenter&, vn::EventArgs&) { ++asked; });
+    auto connection = presenter.tasks_requested.connect([&asked](guifw::ProgressPresenter&, vn::EventArgs&) { ++asked; });
 
     auto* badge  = presenter.impl<QWidget>()->findChild<QPushButton*>(QStringLiteral("progressBackground"));
     auto* bar    = presenter.impl<QWidget>()->findChild<QProgressBar*>(QStringLiteral("progressBar"));
@@ -8535,7 +8535,7 @@ TEST_F(GuiTest, CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld)
     ASSERT_TRUE(cm->registerCommand<DummyCommand>(free_name));
 
     int availability_changes = 0;
-    auto connection = cm->availabilityChanged.connect([&availability_changes](vn::appfw::CommandManager&, vn::EventArgs&) { ++availability_changes; });
+    auto connection = cm->availability_changed.connect([&availability_changes](vn::appfw::CommandManager&, vn::EventArgs&) { ++availability_changes; });
 
     DocumentSlotHoldCommand::s_release.reset();
     DocumentSlotHoldCommand::s_runs = 0;
@@ -8868,7 +8868,7 @@ TEST_F(GuiTest, CommandManager_AvailabilityChangedBracketsTheBusyInterval)
     ASSERT_TRUE(cm->registerCommand<LongCommand>(name)); // LongRunning, no document target: it takes the slot
 
     std::atomic<int> fired{ 0 };
-    auto             connection = cm->availabilityChanged.connect([&fired](vn::appfw::CommandManager&, vn::EventArgs&) { fired.fetch_add(1); });
+    auto             connection = cm->availability_changed.connect([&fired](vn::appfw::CommandManager&, vn::EventArgs&) { fired.fetch_add(1); });
 
     EXPECT_EQ(cm->executeCommandAndWait(name).status(), vn::appfw::CommandStatus::Success);
     EXPECT_EQ(fired.load(), 2) << "claim and release, one announcement each";
@@ -8901,7 +8901,7 @@ TEST_F(GuiTest, CommandItemsRecoverWhenTheBootHostLeavesTheForeground)
     EXPECT_FALSE(cm->commandAvailability(name, context).isAvailable());
 
     int  fired      = 0;
-    auto connection = cm->availabilityChanged.connect([&fired](vn::appfw::CommandManager&, vn::EventArgs&) { ++fired; });
+    auto connection = cm->availability_changed.connect([&fired](vn::appfw::CommandManager&, vn::EventArgs&) { ++fired; });
 
     boot.reset(); // 上报口被销毁：前台宿主离开栈（endStartupProgress() 走的就是这一步）
     EXPECT_EQ(fired, 1) << "启动那一半的变化只宣布一次";
@@ -12262,12 +12262,12 @@ TEST(UserIOTest, FileReadValidatesAndKeepsTheRejectedTextInTheLine)
     pump_until([&] { return panel.impl<QWidget>()->findChild<QPlainTextEdit*>()->toPlainText().contains(u8"网格（.stl）> "); });
 
     // 后缀不符：一行原因 + 原文留在输入行里，读仍在等。
-    panel.lineEntered.trigger(pathText(notes));
+    panel.line_entered.trigger(pathText(notes));
     pump_until([&] { return input->text().contains(QStringLiteral("notes.txt")); });
     EXPECT_FALSE(picked.has_value()) << "拒绝的输入不能让读结束";
 
     // 合法输入：原样给出，命令读到的是同一个路径。
-    panel.lineEntered.trigger(pathText(stl));
+    panel.line_entered.trigger(pathText(stl));
     runner.join();
     ASSERT_TRUE(picked.has_value());
     EXPECT_EQ(*picked, stl);
@@ -12310,7 +12310,7 @@ TEST(UserIOTest, MultipleFileReadTakesOneSemicolonSeparatedLine)
 
     pump_until([&] { return output->toPlainText().contains(u8"多个用 ; 分隔"); });
 
-    panel.lineEntered.trigger(pathText(one) + u8";" + pathText(two));
+    panel.line_entered.trigger(pathText(one) + u8";" + pathText(two));
     runner.join();
     ASSERT_TRUE(picked.has_value());
     ASSERT_EQ(picked->size(), 2u);
@@ -12449,7 +12449,7 @@ TEST(UserIOTest, PickingFilesFillsTheLineWithoutSubmitting)
     EXPECT_FALSE(picked.has_value());
 
     // 回车提交：走的是与手打完全同一条校验路径。
-    panel.lineEntered.trigger(fromQString(input->text()));
+    panel.line_entered.trigger(fromQString(input->text()));
     runner.join();
     ASSERT_TRUE(picked.has_value());
     ASSERT_EQ(picked->size(), 2u);
@@ -12643,7 +12643,7 @@ TEST(UserIOTest, IntReadKeepsItsValueAndRepromptsOnOverflow)
     IntReadCommand::s_value.reset();
     cm->executeDetached(name);
     wait_for(u8"n> ");
-    panel.lineEntered.trigger(vn::String(u8"1000"));
+    panel.line_entered.trigger(vn::String(u8"1000"));
     while (cm->historyCount() < 1 && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -12656,12 +12656,12 @@ TEST(UserIOTest, IntReadKeepsItsValueAndRepromptsOnOverflow)
     IntReadCommand::s_value.reset();
     cm->executeDetached(name);
     wait_for(u8"n> ");
-    panel.lineEntered.trigger(vn::String(u8"99999999999"));
+    panel.line_entered.trigger(vn::String(u8"99999999999"));
     EXPECT_TRUE(app->mainThreadDispatcher()->deliverPostedCalls());
     EXPECT_TRUE(output->toPlainText().contains(u8"请输入整数")) << "超出 int 的文本要重新提示";
     EXPECT_EQ(cm->historyCount(), 0) << "重新提示后读仍在等待";
 
-    panel.lineEntered.trigger(vn::String(u8"42"));
+    panel.line_entered.trigger(vn::String(u8"42"));
     while (cm->historyCount() < 1 && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -12691,7 +12691,7 @@ TEST(UserIOTest, RebindingTheConsoleDoesNotRunALineTwice)
     ASSERT_TRUE(cm->registerCommand<ThrowingCommand>(name));
     cm->clearHistory();
 
-    panel.lineEntered.trigger(name);
+    panel.line_entered.trigger(name);
 
     // 每条执行的命令都会记一条历史，因此历史条数就是执行次数。
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -12730,7 +12730,7 @@ TEST(UserIOTest, NotApplicableTypedInTheConsoleIsAHintNotAnError)
     const auto run_once = [&] {
         cm->clearHistory();
         NotApplicableCommand::s_runs = 0;
-        panel.lineEntered.trigger(name);
+        panel.line_entered.trigger(name);
         while (cm->historyCount() < 1 && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
@@ -12803,11 +12803,11 @@ TEST(UserIOTest, HelpAnswersTheGeneratedUsageOnTheConsole)
         }
     };
 
-    panel.lineEntered.trigger(vn::String(u8"help dummy"));
+    panel.line_entered.trigger(vn::String(u8"help dummy"));
     wait_for_count(QStringLiteral("usage: dummy"), 1);
 
     // 命名入口的同一条规则：第一个参数就是 --help。
-    panel.lineEntered.trigger(vn::String(u8"dummy --help"));
+    panel.line_entered.trigger(vn::String(u8"dummy --help"));
     wait_for_count(QStringLiteral("usage: dummy"), 2);
 
     EXPECT_EQ(cm->historyCount(), 0) << "help 是查询，不进入执行历史";
@@ -12826,7 +12826,7 @@ TEST(UserIOTest, CommandsChangedReportsRegistryAndAliasEdits)
     ASSERT_NE(cm, nullptr);
 
     int  changes = 0;
-    auto handler = cm->commandsChanged.connect([&changes](vn::appfw::CommandManager&, vn::EventArgs&) { ++changes; });
+    auto handler = cm->commands_changed.connect([&changes](vn::appfw::CommandManager&, vn::EventArgs&) { ++changes; });
 
     const auto name = vn::String(u8"changedProbe");
     EXPECT_FALSE(cm->unregisterCommand(name)) << "未注册的名字取消失败";
@@ -12921,7 +12921,7 @@ TEST(UserIOTest, ConsoleTabCompletesTheCommandIntoTheLine)
     panel.setCommandEntries({ alpha, beta });
 
     vn::String entered;
-    auto handler = panel.lineEntered.connect([&entered](const vn::String& text) { entered = text; });
+    auto handler = panel.line_entered.connect([&entered](const vn::String& text) { entered = text; });
 
     const auto press = [input](int key) {
         QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
@@ -12957,9 +12957,9 @@ TEST(UserIOTest, EscapeClosesThePopupAndTabStillCompletes)
     panel.setCommandEntries({ alpha });
 
     vn::String entered;
-    auto       entered_handler = panel.lineEntered.connect([&entered](const vn::String& text) { entered = text; });
+    auto       entered_handler = panel.line_entered.connect([&entered](const vn::String& text) { entered = text; });
     int        escapes         = 0;
-    auto       escape_handler  = panel.escapePressed.connect([&escapes] { ++escapes; });
+    auto       escape_handler  = panel.escape_pressed.connect([&escapes] { ++escapes; });
 
     const auto press = [input](int key) {
         QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
@@ -13000,7 +13000,7 @@ TEST(UserIOTest, ClickingASuggestionFillsTheLineInsteadOfRunningIt)
     panel.setCommandEntries({ alpha });
 
     vn::String entered;
-    auto handler = panel.lineEntered.connect([&entered](const vn::String& text) { entered = text; });
+    auto handler = panel.line_entered.connect([&entered](const vn::String& text) { entered = text; });
 
     input->setText(QStringLiteral("al"));
     QListWidget* popup = consoleSuggestPopup();
@@ -13071,7 +13071,7 @@ TEST(UserIOTest, EnterRunsTheLineAsTypedWhileThePopupIsOpen)
     panel.setCommandEntries({ alpha });
 
     vn::String entered;
-    auto handler = panel.lineEntered.connect([&entered](const vn::String& text) { entered = text; });
+    auto handler = panel.line_entered.connect([&entered](const vn::String& text) { entered = text; });
 
     const auto press = [input](int key) {
         QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
@@ -13194,7 +13194,7 @@ TEST(UserIOTest, PointReadRefusesANonFiniteCoordinate)
     std::thread runner([&] { point = io->askPoint3dAsync(u8"点> ").result(); });
     pump_until([&] { return output->toPlainText().contains(QStringLiteral("点> ")); });
 
-    panel.lineEntered.trigger(vn::String(u8"nan,1,2"));
+    panel.line_entered.trigger(vn::String(u8"nan,1,2"));
     EXPECT_FALSE(point.has_value()) << "nan 不是坐标，读要继续等";
 
     // 拒绝要看得见：提示重新上屏，读仍在等（不靠文案，数提示出现几次）。
@@ -13209,7 +13209,7 @@ TEST(UserIOTest, PointReadRefusesANonFiniteCoordinate)
     };
     EXPECT_GE(prompt_count(), 2) << "非有限坐标要重新提示";
 
-    panel.lineEntered.trigger(vn::String(u8"1,2,3"));
+    panel.line_entered.trigger(vn::String(u8"1,2,3"));
     runner.join();
     ASSERT_TRUE(point.has_value());
     EXPECT_DOUBLE_EQ(point->x, 1.0);
@@ -13501,11 +13501,11 @@ TEST(UserIOTest, ReadStartedOnAWorkerThreadIsMarshalledAndReprompts)
     EXPECT_NE(WorkerThreadReadCommand::s_read_thread, app_thread) << "用例前提：这次读必须在非应用线程上发起（否则钉不住这条路径）";
 
     // 非法输入：重新提示必须用同一个提示文本（它来自编组写入的提示记帐）。
-    panel.lineEntered.trigger(vn::String(u8"abc"));
+    panel.line_entered.trigger(vn::String(u8"abc"));
     wait_for([&] { return countPrompt() >= 2; });
 
     // 合法输入：值原样返回，命令成功结束。
-    panel.lineEntered.trigger(vn::String(u8"7"));
+    panel.line_entered.trigger(vn::String(u8"7"));
     wait_for([&] { return cm->historyCount() >= 1; });
 
     ASSERT_TRUE(WorkerThreadReadCommand::s_value.has_value());
@@ -14767,7 +14767,7 @@ TEST_F(GuiTest, AConsoleCommandIsRefusedWhileTheParameterFormIsOpen)
     QDialog* form = findParameterForm();
     ASSERT_NE(form, nullptr);
 
-    panel.lineEntered.trigger(name);
+    panel.line_entered.trigger(name);
     pumpUntil([&] { return output->toPlainText().contains(u8"请先完成参数表单"); });
     EXPECT_TRUE(FormProbeCommand::received().empty()) << "表单未答完时不得派发命令";
 

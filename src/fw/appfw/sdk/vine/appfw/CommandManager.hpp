@@ -269,7 +269,7 @@ class VN_APPFW_API CommandManager {
      * made the change, which is not necessarily the application thread; a handler
      * that touches a widget must marshal itself.
      */
-    Event<CommandManager, EventArgs> commandsChanged;
+    Event<CommandManager, EventArgs> commands_changed;
 
     /**
      * @brief Fired when a fact a command's dynamic availability depends on may have changed.
@@ -278,13 +278,13 @@ class VN_APPFW_API CommandManager {
      * - This is the refresh half of the dynamic availability channel; the query half is commandAvailability(). The
      *   manager changes nothing when this fires: the owner of the fact (a document's selection, an edit mode, a device
      *   state) announces through notifyAvailabilityChanged() that it moved, and every listener re-asks.
-     * - The subscription signal is separate from commandsChanged() on purpose: the registered set did not change, so a
+     * - The subscription signal is separate from commands_changed() on purpose: the registered set did not change, so a
      *   listener that only caches the listing has nothing to re-read.
      * - Fired synchronously on the caller's thread, outside every lock, so a handler may call back into the manager.
      * - One notification is priced once per listener, and a window may hold dozens of command items: announce once per
      *   change, not once per item.
      */
-    Event<CommandManager, EventArgs> availabilityChanged;
+    Event<CommandManager, EventArgs> availability_changed;
 
   public:
     /**
@@ -828,7 +828,7 @@ class VN_APPFW_API CommandManager {
      *
      * @details
      * - Changes nothing: the state belongs to the caller (a document's selection, an edit mode), and this only says it
-     *   moved. Every availabilityChanged() listener re-asks commandAvailability() in response.
+     *   moved. Every availability_changed() listener re-asks commandAvailability() in response.
      * - The call itself is cheap; the price is paid by the listeners, so call it once per change rather than once per
      *   bound item.
      * - Fired synchronously on the calling thread, outside every lock, so a handler may call back into the manager.

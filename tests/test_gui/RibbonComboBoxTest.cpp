@@ -13,7 +13,7 @@ TEST(RibbonComboBoxTest, ItemsCarryAStableIdAndOnlyAUserPickRaisesTheEvent)
 {
     guifw::RibbonComboBox combo;
     int                  selections = 0;
-    combo.selectionChanged.connect([&selections](guifw::RibbonComboBox&, vn::EventArgs&) { ++selections; }).detach();
+    combo.selection_changed.connect([&selections](guifw::RibbonComboBox&, vn::EventArgs&) { ++selections; }).detach();
 
     combo.addItem(guifw::Icon(u8":/meshstudio/icons/frame.svg"), u8"Turntable", u8"orbit");
     combo.addItem(u8"Trackball", u8"trackball");

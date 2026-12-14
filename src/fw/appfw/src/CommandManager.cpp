@@ -895,7 +895,7 @@ void fireEvent(EventType& event, CommandManager& owner, ArgsType& args)
 }
 
 /**
- * @brief Fires commandsChanged(), which every registry and alias mutation reports.
+ * @brief Fires commands_changed(), which every registry and alias mutation reports.
  *
  * Call it with no lock held: a handler is user code and may call back into the
  * manager (that is exactly what a completion refresh does).
@@ -903,7 +903,7 @@ void fireEvent(EventType& event, CommandManager& owner, ArgsType& args)
 void fireCommandsChanged(CommandManager& manager)
 {
     EventArgs args;
-    fireEvent(manager.commandsChanged, manager, args);
+    fireEvent(manager.commands_changed, manager, args);
 }
 
 /**
@@ -1426,7 +1426,7 @@ struct CommandManager::Impl {
      *   the check, because the progress signal is process-wide and may be firing on another thread while the manager
      *   is torn down.
      *
-     * @param owner Manager whose availabilityChanged() the handler fires.
+     * @param owner Manager whose availability_changed() the handler fires.
      */
     void watchAmbientHosts(CommandManager& owner);
 
@@ -1437,7 +1437,7 @@ struct CommandManager::Impl {
      * - The gate's claim, its release and an ambient host all change the same answer, so they record and announce it
      *   through this one entry: a second spelling of "the facts moved" would let the recorded state drift from what a
      *   host watcher compares against.
-     * - Called outside every lock, like every manager event; the availabilityChanged() listeners re-ask
+     * - Called outside every lock, like every manager event; the availability_changed() listeners re-ask
      *   commandAvailability(), which samples the facts itself.
      *
      * @param owner Manager firing the event.
@@ -3307,7 +3307,7 @@ void CommandManager::notifyAvailabilityChanged()
     // The announcement only: the fact moved elsewhere, and every listener re-asks the query. Fired with no lock held so
     // a handler may call back into the manager.
     EventArgs args;
-    fireEvent(availabilityChanged, *this, args);
+    fireEvent(availability_changed, *this, args);
 }
 
 std::optional<String> CommandManager::commandDescription(const String& name) const

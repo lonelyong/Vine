@@ -61,7 +61,7 @@ class VN_APPFW_API ProgressPresenter : public Control {
      *   command (`G2`).
      * - Fired on the application thread, from the widget's click handler.
      */
-    Event<ProgressPresenter, EventArgs> tasksRequested;
+    Event<ProgressPresenter, EventArgs> tasks_requested;
 
   private:
     /**

@@ -55,7 +55,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 ### 2.4 Refreshes are driven by manager events, marshalled when they cross a thread (G11)
 
-- What: subscribe to `commandsChanged` (registration / preference / description), `executed` (the provider's answer may have changed), `availabilityChanged` (a fact the command's own availability reads moved) and `DocumentManager::currentChanged` (the target changed).
+- What: subscribe to `commands_changed` (registration / preference / description), `executed` (the provider's answer may have changed), `availability_changed` (a fact the command's own availability reads moved) and `DocumentManager::current_changed` (the target changed).
 - Why: the state has no polling point; missing one of those subscriptions is an "occasionally stale" bug, and polling every item would pay the cost on every tick for an answer that is still a tick old (`G10`).
 - Boundary: `executed` may fire on a worker thread (a command resuming on a timer or an IO thread), so the refresh goes back to the application thread through `MainThreadDispatcher` before touching a control; `setCommand()` evaluates once immediately so the first paint is not wrong. `availabilityChanged` is priced once per bound item, so a producer announces once per change, not once per item.
 
@@ -138,7 +138,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 ### 3.1.1 F1 The enabled state follows the command
 
-- **Behaviour**: `setCommand(name)` evaluates immediately and recomputes on `commandsChanged` / `currentChanged`.
+- **Behaviour**: `setCommand(name)` evaluates immediately and recomputes on `commands_changed` / `current_changed`.
 - **Constraints** (C1): unregistered and user-disabled both show as not executable; the state is displayed only and no preference is written.
 - **Requirements** (R1): after a command is registered again or enabled, the item recovers by itself.
 - **Acceptance** (T1): `GuiTest.RibbonItemsFollowTheCommandState`.
@@ -226,7 +226,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | `isCommandEnabled(name)` | whether it can be executed | false for both disabled and unregistered |
 | `commandAvailability(name, context)` | the declared answer, then the busy fact for a document-target command (never `Exclusive`), then the command's own `availability()`, on a throwaway instance | the binding's only availability query; may build one instance |
 | `declaredCommandAvailability(name, context)` | the declared half only | what `--list-commands` uses; builds nothing |
-| `notifyAvailabilityChanged()` / `availabilityChanged` | announces that a fact the dynamic half reads moved | the owner of the fact calls it once per change |
+| `notifyAvailabilityChanged()` / `availability_changed` | announces that a fact the dynamic half reads moved | the owner of the fact calls it once per change |
 
 ### 4.2 RibbonButton / RibbonAction
 
@@ -290,7 +290,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 ### 6.2 P2 The command is not registered yet when the UI is built
 
 - How it fails: the button starts greyed out and is mistaken for broken.
-- How to detect it: `commandsChanged` restores it once the registration arrives, and the registration is visible in the log.
+- How to detect it: `commands_changed` restores it once the registration arrives, and the registration is visible in the log.
 - How to prevent it: the host registers commands before it builds the items (which is the order app_shell and meshstudio use).
 
 ### 6.3 P3 A view registered later than its document

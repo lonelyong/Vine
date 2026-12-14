@@ -48,7 +48,7 @@ using DocumentId = std::uint64_t;
 /**
  * @brief Document event arguments: carry the document the event is about.
  *
- * `opened` and `closed` carry the document that entered or left the open set; `currentChanged` carries the NEW current
+ * `opened` and `closed` carry the document that entered or left the open set; `current_changed` carries the NEW current
  * document, which is null when the manager has none. A handler may read the document (its title, its dirty state) but
  * must not assume it stays alive after the event returns - for `closed` this event is the last moment the document
  * exists at all.
@@ -60,14 +60,14 @@ class VN_APPFW_API DocumentEventArgs : public EventArgs {
     /**
      * @brief Wraps the document an event is about.
      *
-     * @param document Document the event is about; null means "no current document" for currentChanged.
+     * @param document Document the event is about; null means "no current document" for current_changed.
      */
     explicit DocumentEventArgs(Document* document);
 
     /**
      * @brief Returns the document the event is about.
      *
-     * @return The document, or nullptr for a currentChanged that means "none".
+     * @return The document, or nullptr for a current_changed that means "none".
      */
     Document* document() const;
 
@@ -236,7 +236,7 @@ class VN_APPFW_API DocumentManager {
     /// Fired after a document left the open set (it is gone from documents(), but still alive during this event).
     Event<DocumentManager, DocumentEventArgs> closed;
     /// Fired after current() changed; carries the NEW current document, null for "none".
-    Event<DocumentManager, DocumentEventArgs> currentChanged;
+    Event<DocumentManager, DocumentEventArgs> current_changed;
 
   public:
     /**
@@ -483,7 +483,7 @@ class VN_APPFW_API DocumentManager {
      * the set as it is now), is still alive during them (a handler may read it - this is where a host saves what it
      * needs from the document), and is destroyed when close() returns unless the caller kept it alive some other way.
      *
-     * A closed document that was current leaves NO current document, and `currentChanged` fires BEFORE `closed`: a
+     * A closed document that was current leaves NO current document, and `current_changed` fires BEFORE `closed`: a
      * host that wants "the next one" as its new current does that in its `closed` handler, and firing it first is what
      * keeps that choice from being overwritten a moment later.
      *

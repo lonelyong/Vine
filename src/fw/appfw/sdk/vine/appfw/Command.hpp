@@ -411,7 +411,7 @@ class VN_APPFW_API CommandExecutionContext {
      * bypasses the serialization gate, exactly like a child created from the registry. What
      * differs is where the instance comes from: use this overload for a child parameterised by
      * the parent's own input, which cannot be pre-registered - registering it at run time would
-     * churn the global registry, fire commandsChanged() and enter the persisted disable
+     * churn the global registry, fire commands_changed() and enter the persisted disable
      * preference.
      *
      * The execution owns the instance: move it in and do not use it afterwards, because the

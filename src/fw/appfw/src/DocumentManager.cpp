@@ -458,7 +458,7 @@ bool DocumentManager::setCurrent(Document* document)
     d->current = document;
 
     DocumentEventArgs args(document);
-    fireEvent(currentChanged, *this, args);
+    fireEvent(current_changed, *this, args);
     return true;
 }
 
@@ -554,7 +554,7 @@ CloseResult DocumentManager::close(DocumentId id)
         // choice overwritten by this very notification (see the header).
         d->current = nullptr;
         DocumentEventArgs cleared(nullptr);
-        fireEvent(currentChanged, *this, cleared);
+        fireEvent(current_changed, *this, cleared);
     }
 
     DocumentEventArgs args(document);

@@ -115,7 +115,7 @@ class VN_APPFW_API GuiApplication : public Application {
      * @brief Returns the document host this application built for its main window.
      *
      * @details
-     * - The framework's default document GUI, not an application's: it follows currentChanged/closed and keeps one
+     * - The framework's default document GUI, not an application's: it follows current_changed/closed and keeps one
      *   view per document instance (see CentralDocumentHost for the contracts). What stays with the application is
      *   policy - whether opening also selects, how many documents may be open, what a close refuses.
      * - THE APPLICATION'S FACT, not the window's: this answers the host it constructed, whether or not that host has
@@ -143,7 +143,7 @@ class VN_APPFW_API GuiApplication : public Application {
      *
      * @details
      * - The application owns the status bar's progress item, and the LIST of running tasks is a presentation a
-     *   product provides. This accessor is the seam between the two: a product connects ProgressPresenter::tasksRequested
+     *   product provides. This accessor is the seam between the two: a product connects ProgressPresenter::tasks_requested
      *   to whatever opens its task list, so the framework never names a shell command.
      * - Borrowed: the presenter is a UIElement whose native widget belongs to the status bar, and it destroys itself with
      *   that widget. Do not keep it past the window's lifetime.

@@ -256,7 +256,7 @@ class VN_APPFW_API DockPanel : public Control {
      * - A surface that shows a pane's state - a View toggle - follows this event instead of polling.
      * - Dragging a pane to another place in the dock tree changes no state this wrapper owns, so it fires nothing.
      */
-    Event<DockPanel, EventArgs> onScreenChanged;
+    Event<DockPanel, EventArgs> on_screen_changed;
 
   protected:
     /**

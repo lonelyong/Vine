@@ -111,7 +111,7 @@ class StructurePanel : public vn::appfw::gui::Control {
     {
         window_ = &window;
         connections_.push_back(
-            documents.currentChanged.connect([this](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs&) { setDocument(owner.current()); }));
+            documents.current_changed.connect([this](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs&) { setDocument(owner.current()); }));
         setDocument(documents.current());
     }
 

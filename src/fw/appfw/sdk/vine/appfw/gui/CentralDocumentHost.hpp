@@ -95,7 +95,7 @@ class VN_APPFW_API CentralDocumentHost : public Control {
     /**
      * @brief Builds the host and starts following the document manager.
      *
-     * The host subscribes to `opened`/`closed`/`currentChanged` here and syncs once, so documents that were already
+     * The host subscribes to `opened`/`closed`/`current_changed` here and syncs once, so documents that were already
      * open when it was built get their tabs and the current one is presented immediately.
      *
      * @param documents Document manager to follow; borrowed, must outlive the host.
@@ -188,7 +188,7 @@ class VN_APPFW_API CentralDocumentHost : public Control {
      *
      * @details
      * - Private on purpose: it is the ONE place the display is derived, and its triggers are events plus the host's own
-     *   actions, never a caller. It runs on `currentChanged`, once at construction (no event replays a document that is
+     *   actions, never a caller. It runs on `current_changed`, once at construction (no event replays a document that is
      *   already current), and after setFloating() moves a page - the manager's state does not change there, but what the
      *   central area shows does.
      * - Deriving from `DocumentManager::current()` every time is what keeps the three visible answers (selected tab,

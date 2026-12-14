@@ -669,7 +669,7 @@ TEST(DocumentViewTest, EveryOpenDocumentGetsATabAndATabSelectionSelectsTheDocume
     int                  changes      = 0;
     vn::appfw::Document* last_changed = nullptr;
     const vn::Connection recording =
-        documents.currentChanged.connect([&changes, &last_changed](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs& args) {
+        documents.current_changed.connect([&changes, &last_changed](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs& args) {
             ++changes;
             last_changed = args.document();
         });

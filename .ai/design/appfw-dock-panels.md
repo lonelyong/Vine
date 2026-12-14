@@ -296,7 +296,7 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 | `DockPanel::expand()` | docks a hidden pane back into its side's group and shows it | no-op unless hidden; the counterpart of `collapse()` |
 | `DockPanel::toggleOnScreen()` | collapse / expand / unpin, the one rule a surface toggling the panel follows | the three answers live on the panel, not on the ribbon |
 | `DockPanel::setTitle()` / `setName()` | one label: the pane's title and `UIElement::name()` | either spelling sets both |
-| `DockPanel::onScreenChanged` | `Event<DockPanel, EventArgs>` | fires on collapse, expand, pin, unpin, float, close |
+| `DockPanel::on_screen_changed` | `Event<DockPanel, EventArgs>` | fires on collapse, expand, pin, unpin, float, close |
 | `DockPanel::onClosing()` | `true` lets a close request hide the panel, `false` vetoes it | protected; asked by the close button and by `removePanel()`, never by a command |
 | `DockPanelManager::createPanel()` | creates and docks a panel with an explicit id, or a generated one for an empty id | the one factory; the content becomes the pane's client directly |
 | `DockPanelManager::addPanel()` | docks at the side, or as a tab of that side's group | registers a panel the caller built; a refusal leaves it the caller's |

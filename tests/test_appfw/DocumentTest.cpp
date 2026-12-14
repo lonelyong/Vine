@@ -10,7 +10,7 @@
 //      current 都不动（宿主可以存了再关）；覆写 canClose() 的类型脏也能关（"问不问用户"是宿主的事，不是框架的）。
 //   ⑤ 关闭的次序与所有权：先出集合、再发事件（事件处理函数走 documents() 看到的是当下的集合）；事件期间对象
 //      **还活着**（能读它的 typeId()/title()）；close() 返回时销毁。当前文档被关 ⇒ current 为空，且
-//      currentChanged(null) **先于** closed —— 宿主在 closed 里挑下一个当前文档，不会被随后那次通知覆盖。
+//      current_changed(null) **先于** closed —— 宿主在 closed 里挑下一个当前文档，不会被随后那次通知覆盖。
 //
 // See .ai/design/appfw-document-model.md.
 
@@ -385,7 +385,7 @@ TEST(DocumentTest, TheCurrentDocumentMustBeOneTheManagerOwns)
     ASSERT_NE(second, nullptr);
 
     int changes = 0;
-    manager.currentChanged.connect([&changes](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs&) { ++changes; }).detach();
+    manager.current_changed.connect([&changes](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs&) { ++changes; }).detach();
 
     EXPECT_TRUE(manager.setCurrent(first));
     EXPECT_EQ(manager.current(), first);
@@ -519,7 +519,7 @@ TEST(DocumentTest, ClosingTheCurrentDocumentClearsItBeforeFiringClosed)
     ASSERT_TRUE(manager.setCurrent(first));
 
     std::vector<vn::String> order;
-    manager.currentChanged
+    manager.current_changed
         .connect([&order](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs& args) {
             order.push_back(args.document() == nullptr ? u8"cleared" : u8"current");
         })
@@ -536,7 +536,7 @@ TEST(DocumentTest, ClosingTheCurrentDocumentClearsItBeforeFiringClosed)
 
     // 三次通知，次序就是契约：先"当前文档没有了"，再 closed，最后是宿主在 closed 里挑的那一个被宣告。
     ASSERT_EQ(order.size(), 3u);
-    EXPECT_EQ(order[0], u8"cleared") << "currentChanged(null) 先于 closed";
+    EXPECT_EQ(order[0], u8"cleared") << "current_changed(null) 先于 closed";
     EXPECT_EQ(order[1], u8"closed");
     EXPECT_EQ(order[2], u8"current") << "closed 里挑的下一个被宣告，而不是被随后一次通知覆盖";
     EXPECT_EQ(manager.current(), second);

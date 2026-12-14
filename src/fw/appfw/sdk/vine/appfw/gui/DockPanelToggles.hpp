@@ -24,7 +24,7 @@ class RibbonGroup;
  *   `DockPanel::toggleOnScreen()` - collapse when showing, expand when collapsed, unpin when auto-hidden. A menu
  *   item or a shortcut that shows a panel calls the same function, so the three answers cannot be stated twice.
  * - The buttons follow the panes both ways: a panel hidden by its own close button unchecks its toggle, because the
- *   object subscribes to `DockPanel::onScreenChanged` instead of polling, and that subscription is the one owner of
+ *   object subscribes to `DockPanel::on_screen_changed` instead of polling, and that subscription is the one owner of
  *   the check state.
  * - The group and its buttons belong to the ribbon (and so to the window); this object only adds them and keeps the
  *   subscriptions. It must outlive them, which is the window's lifetime for a plugin that keeps it as a member, or the

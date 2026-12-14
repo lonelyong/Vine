@@ -60,7 +60,7 @@ void chooseRenderBackend()
  *
  * Goes through the SAME path the user's own command goes through (`DocumentManager::create`), not through anything
  * shell-specific, so a type that has no create factory simply is not openable this way. The host follows the
- * document manager's `currentChanged`, so the window takes no part in the open.
+ * document manager's `current_changed`, so the window takes no part in the open.
  *
  * The grammar is not read here: `parseGuiInvocation()` owns the GUI command line (it also tells a file argument from
  * an option, which is why the shell does not scan `argv` itself any more).
@@ -137,7 +137,7 @@ vn::async::Task<void> AppShellPlugin::load(vn::appfw::PluginLoadContext* context
     // shell command (appfw-progress.md 2.7).
     if (auto* gui = dynamic_cast<vn::appfw::gui::GuiApplication*>(vn::appfw::Application::current()); gui != nullptr) {
         if (auto* presenter = gui->progressPresenter(); presenter != nullptr) {
-            tasks_requested_ = presenter->tasksRequested.connect([](vn::appfw::gui::ProgressPresenter&, vn::EventArgs&) {
+            tasks_requested_ = presenter->tasks_requested.connect([](vn::appfw::gui::ProgressPresenter&, vn::EventArgs&) {
                 if (auto* app = vn::appfw::Application::current(); app != nullptr) {
                     if (auto* commands = app->commandManager(); commands != nullptr) {
                         // A fire-and-forget trigger: the command reports its own refusal (no window, a dock refusal).

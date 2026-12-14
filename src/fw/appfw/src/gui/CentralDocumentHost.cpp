@@ -438,7 +438,7 @@ struct CentralDocumentHost::Impl : public ControlData {
         Entry& entry = entries[static_cast<std::size_t>(index)];
 
         if (current_view != nullptr && current_view == entry.view.get()) {
-            // The manager fires currentChanged(nullptr) before `closed`; this is the defensive path.
+            // The manager fires current_changed(nullptr) before `closed`; this is the defensive path.
             current_view->deactivate();
             current_view = nullptr;
             central_page = nullptr;
@@ -743,8 +743,8 @@ CentralDocumentHost::CentralDocumentHost(vn::appfw::DocumentManager& documents, 
         }
     }));
 
-    // `currentChanged` drives the screen and the strip: selecting a document shows it and selects its tab.
-    d->connections.push_back(documents.currentChanged.connect([this](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs&) { syncToCurrentDocument(); }));
+    // `current_changed` drives the screen and the strip: selecting a document shows it and selects its tab.
+    d->connections.push_back(documents.current_changed.connect([this](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs&) { syncToCurrentDocument(); }));
 
     // `closed` is where the view and the tab of that document go: one view per instance means it dies with it. The
     // replacement selection belongs to removing the tab (see Impl::removeTab): a QTabBar cannot render "nothing is

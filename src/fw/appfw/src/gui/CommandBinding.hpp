@@ -23,10 +23,10 @@ namespace detail
  * - A command item is a VIEW of a command: what it does is the command name it carries, and whether it can be
  *   triggered right now is the command manager's answer, not the item's own. This binding is that one answer, shared
  *   by RibbonButton and RibbonAction so the two cannot drift.
- * - It follows `CommandManager::commandsChanged()` (registration, the enabled flag, the description),
+ * - It follows `CommandManager::commands_changed()` (registration, the enabled flag, the description),
  *   `CommandManager::executed()` (a checked provider may answer differently once the command ran),
- *   `CommandManager::availabilityChanged()` (a fact the command's own availability reads moved) and
- *   `DocumentManager::currentChanged()` (a `NeedsDocument`/`NeedsView` item depends on the target the window
+ *   `CommandManager::availability_changed()` (a fact the command's own availability reads moved) and
+ *   `DocumentManager::current_changed()` (a `NeedsDocument`/`NeedsView` item depends on the target the window
  *   resolves).
  * - The enabled state asks the FULL answer, `CommandManager::commandAvailability()`: the declared requirements and the
  *   command's own dynamic `availability()`, so an item greyed here is refused at dispatch with the same reason.

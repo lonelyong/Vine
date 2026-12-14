@@ -167,10 +167,10 @@ class VN_APPFW_API ConsolePanel : public Control {
     std::size_t columns() const;
 
     /// Fired when the user submits a line (Enter).
-    vn::Signal<const String&> lineEntered;
+    vn::Signal<const String&> line_entered;
 
     /// Fired when the user presses Escape.
-    vn::Signal<> escapePressed;
+    vn::Signal<> escape_pressed;
 
   private:
     /**

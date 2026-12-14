@@ -362,7 +362,7 @@ struct VisualUserIO::Impl {
     /// Handlers registered on the bound console, so a rebind can drop them again.
     vn::Connection line_handler{};
     vn::Connection escape_handler{};
-    /// Connection on the command manager's commandsChanged().
+    /// Connection on the command manager's commands_changed().
     vn::Connection commands_handler{};
 
     /**
@@ -448,8 +448,8 @@ void VisualUserIO::Impl::setConsolePanel(ConsolePanel* console)
     if (this->console == nullptr) {
         return;
     }
-    line_handler   = this->console->lineEntered.connect([this](const String& text) { onLineEntered(text); });
-    escape_handler = this->console->escapePressed.connect([this] { onEscape(); });
+    line_handler   = this->console->line_entered.connect([this](const String& text) { onLineEntered(text); });
+    escape_handler = this->console->escape_pressed.connect([this] { onEscape(); });
     refreshCompletion();
 }
 
@@ -469,14 +469,14 @@ void VisualUserIO::Impl::setCommandManager(vn::appfw::CommandManager* manager)
     if (manager != nullptr && !commands_handler.isActive()) {
         // The completion list is a snapshot: follow the command set so commands of
         // plugins that register after the console was bound still show up.
-        commands_handler = manager->commandsChanged.connect([this](vn::appfw::CommandManager&, vn::EventArgs&) { requestCompletionRefresh(); });
+        commands_handler = manager->commands_changed.connect([this](vn::appfw::CommandManager&, vn::EventArgs&) { requestCompletionRefresh(); });
     }
     refreshCompletion();
 }
 
 void VisualUserIO::Impl::requestCompletionRefresh()
 {
-    // commandsChanged() fires on the thread that changed the command set, while the refresh reads the bound panel and
+    // commands_changed() fires on the thread that changed the command set, while the refresh reads the bound panel and
     // asks the plugin manager for display names: it belongs on the application thread.
     if (MainThreadDispatcher::isMainThread()) {
         refreshCompletion();

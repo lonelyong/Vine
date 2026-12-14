@@ -38,7 +38,7 @@ class DocumentView;
  * the refusal is reported by the return value, and the in-tree registrants log it with their plugin name.
  *
  * LATE REGISTRATION: registering a view after a document of that type is already current does not re-sync the window;
- * the view is used from the next `currentChanged` (switching away and back, or reopening) on. Register in `load()`.
+ * the view is used from the next `current_changed` (switching away and back, or reopening) on. Register in `load()`.
  *
  * THREAD AFFINITY: application (GUI) thread only, like the documents and the widgets it talks about.
  */

@@ -26,7 +26,7 @@ RibbonComboBox::RibbonComboBox()
     // The panel decides the row it occupies; the combo decides how wide its own content needs to be.
     combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     QObject::connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), [this](int) {
-        selectionChanged.trigger(*this, dptr()->selection_args);
+        selection_changed.trigger(*this, dptr()->selection_args);
     });
 }
 

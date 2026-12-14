@@ -38,7 +38,7 @@ Output written straight into a `QWidget` crosses threads; a blocking read perfor
 | --- | --- | --- | --- |
 | `UserIO` (abstract base) | — | `putString` / `clear` | the four `askXxxAsync` plus the four file / directory reads |
 | `ConsoleUserIO` | `Application::createUserIO()`, the default without a GUI | `std::cout` (under a mutex) | a reader thread plus a line buffer |
-| `VisualUserIO` (a public SDK class with a private PImpl) | `GuiApplication::createUserIO()` | `ConsolePanel` (marshalled) | `lineEntered` / `escapePressed` plus an `AsyncEvent` |
+| `VisualUserIO` (a public SDK class with a private PImpl) | `GuiApplication::createUserIO()` | `ConsolePanel` (marshalled) | `line_entered` / `escape_pressed` plus an `AsyncEvent` |
 
 Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatcher); `Application::shutdown()` calls `cancelPendingInput()` before it drains the command chains.
 
@@ -307,4 +307,4 @@ directory read virtuals are appended at the end of the vtable.
 ### 10.3 External material
 
 - The contracts of `String::toInt()` / `toDouble`.
-- `ConsolePanel`'s `lineEntered` / `escapePressed`.
+- `ConsolePanel`'s `line_entered` / `escape_pressed`.

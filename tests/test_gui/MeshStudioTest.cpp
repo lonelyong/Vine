@@ -412,7 +412,7 @@ TEST(MeshStudioTest, TheInfoPanelShowsTheVertexAndTriangleCountsOfTheCurrentDocu
     EXPECT_EQ(panel.verticesText(), QStringLiteral("8"));
     EXPECT_EQ(panel.trianglesText(), QStringLiteral("12"));
 
-    // 关掉当前文档 ⇒ 管理器先发 currentChanged(nullptr)，面板回到空状态。
+    // 关掉当前文档 ⇒ 管理器先发 current_changed(nullptr)，面板回到空状态。
     ASSERT_TRUE(documents.close(box).isClosed());
     EXPECT_EQ(panel.verticesText(), QStringLiteral("— (no current document)"));
     EXPECT_EQ(documents.current(), nullptr);

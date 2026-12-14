@@ -75,7 +75,7 @@ class ModelInfoPanel : public vn::appfw::gui::Control {
     void followDocumentManager(vn::appfw::DocumentManager& documents)
     {
         connections_.push_back(
-            documents.currentChanged.connect([this](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs&) { setDocument(owner.current()); }));
+            documents.current_changed.connect([this](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs&) { setDocument(owner.current()); }));
 
         setDocument(documents.current());
     }

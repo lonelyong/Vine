@@ -184,7 +184,7 @@ class VN_APPFW_API UserIO : public Object {
      *
      * Called once while the application starts up, before any worker thread can
      * reach the IO; an implementation that caches command metadata is expected to
-     * refresh it here and whenever CommandManager::commandsChanged() fires.
+     * refresh it here and whenever CommandManager::commands_changed() fires.
      *
      * @param manager Command manager, or nullptr to unbind.
      */

@@ -163,11 +163,11 @@ void CommandBinding::subscribeIfNeeded()
         availability_changed_.disconnect();
         subscribed_manager_ = manager;
         if (manager != nullptr) {
-            commands_changed_ = manager->commandsChanged.connect(
+            commands_changed_ = manager->commands_changed.connect(
                 [this](CommandManager&, EventArgs&) { requestRefresh(); });
             command_executed_ = manager->executed.connect(
                 [this](CommandManager&, CommandExecutedEventArgs&) { requestRefresh(); });
-            availability_changed_ = manager->availabilityChanged.connect(
+            availability_changed_ = manager->availability_changed.connect(
                 [this](CommandManager&, EventArgs&) { requestRefresh(); });
         }
     }
@@ -176,7 +176,7 @@ void CommandBinding::subscribeIfNeeded()
         current_document_changed_.disconnect();
         subscribed_documents_ = documents;
         if (documents != nullptr) {
-            current_document_changed_ = documents->currentChanged.connect(
+            current_document_changed_ = documents->current_changed.connect(
                 [this](DocumentManager&, DocumentEventArgs&) { requestRefresh(); });
         }
     }

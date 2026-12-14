@@ -252,7 +252,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | `DocumentManager::create/open/close/current` | the set and the current document | the events are in §5 |
 | `DocumentManager::findByTitleOrTypeId` | look up the open set by title (first) or type id | returns every match; an empty text or no match gives an empty result |
 | `DocumentManager::registerOpener<Payload>` | register by payload type | `DocumentOpenerRegistration` |
-| `opened/closed/currentChanged` | events | application thread |
+| `opened/closed/current_changed` | events | application thread |
 
 ### 4.2 gui
 
