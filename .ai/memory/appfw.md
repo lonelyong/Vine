@@ -876,6 +876,37 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   offset, but every plugin is rebuilt to compile the new spelling. `CommandManager`/`DocumentManager`/`DockPanel`/
   `ConsolePanel`/`RibbonComboBox`/`ProgressPresenter` are the renamed declarations.
 
+## Contracts and one-fact answers (2026-12-14)
+
+- **A standard config node is configured once**: `ConfigRegistry::standardCategory()` / `standardGroup()` write the
+  translated label (and the category's order) only when they CREATE the node; an existing node is returned unchanged.
+  Before this, every `addItem()` re-applied the canonical values, silently undoing a product's own title/order. The
+  presenter owns the fallback to `name()`, so `ConfigCategory::label()` / `ConfigGroup::label()` answer "not
+  configured" with an empty string. Witness: `ConfigTest.AStandardNodeKeepsTheTitleItsCreatorChose`.
+- **`ConfigItem::defaultType()` answers Bool** for a bool default (it used to fall through to String). Witness:
+  `ConfigTest.EveryDefaultValueAnswersItsOwnType`.
+- **One product id, one home**: `Application::productId()` answers `PluginManager::productId()`; the duplicate
+  `ApplicationData::product_id` copy is deleted. A later `setProductId()` (a test scope, an embedder) can no longer
+  leave the two answers disagreeing. Witness:
+  `PluginVocabularyTest.TheApplicationAndThePluginManagerAnswerOneProductId`.
+- **Command-manager contract text now matches the code**: an unknown name is `InvalidArguments` (not `Failed`) at every
+  name entry; `executeCommandAndWait()` has a real production caller (robotstudio `PanelBase::runEdit`, synchronous
+  refuse-and-restore, never `LongRunning`); `runningCount()` is the chain stack size (a lone top-level run is 1);
+  `CommandArguments::empty()` means "no token in this carrier" (a declared command always carries its canonical record,
+  defaults included).
+- **Borrowed answers say so**: `DocumentManager`'s open-set views, `StartupProgress::current()`, the config tree's nodes
+  and `PluginLoadContext`'s host pointers are spelled `raw_ptr<T>`; a raw `T*` would read as a fifth ownership spelling.
+  `DocumentTypeRegistration::create` / `DocumentOpenerRegistration::open` still return a raw pointer because ownership
+  passes to the manager; converting them to `unique_ptr` is an API batch of its own.
+- **Contract-first cleanup**: the borrowed command entries no longer tolerate a null instance (the owning entry and the
+  factory entry check their own boundary; the funnel asserts), `admit()` asserts a nested chain instead of inventing a
+  second one, and `ConfigGroup::addItem()` drops the unreachable null-owner guard.
+- Design docs: `appfw-config.md` §2.2 (standard node rule), `appfw-command-manager.md` §2.0 / §2.1 / §4.1 (the
+  declaration split commit `e22f1369` landed was still described there with `effectiveRequirements()` /
+  `top_level_only`), `appfw-app-hosts.md` §4.1 (product id delegates).
+- i18n: the plugin-install refusal messages from `5f0e964d` had never been added to `appfw_zh_CN.ts`; the catalogue was
+  regenerated and the 12 new strings translated.
+
 
 
 

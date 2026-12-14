@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
+#include <vine/raw_ptr.hpp>
 
 #include "ConfigItem.hpp"
 
@@ -28,6 +29,9 @@ class VN_APPFW_API ConfigGroup {
   public:
     ConfigGroup(const ConfigGroup&)            = delete;
     ConfigGroup& operator=(const ConfigGroup&) = delete;
+    /**
+     * @brief Destroys the group and every item it owns.
+     */
     ~ConfigGroup();
 
     /**
@@ -46,22 +50,27 @@ class VN_APPFW_API ConfigGroup {
     bool removeItem(const String& key);
     /**
      * @brief All items (insertion order).
+     *
+     * @return Borrowed views of the items; the caller must not keep them past the node's removal.
      */
-    std::vector<const ConfigItem*> items() const;
+    std::vector<raw_ptr<const ConfigItem>> items() const;
     /**
      * @brief Looks up an item by key.
      *
      * @param key Item key.
-     * @return The item, or nullptr if not found.
+     * @return The item (borrowed), or nullptr if not found.
      */
-    const ConfigItem* item(const String& key) const;
+    raw_ptr<const ConfigItem> item(const String& key) const;
 
     /**
      * @brief Unique name (given at addGroup time).
      */
     const String& name() const;
     /**
-     * @brief Group title; falls back to name() when unset.
+     * @brief The configured group title; empty when the group has none.
+     *
+     * @note The fallback is the presenter's: `gui::ConfigWindow` shows name() when this is empty, so an empty answer
+     *       here means "not configured", not "no title".
      */
     const String& label() const;
     /**
@@ -75,19 +84,25 @@ class VN_APPFW_API ConfigGroup {
 
     /**
      * @brief Sets the group title.
+     *
+     * @param v Title to show; empty returns the node to the presenter's fallback.
      */
     ConfigGroup& label(const String& v);
     /**
      * @brief Sets the group tooltip.
+     *
+     * @param v Tooltip text.
      */
     ConfigGroup& description(const String& v);
     /**
      * @brief Sets the sort weight.
+     *
+     * @param v Sort weight; smaller comes first.
      */
     ConfigGroup& order(int v);
 
   private:
-    ConfigGroup(String name, ConfigRegistry* owner);
+    ConfigGroup(String name, raw_ptr<ConfigRegistry> owner);
     friend class ConfigCategory;
 
     struct Impl;

@@ -179,9 +179,10 @@ enum class CommandStatus : std::uint8_t
     /**
      * @brief The invocation does not match the command's declaration.
      *
-     * Dispatch refused the argument grammar before the command was instantiated: an unknown or
-     * duplicated parameter, a missing required one, a value of the wrong kind, a second parameter-set
-     * discriminant. It is a CALLER error, not a command fault - the command body never produces it.
+     * Dispatch refused the invocation before the command was instantiated: an unknown or duplicated
+     * parameter, a missing required one, a value of the wrong kind, a second parameter-set discriminant,
+     * or a command name that is not registered at all. It is a CALLER error, not a command fault - the
+     * command body never produces it.
      * The message carries the problem and the generated usage; the CLI maps it to its usage exit code,
      * and no history entry or executing/executed event exists for the run.
      *
@@ -353,7 +354,7 @@ class VN_APPFW_API CommandExecutionContext {
     /**
      * @brief Returns the application executing the command.
      *
-     * @return The hosting Application.
+     * @return The hosting Application, borrowed; it outlives the execution.
      */
     virtual Application* application() const = 0;
 

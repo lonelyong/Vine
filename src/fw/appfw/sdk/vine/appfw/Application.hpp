@@ -165,6 +165,10 @@ class VN_APPFW_API Application : public Object {
     void shutdown();
 
   public:
+    /**
+     * @brief Destroys the application: the managers and Qt object go in reverse declaration order, and the process-wide
+     * slot is released.
+     */
     ~Application() override;
 
   public:
@@ -224,7 +228,7 @@ class VN_APPFW_API Application : public Object {
      * The command manager is a singleton that lives with the application and
      * manages the registered commands and their execution.
      *
-     * @return The command manager.
+     * @return The command manager, borrowed; it lives as long as the Application.
      */
     raw_ptr<CommandManager> commandManager() const;
 
@@ -234,7 +238,7 @@ class VN_APPFW_API Application : public Object {
      * The plugin manager is a singleton that lives with the application and
      * manages the loaded plugins and their interactions.
      *
-     * @return The plugin manager.
+     * @return The plugin manager, borrowed; it lives as long as the Application.
      */
     raw_ptr<PluginManager> pluginManager() const;
 
@@ -246,7 +250,7 @@ class VN_APPFW_API Application : public Object {
      *   the process identity cannot disagree.
      * - Every "about" surface reads this one copy: AboutPanel/AboutDialog, and whatever the host shows as its title.
      *
-     * @return The application info; it lives as long as the Application.
+     * @return The application info, borrowed; it lives as long as the Application.
      */
     const AppInfo& appInfo() const;
 
@@ -259,7 +263,7 @@ class VN_APPFW_API Application : public Object {
      * - This is the fact a plugin branches on for its contributions; `HostKind` is identity and policy metadata, never
      *   the criterion of a loadability or availability decision.
      *
-     * @return The host profile; it lives as long as the Application.
+     * @return The host profile, borrowed; it lives as long as the Application.
      */
     const AppHost& host() const;
 
@@ -282,7 +286,7 @@ class VN_APPFW_API Application : public Object {
      * - The product's selection is one of three layers: this policy, the user's `plugins.disabled` preference and the
      *   run override (`PluginManager::setSkipList()`). `PluginManager` applies them in that order.
      *
-     * @return The policy; it lives as long as the Application.
+     * @return The policy, borrowed; it lives as long as the Application.
      */
     const PluginPolicy& pluginPolicy() const;
 
@@ -296,7 +300,7 @@ class VN_APPFW_API Application : public Object {
      * - This is one of two layers. The other is the user's `commands.disabled` preference, which narrows execution
      *   without changing what the product offers.
      *
-     * @return The policy; it lives as long as the Application.
+     * @return The policy, borrowed; it lives as long as the Application.
      */
     const CommandPolicy& commandPolicy() const;
 
@@ -310,7 +314,11 @@ class VN_APPFW_API Application : public Object {
     /**
      * @brief Returns the product id that names the product plugin domain.
      *
-     * @return The id; empty when this process uses only the shared plugin domain.
+     * @details
+     * - The id is a process-wide fact whose one home is `PluginManager::setProductId()`; this accessor answers that
+     *   same value instead of keeping a second copy that a later set could leave behind (`G1`).
+     *
+     * @return The id, borrowed; empty when this process uses only the shared plugin domain.
      */
     const String& productId() const;
 
@@ -320,7 +328,7 @@ class VN_APPFW_API Application : public Object {
      * The service manager is a singleton that lives with the application and
      * manages the registered services and their lifecycle.
      *
-     * @return The service manager.
+     * @return The service manager, borrowed; it lives as long as the Application.
      */
     raw_ptr<ServiceManager> serviceManager() const;
 
@@ -330,7 +338,7 @@ class VN_APPFW_API Application : public Object {
      * The config manager is a singleton that lives with the application and
      * manages the application's configuration.
      *
-     * @return The config manager.
+     * @return The config manager, borrowed; it lives as long as the Application.
      */
     raw_ptr<ConfigManager> configManager() const;
 
@@ -340,7 +348,7 @@ class VN_APPFW_API Application : public Object {
      * The config registry is a singleton that lives with the application and
      * manages the configuration items.
      *
-     * @return The config registry.
+     * @return The config registry, borrowed; it lives as long as the Application.
      */
     raw_ptr<ConfigRegistry> configRegistry() const;
 
@@ -369,7 +377,7 @@ class VN_APPFW_API Application : public Object {
      * document types are available, which documents are open and which one is current. It is created before the
      * plugins are loaded, so a plugin that owns a document type (see Document) can register it from its load().
      *
-     * @return The document manager.
+     * @return The document manager, borrowed; it lives as long as the Application.
      */
     raw_ptr<DocumentManager> documentManager() const;
 
@@ -410,7 +418,7 @@ class VN_APPFW_API Application : public Object {
     /**
      * @brief Returns the file used to persist the configuration.
      *
-     * @return The config file path, or an empty path when persistence is disabled.
+     * @return The config file path, borrowed; empty when persistence is disabled.
      */
     const std::filesystem::path& configFile() const;
 
@@ -422,7 +430,7 @@ class VN_APPFW_API Application : public Object {
      * per-user paths below are always well formed. A host that needs its own
      * identity sets AppConfig::organization, which the builders apply on top.
      *
-     * @return The default organization name.
+     * @return The default organization name, borrowed; it lives for the process.
      */
     static const String& defaultOrganizationName();
 
@@ -531,7 +539,7 @@ class VN_APPFW_API Application : public Object {
      * The event bus is a singleton that lives with the application and
      * facilitates communication between different parts of the application.
      *
-     * @return The event bus.
+     * @return The event bus, borrowed; it lives as long as the Application.
      */
     raw_ptr<EventBus> eventBus() const;
 
@@ -541,7 +549,7 @@ class VN_APPFW_API Application : public Object {
      * Everything that moves work between threads is on the type (its statics - see MainThreadDispatcher); this accessor
      * hands over the one object the bus pumps through and keeps the "was this bus given a marshaller at all" answer.
      *
-     * @return The main thread dispatcher.
+     * @return The main thread dispatcher, borrowed; it lives as long as the Application.
      */
     raw_ptr<MainThreadDispatcher> mainThreadDispatcher() const;
 
@@ -551,7 +559,7 @@ class VN_APPFW_API Application : public Object {
      * The user I/O interface is a singleton that lives with the application and
      * provides a way to interact with the user (e.g., console, GUI).
      *
-     * @return The user I/O interface.
+     * @return The user I/O interface, borrowed; it lives as long as the Application.
      */
     raw_ptr<UserIO> userIO() const;
 

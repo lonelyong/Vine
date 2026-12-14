@@ -42,10 +42,11 @@ class VN_APPFW_API PluginLoadContext {
     /**
      * @brief Constructs the load context with Application as the host.
      *
-     * @param app Host application.
+     * @param app Host application; borrowed and must outlive this context. May be null in a context built without a
+     *            host (a tool or a test), which its accessors answer with nullptr.
      * @param plugin_name Name of the plugin this context belongs to.
      */
-    explicit PluginLoadContext(Application* app, String plugin_name = {});
+    explicit PluginLoadContext(raw_ptr<Application> app, String plugin_name = {});
     ~PluginLoadContext();
 
     /**
@@ -72,6 +73,8 @@ class VN_APPFW_API PluginLoadContext {
 
     /**
      * @brief Config registry: plugins register config items (ConfigItem) here.
+     *
+     * @return The registry owned by the host Application, or nullptr if none.
      */
     raw_ptr<ConfigRegistry> configRegistry() const;
 
@@ -97,7 +100,7 @@ class VN_APPFW_API PluginLoadContext {
     /**
      * @brief Name of the plugin this context belongs to.
      *
-     * @return The plugin name.
+     * @return The plugin name, borrowed; it lives as long as this context.
      */
     const String& pluginName() const;
 
@@ -178,9 +181,9 @@ class VN_APPFW_API PluginLoadContext {
     /**
      * @brief Config items registered by this plugin.
      *
-     * @return The plugin's registered items.
+     * @return Borrowed views of the plugin's registered items; each stays valid while its node is in the registry.
      */
-    std::vector<const ConfigItem*> registeredConfigs() const;
+    std::vector<raw_ptr<const ConfigItem>> registeredConfigs() const;
 
     /**
      * @brief Registers the serializer of an output format owned by this plugin.

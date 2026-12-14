@@ -1,5 +1,7 @@
 #pragma once
 
+#include "appfw_global.hpp"
+
 #include <span>
 
 #include <vine/Object.hpp>
@@ -7,7 +9,6 @@
 
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
-#include <vine/appfw/appfw_global.hpp>
 
 VN_APPFW_NS_BEGIN
 

@@ -350,7 +350,7 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 | Interface | Contract | Notes |
 | --- | --- | --- |
 | `AppConfig` | Product manifest | adds `host`, `plugins`, `commands`, `config_persistence`, `product_id`; removes `load_plugins` and `persist_config` |
-| `Application` | Host and managers | adds `host()`, `hasCapability()`, `pluginPolicy()`, `commandPolicy()`, `configPersistence()`, `productId()`, and `started()` (the serving beat after the boot's progress sink is closed) |
+| `Application` | Host and managers | adds `host()`, `hasCapability()`, `pluginPolicy()`, `commandPolicy()`, `configPersistence()`, `productId()` (the process-wide id `PluginManager` owns; the accessor delegates rather than keeping a second copy), and `started()` (the serving beat after the boot's progress sink is closed) |
 | `GuiInvocation` / `parseGuiInvocation()` | GUI front end's parsed command line and its one parser | `vine/appfw/gui/GuiOptions.hpp`; the pure overload is the tested grammar, the argv overload reads `QCoreApplication::arguments()` |
 | `GuiApplication` | Windowed leaf | the builder ensures `Widgets` |
 | `PluginEntry` | Listing row | replaces `enabled` / `loaded` / `skipped` with `state`; adds `blocked_by`, `detail`, `domain`, `product_id`, `shadowed_by` |

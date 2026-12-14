@@ -89,7 +89,7 @@ class VN_APPFW_API ConfigItem {
      */
     bool hasDefault() const;
     /**
-     * @brief The stored type of the default value (Int/Double/String; String when unset).
+     * @brief The stored type of the default value (Bool/Int/Double/String; String when unset).
      */
     ConfigItemType defaultType() const;
 

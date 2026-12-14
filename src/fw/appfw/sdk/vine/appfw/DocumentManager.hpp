@@ -24,7 +24,7 @@ class Document;
 /**
  * @brief A type that may be registered as a payload: an Object that carries type metadata of its own.
  *
- * A payload's own Type is the key an opener is registered under (registerOpener()) and what openPayload() matches a
+ * A payload's own Type is the key an opener is registered under (registerOpener()) and what open() matches a
  * concrete payload against, which is why the metadata has to be the payload's own and not an inherited one: without
  * VN_OBJECT_META_DECL, desc() would resolve to Object::desc() and key every such payload on the same type. Declaring
  * it is that half of the rule - the second half is VN_OBJECT_META_IMPL in exactly one translation unit, which the type
@@ -62,17 +62,17 @@ class VN_APPFW_API DocumentEventArgs : public EventArgs {
      *
      * @param document Document the event is about; null means "no current document" for current_changed.
      */
-    explicit DocumentEventArgs(Document* document);
+    explicit DocumentEventArgs(raw_ptr<Document> document);
 
     /**
      * @brief Returns the document the event is about.
      *
-     * @return The document, or nullptr for a current_changed that means "none".
+     * @return The document, borrowed; nullptr for a current_changed that means "none".
      */
-    Document* document() const;
+    raw_ptr<Document> document() const;
 
   private:
-    Document* document_;
+    raw_ptr<Document> document_;
 };
 
 /**
@@ -110,7 +110,7 @@ struct DocumentTypeRegistration {
     CommandParameterSet creation;
 
     /// Creates a document with NO source (a "new document"), told the validated creation values; may be null for a
-    /// type that can only be opened.
+    /// type that can only be opened. The returned document's ownership passes to the manager.
     std::function<Document*(const CommandArguments&)> create;
 };
 
@@ -167,8 +167,8 @@ struct VN_APPFW_API DocumentCreation {
  *   returned - the framework made one, and the application decided not to keep it.
  */
 struct VN_APPFW_API CreationResult {
-    /// The new document (owned by the manager), or null when nothing was created.
-    Document* document{ nullptr };
+    /// The new document (owned by the manager, borrowed here), or null when nothing was created.
+    raw_ptr<Document> document{ nullptr };
     /// Why nothing was created; empty on success.
     String reason;
 };
@@ -193,7 +193,8 @@ struct DocumentOpenerRegistration {
     /// Tie-breaker among openers of the same payload, higher first; may be negative (see registerOpener()).
     int priority = 0;
 
-    /// Builds the document from the payload; required (a registration without one is refused).
+    /// Builds the document from the payload; required (a registration without one is refused). The returned document's
+    /// ownership passes to the manager.
     std::function<Document*(const Payload&)> open;
 
     /// Scheme this opener produces (DocumentSource::scheme), for listing; may be empty.
@@ -224,10 +225,11 @@ class VN_APPFW_API DocumentManager {
     /**
      * @brief Constructs a manager.
      *
-     * @param owner Application this manager belongs to, or nullptr for a standalone one (tests, tools). It is used for
-     *              one thing: reading the current registration owner tag so a type records which plugin registered it.
+     * @param owner Application this manager belongs to, borrowed, or nullptr for a standalone one (tests, tools). It
+     *              is used for one thing: reading the current registration owner tag so a type records which plugin
+     *              registered it.
      */
-    explicit DocumentManager(Application* owner = nullptr);
+    explicit DocumentManager(raw_ptr<Application> owner = nullptr);
     virtual ~DocumentManager();
 
   public:
@@ -364,11 +366,11 @@ class VN_APPFW_API DocumentManager {
      * @param payload Borrowed payload to open from - an lvalue the caller owns (there is deliberately no value form: a
      *                payload is a descriptor that may hold references) - or nullptr for "nothing to open from", which
      *                asks no opener and fires nothing.
-     * @return The new document (owned by this manager), or nullptr when no opener accepts the payload, when every
-     *         candidate refused, when the document a candidate built does not report the type it was registered as, or
-     *         when a handler of `opened` closed that document again before this call returned.
+     * @return The new document, borrowed (this manager owns it), or nullptr when no opener accepts the payload, when
+     *         every candidate refused, when the document a candidate built does not report the type it was registered
+     *         as, or when a handler of `opened` closed that document again before this call returned.
      */
-    Document* open(raw_ptr<const Object> payload);
+    raw_ptr<Document> open(raw_ptr<const Object> payload);
 
   public:
     /**
@@ -399,11 +401,11 @@ class VN_APPFW_API DocumentManager {
      *
      * @param type_id Id of a registered type that has a create factory (a type that can only be opened reports
      *                can_create == false and cannot be built this way).
-     * @return The new document (owned by this manager), or nullptr when the id is not registered, the type has no
-     *         create factory, the factory failed, the instance it returned does not report the type it was
+     * @return The new document, borrowed (this manager owns it), or nullptr when the id is not registered, the type
+     *         has no create factory, the factory failed, the instance it returned does not report the type it was
      *         registered as, or a handler of `opened` closed it again before this call returned.
      */
-    Document* create(const String& type_id);
+    raw_ptr<Document> create(const String& type_id);
 
   public:
     /**
@@ -411,7 +413,7 @@ class VN_APPFW_API DocumentManager {
      *
      * @return Borrowed pointers, one per open document; the caller must not keep them past the document's close.
      */
-    std::vector<Document*> documents() const;
+    std::vector<raw_ptr<Document>> documents() const;
 
     /**
      * @brief Returns the current document.
@@ -419,9 +421,9 @@ class VN_APPFW_API DocumentManager {
      * "Current" is the manager's answer to "which document is the user working on", for commands and hosts that need
      * one - it says nothing about what is on screen: a host may show the current document, or several, or none.
      *
-     * @return The current document, or nullptr when none was selected.
+     * @return The current document, borrowed, or nullptr when none was selected.
      */
-    Document* current() const;
+    raw_ptr<Document> current() const;
 
     /**
      * @brief Finds the open documents a user-facing name refers to: exact title first, else exact type id.
@@ -438,7 +440,7 @@ class VN_APPFW_API DocumentManager {
      * @param title_or_type_id Text to look up; an empty text matches nothing.
      * @return The matching documents; empty when none. Borrowed - each is valid until that document closes.
      */
-    std::vector<Document*> findByTitleOrTypeId(const String& title_or_type_id) const;
+    std::vector<raw_ptr<Document>> findByTitleOrTypeId(const String& title_or_type_id) const;
 
   public:
     /**
@@ -448,7 +450,7 @@ class VN_APPFW_API DocumentManager {
      * @return true when current() now is @p document, false when it is not a document of this manager (the selection
      *         is left untouched). Selecting what is already current is a no-op and fires nothing.
      */
-    bool setCurrent(Document* document);
+    bool setCurrent(raw_ptr<Document> document);
 
     /**
      * @brief Closes a document: asks it first, removes it, and destroys it.
@@ -492,7 +494,7 @@ class VN_APPFW_API DocumentManager {
      *         `canClose()` carries no reason - that judgement belongs to the document's product. A pointer this manager
      *         does not hold answers `NotOpen` and acts on nothing.
      */
-    CloseResult close(Document* document);
+    CloseResult close(raw_ptr<Document> document);
 
     /**
      * @brief Closes the open document with this id.
@@ -521,7 +523,7 @@ class VN_APPFW_API DocumentManager {
      * @param document Document to look up; may be nullptr.
      * @return Its id, or `0` when this manager does not hold it.
      */
-    DocumentId documentId(const Document* document) const;
+    DocumentId documentId(raw_ptr<const Document> document) const;
 
     /**
      * @brief The rule checked before a document may close: whether anything OUTSIDE the document forbids its close.
@@ -534,7 +536,7 @@ class VN_APPFW_API DocumentManager {
      *   what lets the user act on the refusal, and an unexplained "nothing happened" is the failure mode this seam
      *   exists to remove.
      */
-    using CloseGate = std::function<CloseAnswer(const Document*)>;
+    using CloseGate = std::function<CloseAnswer(raw_ptr<const Document>)>;
 
     /**
      * @brief Installs the rule asked before a document closes.

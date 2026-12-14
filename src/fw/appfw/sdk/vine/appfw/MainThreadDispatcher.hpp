@@ -88,7 +88,7 @@ class VN_APPFW_API MainThreadDispatcher {
      * @return true if the task ran (inline or on the application thread), false when it could not be handed over or the
      *         wait ran out.
      */
-    static bool invokeOnMainThread(std::function<void()> task, std::chrono::milliseconds timeout = std::chrono::seconds(5));
+    [[nodiscard]] static bool invokeOnMainThread(std::function<void()> task, std::chrono::milliseconds timeout = std::chrono::seconds(5));
 
     /**
      * @brief Delivers the calls that are already queued for the application thread.

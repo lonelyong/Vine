@@ -60,10 +60,6 @@
         <translation>：</translation>
     </message>
     <message>
-        <source>; use &quot;current user only&quot; instead.</source>
-        <translation>；可改用“仅当前用户”安装。</translation>
-    </message>
-    <message>
         <source>A command is running, please wait</source>
         <translation>命令正在执行，请稍候</translation>
     </message>
@@ -372,20 +368,8 @@
         <translation>，已拷进你的插件目录，重启后加载。</translation>
     </message>
     <message>
-        <source>Installing for all users failed (administrator rights are required, or the location does not hold a plugin): </source>
-        <translation>为所有用户安装失败（需要管理员权限，或该位置没有插件）：</translation>
-    </message>
-    <message>
-        <source>Install failed (the location must hold exactly one plugin, and the plugin directory must be writable): </source>
-        <translation>安装失败（该位置必须恰好包含一个插件，且插件目录可写）：</translation>
-    </message>
-    <message>
         <source>Uninstalled (</source>
         <translation>已卸载（</translation>
-    </message>
-    <message>
-        <source>Uninstalling failed: the registration file does not exist or is not writable.</source>
-        <translation>卸载失败：注册文件不存在或不可写。</translation>
     </message>
     <message>
         <source>Display name</source>
@@ -886,6 +870,54 @@
     <message>
         <source>Uninstall plugin</source>
         <translation>卸载插件</translation>
+    </message>
+    <message>
+        <source>Installing for all users failed: administrator rights are required; use &quot;current user only&quot; instead.</source>
+        <translation>为所有用户安装失败：需要管理员权限；请改用“仅当前用户”安装。</translation>
+    </message>
+    <message>
+        <source>Install failed: the plugin directory is not writable.</source>
+        <translation>安装失败：插件目录不可写。</translation>
+    </message>
+    <message>
+        <source>Install failed: the plugin is in use; restart the application and try again.</source>
+        <translation>安装失败：插件正在使用中；请重启应用后重试。</translation>
+    </message>
+    <message>
+        <source>Install failed: the location must hold exactly one plugin library.</source>
+        <translation>安装失败：该位置必须恰好包含一个插件库。</translation>
+    </message>
+    <message>
+        <source>Install failed: the library is not a usable Vine plugin for this application.</source>
+        <translation>安装失败：该库不是本应用可用的 Vine 插件。</translation>
+    </message>
+    <message>
+        <source>Install failed: the selected location does not exist.</source>
+        <translation>安装失败：所选位置不存在。</translation>
+    </message>
+    <message>
+        <source>Install failed: the plugin&apos;s name cannot be used as a file name.</source>
+        <translation>安装失败：插件名不能用作文件名。</translation>
+    </message>
+    <message>
+        <source>Install failed: a plugin that ships with the application cannot be installed.</source>
+        <translation>安装失败：随应用附带的插件不能安装。</translation>
+    </message>
+    <message>
+        <source>Install failed: this application has no product id to install a product plugin into.</source>
+        <translation>安装失败：本应用没有产品 id，无法安装产品插件。</translation>
+    </message>
+    <message>
+        <source>Install failed: the plugin files or the registration could not be written.</source>
+        <translation>安装失败：插件文件或注册信息无法写入。</translation>
+    </message>
+    <message>
+        <source>Uninstalling failed: the registration no longer exists.</source>
+        <translation>卸载失败：注册信息已不存在。</translation>
+    </message>
+    <message>
+        <source>Uninstalling failed: the registration file is not writable.</source>
+        <translation>卸载失败：注册文件不可写。</translation>
     </message>
     <message>
         <source>Disabled for this product; it takes effect after a restart.</source>

@@ -118,9 +118,6 @@ struct ApplicationData {
     /// Whether the configuration file is read and/or written (AppConfig::config_persistence).
     ConfigPersistence config_persistence = ConfigPersistence::ReadWrite;
 
-    /// Stable product id naming the product plugin domain; empty = shared domain only.
-    String product_id;
-
     /// What the application is (AppConfig::info), with an empty name resolved to AppConfig::name.
     AppInfo app_info;
 

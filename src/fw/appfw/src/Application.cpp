@@ -215,7 +215,6 @@ Application::Application(ApplicationData* data, const AppConfig& config, int arg
     dptr()->plugin_policy     = config.plugins;
     dptr()->command_policy    = config.commands;
     dptr()->config_persistence = config.config_persistence;
-    dptr()->product_id        = config.product_id;
     // The product id is a process-wide fact: the plugin manager computes the product plugin root from it before any
     // discovery runs, and a product configured without one is explicitly shared-only.
     PluginManager::setProductId(config.product_id);
@@ -828,7 +827,10 @@ ConfigPersistence Application::configPersistence() const
 
 const String& Application::productId() const
 {
-    return dptr()->product_id;
+    // One process-wide fact, one home: the plugin manager owns the id (it computes the product plugin root from it
+    // before discovery runs), so this accessor asks it instead of keeping a second copy that a later
+    // setProductId() could leave behind.
+    return PluginManager::productId();
 }
 
 raw_ptr<ServiceManager> Application::serviceManager() const

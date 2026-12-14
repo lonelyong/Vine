@@ -1764,11 +1764,10 @@ CommandManager::Impl::Admission CommandManager::Impl::admit(CommandFlags flags, 
                                                             Document* target_document, std::shared_ptr<Chain>& chain)
 {
     if (scope == ChainScope::Nested) {
-        if (!chain) {
-            // A nested command always arrives with its parent's chain; keep a
-            // private one instead of dereferencing nothing.
-            chain = std::make_shared<Chain>(target_document, /*background=*/false, declares_document);
-        }
+        // A nested run always arrives with its parent's chain (executeCommandAsyncImpl's @param chain says so, and
+        // Context::executeChild() passes the one it was built with). Inventing a second chain here would break the
+        // one-chain/one-document/one-cancellation-source rule the rest of this file relies on.
+        assert(chain != nullptr);
         // A child's host belongs on its parent's chain, and so does its ROLE: the chain root claimed the slot (or did
         // not), and the child must not undo that. The slot itself is per chain root, not per frame.
         return Admission{ true, false, chain->background };
@@ -2247,20 +2246,19 @@ vn::async::Task<CommandResult> CommandManager::executeCommandAsync(Command* comm
         // A caller-supplied instance runs under its own name, so it must not become
         // a back door around a disabled registration. An instance whose name is not
         // registered (a private command built on the spot) is the caller's business
-        // and runs as before.
-        const String command_name = command != nullptr ? command->name() : String{};
-        if (command != nullptr) {
-            const std::optional<RegisteredCommandSnapshot> registered = lookupRegisteredCommand(command_name);
-            if (registered.has_value() && !registered->enabled) {
-                VN_LOGI("Command '{}' is disabled; refusing the caller-supplied instance", toUtf8View(command_name));
-                co_return failedResult(refusalMessage(command_name, /*disabled=*/true));
-            }
-            // The instance entry bypasses parsing (C7): the fields the caller filled ARE the values,
-            // so a declaration neither validates nor fills defaults here. The warning is the only
-            // signal a declared command gets when it is run through this entry.
-            if (registered.has_value() && !registered->parameter_sets.empty()) {
-                VN_LOGW("Command '{}' declares parameters but was invoked by instance; its values are not parsed", toUtf8View(command_name));
-            }
+        // and runs as before. The borrowed entry's contract says the command is not
+        // null; the owning entry refused a null instance before delegating here.
+        const String command_name = command->name();
+        const std::optional<RegisteredCommandSnapshot> registered = lookupRegisteredCommand(command_name);
+        if (registered.has_value() && !registered->enabled) {
+            VN_LOGI("Command '{}' is disabled; refusing the caller-supplied instance", toUtf8View(command_name));
+            co_return failedResult(refusalMessage(command_name, /*disabled=*/true));
+        }
+        // The instance entry bypasses parsing (C7): the fields the caller filled ARE the values,
+        // so a declaration neither validates nor fills defaults here. The warning is the only
+        // signal a declared command gets when it is run through this entry.
+        if (registered.has_value() && !registered->parameter_sets.empty()) {
+            VN_LOGW("Command '{}' declares parameters but was invoked by instance; its values are not parsed", toUtf8View(command_name));
         }
 
         co_return co_await executeCommandAsyncImpl(command, /*chain=*/{}, ChainScope::TopLevel, target, CommandArguments{});
@@ -2543,9 +2541,10 @@ vn::async::Task<CommandResult>
 CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain> chain, ChainScope scope, const CommandTarget& target, CommandArguments args,
                                         std::optional<progress::ProgressRange> portion, ProgressHost* progress_owner)
 {
-    if (!command) {
-        co_return failedResult(String(u8"Command is null"));
-    }
+    // Every entry checks its own ownership contract before reaching this funnel: the owning overload refuses a null
+    // unique_ptr with Failed, and the factory entry reports a factory that returned none. A null here is a caller bug
+    // in the borrowed API, not a runtime state to report.
+    assert(command != nullptr);
 
     const CommandFlags flags     = command->flags();
     const bool         exclusive = testFlag(flags, CommandFlags::Exclusive);

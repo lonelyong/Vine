@@ -3,7 +3,9 @@
 #include "appfw_global.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
+#include <vector>
 
 #include <vine/String.hpp>
 

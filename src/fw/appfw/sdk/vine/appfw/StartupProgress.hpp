@@ -7,6 +7,7 @@
 #include <stop_token>
 
 #include <vine/String.hpp>
+#include <vine/raw_ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -44,7 +45,13 @@ VN_APPFW_NS_BEGIN
  */
 class VN_APPFW_API StartupProgress {
   public:
+    /**
+     * @brief Creates a sink; Application creates the one a boot reports into.
+     */
     StartupProgress();
+    /**
+     * @brief Destroys the sink; a boot must have ended first (Application::endStartupProgress()).
+     */
     ~StartupProgress();
 
     StartupProgress(const StartupProgress&)            = delete;
@@ -59,9 +66,9 @@ class VN_APPFW_API StartupProgress {
      * the framework's plugin loading as much as the host's own stages, on whichever thread it runs - reports into it
      * here, so a nullptr is simply "nobody is watching, report anyway".
      *
-     * @return The sink of the running boot, or nullptr.
+     * @return The sink of the running boot, borrowed; nullptr when there is none.
      */
-    static StartupProgress* current();
+    static raw_ptr<StartupProgress> current();
 
   public:
     /**

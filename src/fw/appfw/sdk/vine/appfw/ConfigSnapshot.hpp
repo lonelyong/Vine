@@ -30,7 +30,7 @@ class VN_APPFW_API ConfigSnapshot
 {
   public:
     /**
-     * @brief Creates an empty snapshot: every key counts as changed against it.
+     * @brief Creates an empty snapshot: against it, every key present on the other side counts as changed.
      */
     ConfigSnapshot();
 

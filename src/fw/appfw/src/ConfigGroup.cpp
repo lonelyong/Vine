@@ -28,7 +28,9 @@ ConfigGroup::~ConfigGroup() = default;
 
 bool ConfigGroup::addItem(const ConfigItem& item)
 {
-    if (d->owner != nullptr && d->owner->item(item.key()) != nullptr)
+    // The owner is the registry that created this category (ConfigCategory's constructor is private and only the
+    // registry builds one), so the duplicate-key rule needs no null guard.
+    if (d->owner->item(item.key()) != nullptr)
         return false; // Key already exists in the registry, reject
     d->items.push_back(std::make_unique<ConfigItem>(item));
     return true;

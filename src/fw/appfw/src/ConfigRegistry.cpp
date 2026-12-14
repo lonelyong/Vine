@@ -36,22 +36,26 @@ ConfigCategory* ConfigRegistry::ensureCategory(String name)
 
 ConfigCategory* ConfigRegistry::standardCategory(StandardCategory id)
 {
-    ConfigCategory* cat = ensureCategory(standardCategoryName(id));
-    if (cat) {
-        cat->label(standardCategoryLabel(id));
-        cat->order(standardCategoryOrder(id));
-    }
+    // The canonical label and order are the standard node's DEFAULT, written when this function creates the node.
+    // Re-applying them on every access would silently undo a product that renamed or reordered a standard category
+    // every time another item is registered anywhere in the tree (G1: the creator states the node's facts once).
+    const String name = standardCategoryName(id);
+    if (ConfigCategory* existing = category(name))
+        return existing;
+    ConfigCategory* cat = ensureCategory(name);
+    cat->label(standardCategoryLabel(id));
+    cat->order(standardCategoryOrder(id));
     return cat;
 }
 
 ConfigGroup* ConfigRegistry::standardGroup(StandardCategory cat_id, StandardGroup grp_id)
 {
-    ConfigCategory* cat = standardCategory(cat_id);
-    if (!cat)
-        return nullptr;
-    ConfigGroup* grp = cat->ensureGroup(standardGroupName(grp_id));
-    if (grp)
-        grp->label(standardGroupLabel(grp_id));
+    ConfigCategory* cat  = standardCategory(cat_id);
+    const String    name = standardGroupName(grp_id);
+    if (ConfigGroup* existing = cat->group(name))
+        return existing;
+    ConfigGroup* grp = cat->ensureGroup(name);
+    grp->label(standardGroupLabel(grp_id));
     return grp;
 }
 

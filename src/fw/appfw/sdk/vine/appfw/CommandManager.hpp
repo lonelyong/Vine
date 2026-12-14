@@ -220,7 +220,15 @@ class VN_APPFW_API CommandManager {
     }
 
   public:
+    /**
+     * @brief Creates the manager of @p app, which is borrowed and must outlive the manager.
+     *
+     * @param app Hosting application; borrowed, and it must outlive the manager.
+     */
     explicit CommandManager(Application* app);
+    /**
+     * @brief Destroys the manager; live chains must be drained first (cancelAllAndWait()).
+     */
     ~CommandManager();
 
   public:
@@ -314,10 +322,12 @@ class VN_APPFW_API CommandManager {
      * The name says what the caller pays for: AndWait, like cancelAllAndWait(). The three
      * entry points differ in when the caller gets control back - executeCommandAsync()
      * returns a lazy task, executeDetached() returns at once, this one returns a finished
-     * result and nothing else. Being blocking is why it has no production caller: a UI
-     * trigger that blocks the application thread freezes the window until the command
-     * finishes (or deadlocks outright when the command waits for UI input), so script and
-     * test code, and code already off the application thread, are its callers.
+     * result and nothing else. Blocking on the application thread is a narrow tool: a UI
+     * trigger that does it freezes the window until the command finishes (or deadlocks
+     * outright when the command waits for UI input), so its callers are scripts and tests,
+     * code already off the application thread, and a UI edit that must refuse and restore
+     * its fields synchronously (the robotstudio panels' runEdit()). A UI caller must never
+     * dispatch a LongRunning command through this entry.
      *
      * Exclusive commands first cancel the running command chain; when that
      * chain refuses to unwind within exclusiveDrainTimeout() the takeover is
@@ -346,7 +356,7 @@ class VN_APPFW_API CommandManager {
      *
      * @param name Registered command name.
      * @param target What the dispatch resolved for this execution; everything null when it resolved nothing.
-     * @return The execution outcome; Failed when the name is not registered.
+     * @return The execution outcome; InvalidArguments when the name is not registered.
      */
     CommandResult executeCommandAndWait(const String& name, const CommandTarget& target = {});
 
@@ -364,7 +374,7 @@ class VN_APPFW_API CommandManager {
      * @param name Registered command name, or an alias resolving to one.
      * @param args Tokens the command receives; empty for a command that takes none.
      * @param target What the dispatch resolved for this execution; everything null when it resolved nothing.
-     * @return The execution outcome; Failed when the name is not registered or disabled.
+     * @return The execution outcome; InvalidArguments when the name is not registered, Failed when it is disabled.
      */
     CommandResult executeCommandAndWait(const String& name, const CommandArguments& args, const CommandTarget& target = {});
 
@@ -414,8 +424,7 @@ class VN_APPFW_API CommandManager {
      *
      * @param name Registered command name.
      * @param target What the dispatch resolved for this execution; everything null when it resolved nothing.
-     * @return A lazy task yielding the execution outcome; Failed when not
-     *         registered.
+     * @return A lazy task yielding the execution outcome; InvalidArguments when the name is not registered.
      */
     vn::async::Task<CommandResult> executeCommandAsync(const String& name, const CommandTarget& target = {});
 
@@ -431,7 +440,8 @@ class VN_APPFW_API CommandManager {
      * @param name Registered command name, or an alias resolving to one.
      * @param args Tokens the command receives; empty for a command that takes none.
      * @param target What the dispatch resolved for this execution; everything null when it resolved nothing.
-     * @return A lazy task yielding the execution outcome; Failed when not registered or disabled.
+     * @return A lazy task yielding the execution outcome; InvalidArguments when the name is not registered, Failed when
+     *         it is disabled.
      */
     vn::async::Task<CommandResult> executeCommandAsync(const String& name, const CommandArguments& args, const CommandTarget& target = {});
 
@@ -454,7 +464,8 @@ class VN_APPFW_API CommandManager {
      *
      * @param line Text to split and dispatch.
      * @param target What the dispatch resolved for this execution; everything null when it resolved nothing.
-     * @return A lazy task yielding the execution outcome; Failed when the line is empty or the name is not registered.
+     * @return A lazy task yielding the execution outcome; Failed when the line is empty, InvalidArguments when the
+     *         name it carries is not registered.
      */
     vn::async::Task<CommandResult> executeCommandLineAsync(const String& line, const CommandTarget& target = {});
 
@@ -519,12 +530,12 @@ class VN_APPFW_API CommandManager {
     raw_ptr<Command> currentCommand() const;
 
     /**
-     * @brief Returns the number of nested commands running in the current chain.
+     * @brief Returns the number of commands on the current chain's stack.
      *
-     * Nested children started through CommandExecutionContext::executeChild()
-     * count as well; independent chains do not.
+     * A lone top-level run counts as 1; each nested child started through
+     * CommandExecutionContext::executeChild() adds one; independent chains do not.
      *
-     * @return Current chain depth.
+     * @return The chain's stack size; 0 when no chain is current.
      */
     int runningCount() const;
 

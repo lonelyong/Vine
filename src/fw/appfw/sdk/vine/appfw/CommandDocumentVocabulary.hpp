@@ -1,5 +1,7 @@
 #pragma once
 
+#include "appfw_global.hpp"
+
 #include <cstdint>
 #include <vector>
 
@@ -9,7 +11,6 @@
 #include <vine/appfw/CommandAvailability.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/HostProfile.hpp>
-#include <vine/appfw/appfw_global.hpp>
 
 VN_APPFW_NS_BEGIN
 

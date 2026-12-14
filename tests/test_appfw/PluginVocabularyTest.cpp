@@ -1,7 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <memory>
+
+#include <QStandardPaths>
+
 #include <vine/String.hpp>
 
+#include <vine/appfw/AppConfig.hpp>
+#include <vine/appfw/Application.hpp>
 #include <vine/appfw/PluginManager.hpp>
 
 namespace
@@ -11,6 +17,14 @@ using vn::String;
 using vn::appfw::PluginDomain;
 using vn::appfw::PluginScope;
 using vn::appfw::PluginState;
+
+/**
+ * @brief Puts the process-wide product id back when a case leaves by any path.
+ */
+struct ProductIdRestore {
+    String saved = vn::appfw::PluginManager::productId();
+    ~ProductIdRestore() { vn::appfw::PluginManager::setProductId(saved); }
+};
 
 } // namespace
 
@@ -29,4 +43,31 @@ TEST(PluginVocabularyTest, APluginFactHasOneMachineName)
         << "the shipped spelling; renaming it is a schema change, not a typo fix";
     EXPECT_EQ(vn::appfw::pluginScopeName(PluginScope::User), String(u8"user"));
     EXPECT_EQ(vn::appfw::pluginScopeName(PluginScope::AllUsers), String(u8"all-users"));
+}
+
+// One process-wide fact, one home: the plugin manager owns the product id, and Application::productId() answers that
+// same value instead of a copy that a later setProductId() could leave behind.
+TEST(PluginVocabularyTest, TheApplicationAndThePluginManagerAnswerOneProductId)
+{
+    QStandardPaths::setTestModeEnabled(true);
+    const ProductIdRestore restore;
+
+    static char  arg0[] = "test_appfw";
+    static char* argv[] = { arg0, nullptr };
+
+    vn::appfw::AppConfig config;
+    config.name               = u8"test_appfw";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
+    config.product_id         = u8"vntest";
+
+    auto app = std::make_unique<vn::appfw::Application>(config, 1, argv);
+    ASSERT_NE(app, nullptr);
+    EXPECT_EQ(app->productId(), String(u8"vntest"));
+    EXPECT_EQ(app->productId(), vn::appfw::PluginManager::productId());
+
+    // A later set (an embedder, a test scope) is the fact both answers report; there is no second copy to go stale.
+    vn::appfw::PluginManager::setProductId(u8"meshstudio");
+    EXPECT_EQ(app->productId(), String(u8"meshstudio"));
+    EXPECT_EQ(app->productId(), vn::appfw::PluginManager::productId());
 }

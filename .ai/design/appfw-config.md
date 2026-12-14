@@ -50,10 +50,14 @@ when a value really changes, and an empty key means "the whole configuration cha
 ### 2.2 The description layer: `ConfigRegistry`
 
 - **Keys are unique across the tree**: `ConfigGroup::addItem` checks with `ConfigRegistry::item()`.
+- **A standard node is configured once, by its creator**: `standardCategory()` / `standardGroup()` write the translated
+  label (and the category's order) when they CREATE the node; an existing node is returned unchanged, so a product's
+  own title or order survives every later registration in the tree. The presenter owns the fallback to `name()`, so
+  "label not configured" and "no title" are different facts.
 - **The owner is a cache**: `addItem` records it, an empty owner clears it, the delete paths clean it up, a query skips items no longer on the tree, and results are in
   ascending key order.
 - **The framework registers items too**: `Application::initialize()` registers `general.language` with an empty owner, so no plugin unload takes it away.
-- **Lifetime / threads**: a query returns a raw pointer to a node in the tree, and the node's deletion invalidates it; registration happens during startup / plugin loading,
+- **Lifetime / threads**: a query returns a borrowed pointer (`raw_ptr`) to a node in the tree, and the node's deletion invalidates it; registration happens during startup / plugin loading,
   and afterwards the tree is read only.
 
 ### 2.3 The view layer: `gui::ConfigWindow`

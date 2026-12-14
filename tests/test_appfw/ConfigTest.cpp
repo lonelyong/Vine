@@ -106,3 +106,55 @@ TEST(ConfigTest, TheBaselineIsThisRunNotTheProcess)
     std::error_code ec;
     std::filesystem::remove(file, ec);
 }
+
+TEST(ConfigTest, EveryDefaultValueAnswersItsOwnType)
+{
+    // One stored default, one answer: a Bool is a value like every other type, and reading it back as a String was the
+    // accessor answering for a type it had not checked.
+    vn::appfw::ConfigItem text(u8"test.text", u8"Text", vn::appfw::ConfigItemType::String);
+    text.defaultValue(u8"value");
+    EXPECT_EQ(text.defaultType(), vn::appfw::ConfigItemType::String);
+
+    vn::appfw::ConfigItem flag(u8"test.flag", u8"Flag", vn::appfw::ConfigItemType::Bool);
+    flag.defaultValue(true);
+    EXPECT_EQ(flag.defaultType(), vn::appfw::ConfigItemType::Bool);
+    EXPECT_TRUE(flag.defaultBool());
+
+    vn::appfw::ConfigItem count(u8"test.count", u8"Count", vn::appfw::ConfigItemType::Int);
+    count.defaultValue(3);
+    EXPECT_EQ(count.defaultType(), vn::appfw::ConfigItemType::Int);
+
+    vn::appfw::ConfigItem ratio(u8"test.ratio", u8"Ratio", vn::appfw::ConfigItemType::Double);
+    ratio.defaultValue(1.5);
+    EXPECT_EQ(ratio.defaultType(), vn::appfw::ConfigItemType::Double);
+}
+
+TEST(ConfigTest, AStandardNodeKeepsTheTitleItsCreatorChose)
+{
+    // The canonical label and order are the node's DEFAULT, written when standardCategory()/standardGroup() create it.
+    // A later registration anywhere in the tree must not silently undo a product's own title or order.
+    vn::appfw::ConfigRegistry registry;
+
+    vn::appfw::ConfigCategory* category = registry.standardCategory(vn::appfw::StandardCategory::General);
+    ASSERT_NE(category, nullptr);
+    EXPECT_FALSE(category->label().empty()) << "a standard node is created with its canonical title";
+    category->label(u8"Custom");
+    category->order(50);
+
+    // A second access and an item registration both pass through standardCategory(); neither may rewrite the choice.
+    ASSERT_EQ(registry.standardCategory(vn::appfw::StandardCategory::General), category);
+    EXPECT_EQ(category->label(), vn::String(u8"Custom"));
+    EXPECT_EQ(category->order(), 50);
+
+    vn::appfw::ConfigGroup* group =
+      registry.standardGroup(vn::appfw::StandardCategory::General, vn::appfw::StandardGroup::Behavior);
+    ASSERT_NE(group, nullptr);
+    EXPECT_FALSE(group->label().empty()) << "a standard group is created with its canonical title";
+    group->label(u8"Custom group");
+
+    const vn::appfw::ConfigItem item(u8"general.custom", u8"Custom", vn::appfw::ConfigItemType::String);
+    ASSERT_TRUE(registry.addItem(vn::appfw::StandardCategory::General, vn::appfw::StandardGroup::Behavior, item));
+    EXPECT_EQ(group->label(), vn::String(u8"Custom group"));
+    EXPECT_EQ(category->label(), vn::String(u8"Custom"));
+    EXPECT_EQ(category->order(), 50);
+}

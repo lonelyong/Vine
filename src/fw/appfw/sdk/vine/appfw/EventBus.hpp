@@ -252,8 +252,9 @@ class VN_APPFW_API EventBus {
      * @param event Event to broadcast; kept alive for the whole delivery, or an
      *              empty pointer to publish nothing.
      * @throws std::bad_alloc if the plan cannot be built, in which case nothing is
-     *         delivered. A failure while parking a later delivery ends the publish
-     *         where it stands: the subscribers served before it keep their delivery.
+     *         delivered. A delivery the event loop refuses while parking is dropped
+     *         and logged; the remaining subscribers are still served, because one
+     *         refused delivery does not end the publish.
      */
     void publish(const std::shared_ptr<const Object>& event);
 

@@ -273,7 +273,13 @@ struct VN_APPFW_API PluginRegistration {
  */
 class VN_APPFW_API PluginManager {
   public:
+    /**
+     * @brief Creates a manager; the process-wide locations and skip list are static state, not instance state.
+     */
     PluginManager();
+    /**
+     * @brief Destroys the manager; loaded plugin instances are owned by their libraries and stay alive.
+     */
     ~PluginManager();
 
   public:
@@ -317,7 +323,7 @@ class VN_APPFW_API PluginManager {
     /**
      * @brief Returns the product id that names this product's plugin domain.
      *
-     * @return The id, or an empty string when this process uses only the shared domain.
+     * @return The id, borrowed; empty when this process uses only the shared domain.
      */
     [[nodiscard]] static const String& productId();
 
@@ -398,7 +404,7 @@ class VN_APPFW_API PluginManager {
      *   because a discovered plugin loads unless something says no. productDisabledConfigKey() is the same record with a
      *   narrower scope, and the effective answer is the union of the two.
      *
-     * @return The config key.
+     * @return The config key, borrowed; it lives for the process.
      */
     static const String& disabledConfigKey();
 

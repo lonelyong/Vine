@@ -129,7 +129,7 @@ struct DocumentManager::Impl {
     }
 
     /**
-     * @brief The one entry a document takes into the open set: create() and openPayload() both hand their checked
+     * @brief The one entry a document takes into the open set: create() and open() both hand their checked
      *   instance to it, so the two paths cannot behave differently.
      */
     Document* adopt(std::unique_ptr<Document> created, const String& type_id, const String& origin);

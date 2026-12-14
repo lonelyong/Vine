@@ -439,9 +439,10 @@ class VN_APPFW_API CommandArguments {
     std::size_t size() const noexcept;
 
     /**
-     * @brief Returns whether the execution has no arguments.
+     * @brief Returns whether this carrier holds no token.
      *
-     * @return true when no token was given.
+     * @return true when tokens() is empty. A declared command receives its canonical record even when the caller typed
+     *         nothing - defaults included - so this is not "the user supplied no argument".
      */
     bool empty() const noexcept;
 

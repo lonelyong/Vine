@@ -133,6 +133,10 @@ double ConfigItem::defaultDouble() const
 
 ConfigItemType ConfigItem::defaultType() const
 {
+    // Every type the item can store answers itself; a Bool default is a value like any other and reading it as a
+    // String was one type's answer standing in for all of them.
+    if (std::any_cast<bool>(&d->default_value) != nullptr)
+        return ConfigItemType::Bool;
     if (std::any_cast<int>(&d->default_value) != nullptr)
         return ConfigItemType::Int;
     if (std::any_cast<double>(&d->default_value) != nullptr)
