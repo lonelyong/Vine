@@ -2912,19 +2912,21 @@ std::vector<PluginRegistration> PluginManager::pluginRegistrations() const
     return registrations;
 }
 
-String PluginManager::installPlugin(const String& path, PluginScope scope, PluginDomain domain)
+PluginInstallResult PluginManager::installPlugin(const String& path, PluginScope scope, PluginDomain domain)
 {
     if (path.empty()) {
         VN_LOGW("Cannot install a plugin from an empty location");
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::InvalidSource, String(u8"the plugin location is empty"));
     }
     if (scope == PluginScope::BuiltIn) {
         VN_LOGW("Refusing to install '{}' as an application-provided plugin; what ships with the application is not installed by the user", toUtf8(path));
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::ScopeRefused,
+                                            String(u8"what ships with the application is not installed by the user"));
     }
     if (domain == PluginDomain::Product && PluginManager::productId().empty()) {
         VN_LOGW("Cannot install plugin '{}' as a product plugin: this application has no product id", toUtf8(path));
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::NoProductRoot,
+                                            String(u8"this application has no product id to install a product plugin into"));
     }
 
     // Relative paths are resolved here and now: the copy is made now, so what the user pointed at is what is
@@ -2933,7 +2935,8 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
     const std::filesystem::path location = std::filesystem::absolute(toPath(path), ec).lexically_normal();
     if (!std::filesystem::exists(location, ec)) {
         VN_LOGW("Cannot install plugin '{}': it does not exist", toUtf8(location));
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::InvalidSource,
+                                            String(u8"the plugin location does not exist"));
     }
 
     // One install carries exactly one plugin: the bundle and the registration are named after it, so "uninstall"
@@ -2942,14 +2945,16 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
     const auto libraries = pluginLibrariesIn(location);
     if (libraries.empty()) {
         VN_LOGW("Cannot install '{}': it holds no plugin library", toUtf8(location));
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::NotOnePlugin,
+                                            String(u8"the location holds no plugin library"));
     }
     if (libraries.size() > 1) {
         VN_LOGW("Cannot install '{}': it holds {} plugin libraries. Install them one at a time; a registration "
                 "written by hand may point at the whole directory.",
                 toUtf8(location),
                 libraries.size());
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::NotOnePlugin,
+                                            String(u8"the location holds more than one plugin library; install them one at a time"));
     }
     const std::filesystem::path module = libraries.front();
 
@@ -2958,11 +2963,12 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
     const QueriedLibrary queried = queryLibrary(module);
     if (!queried.rejection.empty()) {
         VN_LOGW("{}", toUtf8(queried.rejection));
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::UnusablePlugin, queried.rejection);
     }
     if (queried.info == nullptr) {
         VN_LOGW("Cannot install '{}': it is not a Vine plugin (the library declares no plugin metadata)", toUtf8(module));
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::UnusablePlugin,
+                                            String(u8"the library declares no plugin metadata"));
     }
 
     // The bundle and the registration share the id: the plugin name when it can be a file name, the module's stem
@@ -2974,7 +2980,8 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
     }
     if (!isUsableRegistrationId(id)) {
         VN_LOGW("Cannot install plugin '{}': '{}' cannot be used as a file name", toUtf8(module), toUtf8(id));
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::InvalidId,
+                                            String(u8"the plugin name cannot be used as a file name"));
     }
 
     // The root to install into: the one matching scope and domain, plus the bundle root beside it. A per-user
@@ -2998,7 +3005,8 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
                 toUtf8(location),
                 scope == PluginScope::User ? "per-user" : "system",
                 domain == PluginDomain::Product ? "product" : "shared");
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::RootNotWritable,
+                                            String(u8"no writable plugin directory exists for that scope; check permissions or install for the current user only"));
     }
 
     // The bundle is staged beside its destination and renamed over it: a reinstall never leaves a half-copied
@@ -3009,7 +3017,8 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
     std::filesystem::remove_all(staging, ec);
     if (!ensureDirectory(staging)) {
         VN_LOGW("Cannot install plugin '{}': '{}' cannot be created", toUtf8(module), toUtf8(staging));
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::WriteFailed,
+                                            String(u8"the staged plugin directory could not be created"));
     }
 
     // The module and the private directory beside it (2.6): the layout the build produced is the layout that is
@@ -3031,7 +3040,8 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
     if (copy_ec) {
         VN_LOGW("Cannot install plugin '{}': it could not be copied to '{}' ({})", toUtf8(module), toUtf8(staging), copy_ec.message());
         std::filesystem::remove_all(staging, ec);
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::WriteFailed,
+                                            String(u8"the plugin could not be copied into the plugin directory"));
     }
 
     // The swap: the bundle that is already there is moved aside, the staged one takes its place, and only then is the
@@ -3055,7 +3065,8 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
                     toUtf8(bundle),
                     swap_ec.message());
             std::filesystem::remove_all(staging, swap_ec);
-            return {};
+            return PluginInstallResult::refused(PluginInstallRefusal::BundleBusy,
+                                                String(u8"the installed plugin bundle is in use; restart the application and try again"));
         }
     }
     std::filesystem::rename(staging, bundle, swap_ec);
@@ -3066,7 +3077,8 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
             std::filesystem::rename(previous, bundle, restore_ec);
         }
         std::filesystem::remove_all(staging, swap_ec);
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::WriteFailed,
+                                            String(u8"the staged plugin could not be put in place"));
     }
     std::filesystem::remove_all(previous, swap_ec);
 
@@ -3081,20 +3093,22 @@ String PluginManager::installPlugin(const String& path, PluginScope scope, Plugi
 
     // Last, so that a failure above leaves no registration pointing at a bundle that is not there.
     if (!writeRegistrationFile(target, registration)) {
-        return {};
+        return PluginInstallResult::refused(PluginInstallRefusal::WriteFailed,
+                                            String(u8"the plugin was copied but its registration file could not be written"));
     }
 
     VN_LOGI("Plugin '{}' installed as '{}' in '{}'; it is loaded at the next start", toUtf8(module), toUtf8(id), toUtf8(bundle));
-    return id;
+    return PluginInstallResult::installed(std::move(id));
 }
 
-bool PluginManager::uninstallPlugin(const String& id, PluginScope scope, PluginDomain domain)
+PluginUninstallResult PluginManager::uninstallPlugin(const String& id, PluginScope scope, PluginDomain domain)
 {
     // The id is a file name inside the registration directory; refuse anything that
     // could reach outside it (see installPlugin()).
     if (!isUsableRegistrationId(id)) {
         VN_LOGW("Cannot uninstall plugin registration '{}': it is not a usable registration id", toUtf8(id));
-        return false;
+        return PluginUninstallResult::refused(PluginUninstallRefusal::InvalidId,
+                                              String(u8"it is not a usable registration id"));
     }
 
     // The registration lives in the root matching scope and domain: an AllUsers file with the same id in another root
@@ -3117,7 +3131,8 @@ bool PluginManager::uninstallPlugin(const String& id, PluginScope scope, PluginD
         const std::optional<PluginRegistration> registration = parseRegistration(file, root.scope, root.domain, root.product_id, id);
         if (!std::filesystem::remove(file, ec)) {
             VN_LOGW("Cannot remove plugin registration '{}': {}", toUtf8(file), ec.message());
-            return false;
+            return PluginUninstallResult::refused(PluginUninstallRefusal::WriteFailed,
+                                                  String(u8"the registration file could not be removed"));
         }
 
         const std::filesystem::path registered = registration.has_value() ? toPath(registration->path) : std::filesystem::path{};
@@ -3127,16 +3142,17 @@ bool PluginManager::uninstallPlugin(const String& id, PluginScope scope, PluginD
                 // The registration is gone, so the plugin no longer loads; what is left is a stray directory, not a
                 // registration, and reporting a failed uninstall would be wrong.
                 VN_LOGW("Plugin '{}' is no longer registered, but '{}' could not be removed: {}", toUtf8(id), toUtf8(registered), ec.message());
-                return true;
+                return PluginUninstallResult::removed();
             }
             VN_LOGI("Plugin '{}' uninstalled: '{}' and its registration were removed", toUtf8(id), toUtf8(registered));
         }
         else {
             VN_LOGI("Plugin registration '{}' removed; the files it points at were left in place", toUtf8(file));
         }
-        return true;
+        return PluginUninstallResult::removed();
     }
-    return false;
+    return PluginUninstallResult::refused(PluginUninstallRefusal::NotFound,
+                                          String(u8"no registration with that id exists in the named scope"));
 }
 
 std::vector<String> PluginManager::names() const

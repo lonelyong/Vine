@@ -74,7 +74,7 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **36u** (36u: `UserIO`'s `get*Async` prompts became `ask*Async` (and `DirReadOptions` → `DirectoryReadOptions`), because a member that asks the user is a command; the virtual names changed, so every plugin is rebuilt. 35u: a command declaration has one spelling - `CommandFlags` lost `NeedsDocument` / `NeedsView` and gained `TopLevelOnly`, `CommandRequirements` lost `top_level_only`, `effectiveRequirements()` is gone; flag values and the requirements layout changed, so every plugin is rebuilt. 34u: the document writer is named for what it does - `ICommandOutputFormatter` → `ICommandOutputSerializer` (`format()` → `serialize()`), `CommandOutputSerializerInfo`, manager `registerCommandOutputSerializer()` / `unregisterCommandOutputSerializer()` / `commandOutputSerializer()` / `commandOutputSerializers()`, `PluginLoadContext::registerCommandOutputSerializer()`; the format name (`json`) and document are unchanged, no alias kept. 33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **37u** (37u: `installPlugin()` returns `PluginInstallResult` (`id()`, `refusal()`, `reason()`, `isInstalled()`) and `uninstallPlugin()` returns `PluginUninstallResult` (`refusal()`, `reason()`, `isRemoved()`), so a caller distinguishes "no writable root" (`RootNotWritable`), "bundle still mapped" (`BundleBusy`), "not one plugin" and a write failure instead of guessing; the return types cross by value, so every plugin is rebuilt. 36u: `UserIO`'s `get*Async` prompts became `ask*Async` (and `DirReadOptions` → `DirectoryReadOptions`), because a member that asks the user is a command; the virtual names changed, so every plugin is rebuilt. 35u: a command declaration has one spelling - `CommandFlags` lost `NeedsDocument` / `NeedsView` and gained `TopLevelOnly`, `CommandRequirements` lost `top_level_only`, `effectiveRequirements()` is gone; flag values and the requirements layout changed, so every plugin is rebuilt. 34u: the document writer is named for what it does - `ICommandOutputFormatter` → `ICommandOutputSerializer` (`format()` → `serialize()`), `CommandOutputSerializerInfo`, manager `registerCommandOutputSerializer()` / `unregisterCommandOutputSerializer()` / `commandOutputSerializer()` / `commandOutputSerializers()`, `PluginLoadContext::registerCommandOutputSerializer()`; the format name (`json`) and document are unchanged, no alias kept. 33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
   `CommandExecutionContext::context()` → `admission()` returning the admission value the gate evaluated,
   `CommandContext::documentType()` → `documentTypeId()`, `makeCommandContext()` → `makeCommandAvailabilityContext()`;
   21u: `CommandExecutionContext::progress()` returns the execution's `OperationProgress` surface, so a background task
@@ -851,6 +851,21 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   and takes a verb; `get*` stays for a cheap, repeatable accessor. The virtual names changed, so plugin ABI is **36u**
   and every plugin is rebuilt. The directory words follow `CommandParameterKind::Directory`, not the `Dir`
   abbreviation.
+
+## Plugin install/uninstall answer with an outcome (2026-12-14)
+
+- **`installPlugin()` returns `PluginInstallResult`**, not a `String` whose emptiness means failure:
+  `isInstalled()` derives from `refusal()`, `id()` is the registration id on success, and `reason()` is the manager's
+  English sentence. Refusals: `InvalidSource`, `NotOnePlugin`, `UnusablePlugin`, `ScopeRefused`, `NoProductRoot`,
+  `InvalidId`, `RootNotWritable`, `BundleBusy`, `WriteFailed`. **`uninstallPlugin()` returns
+  `PluginUninstallResult`** (`isRemoved()`, `refusal()`, `reason()`; `InvalidId` / `NotFound` / `WriteFailed`).
+- The plugin manager dialog reads the refusal kind instead of guessing: `RootNotWritable` for AllUsers says
+  administrator rights are required (and the per-user scope is the alternative), `BundleBusy` asks for a restart, and
+  `NotOnePlugin` / `UnusablePlugin` / `InvalidSource` each say what is wrong with the location.
+- Plugin ABI **37u** (return types cross the boundary by value). Tests use `.isInstalled()` / `.id()` /
+  `.refusal()` / `.isRemoved()`; `PluginLifecycleTest.InstallWritesRegistrationFile` pins the success path and the
+  refusal kinds, and `PluginLifecycleTest.InstallIdFollowsTheNameOrTheStem` pins `InvalidId` on the uninstall side.
+
 
 
 

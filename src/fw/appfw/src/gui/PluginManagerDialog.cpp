@@ -890,18 +890,46 @@ void PluginManagerDialog::installPlugin(vn::appfw::PluginScope scope, bool direc
     }
 
     const String path = Convert::fromQString(file);
-    const String id   = data->manager->installPlugin(path, scope);
-    if (!id.empty()) {
+    const vn::appfw::PluginInstallResult result = data->manager->installPlugin(path, scope);
+    if (result.isInstalled()) {
         data->message_label->setText(translate("appfw", "Installed (") + scopeLabel(scope) + translate("appfw", "); ") + file +
                                      translate("appfw", ", it is copied into your plugin directory and loaded after a restart."));
     }
-    else if (scope == vn::appfw::PluginScope::AllUsers) {
-        data->message_label->setText(translate("appfw", "Installing for all users failed (administrator rights are required, or the location does not hold a plugin): ") +
-                                     file + translate("appfw", "; use \"current user only\" instead."));
-    }
     else {
-        data->message_label->setText(translate("appfw", "Install failed (the location must hold exactly one plugin, and the plugin directory must be writable): ") +
-                                     file);
+        QString message;
+        switch (result.refusal()) {
+        case vn::appfw::PluginInstallRefusal::RootNotWritable:
+            message = scope == vn::appfw::PluginScope::AllUsers
+                          ? translate("appfw", "Installing for all users failed: administrator rights are required; use \"current user only\" instead.")
+                          : translate("appfw", "Install failed: the plugin directory is not writable.");
+            break;
+        case vn::appfw::PluginInstallRefusal::BundleBusy:
+            message = translate("appfw", "Install failed: the plugin is in use; restart the application and try again.");
+            break;
+        case vn::appfw::PluginInstallRefusal::NotOnePlugin:
+            message = translate("appfw", "Install failed: the location must hold exactly one plugin library.");
+            break;
+        case vn::appfw::PluginInstallRefusal::UnusablePlugin:
+            message = translate("appfw", "Install failed: the library is not a usable Vine plugin for this application.");
+            break;
+        case vn::appfw::PluginInstallRefusal::InvalidSource:
+            message = translate("appfw", "Install failed: the selected location does not exist.");
+            break;
+        case vn::appfw::PluginInstallRefusal::InvalidId:
+            message = translate("appfw", "Install failed: the plugin's name cannot be used as a file name.");
+            break;
+        case vn::appfw::PluginInstallRefusal::ScopeRefused:
+            message = translate("appfw", "Install failed: a plugin that ships with the application cannot be installed.");
+            break;
+        case vn::appfw::PluginInstallRefusal::NoProductRoot:
+            message = translate("appfw", "Install failed: this application has no product id to install a product plugin into.");
+            break;
+        case vn::appfw::PluginInstallRefusal::WriteFailed:
+        case vn::appfw::PluginInstallRefusal::None:
+            message = translate("appfw", "Install failed: the plugin files or the registration could not be written.");
+            break;
+        }
+        data->message_label->setText(message + QLatin1Char(' ') + file);
     }
     rescanAndRefresh();
 }
@@ -933,10 +961,18 @@ void PluginManagerDialog::uninstallSelectedPlugin()
     // Uninstalling takes effect at the next start; a running plugin keeps running until then (see
     // PluginManager::uninstallPlugin). The domain comes from the registration: a product registration lives in its
     // own root.
-    const bool removed = data->manager->uninstallPlugin(registration->id, registration->scope, registration->domain);
-    data->message_label->setText(removed ? translate("appfw", "Uninstalled (") + scopeLabel(registration->scope) +
-                                               translate("appfw", "); it is not loaded after a restart.")
-                                         : translate("appfw", "Uninstalling failed: the registration file does not exist or is not writable."));
+    const vn::appfw::PluginUninstallResult result =
+        data->manager->uninstallPlugin(registration->id, registration->scope, registration->domain);
+    if (result.isRemoved()) {
+        data->message_label->setText(translate("appfw", "Uninstalled (") + scopeLabel(registration->scope) +
+                                     translate("appfw", "); it is not loaded after a restart."));
+    }
+    else if (result.refusal() == vn::appfw::PluginUninstallRefusal::NotFound) {
+        data->message_label->setText(translate("appfw", "Uninstalling failed: the registration no longer exists."));
+    }
+    else {
+        data->message_label->setText(translate("appfw", "Uninstalling failed: the registration file is not writable."));
+    }
     rescanAndRefresh();
 }
 

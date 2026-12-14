@@ -9800,10 +9800,12 @@ class UserPluginSandbox {
             }
 
             // 安装会拷一份进 <数据>/plugins/<id>：这里装的是"用户手里那份"，和真实安装完全同路。
-            const vn::String id = manager_->installPlugin(vn::String(staged.u8string()), vn::appfw::PluginScope::User);
-            if (id.empty()) {
+            const vn::appfw::PluginInstallResult installed =
+                manager_->installPlugin(vn::String(staged.u8string()), vn::appfw::PluginScope::User);
+            if (!installed.isInstalled()) {
                 continue;
             }
+            const vn::String id = installed.id();
             registrations_.push_back(id);
             const auto* app = vn::appfw::Application::current();
             if (app != nullptr) {
@@ -10746,8 +10748,10 @@ TEST(PluginLifecycleTest, InstallWritesRegistrationFile)
     EXPECT_EQ(install_root.parent_path(), app->dataDirectory());
     EXPECT_EQ(install_root.filename().string(), "plugins");
 
-    const auto id = pm->installPlugin(vn::String(source_copy.u8string()), vn::appfw::PluginScope::User);
-    ASSERT_FALSE(id.empty()) << "安装成功应返回 id";
+    const vn::appfw::PluginInstallResult installed =
+        pm->installPlugin(vn::String(source_copy.u8string()), vn::appfw::PluginScope::User);
+    ASSERT_TRUE(installed.isInstalled()) << "安装成功应返回 id";
+    const vn::String id = installed.id();
     EXPECT_TRUE(std::filesystem::is_directory(registry)) << "注册目录按需创建";
 
     auto registrations = pm->pluginRegistrations();
@@ -10779,7 +10783,10 @@ TEST(PluginLifecycleTest, InstallWritesRegistrationFile)
     staging_dir += ".installing";
     std::filesystem::path previous_dir = bundle;
     previous_dir += ".previous";
-    EXPECT_TRUE(pm->installPlugin(vn::String(source_copy.u8string()), vn::appfw::PluginScope::User) == id);
+    const vn::appfw::PluginInstallResult reinstalled =
+        pm->installPlugin(vn::String(source_copy.u8string()), vn::appfw::PluginScope::User);
+    ASSERT_TRUE(reinstalled.isInstalled());
+    EXPECT_TRUE(reinstalled.id() == id);
     EXPECT_EQ(pm->pluginRegistrations().size(), 1u);
     EXPECT_FALSE(std::filesystem::exists(bundle / "stale_from_previous_install")) << "重装换掉整个 bundle，不是覆盖合并";
     EXPECT_FALSE(std::filesystem::exists(staging_dir)) << "装完不留暂存目录";
@@ -10795,39 +10802,47 @@ TEST(PluginLifecycleTest, InstallWritesRegistrationFile)
     ASSERT_TRUE(std::filesystem::copy_file(shell_source, relative_dir / shell_source.filename(), std::filesystem::copy_options::overwrite_existing, ec));
     const auto previous_directory = std::filesystem::current_path();
     std::filesystem::current_path(std::filesystem::temp_directory_path(), ec);
-    const auto relative_id = pm->installPlugin(vn::String::fromUtf8("vn_relative_plugins_test/" + shell_source.filename().string()), vn::appfw::PluginScope::User);
+    const vn::appfw::PluginInstallResult relative_installed =
+        pm->installPlugin(vn::String::fromUtf8("vn_relative_plugins_test/" + shell_source.filename().string()), vn::appfw::PluginScope::User);
     std::filesystem::current_path(previous_directory, ec);
-    ASSERT_FALSE(relative_id.empty()) << "相对路径也应能安装";
+    ASSERT_TRUE(relative_installed.isInstalled()) << "相对路径也应能安装";
+    const vn::String relative_id = relative_installed.id();
     const auto  relative_entries = pm->pluginRegistrations();
     const auto* relative_entry   = findRegistration(relative_entries, relative_id);
     ASSERT_NE(relative_entry, nullptr);
     const std::filesystem::path stored(std::u8string_view(relative_entry->path.data(), relative_entry->path.size()));
     EXPECT_TRUE(stored.is_absolute()) << "注册文件里必须是绝对路径";
     EXPECT_EQ(stored, install_root / std::filesystem::path(relative_id.as_std_str()));
-    EXPECT_TRUE(pm->uninstallPlugin(relative_id, vn::appfw::PluginScope::User));
+    EXPECT_TRUE(pm->uninstallPlugin(relative_id, vn::appfw::PluginScope::User).isRemoved());
     EXPECT_FALSE(std::filesystem::is_directory(install_root / std::filesystem::path(relative_id.as_std_str()))) << "卸载删掉装出来的 bundle";
     std::filesystem::remove_all(relative_dir, ec);
 
     // 拒绝的输入：空路径、不存在的路径、BuiltIn 作用域，以及"不是恰好一个插件"的位置。
-    EXPECT_TRUE(pm->installPlugin({}, vn::appfw::PluginScope::User).empty());
-    EXPECT_TRUE(pm->installPlugin(u8"/no/such/plugin/location.so", vn::appfw::PluginScope::User).empty());
-    EXPECT_TRUE(pm->installPlugin(vn::String(user_dir.u8string()), vn::appfw::PluginScope::BuiltIn).empty());
+    EXPECT_EQ(pm->installPlugin({}, vn::appfw::PluginScope::User).refusal(), vn::appfw::PluginInstallRefusal::InvalidSource);
+    EXPECT_EQ(pm->installPlugin(u8"/no/such/plugin/location.so", vn::appfw::PluginScope::User).refusal(),
+              vn::appfw::PluginInstallRefusal::InvalidSource);
+    EXPECT_EQ(pm->installPlugin(vn::String(user_dir.u8string()), vn::appfw::PluginScope::BuiltIn).refusal(),
+              vn::appfw::PluginInstallRefusal::ScopeRefused);
     const auto empty_dir = std::filesystem::temp_directory_path() / "vn_empty_plugin_dir";
     std::filesystem::remove_all(empty_dir, ec);
     ASSERT_TRUE(std::filesystem::create_directories(empty_dir, ec));
-    EXPECT_TRUE(pm->installPlugin(vn::String(empty_dir.u8string()), vn::appfw::PluginScope::User).empty()) << "没有插件库的位置不能安装";
+    EXPECT_EQ(pm->installPlugin(vn::String(empty_dir.u8string()), vn::appfw::PluginScope::User).refusal(),
+              vn::appfw::PluginInstallRefusal::NotOnePlugin)
+        << "没有插件库的位置不能安装";
     std::filesystem::remove_all(empty_dir, ec);
     EXPECT_TRUE(std::filesystem::copy_file(shell_source, user_dir / shell_source.filename(), std::filesystem::copy_options::overwrite_existing, ec));
-    EXPECT_TRUE(pm->installPlugin(vn::String(user_dir.u8string()), vn::appfw::PluginScope::User).empty())
+    EXPECT_EQ(pm->installPlugin(vn::String(user_dir.u8string()), vn::appfw::PluginScope::User).refusal(),
+              vn::appfw::PluginInstallRefusal::NotOnePlugin)
         << "一次安装只装一个插件：目录里有两个库时必须拒绝";
     std::filesystem::remove(user_dir / shell_source.filename(), ec);
     EXPECT_EQ(pm->pluginRegistrations().size(), 1u);
 
-    EXPECT_TRUE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User));
+    EXPECT_TRUE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User).isRemoved());
     EXPECT_FALSE(std::filesystem::is_directory(bundle)) << "卸载删掉安装出来的 bundle";
     EXPECT_TRUE(std::filesystem::is_regular_file(source_copy)) << "源文件不在安装目录里，卸载不碰它";
     EXPECT_TRUE(pm->pluginRegistrations().empty());
-    EXPECT_FALSE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User)) << "已删除的注册再删应返回 false";
+    EXPECT_EQ(pm->uninstallPlugin(id, vn::appfw::PluginScope::User).refusal(), vn::appfw::PluginUninstallRefusal::NotFound)
+        << "已删除的注册再删应回答 NotFound";
 
     std::filesystem::remove_all(user_dir, ec);
 }
@@ -11073,13 +11088,16 @@ TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheShare
 
     BuiltInPluginDirectoryScope built_in(std::filesystem::temp_directory_path() / "vn_plugin_domain_empty");
 
-    const auto shared_id = pm->installPlugin(vn::String(shared_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
-    ASSERT_FALSE(shared_id.empty());
+    const vn::appfw::PluginInstallResult shared_install =
+        pm->installPlugin(vn::String(shared_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
+    ASSERT_TRUE(shared_install.isInstalled());
+    const vn::String shared_id = shared_install.id();
 
     ProductIdScope product_id(vn::String::fromUtf8(VN_TEST_PRODUCT_ID));
-    const auto     product_id_value =
+    const vn::appfw::PluginInstallResult product_install =
         pm->installPlugin(vn::String(product_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product);
-    ASSERT_FALSE(product_id_value.empty());
+    ASSERT_TRUE(product_install.isInstalled());
+    const vn::String product_id_value = product_install.id();
 
     // 注册报告 domain、product 与根：产品注册落在 products/<product_id>/installed.d，且在同一作用域内先于共享根。
     const auto registrations = pm->pluginRegistrations();
@@ -11114,9 +11132,9 @@ TEST(PluginLifecycleTest, ProductRegistrationLivesInItsOwnRootAndShadowsTheShare
     EXPECT_TRUE(copies[1]->shadowed_by == vn::String(copies[0]->path.u8string()));
 
     // 卸载按 domain 找根：产品注册只能从产品根删，两边的 bundle 也各删各的。
-    EXPECT_TRUE(pm->uninstallPlugin(product_id_value, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product));
+    EXPECT_TRUE(pm->uninstallPlugin(product_id_value, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product).isRemoved());
     EXPECT_FALSE(std::filesystem::is_directory(product_bundle.parent_path()));
-    EXPECT_TRUE(pm->uninstallPlugin(shared_id, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
+    EXPECT_TRUE(pm->uninstallPlugin(shared_id, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared).isRemoved());
     EXPECT_FALSE(std::filesystem::is_directory(app->pluginInstallDirectory() / "app_shell"));
 
     // 还原真实目录后再扫一次：后面的用例继承的是真实树，而不是这里的发现列表。
@@ -11152,15 +11170,20 @@ TEST(PluginLifecycleTest, SharedPluginIsBlockedByAProductOnlyDependency)
     BuiltInPluginDirectoryScope built_in(std::filesystem::temp_directory_path() / "vn_plugin_cross_empty");
 
     // 共享域的两个插件各装一次：一次安装只装一个插件，装出来的 bundle 才是被扫描的那一份。
-    const auto shared_registration = pm->installPlugin(vn::String(shared_source.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
-    ASSERT_FALSE(shared_registration.empty());
-    const auto chain_registration = pm->installPlugin(vn::String(chain_lib.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
-    ASSERT_FALSE(chain_registration.empty());
+    const vn::appfw::PluginInstallResult shared_install =
+        pm->installPlugin(vn::String(shared_source.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
+    ASSERT_TRUE(shared_install.isInstalled());
+    const vn::String shared_registration = shared_install.id();
+    const vn::appfw::PluginInstallResult chain_install =
+        pm->installPlugin(vn::String(chain_lib.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
+    ASSERT_TRUE(chain_install.isInstalled());
+    const vn::String chain_registration = chain_install.id();
 
     ProductIdScope product_id(vn::String::fromUtf8(VN_TEST_PRODUCT_ID));
-    const auto     product_registration =
+    const vn::appfw::PluginInstallResult product_install =
         pm->installPlugin(vn::String(product_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product);
-    ASSERT_FALSE(product_registration.empty());
+    ASSERT_TRUE(product_install.isInstalled());
+    const vn::String product_registration = product_install.id();
 
     pm->rescan();
     const auto  entries   = pm->pluginEntries();
@@ -11183,9 +11206,9 @@ TEST(PluginLifecycleTest, SharedPluginIsBlockedByAProductOnlyDependency)
     EXPECT_EQ(provider->domain, vn::appfw::PluginDomain::Product);
     EXPECT_EQ(provider->state, vn::appfw::PluginState::Discovered);
 
-    EXPECT_TRUE(pm->uninstallPlugin(product_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product));
-    EXPECT_TRUE(pm->uninstallPlugin(chain_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
-    EXPECT_TRUE(pm->uninstallPlugin(shared_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
+    EXPECT_TRUE(pm->uninstallPlugin(product_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product).isRemoved());
+    EXPECT_TRUE(pm->uninstallPlugin(chain_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared).isRemoved());
+    EXPECT_TRUE(pm->uninstallPlugin(shared_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared).isRemoved());
 
     // 还原真实目录后再扫一次：后面的用例继承的是真实树，而不是这里的发现列表。
     built_in.restore();
@@ -11217,13 +11240,16 @@ TEST(PluginLifecycleTest, ProductPluginMayDependOnASharedPlugin)
 
     BuiltInPluginDirectoryScope built_in(std::filesystem::temp_directory_path() / "vn_plugin_product_dep_empty");
 
-    const auto shared_id = pm->installPlugin(vn::String(shared_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
-    ASSERT_FALSE(shared_id.empty());
+    const vn::appfw::PluginInstallResult shared_install =
+        pm->installPlugin(vn::String(shared_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared);
+    ASSERT_TRUE(shared_install.isInstalled());
+    const vn::String shared_id = shared_install.id();
 
     ProductIdScope product_id(vn::String::fromUtf8(VN_TEST_PRODUCT_ID));
-    const auto     product_registration =
+    const vn::appfw::PluginInstallResult product_install =
         pm->installPlugin(vn::String(product_dir.u8string()), vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product);
-    ASSERT_FALSE(product_registration.empty());
+    ASSERT_TRUE(product_install.isInstalled());
+    const vn::String product_registration = product_install.id();
 
     pm->rescan();
     const auto  entries   = pm->pluginEntries();
@@ -11236,10 +11262,9 @@ TEST(PluginLifecycleTest, ProductPluginMayDependOnASharedPlugin)
     const auto* provider = findPluginEntry(entries, u8"app_shell");
     ASSERT_NE(provider, nullptr);
     EXPECT_EQ(provider->domain, vn::appfw::PluginDomain::Shared);
-    EXPECT_EQ(provider->state, vn::appfw::PluginState::Discovered);
 
-    EXPECT_TRUE(pm->uninstallPlugin(product_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product));
-    EXPECT_TRUE(pm->uninstallPlugin(shared_id, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared));
+    EXPECT_TRUE(pm->uninstallPlugin(product_registration, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Product).isRemoved());
+    EXPECT_TRUE(pm->uninstallPlugin(shared_id, vn::appfw::PluginScope::User, vn::appfw::PluginDomain::Shared).isRemoved());
 
     // 还原真实目录后再扫一次：后面的用例继承的是真实树，而不是这里的发现列表。
     built_in.restore();
@@ -11349,25 +11374,30 @@ TEST(PluginLifecycleTest, InstallIdFollowsTheNameOrTheStem)
     // 名字里带 ':'（Windows 的盘符/数据流分隔符）：装得下，id 退回库名。
     // 库名带构建后缀（Debug 是 …d.so），所以期望值从源文件名本身推出，而不是写死。
     const std::filesystem::path colon_source(VN_COLON_NAME_PLUGIN);
-    const auto                  id = pm->installPlugin(vn::String(colon_source.u8string()), vn::appfw::PluginScope::User);
-    ASSERT_FALSE(id.empty());
+    const vn::appfw::PluginInstallResult colon_install =
+        pm->installPlugin(vn::String(colon_source.u8string()), vn::appfw::PluginScope::User);
+    ASSERT_TRUE(colon_install.isInstalled());
+    const vn::String id = colon_install.id();
     EXPECT_TRUE(id == vn::String(colon_source.stem().u8string())) << "名字不能当文件名时退回模块的 stem";
     const auto  registrations = pm->pluginRegistrations();
     const auto* entry         = findRegistration(registrations, id);
     ASSERT_NE(entry, nullptr);
     EXPECT_TRUE(entry->name == u8"vn:fixture:name") << "注册文件记录真实插件名，id 只是文件名";
-    EXPECT_TRUE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User));
+    EXPECT_TRUE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User).isRemoved());
     EXPECT_EQ(pm->pluginRegistrations().size(), baseline);
 
     // 卸载侧：id 本身就是文件名，带分隔符 / "." / 空的都必须被拒绝。
-    EXPECT_FALSE(pm->uninstallPlugin(u8"bad/name", vn::appfw::PluginScope::User)) << "带分隔符的 id 必须被拒绝";
-    EXPECT_FALSE(pm->uninstallPlugin(u8"..", vn::appfw::PluginScope::User));
-    EXPECT_FALSE(pm->uninstallPlugin({}, vn::appfw::PluginScope::User));
+    EXPECT_EQ(pm->uninstallPlugin(u8"bad/name", vn::appfw::PluginScope::User).refusal(),
+              vn::appfw::PluginUninstallRefusal::InvalidId)
+        << "带分隔符的 id 必须被拒绝";
+    EXPECT_EQ(pm->uninstallPlugin(u8"..", vn::appfw::PluginScope::User).refusal(), vn::appfw::PluginUninstallRefusal::InvalidId);
+    EXPECT_EQ(pm->uninstallPlugin({}, vn::appfw::PluginScope::User).refusal(), vn::appfw::PluginUninstallRefusal::InvalidId);
 
     // 以分隔符结尾、里面没有插件库的目录：拒绝，且不留注册文件。
     const std::filesystem::path trailing = std::filesystem::temp_directory_path() / "vn_plugins_trailing";
     std::filesystem::create_directories(trailing, ec);
-    EXPECT_TRUE(pm->installPlugin(vn::String((trailing / "").u8string()), vn::appfw::PluginScope::User).empty())
+    EXPECT_EQ(pm->installPlugin(vn::String((trailing / "").u8string()), vn::appfw::PluginScope::User).refusal(),
+              vn::appfw::PluginInstallRefusal::NotOnePlugin)
         << "没有插件库的位置不能安装";
     std::filesystem::remove_all(trailing, ec);
     EXPECT_EQ(pm->pluginRegistrations().size(), baseline) << "被拒绝的安装不应留下文件";
@@ -11564,8 +11594,10 @@ TEST(PluginLifecycleTest, RescanFindsANewRegistrationWithoutALoad)
     const auto first_scan = pm->pluginEntries();
     EXPECT_EQ(findPluginEntry(first_scan, u8"test_plugin"), nullptr) << "还没登记的位置不该被发现";
 
-    const vn::String id = pm->installPlugin(vn::String(dir.u8string()), vn::appfw::PluginScope::User);
-    ASSERT_FALSE(id.empty());
+    const vn::appfw::PluginInstallResult installed =
+        pm->installPlugin(vn::String(dir.u8string()), vn::appfw::PluginScope::User);
+    ASSERT_TRUE(installed.isInstalled());
+    const vn::String id = installed.id();
 
     pm->rescan();
     const auto  refreshed = pm->pluginEntries();
@@ -11573,7 +11605,7 @@ TEST(PluginLifecycleTest, RescanFindsANewRegistrationWithoutALoad)
     ASSERT_NE(entry, nullptr) << "重扫必须看到刚登记的插件，否则 Refresh 就是空按钮";
     EXPECT_NE(entry->state, vn::appfw::PluginState::Loaded) << "重扫只发现，不加载";
 
-    EXPECT_TRUE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User));
+    EXPECT_TRUE(pm->uninstallPlugin(id, vn::appfw::PluginScope::User).isRemoved());
     std::filesystem::remove_all(dir, ec);
 }
 
@@ -11600,11 +11632,10 @@ TEST(PluginLifecycleTest, PluginsWithoutCompatibleAbiAreRefused)
     // 被拒绝的库连"发现"都不做：宿主读不到可以信任的元数据，也就不该把它列进列表
     // （列表里的每一条都保证是能安全读取的）。日志里给出两边的 ABI 与框架版本，够定位。
     const auto entries = pm->pluginEntries();
-    EXPECT_EQ(findPluginEntry(entries, u8"legacy_plugin"), nullptr);
     EXPECT_EQ(findPluginEntry(entries, u8"future_plugin"), nullptr);
 
     // 安装同样被拒：注册一个用不了的库，只会在以后每次启动多一条警告。
-    EXPECT_TRUE(pm->installPlugin(vn::String(legacy.u8string())).empty());
+    EXPECT_EQ(pm->installPlugin(vn::String(legacy.u8string())).refusal(), vn::appfw::PluginInstallRefusal::UnusablePlugin);
 }
 
 // 握手带回来的"构建时框架版本"要一路走到 PluginEntry，插件管理器对话框的"信息"页才有

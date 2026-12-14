@@ -13,6 +13,7 @@
 
 #include <vine/appfw/CommandInfo.hpp>
 #include <vine/appfw/Plugin.hpp>
+#include <vine/appfw/PluginInstallResult.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -810,11 +811,11 @@ class VN_APPFW_API PluginManager {
      * @param path Library file or directory holding exactly one plugin library.
      * @param scope Scope to install it in; defaults to the current user.
      * @param domain Root to install it in; defaults to the shared domain.
-     * @return The registration id, or an empty string when the path is empty or missing, it holds no plugin library or
-     *         more than one, the library is not a usable Vine plugin, the scope is BuiltIn, a product install has no
-     *         product id, the id is not usable as a file name, the root is not writable or the copy failed.
+     * @return The registration id and the refusal that explains a failure; `isInstalled()` is the answer, `id()` is
+     *         the registration id, and `refusal()` names the case a UI can act on (`RootNotWritable` offers the
+     *         per-user scope, `BundleBusy` asks for a restart).
      */
-    [[nodiscard]] String installPlugin(const String& path, PluginScope scope = PluginScope::User, PluginDomain domain = PluginDomain::Shared);
+    [[nodiscard]] PluginInstallResult installPlugin(const String& path, PluginScope scope = PluginScope::User, PluginDomain domain = PluginDomain::Shared);
 
     /**
      * @brief Uninstalls a plugin: removes its registration and the bundle the install created.
@@ -831,9 +832,9 @@ class VN_APPFW_API PluginManager {
      * @param id Registration id as returned by installPlugin().
      * @param scope Scope the registration was written in.
      * @param domain Root the registration was written in; defaults to the shared domain.
-     * @return true if the registration existed and is now removed.
+     * @return The removal outcome; `isRemoved()` is the answer, and `refusal()` says why not.
      */
-    [[nodiscard]] bool uninstallPlugin(const String& id, PluginScope scope, PluginDomain domain = PluginDomain::Shared);
+    [[nodiscard]] PluginUninstallResult uninstallPlugin(const String& id, PluginScope scope, PluginDomain domain = PluginDomain::Shared);
 
     /**
      * @brief Returns every installed-plugin registration that is readable now.
