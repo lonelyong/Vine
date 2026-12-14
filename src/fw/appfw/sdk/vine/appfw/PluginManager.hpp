@@ -11,11 +11,11 @@
 #include <vine/async/Task.hpp>
 #include <vine/raw_ptr.hpp>
 
+#include <vine/appfw/CommandInfo.hpp>
 #include <vine/appfw/Plugin.hpp>
 
 VN_APPFW_NS_BEGIN
 
-struct CommandInfo;
 class ConfigItem;
 
 /**

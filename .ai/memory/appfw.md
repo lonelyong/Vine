@@ -812,3 +812,17 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   command's sentence (or "The command failed"), `NotApplicable` as its explanation, `Cancelled`/`Success`
   silent, marshalled to the application thread. A caller that awaits `executeCommandAsync()` shows its
   answers through it instead of logging them (`appfw-command-manager.md` 2.11 / F12).
+
+## Vocabulary headers sit beside their concept (2026-12-14)
+
+- **`CommandInfo` lives in `CommandInfo.hpp`**, not `CommandManager.hpp`: `Plugin::commandInfos()` and
+  `PluginManager::commandInfosForPlugin()` return it, and a plugin consumer must not include the command manager to
+  name the value (`CommandManager.hpp` still includes the new header, so existing includes keep working).
+- **`CommandOutputSerializerInfo` lives in `CommandOutputSerializer.hpp`**, beside the format interface whose name and
+  description it reports.
+- **The close vocabulary has two directional homes**: `CloseAnswer.hpp` is the INPUT (`CloseAnswer`, `refuse`/`cancel`,
+  and its `presentCloseRefusal(const CloseAnswer&)`), `CloseResult.hpp` is the OUTCOME (`CloseRefusal`, `CloseResult`,
+  and `presentCloseRefusal(const CloseResult&)`). `DocumentManager.hpp` includes both. Both presentation overloads are
+  one implementation in `src/CloseResult.cpp`; `gui::Window` no longer includes `DocumentManager.hpp` for a vocabulary
+  function.
+

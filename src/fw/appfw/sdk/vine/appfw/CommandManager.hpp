@@ -15,6 +15,7 @@
 #include <vine/Events.hpp>
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/CommandInfo.hpp>
 #include <vine/appfw/CommandOutputSerializer.hpp>
 #include <vine/raw_ptr.hpp>
 
@@ -115,63 +116,6 @@ class VN_APPFW_API CommandExecutedEventArgs : public EventArgs {
 
     /// Copied, so a handler pairing executing/executed sees the same arguments both times.
     CommandArguments arguments_;
-};
-
-/**
- * @brief Metadata of one registered command used for listing.
- */
-struct CommandInfo {
-    /// Canonical command name.
-    String name;
-
-    /// Group the command belongs to (may be empty).
-    String group;
-
-    /// Short human-readable description (may be empty).
-    String description;
-
-    /// Aliases resolving to this command.
-    std::vector<String> aliases;
-
-    /// Name of the plugin that registered this command; empty for host commands.
-    String owner;
-
-    /// false while the user disabled the command: it stays registered and listed,
-    /// but it cannot be executed until it is enabled again.
-    bool enabled = true;
-
-    /// Effective availability requirements cached at registration (flags merged): the listing and the item's
-    /// enabled state read this instead of instantiating the command.
-    CommandRequirements requirements;
-    /// Declared parameter sets cached at registration (empty when the command declares none).
-    ///
-    /// The dispatcher reads this to validate an invocation, and listing/help/completion read it
-    /// without instantiating the command; it is immutable for the process lifetime.
-    std::vector<CommandParameterSet> parameter_sets;
-
-    /// Declared results cached at registration (empty when the command declares none).
-    ///
-    /// The listing and the machine-readable result renderer name an output's kind from here; it is the
-    /// declaration fact Command::outputs() states, with the same lifetime as the parameter sets.
-    std::vector<CommandOutput> outputs;
-};
-
-/**
- * @brief Metadata of one registered output format, as the listings report it.
- *
- * @details
- * - The row is read from the registered serializer (its description) and from the manager's owner tag, so a listing
- *   never instantiates a command and never keeps a borrowed serializer.
- */
-struct CommandOutputSerializerInfo {
-    /// Name `--format` and the configuration state select.
-    String name;
-
-    /// Name of the plugin that registered the format; empty for the framework's built-ins.
-    String owner;
-
-    /// The serializer's one-line description.
-    String description;
 };
 
 /**

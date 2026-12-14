@@ -17,6 +17,7 @@
 #include <vine/Object.hpp>
 #include <vine/Uuid.hpp>
 #include <vine/async/Task.hpp>
+#include <vine/appfw/CommandInfo.hpp>
 
 /**
  * @brief ABI revision of the plugin-facing SDK.
@@ -241,7 +242,6 @@ VN_APPFW_NS_BEGIN
 
 class PluginLoadContext;
 class ConfigItem;
-struct CommandInfo;
 
 /**
  * @brief ABI handshake a plugin library answers before the host reads its metadata.

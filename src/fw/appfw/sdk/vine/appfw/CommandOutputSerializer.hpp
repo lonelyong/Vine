@@ -80,4 +80,24 @@ class VN_APPFW_API ICommandOutputSerializer : public Object
     [[nodiscard]] virtual String serialize(const CommandResult& result, std::span<const CommandOutput> declared) const = 0;
 };
 
+/**
+ * @brief Metadata of one registered output format, as the listings report it.
+ *
+ * @details
+ * - The row is read from the registered serializer (its description) and from the manager's owner tag, so a listing
+ *   never instantiates a command and never keeps a borrowed serializer.
+ * - It belongs beside the format interface, not in `CommandManager.hpp`: a list of formats is a fact about formats,
+ *   and its consumers must be able to name it without the manager that stores the registry.
+ */
+struct CommandOutputSerializerInfo {
+    /// Name `--format` and the configuration state select.
+    String name;
+
+    /// Name of the plugin that registered the format; empty for the framework's built-ins.
+    String owner;
+
+    /// The serializer's one-line description.
+    String description;
+};
+
 VN_APPFW_NS_END
