@@ -1,6 +1,6 @@
 # appfw notes (`src/fw/appfw`)
 
-> **Last verified**: 2026-12-12.
+> **Last verified**: 2026-12-14.
 > The current design is split by module across the appfw pages under `.ai/design/`; this file holds only
 > the cross-module rules a working session must recall immediately.
 > History, rejected options and round-by-round review records are in git; open items are in
@@ -74,7 +74,7 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **33u** (33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **34u** (34u: the document writer is named for what it does - `ICommandOutputFormatter` → `ICommandOutputSerializer` (`format()` → `serialize()`), `CommandOutputSerializerInfo`, manager `registerCommandOutputSerializer()` / `unregisterCommandOutputSerializer()` / `commandOutputSerializer()` / `commandOutputSerializers()`, `PluginLoadContext::registerCommandOutputSerializer()`; the format name (`json`) and document are unchanged, no alias kept. 33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
   `CommandExecutionContext::context()` → `admission()` returning the admission value the gate evaluated,
   `CommandContext::documentType()` → `documentTypeId()`, `makeCommandContext()` → `makeCommandAvailabilityContext()`;
   21u: `CommandExecutionContext::progress()` returns the execution's `OperationProgress` surface, so a background task
@@ -161,6 +161,9 @@
   `commandOutputsForLine(line)`, the latter splitting the line with `splitCommandLine()`). Commands never paint their answer: `list_*` / `show_render_backends` declare `rows`
   and stop there; `show_help` / `toggle_console_log` answer in `message`; `putString` is only for non-result output.
   Generic table's cost: flags read 1/0, no `*`/`[disabled]` markers, no bracketed display name (6.18).
+  Vocabulary: `--format` selects an output FORMAT (a document kind, `json`); the SDK object that writes it is a
+  **serializer** (`ICommandOutputSerializer::serialize()`); the human text is the **renderer** (`commandResultText`).
+  No `formatter` spelling exists - json/xml are documents, not layouts.
 - `CommandInfo::outputs` and `commandOutputs()` cache the result declaration; `commandOutputsForLine()` answers it for
   a raw console line through `splitCommandLine()` (the whole-line reading in `CommandArguments.hpp`, beside
   `tokenizeCommandLine`); `--list-commands --json` carries `schema`,

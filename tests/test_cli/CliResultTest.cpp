@@ -14,7 +14,7 @@
 #include "cli/CliResult.hpp"
 
 #include "CommandResultText.hpp"
-#include "JsonCommandOutputFormatter.hpp"
+#include "JsonCommandOutputSerializer.hpp"
 
 namespace
 {
@@ -50,7 +50,7 @@ TEST(CliResultTest, ResultJsonUsesTheDeclaredKindsAndOrder)
                                     { String(u8"at"), CommandShape::leaf(CommandParameterKind::Point3d) },
                                     { String(u8"note"), CommandShape::leaf(CommandParameterKind::String) } };
 
-    const QJsonObject root = parseObject(vn::appfw::JsonCommandOutputFormatter{}.format(result, declared));
+    const QJsonObject root = parseObject(vn::appfw::JsonCommandOutputSerializer{}.serialize(result, declared));
     EXPECT_EQ(root.value("schema").toInt(), 1);
     EXPECT_EQ(root.value("status").toString(), QStringLiteral("success"));
 
@@ -83,7 +83,7 @@ TEST(CliResultTest, ResultJsonRendersAListOfRecordsByTheirDeclaration)
 
     // The DECLARATION decides the rendering: a list is an array, a record an object keyed by its field names, so the
     // value needs no tag of its own.
-    const QJsonObject root    = parseObject(vn::appfw::JsonCommandOutputFormatter{}.format(result, declared));
+    const QJsonObject root    = parseObject(vn::appfw::JsonCommandOutputSerializer{}.serialize(result, declared));
     const QJsonArray  outputs = root.value("outputs").toArray();
     ASSERT_EQ(outputs.size(), 1);
     const QJsonObject rows_output = outputs.at(0).toObject();

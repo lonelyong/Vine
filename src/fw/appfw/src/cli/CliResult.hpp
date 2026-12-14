@@ -22,8 +22,8 @@ VN_APPFW_NS_BEGIN
  *   message is empty) and did not succeed, one status line, so a failure that explains itself in no words still
  *   reads as a failure in a script's log. The panel supplies its own translated sentence there instead, which is
  *   why that sentence is not part of the shared renderer.
- * - This is the HUMAN rendering; the machine one is a registered `ICommandOutputFormatter` (`--format json` prints
- *   the `JsonCommandOutputFormatter` document). `CommandResult::data()` is never part of either channel.
+ * - This is the HUMAN rendering; the machine one is a registered `ICommandOutputSerializer` (`--format json` prints
+ *   the `JsonCommandOutputSerializer` document). `CommandResult::data()` is never part of either channel.
  *
  * @param result   Result to render.
  * @param declared Outputs the command declares; empty when it declares none.

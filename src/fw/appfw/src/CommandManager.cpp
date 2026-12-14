@@ -41,7 +41,7 @@
 
 #include "CommandGrammar.hpp"
 
-#include "JsonCommandOutputFormatter.hpp"
+#include "JsonCommandOutputSerializer.hpp"
 #include "TextConversion.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -141,17 +141,17 @@ struct ListingMetadata {
 /**
  * @brief One registered output format, with the tag of who registered it.
  *
- * The manager OWNS the formatter: it lends it out for a render and destroys it when the row is removed or the
+ * The manager OWNS the serializer: it lends it out for a render and destroys it when the row is removed or the
  * manager dies, so a borrowed pointer never outlives the registry entry.
  */
-struct RegisteredOutputFormatter {
-    /// The format; never null (registration refuses a null).
-    std::unique_ptr<ICommandOutputFormatter> formatter;
+struct RegisteredOutputSerializer {
+    /// The format's serializer; never null (registration refuses a null).
+    std::unique_ptr<ICommandOutputSerializer> serializer;
 
     /// Plugin that registered the format; empty for the framework's built-ins.
     String owner;
 
-    /// The formatter's one-line description, read once at registration: a listing reads cached data and never calls
+    /// The serializer's one-line description, read once at registration: a listing reads cached data and never calls
     /// a plugin's virtual under the registry lock.
     String description;
 
@@ -1548,7 +1548,7 @@ struct CommandManager::Impl {
     ///
     /// A format is not a command: it serves every command and is selected by `--format`, so it lives in its own table
     /// and is untouched by unregisterCommand().
-    std::map<String, RegisteredOutputFormatter> output_formatters;
+    std::map<String, RegisteredOutputSerializer> output_serializers;
 
     /// Disabled commands; the fallback used when the host has no config manager.
     std::vector<String> disabled_fallback;
@@ -2180,16 +2180,16 @@ CommandManager::CommandManager(Application* app)
 
     // THE BUILT-IN DOCUMENT FORMAT IS THE MANAGER'S OWN VOCABULARY: every host that owns a manager can print a
     // result as a document, including a run that loaded no plugin, so `json` cannot depend on one being there and
-    // cannot be removed by one. It is inserted directly rather than through registerCommandOutputFormatter(): the row
-    // belongs to the framework (no owner tag exists this early) and is marked built-in.
-    auto formatter = std::make_unique<JsonCommandOutputFormatter>();
-    RegisteredOutputFormatter row;
+    // cannot be removed by one. It is inserted directly rather than through registerCommandOutputSerializer(): the
+    // row belongs to the framework (no owner tag exists this early) and is marked built-in.
+    auto serializer = std::make_unique<JsonCommandOutputSerializer>();
+    RegisteredOutputSerializer row;
     row.owner       = String{};
-    row.description = formatter->description();
+    row.description = serializer->description();
     row.built_in    = true;
-    const String name = formatter->name();
-    row.formatter     = std::move(formatter);
-    d->output_formatters.emplace(name, std::move(row));
+    const String name = serializer->name();
+    row.serializer    = std::move(serializer);
+    d->output_serializers.emplace(name, std::move(row));
 }
 
 CommandManager::~CommandManager()
@@ -3098,65 +3098,65 @@ String CommandManager::registrationOwner() const
     return d->app != nullptr ? d->app->registrationOwner() : String{};
 }
 
-bool CommandManager::registerCommandOutputFormatter(std::unique_ptr<ICommandOutputFormatter> formatter)
+bool CommandManager::registerCommandOutputSerializer(std::unique_ptr<ICommandOutputSerializer> serializer)
 {
-    if (formatter == nullptr) {
+    if (serializer == nullptr) {
         return false;
     }
 
     // The row's facts are read BEFORE the lock: name() and description() are the plugin's code, and registrationOwner()
     // reaches the application; neither may run with this manager's registry lock held.
-    String name        = formatter->name();
+    String name        = serializer->name();
     String owner       = registrationOwner();
-    String description = formatter->description();
+    String description = serializer->description();
     if (name.empty()) {
         return false;
     }
 
     const std::lock_guard<std::mutex> lock(d->registry_mutex);
-    const auto                        existing = d->output_formatters.find(name);
-    if (existing != d->output_formatters.end()) {
+    const auto                        existing = d->output_serializers.find(name);
+    if (existing != d->output_serializers.end()) {
         return false; // A name is a registry key: the first registration owns it, built-in or plugin's.
     }
-    RegisteredOutputFormatter row;
+    RegisteredOutputSerializer row;
     row.owner       = std::move(owner);
     row.description = std::move(description);
-    row.formatter   = std::move(formatter);
-    d->output_formatters.emplace(std::move(name), std::move(row));
+    row.serializer  = std::move(serializer);
+    d->output_serializers.emplace(std::move(name), std::move(row));
     return true;
 }
 
-bool CommandManager::unregisterCommandOutputFormatter(const String& name)
+bool CommandManager::unregisterCommandOutputSerializer(const String& name)
 {
-    // The formatter is moved out and destroyed AFTER the lock is released: its destructor is a plugin's code and may
+    // The serializer is moved out and destroyed AFTER the lock is released: its destructor is a plugin's code and may
     // reach back into the manager, which must not happen while the registry lock is held.
-    std::unique_ptr<ICommandOutputFormatter> removed;
+    std::unique_ptr<ICommandOutputSerializer> removed;
     {
         const std::lock_guard<std::mutex> lock(d->registry_mutex);
-        const auto                        entry = d->output_formatters.find(name);
-        if (entry == d->output_formatters.end() || entry->second.built_in) {
+        const auto                        entry = d->output_serializers.find(name);
+        if (entry == d->output_serializers.end() || entry->second.built_in) {
             return false;
         }
-        removed = std::move(entry->second.formatter);
-        d->output_formatters.erase(entry);
+        removed = std::move(entry->second.serializer);
+        d->output_serializers.erase(entry);
     }
     return true;
 }
 
-raw_ptr<const ICommandOutputFormatter> CommandManager::commandOutputFormatter(const String& name) const
+raw_ptr<const ICommandOutputSerializer> CommandManager::commandOutputSerializer(const String& name) const
 {
     const std::lock_guard<std::mutex> lock(d->registry_mutex);
-    const auto                        entry = d->output_formatters.find(name);
-    return entry == d->output_formatters.end() ? nullptr : entry->second.formatter.get();
+    const auto                        entry = d->output_serializers.find(name);
+    return entry == d->output_serializers.end() ? nullptr : entry->second.serializer.get();
 }
 
-std::vector<CommandOutputFormatterInfo> CommandManager::commandOutputFormatters() const
+std::vector<CommandOutputSerializerInfo> CommandManager::commandOutputSerializers() const
 {
     const std::lock_guard<std::mutex> lock(d->registry_mutex);
-    std::vector<CommandOutputFormatterInfo> rows;
-    rows.reserve(d->output_formatters.size());
-    for (const auto& [name, entry] : d->output_formatters) {
-        rows.push_back(CommandOutputFormatterInfo{ name, entry.owner, entry.description });
+    std::vector<CommandOutputSerializerInfo> rows;
+    rows.reserve(d->output_serializers.size());
+    for (const auto& [name, entry] : d->output_serializers) {
+        rows.push_back(CommandOutputSerializerInfo{ name, entry.owner, entry.description });
     }
     return rows;
 }

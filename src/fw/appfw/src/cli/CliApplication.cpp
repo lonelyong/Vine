@@ -290,13 +290,14 @@ vn::async::Task<void> CliApplication::started()
         target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
 
         // The requested document is resolved BEFORE the run, so a name nobody registered refuses the line instead of
-        // running the command for an answer no host can print. The manager owns the format and lends it for the run.
-        raw_ptr<const ICommandOutputFormatter> formatter = nullptr;
+        // running the command for an answer no host can print. The manager owns the format and lends its serializer
+        // for the run.
+        raw_ptr<const ICommandOutputSerializer> serializer = nullptr;
         if (!invocation.format.empty()) {
-            formatter = commandManager()->commandOutputFormatter(invocation.format);
-            if (formatter == nullptr) {
+            serializer = commandManager()->commandOutputSerializer(invocation.format);
+            if (serializer == nullptr) {
                 std::string installed;
-                for (const CommandOutputFormatterInfo& row : commandManager()->commandOutputFormatters()) {
+                for (const CommandOutputSerializerInfo& row : commandManager()->commandOutputSerializers()) {
                     if (!installed.empty()) {
                         installed += ", ";
                     }
@@ -318,9 +319,9 @@ vn::async::Task<void> CliApplication::started()
 
         const CommandResult result =
             co_await commandManager()->executeCommandAsync(invocation.command, invocation.arguments, target);
-        if (formatter != nullptr) {
+        if (serializer != nullptr) {
             // stdout for every status: the document IS the answer, and the process exit code carries the outcome.
-            writeStdout(formatter->format(result, declared));
+            writeStdout(serializer->serialize(result, declared));
         }
         else {
             cliPrintResult(result, declared);

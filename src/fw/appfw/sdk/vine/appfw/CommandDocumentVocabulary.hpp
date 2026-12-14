@@ -46,7 +46,7 @@ inline constexpr std::uint32_t kCommandDocumentSchema = 1;
  * @details
  * - This is the DOCUMENT vocabulary, never UI text. `CommandGrammar.hpp` owns the words a prompt and a usage line
  *   show, and a document reads none of them, because a translated label is not a contract (`G4`).
- * - It is public because `ICommandOutputFormatter` is: a plugin that writes a document reads the same name instead of
+ * - It is public because `ICommandOutputSerializer` is: a plugin that writes a document reads the same name instead of
  *   keeping its own copy of the spellings (`G1`). The Qt rendering of a VALUE stays private, because a value's
  *   accessors are public and its JSON shape is the host's business, while a name is not derivable at all.
  *

@@ -12,12 +12,12 @@
 VN_APPFW_NS_BEGIN
 
 /**
- * @brief One way to render a command result as the run's whole document.
+ * @brief One output format, written as the run's whole document.
  *
  * @details
- * - A format answers the WHOLE result - the status, the message and every declared output - so `--format json`
- *   and a plugin's `yaml` are the same kind of thing: the document IS the answer, and no host adds chrome of its own
- *   on top of it.
+ * - The name is the FORMAT's (`json`, `yaml`) and the object writes it: a serializer answers the WHOLE result - the
+ *   status, the message and every declared output - so `--format json` and a plugin's `yaml` are the same kind of
+ *   thing: the document IS the answer, and no host adds chrome of its own on top of it.
  * - It is PURE: no environment, no clock, no file and no translation is read, and the same result and declaration
  *   must produce the same bytes. That is what makes a document usable as a script's input (`G4`, `G10`).
  * - It is STATELESS after registration: whatever a format needs (a template pattern, an indentation preference) is
@@ -28,20 +28,21 @@ VN_APPFW_NS_BEGIN
  *   listed under one name and selected by another (`G1`).
  *
  * @note
- * - `CommandManager` owns the instance and lends it out for a call (`registerCommandOutputFormatter`); a plugin removes
- *   what it registered in `unload()`, like every other row it adds. A framework built-in cannot be removed: the
- *   manager promises that `json` answers in every host.
+ * - `CommandManager` owns the instance and lends it out for a call (`registerCommandOutputSerializer`); a plugin
+ *   removes what it registered in `unload()`, like every other row it adds. A framework built-in cannot be removed:
+ *   the manager promises that `json` answers in every host.
  */
-class VN_APPFW_API ICommandOutputFormatter : public Object
+class VN_APPFW_API ICommandOutputSerializer : public Object
 {
     VN_OBJECT_META_DECL;
 
   public:
     /**
-     * @brief Constructs the interface; a concrete format states its name, its one-line description and its rendering.
+     * @brief Constructs the interface; a concrete serializer states its format's name, its one-line description and
+     *        its rendering.
      */
-    ICommandOutputFormatter();
-    ~ICommandOutputFormatter() override;
+    ICommandOutputSerializer();
+    ~ICommandOutputSerializer() override;
 
     /**
      * @brief The name `--format`, the configuration state and a listing select this format by.
@@ -63,20 +64,20 @@ class VN_APPFW_API ICommandOutputFormatter : public Object
     [[nodiscard]] virtual String description() const = 0;
 
     /**
-     * @brief Renders one result as the document this format defines.
+     * @brief Writes one result as the document this serializer defines.
      *
      * @details
      * - Declared outputs are rendered in DECLARATION order, each read with the shape the declaration states; an
      *   output the result does not carry is left out.
      * - `CommandResult::data()` is never part of a document: it is an opaque host payload with no contract.
      * - A malformed result cannot reach here: dispatch validates every produced value against the declaration
-     *   before the result is reported, so a format reads a shape it was promised.
+     *   before the result is reported, so a serializer reads a shape it was promised.
      *
      * @param result   Result to render.
      * @param declared Outputs the command declared; empty when it declared none.
      * @return The document text.
      */
-    [[nodiscard]] virtual String format(const CommandResult& result, std::span<const CommandOutput> declared) const = 0;
+    [[nodiscard]] virtual String serialize(const CommandResult& result, std::span<const CommandOutput> declared) const = 0;
 };
 
 VN_APPFW_NS_END

@@ -15,7 +15,7 @@
 #include <vine/Events.hpp>
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandArguments.hpp>
-#include <vine/appfw/CommandOutputFormatter.hpp>
+#include <vine/appfw/CommandOutputSerializer.hpp>
 #include <vine/raw_ptr.hpp>
 
 VN_APPFW_NS_BEGIN
@@ -160,17 +160,17 @@ struct CommandInfo {
  * @brief Metadata of one registered output format, as the listings report it.
  *
  * @details
- * - The row is read from the registered formatter (its description) and from the manager's owner tag, so a listing
- *   never instantiates a command and never keeps a borrowed formatter.
+ * - The row is read from the registered serializer (its description) and from the manager's owner tag, so a listing
+ *   never instantiates a command and never keeps a borrowed serializer.
  */
-struct CommandOutputFormatterInfo {
+struct CommandOutputSerializerInfo {
     /// Name `--format` and the configuration state select.
     String name;
 
     /// Name of the plugin that registered the format; empty for the framework's built-ins.
     String owner;
 
-    /// The formatter's one-line description.
+    /// The serializer's one-line description.
     String description;
 };
 
@@ -1119,21 +1119,21 @@ class VN_APPFW_API CommandManager {
     String registrationOwner() const;
 
     /**
-     * @brief Registers one output format, under the name it states.
+     * @brief Registers the serializer of one output format, under the format name it states.
      *
      * @details
-     * - The manager OWNS @p formatter and lends it out for a render (`commandOutputFormatter()`); the key is
-     *   `formatter->name()`, so a format cannot be listed under one name and selected by another (`G1`).
+     * - The manager OWNS @p serializer and lends it out for a document render (`commandOutputSerializer()`); the key
+     *   is `serializer->name()`, so a format cannot be listed under one name and selected by another (`G1`).
      * - The registration is attributed to `registrationOwner()`, exactly as a command is, so a plugin's formats are
      *   the rows it removes in `unload()`; a framework built-in is not removable.
      * - A name is a flat vocabulary shared by every host: the built-in `json` is registered by the constructor, so a
-     *   re-registration of it, an empty name and a null formatter are refused.
+     *   re-registration of it, an empty name and a null serializer are refused.
      * - Thread-safe; the registration does not instantiate a command and fires no command event.
      *
-     * @param formatter The format; ownership transfers to the manager.
-     * @return true when registered, false when the name is empty or taken, or the formatter is null.
+     * @param serializer The format's serializer; ownership transfers to the manager.
+     * @return true when registered, false when the name is empty or taken, or the serializer is null.
      */
-    bool registerCommandOutputFormatter(std::unique_ptr<ICommandOutputFormatter> formatter);
+    bool registerCommandOutputSerializer(std::unique_ptr<ICommandOutputSerializer> serializer);
 
     /**
      * @brief Removes the output format named @p name.
@@ -1143,15 +1143,15 @@ class VN_APPFW_API CommandManager {
      *   `false`, the same answer `unregisterCommand()` gives.
      * - A framework built-in is refused: `json` is part of the manager's vocabulary, and a plugin removing it would
      *   break `--json` for every host.
-     * - A borrowed pointer from commandOutputFormatter() must not be used after this call.
+     * - A borrowed pointer from commandOutputSerializer() must not be used after this call.
      *
      * @param name Name of the format to remove.
      * @return true when a plugin's format was removed.
      */
-    bool unregisterCommandOutputFormatter(const String& name);
+    bool unregisterCommandOutputSerializer(const String& name);
 
     /**
-     * @brief Lends out the output format registered under @p name.
+     * @brief Lends out the serializer of the output format registered under @p name.
      *
      * @details
      * - The host renders with the returned object and does not keep it: the manager owns it and destroys it when the
@@ -1159,9 +1159,9 @@ class VN_APPFW_API CommandManager {
      * - Thread-safe; the caller may hold the pointer for one render, not across a plugin unload.
      *
      * @param name Name the format was registered under.
-     * @return The format, or nullptr when no format is registered under that name.
+     * @return The format's serializer, or nullptr when no format is registered under that name.
      */
-    [[nodiscard]] raw_ptr<const ICommandOutputFormatter> commandOutputFormatter(const String& name) const;
+    [[nodiscard]] raw_ptr<const ICommandOutputSerializer> commandOutputSerializer(const String& name) const;
 
     /**
      * @brief Returns every registered output format, sorted by name.
@@ -1172,7 +1172,7 @@ class VN_APPFW_API CommandManager {
      *
      * @return One row per registered format, ordered by name.
      */
-    std::vector<CommandOutputFormatterInfo> commandOutputFormatters() const;
+    std::vector<CommandOutputSerializerInfo> commandOutputSerializers() const;
 
     /**
      * @brief Sets the handler invoked before an Undoable command executes.

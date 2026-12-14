@@ -15,9 +15,9 @@
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/CommandDocumentVocabulary.hpp>
 #include <vine/appfw/CommandManager.hpp>
-#include <vine/appfw/CommandOutputFormatter.hpp>
+#include <vine/appfw/CommandOutputSerializer.hpp>
 
-#include "JsonCommandOutputFormatter.hpp"
+#include "JsonCommandOutputSerializer.hpp"
 
 namespace
 {
@@ -26,9 +26,9 @@ using vn::String;
 namespace fw = vn::appfw;
 
 /**
- * @brief A formatter a case registers: the answer states the format ran, so a lookup/render path is observable.
+ * @brief A serializer a case registers: the answer states the format ran, so a lookup/render path is observable.
  */
-class MarkerCommandOutputFormatter final : public fw::ICommandOutputFormatter {
+class MarkerCommandOutputSerializer final : public fw::ICommandOutputSerializer {
     VN_OBJECT_META_DECL;
 
   public:
@@ -42,19 +42,19 @@ class MarkerCommandOutputFormatter final : public fw::ICommandOutputFormatter {
         return String(u8"a marker document, for tests");
     }
 
-    String format(const fw::CommandResult& result, std::span<const fw::CommandOutput> declared) const override
+    String serialize(const fw::CommandResult& result, std::span<const fw::CommandOutput> declared) const override
     {
         static_cast<void>(declared);
         return String(u8"marker:") + result.message();
     }
 };
 
-VN_OBJECT_META_IMPL(MarkerCommandOutputFormatter, fw::ICommandOutputFormatter)
+VN_OBJECT_META_IMPL(MarkerCommandOutputSerializer, fw::ICommandOutputSerializer)
 
 /**
  * @brief A format whose name is empty: registration must refuse it, because the name IS the registry key.
  */
-class NamelessCommandOutputFormatter final : public fw::ICommandOutputFormatter {
+class NamelessCommandOutputSerializer final : public fw::ICommandOutputSerializer {
     VN_OBJECT_META_DECL;
 
   public:
@@ -68,18 +68,18 @@ class NamelessCommandOutputFormatter final : public fw::ICommandOutputFormatter 
         return String(u8"a format with no name");
     }
 
-    String format(const fw::CommandResult&, std::span<const fw::CommandOutput>) const override
+    String serialize(const fw::CommandResult&, std::span<const fw::CommandOutput>) const override
     {
         return String{};
     }
 };
 
-VN_OBJECT_META_IMPL(NamelessCommandOutputFormatter, fw::ICommandOutputFormatter)
+VN_OBJECT_META_IMPL(NamelessCommandOutputSerializer, fw::ICommandOutputSerializer)
 
 /**
  * @brief Boots a host with no plugins: the manager's own vocabulary is what these cases judge.
  */
-class CommandOutputFormatterTest : public ::testing::Test
+class CommandOutputSerializerTest : public ::testing::Test
 {
   protected:
     void SetUp() override
@@ -110,13 +110,13 @@ class CommandOutputFormatterTest : public ::testing::Test
 
 // The built-in document exists in every manager, including a run that loaded no plugin: `--json` cannot depend on a
 // plugin being installed.
-TEST_F(CommandOutputFormatterTest, TheJsonDocumentIsRegisteredByTheManagerItself)
+TEST_F(CommandOutputSerializerTest, TheJsonDocumentIsRegisteredByTheManagerItself)
 {
     // The registry answers a value, so the container has to outlive the loop that finds the row: a pointer into the
     // temporary would read freed memory (an uninitialised description was how that trap showed itself).
-    const std::vector<fw::CommandOutputFormatterInfo> rows = manager->commandOutputFormatters();
-    const fw::CommandOutputFormatterInfo*             json = nullptr;
-    for (const fw::CommandOutputFormatterInfo& row : rows) {
+    const std::vector<fw::CommandOutputSerializerInfo> rows = manager->commandOutputSerializers();
+    const fw::CommandOutputSerializerInfo*             json = nullptr;
+    for (const fw::CommandOutputSerializerInfo& row : rows) {
         if (row.name == String(u8"json")) {
             json = &row;
         }
@@ -125,38 +125,38 @@ TEST_F(CommandOutputFormatterTest, TheJsonDocumentIsRegisteredByTheManagerItself
     EXPECT_TRUE(json->owner.empty()) << "the built-in belongs to the framework, not to a plugin";
     EXPECT_FALSE(json->description.empty()) << "list_cmd_formats states what the document carries";
 
-    const fw::ICommandOutputFormatter* formatter = manager->commandOutputFormatter(String(u8"json"));
-    ASSERT_NE(formatter, nullptr);
-    EXPECT_EQ(formatter->description(), json->description);
+    const fw::ICommandOutputSerializer* serializer = manager->commandOutputSerializer(String(u8"json"));
+    ASSERT_NE(serializer, nullptr);
+    EXPECT_EQ(serializer->description(), json->description);
 }
 
-// The registry answers the same bytes the formatter does: `--format json` adds nothing and loses nothing.
-TEST_F(CommandOutputFormatterTest, TheRegisteredDocumentRendersTheResultItIsGiven)
+// The registry answers the same bytes the serializer writes: `--format json` adds nothing and loses nothing.
+TEST_F(CommandOutputSerializerTest, TheRegisteredDocumentRendersTheResultItIsGiven)
 {
     fw::CommandResult result{ fw::CommandStatus::Success };
     result.setOutput(u8"count", fw::CommandValue(7));
 
     const fw::CommandOutput declared[]{ { String(u8"count"), fw::CommandShape::leaf(fw::CommandParameterKind::Integer) } };
 
-    const fw::ICommandOutputFormatter* formatter = manager->commandOutputFormatter(String(u8"json"));
-    ASSERT_NE(formatter, nullptr);
-    const String first  = formatter->format(result, declared);
-    const String second = formatter->format(result, declared);
-    EXPECT_EQ(first, second) << "a format is pure: one result, one document";
+    const fw::ICommandOutputSerializer* serializer = manager->commandOutputSerializer(String(u8"json"));
+    ASSERT_NE(serializer, nullptr);
+    const String first  = serializer->serialize(result, declared);
+    const String second = serializer->serialize(result, declared);
+    EXPECT_EQ(first, second) << "a serializer is pure: one result, one document";
 
     EXPECT_NE(first.as_std_str().find("\"schema\":1"), std::string::npos);
     EXPECT_NE(first.as_std_str().find("\"name\":\"count\""), std::string::npos);
-    EXPECT_EQ(fw::JsonCommandOutputFormatter{}.format(result, declared), first)
+    EXPECT_EQ(fw::JsonCommandOutputSerializer{}.serialize(result, declared), first)
         << "the registry lends out the one implementation that built the document";
 }
 
 // A registration row is data: name, owner and a description cached at registration.
-TEST_F(CommandOutputFormatterTest, ARegisteredFormatIsListedWithItsOwnerAndDescription)
+TEST_F(CommandOutputSerializerTest, ARegisteredFormatIsListedWithItsOwnerAndDescription)
 {
-    ASSERT_TRUE(manager->registerCommandOutputFormatter(std::make_unique<MarkerCommandOutputFormatter>()));
+    ASSERT_TRUE(manager->registerCommandOutputSerializer(std::make_unique<MarkerCommandOutputSerializer>()));
 
     bool found = false;
-    for (const fw::CommandOutputFormatterInfo& row : manager->commandOutputFormatters()) {
+    for (const fw::CommandOutputSerializerInfo& row : manager->commandOutputSerializers()) {
         if (row.name != String(u8"marker")) {
             continue;
         }
@@ -166,41 +166,41 @@ TEST_F(CommandOutputFormatterTest, ARegisteredFormatIsListedWithItsOwnerAndDescr
     }
     EXPECT_TRUE(found) << "a registered format is listed";
 
-    const fw::ICommandOutputFormatter* formatter = manager->commandOutputFormatter(String(u8"marker"));
-    ASSERT_NE(formatter, nullptr);
-    EXPECT_EQ(formatter->format(fw::CommandResult{ fw::CommandStatus::Success, String(u8"ok") }, {}),
+    const fw::ICommandOutputSerializer* serializer = manager->commandOutputSerializer(String(u8"marker"));
+    ASSERT_NE(serializer, nullptr);
+    EXPECT_EQ(serializer->serialize(fw::CommandResult{ fw::CommandStatus::Success, String(u8"ok") }, {}),
               String(u8"marker:ok"));
 }
 
-// One format, one name: an empty name, a taken name and a null formatter are refused, and nothing changes.
-TEST_F(CommandOutputFormatterTest, RegistrationRefusesAnEmptyTakenOrNullFormat)
+// One format, one name: an empty name, a taken name and a null serializer are refused, and nothing changes.
+TEST_F(CommandOutputSerializerTest, RegistrationRefusesAnEmptyTakenOrNullFormat)
 {
-    EXPECT_FALSE(manager->registerCommandOutputFormatter(std::make_unique<NamelessCommandOutputFormatter>()))
+    EXPECT_FALSE(manager->registerCommandOutputSerializer(std::make_unique<NamelessCommandOutputSerializer>()))
         << "the name IS the registry key";
-    ASSERT_TRUE(manager->registerCommandOutputFormatter(std::make_unique<MarkerCommandOutputFormatter>()));
-    EXPECT_FALSE(manager->registerCommandOutputFormatter(std::make_unique<MarkerCommandOutputFormatter>()))
+    ASSERT_TRUE(manager->registerCommandOutputSerializer(std::make_unique<MarkerCommandOutputSerializer>()));
+    EXPECT_FALSE(manager->registerCommandOutputSerializer(std::make_unique<MarkerCommandOutputSerializer>()))
         << "the first registration owns the name";
-    EXPECT_FALSE(manager->registerCommandOutputFormatter(std::unique_ptr<fw::ICommandOutputFormatter>{}));
+    EXPECT_FALSE(manager->registerCommandOutputSerializer(std::unique_ptr<fw::ICommandOutputSerializer>{}));
 
-    EXPECT_NE(manager->commandOutputFormatter(String(u8"marker")), nullptr) << "the refused duplicate left the row alone";
-    EXPECT_NE(manager->commandOutputFormatter(String(u8"json")), nullptr);
+    EXPECT_NE(manager->commandOutputSerializer(String(u8"marker")), nullptr) << "the refused duplicate left the row alone";
+    EXPECT_NE(manager->commandOutputSerializer(String(u8"json")), nullptr);
 }
 
 // Unregister removes a plugin's row and the borrowed pointer with it; an unknown name is an answer, not an error.
-TEST_F(CommandOutputFormatterTest, UnregisterRemovesAPluginsRowAndAnUnknownNameIsNotAnError)
+TEST_F(CommandOutputSerializerTest, UnregisterRemovesAPluginsRowAndAnUnknownNameIsNotAnError)
 {
-    ASSERT_TRUE(manager->registerCommandOutputFormatter(std::make_unique<MarkerCommandOutputFormatter>()));
+    ASSERT_TRUE(manager->registerCommandOutputSerializer(std::make_unique<MarkerCommandOutputSerializer>()));
 
-    EXPECT_TRUE(manager->unregisterCommandOutputFormatter(String(u8"marker")));
-    EXPECT_EQ(manager->commandOutputFormatter(String(u8"marker")), nullptr);
-    EXPECT_FALSE(manager->unregisterCommandOutputFormatter(String(u8"marker")));
+    EXPECT_TRUE(manager->unregisterCommandOutputSerializer(String(u8"marker")));
+    EXPECT_EQ(manager->commandOutputSerializer(String(u8"marker")), nullptr);
+    EXPECT_FALSE(manager->unregisterCommandOutputSerializer(String(u8"marker")));
 }
 
 // The framework's own document cannot be removed: `--json` is promised in every host, plugins included.
-TEST_F(CommandOutputFormatterTest, TheBuiltInJsonDocumentCannotBeRemoved)
+TEST_F(CommandOutputSerializerTest, TheBuiltInJsonDocumentCannotBeRemoved)
 {
-    EXPECT_FALSE(manager->unregisterCommandOutputFormatter(String(u8"json")));
-    EXPECT_NE(manager->commandOutputFormatter(String(u8"json")), nullptr);
+    EXPECT_FALSE(manager->unregisterCommandOutputSerializer(String(u8"json")));
+    EXPECT_NE(manager->commandOutputSerializer(String(u8"json")), nullptr);
 }
 
 // The vocabulary is public because a format is: these are the names a consumer branches on, so a rename is a schema

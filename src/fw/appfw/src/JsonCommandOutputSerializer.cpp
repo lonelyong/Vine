@@ -1,4 +1,4 @@
-#include "JsonCommandOutputFormatter.hpp"
+#include "JsonCommandOutputSerializer.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -15,23 +15,23 @@
 
 VN_APPFW_NS_BEGIN
 
-VN_OBJECT_META_IMPL(JsonCommandOutputFormatter, ICommandOutputFormatter)
+VN_OBJECT_META_IMPL(JsonCommandOutputSerializer, ICommandOutputSerializer)
 
-JsonCommandOutputFormatter::JsonCommandOutputFormatter() = default;
+JsonCommandOutputSerializer::JsonCommandOutputSerializer() = default;
 
-JsonCommandOutputFormatter::~JsonCommandOutputFormatter() = default;
+JsonCommandOutputSerializer::~JsonCommandOutputSerializer() = default;
 
-String JsonCommandOutputFormatter::name() const
+String JsonCommandOutputSerializer::name() const
 {
     return String(u8"json");
 }
 
-String JsonCommandOutputFormatter::description() const
+String JsonCommandOutputSerializer::description() const
 {
     return String(u8"one JSON document: the status, the message and every declared output");
 }
 
-String JsonCommandOutputFormatter::format(const CommandResult& result, std::span<const CommandOutput> declared) const
+String JsonCommandOutputSerializer::serialize(const CommandResult& result, std::span<const CommandOutput> declared) const
 {
     QJsonObject root;
     root.insert(QStringLiteral("schema"), static_cast<int>(kCommandDocumentSchema));

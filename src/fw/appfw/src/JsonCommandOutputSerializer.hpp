@@ -6,7 +6,7 @@
 
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
-#include <vine/appfw/CommandOutputFormatter.hpp>
+#include <vine/appfw/CommandOutputSerializer.hpp>
 #include <vine/appfw/appfw_global.hpp>
 
 VN_APPFW_NS_BEGIN
@@ -25,13 +25,13 @@ VN_APPFW_NS_BEGIN
  * - It is an internal class (this header is not installed): the built-in registered by the manager under the name
  *   `json`, and the document a script consumes.
  */
-class VN_APPFW_API JsonCommandOutputFormatter final : public ICommandOutputFormatter
+class VN_APPFW_API JsonCommandOutputSerializer final : public ICommandOutputSerializer
 {
     VN_OBJECT_META_DECL;
 
   public:
-    JsonCommandOutputFormatter();
-    ~JsonCommandOutputFormatter() override;
+    JsonCommandOutputSerializer();
+    ~JsonCommandOutputSerializer() override;
 
     /**
      * @brief The name this document is registered and selected under.
@@ -48,13 +48,13 @@ class VN_APPFW_API JsonCommandOutputFormatter final : public ICommandOutputForma
     String description() const override;
 
     /**
-     * @brief Renders the result as one compact JSON document.
+     * @brief Writes the result as one compact JSON document.
      *
      * @param result   Result to render.
      * @param declared Outputs the command declared; empty when it declared none.
      * @return One compact JSON document.
      */
-    String format(const CommandResult& result, std::span<const CommandOutput> declared) const override;
+    String serialize(const CommandResult& result, std::span<const CommandOutput> declared) const override;
 };
 
 VN_APPFW_NS_END

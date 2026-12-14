@@ -42,7 +42,7 @@ vn::async::Task<vn::appfw::CommandResult> ListCommandFormatsCommand::execute(vn:
 
     const String                                               filter = context->arguments().value<String>(u8"filter").value_or(String{});
     std::vector<vn::appfw::CommandValue>                       rows;
-    for (const vn::appfw::CommandOutputFormatterInfo& info : cm->commandOutputFormatters()) {
+    for (const vn::appfw::CommandOutputSerializerInfo& info : cm->commandOutputSerializers()) {
         if (!detail::matchesFilter(filter, { info.name, info.owner, info.description })) {
             continue;
         }

@@ -219,6 +219,13 @@
  * its shape at the same result funnel, so a listing can answer its rows as data. Both types cross the plugin boundary
  * by value, so every plugin is rebuilt; a scalar output states `CommandShape::leaf(kind)` and behaves as before.
  *
+ * 34u: the object that writes a machine document is named for what it does. `ICommandOutputFormatter` became
+ * `ICommandOutputSerializer` and its virtual `format()` became `serialize()`; `CommandOutputFormatterInfo` became
+ * `CommandOutputSerializerInfo`, and the manager's methods are `registerCommandOutputSerializer()`,
+ * `unregisterCommandOutputSerializer()`, `commandOutputSerializer()` and `commandOutputSerializers()`, with
+ * `PluginLoadContext::registerCommandOutputSerializer()` beside them. The format's name (`json`) and its document are
+ * unchanged. A renamed plugin-facing SDK type changes the symbols a plugin links against, so every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -228,7 +235,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 33u
+#define VN_APPFW_PLUGIN_ABI_VERSION 34u
 
 VN_APPFW_NS_BEGIN
 
