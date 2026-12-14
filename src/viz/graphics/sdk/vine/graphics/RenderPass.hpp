@@ -193,24 +193,31 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
     /**
      * @brief Returns how this pass's content handles depth (the pass' own policy).
      *
-     * @return The depth policy (DepthPolicy::TestAndWrite by default), which is what content that authored no depth
+     * @return `state().depth` (DepthPolicy::TestAndWrite by default), which is what content that authored no depth
      *         state of its own gets (see resolveRenderState).
      */
     [[nodiscard]] DepthPolicy depthPolicy() const noexcept
     {
-        return desc_.depth_policy;
+        return desc_.state.depth;
     }
 
     /**
-     * @brief What this pass says about the state of the content it draws.
+     * @brief What this pass says about the state of the content it draws - the DECLARATION'S OWN value.
      *
      * @details
-     * - The pass side of the state priority table: its depth policy and its rasterisation override, in one value,
-     *   announced to the backend so it can resolve each command's final state in one place.
+     * - The pass side of the state priority table, handed over as one value: the declaration states it
+     *   (`PassDesc::state`), the frame carries the same value (`PassDraw::state`), and a backend folds it over what
+     *   each command authored (`resolveRenderState`). Nothing translates it, so what a host writes is what a backend
+     *   reads.
+     * - It is the value, not a copy built for the caller: a pass that states nothing answers the defaults, and a pass
+     *   that states one item answers that item with the rest defaulted - exactly what the declaration says.
      *
-     * @return The pass' state for its content.
+     * @return The pass' state for its content (borrowed: the declaration's own value).
      */
-    [[nodiscard]] PassRenderState stateOverrides() const noexcept;
+    [[nodiscard]] const PassRenderState& state() const noexcept
+    {
+        return desc_.state;
+    }
 
     /**
      * @brief Returns whether this pass is drawn by the engine this frame.
@@ -341,31 +348,31 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
     /**
      * @brief Gets the pass-level polygon-mode override.
      *
-     * @return The mode, or nullopt when each command keeps its own.
+     * @return The mode, or nullopt when each command keeps its own (see state()).
      */
     [[nodiscard]] std::optional<PolygonMode> polygonModeOverride() const noexcept
     {
-        return desc_.polygon_mode;
+        return desc_.state.polygonMode;
     }
 
     /**
      * @brief Gets the pass-level point-size override.
      *
-     * @return The size in framebuffer pixels, or nullopt when each command keeps its own.
+     * @return The size in framebuffer pixels, or nullopt when each command keeps its own (see state()).
      */
     [[nodiscard]] std::optional<float> pointSizeOverride() const noexcept
     {
-        return desc_.point_size;
+        return desc_.state.pointSize;
     }
 
     /**
      * @brief Gets the pass-level line-width override.
      *
-     * @return The width in framebuffer pixels, or nullopt when each command keeps its own.
+     * @return The width in framebuffer pixels, or nullopt when each command keeps its own (see state()).
      */
     [[nodiscard]] std::optional<float> lineWidthOverride() const noexcept
     {
-        return desc_.line_width;
+        return desc_.state.lineWidth;
     }
 
     /**

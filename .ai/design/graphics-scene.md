@@ -36,7 +36,9 @@ This file defines the current design of the graphics scene graph: nodes, state, 
     picture a frame draws all answer "nothing", while nothing is released (review 22 `Z29`).
 2.3 **State has one resolution point**: `resolveRenderState(authored, pass, data_topology, transparent)` is the one
 implementation of the priority table (`pass override > content > defaults`), and it answers the effective
-assembly beside the state. `transparent` is `DrawItem::isTransparent()`'s answer - the same question the sort asks - and it
+assembly beside the state. The pass' side of that table is ONE value (`PassDesc::state`, the `PassRenderState` the
+frame carries - `graphics-architecture.md` 2.22 / 2.23), so the three layers the function folds are three values rather
+than a value and a scatter of fields. `transparent` is `DrawItem::isTransparent()`'s answer - the same question the sort asks - and it
 is an INPUT rather than a post-step because transparency is blending's second source: a draw in the transparent queue that
 authored no blend gets the default pair enabled, while an authored `enabled = false` keeps its word (review 17 `W2`).
 2.3.1 **A depth band belongs to the pass, not to the node**: `PassDesc::depth_range` in a declaration maps one pass's draws into a segment of the depth buffer;

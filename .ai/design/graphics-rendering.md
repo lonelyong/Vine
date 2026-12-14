@@ -154,7 +154,7 @@ unchanged.
 
 | Before | Now | What the old name got wrong | Note |
 |---|---|---|---|
-| `DepthMode` / `PassDesc::depth_mode` / `RenderPass::depthMode()`; `DepthMode.hpp` | `DepthPolicy` / `PassDesc::depth_policy` / `RenderPass::depthPolicy()`; `DepthPolicy.hpp` | a POLICY, not a state: it says what a pass decides for content that authored no depth state, and the old name sat beside the real `DepthState` (a draw's own test/write/compare value) as a false friend - the header itself called it a policy | `BC-34` <!-- drift-ok --> |
+| `DepthMode` / `PassDesc::depth_mode` / `RenderPass::depthMode()`; `DepthMode.hpp` | `DepthPolicy` / `PassDesc::state.depth` / `RenderPass::depthPolicy()`; `DepthPolicy.hpp` | a POLICY, not a state: it says what a pass decides for content that authored no depth state, and the old name sat beside the real `DepthState` (a draw's own test/write/compare value) as a false friend - the header itself called it a policy. The member moved INTO the pass' state value on 2026-12-14 (`graphics-architecture.md` 2.22/2.23): the policy kept its name, its type and its default | `BC-34` <!-- drift-ok --> |
 | `ModelScene` / `ModelScene.hpp` / `ModelScene.cpp` / `ModelSceneTest` | `SceneBuild` / `SceneBuild.hpp` / `SceneBuild.cpp` / `SceneBuildTest` | the RESULT of `sceneFromModel()`: a node tree plus the conversion's counts, which the caller attaches to a scene of its choosing - the old name read as "the model's scene" | `BC-35` <!-- drift-ok --> |
 
 - What it is: names only. The three `DepthPolicy` values keep their meaning, `sceneFromModel()` keeps its name, and

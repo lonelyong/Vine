@@ -81,7 +81,7 @@ are business logic.
 
 - **What it is**: the request is two values. `PipelineRecipe` owns what the chain IS MADE OF - which passes exist, which targets exist and their shape, `layer_mask`, and the fields that decide those (`path`, `shadows`, `samples`, the off-screen sizes). `ViewStyle` owns what one pass DRAWS - `mode` (with its polygon mode) and which declared overlays show. `ViewerOptions` is the pair, stated at construction; it has no live setter.
 - **Why**: one type carried both halves, so its own header had to explain two costs, and a per-click choice stayed cheap only through a rule every caller and every shell had to know (`G1`: one concept, one owner; `G7`: the rule belongs in the framework). The split is the one industry draws - Vulkan's pipeline state object against its dynamic state, Filament's `RenderTarget` against its `View`, Unreal's project settings against `FEngineShowFlags`, Blender's off-screen target against the `View3DShading` struct - and those pairs are divided by WHAT THE VALUE DESCRIBES, not by what applying it costs (`G14`).
-- **Boundary**, and it is checkable: a `ViewStyle` field is a fact ONE `PassDesc` carries (`program_override`, `polygon_mode`, `enabled`); every other field is a `PipelineRecipe` field, because it decides which rows or targets exist or states a fact on every row. "A style change never allocates" then follows from the mechanism instead of resting on today's implementation (`G9`), and a gate can enforce it (every `ViewStyle` field names a `PassDesc` member). Today's live set is `mode` and two overlay visibilities; a new one arrives with its own consumer (`G8`).
+- **Boundary**, and it is checkable: a `ViewStyle` field is a fact ONE `PassDesc` carries (`program_override`, `state.polygonMode`, `enabled`); every other field is a `PipelineRecipe` field, because it decides which rows or targets exist or states a fact on every row. "A style change never allocates" then follows from the mechanism instead of resting on today's implementation (`G9`), and a gate can enforce it (every `ViewStyle` field names a `PassDesc` member). Today's live set is `mode` and two overlay visibilities; a new one arrives with its own consumer (`G8`).
 
 ### 2.6 A rebuild is the same scope restated, removal included
 
@@ -99,7 +99,7 @@ are business logic.
 
 - **What it is**: `setStyle` reads each field off the live chain (`shadingMode()`, `isPassEnabled(role)`), states only the ones that DIFFER - the picture's mode and every declared overlay's enabled flag - and hands them over as ONE plan (`PassChain::restyle`; the mode alone is `setShadingMode`, which is that call with no rows beside it). An equal style commits nothing.
 - **Why**: a field per commit applies this chain's whole shape up to three times per click, and a refusal landing between two of them leaves a picture nobody described - "a refusal changes nothing" (R7) would hold per field and not per statement. The fields are one statement because a `ViewStyle` is one (2.5), so they get one plan (`G4` / `G10`).
-- **Boundary**: the mode is the CHAIN's vocabulary, not the caller's - `restyle(mode, rows)` takes the mode and the other rows, and the chain owns what that mode means on its picture pass (`program_override` + `polygon_mode`), so no caller spells the picture row. `restate` stays the general per-row verb behind `setPassEnabled` and `resize`.
+- **Boundary**: the mode is the CHAIN's vocabulary, not the caller's - `restyle(mode, rows)` takes the mode and the other rows, and the chain owns what that mode means on its picture pass (`program_override` + `state.polygonMode`), so no caller spells the picture row. `restate` stays the general per-row verb behind `setPassEnabled` and `resize`.
 
 ### 2.9 What a picture can express is answered from both sides, and they agree
 
@@ -258,7 +258,7 @@ are business logic.
 | C4 | One area has exactly one presentation; a host pass and the default chain never coexist. |
 | C5 | Input goes through the view's one router: the active tool first, then the manipulator; there is no second route. |
 | C6 | An attach that cannot be served is refused with a reason, never an exception; no device-count ceiling (the old four-device one retired with the reference backend). |
-| C7 | A `ViewStyle` field is a fact ONE `PassDesc` carries (`program_override`, `polygon_mode`, `enabled`) and restates nothing else - no pass, no target, no program identity; a per-click choice is never a `PipelineRecipe` field. |
+| C7 | A `ViewStyle` field is a fact ONE `PassDesc` carries (`program_override`, `state.polygonMode`, `enabled`) and restates nothing else - no pass, no target, no program identity; a per-click choice is never a `PipelineRecipe` field. |
 | C8 | A `PipelineRecipe` field decides which passes or targets exist, or states a fact on EVERY row (`layer_mask`); it is never restated on a live chain, and it is never edited per frame. |
 | C9 | One area, one picture, one author: the viewer builds and rebuilds only the chain it holds, and only while the area presents its view or presents nothing. |
 | C10 | A recipe change is a SCOPED REPLACE in the view's scope - the rows the new recipe no longer names are removed, the ones it still names are updated in place. A scoped upsert alone is not a rebuild (`T95`). |

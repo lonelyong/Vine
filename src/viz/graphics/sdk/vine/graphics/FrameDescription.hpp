@@ -130,7 +130,7 @@ struct VN_GRAPHICS_API PassDraw {
     /// The clear it announces before it draws, or nullopt to announce NONE (a pass that clears nothing must not
     /// claim to: see AttachmentPolicy).
     std::optional<AttachmentPolicy> attachment_policy;
-    /// This pass' state for the content it draws (see RenderPass::stateOverrides).
+    /// This pass' state for the content it draws (see RenderPass::state).
     PassRenderState state{};
     /// Which of a packet's commands this pass records (see PassSelection), as the declaration stated it.
     ///

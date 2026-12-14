@@ -113,7 +113,7 @@ struct VN_GRAPHICS_API ResolvedCommandState {
  *
  * @param authored The state the CONTENT authored (DrawItem::authored_state): every item left unset is
  *                 "nobody on the path said anything about it", which is not the same as "set to the default".
- * @param pass     What the pass drawing it overrides (RenderPass::stateOverrides).
+ * @param pass     What the pass drawing it overrides (RenderPass::state).
  * @param data_topology The PRIMITIVE's topology (see Primitive.hpp): the data's own word, which the pass may
  *                 override but a StateNode cannot (topology is not state - it says how this draw consumes its
  *                 vertex/index data).

@@ -90,8 +90,24 @@
  *      every lookup carried (`../decisions/ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md`). Both are data members, so
  *      both layouts grew again - the same by-value/layout hazard as 10u, and the fields sit before the members the older
  *      revisions read.
+ * 12u - `AttachmentPolicy` left `FrameDescription.hpp` for its own header (a host writes one now: `PassDesc::attachments`)
+ *      and its attachment-0 default became the module's grey instead of a zero-initialised colour. NO LAYOUT MOVED: the
+ *      type, its fields and every seed header's declarations are the ones a module compiled at 11u reads, because
+ *      `FrameDescription.hpp` still includes the new header. The gate freezes the declaration text, so the number moves
+ *      with a source move that changes nothing a module executes.
+ * 13u - `Target` closed its five form fields (private storage, the factories `window()` / `explicitTarget()` /
+ *      `transient()` and read-only accessors). The frozen set reaches it through `RenderDevice.hpp` -> `RenderPass.hpp` ->
+ *      `PassDesc.hpp` -> `Target.hpp`, so the hash moved although NO LAYOUT DID: no backend reads a `Target` at all (it is
+ *      handed `PassDraw::target`, a `raw_ptr<RenderTarget>`), and the object a module never names cannot break one.
+ * 14u - `PassDesc` states the state it imposes on its content as ONE value (`PassRenderState state`, the type the frame
+ *      already carried as `PassDraw::state`) instead of four loose fields (`depth_policy` plus a polygon-mode, point-size
+ *      and line-width override), so the fact has one home and the pass hands the recorder what the host wrote. THIS ONE
+ *      MOVES THE LAYOUT, unlike 12u and 13u: the four fields collapse into one member, so `selection`, `layer_mask` and
+ *      `enabled` sit at new offsets - a module compiled against 13u reads them from where the old fields were. The item
+ *      the old spelling could not state at all (`topology`, whose override `resolveRenderState` has always folded) is
+ *      statable now and refused on a Fullscreen pass, whose one triangle assembles nothing.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 13u
+#define VN_RENDER_BACKEND_ABI_VERSION 14u
 
 VN_GRAPHICS_NS_BEGIN
 

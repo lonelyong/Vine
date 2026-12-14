@@ -72,7 +72,7 @@ class Scene;
  * hud.name = u8"fps_overlay"; hud.stage = PassStage::Overlay;
  * hud.camera = intrusive_ptr<Camera>(fps->camera());
  * hud.content = intrusive_ptr<Scene>(fps->content());
- * hud.viewport = fps->boxViewport(); hud.attachments = AttachmentPolicy::drawOver(); hud.depth_policy = DepthPolicy::Disabled;
+ * hud.viewport = fps->boxViewport(); hud.attachments = AttachmentPolicy::drawOver(); hud.state.depth = DepthPolicy::Disabled;
  * chain->addOverlay(u8"stats", fps.get(), hud);    // the layout below keeps it alive
  * (void)chain->apply();                              // ...and one commit states every row of the chain
  * \endcode

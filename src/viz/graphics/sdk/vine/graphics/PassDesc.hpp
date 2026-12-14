@@ -11,17 +11,16 @@
 
 #include "AttachmentPolicy.hpp"
 #include "Camera.hpp"
-#include "DepthPolicy.hpp"
 #include "DepthRange.hpp"
 #include "DrawKind.hpp"
 #include "ImageInput.hpp"
 #include "Output.hpp"
 #include "PassSelection.hpp"
 #include "PassStage.hpp"
-#include "PolygonMode.hpp"
 #include "RenderTarget.hpp"
 #include "Scene.hpp"
 #include "ShaderProgram.hpp"
+#include "StateResolution.hpp"
 #include "Target.hpp"
 #include "Viewport.hpp"
 
@@ -133,16 +132,27 @@ struct VN_GRAPHICS_API PassDesc {
     intrusive_ptr<ShaderProgram> program{ nullptr };
     /// The program override a Scene pass draws ALL of its geometry with (the view-mode path, see M1).
     intrusive_ptr<ShaderProgram> program_override{ nullptr };
-    /// The rasterisation override (the wireframe path), or unset for the content's own modes.
-    std::optional<PolygonMode> polygon_mode;
-    /// The point-size override (the "show me this scene as points" path), or unset for the content's own
-    /// sizes. Framebuffer pixels; it is data (the draw block's `params.y`), not pipeline state.
-    std::optional<float> point_size;
-    /// The line-width override (the "draw me the structure, thicker" path), or unset for the content's own
-    /// widths. Framebuffer pixels; it is dynamic state, so it also recompiles nothing.
-    std::optional<float> line_width;
-    /// The pass-scoped depth policy.
-    DepthPolicy depth_policy{ DepthPolicy::TestAndWrite };
+
+    /// What this pass says about the state of the content it draws - the PASS SIDE of the state priority table
+    /// (see PassRenderState and resolveRenderState), or defaults for a pass that says nothing.
+    ///
+    /// ONE VALUE, and it is the same value the frame carries (`PassDraw::state`): a backend resolves a command's
+    /// final state by folding this over what the content authored, so there is no second spelling of "the pass'
+    /// depth policy / rasterisation override" and no function that rebuilds one from the other.
+    /// - `depth` is a POLICY for content that authored none ("this slot tests and writes", "this slot is
+    ///   translucent over what is already there", "this slot is an overlay"); content that authored a depth state
+    ///   keeps it.
+    /// - `polygonMode`, `pointSize` and `lineWidth` are OVERRIDES that beat every command the pass draws, because
+    ///   they are viewing switches ("show me the edges", "show me this scene as points") that a content-authored
+    ///   value must not be able to veto.
+    /// - `topology` is the same kind of switch at the level of assembly: the DATA's topology (see Primitive) is
+    ///   what the geometry is, and a pass that states one here reinterprets every command it draws. A Fullscreen
+    ///   pass cannot state it - it draws one triangle, so the override would select nothing while still recompiling
+    ///   its pipeline - and the plan refuses that declaration (`PlanProblemCode::FieldUnusedByKind`).
+    ///
+    /// The items a pass leaves unset are "this pass has no opinion", which is not the same as "set to the default":
+    /// resolveRenderState fills those from the content, and only then from its defaults.
+    PassRenderState state{};
     /// Which of the content's commands this pass records (see PassSelection), or `All` for everything its view
     /// collects.
     ///

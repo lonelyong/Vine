@@ -588,6 +588,23 @@ TEST(PlanTest, AFieldTheKindDoesNotReadIsRefused)
     ASSERT_TRUE(result.invalid()) << "a layer mask selects content, and the full-screen execution walks none";
     EXPECT_EQ(result.problems.front().code, PlanProblemCode::FieldUnusedByKind);
 
+    // A topology override reinterprets the commands a pass draws, and a full-screen pass draws ONE triangle: the
+    // switch would select nothing - and it is not harmless, because the effective assembly enters the pipeline key,
+    // so the full-screen pipeline would be compiled for a topology its three vertices never form.
+    PassDesc fullscreen_with_topology = fullscreen_with_content;
+    fullscreen_with_topology.state.topology = Topology::Points;
+    result                                  = engine->applyPlan(Plan{ { fullscreen_with_topology } });
+    ASSERT_TRUE(result.invalid()) << "a full-screen pass assembles no commands for a topology override to select";
+    EXPECT_EQ(result.problems.front().code, PlanProblemCode::FieldUnusedByKind);
+
+    // ...and on the kind that reads it, the same declaration is the expressible shape.
+    PassDesc scene_with_topology;
+    scene_with_topology.name           = u8"points";
+    scene_with_topology.camera         = vn::make_intrusive<Camera>();
+    scene_with_topology.state.topology = Topology::Points;
+    EXPECT_TRUE(engine->applyPlan(Plan{ { scene_with_topology } }).applied())
+        << "a Scene pass draws the content a topology override reinterprets";
+
     // The other direction: `program` is the Fullscreen kind's field, and a Scene pass states its shading elsewhere.
     PassDesc scene_with_program;
     scene_with_program.name    = u8"main";

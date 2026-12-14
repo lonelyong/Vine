@@ -379,9 +379,10 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     (`PlanProblemCode::InvalidTarget` still exists for `Target`, which keeps its `isValid()` because its fields are
     public data; `InvalidOutput` is DELETED because `Output::Kind` cannot express the pair it reported).
     Boundary: this is about the DECLARATION's own facts, not about grouping them. `PassDesc` stays one flat value - a
-    nested `state`/`content`/`wiring` split would make a host read three levels to say one pass (`G8`), and the four
-    members that earned a type (`Target`, `Output`, `ImageInput`, `AttachmentPolicy`) each answer a question a backend
-    or the compile ASKS. A field that is only ever read beside its neighbour stays a field.
+    GROUPING of unrelated members into nested blocks (`state`/`content`/`wiring` as three sub-structs) would make a
+    host read three levels to say one pass (`G8`), and the five members that earned a type (`Target`, `Output`,
+    `ImageInput`, `AttachmentPolicy`, `PassRenderState`) each answer a question a backend or the compile ASKS. A field
+    that is only ever read beside its neighbour stays a field.
     The attachment half, stated because its two spellings are the subtle ones: `PassDesc::attachments` is
     `std::optional<AttachmentPolicy>`, `AttachmentPolicy` IS the type `PassDraw` carries (so the declaration is not
     translated into a frame value), and its three named policies are the dimensions a host can want alone -
@@ -391,6 +392,32 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     neither); "states clear-nothing" is `drawOver()`. `AttachmentPolicy::statesAnything()` is what tells the two apart
     where a backend needs one answer, and `AttachmentPolicy::defaultClearColor()` is the module's one spelling of the
     #333333 grey.
+    The state half, for the same reason: `PassDesc::state` is one `PassRenderState` - the very type `PassDraw` carries -
+    and it replaced four loose members (`depth_policy` plus the polygon-mode, point-size and line-width overrides) that
+    `RenderPass::stateOverrides()` rebuilt into that value on every description. The items are read TOGETHER by one
+    function (`resolveRenderState`), so they are one value; the narrow accessors (`depthPolicy()`,
+    `polygonModeOverride()`, `pointSizeOverride()`, `lineWidthOverride()`) read that one member, which is what makes
+    them views of a home rather than copies of it - and `RenderPass::state()` returns the member itself, so a backend
+    folds what the host wrote.
+
+2.23 **A capability the contract documents must be STATABLE, or the contract is wrong** (`G4` / `G8` / `G1`): an item
+    a value carries, a function folds and a note promises has to be reachable from the door a host writes through; an
+    item with no door is a promise the code refuses.
+    Why: `PassRenderState::topology` was documented at three places as the pass' "show me this scene as points" switch
+    (`Topology.hpp`'s note, `StateResolution.hpp`'s contract and the fold inside `resolveRenderState`), and the only
+    door a host has - a `PassDesc` - could not state it, because `RenderPass::stateOverrides()` copied four of the five
+    items and left the fifth unset forever. Nothing failed, because every case that exercised the switch built the
+    value by hand. Two answers were possible: delete the free-floating item, or let the declaration hand over the value
+    it already is (2.22). The second was taken, and the price is stated - a FULLSCREEN pass must not state it
+    (`PlanProblemCode::FieldUnusedByKind`), because it draws one triangle, so the override would select nothing while
+    the effective assembly still enters the pipeline key and the full-screen pipeline would be compiled for a topology
+    its three vertices never form.
+    Boundary: this is not "every field of every value is a declaration field". A RESOLVED value (the compile's slots,
+    a backend's plan) carries what no host writes, and a declaration states what a host decides. The test is the one
+    this finding turned on: **can the thing the note promises be written down?** If not, either the note drops the
+    promise or the declaration gains the value, and `G8` decides which by asking whether a host has a use for it
+    today. Here the item already existed in the shipped value and was already folded, so making it reachable added no
+    mechanism - what it added is the refusal that keeps the one kind which cannot use it from compiling for it.
 
 ## 3. Features
 

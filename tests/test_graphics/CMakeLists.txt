@@ -6,6 +6,7 @@ set(SRC_FILE_LIST
 	ChainRegistrationTest.cpp
 	PassScheduleTest.cpp
 	AttachmentPolicyTest.cpp	# A pass' attachment state is ONE value: the declared policy is the carried one
+	PassStateTest.cpp	# A pass' content state is ONE value: the declared state is the carried one
 	GraphicsTest.cpp
 	HeadlessBackendTest.cpp
 	PlanTest.cpp

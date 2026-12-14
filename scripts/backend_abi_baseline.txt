@@ -54,3 +54,10 @@
 #      backend is handed `PassDraw::target`, a `raw_ptr<RenderTarget>`). The gate freezes declarations, not byte
 #      offsets - a module that named `target.kind` would no longer compile - so the number moves with it.
 13 21b1fa234e613655f47ad673daf5626febd1c140b870b6916021adc5bf11c428
+# 14 - `PassDesc` states the state it imposes on its content as ONE value (`PassRenderState state`, the type the frame
+#      already carried as `PassDraw::state`) instead of four loose fields (`depth_policy` plus a polygon-mode, point-size
+#      and line-width override). Unlike 12 and 13, THIS ONE MOVES THE LAYOUT: the four members collapse into one, so
+#      `selection`, `layer_mask` and `enabled` sit at new offsets - a module compiled at 13 reads them from where the old
+#      fields were. The item the old spelling could not state (`topology`) is statable now and refused on a Fullscreen
+#      pass, whose one triangle assembles nothing.
+14 5457065581c75837aa69b13d848b0e183f16f5725f765a15158547d3406db70c

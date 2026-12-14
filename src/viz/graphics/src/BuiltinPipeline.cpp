@@ -244,10 +244,10 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         // A HUD OWNS THE DEPTH INSIDE ITS BOX: the pass keeps the colour it is drawn over and resets only the depth in
         // its rectangle, then tests and writes - so the marker's arrows occlude each other like the solids they are,
         // while the scene underneath is never occluded by them. ONE VALUE states both halves (see AttachmentPolicy);
-        // stating only `depth_policy` would test the arrows against the SCENE's depth, which has nothing to do with
+        // stating only the policy would test the arrows against the SCENE's depth, which has nothing to do with
         // their own.
         desc.attachments  = AttachmentPolicy::depthOnly();
-        desc.depth_policy = DepthPolicy::TestAndWrite;
+        desc.state.depth  = DepthPolicy::TestAndWrite;
         // Registered through the same public entry a host uses (see PassChain::addOverlay): the recipe states the
         // overlay's CONTENT, the label its pass carries, and how it re-anchors itself - a third overlay is another
         // call, not a change to PassChain. The layout KEEPS THE CONTENT ALIVE (the chain borrows it) and ANSWERS the
@@ -276,7 +276,7 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         desc.content       = intrusive_ptr<Scene>(fps->content());
         desc.viewport      = fps->boxViewport();
         desc.attachments   = AttachmentPolicy::drawOver();
-        desc.depth_policy    = DepthPolicy::Disabled;
+        desc.state.depth   = DepthPolicy::Disabled;
         // The readout measures and repaints itself when the chain updates its overlays (FrameUpdate); the layout keeps
         // it alive (see addOverlay).
         const bool stats_declared = pipeline.addOverlay(String(BuiltinPipeline::kStatsRole), fps.get(), desc, [fps](int width, int height, double ratio) {
@@ -618,7 +618,7 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
         // the main content pass just wrote, but does NOT write depth (standard
         // alpha-blend rule) and clears nothing.
         transparent_desc.attachments   = AttachmentPolicy::drawOver();
-        transparent_desc.depth_policy    = DepthPolicy::TestOnly;
+        transparent_desc.state.depth    = DepthPolicy::TestOnly;
         if (picture != nullptr) {
             transparent_desc.target = Target::explicitTarget(picture);
         }
@@ -675,7 +675,7 @@ PassDesc BuiltinPipelineBuilder::backgroundPassDesc(const BuiltinPipelineDesc&  
     // It keeps the picture the shading just wrote, and it writes no depth: the box's own state is where the test and
     // the missing write come from (see skyboxRenderState), and the policy clears neither attachment before it draws.
     desc.attachments   = AttachmentPolicy::drawOver();
-    desc.depth_policy  = DepthPolicy::TestOnly;
+    desc.state.depth   = DepthPolicy::TestOnly;
     // A background whose environment has not arrived draws nothing yet: the row and the scene stay, so the map can be
     // installed without re-registering the picture's passes (see BuiltinPipeline::setBackgroundMap).
     desc.enabled       = request.background.has_value() && request.background->map != nullptr;
@@ -882,7 +882,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
         transparent_desc.layer_mask    = request.layer_mask;
         transparent_desc.target        = Target::explicitTarget(composite);
         transparent_desc.attachments   = AttachmentPolicy::drawOver();
-        transparent_desc.depth_policy  = DepthPolicy::TestOnly;
+        transparent_desc.state.depth  = DepthPolicy::TestOnly;
         transparent_desc.depth_view    = depthViewOf(gbuffer);
         // The same map the main picture shades with, for the same reason (see the forward path's transparent pass):
         // blended content standing in the opaque scene's shadow is dimmed by it, and a scene whose lights it does not

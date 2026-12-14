@@ -47,7 +47,7 @@ inline constexpr int kAxisGizmoBoxSize = 128;
  * hud.content         = intrusive_ptr<Scene>(gizmo->content());
  * hud.viewport        = gizmo->boxViewport();
  * hud.attachments     = AttachmentPolicy::depthOnly(); // the picture it is drawn over stays; the box' depth is the marker's own
- * hud.depth_policy      = DepthPolicy::TestAndWrite;   // so the arrows occlude each other like solids
+ * hud.state.depth     = DepthPolicy::TestAndWrite;     // so the arrows occlude each other like solids
  * chain->addOverlay(u8"gizmo", gizmo.get(), hud);   // the layout below keeps it alive
  * (void)chain->apply();                              // ...and one commit states every row of the chain
  * \endcode

@@ -84,16 +84,6 @@ bool RenderPass::isClearEnabled() const noexcept
     return desc_.kind != DrawKind::Fullscreen;
 }
 
-PassRenderState RenderPass::stateOverrides() const noexcept
-{
-    PassRenderState state;
-    state.depth       = desc_.depth_policy;
-    state.polygonMode = desc_.polygon_mode;
-    state.pointSize   = desc_.point_size;
-    state.lineWidth   = desc_.line_width;
-    return state;
-}
-
 std::optional<AttachmentPolicy> RenderPass::attachmentPolicy() const
 {
     // The ONE place "does this pass clear, and how" is answered: a pass that clears NOTHING announces nothing, so a
@@ -128,10 +118,10 @@ void RenderPass::fillPassFacts(PassDraw& out)
     // flight keeps the text the frame described itself with (see PassDraw::program_override_description).
     out.program_override_description =
         desc_.program_override != nullptr ? desc_.program_override->description() : ShaderProgramDescriptionPtr{};
-    // This pass' state for the content it draws - its depth policy and its rasterisation override, in one
-    // announcement: what a backend needs to resolve each command's FINAL state
-    // (StateResolution.hpp's resolveRenderState).
-    out.state            = stateOverrides();
+    // This pass' state for the content it draws - its depth policy and its overrides, the DECLARATION'S OWN value:
+    // what a backend needs to resolve each command's final state travels without a translation, so the value a host
+    // wrote is the value the recorder folds (StateResolution.hpp's resolveRenderState).
+    out.state            = desc_.state;
     // WHICH commands it records: a pass fact the backend applies per command (see PassSelection), stated here so a
     // depth pass cannot be described without its own answer to "what may occlude for me".
     out.selection        = desc_.selection;

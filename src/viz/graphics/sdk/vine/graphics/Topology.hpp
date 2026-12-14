@@ -20,7 +20,7 @@ VN_GRAPHICS_NS_BEGIN
  *   draws filled, as wireframe or as points without touching its data or its topology.
  *
  * @note A pass may OVERRIDE it for a whole view ("show me this scene as points"); that is a viewing
- *       decision and lives on the pass (see RenderPass::stateOverrides), the same way it already overrides
+ *       decision and lives on the pass (see RenderPass::state), the same way it already overrides
  *       the program. The data keeps saying what it is.
  *
  * @note The LIST / STRIP / FAN forms of one shape are the same VULKAN TOPOLOGY CLASS (line list and line strip

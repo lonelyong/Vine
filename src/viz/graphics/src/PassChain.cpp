@@ -38,23 +38,23 @@ PassDesc pictureDeclaration(ShadingMode mode, const PassDesc& current)
     switch (mode) {
     case ShadingMode::Lit:
         desc.program_override = nullptr;
-        desc.polygon_mode.reset();
+        desc.state.polygonMode.reset();
         break;
     case ShadingMode::Flat:
         desc.program_override = vn::graphics::flatForwardProgram();
-        desc.polygon_mode.reset();
+        desc.state.polygonMode.reset();
         break;
     case ShadingMode::Unlit:
         desc.program_override = vn::graphics::unlitForwardProgram();
-        desc.polygon_mode.reset();
+        desc.state.polygonMode.reset();
         break;
     case ShadingMode::Normals:
         desc.program_override = vn::graphics::normalsForwardProgram();
-        desc.polygon_mode.reset();
+        desc.state.polygonMode.reset();
         break;
     case ShadingMode::Wireframe:
         desc.program_override = vn::graphics::unlitForwardProgram();
-        desc.polygon_mode    = PolygonMode::Line;
+        desc.state.polygonMode    = PolygonMode::Line;
         break;
     }
     return desc;

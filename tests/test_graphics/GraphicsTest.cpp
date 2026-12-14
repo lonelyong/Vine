@@ -6182,7 +6182,7 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
     // Override to Fill: the pass wins over the content ("show me surfaces"), no rebuild involved.
     {
         PassDesc desc      = window->declaration();
-        desc.polygon_mode  = PolygonMode::Fill;
+        desc.state.polygonMode = PolygonMode::Fill;
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->polygonModeOverride(), PolygonMode::Fill);
@@ -6193,7 +6193,7 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
     // Cleared: back to the content's own Line - not to a forced Fill.
     {
         PassDesc desc     = window->declaration();
-        desc.polygon_mode.reset();
+        desc.state.polygonMode.reset();
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->polygonModeOverride().has_value());
@@ -6239,7 +6239,7 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
     // The pass wins over the content ("show me the points, big"), with no rebuild.
     {
         PassDesc desc     = window->declaration();
-        desc.point_size   = 6.0F;
+        desc.state.pointSize = 6.0F;
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->pointSizeOverride(), 6.0F);
@@ -6250,7 +6250,7 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
     // Cleared: back to the content's 3, not to a forced value.
     {
         PassDesc desc   = window->declaration();
-        desc.point_size.reset();
+        desc.state.pointSize.reset();
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->pointSizeOverride().has_value());
@@ -6291,7 +6291,7 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
 
     {
         PassDesc desc   = window->declaration();
-        desc.line_width = 5.0F;
+        desc.state.lineWidth = 5.0F;
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->lineWidthOverride(), 5.0F);
@@ -6301,7 +6301,7 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
 
     {
         PassDesc desc   = window->declaration();
-        desc.line_width.reset();
+        desc.state.lineWidth.reset();
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->lineWidthOverride().has_value());
@@ -6321,8 +6321,8 @@ TEST(RenderEngineTest, APassAnnouncesItsOwnStateForTheContentItDraws)
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -2.0), nullptr, u8"geo"));
     PassDesc pass_desc;
     pass_desc.camera       = intrusive_ptr<Camera>(new Camera());
-    pass_desc.depth_policy   = DepthPolicy::TestOnly;
-    pass_desc.polygon_mode = PolygonMode::Line;
+    pass_desc.state.depth       = DepthPolicy::TestOnly;
+    pass_desc.state.polygonMode = PolygonMode::Line;
     pass_desc.content      = scene;
     const auto pass        = vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
 
@@ -6336,9 +6336,9 @@ TEST(RenderEngineTest, APassAnnouncesItsOwnStateForTheContentItDraws)
     ASSERT_TRUE(backend->pass_state.polygonMode.has_value());
     EXPECT_EQ(*backend->pass_state.polygonMode, PolygonMode::Line);
 
-    // ... and the announcement IS the state: `stateOverrides()` is what the engine sends, not a second copy.
-    EXPECT_EQ(pass->stateOverrides().depth, backend->pass_state.depth);
-    EXPECT_EQ(pass->stateOverrides().polygonMode, backend->pass_state.polygonMode);
+    // ... and the announcement IS the state: `state()` is the value the engine sends, not a second copy.
+    EXPECT_EQ(pass->state().depth, backend->pass_state.depth);
+    EXPECT_EQ(pass->state().polygonMode, backend->pass_state.polygonMode);
     // The content authored no rasterisation, so the pass' override is what the command resolves to - and the
     // command itself was NOT rewritten to say so (nothing to rewrite: the pass state is what decides).
     ASSERT_EQ(backend->last_polygon_modes.size(), 1u);
@@ -7164,8 +7164,8 @@ TEST(PassDrawTest, WhatAScenePassDescribesIsWhatItAnnounces)
         desc.target           = Target::explicitTarget(target);
         desc.viewport         = Viewport{ 4, 2, 32, 18 };
         desc.attachments      = AttachmentPolicy(vn::Color(10, 20, 30).toLinear(), false);
-        desc.depth_policy       = DepthPolicy::TestOnly;
-        desc.polygon_mode     = PolygonMode::Line;
+        desc.state.depth      = DepthPolicy::TestOnly;
+        desc.state.polygonMode = PolygonMode::Line;
         desc.program_override = vn::graphics::unlitForwardProgram(); // 走"改写命令"那条路
         return desc;
     }();
@@ -9576,7 +9576,7 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
     ASSERT_TRUE(declaration.attachments.has_value());
     EXPECT_FALSE(declaration.attachments->clear_color);
     EXPECT_FALSE(declaration.attachments->clear_depth);
-    EXPECT_EQ(declaration.depth_policy, DepthPolicy::TestOnly);
+    EXPECT_EQ(declaration.state.depth, DepthPolicy::TestOnly);
 
     // NO ENVIRONMENT YET: the row is there (a map needs no re-registration) and draws nothing.
     EXPECT_FALSE(sky->isEnabled());
@@ -9976,7 +9976,7 @@ TEST(RenderPassTest, DepthStyleIsExplicitAndIndependentOfClear)
     // clear flag (a depth-on pass may skip clearing).
     EXPECT_EQ(pass.depthPolicy(), DepthPolicy::TestAndWrite);
     EXPECT_TRUE(pass.isClearEnabled());
-    desc.depth_policy = DepthPolicy::Disabled;
+    desc.state.depth = DepthPolicy::Disabled;
     vn::graphics::detail::PassNode::adopt(pass, desc);
     EXPECT_EQ(pass.depthPolicy(), DepthPolicy::Disabled);
     // The two axes are orthogonal: disabling the clear does not flip depth.
@@ -9984,14 +9984,14 @@ TEST(RenderPassTest, DepthStyleIsExplicitAndIndependentOfClear)
     vn::graphics::detail::PassNode::adopt(pass, desc);
     EXPECT_FALSE(pass.isClearEnabled());
     EXPECT_EQ(pass.depthPolicy(), DepthPolicy::Disabled);
-    desc.depth_policy = DepthPolicy::TestAndWrite;
+    desc.state.depth = DepthPolicy::TestAndWrite;
     vn::graphics::detail::PassNode::adopt(pass, desc);
     EXPECT_EQ(pass.depthPolicy(), DepthPolicy::TestAndWrite);
     EXPECT_FALSE(pass.isClearEnabled());
     // All THREE values are reachable, and the middle one stays itself: a test-only pass must not be
     // flattened into "on" by reading a boolean and writing it back (the convenience pair that did
-    // exactly that is gone — `depth_policy` is the only spelling of this fact).
-    desc.depth_policy = DepthPolicy::TestOnly;
+    // exactly that is gone — `state.depth` is the only spelling of this fact).
+    desc.state.depth = DepthPolicy::TestOnly;
     vn::graphics::detail::PassNode::adopt(pass, desc);
     EXPECT_EQ(pass.depthPolicy(), DepthPolicy::TestOnly);
 }

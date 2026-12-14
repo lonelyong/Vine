@@ -86,7 +86,7 @@ engine.setDevice(backend);
 
 **折叠出来的只是"内容作者写的那份"**：一条命令画出来是什么状态，还要加上**画它的那条 pass** 说的
 （depth 策略 + 光栅化覆盖）—— 两者由**一个函数**合并，`resolveRenderState(cmd.authored_state,
-pass.stateOverrides(), cmd.topology, cmd.isTransparent())`（`StateResolution.hpp`），它一次答出"最终值 + 实际装配（拓扑）"；
+pass.state(), cmd.topology, cmd.isTransparent())`（`StateResolution.hpp`），它一次答出"最终值 + 实际装配（拓扑）"；
 第三个参数是**数据的拓扑**（命令所属的 `Primitive`），pass 只能覆盖它，`StateNode` 不能；
 第四个参数是**透明分类**（`DrawItem::isTransparent`，排序用的同一个问题），没自己声明 blend 的透明命令在这里打开默认混合。
 优先级一句话：**pass 的光栅化覆盖赢过内容，内容的 depth 赢过 pass 的 depth 策略**（pass 给的是"没写过
@@ -453,7 +453,7 @@ scene_pass.camera        = camera;
 scene_pass.content       = scene;
 scene_pass.target        = Target::explicitTarget(scene_rt);
 scene_pass.attachments   = AttachmentPolicy(vn::Color(26, 26, 31).toLinear(), true); // 自己是第一笔：清色 + 清深度，颜色用 vn::Color 0..255 构造
-scene_pass.depth_policy  = DepthPolicy::TestAndWrite;             // 不透明内容：测 + 写
+scene_pass.state.depth   = DepthPolicy::TestAndWrite;             // 不透明内容：测 + 写
 scene_pass.output        = Output::wholeTarget(u8"SceneColor"); // 命名输出（每帧进名字表）+ 对象级承诺：它是这张 target 的唯一写者
 
 // ③ 合成 pass：作为**窗口 pass**（target 留默认 ⇒ 画进窗口），order 0。
@@ -545,7 +545,7 @@ forward_pass.camera        = camera;
 forward_pass.content       = transparent_scene;
 forward_pass.target        = Target::explicitTarget(composite);
 forward_pass.attachments   = AttachmentPolicy::drawOver();
-forward_pass.depth_policy  = DepthPolicy::TestOnly;
+forward_pass.state.depth   = DepthPolicy::TestOnly;
 forward_pass.output        = Output::wholeTarget(u8"Composite");
 
 // ⑥ 呈现：把烘好的 composite 拷到窗口（窗口 pass，target 留默认）。
@@ -631,7 +631,7 @@ hud.camera = vn::intrusive_ptr<Camera>(gizmo->camera());
 hud.content = vn::intrusive_ptr<Scene>(gizmo->content());
 hud.viewport = gizmo->boxViewport();
 hud.attachments = AttachmentPolicy::depthOnly(); // 画在上面的画面保留，盒子里的深度归箭头自己
-hud.depth_policy  = DepthPolicy::TestAndWrite; // 所以三根轴像实体一样互相遮挡
+hud.state.depth = DepthPolicy::TestAndWrite;     // 所以三根轴像实体一样互相遮挡
 // 叠层自己更新（FrameUpdate）：注册给链，链在每帧之前调 gizmo->onFrame(context) 镜像源相机朝向。
 // 登记是**声明**：加叠层也是往链的同一张行表里放一行，由下表这次 apply 一起提交
 // （所以叠层可以读后面那条 pass 发布的名字）。
@@ -655,7 +655,7 @@ return pipeline;
 ### 3.6 例：HUD 叠加与"叠加场景"
 
 - **HUD**：`AxisGizmo` / `FpsOverlay` 是**内容对象**（自带 scene、取景相机与盒子），画它们的是一条 HUD 档的
-  pass 声明（`stage = Overlay`、不洗屏、`depth_policy = Disabled`），而"每帧自己更新"是对象实现 `FrameUpdate`
+  pass 声明（`stage = Overlay`、不洗屏、`state.depth = Disabled`），而"每帧自己更新"是对象实现 `FrameUpdate`
   ——配方自己就这么声明（`BuiltinPipelineDesc::gizmo` / `fps`）。访问路径只有一条：角色常量 + 一次查找——
   `overlayContent(BuiltinPipeline::kGizmoRole)` 拿对象（摆位、尺寸、内容），`pass(BuiltinPipeline::kGizmoRole)`
   拿 pass（可见性开关读的就是它的 `enabled`）；`resize()` 会顺带通知它们窗口尺寸并重述盒子。
@@ -813,7 +813,7 @@ layout(push_constant) uniform PC { /* 顶点阶段 128 字节 */ };
 
 | 内容 | 位置 |
 | --- | --- |
-| 内建前向着色（引擎默认内容程序，`forwardProgram()`；同一段文本 + 一个 `#define` 出 `flatForwardProgram()` / `unlitForwardProgram()` / `normalsForwardProgram()` 三种查看模式，见 `vn::graphics::ShadingMode`，线框 = 无光照 + `PassDesc::polygon_mode = PolygonMode::Line`） | `src/viz/graphics/shaders/builtin_forward.*` |
+| 内建前向着色（引擎默认内容程序，`forwardProgram()`；同一段文本 + 一个 `#define` 出 `flatForwardProgram()` / `unlitForwardProgram()` / `normalsForwardProgram()` 三种查看模式，见 `vn::graphics::ShadingMode`，线框 = 无光照 + `PassDesc::state.polygonMode = PolygonMode::Line`） | `src/viz/graphics/shaders/builtin_forward.*` |
 | 延迟管线的 G-buffer 几何 / 全屏光照 | `src/viz/graphics/shaders/builtin_gbuffer.*` / `builtin_deferred_lighting.frag` |
 | 天空盒（`skyboxProgram()`，无光照 cube map 方向采样） | `src/viz/graphics/shaders/builtin_skybox.*` |
 | 纯深度（`depthOnlyProgram()`：内容自己的顶点段 + 一个**不写任何输出**的片元段；阴影 pass 用它，深度图没有颜色附件） | `src/viz/graphics/shaders/builtin_depth.frag` |
@@ -987,7 +987,7 @@ view->resize(w, h, dpr);                  // 只喂**表面**尺寸 + 比例；"
   改其中任何一个都 = 一次重建（View 页的两个按钮就是它们）。
 - **档（`ShadingMode`）是 pass 属性，不是重建**：`Lit` 用内容自己的 program，`Flat/Unlit/Normals` 是同一段
   fragment 文本的另一个 `#define`（声明的 `program_override`），`Wireframe` 再加
-  `PassDesc::polygon_mode = PolygonMode::Line`。链自己用 `restate()` 把这一条差分交回计划（见 E-04）。**档不决定链**：
+  `PassDesc::state.polygonMode = PolygonMode::Line`。链自己用 `restate()` 把这一条差分交回计划（见 E-04）。**档不决定链**：
   一份 recipe 建哪条链只看 recipe 字段（`path` / `shadows` / `samples` / overlay 是否存在），所以"延迟请求 + 非 Lit 档"
   是一个**被拒绝**的请求（全屏画面没有几何可着色），不是一条悄悄改成前向的画面 —— 请求怎么写的，画的就是什么。
   链自己不再记"我是哪条链"：它只按结构回答 ——画面 pass 的 `kind` 是 `DrawKind::Scene` 才吃得了着色档；全屏画面

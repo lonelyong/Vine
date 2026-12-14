@@ -12,6 +12,14 @@
   (`DeviceMemory`: `used_bytes` / `reserved_bytes` / `peak_used_bytes` / `free_bytes` / `largest_free_run`) answers it; it is the pool's own account - not the
   whole VRAM, not the frame's traffic (`FrameUploads`) - and the ledger's rows total no bytes (`ResidencyLedger::live`), so this is the public surface's only byte figure.
 - `frame()` returns `FrameCallOutcome` (`Ran` / `Submitted`; `NotReady` + `EngineNotReady`), `applyPlan` returns the three-state `PlanResult`; a pass's content lives in `PassDesc::content`, and `bindPassContent` answers the three-state `ContentBindOutcome` (`Bound` / `NotRegistered` / `Refused` - a content bind is a shape change, gated like a plan). The output table (`publish` / `resolve` / `unpublish` / `transientTarget`) may be used from any thread, including during a frame (C23).
+- **A pass states its attachments and its content state as ONE value each (2026-12-14, `graphics-architecture.md`
+  2.22 / 2.23)**: `PassDesc::attachments` is `std::optional<AttachmentPolicy>` (its three named policies say the
+  dimensions: `depthOnly()` / `colorOnly(color)` / `drawOver()`), and `PassDesc::state` is one `PassRenderState` -
+  `depth` is a POLICY for content that authored none, `polygonMode` / `pointSize` / `lineWidth` / `topology` are
+  OVERRIDES. Both are the very values `PassDraw` carries, so nothing is translated: `RenderPass::state()` answers the
+  declaration's own member (the narrow accessors read it), and `stateOverrides()` is gone. `topology` is refused on a
+  Fullscreen pass (`FieldUnusedByKind`) - its one triangle assembles nothing, and the effective assembly enters the
+  pipeline key. `VN_RENDER_BACKEND_ABI_VERSION` is 14u, and this bump DID move `PassDesc`'s layout (12u / 13u did not).
 - **The sort key is `detail::SortKey`** (`DrawListBake.hpp`): drawOrder → layer (smallest layer number) → opaque/transparent → quantised camera-space depth (1/4096 units) → row/primitive index. The representative point is the **world box centre** (no box falls back to the matrix origin), and `sortCollected` uses `std::sort` (`tie` guarantees no equal keys); it is the last step of `selectRows`, so a caller receives a sorted `Selection`.
 - **A row is three parts** (`DrawListBake.hpp`): `RowLinks` (parent / subtree end / child count in walk order), `RowOwn` (`Fold`: placement, opacity, layers, draw order, view placement; `Body`: state, material, program, own bounds, geometry, draws) and `ResolvedRow` (the fold's one value, with `resolved_serial` moved only by `storeResolved`). `refreshRow` classifies an edit from the groups: `Body` equal → `RefoldSubtree`, otherwise `RebuildTable`; a chunk-share test compares `RowLinks` + `resolved_serial`.
 - **Chunk sharing and the publication cache are the publisher's**: `ScenePublisher::publication_cache_` holds the last snapshot; `SceneBake` is only the row table (+ `nodes` / `node_epochs` / `next_serial`).
@@ -67,12 +75,13 @@
 - **One mesh-append vocabulary (private)**: `detail::appendTriangulation` / `detail::appendBox` (`src/MeshAppend.hpp`) copy a `vn::geom::spatial::Triangulationf` into authoring arrays, re-basing the indices and applying a rotation plus offset; `FpsOverlay` (bars) and the axes marker (arrows) therefore read geom's one definition of each solid.
 - **A box, quad or triangle needs no hand-written vertex**: `geometryFromShape()` takes `models::Box` / `QuadMesh` / `TriangleMesh`, tessellates, and states the indexed draw itself; the raw `packAttribute` path is for a custom channel (e.g. a vec3 cube-map texcoord) or an in-place rewrite only.
 - **A coordinate frame is `makeAxesMarker(AxesStyle)`** (`AxesMarker.hpp`): ONE geometry, ONE primitive, arrows told apart by vertex colour (white diffuse material), and a bounded prototype cache keyed on the exact style - every marker of a style reads the same vertex/index/colour buffers, so N markers cost N draws and ONE upload. `axis_mask` is a build parameter; `AxisGizmo` is its first caller (one node, one draw) and adds the shading itself: an ambient floor (0.45) plus a camera-locked key light (0.75) in its own scene, because a HUD scene otherwise gets only the backends' 0.15 ambient fallback and the arrows read as flat silhouettes.
-- **A HUD owns the depth inside its box (2026-11-20)**: a pass states its clear as TWO independent dimensions -
-  `clear_enabled` (colour) and `clear_depth` (depth), carried in `ClearPolicy{color, depth, value, extra_values}` - and a
-  pass that clears no colour clears depth only by stating it, so every pre-existing "no clear" declaration means the
-  same thing. The chain declares the gizmo `clear_enabled = false, clear_depth = true, depth_policy = TestAndWrite`: the
-  arrows occlude each other like the solids they are and the scene underneath is never touched (declaring only
-  `depth_policy` would test them against the SCENE's depth, which has nothing to do with their own). What a target can
+- **A HUD owns the depth inside its box (2026-11-20, respelled 2026-12-14)**: a pass states its clear as ONE value
+  (`AttachmentPolicy`: the colour and depth dimensions, the colour value and the per-attachment ops) and the state it
+  imposes on its content as ONE value (`PassDesc::state`, a `PassRenderState`), so a pass that clears no colour clears
+  depth only by stating it and every pre-existing "no clear" declaration means the same thing. The chain declares the
+  gizmo `AttachmentPolicy::depthOnly()` + `state.depth = TestAndWrite`: the
+  arrows occlude each other like the solids they are and the scene underneath is never touched (declaring only the
+  depth policy would test them against the SCENE's depth, which has nothing to do with their own). What a target can
   honour: an off-screen target every combination (the attachment info states each attachment's load op); the WINDOW's first pass both, a LATER
   window pass depth only, and a later COLOUR clear is reported as `UnsupportedRequest` rather than dropped.
 - One frame: `beginFrame` → every pass (`beginPass` / `setPassOrder` / `setPassInputs` / `execute` / `endPass`) → `endFrame` → present.

@@ -162,6 +162,18 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
                                                     String(u8"' is a Fullscreen pass and states a layer mask; it draws "
                                                            u8"no content, so the mask would select nothing") });
             }
+            // A TOPOLOGY OVERRIDE IS A CONTENT SWITCH: it reinterprets every command a Scene pass draws (see
+            // PassRenderState::topology). A Fullscreen pass draws ONE triangle, so the override selects nothing -
+            // and it is not harmless: the effective topology enters the pipeline key, so the full-screen pipeline
+            // would be compiled for an assembly its three vertices never form.
+            if (pass.state.topology.has_value()) {
+                problems.push_back(PlanProblem{ PlanProblemCode::FieldUnusedByKind,
+                                                name,
+                                                String(u8"pass '") + name +
+                                                    String(u8"' is a Fullscreen pass and states a topology override; it "
+                                                           u8"draws one triangle, so the override would select nothing "
+                                                           u8"while recompiling its pipeline") });
+            }
         }
         else if (pass.program != nullptr) {
             problems.push_back(PlanProblem{ PlanProblemCode::FieldUnusedByKind,
