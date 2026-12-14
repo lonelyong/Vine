@@ -621,7 +621,7 @@ decision behind it and its rejected alternatives are `../decisions/ADR-2026-12-1
 
 ### 9.3 Compatibility / migration
 
-The migration of `getIntAsync` and the other `UserIO` calls is not this page; `CommandStatus` gained `NotApplicable`, so a caller has to distinguish "error" from "not applicable" by status. `AppConfig` gained `CommandPolicy commands` and `Application` gained `commandPolicy()`; both are host-side values and `registerCommand()` is a non-virtual member, so the plugin ABI is unchanged.
+The migration of `askIntAsync` and the other `UserIO` calls is not this page; `CommandStatus` gained `NotApplicable`, so a caller has to distinguish "error" from "not applicable" by status. `AppConfig` gained `CommandPolicy commands` and `Application` gained `commandPolicy()`; both are host-side values and `registerCommand()` is a non-virtual member, so the plugin ABI is unchanged.
 
 ## 10. References
 

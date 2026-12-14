@@ -43,9 +43,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# The audit covers the graphics SDK. appfw's UserIO / ConfigManager carry the same
-# `getXxx` habit but they are out of this proposal's scope: widening the gate
-# there would fail the build for findings nobody is about to fix.
+# The audit covers the graphics SDK. appfw's UserIO prompts are `ask*Async` now (plugin ABI 36u): a member that asks
+# the user is a command and takes a verb. Its ConfigManager accessors keep the `get*` spelling for a documented reason
+# (the bare type names are keywords, and the getter/setter pair shares the key parameter); widening the gate there would
+# still fail for that deviation, so appfw stays out of this proposal's scope.
 DIRS = [ROOT / "src" / "viz" / "graphics" / "sdk" / "vine" / "graphics"]
 
 VALUE_SUFFIXES = ("Desc", "Options", "Settings", "Info", "Config", "Params")
@@ -61,12 +62,6 @@ BUILD_RE = re.compile(r"\b(\w+)\s*\(")
 # the audit's §10; the batch removes it.
 BASELINE = {
     ("PassDesc.hpp", "std::function", "A"),        # P2: `before_draw` inside a value; batch A deletes it
-    ("VisualUserIO.hpp", "getStringAsync", "B"),   # P30: commands, not accessors; rename in batch B
-    ("VisualUserIO.hpp", "getIntAsync", "B"),
-    ("VisualUserIO.hpp", "getDoubleAsync", "B"),
-    ("VisualUserIO.hpp", "getPoint3dAsync", "B"),
-    ("VisualUserIO.hpp", "getFileAsync", "B"),
-    ("VisualUserIO.hpp", "getFilesAsync", "B"),
 }
 
 

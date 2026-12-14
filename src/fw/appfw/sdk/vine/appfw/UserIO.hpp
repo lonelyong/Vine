@@ -51,7 +51,7 @@ struct VN_APPFW_API FileReadOptions {
  * A directory has no extension, so the extension list has no counterpart here - which is why this is a type of its own
  * instead of a kind flag on FileReadOptions.
  */
-struct VN_APPFW_API DirReadOptions {
+struct VN_APPFW_API DirectoryReadOptions {
     /// Whether the directory has to be there already; false is the "create it there" case.
     bool require_existing{ true };
     /// Path to start from, with the same meaning as FileReadOptions::suggested_path.
@@ -105,9 +105,9 @@ class VN_APPFW_API UserIO : public Object {
     /**
      * @brief What a directory read accepts; the type of the `options` parameter of the directory reads below.
      *
-     * A sibling of FileReadOptions, defined in detail for the same reason; see detail::DirReadOptions for the fields.
+     * A sibling of FileReadOptions, defined in detail for the same reason; see detail::DirectoryReadOptions for the fields.
      */
-    using DirReadOptions = detail::DirReadOptions;
+    using DirectoryReadOptions = detail::DirectoryReadOptions;
 
   public:
     /**
@@ -148,11 +148,11 @@ class VN_APPFW_API UserIO : public Object {
      * @return A task yielding the entered string, or std::nullopt if cancelled.
      *
      * @note Only one read may wait for the user at a time: while one is pending, the
-     *       other getXxxAsync() entries complete immediately with std::nullopt and
+     *       other askXxxAsync() entries complete immediately with std::nullopt and
      *       log a warning. The console shows a single prompt, and two waiting reads
      *       would otherwise share one completion signal and each other's result.
      */
-    virtual vn::async::Task<std::optional<String>> getStringAsync(const String& prompt = {}) = 0;
+    virtual vn::async::Task<std::optional<String>> askStringAsync(const String& prompt = {}) = 0;
 
     /**
      * @brief Asynchronously requests an integer from the user.
@@ -161,7 +161,7 @@ class VN_APPFW_API UserIO : public Object {
      * @return A task yielding the entered value, or std::nullopt if cancelled or
      *         if the text is not an integer in the range of int.
      */
-    virtual vn::async::Task<std::optional<int>> getIntAsync(const String& prompt = {}) = 0;
+    virtual vn::async::Task<std::optional<int>> askIntAsync(const String& prompt = {}) = 0;
 
     /**
      * @brief Asynchronously requests a double from the user.
@@ -169,7 +169,7 @@ class VN_APPFW_API UserIO : public Object {
      * @param prompt Prompt text shown to the user.
      * @return A task yielding the entered value, or std::nullopt if cancelled.
      */
-    virtual vn::async::Task<std::optional<double>> getDoubleAsync(const String& prompt = {}) = 0;
+    virtual vn::async::Task<std::optional<double>> askDoubleAsync(const String& prompt = {}) = 0;
 
     /**
      * @brief Asynchronously requests a 3D point from the user.
@@ -177,7 +177,7 @@ class VN_APPFW_API UserIO : public Object {
      * @param prompt Prompt text shown to the user.
      * @return A task yielding the picked point, or std::nullopt if cancelled.
      */
-    virtual vn::async::Task<std::optional<math::Point3d>> getPoint3dAsync(const String& prompt = {}) = 0;
+    virtual vn::async::Task<std::optional<math::Point3d>> askPoint3dAsync(const String& prompt = {}) = 0;
 
     /**
      * @brief Sets the command manager that idle input is dispatched to.
@@ -193,7 +193,7 @@ class VN_APPFW_API UserIO : public Object {
     /**
      * @brief Cancels the read that is currently waiting for user input, if any.
      *
-     * A command awaiting one of the getXxxAsync() reads stays parked until the user
+     * A command awaiting one of the askXxxAsync() reads stays parked until the user
      * answers; cancelling the command chain cannot reach it, because the read owns no
      * cancellation token. Hosts that are going down therefore have to unblock the
      * interaction explicitly (Application::shutdown() does, right before it drains
@@ -228,7 +228,7 @@ class VN_APPFW_API UserIO : public Object {
      * @note Declared after every other virtual, like cancelPendingInput(): this group only ever grows at the end, so a
      *       plugin compiled against an older header keeps the slots it already used.
      */
-    virtual vn::async::Task<std::optional<std::filesystem::path>> getFileAsync(const String& prompt = {}, const FileReadOptions& options = {});
+    virtual vn::async::Task<std::optional<std::filesystem::path>> askFileAsync(const String& prompt = {}, const FileReadOptions& options = {});
 
     /**
      * @brief Asynchronously requests one or more files from the user.
@@ -239,7 +239,7 @@ class VN_APPFW_API UserIO : public Object {
      *
      * @note Several paths are typed in one line, separated by ';' - see PathList for why that character.
      */
-    virtual vn::async::Task<std::optional<PathList>> getFilesAsync(const String& prompt = {}, const FileReadOptions& options = {});
+    virtual vn::async::Task<std::optional<PathList>> askFilesAsync(const String& prompt = {}, const FileReadOptions& options = {});
 
     /**
      * @brief Asynchronously requests one directory from the user.
@@ -248,7 +248,7 @@ class VN_APPFW_API UserIO : public Object {
      * @param options What to accept: existence and the path to start from.
      * @return A task yielding the path, or std::nullopt if cancelled or if the input did not fit the options.
      */
-    virtual vn::async::Task<std::optional<std::filesystem::path>> getDirAsync(const String& prompt = {}, const DirReadOptions& options = {});
+    virtual vn::async::Task<std::optional<std::filesystem::path>> askDirectoryAsync(const String& prompt = {}, const DirectoryReadOptions& options = {});
 
     /**
      * @brief Asynchronously requests one or more directories from the user.
@@ -259,7 +259,7 @@ class VN_APPFW_API UserIO : public Object {
      *
      * @note Several directories are typed in one line, separated by ';'.
      */
-    virtual vn::async::Task<std::optional<PathList>> getDirsAsync(const String& prompt = {}, const DirReadOptions& options = {});
+    virtual vn::async::Task<std::optional<PathList>> askDirectoriesAsync(const String& prompt = {}, const DirectoryReadOptions& options = {});
 
     /**
      * @brief Reports whether this implementation can ask the user for input.
@@ -400,7 +400,7 @@ class VN_APPFW_API UserIO : public Object {
      * @param options What the read accepts.
      * @return The path and an empty message, or a reason the user is shown.
      */
-    static PathCheckResult checkPath(const String& text, const DirReadOptions& options);
+    static PathCheckResult checkPath(const String& text, const DirectoryReadOptions& options);
 
     /**
      * @brief Checks one text as one or more paths separated by ';'.
@@ -421,7 +421,7 @@ class VN_APPFW_API UserIO : public Object {
      * @param options What the read accepts.
      * @return The paths in order and an empty message, or a reason the user is shown.
      */
-    static PathLineCheckResult checkPathLine(const String& text, const DirReadOptions& options);
+    static PathLineCheckResult checkPathLine(const String& text, const DirectoryReadOptions& options);
 
     /**
      * @brief Turns the accepted extensions into Qt-style patterns.

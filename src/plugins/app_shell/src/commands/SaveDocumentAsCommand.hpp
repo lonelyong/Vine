@@ -18,7 +18,7 @@ namespace vn::app_shell
  *   with a new document type gets a correct save-as without touching the shell (`G1`, `G7`).
  * - A type that states no save format is answered NotApplicable before anything is asked: "there is nothing to save
  *   this as" is a context answer, not a failure, and asking a question with no possible answer would be worse.
- * - The question itself is one UserIO read (UserIO::getFileAsync with `require_existing = false`, the "save as" half
+ * - The question itself is one UserIO read (UserIO::askFileAsync with `require_existing = false`, the "save as" half
  *   of FileReadOptions), so the console prompts, a visual host opens a save dialog, and neither needs anything else
  *   from this command. Choosing nothing is Cancelled, not Failed: no file was written and nothing went wrong.
  * - What "write there" means stays the type's (Document::saveAs()); this command only decides what is asked and what

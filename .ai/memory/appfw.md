@@ -74,7 +74,7 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **35u** (35u: a command declaration has one spelling - `CommandFlags` lost `NeedsDocument` / `NeedsView` and gained `TopLevelOnly`, `CommandRequirements` lost `top_level_only`, `effectiveRequirements()` is gone; flag values and the requirements layout changed, so every plugin is rebuilt. 34u: the document writer is named for what it does - `ICommandOutputFormatter` → `ICommandOutputSerializer` (`format()` → `serialize()`), `CommandOutputSerializerInfo`, manager `registerCommandOutputSerializer()` / `unregisterCommandOutputSerializer()` / `commandOutputSerializer()` / `commandOutputSerializers()`, `PluginLoadContext::registerCommandOutputSerializer()`; the format name (`json`) and document are unchanged, no alias kept. 33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **36u** (36u: `UserIO`'s `get*Async` prompts became `ask*Async` (and `DirReadOptions` → `DirectoryReadOptions`), because a member that asks the user is a command; the virtual names changed, so every plugin is rebuilt. 35u: a command declaration has one spelling - `CommandFlags` lost `NeedsDocument` / `NeedsView` and gained `TopLevelOnly`, `CommandRequirements` lost `top_level_only`, `effectiveRequirements()` is gone; flag values and the requirements layout changed, so every plugin is rebuilt. 34u: the document writer is named for what it does - `ICommandOutputFormatter` → `ICommandOutputSerializer` (`format()` → `serialize()`), `CommandOutputSerializerInfo`, manager `registerCommandOutputSerializer()` / `unregisterCommandOutputSerializer()` / `commandOutputSerializer()` / `commandOutputSerializers()`, `PluginLoadContext::registerCommandOutputSerializer()`; the format name (`json`) and document are unchanged, no alias kept. 33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
   `CommandExecutionContext::context()` → `admission()` returning the admission value the gate evaluated,
   `CommandContext::documentType()` → `documentTypeId()`, `makeCommandContext()` → `makeCommandAvailabilityContext()`;
   21u: `CommandExecutionContext::progress()` returns the execution's `OperationProgress` surface, so a background task
@@ -842,5 +842,15 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - ADR: `../decisions/ADR-2026-12-14-a-command-declaration-has-one-spelling.md`. The test
   `GuiTest.DeclaredDocumentTypeImpliesTheDocumentRequirement` pins both halves: `declaresDocumentTarget()` is true
   while the raw `needs_document` stays false (the value is the declaration, not a synthesized merge).
+
+## User prompts are commands (2026-12-14)
+
+- **`UserIO`'s eight reads are `ask*Async`**: `askStringAsync` / `askIntAsync` / `askDoubleAsync` / `askPoint3dAsync`
+  and `askFileAsync` / `askFilesAsync` / `askDirectoryAsync` / `askDirectoriesAsync`, with
+  `DirectoryReadOptions` (was `DirReadOptions`) beside `FileReadOptions`. A member that asks the user is a command
+  and takes a verb; `get*` stays for a cheap, repeatable accessor. The virtual names changed, so plugin ABI is **36u**
+  and every plugin is rebuilt. The directory words follow `CommandParameterKind::Directory`, not the `Dir`
+  abbreviation.
+
 
 

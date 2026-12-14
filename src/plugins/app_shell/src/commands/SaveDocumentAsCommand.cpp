@@ -42,7 +42,7 @@ vn::async::Task<vn::appfw::CommandResult> SaveDocumentAsCommand::execute(vn::app
     options.suggested_path   = vn::appfw::suggestedFileName(document->title(), extensions);
 
     const std::optional<std::filesystem::path> chosen =
-      co_await io->getFileAsync(vn::appfw::translate("app_shell", "Save the document as"), options);
+      co_await io->askFileAsync(vn::appfw::translate("app_shell", "Save the document as"), options);
     if (!chosen.has_value()) {
         // No answer is not a write failure: the user (or a host that cannot ask) named no file, so nothing changed.
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled,

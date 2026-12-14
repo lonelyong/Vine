@@ -106,7 +106,7 @@ vn::async::Task<CommandResult> CliReplCommand::execute(CommandExecutionContext* 
         if (cli != nullptr) {
             cli->setReplPromptWaiting(true);
         }
-        const std::optional<String> line = co_await io->getStringAsync(prompt);
+        const std::optional<String> line = co_await io->askStringAsync(prompt);
         if (cli != nullptr) {
             cli->setReplPromptWaiting(false);
         }

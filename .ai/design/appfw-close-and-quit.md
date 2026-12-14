@@ -559,7 +559,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 ### 6.6 P6 A quit question built as a `UserIO` read
 
-- How it fails: `getStringAsync()` takes the interaction slot and is asynchronous; the close request that must
+- How it fails: `askStringAsync()` takes the interaction slot and is asynchronous; the close request that must
   decide "close now or not" is synchronous, and the read may itself be refused while another read holds the slot.
 - How to detect it: a quit prompt that never resumes, or a second prompt refused with "a command is waiting for
   your input".

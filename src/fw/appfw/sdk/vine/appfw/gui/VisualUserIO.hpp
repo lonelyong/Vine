@@ -102,14 +102,14 @@ class VN_APPFW_API VisualUserIO : public UserIO {
      */
     bool hasPendingInput() const override;
 
-    virtual vn::async::Task<std::optional<String>>        getStringAsync(const String& prompt = {}) override;
-    virtual vn::async::Task<std::optional<int>>           getIntAsync(const String& prompt = {}) override;
-    virtual vn::async::Task<std::optional<double>>        getDoubleAsync(const String& prompt = {}) override;
-    virtual vn::async::Task<std::optional<math::Point3d>> getPoint3dAsync(const String& prompt = {}) override;
+    virtual vn::async::Task<std::optional<String>>        askStringAsync(const String& prompt = {}) override;
+    virtual vn::async::Task<std::optional<int>>           askIntAsync(const String& prompt = {}) override;
+    virtual vn::async::Task<std::optional<double>>        askDoubleAsync(const String& prompt = {}) override;
+    virtual vn::async::Task<std::optional<math::Point3d>> askPoint3dAsync(const String& prompt = {}) override;
 
-    virtual vn::async::Task<std::optional<std::filesystem::path>> getFileAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
-    virtual vn::async::Task<std::optional<PathList>>              getFilesAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
-    virtual vn::async::Task<std::optional<std::filesystem::path>> getDirAsync(const String& prompt = {}, const DirReadOptions& options = {}) override;
+    virtual vn::async::Task<std::optional<std::filesystem::path>> askFileAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
+    virtual vn::async::Task<std::optional<PathList>>              askFilesAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
+    virtual vn::async::Task<std::optional<std::filesystem::path>> askDirectoryAsync(const String& prompt = {}, const DirectoryReadOptions& options = {}) override;
 
     /**
      * @brief Collects a command's parameters in a single modeless dialog.
@@ -141,7 +141,7 @@ class VN_APPFW_API VisualUserIO : public UserIO {
      * @return The arguments to append, or `std::nullopt` when the user cancelled or the slot was busy.
      */
     virtual vn::async::Task<std::optional<vn::appfw::CommandArguments>> readInputAsync(const vn::appfw::CommandInputRequest& request) override;
-    virtual vn::async::Task<std::optional<PathList>>              getDirsAsync(const String& prompt = {}, const DirReadOptions& options = {}) override;
+    virtual vn::async::Task<std::optional<PathList>>              askDirectoriesAsync(const String& prompt = {}, const DirectoryReadOptions& options = {}) override;
 
   private:
     struct Impl;

@@ -50,7 +50,7 @@ class ScriptedUserIO : public vn::appfw::UserIO {
     void putString(const String&) override
     {}
 
-    vn::async::Task<std::optional<String>> getStringAsync(const String& prompt) override
+    vn::async::Task<std::optional<String>> askStringAsync(const String& prompt) override
     {
         prompts.push_back(prompt);
         if (strings.empty()) {
@@ -61,7 +61,7 @@ class ScriptedUserIO : public vn::appfw::UserIO {
         co_return answer;
     }
 
-    vn::async::Task<std::optional<int>> getIntAsync(const String& prompt) override
+    vn::async::Task<std::optional<int>> askIntAsync(const String& prompt) override
     {
         prompts.push_back(prompt);
         if (ints.empty()) {
@@ -72,7 +72,7 @@ class ScriptedUserIO : public vn::appfw::UserIO {
         co_return answer;
     }
 
-    vn::async::Task<std::optional<double>> getDoubleAsync(const String& prompt) override
+    vn::async::Task<std::optional<double>> askDoubleAsync(const String& prompt) override
     {
         prompts.push_back(prompt);
         if (doubles.empty()) {
@@ -83,7 +83,7 @@ class ScriptedUserIO : public vn::appfw::UserIO {
         co_return answer;
     }
 
-    vn::async::Task<std::optional<vn::math::Point3d>> getPoint3dAsync(const String& prompt) override
+    vn::async::Task<std::optional<vn::math::Point3d>> askPoint3dAsync(const String& prompt) override
     {
         prompts.push_back(prompt);
         if (points.empty()) {
@@ -148,22 +148,22 @@ class OlderSeamUserIO : public vn::appfw::UserIO {
     void putString(const String&) override
     {}
 
-    vn::async::Task<std::optional<String>> getStringAsync(const String&) override
+    vn::async::Task<std::optional<String>> askStringAsync(const String&) override
     {
         co_return std::nullopt;
     }
 
-    vn::async::Task<std::optional<int>> getIntAsync(const String&) override
+    vn::async::Task<std::optional<int>> askIntAsync(const String&) override
     {
         co_return std::nullopt;
     }
 
-    vn::async::Task<std::optional<double>> getDoubleAsync(const String&) override
+    vn::async::Task<std::optional<double>> askDoubleAsync(const String&) override
     {
         co_return std::nullopt;
     }
 
-    vn::async::Task<std::optional<vn::math::Point3d>> getPoint3dAsync(const String&) override
+    vn::async::Task<std::optional<vn::math::Point3d>> askPoint3dAsync(const String&) override
     {
         co_return std::nullopt;
     }

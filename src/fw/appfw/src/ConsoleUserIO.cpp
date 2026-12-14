@@ -371,12 +371,12 @@ vn::async::Task<std::optional<String>> ConsoleUserIO::readLineAsync(const String
     }
 }
 
-vn::async::Task<std::optional<String>> ConsoleUserIO::getStringAsync(const String& prompt)
+vn::async::Task<std::optional<String>> ConsoleUserIO::askStringAsync(const String& prompt)
 {
     co_return co_await readLineAsync(prompt);
 }
 
-vn::async::Task<std::optional<int>> ConsoleUserIO::getIntAsync(const String& prompt)
+vn::async::Task<std::optional<int>> ConsoleUserIO::askIntAsync(const String& prompt)
 {
     const auto line = co_await readLineAsync(prompt);
     if (!line.has_value()) {
@@ -387,7 +387,7 @@ vn::async::Task<std::optional<int>> ConsoleUserIO::getIntAsync(const String& pro
     co_return parseInt(*line, value) ? std::optional<int>(value) : std::nullopt;
 }
 
-vn::async::Task<std::optional<double>> ConsoleUserIO::getDoubleAsync(const String& prompt)
+vn::async::Task<std::optional<double>> ConsoleUserIO::askDoubleAsync(const String& prompt)
 {
     const auto line = co_await readLineAsync(prompt);
     if (!line.has_value()) {
@@ -399,7 +399,7 @@ vn::async::Task<std::optional<double>> ConsoleUserIO::getDoubleAsync(const Strin
     co_return ok && std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
 }
 
-vn::async::Task<std::optional<math::Point3d>> ConsoleUserIO::getPoint3dAsync(const String& prompt)
+vn::async::Task<std::optional<math::Point3d>> ConsoleUserIO::askPoint3dAsync(const String& prompt)
 {
     const auto line = co_await readLineAsync(prompt);
     if (!line.has_value()) {
@@ -438,7 +438,7 @@ vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::readPathAsy
         co_return std::nullopt;
     }
 
-    const PathCheckResult check = directory ? checkPath(*line, DirReadOptions{ options.require_existing, options.suggested_path }) : checkPath(*line, options);
+    const PathCheckResult check = directory ? checkPath(*line, DirectoryReadOptions{ options.require_existing, options.suggested_path }) : checkPath(*line, options);
     if (!check.ok) {
         // The headless side does not re-prompt (that would ask a person to retype): print the reason and end the read.
         putString(check.message);
@@ -463,17 +463,17 @@ vn::async::Task<std::optional<UserIO::PathList>> ConsoleUserIO::readPathsAsync(c
     co_return check.paths;
 }
 
-vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::getFileAsync(const String& prompt, const FileReadOptions& options)
+vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::askFileAsync(const String& prompt, const FileReadOptions& options)
 {
     co_return co_await readPathAsync(prompt, options, /*directory=*/false);
 }
 
-vn::async::Task<std::optional<UserIO::PathList>> ConsoleUserIO::getFilesAsync(const String& prompt, const FileReadOptions& options)
+vn::async::Task<std::optional<UserIO::PathList>> ConsoleUserIO::askFilesAsync(const String& prompt, const FileReadOptions& options)
 {
     co_return co_await readPathsAsync(prompt, options);
 }
 
-vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::getDirAsync(const String& prompt, const DirReadOptions& options)
+vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::askDirectoryAsync(const String& prompt, const DirectoryReadOptions& options)
 {
     FileReadOptions as_file;
     as_file.require_existing = options.require_existing;
@@ -481,7 +481,7 @@ vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::getDirAsync
     co_return co_await readPathAsync(prompt, as_file, /*directory=*/true);
 }
 
-vn::async::Task<std::optional<UserIO::PathList>> ConsoleUserIO::getDirsAsync(const String& prompt, const DirReadOptions& options)
+vn::async::Task<std::optional<UserIO::PathList>> ConsoleUserIO::askDirectoriesAsync(const String& prompt, const DirectoryReadOptions& options)
 {
     FileReadOptions as_file;
     as_file.require_existing = options.require_existing;

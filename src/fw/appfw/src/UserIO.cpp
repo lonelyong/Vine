@@ -79,28 +79,28 @@ vn::async::Task<std::optional<CommandValue>> promptParameter(UserIO& io, const C
     switch (parameter.kind) {
     case CommandParameterKind::String:
     case CommandParameterKind::Choice: {
-        const auto answer = co_await io.getStringAsync(prompt);
+        const auto answer = co_await io.askStringAsync(prompt);
         if (!answer) {
             co_return std::nullopt;
         }
         co_return CommandValue(*answer);
     }
     case CommandParameterKind::Integer: {
-        const auto answer = co_await io.getIntAsync(prompt);
+        const auto answer = co_await io.askIntAsync(prompt);
         if (!answer) {
             co_return std::nullopt;
         }
         co_return CommandValue(*answer);
     }
     case CommandParameterKind::Double: {
-        const auto answer = co_await io.getDoubleAsync(prompt);
+        const auto answer = co_await io.askDoubleAsync(prompt);
         if (!answer) {
             co_return std::nullopt;
         }
         co_return CommandValue(*answer);
     }
     case CommandParameterKind::Point3d: {
-        const auto answer = co_await io.getPoint3dAsync(prompt);
+        const auto answer = co_await io.askPoint3dAsync(prompt);
         if (!answer) {
             co_return std::nullopt;
         }
@@ -110,13 +110,13 @@ vn::async::Task<std::optional<CommandValue>> promptParameter(UserIO& io, const C
     case CommandParameterKind::Directory: {
         std::optional<std::filesystem::path> answer;
         if (parameter.kind == CommandParameterKind::Directory) {
-            answer = co_await io.getDirAsync(prompt);
+            answer = co_await io.askDirectoryAsync(prompt);
         }
         else {
             UserIO::FileReadOptions options;
             options.require_existing = parameter.require_existing;
             options.extensions       = parameter.extensions;
-            answer                   = co_await io.getFileAsync(prompt, options);
+            answer                   = co_await io.askFileAsync(prompt, options);
         }
         if (!answer) {
             co_return std::nullopt;
@@ -157,27 +157,27 @@ raw_ptr<CommandManager> UserIO::commandManager() const
 // The default implementation makes no false promise: an implementation that cannot read at this layer (a future
 // remote or script I/O) has to override it, or a fake "path was read" would hand the caller an error other than
 // std::nullopt. Both built-in implementations override it.
-vn::async::Task<std::optional<std::filesystem::path>> UserIO::getFileAsync(const String&, const FileReadOptions&)
+vn::async::Task<std::optional<std::filesystem::path>> UserIO::askFileAsync(const String&, const FileReadOptions&)
 {
-    VN_LOGW("getFileAsync() is not implemented by this UserIO; returning nullopt");
+    VN_LOGW("askFileAsync() is not implemented by this UserIO; returning nullopt");
     co_return std::nullopt;
 }
 
-vn::async::Task<std::optional<UserIO::PathList>> UserIO::getFilesAsync(const String&, const FileReadOptions&)
+vn::async::Task<std::optional<UserIO::PathList>> UserIO::askFilesAsync(const String&, const FileReadOptions&)
 {
-    VN_LOGW("getFilesAsync() is not implemented by this UserIO; returning nullopt");
+    VN_LOGW("askFilesAsync() is not implemented by this UserIO; returning nullopt");
     co_return std::nullopt;
 }
 
-vn::async::Task<std::optional<std::filesystem::path>> UserIO::getDirAsync(const String&, const DirReadOptions&)
+vn::async::Task<std::optional<std::filesystem::path>> UserIO::askDirectoryAsync(const String&, const DirectoryReadOptions&)
 {
-    VN_LOGW("getDirAsync() is not implemented by this UserIO; returning nullopt");
+    VN_LOGW("askDirectoryAsync() is not implemented by this UserIO; returning nullopt");
     co_return std::nullopt;
 }
 
-vn::async::Task<std::optional<UserIO::PathList>> UserIO::getDirsAsync(const String&, const DirReadOptions&)
+vn::async::Task<std::optional<UserIO::PathList>> UserIO::askDirectoriesAsync(const String&, const DirectoryReadOptions&)
 {
-    VN_LOGW("getDirsAsync() is not implemented by this UserIO; returning nullopt");
+    VN_LOGW("askDirectoriesAsync() is not implemented by this UserIO; returning nullopt");
     co_return std::nullopt;
 }
 
@@ -217,7 +217,7 @@ UserIO::readInputAsync(const String& command, const String& title, std::span<con
                 prompt += String(u8" (") + names + u8")";
             }
             prompt += u8": ";
-            const auto answer = co_await getStringAsync(prompt);
+            const auto answer = co_await askStringAsync(prompt);
             if (!answer) {
                 co_return std::nullopt;
             }
@@ -267,7 +267,7 @@ UserIO::PathCheckResult UserIO::checkPath(const String& text, const FileReadOpti
     return checkPath(text, /*directory=*/false, options);
 }
 
-UserIO::PathCheckResult UserIO::checkPath(const String& text, const DirReadOptions& options)
+UserIO::PathCheckResult UserIO::checkPath(const String& text, const DirectoryReadOptions& options)
 {
     FileReadOptions file_options;
     file_options.require_existing = options.require_existing;
@@ -357,7 +357,7 @@ UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const File
     return result;
 }
 
-UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const DirReadOptions& options)
+UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const DirectoryReadOptions& options)
 {
     FileReadOptions file_options;
     file_options.require_existing = options.require_existing;

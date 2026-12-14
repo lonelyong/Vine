@@ -6397,15 +6397,15 @@ TEST_F(ConsoleUserIOReadTest, ReadsLinesAndReportsEndOfInput)
     scriptedStdin().feed("hello\nworld\n");
     scriptedStdin().set_eof();
 
-    const auto first = io->getStringAsync(u8"输入名称> ").result();
+    const auto first = io->askStringAsync(u8"输入名称> ").result();
     ASSERT_TRUE(first.has_value());
     EXPECT_EQ(*first, vn::String(u8"hello"));
 
-    const auto second = io->getStringAsync().result();
+    const auto second = io->askStringAsync().result();
     ASSERT_TRUE(second.has_value());
     EXPECT_EQ(*second, vn::String(u8"world"));
 
-    const auto third = io->getStringAsync().result();
+    const auto third = io->askStringAsync().result();
     EXPECT_FALSE(third.has_value()) << "EOF 之后的读必须立刻以 nullopt 收尾，而不是挂住";
 
     EXPECT_NE(captured_.str().find("输入名称> "), std::string::npos) << "提示必须写进 stdout";
@@ -6418,14 +6418,14 @@ TEST_F(ConsoleUserIOReadTest, ParsesIntsAndFailsOnBadInputWithoutReprompt)
     scriptedStdin().feed("42\n不是数字\n99999999999\n");
     scriptedStdin().set_eof();
 
-    const auto ok = io->getIntAsync(u8"n> ").result();
+    const auto ok = io->askIntAsync(u8"n> ").result();
     ASSERT_TRUE(ok.has_value());
     EXPECT_EQ(*ok, 42);
 
-    const auto bad = io->getIntAsync().result();
+    const auto bad = io->askIntAsync().result();
     EXPECT_FALSE(bad.has_value()) << "非数字必须失败，而不是回绕或原地重提示";
 
-    const auto overflow = io->getIntAsync().result();
+    const auto overflow = io->askIntAsync().result();
     EXPECT_FALSE(overflow.has_value()) << "超出 int 的输入必须失败（U2 的范围规则）";
 }
 
@@ -6433,12 +6433,12 @@ TEST_F(ConsoleUserIOReadTest, ParsesIntsAndFailsOnBadInputWithoutReprompt)
 TEST_F(ConsoleUserIOReadTest, SecondReadIsRefusedWhileOneIsPending)
 {
     std::optional<vn::String> first;
-    std::thread               runner([&] { first = io->getStringAsync(u8"first> ").result(); });
+    std::thread               runner([&] { first = io->askStringAsync(u8"first> ").result(); });
 
     // 后台读线程一跑起来，槽位就已经归第一个读：此后它只可能被输入或取消解开。
     ASSERT_TRUE(scriptedStdin().waitBlockedAtLeast(1, std::chrono::seconds(5)));
 
-    const auto second = io->getStringAsync(u8"second> ").result();
+    const auto second = io->askStringAsync(u8"second> ").result();
     EXPECT_FALSE(second.has_value()) << "第二个读必须被单飞槽位拒绝";
 
     io->cancelPendingInput();
@@ -6451,7 +6451,7 @@ TEST_F(ConsoleUserIOReadTest, SecondReadIsRefusedWhileOneIsPending)
 TEST_F(ConsoleUserIOReadTest, CancelFromAnotherThreadUnblocksAndKeepsArrivedLine)
 {
     std::optional<vn::String> first;
-    std::thread               runner([&] { first = io->getStringAsync(u8"parked> ").result(); });
+    std::thread               runner([&] { first = io->askStringAsync(u8"parked> ").result(); });
     ASSERT_TRUE(scriptedStdin().waitBlockedAtLeast(1, std::chrono::seconds(5)));
 
     // Application::shutdown() 正是从别的线程这样调的。
@@ -6461,7 +6461,7 @@ TEST_F(ConsoleUserIOReadTest, CancelFromAnotherThreadUnblocksAndKeepsArrivedLine
     EXPECT_FALSE(first.has_value()) << "取消必须解开等待中的读";
 
     scriptedStdin().feed("late\n");
-    const auto second = io->getStringAsync().result();
+    const auto second = io->askStringAsync().result();
     ASSERT_TRUE(second.has_value()) << "取消后的下一个读必须照常工作（取消状态不得泄漏）";
     EXPECT_EQ(*second, vn::String(u8"late"));
 }
@@ -6479,20 +6479,20 @@ TEST_F(ConsoleUserIOReadTest, FileReadTakesAnExistingFileAndReportsWhyItRefuses)
     const vn::appfw::UserIO::FileReadOptions options{ { u8".stl" } };
 
     scriptedStdin().feed(narrow(stl) + "\n");
-    const auto ok = io->getFileAsync(u8"网格> ", options).result();
+    const auto ok = io->askFileAsync(u8"网格> ", options).result();
     ASSERT_TRUE(ok.has_value());
     EXPECT_EQ(*ok, stl);
     EXPECT_NE(captured_.str().find("网格（.stl）> "), std::string::npos) << "提示里要带上接受的后缀";
 
     // 后缀不符：报原因，读结束（不是重提示）。
     scriptedStdin().feed(narrow(txt) + "\n");
-    const auto wrong_extension = io->getFileAsync(u8"网格> ", options).result();
+    const auto wrong_extension = io->askFileAsync(u8"网格> ", options).result();
     EXPECT_FALSE(wrong_extension.has_value());
     EXPECT_NE(captured_.str().find("后缀不支持（仅 .stl）"), std::string::npos);
 
     // 不存在：同样一行原因。
     scriptedStdin().feed(narrow(dir / "missing.stl") + "\n");
-    const auto missing = io->getFileAsync(u8"网格> ", options).result();
+    const auto missing = io->askFileAsync(u8"网格> ", options).result();
     EXPECT_FALSE(missing.has_value());
     EXPECT_NE(captured_.str().find("文件不存在: "), std::string::npos);
 
@@ -6513,7 +6513,7 @@ TEST_F(ConsoleUserIOReadTest, MultiplePathsComeFromOneSemicolonSeparatedLine)
 
     // "one.stl;;; two.stl;" —— 空段与首尾空白都无害。
     scriptedStdin().feed(narrow(one) + ";;; " + narrow(two) + ";\n");
-    const auto ok = io->getFilesAsync(u8"输入> ", options).result();
+    const auto ok = io->askFilesAsync(u8"输入> ", options).result();
     ASSERT_TRUE(ok.has_value());
     ASSERT_EQ(ok->size(), 2u);
     EXPECT_EQ((*ok)[0], one);
@@ -6522,7 +6522,7 @@ TEST_F(ConsoleUserIOReadTest, MultiplePathsComeFromOneSemicolonSeparatedLine)
 
     // 第二段不存在：整条读失败，原因指向那一段。
     scriptedStdin().feed(narrow(one) + ";" + narrow(dir / "missing.stl") + "\n");
-    const auto bad = io->getFilesAsync(u8"输入> ", options).result();
+    const auto bad = io->askFilesAsync(u8"输入> ", options).result();
     EXPECT_FALSE(bad.has_value()) << "一段坏则整条读失败，不给部分成功";
 
     std::error_code error;
@@ -6537,17 +6537,17 @@ TEST_F(ConsoleUserIOReadTest, DirReadRejectsAFileAndAcceptsADirectory)
     touchFile(file);
 
     scriptedStdin().feed(narrow(dir) + "\n");
-    const auto ok = io->getDirAsync(u8"输出目录> ").result();
+    const auto ok = io->askDirectoryAsync(u8"输出目录> ").result();
     ASSERT_TRUE(ok.has_value());
     EXPECT_EQ(*ok, dir);
 
     scriptedStdin().feed(narrow(file) + "\n");
-    const auto not_a_dir = io->getDirAsync(u8"输出目录> ").result();
+    const auto not_a_dir = io->askDirectoryAsync(u8"输出目录> ").result();
     EXPECT_FALSE(not_a_dir.has_value());
     EXPECT_NE(captured_.str().find("不是目录"), std::string::npos);
 
     scriptedStdin().feed(narrow(dir) + "\n");
-    const auto not_a_file = io->getFileAsync(u8"网格> ", vn::appfw::UserIO::FileReadOptions{}).result();
+    const auto not_a_file = io->askFileAsync(u8"网格> ", vn::appfw::UserIO::FileReadOptions{}).result();
     EXPECT_FALSE(not_a_file.has_value());
     EXPECT_NE(captured_.str().find("不是文件"), std::string::npos);
 
@@ -11835,7 +11835,7 @@ class InteractiveWaitCommand : public vn::appfw::Command {
         }
 
         s_parked.store(true);
-        const auto input = co_await io->getStringAsync(u8"输入点什么> ");
+        const auto input = co_await io->askStringAsync(u8"输入点什么> ");
         s_parked.store(false);
         co_return vn::appfw::CommandResult(input.has_value() ? vn::appfw::CommandStatus::Success : vn::appfw::CommandStatus::Cancelled);
     }
@@ -11845,7 +11845,7 @@ class InteractiveWaitCommand : public vn::appfw::Command {
 
 VN_OBJECT_META_IMPL(InteractiveWaitCommand, vn::appfw::Command)
 
-// 读一个整数并记录结果：用于验证 getIntAsync 的值、范围检查与控制台重新提示。
+// 读一个整数并记录结果：用于验证 askIntAsync 的值、范围检查与控制台重新提示。
 class IntReadCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
@@ -11878,7 +11878,7 @@ class IntReadCommand : public vn::appfw::Command {
             co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed);
         }
 
-        const auto value = co_await io->getIntAsync(u8"n> ");
+        const auto value = co_await io->askIntAsync(u8"n> ");
         s_value          = value;
         co_return vn::appfw::CommandResult(value.has_value() ? vn::appfw::CommandStatus::Success : vn::appfw::CommandStatus::Cancelled);
     }
@@ -11925,7 +11925,7 @@ class WorkerThreadReadCommand : public vn::appfw::Command {
         co_await vn::async::sleepFor(std::chrono::milliseconds(1));
         s_read_thread = std::this_thread::get_id();
 
-        const auto value = co_await io->getIntAsync(u8"worker> ");
+        const auto value = co_await io->askIntAsync(u8"worker> ");
         s_value          = value;
         co_return vn::appfw::CommandResult(value.has_value() ? vn::appfw::CommandStatus::Success : vn::appfw::CommandStatus::Cancelled);
     }
@@ -12086,7 +12086,7 @@ struct PathCheckProbe : vn::appfw::UserIO {
         return checkPath(text, options);
     }
 
-    static PathCheckResult check(const vn::String& text, const vn::appfw::UserIO::DirReadOptions& options)
+    static PathCheckResult check(const vn::String& text, const vn::appfw::UserIO::DirectoryReadOptions& options)
     {
         return checkPath(text, options);
     }
@@ -12169,9 +12169,9 @@ TEST(UserIOTest, PathCheckTable)
     EXPECT_EQ(PathCheckProbe::check(vn::String(u8"   "), stl_only).message, vn::String(u8"请输入路径"));
 
     // 目录读是另一种提问：不吃后缀，但要求是目录。
-    EXPECT_TRUE(PathCheckProbe::check(pathText(dir), vn::appfw::UserIO::DirReadOptions{}).ok);
-    EXPECT_NE(PathCheckProbe::check(pathText(stl), vn::appfw::UserIO::DirReadOptions{}).message.find(u8"不是目录"), vn::String::npos);
-    EXPECT_NE(PathCheckProbe::check(pathText(dir / "nope"), vn::appfw::UserIO::DirReadOptions{}).message.find(u8"目录不存在"), vn::String::npos);
+    EXPECT_TRUE(PathCheckProbe::check(pathText(dir), vn::appfw::UserIO::DirectoryReadOptions{}).ok);
+    EXPECT_NE(PathCheckProbe::check(pathText(stl), vn::appfw::UserIO::DirectoryReadOptions{}).message.find(u8"不是目录"), vn::String::npos);
+    EXPECT_NE(PathCheckProbe::check(pathText(dir / "nope"), vn::appfw::UserIO::DirectoryReadOptions{}).message.find(u8"目录不存在"), vn::String::npos);
 
     // 多个：';' 切分、空段忽略、保序；一段坏则整条失败并指向那一段。
     const auto line = PathCheckProbe::checkLine(pathText(stl) + u8";;" + pathText(upper) + u8";", stl_only);
@@ -12225,7 +12225,7 @@ TEST(UserIOTest, FileReadValidatesAndKeepsTheRejectedTextInTheLine)
     };
 
     std::optional<std::filesystem::path> picked;
-    std::thread                          runner([&] { picked = io->getFileAsync(u8"网格> ", vn::appfw::UserIO::FileReadOptions{ { u8".stl" } }).result(); });
+    std::thread                          runner([&] { picked = io->askFileAsync(u8"网格> ", vn::appfw::UserIO::FileReadOptions{ { u8".stl" } }).result(); });
 
     // 提示里带上后缀：键盘用户不该靠悬浮文案才知道要什么。
     pump_until([&] { return panel.impl<QWidget>()->findChild<QPlainTextEdit*>()->toPlainText().contains(u8"网格（.stl）> "); });
@@ -12275,7 +12275,7 @@ TEST(UserIOTest, MultipleFileReadTakesOneSemicolonSeparatedLine)
     };
 
     std::optional<vn::appfw::UserIO::PathList> picked;
-    std::thread runner([&] { picked = io->getFilesAsync(u8"输入> ", vn::appfw::UserIO::FileReadOptions{ { u8"stl" } }).result(); });
+    std::thread runner([&] { picked = io->askFilesAsync(u8"输入> ", vn::appfw::UserIO::FileReadOptions{ { u8"stl" } }).result(); });
 
     pump_until([&] { return output->toPlainText().contains(u8"多个用 ; 分隔"); });
 
@@ -12392,7 +12392,7 @@ TEST(UserIOTest, PickingFilesFillsTheLineWithoutSubmitting)
     };
 
     std::optional<vn::appfw::UserIO::PathList> picked;
-    std::thread runner([&] { picked = io->getFilesAsync(u8"输入> ", vn::appfw::UserIO::FileReadOptions{ { u8"stl" } }).result(); });
+    std::thread runner([&] { picked = io->askFilesAsync(u8"输入> ", vn::appfw::UserIO::FileReadOptions{ { u8"stl" } }).result(); });
 
     pump_until([&] { return input->findChild<QToolButton*>() != nullptr; });
     auto* button = input->findChild<QToolButton*>();
@@ -12520,7 +12520,7 @@ TEST(UserIOTest, DestroyingTheIoWithAPendingReadReleasesIt)
     };
 
     std::optional<vn::String> answer;
-    std::thread               runner([&] { answer = io->getStringAsync(u8"name> ").result(); });
+    std::thread               runner([&] { answer = io->askStringAsync(u8"name> ").result(); });
 
     // 等提示上屏：此刻 beginRead() 已经完成，读要么已挂上、要么即将挂上，两种都由析构的取消覆盖。
     pump_until([&] { return output->toPlainText().contains(QStringLiteral("name> ")); });
@@ -12563,7 +12563,7 @@ TEST(UserIOTest, SecondReadIsRefusedWhileOneIsPending)
     }
 
     // 第二个读必须立刻收尾，并且不能把第一个读叫醒（否则它会拿到别的结果）。
-    const auto refused = io->getDoubleAsync(u8"second> ").result();
+    const auto refused = io->askDoubleAsync(u8"second> ").result();
     EXPECT_FALSE(refused.has_value()) << "一个交互挂起时，第二个读必须被拒绝";
     EXPECT_EQ(cm->historyCount(), 0) << "第一个读仍应在等待";
 
@@ -13118,7 +13118,7 @@ TEST(UserIOTest, AnAnswerIsNotACommandLine)
     };
 
     std::optional<vn::String> answer;
-    std::thread               runner([&] { answer = io->getStringAsync(u8"答案> ").result(); });
+    std::thread               runner([&] { answer = io->askStringAsync(u8"答案> ").result(); });
     pump_until([&] { return output->toPlainText().contains(QStringLiteral("答案> ")); });
 
     input->setText(QStringLiteral("answerProb"));
@@ -13160,7 +13160,7 @@ TEST(UserIOTest, PointReadRefusesANonFiniteCoordinate)
     };
 
     std::optional<vn::math::Point3d> point;
-    std::thread runner([&] { point = io->getPoint3dAsync(u8"点> ").result(); });
+    std::thread runner([&] { point = io->askPoint3dAsync(u8"点> ").result(); });
     pump_until([&] { return output->toPlainText().contains(QStringLiteral("点> ")); });
 
     panel.lineEntered.trigger(vn::String(u8"nan,1,2"));
@@ -13210,7 +13210,7 @@ TEST(UserIOTest, RebindingTheConsoleReleasesAReadThatWasWaiting)
     };
 
     std::optional<vn::String> answer;
-    std::thread               runner([&] { answer = io->getStringAsync(u8"解绑> ").result(); });
+    std::thread               runner([&] { answer = io->askStringAsync(u8"解绑> ").result(); });
     pump_until([&] { return output->toPlainText().contains(QStringLiteral("解绑> ")); });
 
     bindConsole(app, nullptr);
@@ -13424,7 +13424,7 @@ TEST(CommandManagerDialogTest, TheFilterHidesRowsInsteadOfRebuildingThem)
     cm->unregisterCommand(beta);
 }
 
-// 读可以从任意线程发起：命令在定时器/IO 线程上恢复后调用 getXxxAsync，所以提示的
+// 读可以从任意线程发起：命令在定时器/IO 线程上恢复后调用 askXxxAsync，所以提示的
 // 记帐（currentPrompt_）不能由发起线程直接写。这里让命令先 sleepFor 再读，断言
 // 那条路径确实不在应用线程上，并且整条链路（提示、重新提示、取值）照常工作。
 TEST(UserIOTest, ReadStartedOnAWorkerThreadIsMarshalledAndReprompts)

@@ -36,7 +36,7 @@ Output written straight into a `QWidget` crosses threads; a blocking read perfor
 
 | Class | Created by | Output | Input |
 | --- | --- | --- | --- |
-| `UserIO` (abstract base) | — | `putString` / `clear` | the four `getXxxAsync` plus the four file / directory reads |
+| `UserIO` (abstract base) | — | `putString` / `clear` | the four `askXxxAsync` plus the four file / directory reads |
 | `ConsoleUserIO` | `Application::createUserIO()`, the default without a GUI | `std::cout` (under a mutex) | a reader thread plus a line buffer |
 | `VisualUserIO` (a public SDK class with a private PImpl) | `GuiApplication::createUserIO()` | `ConsolePanel` (marshalled) | `lineEntered` / `escapePressed` plus an `AsyncEvent` |
 
@@ -50,7 +50,7 @@ Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatch
 
 ### 2.3 Interaction
 
-- One interactive wait at a time; a second `getXxxAsync` returns `nullopt` immediately plus a warning.
+- One interactive wait at a time; a second `askXxxAsync` returns `nullopt` immediately plus a warning.
 - The slot is released by `ReadScope`: on success, on cancellation, and when the coroutine frame is destroyed early.
 - Start, answer and cancellation are one serialized transition (the read mutex in `VisualUserIO`, the state lock in `ConsoleUserIO`), so a cancel that races with an answer or
   with a starting read can neither lose the wakeup nor discard the answer: the answer slot is the result - claiming the slot, emptying it and arming the wakeup happen together,
@@ -64,7 +64,7 @@ Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatch
 
 ### 2.4 Reading a value
 
-- `getIntAsync()` yields an `int`; parsing goes through `UserIO::parseInt()` (`String::toInt()` wraps silently and must not be used on user input).
+- `askIntAsync()` yields an `int`; parsing goes through `UserIO::parseInt()` (`String::toInt()` wraps silently and must not be used on user input).
 - A `toDouble` result must be `std::isfinite`.
 - The prompt text is read and written on the application thread only; the write happens inside the marshalled "show the prompt" call, and the result field is written by the application thread and read by the waiter after `done_`.
 
@@ -107,16 +107,16 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 
 ### 3.1.2 F2 Asking / reading a value
 
-- **Behaviour**: the four `getXxxAsync`; one wait at a time.
+- **Behaviour**: the four `askXxxAsync`; one wait at a time.
 - **Constraints** (C2): a second read returns `nullopt` immediately plus a warning; the slot is released by `ReadScope`.
-- **Requirements** (R2): `getIntAsync()` only yields values in the `int` range and never wraps; `toDouble` must be finite, and a point read applies the same rule to each coordinate - `nan` and `inf` parse, so they have to be refused explicitly.
+- **Requirements** (R2): `askIntAsync()` only yields values in the `int` range and never wraps; `toDouble` must be finite, and a point read applies the same rule to each coordinate - `nan` and `inf` parse, so they have to be refused explicitly.
 - **Acceptance** (T2): `SecondReadIsRefusedWhileOneIsPending`, `IntReadKeepsItsValueAndRepromptsOnOverflow`, `UserIOTest.PointReadRefusesANonFiniteCoordinate`.
 - **Caveat** (N2): the prompt text is read and written on the application thread only.
 
 ### 3.1.3 F3 File / directory reads
 
 - **Behaviour**: four separate interfaces (file / folder × single / multiple); several paths go on one line separated by `;`; the GUI offers a browse button. The browse button follows the same options the answer is checked by: `require_existing = true` opens a file dialog, `require_existing = false` opens a save dialog, so a read that names a file the caller will write is not asked to pick an existing one.
-- **Constraints** (C3): the options travel with the request (`FileReadOptions` / `DirReadOptions`); the validation is shared in the base class.
+- **Constraints** (C3): the options travel with the request (`FileReadOptions` / `DirectoryReadOptions`); the validation is shared in the base class.
 - **Requirements** (R3): the headless side does not re-prompt; a bad path returns `nullopt`.
 - **Acceptance** (T3): `ConsoleUserIOReadTest.*` and the GUI browse end-to-end cases.
 - **Caveat** (N3): the negated `require_existing` reads as "save as", and is not named `must_exist`.
@@ -152,10 +152,10 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | Interface | Contract | Note |
 | --- | --- | --- |
 | `putString` / `clear` | callable from any thread | the implementation marshals |
-| `getStringAsync` / `getIntAsync` / `getDoubleAsync` / `getPoint3dAsync` | a single slot | range-checked for `int`; the names are commands by contract, see `../decisions/ADR-2026-11-16-authoring-view-and-target-vocabulary.md` §8.2 |
-| `getFileAsync` / `getFilesAsync` / `getDirAsync` / `getDirsAsync` | file / directory reads | `;` separates several paths |
+| `askStringAsync` / `askIntAsync` / `askDoubleAsync` / `askPoint3dAsync` | a single slot | range-checked for `int`; a member that asks the user is a COMMAND, so it takes a verb - `get*` stays for a cheap accessor |
+| `askFileAsync` / `askFilesAsync` / `askDirectoryAsync` / `askDirectoriesAsync` | file / directory reads | `;` separates several paths |
 | `cancelPendingInput()` | callable from any thread | only flips an atomic flag and `set()`s |
-| `FileReadOptions` / `DirReadOptions` | options | `extensions` / `require_existing` / `suggested_path` |
+| `FileReadOptions` / `DirectoryReadOptions` | options | `extensions` / `require_existing` / `suggested_path` |
 
 ### 4.2 The backends
 
@@ -185,7 +185,7 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | # | Requirement |
 | --- | --- |
 | R1 | With the panel destroyed, output is a no-op. |
-| R2 | `getIntAsync` yields only values in the `int` range; `toDouble` is finite. |
+| R2 | `askIntAsync` yields only values in the `int` range; `toDouble` is finite. |
 | R3 | The headless side does not re-prompt; a bad path returns `nullopt`. |
 | R4 | Rebinding a panel detaches the old handler first. |
 | R5 | Progress wakes up zero times while idle; `poll()` needs no preceding `start()`. |
@@ -279,11 +279,14 @@ The input line distinguishes a command from an answer by the mode its caller set
 ### 9.2 Known gaps / backlog
 
 - Drag and drop, Tab completion of paths and auto-submit are not done.
-- With no interactive panel, `getXxxAsync` hangs until shutdown; changing that means first defining in `UserIO` what "there is no interactive surface" counts as.
+- With no interactive panel, `askXxxAsync` hangs until shutdown; changing that means first defining in `UserIO` what "there is no interactive surface" counts as.
 
 ### 9.3 Compatibility / migration
 
-`getIntAsync` returns an `int` (not an `int8_t`); the four file / directory read virtuals are appended at the end of the vtable, and the ABI is currently 10u (`VN_APPFW_PLUGIN_ABI_VERSION`).
+The prompt methods are commands and are named for it: `askStringAsync` / `askIntAsync` / `askDoubleAsync` /
+`askPoint3dAsync` and `askFileAsync` / `askFilesAsync` / `askDirectoryAsync` / `askDirectoriesAsync` (ABI **36u**;
+they were `get*Async` and `DirReadOptions`). `askIntAsync` returns an `int` (not an `int8_t`); the four file /
+directory read virtuals are appended at the end of the vtable.
 
 ## 10. References
 

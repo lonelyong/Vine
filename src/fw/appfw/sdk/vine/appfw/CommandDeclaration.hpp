@@ -39,22 +39,22 @@ VN_APPFW_NS_BEGIN
  */
 enum class CommandParameterKind : std::uint8_t
 {
-    /// Any text; prompted with UserIO::getStringAsync().
+    /// Any text; prompted with UserIO::askStringAsync().
     String,
 
-    /// A whole number; prompted with UserIO::getIntAsync().
+    /// A whole number; prompted with UserIO::askIntAsync().
     Integer,
 
-    /// A finite number; prompted with UserIO::getDoubleAsync().
+    /// A finite number; prompted with UserIO::askDoubleAsync().
     Double,
 
-    /// Three finite numbers written `x,y,z`; prompted with UserIO::getPoint3dAsync().
+    /// Three finite numbers written `x,y,z`; prompted with UserIO::askPoint3dAsync().
     Point3d,
 
-    /// A file path that names something (the empty text is not a path); prompted with UserIO::getFileAsync().
+    /// A file path that names something (the empty text is not a path); prompted with UserIO::askFileAsync().
     File,
 
-    /// A directory path that names something (the empty text is not a path); prompted with UserIO::getDirAsync().
+    /// A directory path that names something (the empty text is not a path); prompted with UserIO::askDirectoryAsync().
     Directory,
 
     /// One of `choices`, matched case-insensitively; prompted as text.

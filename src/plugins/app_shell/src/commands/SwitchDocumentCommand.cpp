@@ -154,7 +154,7 @@ vn::async::Task<vn::appfw::CommandResult> SwitchDocumentCommand::execute(vn::app
             co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "User I/O is not ready"));
         }
         const auto answer =
-            co_await io->getStringAsync(vn::appfw::translate("app_shell", "Document number, title or type id (leave empty to cancel): "));
+            co_await io->askStringAsync(vn::appfw::translate("app_shell", "Document number, title or type id (leave empty to cancel): "));
         if (!answer.has_value()) {
             co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
         }

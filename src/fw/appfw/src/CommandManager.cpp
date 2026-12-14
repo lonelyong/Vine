@@ -209,7 +209,7 @@ bool parseDoubleToken(const String& token, double& value)
 }
 
 /**
- * @brief Parses `x,y,z`, the same syntax UserIO::getPoint3dAsync() collects.
+ * @brief Parses `x,y,z`, the same syntax UserIO::askPoint3dAsync() collects.
  *
  * @param token Token to convert.
  * @param point Receives the point when the token holds exactly three finite numbers.
@@ -2454,7 +2454,7 @@ CommandManager::executeRegisteredCommand(String name, CommandArguments args, std
                         prompt += u8")";
                     }
                     prompt += u8": ";
-                    const auto answer = co_await io->getStringAsync(prompt);
+                    const auto answer = co_await io->askStringAsync(prompt);
                     if (!answer) {
                         co_return cancelledResult();
                     }

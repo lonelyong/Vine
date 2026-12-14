@@ -15,7 +15,7 @@ VN_APPFW_NS_BEGIN
 /**
  * @brief Headless UserIO: writes to stdout and reads from stdin.
  *
- * Each getXxxAsync() prints the prompt and yields the next line of stdin. The
+ * Each askXxxAsync() prints the prompt and yields the next line of stdin. The
  * reading itself happens on one background thread, because std::getline blocks and
  * cannot be interrupted: a command awaiting the line therefore stays cancellable,
  * so UserIO::cancelPendingInput() - and with it Application::shutdown() - makes the
@@ -121,15 +121,15 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
      */
     void setResultEnabled(bool enabled);
 
-    vn::async::Task<std::optional<String>>        getStringAsync(const String& prompt = {}) override;
-    vn::async::Task<std::optional<int>>           getIntAsync(const String& prompt = {}) override;
-    vn::async::Task<std::optional<double>>        getDoubleAsync(const String& prompt = {}) override;
-    vn::async::Task<std::optional<math::Point3d>> getPoint3dAsync(const String& prompt = {}) override;
+    vn::async::Task<std::optional<String>>        askStringAsync(const String& prompt = {}) override;
+    vn::async::Task<std::optional<int>>           askIntAsync(const String& prompt = {}) override;
+    vn::async::Task<std::optional<double>>        askDoubleAsync(const String& prompt = {}) override;
+    vn::async::Task<std::optional<math::Point3d>> askPoint3dAsync(const String& prompt = {}) override;
 
-    vn::async::Task<std::optional<std::filesystem::path>> getFileAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
-    vn::async::Task<std::optional<PathList>>              getFilesAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
-    vn::async::Task<std::optional<std::filesystem::path>> getDirAsync(const String& prompt = {}, const DirReadOptions& options = {}) override;
-    vn::async::Task<std::optional<PathList>>              getDirsAsync(const String& prompt = {}, const DirReadOptions& options = {}) override;
+    vn::async::Task<std::optional<std::filesystem::path>> askFileAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
+    vn::async::Task<std::optional<PathList>>              askFilesAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
+    vn::async::Task<std::optional<std::filesystem::path>> askDirectoryAsync(const String& prompt = {}, const DirectoryReadOptions& options = {}) override;
+    vn::async::Task<std::optional<PathList>>              askDirectoriesAsync(const String& prompt = {}, const DirectoryReadOptions& options = {}) override;
 
   private:
     /**

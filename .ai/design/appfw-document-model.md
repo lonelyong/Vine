@@ -220,7 +220,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - **Behaviour**: `Document::saveAs(const DocumentSource&)` writes the current content to a new source and records it
   on success; `Document::saveExtensions()` answers the suffixes a save of the document writes. Both default to
   "cannot write anywhere" (refuse / empty list), so a read-only type says so in one place. `app_shell`'s
-  `save_document_as` asks through `UserIO::getFileAsync()` with `require_existing = false` (the save polarity), the
+  `save_document_as` asks through `UserIO::askFileAsync()` with `require_existing = false` (the save polarity), the
   type's list as the filter and the document's title as the suggestion, then calls `saveAs()` with
   `fileSource(chosen)`; a file the type refuses is a `Failed` result and the document keeps the source it had.
 - **Constraints** (C10): the recorded source changes ONLY on a successful write; a failed save-as leaves the source

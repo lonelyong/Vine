@@ -223,7 +223,7 @@ stateDiagram-v2
   are stated once here. The interfaces are not merged.
 - Why: a 3D pick inside `UserIO` would put a graphics dependency under appfw's text I/O (`G2`), give the console
   backend a request it cannot answer, and send per-move gestures through a coroutine slot (`G10`).
-  `UserIO::getPoint3dAsync` is a typed text read and does not become "pick a point".
+  `UserIO::askPoint3dAsync` is a typed text read and does not become "pick a point".
 - Boundary: today no command needs a pick - the editing commands read the view's selection - so only the shape
   is designed (F5; trigger in the backlog). When one appears it produces the value the command parameter already
   has, not a new parameter kind.

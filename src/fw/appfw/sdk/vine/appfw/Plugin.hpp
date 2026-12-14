@@ -25,7 +25,7 @@
  * Bump it whenever anything a plugin compiles against changes incompatibly:
  * PluginAbi and this header, PluginInfo, Plugin, PluginLoadContext, the entry-point
  * signatures in plugin_export.hpp, the command-registration ABI, or the signature of
- * a virtual in an exported SDK class (2u: UserIO::getIntAsync now yields an int
+ * a virtual in an exported SDK class (2u: the integer prompt now yields an int
  * instead of an int8_t). The host refuses a plugin whose library reports another
  * revision (see PluginAbi), so a bump means "the plugins must be rebuilt" - which
  * is what such a change requires anyway.
@@ -234,6 +234,13 @@
  * `CommandRequirements` and the flag values cross the boundary, so every plugin is rebuilt; a plugin that declared the
  * old flags moves them to `requirements()`.
  *
+ * 36u: the user prompts are commands, not accessors. `UserIO`'s `getStringAsync` / `getIntAsync` / `getDoubleAsync` /
+ * `getPoint3dAsync` / `getFileAsync` / `getFilesAsync` / `getDirAsync` / `getDirsAsync` became `askStringAsync` /
+ * `askIntAsync` / `askDoubleAsync` / `askPoint3dAsync` / `askFileAsync` / `askFilesAsync` / `askDirectoryAsync` /
+ * `askDirectoriesAsync`, and `DirReadOptions` (the `UserIO` alias and the detail type) became
+ * `DirectoryReadOptions`. A member that asks the user is a command and takes a verb; `get*` stays for a cheap,
+ * repeatable accessor. The virtual names change, so every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are5built and rebuilt together with the framework.
@@ -243,7 +250,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 34u
+#define VN_APPFW_PLUGIN_ABI_VERSION 36u
 
 VN_APPFW_NS_BEGIN
 

@@ -117,7 +117,7 @@ struct VisualUserIO::Impl {
     /**
      * @brief What a read shows and what the input line offers while it waits.
      *
-     * Built by the getXxxAsync() entry points, because that is where the options live; the prompt text arrives already
+     * Built by the askXxxAsync() entry points, because that is where the options live; the prompt text arrives already
      * woven with the requirements so the visual and the headless implementations show the same words.
      */
     struct ReadUi {
@@ -125,7 +125,7 @@ struct VisualUserIO::Impl {
         String             prompt;       // Prompt text to show.
         String             initial_text; // Text to pre-fill the input line with (the caller's suggestion).
         FileReadOptions    file_options; // What the answer has to look like; only the file kinds use it.
-        DirReadOptions     dir_options;  // What the answer has to look like; only the directory kinds use it.
+        DirectoryReadOptions     dir_options;  // What the answer has to look like; only the directory kinds use it.
     };
 
     /**
@@ -844,22 +844,22 @@ void VisualUserIO::Impl::close()
     }
 }
 
-vn::async::Task<std::optional<String>> VisualUserIO::getStringAsync(const String& prompt)
+vn::async::Task<std::optional<String>> VisualUserIO::askStringAsync(const String& prompt)
 {
     return d->read(Impl::PendingRead::String, Impl::ReadUi{ .prompt = prompt }, &Impl::string_result);
 }
 
-vn::async::Task<std::optional<int>> VisualUserIO::getIntAsync(const String& prompt)
+vn::async::Task<std::optional<int>> VisualUserIO::askIntAsync(const String& prompt)
 {
     return d->read(Impl::PendingRead::Int, Impl::ReadUi{ .prompt = prompt }, &Impl::int_result);
 }
 
-vn::async::Task<std::optional<double>> VisualUserIO::getDoubleAsync(const String& prompt)
+vn::async::Task<std::optional<double>> VisualUserIO::askDoubleAsync(const String& prompt)
 {
     return d->read(Impl::PendingRead::Double, Impl::ReadUi{ .prompt = prompt }, &Impl::double_result);
 }
 
-vn::async::Task<std::optional<math::Point3d>> VisualUserIO::getPoint3dAsync(const String& prompt)
+vn::async::Task<std::optional<math::Point3d>> VisualUserIO::askPoint3dAsync(const String& prompt)
 {
     return d->read(Impl::PendingRead::Point, Impl::ReadUi{ .prompt = prompt }, &Impl::point_result);
 }
@@ -895,7 +895,7 @@ String pickerFilter(const std::vector<String>& patterns)
 
 } // namespace
 
-vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::getFileAsync(const String& prompt, const FileReadOptions& options)
+vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::askFileAsync(const String& prompt, const FileReadOptions& options)
 {
     const String requirements = requirementSummary(options.extensions, /*multiple=*/false);
 
@@ -913,7 +913,7 @@ vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::getFileAsync
     return d->read(Impl::PendingRead::File, std::move(ui), &Impl::path_result);
 }
 
-vn::async::Task<std::optional<UserIO::PathList>> VisualUserIO::getFilesAsync(const String& prompt, const FileReadOptions& options)
+vn::async::Task<std::optional<UserIO::PathList>> VisualUserIO::askFilesAsync(const String& prompt, const FileReadOptions& options)
 {
     const String requirements = requirementSummary(options.extensions, /*multiple=*/true);
 
@@ -928,7 +928,7 @@ vn::async::Task<std::optional<UserIO::PathList>> VisualUserIO::getFilesAsync(con
     return d->read(Impl::PendingRead::Files, std::move(ui), &Impl::paths_result);
 }
 
-vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::getDirAsync(const String& prompt, const DirReadOptions& options)
+vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::askDirectoryAsync(const String& prompt, const DirectoryReadOptions& options)
 {
     const String requirements = requirementSummary({}, /*multiple=*/false);
 
@@ -942,7 +942,7 @@ vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::getDirAsync(
     return d->read(Impl::PendingRead::Dir, std::move(ui), &Impl::path_result);
 }
 
-vn::async::Task<std::optional<UserIO::PathList>> VisualUserIO::getDirsAsync(const String& prompt, const DirReadOptions& options)
+vn::async::Task<std::optional<UserIO::PathList>> VisualUserIO::askDirectoriesAsync(const String& prompt, const DirectoryReadOptions& options)
 {
     const String requirements = requirementSummary({}, /*multiple=*/true);
 

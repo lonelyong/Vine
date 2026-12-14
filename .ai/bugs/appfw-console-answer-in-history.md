@@ -23,7 +23,7 @@ Three symptoms with one cause: the panel could not tell a line that answers a re
 
 ## Verification
 
-- `UserIOTest.AnAnswerIsNotACommandLine` submits a command through the real Enter path, then answers a `getStringAsync()` with a prefix of a registered command name: the read receives exactly what was typed, and Up recalls the command rather than the answer.
+- `UserIOTest.AnAnswerIsNotACommandLine` submits a command through the real Enter path, then answers an `askStringAsync()` with a prefix of a registered command name: the read receives exactly what was typed, and Up recalls the command rather than the answer.
 
 ## Design constraints
 

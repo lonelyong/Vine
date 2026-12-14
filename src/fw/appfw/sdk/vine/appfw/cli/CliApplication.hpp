@@ -86,7 +86,7 @@ class VN_APPFW_API CliApplication : public Application
      * - A wait-policy stop releases that read (nothing would answer it) and leaves every other read alone; this is the
      *   fact that tells the two apart.
      *
-     * @param waiting true around the REPL's own `getStringAsync(prompt)`.
+     * @param waiting true around the REPL's own `askStringAsync(prompt)`.
      */
     void setReplPromptWaiting(bool waiting);
 
