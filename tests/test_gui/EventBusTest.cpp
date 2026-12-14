@@ -268,7 +268,7 @@ TEST(EventBusTest, ShutdownCancelsInFlightCurrentDispatch)
     bus.publish(std::make_shared<PingEvent>());
     EXPECT_EQ(before, 1);
     EXPECT_EQ(after, 0); // shutdown() 后未开始的调用被取消
-    EXPECT_TRUE(bus.isShutDown());
+    EXPECT_TRUE(bus.isShutdown());
 }
 
 TEST(EventBusTest, SubscribeDuringDispatchAffectsOnlyLaterPublications)
@@ -493,7 +493,7 @@ TEST(EventBusTest, ShutdownStopsDeliveryAndDropsPending)
     EXPECT_EQ(queued, 0); // 已入队，尚未执行
 
     bus.shutdown();
-    EXPECT_TRUE(bus.isShutDown());
+    EXPECT_TRUE(bus.isShutdown());
 
     // 停止后不再产生任何投递：新的 publish 是 no-op，已排队的投递也被丢弃。
     bus.publish(std::make_shared<PingEvent>());
@@ -551,7 +551,7 @@ TEST(EventBusTest, GracefulShutdownDeliversParkedDelivery)
     EXPECT_TRUE(bus.shutdownGracefully(std::chrono::milliseconds(500)));
     EXPECT_EQ(received, 1); // 关停前投递完成
     EXPECT_EQ(bus.pendingDeliveryCount(), 0u);
-    EXPECT_TRUE(bus.isShutDown());
+    EXPECT_TRUE(bus.isShutdown());
 }
 
 TEST(EventBusTest, GracefulShutdownWaitsForPublishingThread)
@@ -579,7 +579,7 @@ TEST(EventBusTest, GracefulShutdownWaitsForPublishingThread)
     worker.join();
 
     EXPECT_EQ(completed, 1); // 已在执行的 handler 不被中断
-    EXPECT_TRUE(bus.isShutDown());
+    EXPECT_TRUE(bus.isShutdown());
 }
 
 TEST(EventBusTest, GracefulShutdownFromWorkerReportsDroppedWork)
@@ -638,7 +638,7 @@ TEST(EventBusTest, ConcurrentGracefulShutdownsShareCompletion)
 
     EXPECT_FALSE(second_result);
     EXPECT_FALSE(first_result.load());
-    EXPECT_TRUE(bus.isShutDown());
+    EXPECT_TRUE(bus.isShutdown());
 }
 
 TEST(EventBusTest, GracefulShutdownFromHandlerDoesNotWaitForItself)
@@ -649,7 +649,7 @@ TEST(EventBusTest, GracefulShutdownFromHandlerDoesNotWaitForItself)
 
     bus.publish(std::make_shared<PingEvent>());
     EXPECT_TRUE(inside_result); // 自身这次 publish 被排除，不会因等待自己而超时
-    EXPECT_TRUE(bus.isShutDown());
+    EXPECT_TRUE(bus.isShutdown());
 }
 
 TEST(EventBusTest, PublishRacingShutdownIsSafe)
@@ -670,7 +670,7 @@ TEST(EventBusTest, PublishRacingShutdownIsSafe)
     go.store(false, std::memory_order_relaxed);
     worker.join();
 
-    EXPECT_TRUE(bus.isShutDown());
+    EXPECT_TRUE(bus.isShutdown());
     const int before = delivered.load();
     bus.publish(std::make_shared<PingEvent>());
     EXPECT_EQ(delivered.load(), before);
@@ -707,7 +707,7 @@ TEST(EventBusTest, GracefulShutdownDoesNotCountAnotherBusCallAsItsOwn)
     worker.join();
 
     EXPECT_FALSE(result); // A 确有在飞调用 → 等超时并如实报告 false
-    EXPECT_TRUE(bus_a.isShutDown());
+    EXPECT_TRUE(bus_a.isShutdown());
 }
 
 TEST(EventBusTest, DestructionWaitsForAdmittedCall)
@@ -903,7 +903,7 @@ TEST(EventBusTest, GracefulResultAfterPlainShutdownDoesNotClaimDrainedWork)
     bus.publish(std::make_shared<PingEvent>());
     ASSERT_EQ(bus.pendingDeliveryCount(), 1u);
     bus.shutdown();
-    EXPECT_TRUE(bus.isShutDown());
+    EXPECT_TRUE(bus.isShutdown());
     EXPECT_EQ(bus.pendingDeliveryCount(), 0u);
 
     // 之后（或并发）的优雅关停调用只能报"有工作被丢弃"。
@@ -1012,8 +1012,8 @@ TEST(EventBusTest, AutoModeOffMainKeepsItsQueuedMode)
 }
 
 // 停止从“开始停止”那一刻就不再接纳，而不是等 drain 结束：
-// isShutDown() 在优雅关停排空期间已为 true，此时 subscribe() 只能拿到惰性句柄。
-TEST(EventBusTest, IsShutDownTurnsTrueWhileAGracefulStopDrains)
+// isShutdown() 在优雅关停排空期间已为 true，此时 subscribe() 只能拿到惰性句柄。
+TEST(EventBusTest, IsShutdownTurnsTrueWhileAGracefulStopDrains)
 {
     vn::appfw::EventBus bus;
     std::atomic<bool>   in_handler{ false };
@@ -1041,7 +1041,7 @@ TEST(EventBusTest, IsShutDownTurnsTrueWhileAGracefulStopDrains)
     std::thread watcher([&] {
         bool seen = false;
         for (int i = 0; i < 2000 && !seen; ++i) {
-            seen = bus.isShutDown();
+            seen = bus.isShutdown();
             if (!seen) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
@@ -1066,7 +1066,7 @@ TEST(EventBusTest, IsShutDownTurnsTrueWhileAGracefulStopDrains)
 
     EXPECT_TRUE(refused_while_in_flight.load()); // 还有调用在飞，接纳已被拒
     EXPECT_TRUE(graceful);                       // 发布线程已退出、无排队投递 → 这次关停确实排空了
-    EXPECT_TRUE(bus.isShutDown());
+    EXPECT_TRUE(bus.isShutdown());
 }
 
 // 第二个关停必须等正在进行的停止完成，而不是在 drain 中途返回：
@@ -1119,7 +1119,7 @@ TEST(EventBusTest, SecondShutdownWaitsForTheStopInProgress)
     stopper.join();
     second.join();
     EXPECT_TRUE(second_returned.load());
-    EXPECT_TRUE(bus.isShutDown());
+    EXPECT_TRUE(bus.isShutdown());
 }
 
 // 两个发布线程与一个“订阅→退订”线程并发：快照与回收落在同一张表上，

@@ -2,6 +2,7 @@
 
 #include "appfw_global.hpp"
 
+#include <cstddef>
 #include <memory>
 #include <vector>
 
@@ -107,7 +108,7 @@ class VN_APPFW_API ConfigRegistry {
     std::vector<raw_ptr<const ConfigItem>> itemsForPlugin(const String& plugin_name) const;
 
     /**
-     * @brief Returns the keys of the items whose value is read once at startup (ConfigItem::restartRequired()).
+     * @brief Returns the keys of the items whose value is read once at startup (ConfigItem::isRestartRequired()).
      *
      * @details
      * - Registry-only: it answers which keys carry the policy, not whether any of them actually needs a restart -
@@ -156,7 +157,7 @@ class VN_APPFW_API ConfigRegistry {
      *
      * @return The item count across every category and group.
      */
-    int itemCount() const;
+    std::size_t itemCount() const;
     /**
      * @brief Looks up an item by key across the whole tree.
      *

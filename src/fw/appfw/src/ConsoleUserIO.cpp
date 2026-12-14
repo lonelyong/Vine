@@ -439,12 +439,12 @@ vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::readPathAsy
     }
 
     const PathCheckResult check = directory ? checkPath(*line, DirectoryReadOptions{ options.require_existing, options.suggested_path }) : checkPath(*line, options);
-    if (!check.ok) {
+    if (!check.path) {
         // The headless side does not re-prompt (that would ask a person to retype): print the reason and end the read.
         putString(check.message);
         co_return std::nullopt;
     }
-    co_return check.path;
+    co_return *check.path;
 }
 
 vn::async::Task<std::optional<UserIO::PathList>> ConsoleUserIO::readPathsAsync(const String& prompt, const FileReadOptions& options)
@@ -456,11 +456,11 @@ vn::async::Task<std::optional<UserIO::PathList>> ConsoleUserIO::readPathsAsync(c
     }
 
     const PathLineCheckResult check = checkPathLine(*line, options);
-    if (!check.ok) {
+    if (!check.paths) {
         putString(check.message);
         co_return std::nullopt;
     }
-    co_return check.paths;
+    co_return *check.paths;
 }
 
 vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::askFileAsync(const String& prompt, const FileReadOptions& options)

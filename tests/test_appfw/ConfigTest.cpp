@@ -51,7 +51,7 @@ TEST(ConfigTest, OnlyRestartRequiredItemsCanBePending)
     // 策略在描述层：语言项声明了它，而空配置本身就等价于"跟随系统"，所以启动时没有待生效的改动。
     const vn::appfw::ConfigItem* item = app->configRegistry()->item(vn::appfw::languageConfigKey());
     ASSERT_NE(item, nullptr);
-    EXPECT_TRUE(item->restartRequired());
+    EXPECT_TRUE(item->isRestartRequired());
     EXPECT_TRUE(app->pendingRestartKeys().empty());
 
     // 改一个需要重启的项：只有它的 key 待生效。

@@ -98,7 +98,7 @@ bool PluginLoadContext::registerConfigItem(StandardCategory cat, StandardGroup g
     return reg ? reg->addItem(cat, grp, item, d->plugin_name) : false;
 }
 
-bool PluginLoadContext::registerCommand(TypeId command_class, String name, std::function<Command*()> factory)
+bool PluginLoadContext::registerCommand(TypeId command_class, String name, std::function<std::unique_ptr<Command>()> factory)
 {
     CommandManager* const commands = commandManager();
     if (commands == nullptr || d->plugin_name.empty()) {

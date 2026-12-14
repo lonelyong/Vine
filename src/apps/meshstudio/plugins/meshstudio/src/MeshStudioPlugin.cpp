@@ -153,7 +153,7 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
 
     documents->registerOpener<MeshPayload>({
       .type_id = ModelDocument::kTypeId,
-      .open    = [](const MeshPayload& payload) -> vn::appfw::Document* {
+      .open    = [](const MeshPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
           // 怎么读、补不补法线，都在这里（header-only，所以用例可以直接拿同一段代码验）。
           return openMeshPayload(payload);
       },
@@ -164,7 +164,7 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
 
     documents->registerOpener<MeshFilePayload>({
       .type_id = ModelDocument::kTypeId,
-      .open    = [](const MeshFilePayload& payload) -> vn::appfw::Document* {
+      .open    = [](const MeshFilePayload& payload) -> std::unique_ptr<vn::appfw::Document> {
           // 怎么读、用什么选项读，都在这里（header-only，所以用例可以直接拿同一段代码验）。
           return openMeshFilePayload(payload);
       },
@@ -173,7 +173,7 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
 
     documents->registerOpener<LoadedModelPayload>({
       .type_id = ModelDocument::kTypeId,
-      .open    = [](const LoadedModelPayload& payload) -> vn::appfw::Document* {
+      .open    = [](const LoadedModelPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
           // The half that reads already happened on a worker (`open_mesh`, readModelFile); this opener only turns the
           // result into a document, so the document door stays one door.
           return openLoadedModelPayload(payload);

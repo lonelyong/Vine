@@ -107,7 +107,7 @@ bool registerModelOpener(vn::appfw::DocumentManager& documents)
 {
     return documents.registerOpener<meshstudio::MeshPayload>({
       .type_id = kModelType,
-      .open    = [](const meshstudio::MeshPayload& payload) -> vn::appfw::Document* { return meshstudio::openMeshPayload(payload); },
+      .open    = [](const meshstudio::MeshPayload& payload) -> std::unique_ptr<vn::appfw::Document> { return meshstudio::openMeshPayload(payload); },
     });
 }
 
@@ -118,7 +118,7 @@ bool registerMeshFileOpener(vn::appfw::DocumentManager& documents)
 {
     return documents.registerOpener<meshstudio::MeshFilePayload>({
       .type_id       = kModelType,
-      .open          = [](const meshstudio::MeshFilePayload& payload) -> vn::appfw::Document* { return meshstudio::openMeshFilePayload(payload); },
+      .open          = [](const meshstudio::MeshFilePayload& payload) -> std::unique_ptr<vn::appfw::Document> { return meshstudio::openMeshFilePayload(payload); },
       .source_scheme = u8"file",
     });
 }
@@ -139,8 +139,8 @@ bool registerModelTreeOpener(vn::appfw::DocumentManager& documents)
 {
     return documents.registerOpener<TestModelTreePayload>({
       .type_id = kModelType,
-      .open    = [](const TestModelTreePayload& payload) -> vn::appfw::Document* {
-          return new meshstudio::ModelDocument(payload.name, vn::intrusive_ptr<vn::models::Model>(payload.model));
+      .open    = [](const TestModelTreePayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          return std::make_unique<meshstudio::ModelDocument>(payload.name, vn::intrusive_ptr<vn::models::Model>(payload.model));
       },
     });
 }
@@ -543,7 +543,7 @@ TEST(MeshStudioTest, TheInfoPanelSaysSoWhenTheCurrentDocumentIsNotAModel)
 
     vn::appfw::DocumentTypeRegistration other;
     other.type_id = u8"other";
-    other.create  = [](const vn::appfw::CommandArguments&) { return new OtherDocument(); };
+    other.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<OtherDocument>(); };
     ASSERT_TRUE(documents.registerType(other));
 
     meshstudio::ModelInfoPanel panel;
@@ -875,7 +875,7 @@ TEST(MeshStudioTest, AMemoryPayloadGetsTheVertexNormalsTheForwardStageReads)
     payload.name = u8"cube";
     payload.mesh = meshstudio::makeBoxMesh();
 
-    std::unique_ptr<vn::appfw::Document> document(meshstudio::openMeshPayload(payload));
+    auto document = meshstudio::openMeshPayload(payload);
     ASSERT_NE(document, nullptr);
     auto* model_document = dynamic_cast<meshstudio::ModelDocument*>(document.get());
     ASSERT_NE(model_document, nullptr);
@@ -909,7 +909,7 @@ TEST(MeshStudioTest, ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor)
     payload.display_name = u8"box";
     payload.model        = model;
 
-    std::unique_ptr<vn::appfw::Document> document(meshstudio::openLoadedModelPayload(payload));
+    auto document = meshstudio::openLoadedModelPayload(payload);
     ASSERT_NE(document, nullptr);
     for (const vn::models::Model::Entry& model_entry : model->meshes()) {
         auto* loaded_mesh = vn::obj_cast<vn::models::Mesh>(model_entry.mesh.get());

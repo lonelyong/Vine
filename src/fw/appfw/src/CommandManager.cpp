@@ -97,11 +97,11 @@ using detail::toUtf8View;
  * cached at registration time.
  */
 struct RegisteredCommand {
-    TypeId                    class_type;
-    std::function<Command*()> factory;
-    String                    owner;
-    String                    group;
-    String                    description;
+    TypeId                                   class_type;
+    std::function<std::unique_ptr<Command>()> factory;
+    String                                   owner;
+    String                                   group;
+    String                                   description;
 
     /// Execution characteristics cached from the same probe as the listing metadata.
     CommandFlags flags{ CommandFlags::None };
@@ -739,11 +739,11 @@ DeclarationValidation validateInvocation(const String& command_name, const std::
  * @param factory Factory to probe.
  * @return The metadata the listing caches; empty when the probe produced no instance.
  */
-ListingMetadata listingMetadata(const String& name, const std::function<Command*()>& factory)
+ListingMetadata listingMetadata(const String& name, const std::function<std::unique_ptr<Command>()>& factory)
 {
     ListingMetadata metadata;
     try {
-        std::unique_ptr<Command> probe(factory());
+        std::unique_ptr<Command> probe = factory();
         if (probe) {
             metadata.group            = probe->group();
             metadata.description      = probe->description();
@@ -2520,7 +2520,7 @@ CommandManager::executeRegisteredCommand(String name, CommandArguments args, std
     // an exception in the parent's frame.
     std::unique_ptr<Command> command;
     try {
-        command.reset(registered->factory());
+        command = registered->factory();
     }
     catch (const std::exception& e) {
         VN_LOGE("Command factory threw: {}: {}", toUtf8View(name), e.what());
@@ -2918,10 +2918,10 @@ raw_ptr<Command> CommandManager::currentCommand() const
     return chain ? chain->innermost() : nullptr;
 }
 
-int CommandManager::runningCount() const
+std::size_t CommandManager::runningCount() const
 {
     const std::shared_ptr<Chain> chain = currentChain();
-    return chain ? chain->stackSize() : 0;
+    return chain ? static_cast<std::size_t>(chain->stackSize()) : 0;
 }
 
 void CommandManager::cancelCurrent()
@@ -2996,19 +2996,19 @@ String CommandManager::busyCommandName(const Document* document) const
     return {};
 }
 
-int CommandManager::historyCount() const
+std::size_t CommandManager::historyCount() const
 {
     std::lock_guard<std::mutex> lock(d->mutex);
-    return static_cast<int>(d->history.size());
+    return d->history.size();
 }
 
-std::optional<CommandHistoryEntry> CommandManager::historyAt(int index) const
+std::optional<CommandHistoryEntry> CommandManager::historyAt(std::size_t index) const
 {
     std::lock_guard<std::mutex> lock(d->mutex);
-    if (index < 0 || index >= static_cast<int>(d->history.size())) {
+    if (index >= d->history.size()) {
         return std::nullopt;
     }
-    return d->history[static_cast<std::size_t>(index)];
+    return d->history[index];
 }
 
 void CommandManager::clearHistory()
@@ -3017,7 +3017,7 @@ void CommandManager::clearHistory()
     d->history.clear();
 }
 
-bool CommandManager::registerCommand(TypeId command_class, String name, std::function<Command*()> factory)
+bool CommandManager::registerCommand(TypeId command_class, String name, std::function<std::unique_ptr<Command>()> factory)
 {
     if (name.empty() || !factory) {
         VN_LOGW("Ignoring command registration with an empty name or an empty factory");
@@ -3233,9 +3233,9 @@ std::optional<CommandRequirements> CommandManager::commandRequirements(const Str
 
 CommandAvailability CommandManager::commandAvailability(const String& name, const CommandAvailabilityContext& context) const
 {
-    std::function<Command*()> factory;
-    CommandRequirements       requirements;
-    CommandFlags              flags = CommandFlags::None;
+    std::function<std::unique_ptr<Command>()> factory;
+    CommandRequirements                       requirements;
+    CommandFlags                              flags = CommandFlags::None;
     {
         std::lock_guard<std::mutex> lock(d->registry_mutex);
         const auto                  it = d->registry.find(d->resolveName(name));
@@ -3269,7 +3269,7 @@ CommandAvailability CommandManager::commandAvailability(const String& name, cons
     // Outside the registry lock: the factory and availability() are user code, and a factory may register commands
     // itself. The instance lives for this call only - asking "would this run now" must leave no state behind.
     try {
-        const std::unique_ptr<Command> command(factory());
+        const std::unique_ptr<Command> command = factory();
         if (!command) {
             VN_LOGW("Command '{}' produced no instance for an availability query", toUtf8View(name));
             return { CommandAvailabilityReason::Unavailable, translate("appfw", "The command could not be created.") };

@@ -30,7 +30,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
     // and how each one is built. The declaration travels with the type, so the shell's `open_document`, the product's
     // `create_device` and a script are checked by one rule (2.23).
     device.creation = detail::deviceCreationParameters();
-    device.create   = [](const vn::appfw::CommandArguments& values) -> vn::appfw::Document* {
+    device.create   = [](const vn::appfw::CommandArguments& values) -> std::unique_ptr<vn::appfw::Document> {
         const std::optional<vn::String>         kind_id = values.value<vn::String>(u8"kind");
         const kit::DeviceKindInfo* kind = kind_id.has_value() ? kit::findDeviceKind(*kind_id) : nullptr;
         if (kind == nullptr) {
@@ -43,7 +43,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
         if (device_definition == nullptr) {
             return nullptr;
         }
-        return new DeviceDocument(title, {}, std::shared_ptr<vn::robotics::workcell::Device>(std::move(device_definition)));
+        return std::make_unique<DeviceDocument>(title, vn::appfw::DocumentSource{}, std::shared_ptr<vn::robotics::workcell::Device>(std::move(device_definition)));
     };
     documents.registerType(device);
 
@@ -53,11 +53,11 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
     scene.description  = vn::appfw::translate(u8"robotstudio", u8"One workcell of devices and rigid objects");
     // A NEW scene is an empty workcell, named so a save into a package has a name to write; its creation declares no
     // choice, because a scene starts empty and grows through its own edits (2.24).
-    scene.create = [](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
+    scene.create = [](const vn::appfw::CommandArguments&) -> std::unique_ptr<vn::appfw::Document> {
         const vn::String name = vn::appfw::translate(u8"robotstudio", u8"Untitled scene");
         auto             cell = std::make_shared<vn::robotics::workcell::Workcell>();
         cell->setName(name);
-        return new WorkcellDocument(name, {}, std::move(cell));
+        return std::make_unique<WorkcellDocument>(name, vn::appfw::DocumentSource{}, std::move(cell));
     };
     documents.registerType(scene);
 }
@@ -66,22 +66,22 @@ void installRobotStudioOpeners(vn::appfw::DocumentManager& documents)
 {
     documents.registerOpener<DeviceFilePayload>({
       .type_id       = vn::String(DeviceDocument::kTypeId),
-      .open          = [](const DeviceFilePayload& payload) -> vn::appfw::Document* { return openDeviceFilePayload(payload); },
+      .open          = [](const DeviceFilePayload& payload) -> std::unique_ptr<vn::appfw::Document> { return openDeviceFilePayload(payload); },
       .source_scheme = u8"file",
     });
     documents.registerOpener<LoadedDevicePayload>({
       .type_id = vn::String(DeviceDocument::kTypeId),
-      .open    = [](const LoadedDevicePayload& payload) -> vn::appfw::Document* { return openLoadedDevicePayload(payload); },
+      .open    = [](const LoadedDevicePayload& payload) -> std::unique_ptr<vn::appfw::Document> { return openLoadedDevicePayload(payload); },
     });
 
     documents.registerOpener<WorkcellFilePayload>({
       .type_id       = vn::String(WorkcellDocument::kTypeId),
-      .open          = [](const WorkcellFilePayload& payload) -> vn::appfw::Document* { return openWorkcellFilePayload(payload); },
+      .open          = [](const WorkcellFilePayload& payload) -> std::unique_ptr<vn::appfw::Document> { return openWorkcellFilePayload(payload); },
       .source_scheme = u8"file",
     });
     documents.registerOpener<LoadedWorkcellPayload>({
       .type_id = vn::String(WorkcellDocument::kTypeId),
-      .open    = [](const LoadedWorkcellPayload& payload) -> vn::appfw::Document* { return openLoadedWorkcellPayload(payload); },
+      .open    = [](const LoadedWorkcellPayload& payload) -> std::unique_ptr<vn::appfw::Document> { return openLoadedWorkcellPayload(payload); },
     });
 }
 

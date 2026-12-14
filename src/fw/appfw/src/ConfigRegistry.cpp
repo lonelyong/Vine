@@ -102,7 +102,7 @@ std::vector<String> ConfigRegistry::restartRequiredKeys() const
     for (const auto& c : d->categories) {
         for (ConfigGroup* g : c->groups()) {
             for (const ConfigItem* it : g->items()) {
-                if (it->restartRequired())
+                if (it->isRestartRequired())
                     out.push_back(it->key());
             }
         }
@@ -164,11 +164,11 @@ ConfigCategory* ConfigRegistry::category(const String& name) const
     return nullptr;
 }
 
-int ConfigRegistry::itemCount() const
+std::size_t ConfigRegistry::itemCount() const
 {
-    int n = 0;
+    std::size_t n = 0;
     for (const auto& c : d->categories) {
-        for (ConfigGroup* g : c->groups()) n += static_cast<int>(g->items().size());
+        for (ConfigGroup* g : c->groups()) n += g->items().size();
     }
     return n;
 }

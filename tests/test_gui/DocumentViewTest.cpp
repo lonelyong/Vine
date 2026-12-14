@@ -155,7 +155,7 @@ bool registerType(vn::appfw::DocumentManager& documents, const char8_t* type_id)
 
     return documents.registerOpener<TestPayload>({
       .type_id = type_id,
-      .open    = [type_id](const TestPayload&) -> vn::appfw::Document* { return new TestDocument(type_id); },
+      .open    = [type_id](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<TestDocument>(type_id); },
       .refine  = [type_id](const TestPayload& payload) { return payload.type_id == vn::String(type_id) ? 1 : 0; },
     });
 }
@@ -183,7 +183,7 @@ bool registerVetoType(vn::appfw::DocumentManager& documents, const char8_t* type
 
     return documents.registerOpener<TestPayload>({
       .type_id = type_id,
-      .open    = [type_id](const TestPayload&) -> vn::appfw::Document* { return new VetoDocument(type_id); },
+      .open    = [type_id](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<VetoDocument>(type_id); },
       .refine  = [type_id](const TestPayload& payload) { return payload.type_id == vn::String(type_id) ? 1 : 0; },
     });
 }
@@ -423,14 +423,14 @@ TEST(DocumentViewTest, ATypeHasOneViewAndAnEmptyOrNullRegistrationIsRefused)
     EXPECT_TRUE(views.types().empty());
 
     ViewBook book;
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
     EXPECT_TRUE(views.hasView(kShownType));
     ASSERT_EQ(views.types().size(), 1u);
     EXPECT_EQ(views.types()[0], kShownType);
 
     // 一类型一份视图：第二次登记被拒（不悄悄换掉已经造出来的那些视图的来源）。
-    EXPECT_FALSE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
-    EXPECT_FALSE(views.registerView(vn::String(), [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    EXPECT_FALSE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
+    EXPECT_FALSE(views.registerView(vn::String(), [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     // 没登记的类型：create() 返回空（不猜、不兜底）。
     TestDocument blind(kBlindType);
@@ -492,7 +492,7 @@ TEST(DocumentViewTest, ViewsAreBuiltPerDocumentInstanceAndKeptUntilTheDocumentCl
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -551,7 +551,7 @@ TEST(DocumentViewTest, ATypeWithoutAViewGetsAPageThatNamesIt)
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kBlindType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -581,7 +581,7 @@ TEST(DocumentViewTest, NoActiveDocumentMeansNoCommandTarget)
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     EXPECT_TRUE(vn::appfw::gui::resolveCommandTarget(&window).isEmpty()) << "没有当前文档：没有目标";
@@ -619,7 +619,7 @@ TEST(DocumentViewTest, AViewWithTwoPanesAnswersForTheOneTheUserWorkedInLast)
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TwoPaneView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TwoPaneView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     vn::appfw::Document*                document = openDocument(documents, kShownType);
@@ -661,7 +661,7 @@ TEST(DocumentViewTest, EveryOpenDocumentGetsATabAndATabSelectionSelectsTheDocume
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -731,7 +731,7 @@ TEST(DocumentViewTest, ClosingTheCurrentDocumentSelectsTheTabThatTakesItsPlaceAn
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -783,7 +783,7 @@ TEST(DocumentViewTest, TheStripReResolvesItsPaletteWhenTheThemeChanges)
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -833,7 +833,7 @@ TEST(DocumentViewTest, SwitchingTabsReusesEachViewAndNeverReinstallsTheCentralAr
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -876,7 +876,7 @@ TEST(DocumentViewTest, ADocumentFloatsIntoItsOwnWindowAndDocksBackIntoItsTab)
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -927,7 +927,7 @@ TEST(DocumentViewTest, MovingAPageBetweenTabAndWindowNeverShowsItAsAWindow)
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -985,7 +985,7 @@ TEST(DocumentViewTest, TheCentralAreaOnlyEverShowsTheCurrentDocument)
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1039,7 +1039,7 @@ TEST(DocumentViewTest, ActivatingAFloatingDocumentsWindowSelectsIt)
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1092,8 +1092,8 @@ TEST(DocumentViewTest, ClosingAFloatedDocumentsWindowGoesThroughTheManagerSoAVet
 
     ASSERT_TRUE(registerVetoType(documents, kVetoType));
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kVetoType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kVetoType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
@@ -1149,7 +1149,7 @@ TEST(DocumentViewTest, ClosingADocumentThroughTheApiAlsoClosesItsTabAndFloatingW
 
     ViewBook book;
     ASSERT_TRUE(registerType(documents, kShownType));
-    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return new TestView(document, book); }));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 

@@ -55,7 +55,7 @@ std::unique_ptr<DocumentView> DocumentViewRegistry::create(Document& document) c
     if (factory == d->factories.end()) {
         return nullptr;
     }
-    return std::unique_ptr<DocumentView>(factory->second(document));
+    return factory->second(document);
 }
 
 VN_APPFWGUI_NS_END

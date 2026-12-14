@@ -157,16 +157,17 @@ class VN_APPFW_API PluginLoadContext {
      *
      * @param command_class Meta class of the command.
      * @param name          Unique command name; must not be empty.
-     * @param factory       Factory creating a new command instance; must not be empty.
+     * @param factory       Factory creating a new command instance; must not be empty, and the manager owns what it
+     *                      answers (hence std::unique_ptr).
      * @return true when registered; false when there is no command manager, or the name is empty or taken.
      */
-    bool registerCommand(TypeId command_class, String name, std::function<Command*()> factory);
+    bool registerCommand(TypeId command_class, String name, std::function<std::unique_ptr<Command>()> factory);
 
     /**
      * @brief Registers a default-constructible command type owned by this plugin.
      *
      * @details
-     * - Equivalent to registerCommand(CommandT::desc(), std::move(name), [] { return new CommandT; }).
+     * - Equivalent to registerCommand(CommandT::desc(), std::move(name), [] { return std::make_unique<CommandT>(); }).
      *
      * @tparam CommandT Command type; must derive from Command and be default-constructible.
      * @param name      Unique command name.
@@ -175,7 +176,7 @@ class VN_APPFW_API PluginLoadContext {
     template <typename CommandT>
     bool registerCommand(String name)
     {
-        return registerCommand(CommandT::desc(), std::move(name), [] { return new CommandT; });
+        return registerCommand(CommandT::desc(), std::move(name), [] { return std::make_unique<CommandT>(); });
     }
 
     /**

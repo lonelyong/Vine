@@ -1116,15 +1116,15 @@ inline void ModelRenderView::deactivate()
  * 每次调用给的是**新实例**（带着它自己的渲染面）—— 一个文档一个视图，没有共用控件这回事。
  *
  * @param document 要呈现的文档。
- * @return 新的视图（所有权交给调用方），或 nullptr。
+ * @return 新的视图（调用方通过返回的指针持有它），或空指针。
  */
-inline vn::appfw::gui::DocumentView* createRenderView(vn::appfw::Document& document)
+inline std::unique_ptr<vn::appfw::gui::DocumentView> createRenderView(vn::appfw::Document& document)
 {
     auto* model = dynamic_cast<ModelDocument*>(&document);
     if (model == nullptr) {
         return nullptr;
     }
-    return new ModelRenderView(*model);
+    return std::make_unique<ModelRenderView>(*model);
 }
 
 } // namespace meshstudio

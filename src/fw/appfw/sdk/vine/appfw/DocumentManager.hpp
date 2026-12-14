@@ -110,8 +110,8 @@ struct DocumentTypeRegistration {
     CommandParameterSet creation;
 
     /// Creates a document with NO source (a "new document"), told the validated creation values; may be null for a
-    /// type that can only be opened. The returned document's ownership passes to the manager.
-    std::function<Document*(const CommandArguments&)> create;
+    /// type that can only be opened. The manager owns the document the factory answers.
+    std::function<std::unique_ptr<Document>(const CommandArguments&)> create;
 };
 
 /**
@@ -193,9 +193,9 @@ struct DocumentOpenerRegistration {
     /// Tie-breaker among openers of the same payload, higher first; may be negative (see registerOpener()).
     int priority = 0;
 
-    /// Builds the document from the payload; required (a registration without one is refused). The returned document's
-    /// ownership passes to the manager.
-    std::function<Document*(const Payload&)> open;
+    /// Builds the document from the payload; required (a registration without one is refused). The manager owns the
+    /// document the factory answers.
+    std::function<std::unique_ptr<Document>(const Payload&)> open;
 
     /// Scheme this opener produces (DocumentSource::scheme), for listing; may be empty.
     String source_scheme;
@@ -322,7 +322,7 @@ class VN_APPFW_API DocumentManager {
             registration.type_id,
             registration.priority,
             registration.source_scheme,
-            [open = registration.open](raw_ptr<const Object> payload) -> Document* {
+            [open = registration.open](raw_ptr<const Object> payload) -> std::unique_ptr<Document> {
                 // The key is Payload::desc() and open() matched the runtime type against it first, so this cast cannot
                 // fail - it is the checked way of giving the opener back the type it registered for.
                 const Payload* typed = obj_cast<Payload>(payload);
@@ -602,12 +602,12 @@ class VN_APPFW_API DocumentManager {
     /**
      * @brief Non-template tail of registerOpener<Payload>(): the template restores the payload type inside both callbacks.
      */
-    bool addOpener(TypeId                                          payload_type,
-                   const String&                                   type_id,
-                   int                                             priority,
-                   String                                          source_scheme,
-                   std::function<Document*(raw_ptr<const Object>)> open,
-                   std::function<int(raw_ptr<const Object>)>       refine);
+    bool addOpener(TypeId                                         payload_type,
+                   const String&                                  type_id,
+                   int                                            priority,
+                   String                                         source_scheme,
+                   std::function<std::unique_ptr<Document>(raw_ptr<const Object>)> open,
+                   std::function<int(raw_ptr<const Object>)>      refine);
 
     struct Impl;
     std::unique_ptr<Impl> d;

@@ -512,13 +512,13 @@ void SceneRenderView::addRootFrame(vn::graphics::Group& root)
     root.addChild(std::move(marker));
 }
 
-vn::appfw::gui::DocumentView* createSceneRenderView(vn::appfw::Document& document)
+std::unique_ptr<vn::appfw::gui::DocumentView> createSceneRenderView(vn::appfw::Document& document)
 {
     auto* robot_document = dynamic_cast<RoboticsDocument*>(&document);
     if (robot_document == nullptr) {
         return nullptr;
     }
-    return new SceneRenderView(*robot_document);
+    return std::make_unique<SceneRenderView>(*robot_document);
 }
 
 } // namespace robotstudio

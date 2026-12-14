@@ -362,22 +362,26 @@ class VN_APPFW_API UserIO : public Object {
     /**
      * @brief Outcome of checking one text as a path.
      *
+     * One answer, not two: an accepted text has a path and no message, a refused one has the reason and no path, so
+     * `path.has_value()` is the question "was it accepted?" and there is no separate flag that could disagree with it.
+     *
      * @note The message is the whole interaction contract on the headless side (it is the only thing the user sees) and
      *       the re-prompt text on the visual side, so both backends report the same words for the same refusal.
      */
     struct PathCheckResult {
-        bool                  ok{ false }; // True when the text is a path the options accept.
-        std::filesystem::path path;        // The path, valid only when ok.
-        String                message;     // Why it was refused; empty when ok.
+        std::optional<std::filesystem::path> path;    // The accepted path; std::nullopt when the text was refused.
+        String                               message; // Why it was refused; empty when path has a value.
     };
 
     /**
      * @brief Outcome of checking one text that may hold several paths (one per ';').
+     *
+     * The list counterpart of PathCheckResult: `paths.has_value()` is "was it accepted?", and an accepted answer is
+     * never empty (a line with no entry is refused with the same reason as an empty single path).
      */
     struct PathLineCheckResult {
-        bool     ok{ false }; // True when every entry passed and at least one was there.
-        PathList paths;       // The paths, valid only when ok.
-        String   message;     // Why it was refused; empty when ok.
+        std::optional<PathList> paths;   // The accepted paths, in the order typed; std::nullopt when refused.
+        String                  message; // Why it was refused; empty when paths has a value.
     };
 
     /**

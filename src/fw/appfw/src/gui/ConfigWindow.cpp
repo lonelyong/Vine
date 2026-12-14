@@ -163,7 +163,7 @@ class OptionalNumericValueEditor : public QStackedWidget {
  */
 QString restartMarker(const ConfigItem& item)
 {
-    if (!item.restartRequired())
+    if (!item.isRestartRequired())
         return QString();
     return QStringLiteral(" (") + translate("appfw", "takes effect after restart") + QLatin1Char(')');
 }
@@ -469,7 +469,7 @@ ConfigWindow::ConfigWindow(ConfigRegistry* registry, ConfigManager* config)
             for (const ConfigItem* item : items) {
                 auto* editor = makeEditorWidget(config, *item);
                 data->editors.push_back(Impl::Editor{ editor, item->key() });
-                if (item->readOnly())
+                if (item->isReadOnly())
                     editor->setEnabled(false);
                 auto* label = new QLabel(Convert::toQString(item->label()) + restartMarker(*item));
                 if (!item->description().empty())

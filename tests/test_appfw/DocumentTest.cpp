@@ -257,7 +257,7 @@ vn::appfw::DocumentTypeRegistration testTypeRegistration(bool dirty, int* destro
     registration.display_name = u8"测试文档";
     const vn::String id       = type_id;
     registration.create       = [dirty, destroyed, id](const vn::appfw::CommandArguments&) {
-        return new TestDocument(id, dirty, destroyed);
+        return std::make_unique<TestDocument>(id, dirty, destroyed);
     };
     return registration;
 }
@@ -305,7 +305,7 @@ bool registerNamedType(vn::appfw::DocumentManager& manager, const vn::String& ty
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id = type_id;
     registration.create  = [type_id, title](const vn::appfw::CommandArguments&) {
-        return new NamedDocument(type_id, title);
+        return std::make_unique<NamedDocument>(type_id, title);
     };
     return manager.registerType(registration);
 }
@@ -349,7 +349,7 @@ TEST(DocumentTest, AnUnknownTypeOrAMismatchedFactoryCreatesNothing)
     // 工厂与注册不符：注册在 kType 名下，却返回一个报别的类型的文档 ⇒ 拒（否则注册表与文档各说一套）。
     vn::appfw::DocumentTypeRegistration mismatched;
     mismatched.type_id = kType;
-    mismatched.create  = [](const vn::appfw::CommandArguments&) { return new TestDocument(u8"other", false, nullptr); };
+    mismatched.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<TestDocument>(u8"other", false, nullptr); };
     ASSERT_TRUE(manager.registerType(mismatched));
     EXPECT_EQ(manager.create(kType), nullptr);
     EXPECT_TRUE(manager.documents().empty());
@@ -363,7 +363,7 @@ TEST(DocumentTest, ATypeIdCannotBeClaimedTwice)
     vn::appfw::DocumentTypeRegistration second;
     second.type_id      = kType;
     second.display_name = u8"二";
-    second.create       = [](const vn::appfw::CommandArguments&) { return new TestDocument(kType, false, nullptr); };
+    second.create       = [](const vn::appfw::CommandArguments&) { return std::make_unique<TestDocument>(kType, false, nullptr); };
     EXPECT_FALSE(manager.registerType(second));
 
     const std::vector<vn::appfw::DocumentTypeInfo> types = manager.types();
@@ -371,7 +371,7 @@ TEST(DocumentTest, ATypeIdCannotBeClaimedTwice)
     EXPECT_EQ(types[0].display_name, u8"测试文档") << "拒绝重名时不能把原来那一个换掉";
 
     vn::appfw::DocumentTypeRegistration unnamed;
-    unnamed.create = [](const vn::appfw::CommandArguments&) { return new TestDocument(kType, false, nullptr); };
+    unnamed.create = [](const vn::appfw::CommandArguments&) { return std::make_unique<TestDocument>(kType, false, nullptr); };
     EXPECT_FALSE(manager.registerType(unnamed)) << "空 id 拒绝";
 }
 
@@ -471,7 +471,7 @@ TEST(DocumentTest, ATypeThatAllowsClosingWhileDirtyIsClosed)
     vn::appfw::DocumentManager          manager;
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id = kType;
-    registration.create  = [](const vn::appfw::CommandArguments&) { return new AlwaysCloseableDocument(kType, true, nullptr); };
+    registration.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<AlwaysCloseableDocument>(kType, true, nullptr); };
     ASSERT_TRUE(manager.registerType(registration));
 
     vn::appfw::Document* document = manager.create(kType);
@@ -561,20 +561,20 @@ TEST(DocumentTest, RegisteringATypeRecordsWhatAManagerPanelNeeds)
     registration.display_name = u8"测试文档";
     registration.description  = u8"给面板看的一行";
     registration.icon         = u8"<svg/>";
-    registration.create       = [](const vn::appfw::CommandArguments&) { return new TestDocument(kType, false, nullptr); };
+    registration.create       = [](const vn::appfw::CommandArguments&) { return std::make_unique<TestDocument>(kType, false, nullptr); };
     ASSERT_TRUE(manager.registerType(registration));
 
     // 打开器带来的是"这个类型能从什么造出来"——这也是面板要显示的东西（谁注册的、吃什么载荷、产什么来源方案）。
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
       .type_id       = kType,
       .priority      = 3,
-      .open          = [](const TestPayload&) -> vn::appfw::Document* { return nullptr; },
+      .open          = [](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return nullptr; },
       .source_scheme = u8"file",
     }));
     ASSERT_TRUE(manager.registerOpener<OtherPayload>({
       .type_id       = kType,
       .priority      = 1,
-      .open          = [](const OtherPayload&) -> vn::appfw::Document* { return nullptr; },
+      .open          = [](const OtherPayload&) -> std::unique_ptr<vn::appfw::Document> { return nullptr; },
       .source_scheme = u8"clipboard",
     }));
 
@@ -615,7 +615,7 @@ TEST(DocumentTest, ATypeWithoutACreateFactoryCanOnlyBeOpened)
 
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
       .type_id = kType,
-      .open    = [](const TestPayload&) -> vn::appfw::Document* { return new TestDocument(kType, false, nullptr); },
+      .open    = [](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<TestDocument>(kType, false, nullptr); },
     }));
     TestPayload payload = makePayload(0);
     EXPECT_NE(manager.open(&payload), nullptr) << "但打开这条路是通的";
@@ -629,8 +629,8 @@ TEST(DocumentTest, AnOpenerBuildsADocumentFromAPayloadAndDecidesItsSource)
     int saves = 0;
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
       .type_id = kType,
-      .open    = [&saves](const TestPayload& payload) -> vn::appfw::Document* {
-          auto* document = new SavingDocument(kType, &saves);
+      .open    = [&saves](const TestPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          auto document = std::make_unique<SavingDocument>(kType, &saves);
           // 来源由**打开器**给出：只有它知道调用方带来的 locator 是什么（框架从不解释它）。
           document->adoptSource(vn::appfw::DocumentSource{ u8"file", payload.locator });
           return document;
@@ -675,7 +675,7 @@ TEST(DocumentTest, TheDefaultSaveRefusesAndASourceLessDocumentCannotBeSaved)
     int saves = 0;
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
       .type_id = kType,
-      .open    = [&saves](const TestPayload&) -> vn::appfw::Document* { return new SavingDocument(kType, &saves); },
+      .open    = [&saves](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<SavingDocument>(kType, &saves); },
     }));
     TestPayload          no_source_payload = makePayload(0);
     vn::appfw::Document* sourceless        = manager.open(&no_source_payload);
@@ -752,7 +752,7 @@ TEST(DocumentTest, AnOpenerForAnUnregisteredTypeIsRefused)
     vn::appfw::DocumentManager manager;
     EXPECT_FALSE(manager.registerOpener<TestPayload>({
       .type_id = kType,
-      .open    = [](const TestPayload&) -> vn::appfw::Document* { return nullptr; },
+      .open    = [](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return nullptr; },
     })) << "载荷没人能造出来，比不登记更糟：看起来能用，直到真去开一个";
     EXPECT_TRUE(manager.types().empty());
 }
@@ -763,7 +763,7 @@ TEST(DocumentTest, NothingAcceptsAnUnknownPayload)
     ASSERT_TRUE(registerTestType(manager, false, nullptr));
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
       .type_id = kType,
-      .open    = [](const TestPayload&) -> vn::appfw::Document* { return new TestDocument(kType, false, nullptr); },
+      .open    = [](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<TestDocument>(kType, false, nullptr); },
     }));
 
     OtherPayload other;
@@ -781,7 +781,9 @@ TEST(DocumentTest, TheFirstAcceptingOpenerWinsByScoreThenPriorityThenOrder)
     ASSERT_TRUE(registerTestType(manager, false, nullptr));
 
     std::vector<std::string> tried;
-    const auto open = [](const TestPayload& payload) -> vn::appfw::Document* { return payload.value > 10 ? new TestDocument(kType, false, nullptr) : nullptr; };
+    const auto open = [](const TestPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+        return payload.value > 10 ? std::make_unique<TestDocument>(kType, false, nullptr) : nullptr;
+    };
 
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
       .type_id  = kType,
@@ -879,7 +881,7 @@ TEST(DocumentTest, AnOpenerRegisteredWhileMatchingDoesNotJoinThatCall)
     ASSERT_TRUE(registerTestType(manager, false, nullptr));
 
     int        registered_late = 0;
-    const auto open_document   = [](const TestPayload&) -> vn::appfw::Document* { return new TestDocument(kType, false, nullptr); };
+    const auto open_document   = [](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<TestDocument>(kType, false, nullptr); };
 
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
       .type_id       = kType,
@@ -916,10 +918,10 @@ TEST(DocumentTest, AnOpenerRegisteredForABasePayloadReceivesADerivedOne)
     bool still_derived = false;
     ASSERT_TRUE(manager.registerOpener<BasePayload>({
       .type_id = kType,
-      .open    = [&](const BasePayload& payload) -> vn::appfw::Document* {
+      .open    = [&](const BasePayload& payload) -> std::unique_ptr<vn::appfw::Document> {
           seen_base     = payload.base;
           still_derived = obj_cast<DerivedPayload>(&payload) != nullptr;
-          return new TestDocument(kType, false, nullptr);
+          return std::make_unique<TestDocument>(kType, false, nullptr);
       },
     }));
 
@@ -944,9 +946,9 @@ TEST(DocumentTest, TheMostSpecificPayloadTypeIsTriedFirst)
     ASSERT_TRUE(manager.registerOpener<BasePayload>({
       .type_id  = kType,
       .priority = 9,
-      .open     = [&tried](const BasePayload&) -> vn::appfw::Document* {
+      .open     = [&tried](const BasePayload&) -> std::unique_ptr<vn::appfw::Document> {
           tried.push_back("base");
-          return new TestDocument(kType, false, nullptr);
+          return std::make_unique<TestDocument>(kType, false, nullptr);
       },
       .refine = [](const BasePayload&) { return 99; },
     }));
@@ -954,9 +956,9 @@ TEST(DocumentTest, TheMostSpecificPayloadTypeIsTriedFirst)
     ASSERT_TRUE(manager.registerOpener<DerivedPayload>({
       .type_id  = kType,
       .priority = -5,
-      .open     = [&tried](const DerivedPayload& payload) -> vn::appfw::Document* {
+      .open     = [&tried](const DerivedPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
           tried.push_back("derived");
-          return payload.derived == 0 ? nullptr : new TestDocument(kType, false, nullptr);
+          return payload.derived == 0 ? nullptr : std::make_unique<TestDocument>(kType, false, nullptr);
       },
     }));
 
@@ -981,9 +983,9 @@ TEST(DocumentTest, TheFrameworkDoesNotCopyAPayload)
     int value_seen = -1;
     ASSERT_TRUE(manager.registerOpener<CountedPayload>({
       .type_id = kType,
-      .open    = [&value_seen](const CountedPayload& payload) -> vn::appfw::Document* {
+      .open    = [&value_seen](const CountedPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
           value_seen = payload.value;
-          return new TestDocument(kType, false, nullptr);
+          return std::make_unique<TestDocument>(kType, false, nullptr);
       },
     }));
 
@@ -1019,11 +1021,11 @@ TEST(DocumentTest, ATypeDeclaresWhatANewOneMayBeTold)
       .required    = true,
       .description = u8"the document's name",
     });
-    registration.create = [&seen_kind, &seen_name, &made](const vn::appfw::CommandArguments& values) -> vn::appfw::Document* {
+    registration.create = [&seen_kind, &seen_name, &made](const vn::appfw::CommandArguments& values) -> std::unique_ptr<vn::appfw::Document> {
         ++made;
         seen_kind = values.value<vn::String>(u8"kind").value_or(vn::String());
         seen_name = values.value<vn::String>(u8"name").value_or(vn::String());
-        return new TestDocument(kType, false, nullptr);
+        return std::make_unique<TestDocument>(kType, false, nullptr);
     };
     ASSERT_TRUE(manager.registerType(registration));
 
@@ -1061,9 +1063,9 @@ TEST(DocumentTest, CreationValuesThatDoNotFitAreRefusedWithASentence)
       .description   = u8"shape",
       .choices       = { u8"round", u8"square" },
     });
-    registration.create = [&made](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
+    registration.create = [&made](const vn::appfw::CommandArguments&) -> std::unique_ptr<vn::appfw::Document> {
         ++made;
-        return new TestDocument(kType, false, nullptr);
+        return std::make_unique<TestDocument>(kType, false, nullptr);
     };
     ASSERT_TRUE(manager.registerType(registration));
 
@@ -1090,8 +1092,8 @@ TEST(DocumentTest, CreationValuesThatDoNotFitAreRefusedWithASentence)
       .required    = true,
       .description = u8"the document's name",
     });
-    with_required.create = [](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
-        return new TestDocument(u8"needs_a_name", false, nullptr);
+    with_required.create = [](const vn::appfw::CommandArguments&) -> std::unique_ptr<vn::appfw::Document> {
+        return std::make_unique<TestDocument>(u8"needs_a_name", false, nullptr);
     };
     ASSERT_TRUE(manager.registerType(with_required));
 
@@ -1122,9 +1124,9 @@ TEST(DocumentTest, CreationValuesObeyTheDeclaredConstraint)
       .constraint = vn::appfw::CommandNumberInterval{ .lower = vn::appfw::CommandNumberBound{ 1.0, false },
                                                .upper = vn::appfw::CommandNumberBound{ 4.0, false } },
     });
-    registration.create = [&made](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
+    registration.create = [&made](const vn::appfw::CommandArguments&) -> std::unique_ptr<vn::appfw::Document> {
         ++made;
-        return new TestDocument(u8"constrained_creation", false, nullptr);
+        return std::make_unique<TestDocument>(u8"constrained_creation", false, nullptr);
     };
     ASSERT_TRUE(manager.registerType(registration));
 
@@ -1154,9 +1156,9 @@ TEST(DocumentTest, AnInvalidCreationDeclarationIsRefusedAtRegistration)
       .name = u8"kind",
       .kind = vn::appfw::CommandParameterKind::Choice, // No choices: no value could ever fit.
     });
-    registration.create = [&made](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
+    registration.create = [&made](const vn::appfw::CommandArguments&) -> std::unique_ptr<vn::appfw::Document> {
         ++made;
-        return new TestDocument(u8"broken_creation", false, nullptr);
+        return std::make_unique<TestDocument>(u8"broken_creation", false, nullptr);
     };
 
     EXPECT_FALSE(manager.registerType(registration));
@@ -1181,8 +1183,8 @@ TEST(DocumentTest, TheNoValueCreateFormRefusesARequiredCreation)
       .required    = true,
       .description = u8"the document's name",
     });
-    registration.create = [](const vn::appfw::CommandArguments&) -> vn::appfw::Document* {
-        return new TestDocument(u8"needs_a_name", false, nullptr);
+    registration.create = [](const vn::appfw::CommandArguments&) -> std::unique_ptr<vn::appfw::Document> {
+        return std::make_unique<TestDocument>(u8"needs_a_name", false, nullptr);
     };
     ASSERT_TRUE(manager.registerType(registration));
 

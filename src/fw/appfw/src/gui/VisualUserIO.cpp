@@ -1127,8 +1127,8 @@ void VisualUserIO::Impl::parseAndComplete(PendingRead kind, const String& text)
     case PendingRead::File:
     {
         const PathCheckResult check = checkPath(text, prompt_state->file_options);
-        if (check.ok) {
-            complete(kind, &Impl::path_result, check.path);
+        if (check.path) {
+            complete(kind, &Impl::path_result, *check.path);
         }
         else {
             reprompt(check.message, text);
@@ -1139,8 +1139,8 @@ void VisualUserIO::Impl::parseAndComplete(PendingRead kind, const String& text)
     case PendingRead::Files:
     {
         const PathLineCheckResult check = checkPathLine(text, prompt_state->file_options);
-        if (check.ok) {
-            complete(kind, &Impl::paths_result, check.paths);
+        if (check.paths) {
+            complete(kind, &Impl::paths_result, *check.paths);
         }
         else {
             reprompt(check.message, text);
@@ -1151,8 +1151,8 @@ void VisualUserIO::Impl::parseAndComplete(PendingRead kind, const String& text)
     case PendingRead::Dir:
     {
         const PathCheckResult check = checkPath(text, prompt_state->dir_options);
-        if (check.ok) {
-            complete(kind, &Impl::path_result, check.path);
+        if (check.path) {
+            complete(kind, &Impl::path_result, *check.path);
         }
         else {
             reprompt(check.message, text);
@@ -1163,8 +1163,8 @@ void VisualUserIO::Impl::parseAndComplete(PendingRead kind, const String& text)
     case PendingRead::Dirs:
     {
         const PathLineCheckResult check = checkPathLine(text, prompt_state->dir_options);
-        if (check.ok) {
-            complete(kind, &Impl::paths_result, check.paths);
+        if (check.paths) {
+            complete(kind, &Impl::paths_result, *check.paths);
         }
         else {
             reprompt(check.message, text);

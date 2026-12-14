@@ -284,7 +284,7 @@ UserIO::PathCheckResult UserIO::checkPath(const String& text, bool directory, co
         path_text = path_text.substr(1, path_text.size() - 2).trimmed();
     }
     if (path_text.empty()) {
-        return PathCheckResult{ false, {}, translate("appfw", "Enter a path") };
+        return PathCheckResult{ std::nullopt, translate("appfw", "Enter a path") };
     }
 
     const std::filesystem::path path(path_text.as_std_u8str());
@@ -293,16 +293,16 @@ UserIO::PathCheckResult UserIO::checkPath(const String& text, bool directory, co
 
     if (options.require_existing && !exists) {
         if (directory)
-            return PathCheckResult{ false, {}, formatQt(translate("appfw", "Directory does not exist: %1"), path_text) };
-        return PathCheckResult{ false, {}, formatQt(translate("appfw", "File does not exist: %1"), path_text) };
+            return PathCheckResult{ std::nullopt, formatQt(translate("appfw", "Directory does not exist: %1"), path_text) };
+        return PathCheckResult{ std::nullopt, formatQt(translate("appfw", "File does not exist: %1"), path_text) };
     }
 
     // When it exists, check its type too: a "save as" naming an existing directory is equally wrong, while a path that
     // does not exist yet is judged by its name alone (the extension step below).
     if (exists && directory != std::filesystem::is_directory(path, error)) {
         if (directory)
-            return PathCheckResult{ false, {}, formatQt(translate("appfw", "%1 is not a directory"), path_text) };
-        return PathCheckResult{ false, {}, formatQt(translate("appfw", "%1 is not a file"), path_text) };
+            return PathCheckResult{ std::nullopt, formatQt(translate("appfw", "%1 is not a directory"), path_text) };
+        return PathCheckResult{ std::nullopt, formatQt(translate("appfw", "%1 is not a file"), path_text) };
     }
 
     if (!directory && !options.extensions.empty()) {
@@ -321,16 +321,16 @@ UserIO::PathCheckResult UserIO::checkPath(const String& text, bool directory, co
             }
         }
         if (!matched) {
-            return PathCheckResult{ false, {}, formatQt(translate("appfw", "Unsupported extension (only %1): %2"), extensionBody(options.extensions), path_text) };
+            return PathCheckResult{ std::nullopt, formatQt(translate("appfw", "Unsupported extension (only %1): %2"), extensionBody(options.extensions), path_text) };
         }
     }
 
-    return PathCheckResult{ true, path, {} };
+    return PathCheckResult{ path, {} };
 }
 
 UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const FileReadOptions& options)
 {
-    PathLineCheckResult result;
+    PathList paths;
 
     // split(..., false) drops empty segments, so a trailing or repeated ';' is harmless; a whitespace-only segment is
     // the same case (the middle one in "a; ;b").
@@ -341,20 +341,17 @@ UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const File
         }
 
         const PathCheckResult one = checkPath(trimmed, options);
-        if (!one.ok) {
-            result.message = one.message; // The first invalid entry is enough for the user to correct
-            return result;
+        if (!one.path) {
+            return PathLineCheckResult{ std::nullopt, one.message }; // The first invalid entry is enough to correct
         }
-        result.paths.push_back(one.path);
+        paths.push_back(*one.path);
     }
 
-    if (result.paths.empty()) {
-        result.message = translate("appfw", "Enter a path");
-        return result;
+    if (paths.empty()) {
+        return PathLineCheckResult{ std::nullopt, translate("appfw", "Enter a path") };
     }
 
-    result.ok = true;
-    return result;
+    return PathLineCheckResult{ std::move(paths), {} };
 }
 
 UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const DirectoryReadOptions& options)

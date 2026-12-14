@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/logging/Log.hpp>
@@ -25,9 +27,9 @@ namespace detail
  *   `DocumentManager::open()` then reports that no opener took it.
  *
  * @param reason What the viewer refuses about the model.
- * @return nullptr, always.
+ * @return An empty pointer, always.
  */
-inline vn::appfw::Document* rejectModel(const vn::String& reason)
+inline std::unique_ptr<vn::appfw::Document> rejectModel(const vn::String& reason)
 {
     VN_LOGW("meshstudio: {}", reason.as_std_str());
     return nullptr;
@@ -49,16 +51,16 @@ inline vn::appfw::Document* rejectModel(const vn::String& reason)
  *   what the viewer draws - so the normal channel is the only rule left to apply.
  *
  * @param payload The mesh and its display name; borrowed for the call.
- * @return The new document, owned by the caller; nullptr when the payload carries no mesh, so another opener can
- *         still take it.
+ * @return The new document (the caller owns it); empty when the payload carries no mesh, so another opener can still
+ *         take it.
  */
-inline vn::appfw::Document* openMeshPayload(const MeshPayload& payload)
+inline std::unique_ptr<vn::appfw::Document> openMeshPayload(const MeshPayload& payload)
 {
     if (payload.mesh == nullptr) {
         return nullptr;
     }
     ensureSmoothNormals(*payload.mesh);
-    return new ModelDocument(payload.name, payload.mesh);
+    return std::make_unique<ModelDocument>(payload.name, payload.mesh);
 }
 
 /**
@@ -72,10 +74,10 @@ inline vn::appfw::Document* openMeshPayload(const MeshPayload& payload)
  *   shape (`readAndInstallModelFile`), and this door only turns the result into a document.
  *
  * @param payload The file path to read; borrowed for the call.
- * @return The new document, owned by the caller; nullptr when the file cannot be read, or what it holds is not a
+ * @return The new document (the caller owns it); empty when the file cannot be read, or what it holds is not a
  *         triangle mesh (the reason is logged).
  */
-inline vn::appfw::Document* openMeshFilePayload(const MeshFilePayload& payload)
+inline std::unique_ptr<vn::appfw::Document> openMeshFilePayload(const MeshFilePayload& payload)
 {
     const ModelFileReadResult read = readModelFile(payload.file_path);
     if (read.model == nullptr) {
@@ -84,7 +86,7 @@ inline vn::appfw::Document* openMeshFilePayload(const MeshFilePayload& payload)
 
     // The name and the source were computed by the read (it knows the file); the door only turns the result into a
     // document.
-    return new ModelDocument(read.display_name, read.source, read.model);
+    return std::make_unique<ModelDocument>(read.display_name, read.source, read.model);
 }
 
 /**
@@ -101,9 +103,9 @@ inline vn::appfw::Document* openMeshFilePayload(const MeshFilePayload& payload)
  *   can still take it; an empty `source` means the model has no origin.
  *
  * @param payload The model and the document identity; borrowed for the call.
- * @return The new document, owned by the caller, or nullptr.
+ * @return The new document (the caller owns it), or an empty pointer.
  */
-inline vn::appfw::Document* openLoadedModelPayload(const LoadedModelPayload& payload)
+inline std::unique_ptr<vn::appfw::Document> openLoadedModelPayload(const LoadedModelPayload& payload)
 {
     if (payload.model == nullptr) {
         return nullptr;
@@ -111,7 +113,7 @@ inline vn::appfw::Document* openLoadedModelPayload(const LoadedModelPayload& pay
     if (const auto rejection = prepareModelForViewer(*payload.model)) {
         return detail::rejectModel(vn::String(u8"the loaded model ") + *rejection);
     }
-    return new ModelDocument(payload.display_name, payload.source, payload.model);
+    return std::make_unique<ModelDocument>(payload.display_name, payload.source, payload.model);
 }
 
 } // namespace meshstudio

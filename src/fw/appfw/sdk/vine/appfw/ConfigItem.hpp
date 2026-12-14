@@ -215,9 +215,11 @@ class VN_APPFW_API ConfigItem {
      */
     const std::vector<ConfigChoice>& choices() const;
     /**
-     * @brief Whether read-only (display only, not editable).
+     * @brief Whether the value is display only (an editor shows it, the user cannot change it).
+     *
+     * @return true when editing is disabled.
      */
-    bool readOnly() const;
+    bool isReadOnly() const;
     /**
      * @brief Whether this item cannot be left unset in the configuration editor.
      *
@@ -238,7 +240,7 @@ class VN_APPFW_API ConfigItem {
      *
      * @return true when the item is read once at startup.
      */
-    bool restartRequired() const;
+    bool isRestartRequired() const;
 
   public:
     /**
@@ -314,7 +316,8 @@ class VN_APPFW_API ConfigItem {
     /**
      * @brief Sets an int range.
      *
-     * @note Resets the step to its default 1.0, so call step() last.
+     * @note The range does not touch the step: a value set with step() stays in effect, because one setter does not
+     *       clear another's.
      *
      * @param min Inclusive lower bound.
      * @param max Inclusive upper bound.
@@ -340,7 +343,8 @@ class VN_APPFW_API ConfigItem {
     /**
      * @brief Sets a double range.
      *
-     * @note Resets the step to its default 1.0, so call step() last.
+     * @note The range does not touch the step: a value set with step() stays in effect, because one setter does not
+     *       clear another's.
      *
      * @param min Inclusive lower bound; must be finite.
      * @param max Inclusive upper bound; must be finite and no smaller than @p min.
@@ -373,6 +377,7 @@ class VN_APPFW_API ConfigItem {
      * @brief Sets the read-only flag.
      *
      * @param on true to disable editing.
+     * @return The item itself, for chaining.
      */
     ConfigItem& readOnly(bool on);
 

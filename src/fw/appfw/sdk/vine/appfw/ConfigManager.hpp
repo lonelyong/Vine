@@ -43,6 +43,8 @@ class VN_APPFW_API ConfigChangedEventArgs : public EventArgs {
  * @note Typed accessors keep the get/set prefix (getString/getInt/setString/...):
  * the bare type names (int/bool/double) are keywords and cannot be method names,
  * and the getter/setter pair shares the key parameter.
+ * @note This is a concrete manager, not a base class: it has no virtual member and no override point, so a host that
+ * wants different storage behaviour composes it instead of deriving from it.
  * @note Scalar getters return the stored value, or the matching ConfigItem
  * default registered by this manager's Application. The no-fallback overload
  * returns std::nullopt when neither exists; the explicit-fallback overload
@@ -68,7 +70,7 @@ class VN_APPFW_API ConfigChangedEventArgs : public EventArgs {
 class VN_APPFW_API ConfigManager {
   public:
     ConfigManager();
-    virtual ~ConfigManager();
+    ~ConfigManager();
 
   public:
     /// Config change event: fired only by a set*/remove/clear/loadJson that

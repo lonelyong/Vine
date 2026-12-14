@@ -227,12 +227,12 @@ const std::vector<ConfigChoice>& ConfigItem::choices() const
     return d->choices;
 }
 
-bool ConfigItem::readOnly() const
+bool ConfigItem::isReadOnly() const
 {
     return d->read_only;
 }
 
-bool ConfigItem::restartRequired() const
+bool ConfigItem::isRestartRequired() const
 {
     return d->restart_required;
 }
@@ -365,7 +365,7 @@ ConfigItem& ConfigItem::range(double min, double max)
     }
     d->min_value = min;
     d->max_value = max;
-    d->step_value.reset(); // re-ranging resets the step to the default 1.0
+    // One setter does not clear another's: the step configured with step() stays in effect (the header says so).
     return *this;
 }
 

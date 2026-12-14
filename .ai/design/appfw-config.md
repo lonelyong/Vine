@@ -18,7 +18,7 @@ Mixing them in one layer lets plugin registration, host reads and writes, and UI
 - The value layer, `ConfigManager`: key → value, thread-safe, with change notification.
 - The description layer, `ConfigRegistry`: `ConfigCategory → ConfigGroup → ConfigItem`, with keys unique across the tree.
 - The view layer, `gui::ConfigWindow`: builds editors from the description tree, with values from `ConfigManager`.
-- The policy that needs a restart travels with the `ConfigItem` (`restartRequired()`); "is there a change waiting to take effect now" belongs to this run
+- The policy that needs a restart travels with the `ConfigItem` (`isRestartRequired()`); "is there a change waiting to take effect now" belongs to this run
   (`Application::pendingRestartKeys()`).
 
 ### 1.3 Non-goals
@@ -71,7 +71,7 @@ when a value really changes, and an empty key means "the whole configuration cha
 
 ### 2.4 Configuration that needs a restart: the policy is in the description layer, the state in the run layer (G1, G4, G7, G11)
 
-- **Policy and state**: `restartRequired()` declares that a key is read only at startup, and the module that registers it must honour that; `pendingRestartKeys()` compares
+- **Policy and state**: `isRestartRequired()` declares that a key is read only at startup, and the module that registers it must honour that; `pendingRestartKeys()` compares
   the startup snapshot with the current stored values.
 - **Boundary and trade-off** (G1, G4, G7): a policy is not run-time state; an edit writes the new value at once, the effect stays the old one until the restart, the window
   says so in its hints, and no draft layer is introduced.
@@ -88,7 +88,7 @@ when a value really changes, and an empty key means "the whole configuration cha
 | F3 | Save / load | `QSaveFile` atomic write; loading JSON replaces everything | landed |
 | F4 | The description tree | the `ConfigRegistry` tree, unique keys, the owner cache | landed |
 | F5 | The configuration window | a snapshot + key pairing + the generic unset / required handling + no clamping without a declared range | landed |
-| F6 | Configuration that needs a restart | `restartRequired()` declares the policy; `pendingRestartKeys()` gives the state; a per-row hint + a top bar in the window | landed |
+| F6 | Configuration that needs a restart | `isRestartRequired()` declares the policy; `pendingRestartKeys()` gives the state; a per-row hint + a top bar in the window | landed |
 | F7 | String constraints | a String item may declare a whole-string regular expression and a grapheme length range; the window writes valid edits only | landed |
 
 ### 3.1.1 F1 Value storage
@@ -137,7 +137,7 @@ when a value really changes, and an empty key means "the whole configuration cha
 
 ### 3.1.6 F6 Configuration that needs a restart
 
-- **Behaviour**: an item with `restartRequired()` gets a "(takes effect after a restart)" hint after its row label; when `pendingRestartKeys()` is non-empty the window shows
+- **Behaviour**: an item with `isRestartRequired()` gets a "(takes effect after a restart)" hint after its row label; when `pendingRestartKeys()` is non-empty the window shows
   a "some changes need a restart to take effect" bar at the top.
 - **Constraints** (C6): the state lives on `Application` only and the window asks it every time — two windows give the same answer, and a window opened later still knows
   what was changed earlier.
@@ -186,7 +186,7 @@ when a value really changes, and an empty key means "the whole configuration cha
 | --- | --- | --- |
 | fluent builder / `required()` / `isRequired()` / typed validators | the item's description and constraints; required holds for every type | the full contract is in `ConfigItem.hpp` |
 | `regularExpression()` / `lengthRange()` / `isValidString()` | declare and validate String editing constraints | length in Unicode grapheme clusters; not extended into the value layer |
-| `restartRequired()` / `restartRequired(bool)` | declare / read the restart policy | the same shape as `readOnly()` |
+| `isRestartRequired()` / `restartRequired(bool)` | declare / read the restart policy | the same shape as `isReadOnly()` / `readOnly(bool)` |
 | `gui::ConfigWindow` | builds editors from the description tree | a snapshot + key pairing |
 | `Application::pendingRestartKeys()` | the keys with a policy whose value differs from the startup snapshot | the state belongs to this run |
 | `ConfigSnapshot::divergedKeys()` | how two sets of values differ over given keys | compares two snapshots |

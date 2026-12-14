@@ -75,7 +75,7 @@ class SubscriptionState {
   public:
     using Handler = std::function<void(const std::shared_ptr<const Object>&)>;
 
-    SubscriptionState(std::size_t id, Handler handler, SubscriptionThreadMode mode, String tag)
+    SubscriptionState(std::uint64_t id, Handler handler, SubscriptionThreadMode mode, String tag)
       : id_(id)
       , handler_(std::move(handler))
       , mode_(mode)
@@ -85,7 +85,7 @@ class SubscriptionState {
     /**
      * @brief Unique within the subscription's channel, i.e. within one event type.
      */
-    std::size_t id() const noexcept
+    std::uint64_t id() const noexcept
     {
         return id_;
     }
@@ -122,7 +122,7 @@ class SubscriptionState {
     }
 
   private:
-    const std::size_t            id_;
+    const std::uint64_t            id_;
     const Handler                handler_;
     const SubscriptionThreadMode mode_;
     const String                 tag_;
@@ -396,7 +396,7 @@ class EventChannel {
     void reap(std::vector<std::shared_ptr<SubscriptionState>>& garbage);
 
     std::vector<std::shared_ptr<SubscriptionState>> handlers_;
-    std::size_t                                     last_id_ = 0;
+    std::uint64_t                                   last_id_ = 0;
     mutable std::mutex                              mutex_;
 };
 
@@ -949,7 +949,7 @@ bool EventBus::shutdownGracefully(std::chrono::milliseconds timeout)
     return drained;
 }
 
-bool EventBus::isShutDown() const noexcept
+bool EventBus::isShutdown() const noexcept
 {
     return d->gate.isStopping();
 }

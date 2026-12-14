@@ -143,7 +143,7 @@ The public class keeps no state beyond the pimpl and the injected marshaller: `E
 | `unsubscribe(subscription)` | cancels calls that have not started | does not wait for in-flight calls |
 | `shutdown()` | stops admission, drops queued deliveries | does not wait |
 | `shutdownGracefully(timeout)` | waits for in-flight calls + pumps the queue | returns whether draining completed |
-| `isShutDown()` / `pendingDeliveryCount()` | queries | — |
+| `isShutdown()` / `pendingDeliveryCount()` | queries | — |
 | `setErrorHandler(...)` | exception observation | called outside locks |
 
 ### 4.2 `Subscription` / `EventBusError`
@@ -224,7 +224,7 @@ The public class keeps no state beyond the pimpl and the injected marshaller: `E
 | T1 | subscribe / cancel / RAII / move / concurrent churn | `SubscriptionUnsubscribesOnDestruction`, `MoveTransfersOwnership`, `PublishingWhileSubscriptionsChurn` |
 | T2 | polymorphism / interface planned order | `PolymorphicDispatch`, `MultiInterfaceVisitOrderAndDedup` |
 | T3 | queueing / event lifetime / the queued mode | `MainModeQueuesDelivery`, `ShutdownReleasesPendingEvent`, `BusDestroyedBeforeQueuedDeliveryIsDropped`, `AutoModeOffMainKeepsItsQueuedMode` |
-| T4 | shutdown / admission | `GracefulShutdownWaitsForPublishingThread`, `GracefulResultAfterPlainShutdownDoesNotClaimDrainedWork`, `IsShutDownTurnsTrueWhileAGracefulStopDrains`, `SecondShutdownWaitsForTheStopInProgress` |
+| T4 | shutdown / admission | `GracefulShutdownWaitsForPublishingThread`, `GracefulResultAfterPlainShutdownDoesNotClaimDrainedWork`, `IsShutdownTurnsTrueWhileAGracefulStopDrains`, `SecondShutdownWaitsForTheStopInProgress` |
 | T5 | exception observation (standard and non-standard) | `SubscriberExceptionIsContained`, `ErrorHandlerReportsSubscriptionTag`, `ErrorHandlerReceivesNonStandardException` |
 | T6 | the ASan gate | `scripts/asan_check.sh` (`EventBusTest.*`) |
 

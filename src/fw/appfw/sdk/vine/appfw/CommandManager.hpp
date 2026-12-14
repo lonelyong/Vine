@@ -537,7 +537,7 @@ class VN_APPFW_API CommandManager {
      *
      * @return The chain's stack size; 0 when no chain is current.
      */
-    int runningCount() const;
+    std::size_t runningCount() const;
 
     /**
      * @brief Requests cancellation of the current command chain.
@@ -652,7 +652,7 @@ class VN_APPFW_API CommandManager {
      *
      * @return History size.
      */
-    int historyCount() const;
+    std::size_t historyCount() const;
 
     /**
      * @brief Returns the execution recorded at the given history index.
@@ -661,10 +661,10 @@ class VN_APPFW_API CommandManager {
      * snapshot (name, meta class and result), safe to keep after the manager or
      * the command is gone.
      *
-     * @param index History index.
+     * @param index History index; an index past the end answers std::nullopt.
      * @return The recorded execution, or std::nullopt when out of range.
      */
-    std::optional<CommandHistoryEntry> historyAt(int index) const;
+    std::optional<CommandHistoryEntry> historyAt(std::size_t index) const;
 
     /**
      * @brief Clears the execution history.
@@ -690,12 +690,13 @@ class VN_APPFW_API CommandManager {
      *
      * @param command_class Meta class of the command.
      * @param name Unique name used to start the command; must not be empty.
-     * @param factory Factory creating a new command instance; must not be empty.
+     * @param factory Factory creating a new command instance; must not be empty. The manager owns the instance it
+     *        answers, which is why the factory returns a std::unique_ptr rather than a bare pointer.
      * @return true if registered, false when the name is empty, the factory is
      *         empty, the product excludes the name, the name is already a command or an alias, or the command's
      *         declaration fails validation.
      */
-    bool registerCommand(TypeId command_class, String name, std::function<Command*()> factory);
+    bool registerCommand(TypeId command_class, String name, std::function<std::unique_ptr<Command>()> factory);
 
     /**
      * @brief Registers a default-constructible command type by name.
@@ -714,7 +715,7 @@ class VN_APPFW_API CommandManager {
         static_assert(std::is_base_of_v<Command, T>, "T must derive from Command");
         static_assert(std::is_default_constructible_v<T>,
                       "registerCommand<T> builds instances through the default constructor; use the factory overload otherwise");
-        return registerCommand(T::desc(), std::move(name), [] { return new T; });
+        return registerCommand(T::desc(), std::move(name), [] { return std::make_unique<T>(); });
     }
 
     /**
@@ -1221,8 +1222,8 @@ class VN_APPFW_API CommandManager {
      */
     struct RegisteredCommandSnapshot
     {
-        /// Factory creating a fresh instance; never empty.
-        std::function<Command*()> factory;
+        /// Factory creating a fresh instance; never empty. The manager owns what it answers.
+        std::function<std::unique_ptr<Command>()> factory;
 
         /// false while the user disabled the command.
         bool enabled = false;

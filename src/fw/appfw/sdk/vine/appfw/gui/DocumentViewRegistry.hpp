@@ -30,8 +30,8 @@ class DocumentView;
  * instance to two documents would give them one camera, one selection and one owner). A type with no registration simply
  * cannot be shown - the host says so where the document would have been instead of pretending.
  *
- * OWNERSHIP: the factory answers a NEW view whose ownership passes to the registry, and the registry hands it to the
- * caller of create() as a `std::unique_ptr`, so a failed or discarded create cannot leak it (`G4`, `G10`).
+ * OWNERSHIP: the factory answers a NEW view as a `std::unique_ptr`, and the registry hands it to the caller of
+ * create() as the same `std::unique_ptr`, so a failed or discarded create cannot leak it (`G4`, `G10`).
  *
  * ONE REGISTRATION PER TYPE, FIRST WINS: a second registration under a taken id is refused and the factory already
  * stored keeps answering. With two plugins registering the same type, which one wins is therefore their load order;
@@ -44,8 +44,8 @@ class DocumentView;
  */
 class VN_APPFW_API DocumentViewRegistry {
   public:
-    /// Builds a new view for one document; ownership of the returned view passes to the registry.
-    using ViewFactory = std::function<DocumentView*(Document&)>;
+    /// Builds a new view for one document; the registry owns what the factory answers.
+    using ViewFactory = std::function<std::unique_ptr<DocumentView>(Document&)>;
 
   public:
     DocumentViewRegistry();

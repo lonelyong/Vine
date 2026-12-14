@@ -262,7 +262,7 @@ bool installTestDocument(fw::Application& app, bool has_source, bool save_succee
     fw::DocumentTypeRegistration registration;
     registration.type_id = u8"test_document";
     registration.create  = [has_source, save_succeeds, dirty, &save_calls](const vn::appfw::CommandArguments&) {
-        return new TestDocument(has_source, save_succeeds, dirty, &save_calls);
+        return std::make_unique<TestDocument>(has_source, save_succeeds, dirty, &save_calls);
     };
     if (!app.documentManager()->registerType(registration)) {
         return false;
@@ -332,7 +332,7 @@ bool installSaveAsDocument(fw::Application& app, const std::vector<vn::String>& 
     fw::DocumentTypeRegistration registration;
     registration.type_id = u8"save_as_document";
     registration.create  = [extensions, &save_as_calls](const vn::appfw::CommandArguments&) {
-        return new SaveAsDocument(extensions, &save_as_calls);
+        return std::make_unique<SaveAsDocument>(extensions, &save_as_calls);
     };
     if (!app.documentManager()->registerType(registration)) {
         return false;

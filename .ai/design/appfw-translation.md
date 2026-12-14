@@ -88,7 +88,7 @@ Supporting another language otherwise means editing the source.
 
 - What: the language is fixed at startup; changing it means changing `general.language` and restarting.
 - Why: a run-time switch requires every widget to reset its text on `QEvent::LanguageChange` (appfw has dozens of controls that write their text in the constructor, plus the upstream SARibbon and DockingPanes controls), at a cost and risk far above the benefit.
-- Boundary: not switching at run time **is a product decision**, not a gap. The language item therefore declares `restartRequired()`, the configuration window says "takes effect after a restart", and `Application::pendingRestartKeys()` answers "is a restart pending right now" (`appfw-config.md` F6).
+- Boundary: not switching at run time **is a product decision**, not a gap. The language item therefore declares `isRestartRequired()`, the configuration window says "takes effect after a restart", and `Application::pendingRestartKeys()` answers "is a restart pending right now" (`appfw-config.md` F6).
 
 ### 2.9 The lower-level user surface: unchanged for now, text injected later (G8, G2, G10)
 

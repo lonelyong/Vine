@@ -499,8 +499,9 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
  * - Every call builds a NEW view with its own render control: one document, one view, its own resources.
  *
  * @param document The document to present.
- * @return The new view (owned by the host), or null.
+ * @return The new view, held by the caller through the returned pointer; empty when the document is not a
+ *         `RoboticsDocument`.
  */
-vn::appfw::gui::DocumentView* createSceneRenderView(vn::appfw::Document& document);
+std::unique_ptr<vn::appfw::gui::DocumentView> createSceneRenderView(vn::appfw::Document& document);
 
 } // namespace robotstudio

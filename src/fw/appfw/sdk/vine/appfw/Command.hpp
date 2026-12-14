@@ -19,6 +19,7 @@
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/OperationProgress.hpp>
 #include <vine/async/Task.hpp>
+#include <vine/raw_ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -356,7 +357,7 @@ class VN_APPFW_API CommandExecutionContext {
      *
      * @return The hosting Application, borrowed; it outlives the execution.
      */
-    virtual Application* application() const = 0;
+    virtual raw_ptr<Application> application() const = 0;
 
     /**
      * @brief Returns the cancellation token for this execution.
@@ -620,7 +621,7 @@ class VN_APPFW_API Command : public Object {
      * @brief Default-constructs a command.
      *
      * Required so commands can be created through the registered factory
-     * (registerCommand<T> instantiates T with new T).
+     * (registerCommand<T> instantiates T with std::make_unique<T>()).
      */
     Command() = default;
 

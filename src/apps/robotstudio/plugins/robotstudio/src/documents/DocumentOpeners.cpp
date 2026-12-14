@@ -27,42 +27,42 @@ vn::String displayNameOf(const std::filesystem::path& path)
 
 } // namespace
 
-vn::appfw::Document* openDeviceFilePayload(const DeviceFilePayload& payload)
+std::unique_ptr<vn::appfw::Document> openDeviceFilePayload(const DeviceFilePayload& payload)
 {
     robotstudio::kit::DeviceReadResult read = robotstudio::kit::readDeviceFile(payload.path);
     if (read.device == nullptr) {
         VN_LOGW("robotstudio: could not open a device: {}", read.reason.as_std_str());
         return nullptr;
     }
-    return new DeviceDocument(displayNameOf(payload.path), vn::appfw::fileSource(payload.path),
-                              std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device)));
+    return std::make_unique<DeviceDocument>(displayNameOf(payload.path), vn::appfw::fileSource(payload.path),
+                                            std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device)));
 }
 
-vn::appfw::Document* openLoadedDevicePayload(const LoadedDevicePayload& payload)
+std::unique_ptr<vn::appfw::Document> openLoadedDevicePayload(const LoadedDevicePayload& payload)
 {
     if (payload.device == nullptr) {
         return nullptr;
     }
-    return new DeviceDocument(payload.display_name, payload.source, payload.device);
+    return std::make_unique<DeviceDocument>(payload.display_name, payload.source, payload.device);
 }
 
-vn::appfw::Document* openWorkcellFilePayload(const WorkcellFilePayload& payload)
+std::unique_ptr<vn::appfw::Document> openWorkcellFilePayload(const WorkcellFilePayload& payload)
 {
     robotstudio::kit::WorkcellReadResult read = robotstudio::kit::readWorkcellFile(payload.path);
     if (read.workcell == nullptr) {
         VN_LOGW("robotstudio: could not open a workcell: {}", read.reason.as_std_str());
         return nullptr;
     }
-    return new WorkcellDocument(displayNameOf(payload.path), vn::appfw::fileSource(payload.path),
-                                std::shared_ptr<vn::robotics::workcell::Workcell>(std::move(read.workcell)));
+    return std::make_unique<WorkcellDocument>(displayNameOf(payload.path), vn::appfw::fileSource(payload.path),
+                                              std::shared_ptr<vn::robotics::workcell::Workcell>(std::move(read.workcell)));
 }
 
-vn::appfw::Document* openLoadedWorkcellPayload(const LoadedWorkcellPayload& payload)
+std::unique_ptr<vn::appfw::Document> openLoadedWorkcellPayload(const LoadedWorkcellPayload& payload)
 {
     if (payload.workcell == nullptr) {
         return nullptr;
     }
-    return new WorkcellDocument(payload.display_name, payload.source, payload.workcell);
+    return std::make_unique<WorkcellDocument>(payload.display_name, payload.source, payload.workcell);
 }
 
 } // namespace robotstudio

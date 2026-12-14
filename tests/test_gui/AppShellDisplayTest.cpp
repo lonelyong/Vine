@@ -73,8 +73,8 @@ bool registerModelOpener(vn::appfw::DocumentManager& documents)
 {
     return documents.registerOpener<DisplayMeshPayload>({
       .type_id = kModelType,
-      .open    = [](const DisplayMeshPayload& payload) -> vn::appfw::Document* {
-          return new meshstudio::ModelDocument(payload.name, payload.mesh);
+      .open    = [](const DisplayMeshPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          return std::make_unique<meshstudio::ModelDocument>(payload.name, payload.mesh);
       },
     });
 }

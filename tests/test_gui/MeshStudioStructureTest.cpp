@@ -107,8 +107,8 @@ vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents)
     EXPECT_TRUE(documents.registerType(registration));
     EXPECT_TRUE(documents.registerOpener<StructureTreePayload>({
       .type_id = kModelType,
-      .open    = [](const StructureTreePayload& payload) -> vn::appfw::Document* {
-          return new meshstudio::ModelDocument(payload.name, vn::intrusive_ptr<vn::models::Model>(payload.model));
+      .open    = [](const StructureTreePayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          return std::make_unique<meshstudio::ModelDocument>(payload.name, vn::intrusive_ptr<vn::models::Model>(payload.model));
       },
     }));
 

@@ -42,7 +42,7 @@ enum class SubscriptionThreadMode : std::uint8_t
  */
 struct EventBusError {
     const vn::Type*        event_type    = nullptr;                    // Runtime type of the event being delivered.
-    std::size_t            subscriber_id = 0;                          // Id of the subscription that threw; unique per event type.
+    std::uint64_t          subscriber_id = 0;                          // Id of the subscription that threw; unique per event type.
     String                 tag;                                        // Label the subscriber passed to subscribe(), empty when it passed none.
     std::exception_ptr     error;                                      // Rethrowable, whatever was thrown: a non-standard one rethrows as its own type.
     SubscriptionThreadMode mode     = SubscriptionThreadMode::Current; // Thread mode of that subscription.
@@ -316,7 +316,7 @@ class VN_APPFW_API EventBus {
      * @return true from the moment the stop begins, i.e. already while a graceful
      *         stop is still draining: admission is refused from that point on.
      */
-    bool isShutDown() const noexcept;
+    bool isShutdown() const noexcept;
 
     /**
      * @brief Installs the handler called when a subscriber throws.

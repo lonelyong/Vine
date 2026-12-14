@@ -105,7 +105,7 @@ TEST_F(CommandPolicyTest, AnExcludedCommandIsNotRegistered)
     int factory_calls = 0;
     EXPECT_FALSE(manager->registerCommand(PolicyProbeCommand::desc(), u8"policy_probe", [&factory_calls] {
         ++factory_calls;
-        return new PolicyProbeCommand();
+        return std::make_unique<PolicyProbeCommand>();
     }));
     EXPECT_EQ(factory_calls, 0) << "the product excludes the name before the factory runs";
     EXPECT_FALSE(manager->isRegistered(u8"policy_probe"));
@@ -208,7 +208,7 @@ TEST_F(CommandPolicyTest, ACommandCannotTakeAnAliasSpelling)
     int factory_calls = 0;
     EXPECT_FALSE(manager->registerCommand(PolicyProbeCommand::desc(), u8"policy_probe_alias", [&factory_calls] {
         ++factory_calls;
-        return new PolicyProbeCommand();
+        return std::make_unique<PolicyProbeCommand>();
     }));
     EXPECT_EQ(factory_calls, 0) << "the name is refused before the factory runs";
     EXPECT_FALSE(manager->isRegistered(u8"policy_probe_alias"));

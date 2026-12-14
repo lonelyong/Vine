@@ -1022,7 +1022,7 @@ vn::appfw::Document* createGateDocument(const char8_t* type_id)
     auto* documents = GuiEnv::app->documentManager();
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id = type_id;
-    registration.create  = [type_id](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(type_id); };
+    registration.create  = [type_id](const vn::appfw::CommandArguments&) { return std::make_unique<RibbonStateDocument>(type_id); };
     documents->registerType(registration);
     return documents->create(type_id);
 }
@@ -1716,15 +1716,15 @@ TEST_F(GuiTest, RibbonItemsFollowTheResolvedTarget)
     // 共享的管理器不会注销文档类型：重复登记返回 false 不是错误，用例只要求"这个 id 可用"。
     vn::appfw::DocumentTypeRegistration with_view;
     with_view.type_id = kRibbonStateTypeWithView;
-    with_view.create  = [](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(kRibbonStateTypeWithView); };
+    with_view.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<RibbonStateDocument>(kRibbonStateTypeWithView); };
     documents->registerType(with_view);
 
     vn::appfw::DocumentTypeRegistration blind;
     blind.type_id = kRibbonStateTypeBlind;
-    blind.create  = [](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(kRibbonStateTypeBlind); };
+    blind.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<RibbonStateDocument>(kRibbonStateTypeBlind); };
     documents->registerType(blind);
 
-    views->registerView(kRibbonStateTypeWithView, [](vn::appfw::Document& document) { return new RibbonProbeView(document); });
+    views->registerView(kRibbonStateTypeWithView, [](vn::appfw::Document& document) { return std::make_unique<RibbonProbeView>(document); });
 
     const vn::String needs_document(u8"needs_document");
     const vn::String needs_view(u8"needs_view");
@@ -1956,12 +1956,12 @@ TEST_F(GuiTest, ACommandItemStatesHowARefusalIsPresented)
     // 共享的管理器不会注销类型：重复登记不是错误。
     vn::appfw::DocumentTypeRegistration other_type;
     other_type.type_id = kRibbonStateTypeWithView;
-    other_type.create  = [](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(kRibbonStateTypeWithView); };
+    other_type.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<RibbonStateDocument>(kRibbonStateTypeWithView); };
     documents->registerType(other_type);
 
     vn::appfw::DocumentTypeRegistration bound_type;
     bound_type.type_id = kRibbonStateTypeBlind;
-    bound_type.create  = [](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(kRibbonStateTypeBlind); };
+    bound_type.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<RibbonStateDocument>(kRibbonStateTypeBlind); };
     documents->registerType(bound_type);
 
     const vn::String name(u8"type_bound");
@@ -1973,9 +1973,9 @@ TEST_F(GuiTest, ACommandItemStatesHowARefusalIsPresented)
     ASSERT_NE(docks, nullptr);
     guifw::DocumentViewRegistry views;
     views.registerView(kRibbonStateTypeWithView,
-                       [](vn::appfw::Document& document) { return new RibbonProbeView(document); });
+                       [](vn::appfw::Document& document) { return std::make_unique<RibbonProbeView>(document); });
     views.registerView(kRibbonStateTypeBlind,
-                       [](vn::appfw::Document& document) { return new RibbonProbeView(document); });
+                       [](vn::appfw::Document& document) { return std::make_unique<RibbonProbeView>(document); });
     guifw::CentralDocumentHost host(*documents, views, *docks);
 
     // 三个组、各一个条目：同一个命令，三种呈现方式。组的"有没有东西可显示"就是它那一个条目的答案。
@@ -2054,7 +2054,7 @@ TEST_F(GuiTest, CurrentDocumentChangeReasksTheDynamicAvailability)
 
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id = kRibbonStateTypeBlind;
-    registration.create  = [](const vn::appfw::CommandArguments&) { return new RibbonStateDocument(kRibbonStateTypeBlind); };
+    registration.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<RibbonStateDocument>(kRibbonStateTypeBlind); };
     documents->registerType(registration); // 重复登记不是错误：共享的管理器不注销类型
 
     const vn::String name(u8"dynamic_availability");
@@ -7968,7 +7968,7 @@ TEST_F(GuiTest, CommandManager_HistoryRecordsValueSnapshots)
 
     // 越界返回 nullopt（旧实现返回 nullptr，调用方无从区分“越界”与“命令已销毁”）。
     EXPECT_FALSE(cm->historyAt(1).has_value());
-    EXPECT_FALSE(cm->historyAt(-1).has_value());
+    EXPECT_FALSE(cm->historyAt(999999).has_value()) << "past the end is the only out-of-range index an unsigned API can name";
 
     // 记录与命令生命周期解耦：取消注册后仍可读。
     cm->unregisterCommand(name);
@@ -8023,7 +8023,7 @@ TEST_F(GuiTest, CommandManager_ExclusiveTakesOverRunningChain)
     cm->unregisterCommand(victim_name);
     cm->unregisterCommand(taker_name);
     ASSERT_TRUE(cm->registerCommand(CancellableSleepCommand::desc(), victim_name, [victim_name] {
-        return new CancellableSleepCommand(victim_name, std::chrono::milliseconds(300));
+        return std::make_unique<CancellableSleepCommand>(victim_name, std::chrono::milliseconds(300));
     }));
     ASSERT_TRUE(cm->registerCommand<ExclusiveTakeOverCommand>(taker_name));
     ExclusiveTakeOverCommand::s_ran = false;
@@ -8121,9 +8121,9 @@ TEST_F(GuiTest, CommandManager_CancelCurrentStopsOnlyForegroundChain)
     cm->unregisterCommand(name_a);
     cm->unregisterCommand(name_b);
     ASSERT_TRUE(
-        cm->registerCommand(CancellableSleepCommand::desc(), name_a, [name_a] { return new CancellableSleepCommand(name_a, std::chrono::milliseconds(300)); }));
+        cm->registerCommand(CancellableSleepCommand::desc(), name_a, [name_a] { return std::make_unique<CancellableSleepCommand>(name_a, std::chrono::milliseconds(300)); }));
     ASSERT_TRUE(
-        cm->registerCommand(CancellableSleepCommand::desc(), name_b, [name_b] { return new CancellableSleepCommand(name_b, std::chrono::milliseconds(300)); }));
+        cm->registerCommand(CancellableSleepCommand::desc(), name_b, [name_b] { return std::make_unique<CancellableSleepCommand>(name_b, std::chrono::milliseconds(300)); }));
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 
@@ -8177,14 +8177,14 @@ TEST_F(GuiTest, CommandManager_RegisterValidatesAndCachesMetadata)
     cm->unregisterCommand(name);
 
     // 空名与空工厂被拒绝，不会留下不可用的注册项。
-    EXPECT_FALSE(cm->registerCommand(DummyCommand::desc(), vn::String{}, [] { return new DummyCommand; }));
-    EXPECT_FALSE(cm->registerCommand(DummyCommand::desc(), name, std::function<vn::appfw::Command*()>{}));
+    EXPECT_FALSE(cm->registerCommand(DummyCommand::desc(), vn::String{}, [] { return std::make_unique<DummyCommand>(); }));
+    EXPECT_FALSE(cm->registerCommand(DummyCommand::desc(), name, std::function<std::unique_ptr<vn::appfw::Command>()>{}));
     EXPECT_FALSE(cm->isRegistered(name));
 
     std::atomic<int> instantiations{ 0 };
     const auto       factory = [&instantiations] {
         ++instantiations;
-        return new DummyCommand;
+        return std::make_unique<DummyCommand>();
     };
 
     ASSERT_TRUE(cm->registerCommand(DummyCommand::desc(), name, factory));
@@ -8255,7 +8255,7 @@ TEST_F(GuiTest, CommandManager_DisableIsAFlagAndIsPersisted)
     const auto name = vn::String(u8"disableProbe");
     cm->unregisterCommand(name);
     ASSERT_TRUE(cm->setCommandEnabled(name, true)) << "先清掉可能残留的偏好";
-    ASSERT_TRUE(cm->registerCommand(DummyCommand::desc(), name, [] { return new DummyCommand; }));
+    ASSERT_TRUE(cm->registerCommand(DummyCommand::desc(), name, [] { return std::make_unique<DummyCommand>(); }));
     ASSERT_TRUE(cm->registerAlias(vn::String(u8"disableProbeAlias"), name));
 
     // 禁用：仍是注册项、仍在列表里（enabled=false），但不可执行。
@@ -8280,7 +8280,7 @@ TEST_F(GuiTest, CommandManager_DisableIsAFlagAndIsPersisted)
 
     // 重启模拟：注销后重新注册（插件每次启动都会重新注册），标记仍在。
     cm->unregisterCommand(name);
-    ASSERT_TRUE(cm->registerCommand(DummyCommand::desc(), name, [] { return new DummyCommand; }));
+    ASSERT_TRUE(cm->registerCommand(DummyCommand::desc(), name, [] { return std::make_unique<DummyCommand>(); }));
     EXPECT_FALSE(cm->isCommandEnabled(name)) << "重新注册的命令应带着禁用偏好回来";
 
     // 启用后立刻恢复执行，并从偏好里移除。
@@ -8306,7 +8306,7 @@ TEST_F(GuiTest, CommandManager_DisableBlocksCallerSuppliedInstance)
     const auto name = vn::String(u8"dummy");
     cm->unregisterCommand(name);
     ASSERT_TRUE(cm->setCommandEnabled(name, true));
-    ASSERT_TRUE(cm->registerCommand(DummyCommand::desc(), name, [] { return new DummyCommand; }));
+    ASSERT_TRUE(cm->registerCommand(DummyCommand::desc(), name, [] { return std::make_unique<DummyCommand>(); }));
 
     EXPECT_EQ(cm->executeCommandAndWait(new DummyCommand).status(), vn::appfw::CommandStatus::Success);
 
@@ -8331,7 +8331,7 @@ TEST_F(GuiTest, CommandManager_NullFactoryIsTolerated)
 
     const auto name = vn::String(u8"brokenFactory");
     cm->unregisterCommand(name);
-    ASSERT_TRUE(cm->registerCommand(DummyCommand::desc(), name, [] { return static_cast<vn::appfw::Command*>(nullptr); }));
+    ASSERT_TRUE(cm->registerCommand(DummyCommand::desc(), name, [] { return std::unique_ptr<vn::appfw::Command>(); }));
     EXPECT_TRUE(cm->isRegistered(name));
 
     const auto infos = cm->commandInfos();
@@ -9035,9 +9035,9 @@ TEST_F(GuiTest, CommandManager_HistoryIsBounded)
     ASSERT_TRUE(cm->registerCommand<DummyCommand>(name));
     cm->clearHistory();
 
-    const auto cap   = static_cast<int>(vn::appfw::CommandManager::maxHistoryEntries());
+    const auto cap   = vn::appfw::CommandManager::maxHistoryEntries();
     const auto total = cap + 3;
-    for (int i = 0; i < total; ++i) {
+    for (std::size_t i = 0; i < total; ++i) {
         ASSERT_EQ(cm->executeCommandAndWait(name).status(), vn::appfw::CommandStatus::Success);
     }
 
@@ -9103,7 +9103,7 @@ TEST_F(GuiTest, CommandManager_ThrowingFactoryDoesNotEscape)
     const auto name = vn::String(u8"throwingFactory");
     cm->unregisterCommand(name);
 
-    const auto factory = []() -> vn::appfw::Command* { throw std::runtime_error("factory boom"); };
+    const auto factory = []() -> std::unique_ptr<vn::appfw::Command> { throw std::runtime_error("factory boom"); };
     EXPECT_NO_THROW(EXPECT_TRUE(cm->registerCommand(DummyCommand::desc(), name, factory)));
     EXPECT_TRUE(cm->isRegistered(name));
 
@@ -9136,10 +9136,10 @@ TEST_F(GuiTest, CommandManager_CancelAllReachesBackgroundChains)
     cm->unregisterCommand(name_b);
     // A 睡很久，保证它在 B 结束后仍然活着；B 短，取消后很快落定。
     ASSERT_TRUE(cm->registerCommand(CancellableSleepCommand::desc(), name_a, [name_a] {
-        return new CancellableSleepCommand(name_a, std::chrono::milliseconds(3000));
+        return std::make_unique<CancellableSleepCommand>(name_a, std::chrono::milliseconds(3000));
     }));
     ASSERT_TRUE(
-        cm->registerCommand(CancellableSleepCommand::desc(), name_b, [name_b] { return new CancellableSleepCommand(name_b, std::chrono::milliseconds(200)); }));
+        cm->registerCommand(CancellableSleepCommand::desc(), name_b, [name_b] { return std::make_unique<CancellableSleepCommand>(name_b, std::chrono::milliseconds(200)); }));
     cm->clearHistory();
 
     // detached 启动 ⇒ 两者都是独立链，B 后启动成为前台。
@@ -9191,7 +9191,7 @@ TEST_F(GuiTest, CommandManager_NestedCancelledChildIsReported)
     cm->unregisterCommand(child);
     ASSERT_TRUE(cm->registerCommand<NestingCancellableParentCommand>(parent));
     ASSERT_TRUE(
-        cm->registerCommand(CancellableSleepCommand::desc(), child, [child] { return new CancellableSleepCommand(child, std::chrono::milliseconds(5000)); }));
+        cm->registerCommand(CancellableSleepCommand::desc(), child, [child] { return std::make_unique<CancellableSleepCommand>(child, std::chrono::milliseconds(5000)); }));
     cm->clearHistory();
 
     std::atomic<int> child_executing{ 0 };
@@ -9259,7 +9259,7 @@ TEST_F(GuiTest, CommandManager_ExclusiveStopsEveryLiveChain)
     cm->unregisterCommand(quick);
     cm->unregisterCommand(taker);
     ASSERT_TRUE(cm->registerCommand(CancellableSleepCommand::desc(), victim, [victim] {
-        return new CancellableSleepCommand(victim, std::chrono::milliseconds(3000));
+        return std::make_unique<CancellableSleepCommand>(victim, std::chrono::milliseconds(3000));
     }));
     ASSERT_TRUE(cm->registerCommand<DummyCommand>(quick));
     ASSERT_TRUE(cm->registerCommand<ExclusiveTakeOverCommand>(taker));
@@ -9349,7 +9349,7 @@ TEST_F(GuiTest, CommandManager_CancelAllAndWaitDrainsChains)
     const auto name = vn::String(u8"drainTarget");
     cm->unregisterCommand(name);
     ASSERT_TRUE(
-        cm->registerCommand(CancellableSleepCommand::desc(), name, [name] { return new CancellableSleepCommand(name, std::chrono::milliseconds(3000)); }));
+        cm->registerCommand(CancellableSleepCommand::desc(), name, [name] { return std::make_unique<CancellableSleepCommand>(name, std::chrono::milliseconds(3000)); }));
     cm->clearHistory();
 
     cm->executeDetached(name);
@@ -12176,40 +12176,40 @@ TEST(UserIOTest, PathCheckTable)
     const auto stl_only = vn::appfw::UserIO::FileReadOptions{ { u8".stl" } };
 
     // 后缀：大小写不敏感，"stl" / ".stl" / "*.stl" 三种写法等价，多段后缀也认。
-    EXPECT_TRUE(PathCheckProbe::check(pathText(stl), stl_only).ok);
-    EXPECT_TRUE(PathCheckProbe::check(pathText(upper), stl_only).ok);
-    EXPECT_TRUE(PathCheckProbe::check(pathText(stl), vn::appfw::UserIO::FileReadOptions{ { u8"stl" } }).ok);
-    EXPECT_TRUE(PathCheckProbe::check(pathText(stl), vn::appfw::UserIO::FileReadOptions{ { u8"*.stl" } }).ok);
-    EXPECT_TRUE(PathCheckProbe::check(pathText(multi), vn::appfw::UserIO::FileReadOptions{ { u8"tar.gz" } }).ok);
-    EXPECT_FALSE(PathCheckProbe::check(pathText(notes), stl_only).ok);
+    EXPECT_TRUE(PathCheckProbe::check(pathText(stl), stl_only).path.has_value());
+    EXPECT_TRUE(PathCheckProbe::check(pathText(upper), stl_only).path.has_value());
+    EXPECT_TRUE(PathCheckProbe::check(pathText(stl), vn::appfw::UserIO::FileReadOptions{ { u8"stl" } }).path.has_value());
+    EXPECT_TRUE(PathCheckProbe::check(pathText(stl), vn::appfw::UserIO::FileReadOptions{ { u8"*.stl" } }).path.has_value());
+    EXPECT_TRUE(PathCheckProbe::check(pathText(multi), vn::appfw::UserIO::FileReadOptions{ { u8"tar.gz" } }).path.has_value());
+    EXPECT_FALSE(PathCheckProbe::check(pathText(notes), stl_only).path.has_value());
     EXPECT_NE(PathCheckProbe::check(pathText(notes), stl_only).message.find(u8"后缀不支持"), vn::String::npos);
 
     // 空后缀列表 = 不限；存在性由 require_existing 决定（false 是"另存为"）。
-    EXPECT_TRUE(PathCheckProbe::check(pathText(notes), vn::appfw::UserIO::FileReadOptions{}).ok);
-    EXPECT_FALSE(PathCheckProbe::check(pathText(dir / "missing.stl"), vn::appfw::UserIO::FileReadOptions{}).ok);
+    EXPECT_TRUE(PathCheckProbe::check(pathText(notes), vn::appfw::UserIO::FileReadOptions{}).path.has_value());
+    EXPECT_FALSE(PathCheckProbe::check(pathText(dir / "missing.stl"), vn::appfw::UserIO::FileReadOptions{}).path.has_value());
 
     vn::appfw::UserIO::FileReadOptions save_as;
     save_as.require_existing = false;
     save_as.extensions       = { u8".stl" };
-    EXPECT_TRUE(PathCheckProbe::check(pathText(dir / "brand_new.stl"), save_as).ok);
-    EXPECT_FALSE(PathCheckProbe::check(pathText(dir / "brand_new.txt"), save_as).ok) << "名字仍要带对后缀";
-    EXPECT_FALSE(PathCheckProbe::check(pathText(dir), save_as).ok) << "已存在的目录不能当目标文件";
+    EXPECT_TRUE(PathCheckProbe::check(pathText(dir / "brand_new.stl"), save_as).path.has_value());
+    EXPECT_FALSE(PathCheckProbe::check(pathText(dir / "brand_new.txt"), save_as).path.has_value()) << "名字仍要带对后缀";
+    EXPECT_FALSE(PathCheckProbe::check(pathText(dir), save_as).path.has_value()) << "已存在的目录不能当目标文件";
 
     // 一层成对的引号（从文件管理器复制来的形态）剥掉；空文本有自己的原因，不当成"不存在"。
-    EXPECT_TRUE(PathCheckProbe::check(vn::String(u8"  \"") + pathText(stl) + u8"\"  ", stl_only).ok);
+    EXPECT_TRUE(PathCheckProbe::check(vn::String(u8"  \"") + pathText(stl) + u8"\"  ", stl_only).path.has_value());
     EXPECT_EQ(PathCheckProbe::check(vn::String(u8"   "), stl_only).message, vn::String(u8"请输入路径"));
 
     // 目录读是另一种提问：不吃后缀，但要求是目录。
-    EXPECT_TRUE(PathCheckProbe::check(pathText(dir), vn::appfw::UserIO::DirectoryReadOptions{}).ok);
+    EXPECT_TRUE(PathCheckProbe::check(pathText(dir), vn::appfw::UserIO::DirectoryReadOptions{}).path.has_value());
     EXPECT_NE(PathCheckProbe::check(pathText(stl), vn::appfw::UserIO::DirectoryReadOptions{}).message.find(u8"不是目录"), vn::String::npos);
     EXPECT_NE(PathCheckProbe::check(pathText(dir / "nope"), vn::appfw::UserIO::DirectoryReadOptions{}).message.find(u8"目录不存在"), vn::String::npos);
 
     // 多个：';' 切分、空段忽略、保序；一段坏则整条失败并指向那一段。
     const auto line = PathCheckProbe::checkLine(pathText(stl) + u8";;" + pathText(upper) + u8";", stl_only);
-    ASSERT_TRUE(line.ok);
-    ASSERT_EQ(line.paths.size(), 2u);
-    EXPECT_EQ(line.paths[0], stl);
-    EXPECT_EQ(line.paths[1], upper);
+    ASSERT_TRUE(line.paths.has_value());
+    ASSERT_EQ(line.paths->size(), 2u);
+    EXPECT_EQ((*line.paths)[0], stl);
+    EXPECT_EQ((*line.paths)[1], upper);
     EXPECT_NE(PathCheckProbe::checkLine(pathText(stl) + u8";" + pathText(dir / "missing.stl"), stl_only).message.find(u8"不存在"), vn::String::npos);
     EXPECT_EQ(PathCheckProbe::checkLine(vn::String(u8"; ;"), stl_only).message, vn::String(u8"请输入路径"));
 
@@ -13556,7 +13556,7 @@ TEST_F(GuiTest, CommandManager_CancelAllAbortsWaitingTakeOver)
     cm->unregisterCommand(victim);
     cm->unregisterCommand(taker);
     ASSERT_TRUE(cm->registerCommand(UncooperativeSleepForCommand::desc(), victim, [victim] {
-        return new UncooperativeSleepForCommand(victim, std::chrono::milliseconds(800));
+        return std::make_unique<UncooperativeSleepForCommand>(victim, std::chrono::milliseconds(800));
     }));
     ASSERT_TRUE(cm->registerCommand<ExclusiveTakeOverCommand>(taker));
     ExclusiveTakeOverCommand::s_ran         = false;
@@ -13713,11 +13713,11 @@ TEST_F(GuiTest, CommandManager_ReentrantFactoryIsSafe)
     bool inside_infos_ok          = false;
     bool inside_unregistered_self = false;
 
-    const bool registered = cm->registerCommand(ReentrancyProbeCommand::desc(), name, [&]() -> vn::appfw::Command* {
-        inside_registered_other  = cm->registerCommand(ReentrancyProbeCommand::desc(), other, [other] { return new ReentrancyProbeCommand(other); });
+    const bool registered = cm->registerCommand(ReentrancyProbeCommand::desc(), name, [&]() -> std::unique_ptr<vn::appfw::Command> {
+        inside_registered_other  = cm->registerCommand(ReentrancyProbeCommand::desc(), other, [other] { return std::make_unique<ReentrancyProbeCommand>(other); });
         inside_infos_ok          = !cm->commandInfos().empty();
         inside_unregistered_self = cm->unregisterCommand(name);
-        return new ReentrancyProbeCommand(name);
+        return std::make_unique<ReentrancyProbeCommand>(name);
     });
 
     EXPECT_TRUE(registered);
@@ -13745,8 +13745,8 @@ TEST_F(GuiTest, CommandManager_ReentrantEventHandlerIsSafe)
     const auto second = vn::String(u8"reentrantSecond");
     cm->unregisterCommand(first);
     cm->unregisterCommand(second);
-    ASSERT_TRUE(cm->registerCommand(ReentrancyProbeCommand::desc(), first, [first] { return new ReentrancyProbeCommand(first); }));
-    ASSERT_TRUE(cm->registerCommand(ReentrancyProbeCommand::desc(), second, [second] { return new ReentrancyProbeCommand(second); }));
+    ASSERT_TRUE(cm->registerCommand(ReentrancyProbeCommand::desc(), first, [first] { return std::make_unique<ReentrancyProbeCommand>(first); }));
+    ASSERT_TRUE(cm->registerCommand(ReentrancyProbeCommand::desc(), second, [second] { return std::make_unique<ReentrancyProbeCommand>(second); }));
     cm->clearHistory();
     ReentrancyProbeCommand::s_runs = 0;
 
@@ -13885,7 +13885,7 @@ TEST(DocumentManagerDialogTest, ListsWhatIsRegisteredAndWhatIsOpen)
     creatable.type_id      = u8"panel_type";
     creatable.display_name = u8"面板类型";
     creatable.description  = u8"面板上的一行说明";
-    creatable.create       = [](const vn::appfw::CommandArguments&) { return new PanelDocument(false); };
+    creatable.create       = [](const vn::appfw::CommandArguments&) { return std::make_unique<PanelDocument>(false); };
     ASSERT_TRUE(documents.registerType(creatable));
 
     vn::appfw::DocumentTypeRegistration open_only;
@@ -13895,7 +13895,7 @@ TEST(DocumentManagerDialogTest, ListsWhatIsRegisteredAndWhatIsOpen)
     ASSERT_TRUE(documents.registerOpener<PanelPayload>({
       .type_id       = u8"panel_type",
       .priority      = 1,
-      .open          = [](const PanelPayload& payload) -> vn::appfw::Document* { return new PanelDocument(payload.dirty); },
+      .open          = [](const PanelPayload& payload) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<PanelDocument>(payload.dirty); },
       .source_scheme = u8"file",
     }));
 

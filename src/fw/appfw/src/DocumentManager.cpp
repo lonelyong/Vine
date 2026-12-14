@@ -44,12 +44,13 @@ void fireEvent(Event<DocumentManager, DocumentEventArgs>& event, DocumentManager
  * @brief One registered type: what to show for it, who registered it, what a new one may be told and how to make one.
  */
 struct DocumentType {
-    String                                           display_name;
-    String                                           description;
-    String                                           icon;
-    String                                           owner;
-    CommandParameterSet                              creation; // What a new one may be told; empty for no choice.
-    std::function<Document*(const CommandArguments&)> create;  // May be empty: a type that can only be opened.
+    String      display_name;
+    String      description;
+    String      icon;
+    String      owner;
+    CommandParameterSet creation; // What a new one may be told; empty for no choice.
+
+    std::function<std::unique_ptr<Document>(const CommandArguments&)> create; // May be empty: a type that can only be opened.
 };
 
 /**
@@ -75,7 +76,7 @@ struct Opener {
     std::size_t                                     payload_depth = 0; // How specific that key is (see addOpener()).
     int                                             priority      = 0;
     String                                          source_scheme;
-    std::function<Document*(raw_ptr<const Object>)> open;
+    std::function<std::unique_ptr<Document>(raw_ptr<const Object>)> open;
     std::function<int(raw_ptr<const Object>)>       refine; // May be empty: accept with score 1.
 };
 
@@ -191,12 +192,12 @@ bool DocumentManager::registerType(const DocumentTypeRegistration& registration)
     return true;
 }
 
-bool DocumentManager::addOpener(TypeId                                          payload_type,
-                                const String&                                   type_id,
-                                int                                             priority,
-                                String                                          source_scheme,
-                                std::function<Document*(raw_ptr<const Object>)> open,
-                                std::function<int(raw_ptr<const Object>)>       refine)
+bool DocumentManager::addOpener(TypeId                                         payload_type,
+                                const String&                                  type_id,
+                                int                                            priority,
+                                String                                         source_scheme,
+                                std::function<std::unique_ptr<Document>(raw_ptr<const Object>)> open,
+                                std::function<int(raw_ptr<const Object>)>      refine)
 {
     if (type_id.empty() || !open || payload_type == nullptr) {
         return false;
@@ -331,10 +332,10 @@ Document* DocumentManager::open(raw_ptr<const Object> payload)
     for (const Candidate& candidate : candidates) {
         // Opener copied again (not the payload), for the same reason as refine above: open is user code too. Re-read
         // through the index, never through a reference taken before a call that could have grown the vector.
-        const std::function<Document*(raw_ptr<const Object>)> open    = d->openers[candidate.order].open;
+        const std::function<std::unique_ptr<Document>(raw_ptr<const Object>)> open = d->openers[candidate.order].open;
         const String                                          type_id = d->openers[candidate.order].type_id;
 
-        Document* document = d->adopt(std::unique_ptr<Document>(open(payload)), type_id, u8"an opener");
+        Document* document = d->adopt(open(payload), type_id, u8"an opener");
         if (document == nullptr) {
             continue; // The opener failed (it logged why); a later candidate may still build one.
         }
@@ -377,7 +378,7 @@ CreationResult DocumentManager::create(const DocumentCreation& creation)
         return result;
     }
 
-    Document* document = d->adopt(std::unique_ptr<Document>(type->second.create(checked.canonical)),
+    Document* document = d->adopt(type->second.create(checked.canonical),
                                   creation.type_id, u8"the factory");
     if (document == nullptr) {
         result.reason = String(u8"the factory of '") + creation.type_id + u8"' produced no document of that type";

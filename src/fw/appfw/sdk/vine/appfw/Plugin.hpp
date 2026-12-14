@@ -229,7 +229,7 @@
  *
  * 35u: a command declaration has ONE spelling. `CommandFlags` lost `NeedsDocument` / `NeedsView` - target presence is
  * only `CommandRequirements::needs_document` / `needs_view` - and gained `TopLevelOnly` (`1 << 5`; the retired bits
- * stay unused). `CommandRequirements` lost `top_level_only`. `Command::effectiveRequirements()` is gone: the manager,
+ * stay unused). `CommandRequirements` lost `top_level_only`. `Command::effectiveRequirements()` is gone: the manager, [drift-ok]
  * the listing cache and the default `availability()` read `requirements()` directly. The layouts of
  * `CommandRequirements` and the flag values cross the boundary, so every plugin is rebuilt; a plugin that declared the
  * old flags moves them to `requirements()`.
@@ -247,9 +247,9 @@
  * "the all-users root is not writable" from "the location holds no plugin" instead of printing one guessed sentence
  * for both. The return types cross the boundary by value, so every plugin is rebuilt.
  *
- * 38u: two names state their subject. `ConfigRegistry::getOrAddCategory()` / `ConfigCategory::getOrAddGroup()` became
+ * 38u: two names state their subject. `ConfigRegistry::getOrAddCategory()` / `ConfigCategory::getOrAddGroup()` became [drift-ok]
  * `ensureCategory()` / `ensureGroup()` - an ensure-exists command is not an accessor - and
- * `PluginManager::count()` / `names()` / `plugins()` became `loadedCount()` / `loadedNames()` / `loadedPlugins()`, the
+ * `PluginManager::count()` / `names()` / `plugins()` became `loadedCount()` / `loadedNames()` / `loadedPlugins()`, the [drift-ok]
  * loaded set that sits beside `pluginEntries()`'s discovered set. The symbols change, so every plugin is rebuilt.
  *
  * 39u: every public enum states its width. The GUI vocabulary (`DockAreas` / `DockFeatures` / `RibbonTabPolicy` /
@@ -257,6 +257,20 @@
  * style enums are `uint8`), `Theme`, `SurfaceState`, `ConsoleMessageType`, `ConsoleInputKind`, `InputBox::Kind`,
  * `ConfigItemType`, `StandardCategory` / `StandardGroup` and `PluginScope` all carry an explicit underlying type.
  * `PluginEntry::scope` and every public value that stores one shrink, so every plugin is rebuilt.
+ *
+ * 40u: the answer types state what they answer. The bool getters take the `is` prefix (`ConfigItem::readOnly()` /
+ * `restartRequired()` became `isReadOnly()` / `isRestartRequired()`, the fluent builders keep the property name;
+ * `EventBus::isShutDown()` became `isShutdown()`), the core counts are `std::size_t` instead of `int` [drift-ok]
+ * (`ConfigRegistry::itemCount()`, `CommandManager::runningCount()` / `historyCount()`, and `historyAt()` takes the
+ * index as `std::size_t` - an index below zero is no longer expressible), and `EventBusError::subscriber_id` is a
+ * fixed-width `std::uint64_t` like every identifier that crosses the boundary. Ownership moved into the signature:
+ * `CommandManager::registerCommand()`, `PluginLoadContext::registerCommand()`, `DocumentTypeRegistration::create`,
+ * `DocumentOpenerRegistration::open` and `DocumentViewRegistry::ViewFactory` answer `std::unique_ptr`, so the transfer
+ * is checked by the compiler instead of a doc sentence. `ConfigManager` states it is a concrete manager, not a base
+ * class (its virtual destructor is gone), `CommandExecutionContext::application()` answers
+ * `raw_ptr<Application>`, and `ConfigItem::range()` no longer clears a step configured with `step()` - one setter
+ * does not clear another's. `UserIO`'s path checks answer `std::optional` + message instead of a bool beside fields
+ * that are only valid "when ok". Every symbol changed, so every plugin is rebuilt.
  *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
@@ -267,7 +281,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 39u
+#define VN_APPFW_PLUGIN_ABI_VERSION 40u
 
 VN_APPFW_NS_BEGIN
 

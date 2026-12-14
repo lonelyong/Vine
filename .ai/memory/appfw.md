@@ -907,6 +907,38 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - i18n: the plugin-install refusal messages from `5f0e964d` had never been added to `appfw_zh_CN.ts`; the catalogue was
   regenerated and the 12 new strings translated.
 
+## The answer types and the ownership are in the signature (2026-12-14)
+
+- **Bool getters**: `ConfigItem::readOnly()` / `restartRequired()` became `isReadOnly()` / `isRestartRequired()`
+  (the fluent builders keep the property name, like `required(bool)` / `isRequired()`), and
+  `EventBus::isShutDown()` became `isShutdown()` - one spelling with the `shutdown()` verbs it names.
+- **Counts and ids**: the core counts are `std::size_t` (`ConfigRegistry::itemCount()`,
+  `CommandManager::runningCount()` / `historyCount()`; `historyAt()` takes the index), matching the counts that
+  already were (`loadedCount()`, `pendingDeliveryCount()`, `ProgressHost::backgroundCount()`). A negative history
+  index is no longer expressible; a past-the-end one still answers `std::nullopt`. `EventBusError::subscriber_id`
+  is `std::uint64_t` - an identifier read across the plugin boundary states its width, like the enum note above it.
+- **Ownership in the signature**: `CommandManager::registerCommand()` and `PluginLoadContext::registerCommand()`
+  take `std::function<std::unique_ptr<Command>()>`, and `DocumentTypeRegistration::create`,
+  `DocumentOpenerRegistration::open` and `DocumentViewRegistry::ViewFactory` answer
+  `std::function<std::unique_ptr<T>(...)>`. The sentence "ownership passes to the manager" is now the type; the
+  product openers (`openMeshPayload`, `openDeviceFilePayload`, `createRenderView`, `createSceneRenderView`,
+  `createDemoView`) followed, answering `std::make_unique`.
+- **One answer, not two**: `UserIO::PathCheckResult` / `PathLineCheckResult` dropped the `ok` flag beside fields that
+  were only valid "when ok"; they answer `std::optional<path>` / `std::optional<PathList>` plus the refusal message,
+  so `path.has_value()` cannot disagree with the message. An empty line is refused with the same sentence as an
+  empty single path.
+- **A setter does not clear another's**: `ConfigItem::range()` no longer resets a step configured with `step()`
+  (the "call step() last" note is gone); `range()` changes bounds only.
+- **Concrete, not a base**: `ConfigManager`'s virtual destructor is gone - the class has no virtual member and no
+  override point, and the class doc says it is composed, not derived from. `CommandExecutionContext::application()`
+  answers `raw_ptr<Application>`.
+- `Plugin.hpp` gained the `40u` history entry. The `[drift-ok]` hatch went on the lines naming removed members
+  (`EventBus::isShutDown()`, and - pre-existing, the gate had been red since 38u - `Command::effectiveRequirements()`
+  and the 38u renames): the ABI history exists to name what no longer exists, which is exactly what the hatch is for.
+- Witnesses: `ConfigTest.OnlyRestartRequiredItemsCanBePending`, `EventBusTest.IsShutdownTurnsTrueWhileAGracefulStopDrains`,
+  `UserIOTest.PathCheckTable`, `GuiTest.CommandManager_HistoryIsBounded` (size_t index), `DocumentViewTest.*`
+  (unique_ptr view factories), `GuiTest.CommandManager_ThrowingFactoryDoesNotEscape` (unique_ptr factory that throws).
+
 
 
 
