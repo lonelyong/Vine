@@ -3,6 +3,7 @@
 #include "appfw_global.hpp"
 
 #include <any>
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <utility>
@@ -27,7 +28,7 @@ struct ConfigChoice {
 /**
  * @brief Configurable item type; the panel picks its editor from it.
  */
-enum class ConfigItemType
+enum class ConfigItemType : std::uint8_t
 {
     String, // Single-line text -> QLineEdit
     Bool,   // Toggle -> QCheckBox

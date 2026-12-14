@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include <vine/Signal.hpp>
@@ -40,7 +41,7 @@ struct ConsoleCommandEntry {
  * Only the shape of the offer: which dialog to open and how many answers are accepted. What a picked value has to look
  * like (extensions, existence) stays with the caller that asked for it - the panel never validates anything.
  */
-enum class ConsoleInputKind
+enum class ConsoleInputKind : std::uint8_t
 {
     None,       // A plain read: no picker.
     File,       // One file.

@@ -22,7 +22,7 @@ class ConfigItem;
 /**
  * @brief Where a plugin comes from; decides what a user may do with it.
  */
-enum class PluginScope
+enum class PluginScope : std::uint8_t
 {
     BuiltIn,  // Ships with the application (builtInPluginDirectory()); cannot be disabled or uninstalled.
     User,     // Registered for the current user only (per-user registration directory).

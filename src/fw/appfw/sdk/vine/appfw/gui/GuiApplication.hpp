@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <cstdint>
+
 #include <vine/appfw/Application.hpp>
 
 #include <vine/Signal.hpp>
@@ -18,7 +20,7 @@ class ProgressPresenter;
 /**
  * @brief Application theme.
  */
-enum class Theme
+enum class Theme : std::uint8_t
 {
     Light, // Light theme.
     Dark   // Dark theme.

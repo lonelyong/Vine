@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include <vine/String.hpp>
 
 #include "Gui.hpp"
@@ -104,7 +106,7 @@ struct BackstagePlacement
  *   visible and says what happened.
  * - DuplicateId, AlreadyAdded, InvalidAnchor and Unavailable mean the page was not added.
  */
-enum class BackstagePlaceStatus
+enum class BackstagePlaceStatus : std::uint8_t
 {
     Placed,                ///< Placed exactly where the request asked.
     PlacedByFallback,      ///< The anchor was missing; placed at the fallback position.

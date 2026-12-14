@@ -2,6 +2,8 @@
 
 #include "appfw_global.hpp"
 
+#include <cstdint>
+
 #include <vine/String.hpp>
 
 VN_APPFW_NS_BEGIN
@@ -13,7 +15,7 @@ VN_APPFW_NS_BEGIN
  * (machine-facing) name — which is also the first segment of the item keys
  * registered under it — and a localized display label.
  */
-enum class StandardCategory
+enum class StandardCategory : std::uint8_t
 {
     General,
     Appearance,
@@ -30,7 +32,7 @@ enum class StandardCategory
  * Well-known groups inside standard categories. Like categories, each maps to
  * a canonical name (the second segment of an item key) and a display label.
  */
-enum class StandardGroup
+enum class StandardGroup : std::uint8_t
 {
     Startup,
     Behavior,

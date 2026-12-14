@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <cstdint>
+
 #include <vine/Color.hpp>
 #include <vine/appfw/appfw_global.hpp>
 
@@ -8,7 +10,7 @@ VN_APPFWGUI_NS_BEGIN
 /**
  * @brief Semantic message type used by the console.
  */
-enum class ConsoleMessageType
+enum class ConsoleMessageType : std::uint8_t
 {
     Normal,  // Plain output.
     Command, // Command echo.

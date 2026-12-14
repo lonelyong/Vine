@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include <vine/String.hpp>
 
 #include "Gui.hpp"
@@ -102,7 +104,7 @@ struct RibbonPlacement
  *   keeps the caller's UI visible and says what happened.
  * - DuplicateId, AlreadyAdded and InvalidAnchor mean the contribution was not added.
  */
-enum class RibbonPlaceStatus
+enum class RibbonPlaceStatus : std::uint8_t
 {
     Placed,                ///< Placed exactly where the request asked.
     PlacedByFallback,      ///< The anchor was missing; placed at the fallback position.

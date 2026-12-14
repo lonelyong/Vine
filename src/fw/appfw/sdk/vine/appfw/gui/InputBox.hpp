@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -46,7 +47,7 @@ class VN_APPFW_API InputBox : public Window {
     /**
      * @brief The kind of editor used for a field.
      */
-    enum class Kind
+    enum class Kind : std::uint8_t
     {
         String, // Single-line text editor (QLineEdit).
         Int,    // Integer spin box (QSpinBox).

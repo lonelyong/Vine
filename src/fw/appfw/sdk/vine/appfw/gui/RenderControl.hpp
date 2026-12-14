@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 
 #include <vine/Signal.hpp>
@@ -82,7 +83,7 @@ class VN_APPFW_API RenderControl : public Control {
      * that serves it presents. Failed replaces the tail when the backend cannot come up at all. A recreated platform
      * window walks the sequence again from Pending: what changed is the surface, not the session.
      */
-    enum class SurfaceState
+    enum class SurfaceState : std::uint8_t
     {
         /// No usable native surface (not laid out yet, or a platform window that is being replaced), or nothing
         /// rendered into one yet: the area stays hidden. The first attach starts here, and a recreation returns

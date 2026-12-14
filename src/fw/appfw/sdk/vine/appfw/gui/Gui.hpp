@@ -14,7 +14,7 @@ using Rect  = math::Rect2i;
 using Point = math::Point2i;
 using Size  = math::Vec2i;
 
-enum class DockAreas
+enum class DockAreas : std::uint32_t
 {
     None   = 0,
     Left   = 1,
@@ -24,7 +24,7 @@ enum class DockAreas
 };
 VN_ENABLE_ENUM_FLAGS(DockAreas);
 
-enum class DockFeatures
+enum class DockFeatures : std::uint32_t
 {
     None     = 0,
     Closable = 1,
@@ -32,13 +32,13 @@ enum class DockFeatures
 };
 VN_ENABLE_ENUM_FLAGS(DockFeatures);
 
-enum class StartupPosition
+enum class StartupPosition : std::uint8_t
 {
     Manual,
     CenterScreen
 };
 
-enum class WindowState
+enum class WindowState : std::uint8_t
 {
     Normal,
     Minimized,
@@ -75,7 +75,7 @@ enum class RibbonTabRole : std::uint16_t
  *   The standard catalog marks the Help tab this way.
  * - The flag is explicit on purpose: a role does not imply a policy.
  */
-enum class RibbonTabPolicy
+enum class RibbonTabPolicy : std::uint32_t
 {
     None     = 0,
     Terminal = 1,
@@ -90,7 +90,7 @@ VN_ENABLE_ENUM_FLAGS(RibbonTabPolicy);
  * - The anchor is deliberately not part of this type: a tab anchors on a RibbonTabRole, a page on a BackstagePageRole,
  *   so each placement type carries its own anchor field and cannot be given the wrong kind of role.
  */
-enum class PlacementWhere
+enum class PlacementWhere : std::uint8_t
 {
     Append, ///< Add at the end of the non-terminal block.
     Before, ///< Add before the anchor.
@@ -137,7 +137,7 @@ enum class BackstagePageRole : std::uint16_t
  *   The standard catalog marks the Close page this way.
  * - Explicit on purpose, like RibbonTabPolicy: a role does not imply a policy.
  */
-enum class BackstagePagePolicy
+enum class BackstagePagePolicy : std::uint32_t
 {
     None     = 0,
     Terminal = 1,
@@ -147,7 +147,7 @@ VN_ENABLE_ENUM_FLAGS(BackstagePagePolicy);
 /**
  * @brief Ribbon button display style (arrangement of icon and text).
  */
-enum class RibbonButtonStyle
+enum class RibbonButtonStyle : std::uint8_t
 {
     IconOnly,       // Icon only
     TextOnly,       // Text only
@@ -165,7 +165,7 @@ enum class RibbonButtonStyle
  * panel row proportion (two Medium items side by side occupy two rows in
  * three-row mode), while the button itself renders as a small button.
  */
-enum class RibbonItemSize
+enum class RibbonItemSize : std::uint8_t
 {
     Large,  // Large: full row, icon on top and text below
     Medium, // Medium: two side by side occupy two rows in three-row mode
@@ -175,7 +175,7 @@ enum class RibbonItemSize
 /**
  * @brief Ribbon panel layout mode (maps to SARibbonPanel::PanelLayoutMode).
  */
-enum class RibbonPanelLayoutMode
+enum class RibbonPanelLayoutMode : std::uint8_t
 {
     ThreeRow,  // Three-row mode (Office style, default)
     TwoRow,    // Two-row mode (WPS compact style)
@@ -186,7 +186,7 @@ enum class RibbonPanelLayoutMode
  * @brief Ribbon global style: row count x loose/compact (maps to
  * SARibbonBar::RibbonStyles).
  */
-enum class RibbonStyle
+enum class RibbonStyle : std::uint8_t
 {
     ThreeRowLoose,    // Three rows, loose
     ThreeRowCompact,  // Three rows, compact
