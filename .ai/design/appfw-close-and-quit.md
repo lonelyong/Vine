@@ -328,7 +328,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 - **Boundary**: the step is queued, so it is ordered against THIS run only. A top-level execution's step is also ordered
   against its whole chain (that chain is the one frame); a nested step's is not - when the loop delivers it, the parent
   may still be running, may have finished, or may have moved on. `close_document` therefore declares
-  `CommandRequirements::top_level_only`, and a nested run is refused with `NotApplicable` before its body: the same
+  `CommandFlags::TopLevelOnly`, and a nested run is refused with `NotApplicable` before its body: the same
   nested call used to close the document or to be refused depending on whether the parent happened to suspend.
 - **Constraints** (`C5`).
 - **Requirements** (`R3`).
@@ -620,7 +620,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
   between - so the same call closes the document, or is refused with a sentence that names the parent.
 - How to detect it: run the nested command twice, once from a parent that awaits something and once from a parent that
   does not; the two outcomes differ.
-- How to prevent it: a command that must observe the end of the chain declares `CommandRequirements::top_level_only`
+- How to prevent it: a command that must observe the end of the chain declares `CommandFlags::TopLevelOnly`
   (`close_document` does). A child cannot destroy what its parent borrows, and must not answer as if it could.
 
 ### 6.14 P14 A refused close that reported success
@@ -726,7 +726,10 @@ residual gaps are behaviours rather than mechanisms - see 9.2.
   the value explicitly.
 - `afterExecution()`, the window gate, `busyCommandName()` and the quit policy append to public headers; plugin ABI 25u
   marks the batch, and every plugin is rebuilt. `CommandRequirements::top_level_only` is a value returned across the
-  plugin boundary, so its layout change takes plugin ABI 26u; `close_document` declares it.
+  plugin boundary, so its layout change took plugin ABI 26u; 35u then moved the fact to
+  `CommandFlags::TopLevelOnly`, because the call's place is an admission/scheduling trait, not an availability
+  requirement - the flag values and the `CommandRequirements` layout changed, so every plugin is rebuilt and
+  `close_document` declares the flag.
 - A host that used `CliSigintWatcher` (private to the CLI leaf) now gets `CliStopWatcher`, which reports the signal
   number and delivers every request so a second one can escalate.
 - `DocumentId`, `close(DocumentId)`, `documentId()` and `presentCloseRefusal()` append to the public close vocabulary;

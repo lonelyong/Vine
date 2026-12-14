@@ -227,9 +227,16 @@
  * `PluginLoadContext::registerCommandOutputSerializer()` beside them. The format's name (`json`) and its document are
  * unchanged. A renamed plugin-facing SDK type changes the symbols a plugin links against, so every plugin is rebuilt.
  *
+ * 35u: a command declaration has ONE spelling. `CommandFlags` lost `NeedsDocument` / `NeedsView` - target presence is
+ * only `CommandRequirements::needs_document` / `needs_view` - and gained `TopLevelOnly` (`1 << 5`; the retired bits
+ * stay unused). `CommandRequirements` lost `top_level_only`. `Command::effectiveRequirements()` is gone: the manager,
+ * the listing cache and the default `availability()` read `requirements()` directly. The layouts of
+ * `CommandRequirements` and the flag values cross the boundary, so every plugin is rebuilt; a plugin that declared the
+ * old flags moves them to `requirements()`.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
- * the host's own binaries, which are built and rebuilt together with the framework.
+ * the host's own binaries, which are5built and rebuilt together with the framework.
  *
  * Not part of this revision: the metadata blob a plugin carries for discovery (see
  * kPluginInfoBlobMagic below). It is additive - a module without one is discovered by

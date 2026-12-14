@@ -67,6 +67,9 @@ std::vector<String> commandFlagNames(CommandFlags flags)
     if (testFlag(flags, CommandFlags::LongRunning)) {
         names.push_back(String(u8"long-running"));
     }
+    if (testFlag(flags, CommandFlags::TopLevelOnly)) {
+        names.push_back(String(u8"top-level-only"));
+    }
     return names;
 }
 

@@ -115,7 +115,7 @@ The resolved profiles today and next:
 
 ### 2.7 Command availability is declared, and target abilities are asked of the target (G1, G4, G11)
 
-- What: a command declares `CommandRequirements`: target presence (`needs_document`, `needs_view`), document types (a set of `Document::typeId()` values; empty = any; a non-empty set implies `needs_document`), host capabilities (`Widgets`, `Render`; empty = any) and interactive input. `Command::requirements()` returns the non-target facts; the manager ORs `CommandFlags::NeedsDocument` / `NeedsView` into the effective value, so the old flags stay a valid spelling and a richer override only adds facts. `Command::availability(context)` defaults to evaluating the effective requirements; a command may override it for dynamic state.
+- What: a command declares `CommandRequirements`: target presence (`needs_document`, `needs_view`), document types (a set of `Document::typeId()` values; empty = any; a non-empty set implies `needs_document`), host capabilities (`Widgets`, `Render`; empty = any) and interactive input. `CommandFlags` describes how a run is SCHEDULED (`Undoable`, `Exclusive`, `LongRunning`, `TopLevelOnly`) and never repeats target presence - one fact, one spelling. `Command::requirements()` returns the declaration; `Command::availability(context)` defaults to evaluating it, and a command may override that for dynamic state.
 - What a target can DO is not declared: `CommandTarget` carries the document and the view as references only. A command that needs an ability asks the object that owns it - `obj_cast<T>(target.document)` for a document ability, an interface implemented by `gui::targetView(target)` for a view ability (the 3D area is `gui::View3D`, whose `renderControl()` names the area) - and refuses with `NotApplicable` when the cast fails. The framework keeps no capability taxonomy (see `../decisions/ADR-2026-11-29-view-abilities-are-interfaces.md`).
 - Why: `show_commands` opens `CommandManagerDialog` and needs `Widgets`; `app_shell`'s shading commands need a presentation target and ask the view for a 3D area (ability), whatever document type it shows; `switch_document` needs `UserIO` but not widgets; `close_document` needs a document. Declared requirements let the UI and CLI evaluate facts the framework owns. A command-specific dynamic condition can also grey a bound item through `availability()`; a bulk listing deliberately does not instantiate every command. Without the interface rule, every new ability would become another enum value in the core SDK (G9) and still could not express per-instance state.
 - Boundary: the declared requirements cover the facts the framework can evaluate before the body. A dynamic condition (selection count, edit mode, backend state, an ability the target does not implement) stays in `availability()` or `execute()` and returns a `NotApplicable` with a detail; the command body remains the final authority.
@@ -249,11 +249,11 @@ The resolved profiles today and next:
 
 ### 3.1.2 F2 Command requirements
 
-- **Behaviour**: a command declares `CommandRequirements`; `Command::requirements()` defaults from `NeedsDocument` / `NeedsView`; `Command::availability(context)` defaults to evaluating the requirements; `CommandManager` pre-checks before the body; `CommandBinding` and `--list-commands` use the same answer. The answer is ONE fact: its reason (`None` = available), with `isAvailable()` derived from it.
+- **Behaviour**: a command declares `CommandRequirements`; `Command::requirements()` declares nothing by default, and a command that acts on a document or a view sets `needs_document` / `needs_view` there (not in `CommandFlags`); `Command::availability(context)` defaults to evaluating the requirements; `CommandManager` pre-checks before the body; `CommandBinding` and `--list-commands` use the same answer. The answer is ONE fact: its reason (`None` = available), with `isAvailable()` derived from it.
 - **Constraints** (C2, C3, C11, C12): requirements are typed data; a static failure returns `NotApplicable` before `execute()`; a dynamic condition is command-owned and returns a reason.
 - **Requirements** (R12, R15, R16, R17, R18): document type must be in the declared set (and implies a document); the target must carry a view when `needs_view` is set; host capabilities must be a subset; a target ability is the command's own interface check.
-- **Acceptance** (T2, T7, T17, T18, T19): GUI-only commands refuse in the CLI with the Widgets reason; `app_shell` shading declares `NeedsView` only and refuses on a view without a 3D area (the command's own `NotApplicable`); the binding and the CLI agree.
-- **Caveats** (N9, N10): `NeedsView` is presence only; a dynamic condition - an ability included - is refused at dispatch.
+- **Acceptance** (T2, T7, T17, T18, T19): GUI-only commands refuse in the CLI with the Widgets reason; `app_shell` shading declares `needs_view` only and refuses on a view without a 3D area (the command's own `NotApplicable`); the binding and the CLI agree.
+- **Caveats** (N9, N10): `needs_view` is presence only; a dynamic condition - an ability included - is refused at dispatch.
 
 ### 3.1.3 F3 Plugin state and order
 
@@ -309,11 +309,11 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 
 | Plugin | Loads | GUI contributions | CLI contributions | Command requirements |
 | --- | --- | --- | --- | --- |
-| `app_shell` | every host | ribbon (including the View tab and its shading buttons), dock, console routing when `Widgets` | commands (statically registered) | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` need `Widgets`; text/document commands need none; the nine display commands (five `set_shading_*`, `set_pipeline_forward`/`set_pipeline_deferred`, and the two planned `toggle_*` placeholders) declare `NeedsView` only (any document type; the picture is their own `gui::View3D` cast, which answers the `Viewer` + a frame request) |
+| `app_shell` | every host | ribbon (including the View tab and its shading buttons), dock, console routing when `Widgets` | commands (statically registered) | `show_commands`, `show_config`, `show_plugins`, `about`, `show_document_types` need `Widgets`; text/document commands need none; the nine display commands (five `set_shading_*`, `set_pipeline_forward`/`set_pipeline_deferred`, and the two planned `toggle_*` placeholders) declare `needs_view` only (any document type; the picture is their own `gui::View3D` cast, which answers the `Viewer` + a frame request) |
 | `demo_plugin` | every host | view, panel when `Widgets` / `Render` | document type, openers, commands | commands acting on a demo document declare `document_types = {"demo"}`; `open_demo` creates one and declares none |
 | `meshstudio` | its product (`meshstudio`) | view, panel when `Widgets` / `Render` | document type, openers, panel | opening commands declare none; the display commands it used to own now live in `app_shell` |
 | `gfx_backend_vk` | every host | backend factory registered | backend registered (unused without `Render`) | none |
-| `test_plugin` | every host | test commands | test commands | none; `NeedsView` where declared |
+| `test_plugin` | every host | test commands | test commands | none; `needs_view` where declared |
 
 - **Behaviour**: `app_shell` loads in every host; `load()` builds its GUI only with `Widgets`; `postLoad()` opens a command-line document only with a window; commands stay registered. `demo_plugin` registers its document type, openers and commands in every host and creates its view only with `Widgets` / `Render`. `meshstudio` registers the same facts inside the `meshstudio` product only (its root decides visibility, §2.14). No split into `model_core` / `demo_core` is required for this design.
 - **Boundary**: the shell is the product's base application (§2.17): it owns the standard catalogue (View / Plugins / Help), the docks, the console routing, the standard command catalogue and the startup beats; it owns no content view or render surface. A document's view belongs to the content plugin that registered it (one document, one view, its own resources), and a display command owns no area either - it asks the dispatch target for the view ability and refuses when the cast fails.
@@ -589,9 +589,9 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **R14** `--list-plugins --json` prints one JSON document on stdout; logs and progress stay on stderr.
 - **R15** `app_shell` loads in every host; it registers its commands in every host; it builds the ribbon, dock and console only when `Widgets` is present.
 - **R16** A command with a non-empty `document_types` needs an open document and runs only when the current document's `typeId()` is in the set.
-- **R17** A command with `needs_view` runs only when the target has a view; `CommandFlags::NeedsView` declares that presence. A specific view ability is the command's own interface check, not a declared fact.
-- **R18** The manager, `CommandBinding` and the CLI use `CommandRequirements::evaluate`; no second combination of flags and target exists.
-- **R19** `--list-commands` prints each command's effective requirements and its declared availability with a reason.
+- **R17** A command with `CommandRequirements::needs_view` runs only when the target has a view. A specific view ability is the command's own interface check, not a declared fact.
+- **R18** The manager, `CommandBinding` and the CLI use `CommandRequirements::evaluate`; `CommandFlags` declares only how a run is scheduled, never what it needs.
+- **R19** `--list-commands` prints each command's declared requirements and its declared availability with a reason.
 - **R20** A shared plugin is discovered by every product; a product plugin is discovered only by its own product.
 - **R21** Precedence for a plugin name is BuiltIn over User over AllUsers, then Product over Shared within the same install scope; a lower-precedence copy is `Shadowed` and is not loaded.
 - **R22** `installPlugin()` with `PluginDomain::Shared` writes a registration visible to every product; with `PluginDomain::Product` only to the product named by `product_id`, and a product install with an empty id is refused.
@@ -610,7 +610,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **N6** `app_shell` commands are registered independently of its GUI construction; a console host gets the text commands.
 - **N7** The plugin ABI becomes 14u because 13u changed `CommandRequirements` / `CommandTarget` layouts and `DocumentView`'s virtual set (`viewKind()` removed), and 14u removed `DocumentView::renderControl()` in favour of `gui::View3D`; every plugin is rebuilt.
 - **N8** A library that cannot be opened or whose `vinePluginQuery` fails is `Unavailable` with the diagnostic, not omitted.
-- **N9** `CommandFlags::NeedsView` is a presentation-presence requirement; a view ability (a 3D area, a render mode) is checked by the command against the view.
+- **N9** `CommandRequirements::needs_view` is a presentation-presence requirement; a view ability (a 3D area, a render mode) is checked by the command against the view.
 - **N10** A dynamic condition not declared in `requirements()` must be answered by `availability()` or the command body with a reason; it is not silently ignored.
 - **N11** No plugin-level `host_requirements` field exists in this revision; a plugin that cannot load headless is a packaging case (per-host directory or sidecar manifest).
 - **N12** `AppConfig::product_id` is stable, lower-case and path-safe; an empty id scans only the shared domain, and the host reads it from the build (`apps::kProductId`) instead of writing it again.
@@ -679,14 +679,14 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 
 - How it fails: a command declared for one type runs on another (a `demo` command on a model document), changes nothing, or reaches a `dynamic_cast` it did not expect.
 - How to detect it: the command returns `NotApplicable` with a type reason; `--list-commands` shows the required type ids while the current document is another type.
-- How to prevent it: declare `document_types = {"demo"}`; the manager and binding refuse before the body. A document type is identity, not an ability: a command that needs something the view can DO declares `NeedsView` and asks the object (see §6.11, and the shell's shading commands for the 3D area).
+- How to prevent it: declare `document_types = {"demo"}`; the manager and binding refuse before the body. A document type is identity, not an ability: a command that needs something the view can DO declares `CommandRequirements::needs_view` and asks the object (see §6.11, and the shell's shading commands for the 3D area).
 
-### 6.11 `NeedsView` is presence, not an ability
+### 6.11 `needs_view` is presence, not an ability
 
-- How it fails: a command reads `NeedsView` as "there is a 3D area" and dereferences a null render control, or silently does nothing, on a view that presents but cannot do the operation.
+- How it fails: a command reads `CommandRequirements::needs_view` as "there is a 3D area" and dereferences a null render control, or silently does nothing, on a view that presents but cannot do the operation.
 - How to detect it: the command crashes on the null control, or returns `Success` without changing anything; the log shows the cast or the null check skipped.
-- How to prevent it: `NeedsView` declares presence only. The command checks the ability it needs at the start of its body - a capability interface it casts (`dynamic_cast<gui::View3D*>(gui::targetView(target))` for a 3D area) - and returns `NotApplicable` with a detail when the target does not implement it. The framework keeps no view taxonomy; the cast IS the answer.
-- A command that SWITCHES the presentation is the inverse case: it can run while the current view cannot present the target yet, and it declares the document type (or a future capability id) it can switch, not `NeedsView` alone.
+- How to prevent it: `needs_view` declares presence only. The command checks the ability it needs at the start of its body - a capability interface it casts (`dynamic_cast<gui::View3D*>(gui::targetView(target))` for a 3D area) - and returns `NotApplicable` with a detail when the target does not implement it. The framework keeps no view taxonomy; the cast IS the answer.
+- A command that SWITCHES the presentation is the inverse case: it can run while the current view cannot present the target yet, and it declares the document type (or a future capability id) it can switch, not `needs_view` alone.
 
 ### 6.12 A dynamic refusal is only as fresh as its notification
 
@@ -798,7 +798,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | T4 | A blocked dependency names the dependency and its state | fixture `A` → `B` with `B` denied |
 | T5 | Product allow/deny selects roots and pulls dependencies | `test_appfw` policy case |
 | T6 | `app_shell` is loaded in the CLI, not incompatible | `vntest-cli --list-plugins` |
-| T7 | `NeedsView` returns 3; `show_help`, `list_commands`, `show_render_backends` run in the CLI | `test_cli` command cases |
+| T7 | `needs_view` returns 3; `show_help`, `list_commands`, `show_render_backends` run in the CLI | `test_cli` command cases |
 | T8 | `--version` constructs no application and creates no data directory | `test_cli` with a temporary `HOME` |
 | T9 | `ReadOnly` leaves the file unchanged; `ReadWrite` writes | `test_appfw` config case |
 | T10 | `argv` is not re-tokenised; `--` ends global options | `test_cli` parser case |
@@ -809,7 +809,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | T15 | `--list-plugins --json` is one valid JSON document | `test_cli` JSON case |
 | T16 | All in-tree plugins load after the ABI bump | `test_appfw` + `test_vsg` |
 | T17 | `app_shell` shading is available on any document whose view has a 3D area and `NotApplicable` on a view without one (the command's own check, a failed `gui::View3D` cast) | `AppShellDisplayTest` + `DocumentViewTest` |
-| T18 | A `NeedsView` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
+| T18 | A `needs_view` command is refused with `NeedsView` when no view is shown | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
 | T19 | The binding and `--list-commands` agree on the same command and context | `GuiTest` + `test_cli` |
 | T20 | `app_shell` builds no GUI in the CLI but its commands are registered | `test_cli --list-commands` |
 | T21 | Text/document shell commands run headless | `vntest-cli list_commands`, `show_help`, `show_render_backends`, `clear` |

@@ -40,8 +40,8 @@ struct CommandInfo {
     /// but it cannot be executed until it is enabled again.
     bool enabled = true;
 
-    /// Effective availability requirements cached at registration (flags merged): the listing and the item's
-    /// enabled state read this instead of instantiating the command.
+    /// Declared availability requirements cached at registration: the listing and the item's enabled state read this
+    /// instead of instantiating the command.
     CommandRequirements requirements;
     /// Declared parameter sets cached at registration (empty when the command declares none).
     ///

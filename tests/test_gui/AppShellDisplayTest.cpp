@@ -136,7 +136,7 @@ TEST(AppShellDisplayTest, AShadingCommandDeclaresPresenceOnly)
 {
     // The declaration the manager evaluates and the CLI prints: a presentation target, and nothing about the
     // document. The type guard meshstudio had is gone with the move - shading belongs to the view.
-    const vn::appfw::CommandRequirements requirements = vn::app_shell::SetShadingWireframeCommand().effectiveRequirements();
+    const vn::appfw::CommandRequirements requirements = vn::app_shell::SetShadingWireframeCommand().requirements();
     EXPECT_TRUE(requirements.needs_view);
     EXPECT_FALSE(requirements.needs_document);
     EXPECT_TRUE(requirements.document_types.empty()) << "shading is not tied to a document type";

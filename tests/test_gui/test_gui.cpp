@@ -439,7 +439,14 @@ class NeedsDocumentCommand : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::NeedsDocument;
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.needs_document = true;
+        return declared;
     }
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
@@ -472,7 +479,14 @@ class NeedsViewCommand : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::NeedsView;
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.needs_view = true;
+        return declared;
     }
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
@@ -1719,9 +1733,10 @@ TEST_F(GuiTest, RibbonItemsFollowTheResolvedTarget)
     ASSERT_TRUE(cm->registerCommand<NeedsDocumentCommand>(needs_document));
     ASSERT_TRUE(cm->registerCommand<NeedsViewCommand>(needs_view));
 
-    const auto document_flags = cm->commandFlags(needs_document);
-    ASSERT_TRUE(document_flags.has_value());
-    EXPECT_TRUE(vn::testFlag(*document_flags, vn::appfw::CommandFlags::NeedsDocument));
+    const auto document_requirements = cm->commandRequirements(needs_document);
+    ASSERT_TRUE(document_requirements.has_value());
+    EXPECT_TRUE(document_requirements->needs_document)
+      << "target presence is a CommandRequirements fact, not a flag";
 
     auto* document_item = new guifw::RibbonButton();
     document_item->setText(u8"Doc");
@@ -1769,8 +1784,11 @@ TEST_F(GuiTest, DeclaredDocumentTypeImpliesTheDocumentRequirement)
 {
     DocumentTypedCommand command;
 
-    const vn::appfw::CommandRequirements effective = command.effectiveRequirements();
-    EXPECT_TRUE(effective.needs_document) << "document_types 非空 ⇒ needs_document";
+    const vn::appfw::CommandRequirements effective = command.requirements();
+    EXPECT_TRUE(effective.declaresDocumentTarget()) << "document_types 非空 ⇒ 文档目标";
+    EXPECT_FALSE(effective.needs_document)
+      << "the value is the declaration; the implication is evaluated by declaresDocumentTarget()/evaluate(), "
+         "not synthesized into the field";
 
     // 没有文档时必须是 NeedsDocument：派生之前这里会拿空类型名回答 WrongDocumentType（一个误导人的拒绝理由）。
     const auto answer = effective.evaluate(vn::appfw::makeCommandAvailabilityContext(nullptr, vn::appfw::CommandTarget()));
@@ -8199,8 +8217,8 @@ TEST_F(GuiTest, CommandManager_RegisterValidatesAndCachesMetadata)
     EXPECT_FALSE(cm->isRegistered(name));
 }
 
-// 界面用命令名找状态：别名与执行入口同一条解析规则，读到的是命令自己的 flags/description。
-TEST_F(GuiTest, CommandManager_FlagsAndDescriptionResolveThroughAliases)
+// 界面用命令名找状态：别名与执行入口同一条解析规则，读到的是命令自己的 requirements/description。
+TEST_F(GuiTest, CommandManager_RequirementsAndDescriptionResolveThroughAliases)
 {
     auto* app = GuiEnv::app.get();
     ASSERT_NE(app, nullptr);
@@ -8215,10 +8233,10 @@ TEST_F(GuiTest, CommandManager_FlagsAndDescriptionResolveThroughAliases)
     ASSERT_TRUE(cm->registerCommand<NeedsDocumentCommand>(name));
     ASSERT_TRUE(cm->registerAlias(alias, name));
 
-    const auto flags = cm->commandFlags(alias);
-    ASSERT_TRUE(flags.has_value()) << "别名解析到它指向的命令";
-    EXPECT_TRUE(vn::testFlag(*flags, vn::appfw::CommandFlags::NeedsDocument));
-    EXPECT_FALSE(vn::testFlag(*flags, vn::appfw::CommandFlags::NeedsView));
+    const auto requirements = cm->commandRequirements(alias);
+    ASSERT_TRUE(requirements.has_value()) << "别名解析到它指向的命令";
+    EXPECT_TRUE(requirements->needs_document);
+    EXPECT_FALSE(requirements->needs_view);
     EXPECT_EQ(cm->commandDescription(alias).value_or(vn::String{}), vn::String(u8"needs a document"));
 
     cm->unregisterAlias(alias);

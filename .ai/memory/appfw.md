@@ -74,7 +74,7 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **34u** (34u: the document writer is named for what it does - `ICommandOutputFormatter` → `ICommandOutputSerializer` (`format()` → `serialize()`), `CommandOutputSerializerInfo`, manager `registerCommandOutputSerializer()` / `unregisterCommandOutputSerializer()` / `commandOutputSerializer()` / `commandOutputSerializers()`, `PluginLoadContext::registerCommandOutputSerializer()`; the format name (`json`) and document are unchanged, no alias kept. 33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **35u** (35u: a command declaration has one spelling - `CommandFlags` lost `NeedsDocument` / `NeedsView` and gained `TopLevelOnly`, `CommandRequirements` lost `top_level_only`, `effectiveRequirements()` is gone; flag values and the requirements layout changed, so every plugin is rebuilt. 34u: the document writer is named for what it does - `ICommandOutputFormatter` → `ICommandOutputSerializer` (`format()` → `serialize()`), `CommandOutputSerializerInfo`, manager `registerCommandOutputSerializer()` / `unregisterCommandOutputSerializer()` / `commandOutputSerializer()` / `commandOutputSerializers()`, `PluginLoadContext::registerCommandOutputSerializer()`; the format name (`json`) and document are unchanged, no alias kept. 33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
   `CommandExecutionContext::context()` → `admission()` returning the admission value the gate evaluated,
   `CommandContext::documentType()` → `documentTypeId()`, `makeCommandContext()` → `makeCommandAvailabilityContext()`;
   21u: `CommandExecutionContext::progress()` returns the execution's `OperationProgress` surface, so a background task
@@ -825,4 +825,22 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   and `presentCloseRefusal(const CloseResult&)`). `DocumentManager.hpp` includes both. Both presentation overloads are
   one implementation in `src/CloseResult.cpp`; `gui::Window` no longer includes `DocumentManager.hpp` for a vocabulary
   function.
+
+## Command declarations: scheduling vs context (2026-12-14)
+
+- **`CommandFlags` is the scheduling vocabulary** (`Undoable`, `Exclusive`, `LongRunning`, `TopLevelOnly` = `1 << 5`);
+  target presence is NOT a flag. `NeedsDocument` / `NeedsView` were removed in plugin ABI **35u**; their bits stay
+  unused. A command that acts on a document sets `CommandRequirements::needs_document`, one that acts on a view sets
+  `needs_view`.
+- **`CommandRequirements` is the context vocabulary** (`needs_document`, `needs_view`, `document_types`,
+  `host_capabilities`, `interactive`). `top_level_only` is gone: the call's place is an admission fact, so
+  `close_document` declares `CommandFlags::TopLevelOnly`.
+- **`Command::effectiveRequirements()` is gone**: the manager, the registration cache and the default `availability()`
+  read `requirements()` directly. A non-empty `document_types` implies a document through
+  `declaresDocumentTarget()`/`evaluate()`, never by writing `needs_document` back into the value; the CLI listing
+  derives its `needs_document` field the same way.
+- ADR: `../decisions/ADR-2026-12-14-a-command-declaration-has-one-spelling.md`. The test
+  `GuiTest.DeclaredDocumentTypeImpliesTheDocumentRequirement` pins both halves: `declaresDocumentTarget()` is true
+  while the raw `needs_document` stays false (the value is the declaration, not a synthesized merge).
+
 

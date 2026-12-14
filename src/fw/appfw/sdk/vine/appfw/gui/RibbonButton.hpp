@@ -165,7 +165,7 @@ class VN_APPFW_API RibbonButton : public Control {
      *
      * @details
      * - A bound button is a view of the command: its enabled state follows the command manager (registration, the
-     *   user's enabled flag, and whether the command's NeedsDocument/NeedsView prerequisite is met right now), and
+     *   user's enabled flag, and whether the command's declared target requirements are met right now), and
      *   its tooltip follows the command description.
      * - The enabled state is DERIVED, so setEnabled() on a bound button lasts only until the next refresh. Disabling
      *   a command for good is CommandManager::setCommandEnabled().

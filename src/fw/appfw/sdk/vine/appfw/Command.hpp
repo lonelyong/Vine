@@ -30,11 +30,10 @@ class Document;
 /**
  * @brief Execution characteristics of a Command.
  *
- * Flags describe how the CommandManager treats a command at run time.
- * A plain command uses None. Undoable, Exclusive and LongRunning change how the manager SCHEDULES a run;
- * NeedsDocument and NeedsView declare which part of the dispatch target the body acts on (they merge into
- * CommandRequirements::needs_document / needs_view, so the UI and the CLI can see the same fact before the
- * command runs).
+ * Flags describe how the CommandManager SCHEDULES a run: Undoable, Exclusive, LongRunning and TopLevelOnly.
+ * What the run needs from its context (a document, a view, a document type, a host capability, interactive input)
+ * is a `CommandRequirements` fact and is declared there - one fact, one spelling, so a listing and a dispatch read
+ * the same field instead of two that can disagree.
  */
 enum class CommandFlags : std::uint32_t
 {
@@ -107,25 +106,20 @@ enum class CommandFlags : std::uint32_t
     LongRunning = 1 << 2,
 
     /**
-     * @brief Acts on the document the dispatch resolved, not on whatever happens to be current.
+     * @brief May only be started as a top-level execution.
      *
-     * The framework refuses the command with NotApplicable when the execution carries no document,
-     * so the body does not write that guard itself (see CommandExecutionContext::target()).
+     * @details
+     * - A command that destroys or replaces what its execution borrows needs the WHOLE chain to be over, and a
+     *   nested execution cannot know when that is: its own step runs once its run is released, which may be before or
+     *   after the parent finishes (see CommandExecutionContext::afterExecution()). Such a command declares this and
+     *   the manager refuses a nested run with NotApplicable, instead of letting it act on a chain that may still be
+     *   using the target - or quietly succeed after the chain ended.
+     * - This is an admission rule, not an availability one: a listing still offers the command, because starting it
+     *   from the top level is exactly how it is meant to run.
+     * - A command that does not declare it may be nested like any other; only a command that must observe the end of
+     *   the chain pays for this.
      */
-    NeedsDocument = 1 << 3,
-
-    /**
-     * @brief Acts on the presentation the dispatch resolved.
-     *
-     * Refused with NotApplicable when the execution carries no view - a console command, a headless run
-     * and a window with no document open all have none. The view is read through
-     * CommandExecutionContext::target().
-     *
-     * This declares PRESENCE only. What the view can do - a 3D area, a render mode, an editable selection - is
-     * asked of the view itself: it implements the interface that names that ability, and the command checks the
-     * cast at the start of its body and refuses with NotApplicable when it fails (see CommandTarget).
-     */
-    NeedsView = 1 << 4
+    TopLevelOnly = 1 << 5
 };
 
 /**
@@ -439,9 +433,9 @@ class VN_APPFW_API CommandExecutionContext {
      * @brief Returns what this execution was dispatched to act on.
      *
      * @details
-     * - Every layer may be null, and that is a legal state rather than a failure: CommandFlags::NeedsDocument and
-     *   NeedsView are the declaration that turns a missing layer into a uniform NotApplicable result before the body
-     *   runs, so the body itself reads the target without guarding for it.
+     * - Every layer may be null, and that is a legal state rather than a failure: `CommandRequirements`
+     *   (`needs_document` / `needs_view`) is the declaration that turns a missing layer into a uniform NotApplicable
+     *   result before the body runs, so the body itself reads the target without guarding for it.
      * - The target travels with the execution instead of being looked up from a window-wide slot, so two windows or
      *   two panes each keep their own answer.
      *
@@ -575,7 +569,7 @@ class VN_APPFW_API CommandExecutionContext {
      * - The boundary is THIS execution's run, not the chain's: the step is queued on the application thread, so when it
      *   runs the parent that awaited a child may still be running, may have finished, or may have moved on. Only a
      *   top-level execution is ordered against its chain, because that chain is that one frame. A command whose action
-     *   must observe the end of a chain declares CommandRequirements::top_level_only rather than guessing.
+     *   must observe the end of a chain declares `CommandFlags::TopLevelOnly` rather than guessing.
      * - The application thread is where steps run, queued through the main-thread dispatcher. A host without an event loop
      *   runs it at the end of the frame instead; either way it is not run inside the command body.
      * - This is what a command uses when its result destroys what its own target borrows - closing the document it acts on,
@@ -664,36 +658,24 @@ class VN_APPFW_API Command : public Object {
     virtual CommandFlags flags() const = 0;
 
     /**
-     * @brief Declares the non-target facts the framework can evaluate before the body runs.
+     * @brief Declares what the context must provide before the body runs.
      *
      * @details
      * - This is the declaration the UI greys an item with, the CLI lists, and the manager pre-checks. A dynamic
      *   condition stays in availability() or the body.
-     * - The default declares nothing; a command with the legacy `NeedsDocument` / `NeedsView` flags does NOT have to
-     *   migrate: effectiveRequirements() merges the flags into this value.
+     * - Target presence (`needs_document` / `needs_view`), the accepted document types, host capabilities and
+     *   interactive input all live here; `CommandFlags` describes how a run is scheduled, never what it needs.
+     * - The default declares nothing.
      *
      * @return The declared requirements (target presence, document types, host capabilities, interactive input).
      */
     virtual CommandRequirements requirements() const;
 
     /**
-     * @brief Returns the requirements with the legacy target flags merged in.
-     *
-     * @details
-     * - One place merges the spellings: `NeedsDocument` sets `needs_document`, `NeedsView` sets `needs_view`, and a
-     *   non-empty `document_types` sets `needs_document` too (naming the accepted types already requires a document).
-     *   The manager, the listing cache and the default availability() all read this value, so a command that only
-     *   declares flags keeps working unchanged.
-     *
-     * @return The effective requirements of this command.
-     */
-    CommandRequirements effectiveRequirements() const;
-
-    /**
      * @brief Answers whether the command can run in the given context.
      *
      * @details
-     * - The default evaluates effectiveRequirements(), which is the same answer the listing shows.
+     * - The default evaluates requirements(), which is the same answer the listing shows.
      * - A command with a dynamic condition overrides this, typically calls the base first, then adds its own check and
      *   answers `CommandAvailabilityReason::NotApplicable` with a `detail` that names what the context is missing. A
      *   refusal here reaches the caller as `CommandStatus::NotApplicable`, not as a failure.

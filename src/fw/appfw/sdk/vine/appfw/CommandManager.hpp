@@ -776,12 +776,11 @@ class VN_APPFW_API CommandManager {
     std::optional<CommandFlags> commandFlags(const String& name) const;
 
     /**
-     * @brief Returns the effective availability requirements of a command, read from the registry.
+     * @brief Returns the declared availability requirements of a command, read from the registry.
      *
      * @details
-     * - Cached at registration time (the same probe that caches group/description/flags), with the legacy
-     *   `NeedsDocument` / `NeedsView` flags merged in, so a UI or a CLI can print why a command refuses without
-     *   instantiating it.
+     * - Cached at registration time (the same probe that caches group/description/flags), so a UI or a CLI can print
+     *   why a command refuses without instantiating it.
      * - Aliases resolve exactly like the execution entry points do.
      *
      * @param name Command or alias name.

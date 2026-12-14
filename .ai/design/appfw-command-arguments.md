@@ -359,7 +359,7 @@ Declared in `CommandAvailability.hpp` and implemented in `CommandAvailability.cp
 | Interface | Contract |
 | --- | --- |
 | `CommandTarget` | document / view / neither; references only, and what they can do is asked of the object itself |
-| `CommandRequirements` | needs_document, needs_view, document_types, host_capabilities, interactive, top_level_only; `evaluate()` answers in a fixed order, first failure wins |
+| `CommandRequirements` | needs_document, needs_view, document_types, host_capabilities, interactive; `evaluate()` answers in a fixed order, first failure wins |
 | `CommandAvailabilityContext` | application, target, host capabilities, interactive: the value one dispatch or one listing row is answered against |
 | `CommandAvailability` / `CommandAvailabilityReason` | one reason is the whole answer; `None` is available and `isAvailable()` derives from it |
 | `makeCommandAvailabilityContext(application, target)` | the one factory that reads the host facts, so a listing and a dispatch cannot disagree |

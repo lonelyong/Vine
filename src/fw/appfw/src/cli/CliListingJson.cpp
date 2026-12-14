@@ -283,7 +283,7 @@ String cliCommandListJson(const CliListingContext& context, std::span<const CliC
         command.insert(QStringLiteral("outputs"), outputsJson(row.info.outputs));
 
         QJsonObject requirements;
-        requirements.insert(QStringLiteral("needs_document"), row.info.requirements.needs_document);
+        requirements.insert(QStringLiteral("needs_document"), row.info.requirements.declaresDocumentTarget());
         requirements.insert(QStringLiteral("needs_view"), row.info.requirements.needs_view);
         requirements.insert(QStringLiteral("interactive"), row.info.requirements.interactive);
 

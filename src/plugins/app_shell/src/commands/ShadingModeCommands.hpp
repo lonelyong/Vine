@@ -111,7 +111,14 @@ class DisplayCommand : public vn::appfw::Command
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::NeedsView;
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.needs_view = true;
+        return declared;
     }
 
     vn::appfw::CommandAvailability availability(const vn::appfw::CommandAvailabilityContext& context) const override;

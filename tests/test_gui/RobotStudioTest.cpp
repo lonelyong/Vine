@@ -1744,7 +1744,14 @@ class QuitProbeCommand : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::NeedsDocument;
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.needs_document = true;
+        return declared;
     }
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override

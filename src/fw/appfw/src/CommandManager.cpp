@@ -748,7 +748,7 @@ ListingMetadata listingMetadata(const String& name, const std::function<Command*
             metadata.group            = probe->group();
             metadata.description      = probe->description();
             metadata.flags            = probe->flags();
-            metadata.requirements     = probe->effectiveRequirements();
+            metadata.requirements     = probe->requirements();
             metadata.parameter_sets   = probe->parameterSets();
             metadata.declaration_problem = declarationProblem(metadata.parameter_sets);
 
@@ -2553,21 +2553,21 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
 
     // Asked ONCE for the whole execution: the placement rule below and the declaration admission reads are one
     // question, and a command whose requirements() reads its own state must not be able to answer it twice.
-    const CommandRequirements requirements = command->effectiveRequirements();
+    const CommandRequirements requirements = command->requirements();
 
     // Checked before the availability evaluation: the place of the CALL is the more specific fact, and a command that
     // destroys what the chain borrows cannot be told "start it from the top level" by any context check. The answer is
     // NotApplicable - the command is fine, this call is not - and no executing/executed event exists for it.
-    if (!top_level && requirements.top_level_only) {
+    if (!top_level && testFlag(flags, CommandFlags::TopLevelOnly)) {
         VN_LOGW("Command '{}' runs only at the top level; refusing a nested run", toUtf8View(command->name()));
         co_return CommandResult(CommandStatus::NotApplicable,
                                 translate("appfw", "This command runs only at the top level; start it as a command of its own."));
     }
 
-    // One evaluator, before anything is taken over or admitted: the declaration (with the legacy target flags merged
-    // into it by effectiveRequirements()) is checked against the context the dispatch resolved. A refusal names the most
-    // specific missing fact, and NotApplicable is an explanation, not a failure - a console or headless run is a legal
-    // host, not a broken one. A command that overrides availability() adds its dynamic half in the same call.
+    // One evaluator, before anything is taken over or admitted: the declared requirements are checked against the
+    // context the dispatch resolved. A refusal names the most specific missing fact, and NotApplicable is an
+    // explanation, not a failure - a console or headless run is a legal host, not a broken one. A command that
+    // overrides availability() adds its dynamic half in the same call.
     const CommandAvailabilityContext command_context = makeCommandAvailabilityContext(d->app, target);
     const CommandAvailability        availability    = command->availability(command_context);
     if (!availability.isAvailable()) {

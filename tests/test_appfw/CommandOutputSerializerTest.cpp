@@ -243,9 +243,10 @@ TEST(CommandDocumentVocabularyTest, TheListingFieldsAreNamedHereAndARequirementI
     EXPECT_EQ(fw::commandAvailabilityReasonName(fw::CommandAvailabilityReason::MissingHostCapability),
               String(u8"missing-host-capability"));
 
-    const std::vector<String> flags = fw::commandFlagNames(fw::CommandFlags::NeedsDocument | fw::CommandFlags::Undoable);
-    ASSERT_EQ(flags.size(), 1) << "a target requirement is not an execution characteristic";
-    EXPECT_EQ(flags.front(), String(u8"undoable"));
+    const std::vector<String> flags = fw::commandFlagNames(fw::CommandFlags::TopLevelOnly | fw::CommandFlags::Undoable);
+    ASSERT_EQ(flags.size(), 2) << "a target requirement is not an execution characteristic";
+    EXPECT_EQ(flags[0], String(u8"undoable"));
+    EXPECT_EQ(flags[1], String(u8"top-level-only"));
 
     EXPECT_EQ(fw::hostKindName(fw::HostKind::Console), String(u8"console"));
     const std::vector<String> capabilities = fw::hostCapabilityNames(fw::HostCapability::Widgets | fw::HostCapability::Render);

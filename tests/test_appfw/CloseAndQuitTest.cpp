@@ -89,7 +89,14 @@ class DeclaredProbe : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::NeedsDocument;
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.needs_document = true;
+        return declared;
     }
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
@@ -172,7 +179,14 @@ class AfterExecutionProbe : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::NeedsDocument;
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.needs_document = true;
+        return declared;
     }
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
@@ -252,7 +266,14 @@ class DeclaredChild : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::NeedsDocument;
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.needs_document = true;
+        return declared;
     }
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
@@ -731,7 +752,7 @@ TEST(DocumentCloseTest, ADocumentClosedWhileTheQuestionWasOpenAnswersNotOpen)
 }
 
 /**
- * @brief Declares top_level_only: its body must not run when a parent starts it.
+ * @brief Declares CommandFlags::TopLevelOnly: its body must not run when a parent starts it.
  */
 class TopLevelOnlyProbe : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -751,13 +772,13 @@ class TopLevelOnlyProbe : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::NeedsDocument;
+        return vn::appfw::CommandFlags::TopLevelOnly;
     }
 
     vn::appfw::CommandRequirements requirements() const override
     {
         vn::appfw::CommandRequirements declared;
-        declared.top_level_only = true;
+        declared.needs_document = true;
         return declared;
     }
 

@@ -11,7 +11,7 @@ namespace vn::app_shell
  * @brief Writes the dispatched document to a file the user names, and makes that file its source.
  *
  * @details
- * - It acts on the target the dispatch resolved (CommandFlags::NeedsDocument), exactly like save_document: a command
+ * - It acts on the target the dispatch resolved (`CommandRequirements::needs_document`), exactly like save_document: a command
  *   that awaits the user's answer must not save a document the user has meanwhile switched away from.
  * - THE DOCUMENT TYPE STATES THE FORMAT: the picker's filter and the suggested name come from
  *   Document::saveExtensions() and Document::title(), so this command carries no extension of its own and a product
@@ -42,7 +42,14 @@ class SaveDocumentAsCommand : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::NeedsDocument;
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.needs_document = true;
+        return declared;
     }
 
     /**

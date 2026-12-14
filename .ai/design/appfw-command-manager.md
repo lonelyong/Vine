@@ -100,7 +100,7 @@ Chain ── vector<Command*> commands (the stack, innermost at the tail)
   a command created even when its parent claimed no slot.
 - **The command half**: a claimed slot (`foreground_busy`) - or any other foreground host a running chain owns - means
   the bar is held. A new top-level command is refused **iff it declares a document target** (`needs_document` or a
-  non-empty `document_types`, read from `Command::effectiveRequirements()`); a view-only or file-only command is
+  non-empty `document_types`, read from `Command::requirements()`); a view-only or file-only command is
   admitted. The criterion is "shares the document", not "modifies it": a read of a `model` being mutated in place is
   a data race too, so `export` waits while `show_tasks` (a dock, no document) does not. `Exclusive` bypasses this half
   as before.
@@ -354,7 +354,7 @@ The system in one table - the four questions a command name can answer, and who 
 
 - **Behaviour**: `CommandRequirements::evaluate(context)` checks document presence, document type, view presence, host capability and interactive input, in that fixed order; the first failure answers `available = false` with a reason and a detail. Dispatch asks the command's `availability()` before admission; the default evaluates these requirements, while an override may add a dynamic condition. `CommandBinding` uses `commandAvailability()` to ask the same full answer on a throwaway instance; `--list-commands` uses `declaredCommandAvailability()` over cached requirements to avoid constructing every command.
 - **Constraints** (C8): the declared facts are typed data; a static refusal returns `NotApplicable` before the body; a dynamic condition is the command's own and must carry a reason.
-- **Requirements** (R8): `NeedsDocument` / `NeedsView` remain valid spellings and merge into the effective value (`needs_view` is presence, and a non-empty `document_types` implies `needs_document`); dispatch, binding and CLI share the declared evaluator, with the binding adding the command's dynamic answer.
+- **Requirements** (R8): target presence is declared once, in `CommandRequirements` (`needs_view` is presence, and a non-empty `document_types` implies `needs_document`); `CommandFlags` carries only scheduling traits (`Undoable` / `Exclusive` / `LongRunning` / `TopLevelOnly`). Dispatch, binding and CLI share the declared evaluator, with the binding adding the command's dynamic answer.
 - **Acceptance** (T8): `test_appfw` requirement/refusal cases, `test_gui` binding cases, `test_cli.ListCommandsReportsRequirementsAndAvailability`, `test_cli.GuiOnlyCommandIsNotApplicable`.
 - **Caveat** (N8): a listing reports the declared half and can differ from a dynamic refusal; the binding asks the full answer, and a change nobody announces through `notifyAvailabilityChanged()` leaves it stale (`appfw-app-hosts.md` §6.12).
 
@@ -438,7 +438,7 @@ The system in one table - the four questions a command name can answer, and who 
 | --- | --- | --- |
 | `execute(CommandExecutionContext*)` | the command body | a coroutine |
 | `flags()` / `name()` / `group()` | metadata | called outside the locks |
-| `requirements()` / `effectiveRequirements()` / `availability(CommandAvailabilityContext)` | the declared facts and the answer | the default availability evaluates the effective requirements; the answer is its reason (`None` = available) and `isAvailable()` derives from it; the value is the same one the gate used |
+| `requirements()` / `availability(CommandAvailabilityContext)` | the declared facts and the answer | the default availability evaluates the requirements; the answer is its reason (`None` = available) and `isAvailable()` derives from it; the value is the same one the gate used |
 | `admission()` / `target()` / `arguments()` | the admission facts this run was admitted with, its target and its tokens | `admission()` returns the VALUE the gate evaluated; `target()` is that value's target; all borrowed for the frame |
 | `progress()` / `OperationProgress` | the progress surface of THIS execution: `range()`, `scope()`, `setLabel()` | inert for a non-`LongRunning` command; a background task reports into its own host and the bar never reads it |
 | `executeChild(name)` / `executeChild(unique_ptr<Command>)` | nesting | joins the parent chain |
@@ -475,7 +475,7 @@ The system in one table - the four questions a command name can answer, and who 
 | R5 | A command object may be destroyed once its execution returns; history holds no pointer. |
 | R6 | `isRegistered()` tests existence only; executability is `isCommandEnabled()`. |
 | R7 | The dialog offers no "unload command". |
-| R8 | `NeedsDocument` / `NeedsView` merge into the effective requirements (`NeedsView` = presence; a non-empty `document_types` implies `needs_document`); the first missing fact names the refusal reason. |
+| R8 | Target presence is one spelling: `CommandRequirements::needs_document` / `needs_view` (a non-empty `document_types` implies `needs_document`); `CommandFlags` carries scheduling only. The first missing fact names the refusal reason. |
 | R9 | A hidden command stays registered, listed and executable; an excluded name cannot be reached through an alias; the user's disable preference is independent of both policy lists. |
 | R10 | `commandAvailability()` answers the busy fact for a document-target command (never `Exclusive`) after the declared requirements, so "no document open" keeps its reason; `availabilityChanged` fires at claim and release and when a foreground host no command chain explains arrives or leaves, outside the manager's lock. |
 | R11 | A `LongRunning` body does no heavy synchronous work on the application thread; progress and cancellation are observed on the worker. |

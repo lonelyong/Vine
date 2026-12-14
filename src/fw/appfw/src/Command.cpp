@@ -83,32 +83,14 @@ std::vector<CommandOutput> Command::outputs() const
 
 CommandRequirements Command::requirements() const
 {
-    // Nothing declared. The legacy flags still apply through effectiveRequirements(), so this default does not weaken
-    // an existing command.
+    // Nothing declared. A command that acts on the document or the view declares it here; the manager and the listing
+    // both read this one value before the body runs.
     return {};
-}
-
-CommandRequirements Command::effectiveRequirements() const
-{
-    CommandRequirements result = requirements();
-    const CommandFlags  value  = flags();
-    if (testFlag(value, CommandFlags::NeedsDocument)) {
-        result.needs_document = true;
-    }
-    if (testFlag(value, CommandFlags::NeedsView)) {
-        result.needs_view = true;
-    }
-    // Naming the document types a command accepts is already "this needs a document": one fact, one spelling the
-    // caller cannot forget (a command that sets only document_types must still be refused with NeedsDocument).
-    if (!result.document_types.empty()) {
-        result.needs_document = true;
-    }
-    return result;
 }
 
 CommandAvailability Command::availability(const CommandAvailabilityContext& context) const
 {
-    return effectiveRequirements().evaluate(context);
+    return requirements().evaluate(context);
 }
 
 CommandAvailabilityContext CommandExecutionContext::admission() const

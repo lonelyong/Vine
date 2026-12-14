@@ -75,7 +75,7 @@ std::string joinOrNone(const std::vector<std::string>& names)
 std::string requirementsText(const CommandRequirements& requirements)
 {
     std::vector<std::string> parts;
-    if (requirements.needs_document) {
+    if (requirements.declaresDocumentTarget()) {
         parts.emplace_back("document");
     }
     if (!requirements.document_types.empty()) {

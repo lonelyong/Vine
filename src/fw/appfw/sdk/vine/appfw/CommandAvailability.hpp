@@ -107,8 +107,8 @@ enum class CommandRefusalPolicy : std::uint8_t
  *
  * @details
  * - Both layers are nullable, and empty is a legal state: a console command, a headless run and a window with nothing
- *   open all carry an empty target. CommandFlags::NeedsDocument / NeedsView turn that state into a uniform
- *   NotApplicable result before the command body runs.
+ *   open all carry an empty target. `CommandRequirements::needs_document` / `needs_view` turn that state into a
+ *   uniform NotApplicable result before the command body runs.
  * - The target is what the DISPATCH resolved (the initiating widget, else the current document's view), not "whatever
  *   is current at run time": the two differ as soon as a second window or a second pane exists.
  * - The view is an opaque Object here on purpose: the command layer names the target without importing GUI types.
@@ -179,20 +179,18 @@ struct VN_APPFW_API CommandAvailabilityContext {
  *   document identity, host capability and interactive input. What an object can DO is not declared here - a command
  *   asks the object through a capability interface and refuses with a reason when it does not implement it (see
  *   CommandTarget).
- * - `needs_document` and `needs_view` are declared here as well as by the legacy `CommandFlags::NeedsDocument` /
- *   `NeedsView`; `Command::effectiveRequirements()` merges both spellings, so a command may migrate one flag at a time
- *   and the manager always evaluates the union.
- * - A non-empty `document_types` implies `needs_document`: naming the types a command accepts is already a statement
- *   that a document must be open, and `evaluate()` reads the two together instead of trusting the caller to set both.
+ * - `needs_document` and `needs_view` are the ONE spelling of target presence; a run's scheduling traits live in
+ *   `CommandFlags`, so a listing and a dispatch cannot read two declarations of the same fact.
+ * - A non-empty `document_types` implies a document: `declaresDocumentTarget()` and `evaluate()` read the types
+ *   together with `needs_document`, so a command that names the types it accepts does not also have to set the bool.
  * - `document_types` holds `Document::typeId()` values - IDENTITY, not ability (use an interface for "anything
  *   exportable"); empty means any document.
  * - `host_capabilities` is a required subset: empty means any host, otherwise every declared bit must be provided.
  * - `interactive` means the command prompts the user; the console implementation answers it from the terminal.
- * - `top_level_only` is about the call's PLACE, not about the context: the manager refuses a nested run of such a
- *   command, because what the command destroys or replaces is what the whole chain borrows.
  */
 struct VN_APPFW_API CommandRequirements {
-    /// Whether the command needs an open document; implied by a non-empty `document_types`.
+    /// Whether the command needs an open document independently of `document_types`; `declaresDocumentTarget()` is
+    /// the complete answer every consumer reads (a non-empty `document_types` already requires a document).
     bool needs_document = false;
 
     /// Whether the command needs a presentation target; what that view can do is the command's own check.
@@ -206,23 +204,6 @@ struct VN_APPFW_API CommandRequirements {
 
     /// Whether the command asks the user for input while it runs.
     bool interactive = false;
-
-    /**
-     * @brief Whether the command may only be started as a top-level execution.
-     *
-     * @details
-     * - A command that destroys or replaces what its execution borrows needs the WHOLE chain to be over, and a nested
-     *   execution cannot know when that is: its own step runs once its run is released, which may be before or after the
-     *   parent finishes (see CommandExecutionContext::afterExecution()). Such a command declares this and the manager
-     *   refuses a nested run with NotApplicable, instead of letting it act on a chain that may still be using the target
-     *   - or quietly succeed after the chain ended, so that the same call answers differently depending on whether the
-     *   parent happened to suspend.
-     * - This is an admission rule, not an availability one: a listing still offers the command, because starting it from
-     *   the top level is exactly how it is meant to run.
-     * - A command that does not declare it may be nested like any other; only a command that must observe the end of the
-     *   chain pays for this.
-     */
-    bool top_level_only = false;
 
     /**
      * @brief Whether this declaration carries a document target.

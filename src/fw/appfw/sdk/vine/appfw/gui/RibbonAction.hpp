@@ -104,7 +104,7 @@ class VN_APPFW_API RibbonAction : public UIElement {
      *
      * @details
      * - A bound action is a view of the command: its enabled state follows the command manager (registration, the
-     *   user's enabled flag, and whether the command's NeedsDocument/NeedsView prerequisite is met right now), and
+     *   user's enabled flag, and whether the command's declared target requirements are met right now), and
      *   its tooltip follows the command description.
      * - This is what a ribbon drop-down entry, an application-menu entry and a Backstage item use: the command name
      *   is the item's identity.

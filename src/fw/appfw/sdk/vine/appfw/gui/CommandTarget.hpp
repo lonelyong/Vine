@@ -18,7 +18,8 @@ VN_APPFWGUI_NS_BEGIN
  *   view on purpose - a view knows its document, the reverse is not true (see ADR-2026-10-24-command-target.md).
  * - `target.view` is the current view whenever one is shown, and nothing else about it is summarized: an ability the
  *   command needs (a 3D area = `gui::View3D`, a render mode, an editable selection) is asked of the view through the
- *   interface that names it, never through a taxonomy the framework keeps. `NeedsView` declares PRESENCE; the command
+ *   interface that names it, never through a taxonomy the framework keeps. `CommandRequirements::needs_view`
+ *   declares PRESENCE; the command
  *   checks the ability itself and refuses with `NotApplicable` when the cast fails.
  * - Nothing shown, central area not ours, or no window at all (a console-only host) resolves to an EMPTY target -
  *   a legal state, not a failure: document-level commands still run, view-level ones get the uniform refusal.

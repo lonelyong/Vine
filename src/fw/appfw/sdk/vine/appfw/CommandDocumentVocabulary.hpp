@@ -101,10 +101,9 @@ VN_APPFW_API String commandAvailabilityReasonName(CommandAvailabilityReason reas
  *
  * @details
  * - It is the `flags` field of the declaration listing and the `flags:` line of its text table: the EXECUTION
- *   characteristics - `undoable`, `exclusive`, `long-running`.
+ *   characteristics - `undoable`, `exclusive`, `long-running`, `top-level-only`.
  * - A target requirement is not repeated here: `CommandRequirements` states `needs_document` / `needs_view` once for
- *   the same row, and the manager merges the legacy `CommandFlags::NeedsDocument` / `NeedsView` into it
- *   (`Command::effectiveRequirements()`), so spelling `needs-document` again would answer one question twice.
+ *   the same row, so spelling `needs-document` again would answer one question twice.
  *
  * @param flags Mask to name.
  * @return The names, in the enum's order; empty for `None`.

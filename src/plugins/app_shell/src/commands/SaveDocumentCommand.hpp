@@ -11,7 +11,7 @@ namespace vn::app_shell
  * @brief Writes the dispatched document back to its source.
  *
  * @details
- * - It acts on the target the dispatch resolved (CommandFlags::NeedsDocument), not on "whatever is current at run
+ * - It acts on the target the dispatch resolved (`CommandRequirements::needs_document`), not on "whatever is current at run
  *   time": a command that awaits must not save a document the user has meanwhile switched away from.
  * - "No source" is a context answer, not a write failure: a scratch or generated document has nowhere to be written
  *   back to, so the result is NotApplicable with a message. The answer for that case is the sibling command,
@@ -36,7 +36,14 @@ class SaveDocumentCommand : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::NeedsDocument;
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override
+    {
+        vn::appfw::CommandRequirements declared;
+        declared.needs_document = true;
+        return declared;
     }
 
     /**

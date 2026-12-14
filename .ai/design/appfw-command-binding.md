@@ -148,7 +148,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 - **Behaviour**: the enabled state is the FULL answer `CommandManager::commandAvailability()`: the effective `CommandRequirements` evaluated against the target the window resolves (declared half), then the command's own `availability()` on a throwaway instance (dynamic half). The target comes from `resolveCommandTarget(MainWindow::current())`, and the host capabilities and interactive answer from the application.
 - **Constraints** (C2): only the item's clickability - and, under a `Hide` policy for a settled refusal, its presence - is lowered; the command's state is unchanged and nothing is written to the configuration. A refusal that carries a `detail` also puts it under the description in the tooltip, so a greyed item explains itself (`2.12`).
-- **Requirements** (R2): the binding calls `commandAvailability()` (never the declared half alone), so a command that overrides `availability()` is greyed exactly when it would refuse; `NeedsDocument` / `NeedsView` are merged into the effective value by the manager (`NeedsView` = presence; a non-empty `document_types` implies `needs_document`); the refusal reason feeds the tooltip and decides whether a `Hide` policy applies.
+- **Requirements** (R2): the binding calls `commandAvailability()` (never the declared half alone), so a command that overrides `availability()` is greyed exactly when it would refuse; target presence is declared once by `CommandRequirements` (`needs_view` = presence; a non-empty `document_types` implies `needs_document`), and `CommandFlags` carries only scheduling traits; the refusal reason feeds the tooltip and decides whether a `Hide` policy applies.
 - **Acceptance** (T2): `GuiTest.RibbonItemsFollowTheResolvedTarget`, `GuiTest.RibbonItemFollowsTheDynamicAvailability`; `test_cli.ListCommandsReportsRequirementsAndAvailability` answers from the same evaluator (declared half).
 - **Caveat** (N2): the current document with no view resolves to an empty target (`resolveCommandTarget` takes the document from the view).
 
@@ -349,7 +349,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | T2 | a target requirement drives the grey-out | `GuiTest.RibbonItemsFollowTheResolvedTarget` |
 | T3 | the description becomes the tooltip, the caller wins | `GuiTest.RibbonItemsFollowTheCommandState` |
 | T4 | the provider and the command act on the same area | `GuiTest.RibbonItemsFollowTheCommandState`, `AppShellDisplayTest.AShadingCommandDrivesTheTargetViews3DArea` |
-| T5 | a single read of flags and description, through aliases | `GuiTest.CommandManager_FlagsAndDescriptionResolveThroughAliases` |
+| T5 | a single read of requirements and description, through aliases | `GuiTest.CommandManager_RequirementsAndDescriptionResolveThroughAliases` |
 | T6 | a menu shows its items' tooltips | `GuiTest.RibbonMenusShowCommandTooltips` |
 | T7 | a command that finished on a worker thread is refreshed through the dispatcher | `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
 | T8 | a dynamic refusal greys out before the click, and one notification re-asks it | `GuiTest.RibbonItemFollowsTheDynamicAvailability`, `GuiTest.CurrentDocumentChangeReasksTheDynamicAvailability`, `GuiTest.CommandAvailabilityAsksTheCommandItself`, `GuiTest.CommandAvailabilityTurnsAThrowingAnswerIntoUnavailable` |
