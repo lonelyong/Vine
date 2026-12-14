@@ -618,7 +618,7 @@ class VN_APPFW_API PluginManager {
      *
      * @return The plugin count.
      */
-    [[nodiscard]] std::size_t count() const;
+    [[nodiscard]] std::size_t loadedCount() const;
 
     /**
      * @brief Returns the library file path of the loaded plugin.
@@ -653,14 +653,14 @@ class VN_APPFW_API PluginManager {
      *
      * @return The plugin names.
      */
-    [[nodiscard]] std::vector<String> names() const;
+    [[nodiscard]] std::vector<String> loadedNames() const;
 
     /**
      * @brief Returns the instances of all loaded plugins in load order.
      *
      * @return The plugin instances (borrowed: they belong to their libraries).
      */
-    [[nodiscard]] std::vector<raw_ptr<Plugin>> plugins() const;
+    [[nodiscard]] std::vector<raw_ptr<Plugin>> loadedPlugins() const;
 
     /**
      * @brief Reports the commands registered by the given plugin.

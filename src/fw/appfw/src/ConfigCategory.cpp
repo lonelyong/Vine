@@ -35,7 +35,7 @@ ConfigGroup* ConfigCategory::addGroup(String name)
     return d->groups.back().get();
 }
 
-ConfigGroup* ConfigCategory::getOrAddGroup(String name)
+ConfigGroup* ConfigCategory::ensureGroup(String name)
 {
     if (ConfigGroup* existing = group(name))
         return existing;

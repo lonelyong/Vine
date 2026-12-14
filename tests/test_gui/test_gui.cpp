@@ -3310,7 +3310,7 @@ TEST_F(GuiTest, ConfigManager_UsesRegisteredItemDefaultsWithoutStoringThem)
     auto* app = GuiEnv::app.get();
     ASSERT_NE(app, nullptr);
     auto* registry = app->configRegistry();
-    auto* group = registry->getOrAddCategory(u8"ConfigManagerDefaultsTest")->getOrAddGroup(u8"Values");
+    auto* group = registry->ensureCategory(u8"ConfigManagerDefaultsTest")->ensureGroup(u8"Values");
     ASSERT_NE(group, nullptr);
 
     ConfigItem text(u8"tests.config.defaults.text", u8"文本", ConfigItemType::String);
@@ -3633,7 +3633,7 @@ TEST(ConfigWindowTest, RefreshKeepsEachValueWithItsKey)
     EXPECT_EQ(editors.value(0)->text(), QStringLiteral("AAA"));
 
     // 运行期注册：新分组的 order=-1，排到已有分组之前，遍历顺序被改变
-    auto* g0 = cat->getOrAddGroup(u8"G0");
+    auto* g0 = cat->ensureGroup(u8"G0");
     g0->order(-1);
     ASSERT_TRUE(g0->addItem(ConfigItem(u8"z", u8"Z", ConfigItemType::String)));
     cfg->setString(u8"z", u8"ZZZ");
@@ -10003,7 +10003,7 @@ TEST(PluginLifecycleTest, DisabledDependencyBlocksDependents)
 
     UserPluginSandbox sandbox(pm, { "app_shell", "test_plugin" });
     ASSERT_FALSE(sandbox.registration().empty()) << "沙箱插件的注册应成功";
-    EXPECT_EQ(pm->count(), 0u) << "沙箱不加载任何东西";
+    EXPECT_EQ(pm->loadedCount(), 0u) << "沙箱不加载任何东西";
 
     EXPECT_TRUE(pm->setPluginEnabled(u8"app_shell", false));
     EXPECT_FALSE(pm->isPluginEnabled(u8"app_shell"));
@@ -10012,7 +10012,7 @@ TEST(PluginLifecycleTest, DisabledDependencyBlocksDependents)
     EXPECT_FALSE(pm->loadAll()) << "依赖被禁用时必须整体报错";
     EXPECT_FALSE(pm->isLoaded(u8"app_shell"));
     EXPECT_FALSE(pm->isLoaded(u8"test_plugin"));
-    EXPECT_EQ(pm->count(), 0u);
+    EXPECT_EQ(pm->loadedCount(), 0u);
 
     const auto  entries = pm->pluginEntries();
     const auto* shell   = findPluginEntry(entries, u8"app_shell");
@@ -10209,7 +10209,7 @@ TEST(PluginLifecycleTest, ExplicitLoadByNameUsesTheDiscoveryWinner)
 
     // 本用例真的把插件跑起来了：把管理器恢复成"什么都没在跑"，后续用例才从干净状态开始。
     EXPECT_TRUE(pm->unloadAll());
-    EXPECT_EQ(pm->count(), 0u);
+    EXPECT_EQ(pm->loadedCount(), 0u);
 }
 
 // 依赖被宿主跳过的插件：与 "依赖被禁用" 同样处理——整体报错且不加载，
@@ -10234,7 +10234,7 @@ TEST(PluginLifecycleTest, SkippedDependencyBlocksDependents)
     EXPECT_FALSE(pm->loadAll()) << "依赖被宿主跳过时必须整体报错";
     EXPECT_FALSE(pm->isLoaded(u8"app_shell"));
     EXPECT_FALSE(pm->isLoaded(u8"test_plugin"));
-    EXPECT_EQ(pm->count(), 0u);
+    EXPECT_EQ(pm->loadedCount(), 0u);
 
     const auto  entries = pm->pluginEntries();
     const auto* shell   = findPluginEntry(entries, u8"app_shell");
@@ -11284,11 +11284,11 @@ TEST(PluginLifecycleTest, UnloadAllKeepsMetadataAndIsIdempotent)
 
     // 本套件里的插件都从沙箱（用户注册）加载，前面的用例结束时沙箱析构会卸载它们；
     // 这里验证"卸载后仍保留元数据"与幂等，两支都成立。
-    const auto loaded_names = pm->names();
+    const auto loaded_names = pm->loadedNames();
 
     EXPECT_TRUE(pm->unloadAll());
-    EXPECT_EQ(pm->count(), 0u);
-    EXPECT_TRUE(pm->names().empty());
+    EXPECT_EQ(pm->loadedCount(), 0u);
+    EXPECT_TRUE(pm->loadedNames().empty());
     EXPECT_TRUE(pm->unloadAll()) << "再次卸载是幂等的";
 
     const auto entries = pm->pluginEntries();
@@ -11339,7 +11339,7 @@ TEST(PluginLifecycleTest, LoadAllRollsBackWhenPluginThrows)
     // （前面的用例已经从另一份拷贝创建过同一个插件）。两种情况走的是同一条回滚路径，
     // 所以这里只断言"报失败 + 不留下任何本次创建的实例"。
     EXPECT_FALSE(pm->loadAll()) << "插件抛异常时 loadAll() 必须报告失败";
-    EXPECT_EQ(pm->count(), 0u) << "本次创建的实例必须全部回滚";
+    EXPECT_EQ(pm->loadedCount(), 0u) << "本次创建的实例必须全部回滚";
     EXPECT_EQ(pm->plugin(u8"app_shell"), nullptr) << "已创建的先序插件也要卸载";
     EXPECT_EQ(pm->plugin(u8"test_plugin"), nullptr);
 

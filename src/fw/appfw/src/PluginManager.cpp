@@ -2494,7 +2494,7 @@ bool PluginManager::isLoaded(const String& name) const
     return plugin(name) != nullptr;
 }
 
-std::size_t PluginManager::count() const
+std::size_t PluginManager::loadedCount() const
 {
     return d->plugins.size();
 }
@@ -3155,7 +3155,7 @@ PluginUninstallResult PluginManager::uninstallPlugin(const String& id, PluginSco
                                           String(u8"no registration with that id exists in the named scope"));
 }
 
-std::vector<String> PluginManager::names() const
+std::vector<String> PluginManager::loadedNames() const
 {
     std::vector<String> result;
     result.reserve(d->plugins.size());
@@ -3165,7 +3165,7 @@ std::vector<String> PluginManager::names() const
     return result;
 }
 
-std::vector<raw_ptr<Plugin>> PluginManager::plugins() const
+std::vector<raw_ptr<Plugin>> PluginManager::loadedPlugins() const
 {
     std::vector<raw_ptr<Plugin>> result;
     result.reserve(d->plugins.size());

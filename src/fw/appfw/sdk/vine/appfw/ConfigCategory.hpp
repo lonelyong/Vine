@@ -47,7 +47,7 @@ class VN_APPFW_API ConfigCategory {
      * @param name Group name.
      * @return The existing or newly created group.
      */
-    ConfigGroup* getOrAddGroup(String name);
+    ConfigGroup* ensureGroup(String name);
     /**
      * @brief Removes the group with the given name.
      *

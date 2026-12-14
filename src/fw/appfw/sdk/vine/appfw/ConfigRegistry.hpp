@@ -50,7 +50,7 @@ class VN_APPFW_API ConfigRegistry {
      * @param name Category name.
      * @return The existing or newly created category.
      */
-    ConfigCategory* getOrAddCategory(String name);
+    ConfigCategory* ensureCategory(String name);
 
     /**
      * @brief Returns the standard category, creating it with its canonical
