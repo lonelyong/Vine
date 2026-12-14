@@ -72,6 +72,30 @@ TEST(Construction, anInvalidPrimitiveProducesNoSolid)
     EXPECT_FALSE(vn::brep::makeBrep(vn::models::Sphere(-1.0f)));
 }
 
+TEST(Construction, aPrimitiveOutsideTheFiveProducesNoSolid)
+{
+    // A subclass may live outside the closed set the bridge builds from (a profile, a swept face): the dispatch
+    // answers an empty handle instead of casting it to a kind it is not.
+    class OutsideTheSet final : public vn::models::Primitive {
+      public:
+        OutsideTheSet()
+          : Primitive(vn::models::ShapeType::Unknown)
+        {}
+
+        [[nodiscard]] bool isValid() const override
+        {
+            return true;
+        }
+
+        [[nodiscard]] vn::geom::spatial::Aabbf bounds() const override
+        {
+            return vn::geom::spatial::Aabbf{};
+        }
+    };
+
+    EXPECT_FALSE(vn::brep::makeBrep(OutsideTheSet{}));
+}
+
 TEST(Construction, everyPrimitiveFillsItsAnalyticBounds)
 {
     if (!vn::brep::hasBackend()) {

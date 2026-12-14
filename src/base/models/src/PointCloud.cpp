@@ -61,13 +61,12 @@ std::vector<float> packTyped(const std::vector<V>& values)
 } // namespace
 
 PointCloud::PointCloud()
-  : positions_(vn::intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>()))
+  : Shape(ShapeType::PointCloud)
+  , positions_(vn::intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>()))
   , normals_(vn::intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>()))
   , colors_(vn::intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>()))
   , aabb_(Aabb::empty())
-{
-    shape_type_ = ShapeType::PointCloud;
-}
+{}
 
 PointCloud::~PointCloud() = default;
 

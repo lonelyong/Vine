@@ -239,3 +239,20 @@ TEST(MeshShapeTest, TheRevisionIsReportedByTheHolderNotByASetter)
     mesh->setRevision(7u);
     EXPECT_EQ(mesh->revision(), 7u);
 }
+
+TEST(MeshShapeTest, EveryMeshTypeReportsItsOwnClassAndFamily)
+{
+    // The tag is written once by the construction chain, so a consumer that dispatches on the closed set (an
+    // exporter, a UI row) gets the class, and a consumer that groups shapes gets the branch it is in.
+    const auto triangles = vn::make_intrusive<TriangleMesh>();
+    const auto quads     = vn::make_intrusive<QuadMesh>();
+    const auto mixed     = vn::make_intrusive<MixedMesh>();
+
+    EXPECT_EQ(triangles->shapeType(), vn::models::ShapeType::TriangleMesh);
+    EXPECT_EQ(quads->shapeType(), vn::models::ShapeType::QuadMesh);
+    EXPECT_EQ(mixed->shapeType(), vn::models::ShapeType::MixedMesh);
+
+    EXPECT_EQ(triangles->shapeFamily(), vn::models::ShapeFamily::Mesh);
+    EXPECT_EQ(quads->shapeFamily(), vn::models::ShapeFamily::Mesh);
+    EXPECT_EQ(mixed->shapeFamily(), vn::models::ShapeFamily::Mesh);
+}

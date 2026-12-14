@@ -93,7 +93,7 @@ class VN_MODELS_API Cone final : public Primitive {
      * @param eps Numerical tolerance a dimension must exceed.
      * @return `true` when the cone encloses a volume by that measure.
      */
-    [[nodiscard]] bool hasVolume(double eps = static_cast<double>(vn::math::EPS<float>())) const override;
+    [[nodiscard]] bool hasVolume(double eps = kVolumeEpsilon) const override;
 
     /**
      * @brief Returns the axis-aligned bounds of the cone in its local space.

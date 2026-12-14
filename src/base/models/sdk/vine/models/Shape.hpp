@@ -13,8 +13,14 @@ VN_MODELS_NS_BEGIN
 
 /**
  * @brief Coarse shape family used for category-level dispatch.
+ *
+ * @details
+ * - A family is a branch of the class tree: every `Box` is a `Primitive`, every `TriangleMesh` is a `Mesh`, and
+ *   `BrepShape` and `PointCloud` are families of one type each.
+ * - `shapeType()` answers the concrete class and `shapeFamily()` the branch it belongs to; the second is derived
+ *   from the first, so the two can never disagree.
  */
-enum class ShapeKind
+enum class ShapeFamily
 {
     /// Not a concrete shape yet.
     Unknown = 0,
@@ -30,6 +36,11 @@ enum class ShapeKind
 
 /**
  * @brief Concrete shape type used for fine-grained dispatch.
+ *
+ * @details
+ * - Every value spells the class it names (`Box`, `TriangleMesh`, `BrepShape`, …), so a tag and a class are read
+ *   as one word.
+ * - The value is stated once, by the class's own constructor, and nothing restates it afterwards.
  */
 enum class ShapeType
 {
@@ -52,28 +63,43 @@ enum class ShapeType
     /// Mixed polygon mesh; face offsets delimit faces of three or more corners.
     MixedMesh,
     /// Boundary-representation solid (BrepShape).
-    Brep,
+    BrepShape,
     /// Unconnected points (PointCloud).
     PointCloud,
 };
 
 /**
- * @brief Base class for all geometric shapes.
+ * @brief Base class for every modelling shape: one type, one name, one revision.
  *
- * Every shape carries a name: a loader fills it from the source model, so a
- * shape that came out of a file can be told apart from its siblings. The name
- * is free-form and may be empty.
+ * @details
+ * - A shape states its concrete type once, when it is constructed, and never restates it: `shapeType()` is the
+ *   class's own name in `ShapeType` and `shapeFamily()` is the branch of the tree it sits in.
+ * - Every shape carries a name: a loader fills it from the source model, so a shape that came out of a file can be
+ *   told apart from its siblings. The name is free-form and may be empty.
+ * - The revision belongs to the holder: nothing here advances it, because a setter does not know where an edit
+ *   begins and ends.
  */
 class VN_MODELS_API Shape : public vn::Object, public vn::RefCounted<Shape>, public vn::INameable {
     VN_OBJECT_META_DECL;
 
   protected:
     /**
-     * @brief Protected so Shape cannot be instantiated directly.
+     * @brief Constructs a shape that reports @p type.
+     *
+     * @details
+     * - The type is written here and nowhere else, and every subclass passes its own and nothing else, so
+     *   `shapeType()` cannot name a class other than the one that was constructed.
+     * - Protected so Shape itself cannot be instantiated: a shape is always one of the concrete classes.
+     *
+     * @param type The concrete tag; a subclass states its own.
      */
-    Shape();
+    explicit Shape(ShapeType type) noexcept;
 
   public:
+    /// Tolerance below which a characteristic size does not count as a volume; the float epsilon, because every
+    /// dimension a shape stores is a float.
+    static constexpr double kVolumeEpsilon = static_cast<double>(vn::math::EPS<float>());
+
     /**
      * @brief Returns the shape name.
      *
@@ -95,25 +121,34 @@ class VN_MODELS_API Shape : public vn::Object, public vn::RefCounted<Shape>, pub
     }
 
     /**
-     * @brief Returns whether the shape holds valid, queryable geometry.
+     * @brief Returns whether this shape's state can be queried.
      *
-     * @return true when the shape can be used for rendering or queries.
+     * @details
+     * - Every shape answers from its own state: a primitive from its dimensions, a mesh from its channels, a B-rep
+     *   from the handle it holds, a point cloud from its point count. The base cannot answer for them, so there is
+     *   no default.
+     *
+     * @return true when the shape holds geometry its queries can use.
      */
     [[nodiscard]]
-    virtual bool isValid() const;
+    virtual bool isValid() const = 0;
 
     /**
      * @brief Returns whether the shape reports the volume it encloses.
      *
      * @details
-     * - Parametric primitives answer from their dimensions; meshes answer false because their closure is not tracked,
-     *   and a BrepShape answers false because the backend's closure is not queried here.
+     * - Only a shape that can measure answers true: a parametric primitive forwards to its analytic solid, while a
+     *   mesh, a B-rep and a point cloud answer false because none of them tracks its closure here.
+     * - The tolerance has one home, `kVolumeEpsilon`. Every declaration restates it as its default because C++
+     *   neither inherits a default argument nor resolves one by anything but the static type of the call; restating
+     *   the constant (never a second number) is what keeps `box.hasVolume()` and `Shape& s = box; s.hasVolume()` from
+     *   answering differently.
      *
-     * @param eps Numerical tolerance for volume significance checks.
-     * @return true when the shape reports a volume, false for surfaces and for a solid whose closure is unknown.
+     * @param eps Numerical tolerance a characteristic size must exceed for the volume to count.
+     * @return true when the shape encloses a volume by that measure; false when it reports none at all.
      */
     [[nodiscard]]
-    virtual bool hasVolume(double eps = vn::math::EPS<double>()) const;
+    virtual bool hasVolume(double eps = kVolumeEpsilon) const;
 
     /**
      * @brief Returns the concrete shape type.
@@ -127,15 +162,16 @@ class VN_MODELS_API Shape : public vn::Object, public vn::RefCounted<Shape>, pub
     }
 
     /**
-     * @brief Returns the coarse shape family.
+     * @brief Returns the coarse family this shape belongs to.
      *
-     * The kind is derived from the stored shape type, so it can never be
-     * inconsistent with the concrete type.
+     * @details
+     * - The family is derived from the stored type, so it can never be inconsistent with it: one switch in
+     *   `Shape.cpp` maps every type to its branch, and a type the switch does not name is a compile error.
      *
-     * @return The ShapeKind of this shape.
+     * @return The ShapeFamily of this shape.
      */
     [[nodiscard]]
-    ShapeKind shapeKind() const;
+    ShapeFamily shapeFamily() const;
 
     /**
      * @brief Returns the content revision of this shape.
@@ -174,14 +210,14 @@ class VN_MODELS_API Shape : public vn::Object, public vn::RefCounted<Shape>, pub
         ++revision_;
     }
 
-  protected:
+  private:
     /// Name of the shape; empty when unnamed.
     String name_;
 
-    /// Concrete shape type; assigned by derived class constructors.
-    ShapeType shape_type_ = ShapeType::Unknown;
+    /// Concrete shape type; written once, by the constructor.
+    ShapeType shape_type_;
 
-    /// Content revision; advanced only by the holder, once a change is complete.
+    /// Content revision; advanced only through setRevision() or bumpRevision().
     std::uint64_t revision_ = 0;
 };
 

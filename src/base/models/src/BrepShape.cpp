@@ -5,9 +5,8 @@ VN_MODELS_NS_BEGIN
 VN_OBJECT_META_IMPL(BrepShape, Shape)
 
 BrepShape::BrepShape()
-{
-    shape_type_ = ShapeType::Brep;
-}
+  : Shape(ShapeType::BrepShape)
+{}
 
 BrepShape::~BrepShape() = default;
 

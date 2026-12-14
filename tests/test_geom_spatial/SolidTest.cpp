@@ -53,6 +53,32 @@ class Profile final : public vn::models::Primitive {
     }
 };
 
+/**
+ * @brief A primitive that reports a tag it is not, standing in for a subclass that states the wrong constructor
+ * argument.
+ *
+ * @details
+ * - The tag is written once, by the construction chain, but nothing refuses a wrong one: the dispatch is what has to
+ *   validate the cast, and this double is the case that proves it does.
+ */
+class StrayPrimitive final : public vn::models::Primitive {
+  public:
+    StrayPrimitive()
+      : Primitive(ShapeType::Box)
+    {}
+
+  public:
+    [[nodiscard]] bool isValid() const override
+    {
+        return true;
+    }
+
+    [[nodiscard]] vn::geom::spatial::Aabbf bounds() const override
+    {
+        return vn::geom::spatial::Aabbf{};
+    }
+};
+
 } // namespace
 
 TEST(Solid, theFamilyIsAnInterfaceAndTheKindsAreValues)
@@ -170,6 +196,28 @@ TEST(Solid, visitPrimitiveReachesTheConcreteSubclass)
     float                        seen = 0.0f;
     EXPECT_TRUE(vn::models::visitPrimitive(ellipsoid, [&seen](const auto& shaped) { seen = shaped.bounds().max().z; }));
     EXPECT_FLOAT_EQ(seen, 3.0f) << "the visitor is handed the concrete subclass, not the base";
+}
+
+TEST(Solid, visitPrimitiveRefusesATagThatIsNotItsClass)
+{
+    // The tag is a claim, the cast is what makes it true: a primitive that reports `Box` without being one is refused
+    // (no visitor call, no exception) rather than cast to a class it does not have.
+    const StrayPrimitive stray;
+    int                  visits = 0;
+    EXPECT_FALSE(vn::models::visitPrimitive(stray, [&visits](const auto&) { ++visits; }));
+    EXPECT_EQ(visits, 0) << "the visitor is never handed an object the case did not name";
+}
+
+TEST(Solid, theVolumeToleranceIsOneAnswerForTheClassAndTheFamily)
+{
+    // A default argument is resolved by the STATIC type of the call, so a copy of the default on an override would let
+    // `box.hasVolume()` and `Shape& s = box; s.hasVolume()` answer differently. One dimension below the float epsilon
+    // makes both answers false, and one epsilon stated on Shape makes them agree.
+    const vn::models::Box tiny(1.0e-8f, 1.0f, 1.0f);
+    EXPECT_FALSE(tiny.hasVolume());
+
+    const vn::models::Shape& family = tiny;
+    EXPECT_FALSE(family.hasVolume()) << "the default tolerance is stated once, on the family";
 }
 
 TEST(Solid, theBoundsAreTheAnalyticExtentOfEachKind)

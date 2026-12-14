@@ -18,8 +18,8 @@ VN_MODELS_NS_BEGIN
  * - `Box` / `Sphere` / `Cylinder` / `Cone` / `Ellipsoid` are the five subclasses this repository models. They are solids,
  *   so each one also answers `solid()` with its concrete analytic kind (`vn::geom::spatial::BoxSolidf`, …), which is what the geometry
  *   algorithms take. A primitive that is not a solid derives from this base without touching `Solid` at all.
- * - The tag is handed to the base by the subclass constructor, so `shapeType()` cannot name a different kind than the
- *   class that was written.
+ * - The tag is handed to the base by the subclass constructor, so `shapeType()` cannot name a different class than the
+ *   one that was written.
  * - The canonical local space belongs to the subclass: box, sphere and ellipsoid are centred on the origin, and cylinder
  *   and cone span `[-height / 2, +height / 2]` on +Z with the cone's base at the lower end. Placement belongs to the node
  *   transform that holds the shape, never here.
@@ -38,6 +38,9 @@ class VN_MODELS_API Primitive : public Shape {
   protected:
     /**
      * @brief Constructs a primitive that reports @p type.
+     *
+     * @details
+     * - The tag is handed to `Shape`, which writes it once; nothing in the chain stores or restates it.
      *
      * @param type The concrete tag; every subclass passes its own and nothing else.
      */

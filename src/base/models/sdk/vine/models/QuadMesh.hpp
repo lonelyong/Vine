@@ -28,9 +28,8 @@ class QuadMesh : public Mesh {
      * @brief Constructs an empty quad mesh.
      */
     QuadMesh()
-    {
-        this->shape_type_ = ShapeType::QuadMesh;
-    }
+      : Mesh(ShapeType::QuadMesh)
+    {}
 
     /**
      * @brief Returns the number of quad faces.

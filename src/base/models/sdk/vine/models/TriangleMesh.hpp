@@ -27,9 +27,8 @@ class TriangleMesh : public Mesh {
 
   public:
     TriangleMesh()
-    {
-        this->shape_type_ = ShapeType::TriangleMesh;
-    }
+      : Mesh(ShapeType::TriangleMesh)
+    {}
 
     /**
      * @brief Returns the number of triangles.

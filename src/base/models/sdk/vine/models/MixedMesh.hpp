@@ -30,9 +30,8 @@ class MixedMesh : public Mesh {
      * @brief Constructs an empty mixed polygon mesh.
      */
     MixedMesh()
-    {
-        this->shape_type_ = ShapeType::MixedMesh;
-    }
+      : Mesh(ShapeType::MixedMesh)
+    {}
 
     /**
      * @brief Returns the face corner offsets.

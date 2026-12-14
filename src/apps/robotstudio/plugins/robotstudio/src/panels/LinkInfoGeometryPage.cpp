@@ -90,7 +90,7 @@ QString shapeKindText(const vn::models::Shape& shape)
         case vn::models::ShapeType::QuadMesh:
         case vn::models::ShapeType::MixedMesh:
             return productText(vn::appfw::translate(u8"robotstudio", u8"Mesh"));
-        case vn::models::ShapeType::Brep:
+        case vn::models::ShapeType::BrepShape:
             return productText(vn::appfw::translate(u8"robotstudio", u8"BREP"));
         case vn::models::ShapeType::PointCloud:
             return productText(vn::appfw::translate(u8"robotstudio", u8"Point cloud"));

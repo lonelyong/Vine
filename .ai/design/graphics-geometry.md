@@ -151,7 +151,7 @@ primitive carries, and these sentences say what it deliberately does not.
 - **Behaviour**: with indices, one face per three; without, one face per three sequential vertices; `triangleCount()` / `triangleCorners()` are declared by `Mesh` and fix the index (see 2.8), and this type implements it as one face per three.
 - **Constraint** (C5): the index count and the vertex count must both form whole triangles, and every index must fall within the vertex range.
 - **Requirement** (R4): robot IO accepts `TriangleMesh` only; primitives are float too.
-- **Acceptance** (T6): `MeshShapeTest` covers both storage forms and the whole-triangle constraint.
+- **Acceptance** (T6): `MeshShapeTest` covers both storage forms and the whole-triangle constraint, and `MeshShapeTest.EveryMeshTypeReportsItsOwnClassAndFamily` pins the type and family each mesh states.
 - **Caveat** (N8): indexed/soup is a storage state of the same type and is not distinguished by `ShapeType`.
 
 #### 3.6.2 F29 Quad mesh
@@ -420,7 +420,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | T3 | `MeshShapeTest` / `PrimitiveInstancingTest` / `VkVertexInputTest`. |
 | T4 | The device-level `PrimitiveInstancingTest.AnInstancedPrimitiveDrawsEveryPlacement` (the stream is declared once per primitive: `EachPrimitiveOwnsItsInstanceStream`) + `VkBuiltinProgramTest.EveryInstanceIsDrawnWhereItsMatrixPlacesIt`. |
 | T5 | `MeshShapeTest` verifies mesh storage and runtime types, including one positions buffer shared by two `Geometry`s. |
-| T6 | Both indexed and sequential triangle-mesh vertices verify whole triangles; `MeshShapeTest`. |
+| T6 | Both indexed and sequential triangle-mesh vertices verify whole triangles, and each mesh type states its own type and family; `MeshShapeTest` covers both storage forms, and `MeshShapeTest.EveryMeshTypeReportsItsOwnClassAndFamily` pins the tag. |
 | T7 | A Quad is split into two triangles along a fixed diagonal; `MeshShapeTest.QuadMeshUsesFourCornersAndTriangulates`. |
 | T8 | Mixed offset validation and the triangle-fan output; `MeshShapeTest.MixedMeshValidatesOffsetsAndConvertsToTriangleMesh`, `MeshShapeTest.MixedMeshWithSeveralFacesConvertsEveryFace`. |
 | T9 | The box cache and the revision contract; `MeshShapeTest.TheCachedBoxFollowsTheVertices`, `MeshShapeTest.TheRevisionIsReportedByTheHolderNotByASetter`, `PkgIOTest.EditedMeshIsRefusedWhenThePackageIsFinallyWritten`. |

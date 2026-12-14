@@ -409,3 +409,24 @@
   `update`/`refit` have **no production caller today** (tests only): a rigid transform does not touch the tree (the tree is in local space and the key holds no world matrix),
   and a vertex change drops the tree and rebuilds. See `design/geometry-bvh.md` 2.16 / F10 / P10 and
   `decisions/ADR-2026-11-10-bvh-seal-and-coarse-picking-tree.md`.
+
+## 2026-12-14 — a shape's type is written once, by its constructor
+
+- `Shape` has ONE constructor, `Shape(ShapeType)`, and `shape_type_` is private afterwards; `Primitive(ShapeType)`,
+  `Mesh(ShapeType)` (protected, new) and `Shape(ShapeType)` are the only ways in. `TriangleMesh` / `QuadMesh` /
+  `MixedMesh` / `BrepShape` / `PointCloud` now state their tag in the initializer instead of assigning the protected
+  field in the body — before this, only the primitive branch followed the documented rule.
+- `Shape::isValid()` is pure virtual: every family answers from its own state (the old base answer "a tag was
+  assigned" was true for every real shape anyway). `Shape::hasVolume()` answers false without switching on the tag;
+  the five primitives keep their overrides. The tolerance has ONE home, `Shape::kVolumeEpsilon` (the float epsilon,
+  because every dimension a shape stores is float); each declaration restates that constant as its default because
+  C++ neither inherits a default argument nor resolves one by anything but the static type of the call.
+- Vocabulary: `ShapeKind` / `shapeKind()` → `ShapeFamily` / `shapeFamily()` (the repo's word is "family"; `kind` and
+  `type` are synonyms, so the pair forced a doc read); `ShapeType::Brep` → `ShapeType::BrepShape` (every other value
+  spells its class). `shapeFamily()`'s switch names every enumerator and has no `default:`, so a new `ShapeType` is a
+  compile error under `-Werror=switch`.
+- `visitPrimitive()` validates the cast: `vn::obj_cast<T>(&primitive)` (pointer overload, null on mismatch) instead
+  of `obj_cast<T>(primitive)` (reference overload, throws `std::bad_cast`).
+- Tests: `Construction.aPrimitiveOutsideTheFiveProducesNoSolid` (the case the ADR promised and the doc cited without
+  a `Suite.Case` name, so `check_design_docs` never resolved it), `Solid.visitPrimitiveRefusesATagThatIsNotItsClass`,
+  `Solid.theVolumeToleranceIsOneAnswerForTheClassAndTheFamily`, `MeshShapeTest.EveryMeshTypeReportsItsOwnClassAndFamily`.

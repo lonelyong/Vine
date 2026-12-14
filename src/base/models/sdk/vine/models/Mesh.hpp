@@ -74,8 +74,18 @@ class Mesh : public Shape {
     static constexpr std::uint32_t kVec4Components = 4u;
 
   protected:
-    Mesh()
-      : positions_(makeBuffer(std::vector<float>{}))
+    /**
+     * @brief Constructs an empty mesh that reports @p type.
+     *
+     * @details
+     * - The tag is handed to `Shape`, which writes it once; a mesh subclass states its own and nothing else, so
+     *   `shapeType()` cannot disagree with the class that was constructed.
+     *
+     * @param type The concrete tag of the mesh type being constructed.
+     */
+    explicit Mesh(ShapeType type)
+      : Shape(type)
+      , positions_(makeBuffer(std::vector<float>{}))
       , normals_(makeBuffer(std::vector<float>{}))
       , texcoords_(makeBuffer(std::vector<float>{}))
       , colors_(makeBuffer(std::vector<float>{}))

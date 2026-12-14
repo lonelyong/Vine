@@ -12,7 +12,7 @@ TEST(PointCloudTest, anEmptyCloudIsNotUsable)
     EXPECT_FALSE(cloud.hasVolume());
     EXPECT_TRUE(cloud.aabb().isEmpty());
     EXPECT_EQ(cloud.shapeType(), vn::models::ShapeType::PointCloud);
-    EXPECT_EQ(cloud.shapeKind(), vn::models::ShapeKind::PointCloud);
+    EXPECT_EQ(cloud.shapeFamily(), vn::models::ShapeFamily::PointCloud);
 }
 
 TEST(PointCloudTest, positionsAreSharedAsThreeScalarsPerPoint)
