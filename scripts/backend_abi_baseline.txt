@@ -41,3 +41,16 @@
 #      residency table keys by the value's own identity instead of its address, which deletes the address-vs-identity
 #      guard every lookup carried. Both are data members, so both layouts grew - the hazard 10u records, one revision on.
 11 0d15444cf420978c5f19698479a33fbfbc50cb4a316387293226aa43b67ba2d6
+# 12 - `AttachmentPolicy` left `FrameDescription.hpp` for its own header (a host writes one now: `PassDesc::attachments`)
+#      and its attachment-0 default became the module's grey instead of a zero-initialised colour. NO LAYOUT MOVED - the
+#      type, its fields and every seed header's declarations are the same ones a module compiled at 11 reads, because
+#      `FrameDescription.hpp` still includes the new header. The bump is the gate's textual freeze asking, and the honest
+#      answer to "did a human check" is that one did: this is a source move plus one initialiser, not a break.
+12 2f2ee5ec97a6971013b5d72e73ac924f25e477464feafd6cb2716579d067aaae
+# 13 - `Target` closed its five form fields (private `kind_` / `target_` / `name_` / `extent_` / `shape_`, the three
+#      factories `window()` / `explicitTarget()` / `transient()` and read-only accessors). The frozen set reaches it
+#      through `RenderDevice.hpp` -> `RenderPass.hpp` -> `PassDesc.hpp` -> `Target.hpp`, so the hash moved although NO
+#      LAYOUT DID: the offsets and the size are the ones revision 12 read, and no backend reads a `Target` at all (a
+#      backend is handed `PassDraw::target`, a `raw_ptr<RenderTarget>`). The gate freezes declarations, not byte
+#      offsets - a module that named `target.kind` would no longer compile - so the number moves with it.
+13 21b1fa234e613655f47ad673daf5626febd1c140b870b6916021adc5bf11c428

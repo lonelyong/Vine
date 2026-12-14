@@ -240,7 +240,8 @@ and every cache has a witness a test can read.**
   attachments whatever it states, and from then on a later pass' stated colour clear CLEARS like any other dimension
   (nothing is refused - the retired backend's scissored `vkCmdClearAttachments` refusal did not carry over, `D15`).
   **A CLEAR IS A LOAD OP OVER THE WHOLE ATTACHMENT** (the instance's render area is the target's), which is why a HUD
-  that wants a reset only inside its rectangle writes depth there instead (SDK `AttachmentPolicy` / `PassDesc::clear_depth`).
+  that wants a reset only inside its rectangle writes depth there instead (SDK `AttachmentPolicy` /
+  `AttachmentPolicy::depthOnly()`).
   Witness: `VkWindowPresentTest.ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy` (`T24`).
 - **A pass states four ROLES, not thirteen fields**: `PassAttachmentSet` is `color` (the images rendering writes), `picture`
   (their resolve targets), `depth` and `depth_picture` (`DynamicRendering.hpp`). A role with one image is a `PassImage`

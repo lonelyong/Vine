@@ -119,7 +119,7 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
      */
     [[nodiscard]] raw_ptr<RenderTarget> renderTarget() const noexcept
     {
-        return resolved_target_ != nullptr ? resolved_target_.get() : desc_.target.target.get();
+        return resolved_target_ != nullptr ? resolved_target_.get() : desc_.target.target();
     }
 
     /**
@@ -151,9 +151,10 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
      * @brief Gets one attachment's clear colour (attachment 0 unless one is named).
      *
      * @details
-     * - Attachment 0 defaulting to the #333333 grey the main WINDOW pass was written against is the value stated
-     *   in the space it is DISPLAYED in and decoded once (see kDefaultClearColor); nothing in the engine names a
-     *   colour for the off-screen targets its builders create, so an off-full-screen pass that wants one states it.
+     * - ONE SOURCE: the `AttachmentPolicy` this pass states, or the module's defaults for a pass that states none
+     *   (see AttachmentPolicy::defaultClearColor). A pass that states the default policy and one that states nothing
+     *   therefore answer the same colour - the difference between them is whether the pass ANNOUNCES a clear, not
+     *   what a Clear would write.
      * - Attachments 1 and beyond are not that value: an unstated attachment is transparent black, so a consumer can
      *   tell "nothing drawn here" from data (see AttachmentPolicy).
      *
@@ -168,11 +169,10 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
      * @details
      * - A REQUEST, not the state - hence "should" rather than the is/has prefix: what a target can express is the
      *   target's fact, and a backend that cannot honour the request reports it (see DiagnosticCategory).
-     * - The DEPTH half of the pass' clear; the colour half is isClearEnabled, and the two are independent, so a HUD
-     *   overlay can clear its own depth region and keep the picture underneath.
-     * - Unstated, the KIND's policy answers for a pass that CLEARS: a Scene pass clears both attachments, a Fullscreen
-     *   pass neither. A pass that clears no colour does not imply depth - only an explicit `clear_depth = true` asks
-     *   for a depth-only clear (see PassDesc::clear_depth).
+     * - The DEPTH half of the pass' clear; the colour half is isClearEnabled, and the two are INDEPENDENT, so a HUD
+     *   overlay clears its own depth region and keeps the picture underneath (see AttachmentPolicy::depthOnly).
+     * - Unstated, the KIND's policy answers: a Scene pass clears both attachments, a Fullscreen pass neither. A pass
+     *   that states a policy answers its own flag - clearing no colour does NOT imply clearing no depth.
      *
      * @return True when this pass asks for a cleared depth buffer.
      */
@@ -295,7 +295,7 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
      */
     [[nodiscard]] raw_ptr<RenderTarget> outputTarget() const noexcept
     {
-        return desc_.output.whole_target ? renderTarget() : nullptr;
+        return desc_.output.kind == Output::Kind::WholeTarget ? renderTarget() : nullptr;
     }
 
     /**
@@ -453,12 +453,15 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
     void fillPassFacts(PassDraw& out);
 
     /**
-     * @brief The attachment policy this pass announces, or nothing when it states neither a clear nor an op.
+     * @brief The attachment policy this pass announces, or nothing when it announces no attachment fact.
      *
      * @details
-     * - THE ONE RULE for both spellings: the group flags answer every attachment, and a stated per-attachment op
-     *   overrides its own attachment. A pass that only states ops ("load both, discard one") still announces a policy,
-     *   because that statement is what a backend must receive.
+     * - A STATED POLICY IS THE ANSWER, without translation: the declaration carries the same `AttachmentPolicy` the
+     *   frame value does, so the per-attachment ops and the group flags keep the one precedence rule the type itself
+     *   states (see AttachmentPolicy::color_ops).
+     * - ABSENCE comes back as `nullopt` in two cases that mean the same thing: the pass stated no policy (and its
+     *   kind is Fullscreen, which composites over what is there), or it stated the one policy that announces nothing
+     *   (see AttachmentPolicy::statesAnything). A Scene pass that states nothing announces the default clear.
      * - PROTECTED BECAUSE THE ANNOUNCEMENT IS THE SUBCLASS' TOO (see describe / writesTarget): a kind that states its
      *   own description answers "does this pass clear, and how" from this rule instead of restating it.
      *

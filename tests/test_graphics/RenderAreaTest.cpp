@@ -406,7 +406,7 @@ TEST(RenderAreaTest, TheAreaDoesNotTouchTheClearPolicyOfItsPicture)
     // invents nothing.
     {
         vn::graphics::PassDesc desc = window->declaration();
-        desc.clear_enabled          = false;
+        desc.attachments            = AttachmentPolicy::drawOver();
         ASSERT_TRUE(view->chain()->restate(desc).applied());
     }
     BuiltinPipelineDesc with_gizmo;

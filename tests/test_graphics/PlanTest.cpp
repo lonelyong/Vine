@@ -610,7 +610,6 @@ TEST(PlanTest, TheCodeSpellingsAreStable)
     EXPECT_EQ(planCodeText(PlanProblemCode::EmptyPassName), u8"empty-pass-name");
     EXPECT_EQ(planCodeText(PlanProblemCode::DuplicatePassName), u8"duplicate-pass-name");
     EXPECT_EQ(planCodeText(PlanProblemCode::InvalidTarget), u8"invalid-target");
-    EXPECT_EQ(planCodeText(PlanProblemCode::InvalidOutput), u8"invalid-output");
     EXPECT_EQ(planCodeText(PlanProblemCode::FieldUnusedByKind), u8"field-unused-by-kind");
     EXPECT_EQ(planCodeText(PlanProblemCode::UnknownInput), u8"unknown-input");
     EXPECT_EQ(planCodeText(PlanProblemCode::DependencyCycle), u8"dependency-cycle");
@@ -713,15 +712,15 @@ TEST(PlanTest, TheDescriptionNamesEveryFactADiffTurnsOn)
 }
 
 /**
- * @brief A declaration that states two forms of one fact is refused, not resolved by precedence.
+ * @brief A closed `Target` cannot state two forms, and the one defect it can state is a transient with no identity.
  *
- * `Target` says WHERE a pass draws and `Output` says WHAT it publishes; both are single values, so
- * "an explicit target beside a transient name" and "a whole-target promise beside one image" are
- * values the plan refuses instead of letting one of them win at compile time (see Target::isValid /
- * Output::isValid). The consistent value is accepted, which is what keeps the refusal about the
- * shape and not about the fields being used at all.
+ * `Target` says WHERE a pass draws, and its three factories are the whole way to build one - so "an explicit target
+ * beside a transient name" and "an extent on the window" are not values a plan has to refuse, they are spellings that
+ * do not compile. That is why this case no longer asserts a two-form refusal: what remains for `validatePlan` to
+ * catch is the transient identity being EMPTY, a fact of a `String` rather than of a form (the same emptiness
+ * `EmptyPassName` reports for a pass' own name).
  */
-TEST(PlanTest, ATargetValueAndAnOutputValueCannotBothBeStated)
+TEST(PlanTest, ATransientTargetWithNoIdentityIsRefused)
 {
     auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
     target->setName(u8"gbuffer");
@@ -730,31 +729,128 @@ TEST(PlanTest, ATargetValueAndAnOutputValueCannotBothBeStated)
     image->bind(target, 0);
 
     PassDesc pass;
-    pass.name = u8"mixed";
-    // TWO FORMS OF ONE FACT: an explicit target and a transient identity for the same place.
-    pass.target.kind   = Target::Kind::Transient;
-    pass.target.name   = u8"gbuffer";
-    pass.target.target = target;
-    // TWO PROMISES FOR ONE NAME: the whole target and one of its images.
-    pass.output.name         = u8"out";
-    pass.output.whole_target = true;
-    pass.output.image        = image;
+    pass.name   = u8"identityless";
+    pass.target = Target::transient(String()); // a transient is keyed by its identity: an empty one keys nothing
 
     const std::vector<PlanProblem> problems = validatePlan(Plan{ { pass } });
     bool                           target_refused = false;
-    bool                           output_refused = false;
     for (const PlanProblem& problem : problems) {
         target_refused = target_refused || problem.code == PlanProblemCode::InvalidTarget;
-        output_refused = output_refused || problem.code == PlanProblemCode::InvalidOutput;
     }
-    EXPECT_TRUE(target_refused) << "a Target that states an explicit target and a transient name was accepted";
-    EXPECT_TRUE(output_refused) << "an Output that promises a whole target and one image was accepted";
+    EXPECT_TRUE(target_refused) << "a transient target with no identity was accepted";
 
     // The consistent spelling is accepted: one transient identity, one fine image claim.
     pass.target = Target::transient(u8"gbuffer");
-    pass.output.whole_target = false;
-    pass.output.image        = image;
+    pass.output = Output::oneImage(u8"out", image);
     EXPECT_TRUE(validatePlan(Plan{ { pass } }).empty()) << "a consistent Target/Output pair must be a valid plan";
+}
+
+/*
+ * @brief An explicit form with no target is refused, and is NOT quietly read as the window.
+ *
+ * A closed `Target` cannot state two forms, so the defects left are missing payloads. This one matters because the
+ * repair would be silent and WRONG: a host that looked its bake target up, got nothing, and stated the explicit form
+ * anyway must hear `InvalidTarget` - drawing that picture into the surface instead is a declaration inventing a place
+ * (`G4`).
+ */
+TEST(PlanTest, AnExplicitTargetThatNamesNothingIsRefused)
+{
+    auto camera = vn::make_intrusive<Camera>();
+
+    PassDesc pass;
+    pass.name    = u8"empty_explicit";
+    pass.kind    = DrawKind::Scene;
+    pass.camera  = camera;
+    pass.content = vn::test::emptySceneForTest();
+    pass.target  = Target::explicitTarget(nullptr);
+    ASSERT_TRUE(pass.target.isExplicit()) << "the factory states the form it was asked for, not the window";
+
+    const std::vector<PlanProblem> problems = validatePlan(Plan{ { pass } });
+    bool                           refused  = false;
+    for (const PlanProblem& problem : problems) {
+        refused = refused || problem.code == PlanProblemCode::InvalidTarget;
+    }
+    EXPECT_TRUE(refused) << "an explicit target with no target was accepted";
+}
+
+/*
+ * @brief The plan reads back the form each pass was declared with - one form each, over two statements.
+ *
+ * "A plan is a value" only holds if the value a host reads back says what it wrote: a declaration whose form the
+ * read-back collapsed (every row answered as the window, or an explicit one answered as transient) would make
+ * `applyPlan(plan())` a diff against a shape nobody declared. The second statement is what catches a collapse that
+ * only shows up when the type has to be re-read.
+ */
+TEST(PlanTest, ThePlanReadsBackTheFormEachPassWasDeclaredWith)
+{
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+
+    auto camera   = vn::make_intrusive<Camera>();
+    auto explicit_target = colourTarget();
+
+    Plan shape;
+    {
+        PassDesc window_pass;
+        window_pass.name    = u8"to_window";
+        window_pass.kind    = DrawKind::Scene;
+        window_pass.order   = -10;
+        window_pass.camera  = camera;
+        window_pass.content = vn::test::emptySceneForTest();
+        window_pass.target  = Target::window();
+        shape.passes.push_back(window_pass);
+    }
+    shape.passes.push_back(namedPass(u8"to_target", explicit_target, 0, camera));
+    {
+        PassDesc transient_pass;
+        transient_pass.name    = u8"to_transient";
+        transient_pass.kind    = DrawKind::Scene;
+        transient_pass.order   = 10;
+        transient_pass.camera  = camera;
+        transient_pass.content = vn::test::emptySceneForTest();
+        transient_pass.target  = Target::transient(u8"scratch", TransientShape{}, Extent{ 64, 64 });
+        shape.passes.push_back(transient_pass);
+    }
+
+    ASSERT_TRUE(engine->applyPlan(shape).applied());
+
+    // The read-back is the ENGINE's order, so each row is found by its name rather than by its declaration index.
+    const auto expect_forms = [&explicit_target](const Plan& read_back, const char* when) {
+        ASSERT_EQ(read_back.passes.size(), 3u) << when;
+        const auto row = [&read_back](const char8_t* name) -> const PassDesc* {
+            for (const PassDesc& desc : read_back.passes) {
+                if (desc.name == name) {
+                    return &desc;
+                }
+            }
+            return nullptr;
+        };
+
+        const PassDesc* to_window = row(u8"to_window");
+        ASSERT_NE(to_window, nullptr) << when;
+        EXPECT_TRUE(to_window->target.isWindow()) << when;
+
+        const PassDesc* to_target = row(u8"to_target");
+        ASSERT_NE(to_target, nullptr) << when;
+        EXPECT_TRUE(to_target->target.isExplicit()) << when;
+        EXPECT_EQ(to_target->target.target(), explicit_target.get()) << when;
+
+        const PassDesc* to_transient = row(u8"to_transient");
+        ASSERT_NE(to_transient, nullptr) << when;
+        EXPECT_TRUE(to_transient->target.isTransient()) << when;
+        EXPECT_EQ(to_transient->target.name(), String(u8"scratch")) << when;
+        ASSERT_TRUE(to_transient->target.extent().has_value()) << when;
+        EXPECT_EQ(to_transient->target.extent()->width, 64) << when;
+        EXPECT_EQ(to_transient->target.extent()->height, 64) << when;
+    };
+
+    expect_forms(engine->plan(), "after the first statement");
+    // The read-back re-applied is the same shape: no form moved, so the diff is empty and the nodes survive.
+    ASSERT_TRUE(engine->applyPlan(engine->plan()).applied());
+    expect_forms(engine->plan(), "after re-stating the read-back");
+    EXPECT_EQ(engine->passCount(), 3u);
 }
 
 /*
@@ -964,7 +1060,9 @@ TEST(PlanTest, APassThatAnnouncesNothingDoesNotFillItsTarget)
 
     // The declared "writer": a camera and the target, and no content - so it issues nothing at all.
     PassDesc silent = namedPass(u8"silent", colourTarget(), -1, camera);
-    auto     orphan = silent.target.target;
+    // `Target::target()` is BORROWED (see its note), so the test takes its own share: the reader outlives the
+    // declaration's own handle on it.
+    auto orphan = intrusive_ptr<RenderTarget>(silent.target.target());
     silent.content  = nullptr;
     // The reader samples that target.
     PassDesc reader = namedPass(u8"reader", colourTarget(), 10, camera);

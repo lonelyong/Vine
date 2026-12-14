@@ -94,7 +94,7 @@ PassDesc writingPass(const char8_t* name, intrusive_ptr<RenderTarget> target, in
     desc.camera        = std::move(camera);
     desc.content       = vn::test::emptySceneForTest();
     desc.target        = vn::graphics::Target::explicitTarget(std::move(target));
-    desc.clear_enabled = true;
+    desc.attachments   = AttachmentPolicy{};
     return desc;
 }
 
@@ -356,8 +356,7 @@ TEST(PassScheduleTest, TheWriterPredicateIsTheShapeOfTheAnnouncement)
     // ③ no camera and no clear: the pass announces where it is and changes nothing.
     PassDesc naming        = writingPass(u8"naming", colourTarget(), 0, nullptr);
     naming.content         = content;
-    naming.clear_enabled   = false;
-    naming.clear_depth     = false;
+    naming.attachments     = AttachmentPolicy::drawOver();
     shapes.push_back({ std::move(naming), {}, "a pass that states neither a draw nor a clear writes nothing", false });
 
     // ④ no scene: the pass announces nothing at all, so its declared target is not a written target.
@@ -383,7 +382,7 @@ TEST(PassScheduleTest, TheWriterPredicateIsTheShapeOfTheAnnouncement)
     PassDesc hud       = writingPass(u8"hud", colourTarget(), 0, camera);
     hud.kind           = DrawKind::Fullscreen;
     hud.inputs         = { ImageInput::byTarget(sampled) };
-    hud.clear_depth    = true;
+    hud.attachments    = AttachmentPolicy::depthOnly();
     shapes.push_back({ std::move(hud), { ImageSource::producedTarget(sampled.get()) }, "a full-screen pass that states a clear writes", true });
 
     for (std::size_t index = 0; index < shapes.size(); ++index) {

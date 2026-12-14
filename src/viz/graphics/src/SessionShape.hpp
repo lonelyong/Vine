@@ -240,6 +240,11 @@ class SessionShape {
     void compile(EngineFrame& frame, RenderBackend* device);
 
   private:
+  struct CompileContext {
+    EngineFrame&   frame;
+    RenderBackend* device;
+  };
+
     /** @brief One take-back that met a recording frame: whose rows, and the ticket that was current when it asked. */
     struct DeferredTakeBack {
         const void*   owner{ nullptr };
@@ -269,13 +274,13 @@ class SessionShape {
 
   private:
     /** @brief Compiles the declarations into the table the frame runs from (see compile). */
-    void compileFrame();
+    void compileFrame(CompileContext& context);
 
     /** @brief Orders this frame's rows: dependencies first, announced order as the tie-break. */
     void scheduleRows();
 
     /** @brief Assembles the frame's value from this compile's rows (see FrameDescription). */
-    void buildFrameValue();
+    void buildFrameValue(CompileContext& context);
 
     /** @brief Collects the problems this frame's declarations carry (see CompileProblem). */
     void collectPlanProblems();
@@ -293,10 +298,10 @@ class SessionShape {
     void collectUnboundImages();
 
     /** @brief Collects this frame's declared picture shapes against the cameras that project them. */
-    void collectPictureShapeMismatches();
+    void collectPictureShapeMismatches(CompileContext& context);
 
     /** @brief Makes sure the transient target a slot declares exists, at the shape it declares. */
-    void resolveTransientTarget(Slot& slot);
+    void resolveTransientTarget(Slot& slot, CompileContext& context);
 
     /** @brief Resolves one pass' declared inputs into @p out, for this frame. */
     void resolveRowInputs(raw_ptr<RenderPass> pass, std::vector<ImageSource>& out);
@@ -344,9 +349,6 @@ class SessionShape {
 
     // THE COMPILE'S TWO BORROWED FACTS, set for the length of one compile() call: the frame value being filled and
     // the device transients are released through. Neither outlives the call.
-    EngineFrame*   frame_{ nullptr };
-    RenderBackend* device_{ nullptr };
-
     std::vector<Slot> slots_; // uniform ordered pass registry
 
     /// The ticket the next inserted row takes. Monotonic, and moved only under the engine's phase gate (a
@@ -373,8 +375,6 @@ class SessionShape {
     /// This frame's problems and the previous frame's, swapped after each compile: the episode rule.
     std::vector<CompileProblem> plan_problems_;
     std::vector<CompileProblem> previous_problems_;
-    /// Whether a compile is running: while it is, the checks' reports are COLLECTED rather than emitted.
-    bool collecting_problems_ = false;
     /// The declared inputs the structural check spoke about in THIS compile (see unusableInputReported).
     std::set<std::pair<raw_ptr<const RenderPass>, OutputIdentity>> unusable_inputs_this_frame_;
     /// The passes whose picture shape was reported, and this compile's rebuild of that list (the episode rule).

@@ -130,21 +130,15 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
     for (std::size_t index = 0; index < plan.passes.size(); ++index) {
         const PassDesc& pass = plan.passes[index];
         const String&   name = pass.name;
-        // THE DECLARATION'S OWN SHAPE: a Target or an Output that states two forms at once is a value defect,
-        // refused here instead of letting one of them win at compile time (see Target::isValid / Output::isValid).
+        // THE DECLARATION'S OWN SHAPE: `Target` is closed, so "two forms at once" is not a state it can hold - what
+        // it CAN still state is a transient identity nobody could key (an empty String, the same emptiness
+        // `EmptyPassName` reports one line above). `Output` has neither hole: its Kind says which promise is live.
         if (!pass.target.isValid()) {
             problems.push_back(PlanProblem{ PlanProblemCode::InvalidTarget,
                                             name,
                                             String(u8"pass '") + name +
-                                                String(u8"' states a target that mixes its forms: a Target is the "
-                                                       u8"window, one explicit target, or one transient name - not several") });
-        }
-        if (!pass.output.isValid()) {
-            problems.push_back(PlanProblem{ PlanProblemCode::InvalidOutput,
-                                            name,
-                                            String(u8"pass '") + name +
-                                                String(u8"' promises both a whole target and one image for its output; "
-                                                       u8"one name covers one claim") });
+                                                String(u8"' declares a transient target with no identity, so nothing "
+                                                       u8"can key it: a transient names ONE target by a non-empty name") });
         }
         // A KIND READS ITS OWN FIELDS. The values below are documented as belonging to one execution, so stating
         // one on the other kind is a declaration nothing consumes - refused here instead of being left to look like
@@ -203,19 +197,19 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
         // and shape") implies the answer: a contradiction is refused where the whole plan is visible, not resolved by
         // "the last declaration wins". An identity's extent is part of the same fact (it is what the target is BUILT at).
         if (pass.target.isTransient() && pass.target.isValid()) {
-            const auto declared = transient_of.emplace(pass.target.name, index);
+            const auto declared = transient_of.emplace(pass.target.name(), index);
             if (!declared.second) {
                 const PassDesc& first = plan.passes[declared.first->second];
                 if (!detail::sameTransientTarget(first.target, pass.target)) {
-                    const TransientShape shape       = pass.target.shape.value_or(TransientShape{});
-                    const TransientShape first_shape = first.target.shape.value_or(TransientShape{});
+                    const TransientShape shape       = pass.target.shape().value_or(TransientShape{});
+                    const TransientShape first_shape = first.target.shape().value_or(TransientShape{});
                     problems.push_back(PlanProblem{
                         PlanProblemCode::TransientConflict,
                         name,
-                        String(u8"pass '") + name + String(u8"' declares the transient target '") + pass.target.name + String(u8"' with ") +
-                            shapeText(shape) + String(u8" at ") + extentText(pass.target.extent) + String(u8", but pass '") + first.name +
+                        String(u8"pass '") + name + String(u8"' declares the transient target '") + pass.target.name() + String(u8"' with ") +
+                            shapeText(shape) + String(u8" at ") + extentText(pass.target.extent()) + String(u8", but pass '") + first.name +
                             String(u8"' already declared it with ") + shapeText(first_shape) + String(u8" at ") +
-                            extentText(first.target.extent) +
+                            extentText(first.target.extent()) +
                             String(u8": an identity names ONE target, so both declarations must state the same shape and "
                                    u8"extent - or each its own name") });
                 }
@@ -292,7 +286,6 @@ String planCodeText(PlanProblemCode code)
     case PlanProblemCode::DependencyCycle: return String(u8"dependency-cycle");
     case PlanProblemCode::TooManyPasses: return String(u8"too-many-passes");
     case PlanProblemCode::InvalidTarget: return String(u8"invalid-target");
-    case PlanProblemCode::InvalidOutput: return String(u8"invalid-output");
     case PlanProblemCode::FieldUnusedByKind: return String(u8"field-unused-by-kind");
     case PlanProblemCode::TransientConflict: return String(u8"transient-conflict");
     }

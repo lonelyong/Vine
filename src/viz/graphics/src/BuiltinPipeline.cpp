@@ -243,12 +243,11 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         desc.viewport      = gizmo->boxViewport();
         // A HUD OWNS THE DEPTH INSIDE ITS BOX: the pass keeps the colour it is drawn over and resets only the depth in
         // its rectangle, then tests and writes - so the marker's arrows occlude each other like the solids they are,
-        // while the scene underneath is never occluded by them. The two halves are independent on purpose (see
-        // AttachmentPolicy); stating only `depth_policy` would test the arrows against the SCENE's depth, which has nothing to
-        // do with their own.
-        desc.clear_enabled = false;
-        desc.clear_depth   = true;
-        desc.depth_policy    = DepthPolicy::TestAndWrite;
+        // while the scene underneath is never occluded by them. ONE VALUE states both halves (see AttachmentPolicy);
+        // stating only `depth_policy` would test the arrows against the SCENE's depth, which has nothing to do with
+        // their own.
+        desc.attachments  = AttachmentPolicy::depthOnly();
+        desc.depth_policy = DepthPolicy::TestAndWrite;
         // Registered through the same public entry a host uses (see PassChain::addOverlay): the recipe states the
         // overlay's CONTENT, the label its pass carries, and how it re-anchors itself - a third overlay is another
         // call, not a change to PassChain. The layout KEEPS THE CONTENT ALIVE (the chain borrows it) and ANSWERS the
@@ -276,7 +275,7 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         desc.camera        = intrusive_ptr<Camera>(fps->camera());
         desc.content       = intrusive_ptr<Scene>(fps->content());
         desc.viewport      = fps->boxViewport();
-        desc.clear_enabled = false;
+        desc.attachments   = AttachmentPolicy::drawOver();
         desc.depth_policy    = DepthPolicy::Disabled;
         // The readout measures and repaints itself when the chain updates its overlays (FrameUpdate); the layout keeps
         // it alive (see addOverlay).
@@ -532,8 +531,9 @@ BuiltinPipelineBuilder::buildShadowPass(PassChain& pipeline, const intrusive_ptr
     // geometry, their variants, their matrices - untouched.
     desc.program_override = depthOnlyProgram();
     // Its only writer owns the hand-off: the pass that samples it declares this target as an input,
-    // and the engine answers that from the passes that DREW into it.
-    desc.output.whole_target = true;
+    // and the engine answers that from the passes that DREW into it. NO NAME is published - a consumer samples the map
+    // it already holds (see ImageInput::byTarget) - so the claim is stated without a registry key.
+    desc.output = Output::wholeTarget();
     pipeline.addPass(desc, String(BuiltinPipeline::kShadowRole));
     // It is built: reportRequestedShadows() is about what this pipeline did NOT build.
     ++shadows_built_;
@@ -616,8 +616,8 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
         transparent_desc.layer_mask      = request.layer_mask;
         // Translucent / overlay content: depth-TESTS against the opaque depth
         // the main content pass just wrote, but does NOT write depth (standard
-        // alpha-blend rule) and does not clear.
-        transparent_desc.clear_enabled = false;
+        // alpha-blend rule) and clears nothing.
+        transparent_desc.attachments   = AttachmentPolicy::drawOver();
         transparent_desc.depth_policy    = DepthPolicy::TestOnly;
         if (picture != nullptr) {
             transparent_desc.target = Target::explicitTarget(picture);
@@ -673,9 +673,8 @@ PassDesc BuiltinPipelineBuilder::backgroundPassDesc(const BuiltinPipelineDesc&  
     desc.camera        = intrusive_ptr<Camera>(request.camera);
     desc.content       = background_scene_;
     // It keeps the picture the shading just wrote, and it writes no depth: the box's own state is where the test and
-    // the missing write come from (see skyboxRenderState), and both clear flags stay false so neither attachment is
-    // touched before it draws.
-    desc.clear_enabled = false;
+    // the missing write come from (see skyboxRenderState), and the policy clears neither attachment before it draws.
+    desc.attachments   = AttachmentPolicy::drawOver();
     desc.depth_policy  = DepthPolicy::TestOnly;
     // A background whose environment has not arrived draws nothing yet: the row and the scene stay, so the map can be
     // installed without re-registering the picture's passes (see BuiltinPipeline::setBackgroundMap).
@@ -770,11 +769,11 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // the geometry landed in albedo and the normal / specular / position attachments kept their transparent-black
     // clear, so the lighting read nothing and a PiP of either of those three was black.
     gbuf_desc.program_override = std::move(gbuf_program);
-    gbuf_desc.output.name      = u8"GBuffer";
     // The same wire, declared at object level: this pass is the G-buffer's ONLY writer, so it owns the
-    // hand-off and promises the whole target (one line instead of one per colour attachment — the
-    // promise is shape-agnostic). The name above still drives the per-frame registry (design §14).
-    gbuf_desc.output.whole_target    = true;
+    // hand-off and claims the whole target (one line instead of one per colour attachment - the
+    // promise is shape-agnostic). The name is also the per-frame registry key (design §14), which is why
+    // the claim is stated WITH it.
+    gbuf_desc.output = Output::wholeTarget(u8"GBuffer");
     pipeline.addPass(gbuf_desc);
 
     // Fullscreen deferred lighting. With NO forward-only content it runs at order 0 as the WINDOW pass that presents
@@ -808,8 +807,9 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
         light_desc.program                    = std::move(light_program);
         // THE PICTURE'S EMPTY COLOUR IS THIS PASS' CLEAR (review 41 V6): the lighting program writes nothing where
         // the G-buffer says no geometry was drawn, so an untouched pixel keeps this clear - the same declaration the
-        // forward path's window pass answers its background with, instead of a literal inside the shader.
-        light_desc.clear_enabled              = true;
+        // forward path's window pass answers its background with, instead of a literal inside the shader. The DEPTH is
+        // not this pass' (it reads the G-buffer's, see depth_view), so the policy clears colour only.
+        light_desc.attachments                = AttachmentPolicy::colorOnly();
         pipeline.addPass(light_desc);
 
         pipeline.addTarget(String(BuiltinPipeline::kGBufferTarget), std::move(gbuffer));
@@ -850,8 +850,9 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     light_desc.program    = std::move(light_program);
     // THE PICTURE'S EMPTY COLOUR IS THIS PASS' CLEAR (review 41 V6): a pixel the G-buffer marks as background is not
     // written by the lighting program, so it keeps this clear - one owner, the same declaration the forward path's
-    // window pass clears to, and a stated clear is honoured on every frame (not only when the composite is fresh).
-    light_desc.clear_enabled = true;
+    // window pass clears to, and a stated clear is honoured on every frame (not only when the composite is fresh). The
+    // depth is the G-buffer's (see depth_view below), so the policy clears colour only.
+    light_desc.attachments = AttachmentPolicy::colorOnly();
     // The edge, stated by the pass that draws against it (see DepthView): the composite has no depth of its
     // own, so what it tests against is the G-buffer's.
     light_desc.depth_view = depthViewOf(gbuffer);
@@ -880,7 +881,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
         transparent_desc.content       = request.transparent;
         transparent_desc.layer_mask    = request.layer_mask;
         transparent_desc.target        = Target::explicitTarget(composite);
-        transparent_desc.clear_enabled = false;
+        transparent_desc.attachments   = AttachmentPolicy::drawOver();
         transparent_desc.depth_policy  = DepthPolicy::TestOnly;
         transparent_desc.depth_view    = depthViewOf(gbuffer);
         // The same map the main picture shades with, for the same reason (see the forward path's transparent pass):
@@ -895,8 +896,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // The composite's LAST writer owns the hand-off (the passes above draw into the same target but promise nothing):
     // promising on two would be a collision report, and the collision report is exactly about two passes both claiming
     // to be the source of one image.
-    composite_writers.back().output.name         = u8"Composite";
-    composite_writers.back().output.whole_target = true;
+    composite_writers.back().output = Output::wholeTarget(u8"Composite");
     for (std::size_t index = 0; index < composite_writers.size(); ++index) {
         // The two rows a host addresses keep their role (the background's live map switch, the blended pass a host may
         // hide); the rest are the picture's own (see BuiltinPipeline's role constants).

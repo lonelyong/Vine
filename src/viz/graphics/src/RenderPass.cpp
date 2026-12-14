@@ -14,14 +14,6 @@ VN_GRAPHICS_NS_BEGIN
 namespace
 {
 
-/// @brief The colour attachment 0 clears to when the declaration states none.
-///
-/// The value the main WINDOW pass was written against (an opaque dark grey), STATED IN THE SPACE IT IS SEEN IN and
-/// decoded once: a host or a designer picks #333333, and the engine needs the linear light that produces it. Writing
-/// the linear number directly (0.0331) would hide where it came from; keeping the bytes and dividing by 255 at the
-/// backend would be a different colour on every sRGB target (the defect this states away).
-const Colorf kDefaultClearColor = Color(51, 51, 51, 255).toLinear();
-
 /// @brief The colour an unstated attachment past the first clears to: "nothing was drawn here".
 constexpr Colorf kUnstatedClearColor{ 0.0F, 0.0F, 0.0F, 0.0F };
 
@@ -51,38 +43,45 @@ void RenderPass::adoptDesc(PassDesc desc)
     // re-stating a declaration never un-says another pass' edge (which is what the engine relies on when it
     // refuses a conflicting view and adopts the rest). An INVALID view is the stated form of "no borrowed depth"
     // and clears the mechanism it set (the old `PassDesc::depth_view = {}` contract).
-    if (desc_.target.target != nullptr && desc_.depth_view.has_value()) {
+    if (desc_.target.target() != nullptr && desc_.depth_view.has_value()) {
         const DepthView view = depthView();
         if (view.layer() == 0) {
-            desc_.target.target->shareDepth(view);
+            desc_.target.target()->shareDepth(view);
         }
     }
 }
 
 Colorf RenderPass::clearColor(int attachment) const
 {
+    // ONE SOURCE: the policy the pass states, or the module's defaults for a pass that states none. `AttachmentPolicy{}`
+    // IS the default clear, so "this pass says nothing" and "this pass states the default" answer the same colour
+    // (see AttachmentPolicy::defaultClearColor).
+    const raw_ptr<const AttachmentPolicy> stated = desc_.attachments.has_value() ? &*desc_.attachments : nullptr;
     if (attachment <= 0) {
-        return desc_.clear_color.value_or(kDefaultClearColor);
+        return stated != nullptr ? stated->color : AttachmentPolicy::defaultClearColor();
     }
     const auto index = static_cast<std::size_t>(attachment - 1);
-    return index < desc_.clear_extra_colors.size() ? desc_.clear_extra_colors[index] : kUnstatedClearColor;
+    return stated != nullptr && index < stated->extra_colors.size() ? stated->extra_colors[index] : kUnstatedClearColor;
 }
 
 bool RenderPass::shouldClearDepth() const noexcept
 {
-    // A STATEMENT WINS. Otherwise the KIND's policy answers a pass that CLEARS: a Scene pass clears both attachments,
-    // a full-screen pass composites over what is there and clears neither. A pass that clears no colour has opted out of
-    // clearing, and depth is not implied by it - a depth-only clear is asked for by stating it (see
-    // PassDesc::clear_depth), which is what a HUD overlay does to own a clean depth range inside its own rectangle.
-    if (desc_.clear_depth.has_value()) {
-        return *desc_.clear_depth;
+    // THE DEPTH HALF of what this pass announces, and NOTHING ELSE: a stated policy's flag is the answer, and a pass
+    // that states none gets its KIND's policy (a Scene pass clears, a full-screen pass composites over what is there).
+    // Neither dimension follows the other - a policy that clears no colour clears no depth unless it says so, which is
+    // what makes AttachmentPolicy::depthOnly() the spelling of "reset the depth, keep the picture".
+    if (desc_.attachments.has_value()) {
+        return desc_.attachments->clear_depth;
     }
-    return desc_.kind != DrawKind::Fullscreen && isClearEnabled();
+    return desc_.kind != DrawKind::Fullscreen;
 }
 
 bool RenderPass::isClearEnabled() const noexcept
 {
-    return desc_.clear_enabled.value_or(desc_.kind != DrawKind::Fullscreen);
+    if (desc_.attachments.has_value()) {
+        return desc_.attachments->clear_color;
+    }
+    return desc_.kind != DrawKind::Fullscreen;
 }
 
 PassRenderState RenderPass::stateOverrides() const noexcept
@@ -97,29 +96,25 @@ PassRenderState RenderPass::stateOverrides() const noexcept
 
 std::optional<AttachmentPolicy> RenderPass::attachmentPolicy() const
 {
-    // The ONE place "does this pass clear, and how" is answered: a pass that clears NOTHING says nothing, so a backend
-    // can tell "clears these attachments" from "draws over what is already there".
+    // The ONE place "does this pass clear, and how" is answered: a pass that clears NOTHING announces nothing, so a
+    // backend can tell "clears these attachments" from "draws over what is already there".
     //
-    // THE TWO DIMENSIONS ARE INDEPENDENT (see AttachmentPolicy): the colour clear is what `clear_enabled` states and the
-    // depth one what `clear_depth` states, so a pass may ask for either alone - a HUD owns its depth and keeps the
-    // colour it is drawn over.
-    const bool colour = isClearEnabled();
-    const bool depth  = shouldClearDepth();
-    // A pass that states per-attachment ops ANNOUNCES a policy even when neither group flag clears: "load both, store
-    // one, discard a third" is a statement a backend must receive (see AttachmentPolicy).
-    if (!colour && !depth && desc_.color_ops.empty() && !desc_.depth_op.has_value()) {
+    // A STATED POLICY WINS, and it needs NO translation: the declaration carries the same type the frame value does
+    // (PassDesc::attachments -> PassDraw::attachment_policy), so what a host writes is what a backend reads. The one
+    // case where a stated policy announces nothing is the one the absence also states - both dimensions off and no
+    // per-attachment op (see AttachmentPolicy::statesAnything).
+    if (desc_.attachments.has_value()) {
+        if (!desc_.attachments->statesAnything()) {
+            return std::nullopt;
+        }
+        return desc_.attachments;
+    }
+    // A pass that says nothing gets its KIND's policy: a Scene pass clears both attachments to the module's grey, a
+    // full-screen pass composites over what is there and clears neither.
+    if (desc_.kind == DrawKind::Fullscreen) {
         return std::nullopt;
     }
-    // One value, one authority: the per-attachment colours and ops travel WITH the single-colour spelling, so a backend
-    // reads one policy rather than a list plus a fallback.
-    AttachmentPolicy policy;
-    policy.clear_color  = colour;
-    policy.clear_depth  = depth;
-    policy.color        = clearColor(0);
-    policy.extra_colors = desc_.clear_extra_colors;
-    policy.color_ops = desc_.color_ops;
-    policy.depth_op  = desc_.depth_op;
-    return policy;
+    return AttachmentPolicy{};
 }
 
 void RenderPass::fillPassFacts(PassDraw& out)

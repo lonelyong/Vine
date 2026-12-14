@@ -1076,9 +1076,9 @@ void addSlotOverlayDemo(vn::appfw::gui::RenderControl* render_control)
         add_overlay_box(vn::Colorf(1.0f, 0.95f, 0.10f, 1.0f), vn::math::Vec3d(2.6, 1.9, 1.2), 0.28);
 
         vn::graphics::PassDesc pass;
-        pass.name          = u8"slot_overlay";
-        pass.camera        = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
-        pass.clear_enabled = false; // overlay: no clear + no depth -> on-top
+        pass.name        = u8"slot_overlay";
+        pass.camera      = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
+        pass.attachments = vn::graphics::AttachmentPolicy::drawOver(); // overlay: no clear + no depth -> on-top
         pass.depth_policy    = vn::graphics::DepthPolicy::Disabled;
         addDemoPass(*engine, render_control, pass, overlay, 20); // its own (master camera, order 20) slot
     });
@@ -1143,8 +1143,8 @@ void addOffscreenMultiSlotDemo(vn::appfw::gui::RenderControl* render_control)
     pass_top.name          = u8"multislot_top";
     pass_top.camera        = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
     pass_top.target        = vn::graphics::Target::explicitTarget(target);
-    pass_top.output.name   = u8"MultiColor"; // publishes the same baked target
-    pass_top.clear_enabled = false;          // no clear + no depth -> on-top slot
+    pass_top.output        = vn::graphics::Output::nameOnly(u8"MultiColor"); // publishes the same baked target
+    pass_top.attachments   = vn::graphics::AttachmentPolicy::drawOver();     // no clear + no depth -> on-top slot
     pass_top.depth_policy    = vn::graphics::DepthPolicy::Disabled;
     addDemoPass(*engine, render_control, pass_top, overlay, -1); // slot = (master, -1)
 
@@ -1216,8 +1216,8 @@ void addGbufferDemo(vn::appfw::gui::RenderControl* render_control)
     gbuf.camera            = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
     gbuf.target            = vn::graphics::Target::explicitTarget(target);
     gbuf.program_override  = vn::graphics::defaultGbufferGeometryProgram();
-    gbuf.output.name       = u8"GBuffer";
-    gbuf.output.whole_target = true; // the G-buffer's only writer owns the hand-off (design §14)
+    // The G-buffer's only writer owns the hand-off (design §14).
+    gbuf.output            = vn::graphics::Output::wholeTarget(u8"GBuffer");
     addDemoPass(*engine, render_control, gbuf, render_control->view()->scene(), -3);
 
     // Preview each colour attachment of the same published target: each preview declares the SAME wire
@@ -1282,8 +1282,8 @@ void addDeferredDemo(vn::appfw::gui::RenderControl* render_control)
     gbuf.camera              = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
     gbuf.target              = vn::graphics::Target::explicitTarget(target);
     gbuf.program_override    = vn::graphics::defaultGbufferGeometryProgram();
-    gbuf.output.name         = u8"GBuffer";
-    gbuf.output.whole_target = true; // the G-buffer's only writer owns the hand-off (design §14)
+    // The G-buffer's only writer owns the hand-off (design §14).
+    gbuf.output              = vn::graphics::Output::wholeTarget(u8"GBuffer");
     addDemoPass(*engine, render_control, gbuf, render_control->view()->scene(), -3);
 
     // Deferred-lighting preview: a fullscreen program sampling the G-buffer.

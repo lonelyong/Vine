@@ -193,8 +193,7 @@ raw_ptr<FullscreenPass> addOffscreenToScreen(raw_ptr<RenderEngine>     engine,
     preview_desc.camera        = intrusive_ptr<Camera>(camera);
     preview_desc.content       = std::move(content);
     preview_desc.target        = Target::explicitTarget(target);
-    preview_desc.output.name   = output_name;
-    preview_desc.output.whole_target = true; // its only writer: it owns the hand-off
+    preview_desc.output        = Output::wholeTarget(output_name); // its only writer: it owns the hand-off
 
     // The order > 0 FullscreenPass sampling the slot into the PiP sub-viewport. Its picture is the SDK's copy program,
     // and it carries the view camera because a fullscreen program is drawn through the pass' view.
@@ -213,8 +212,15 @@ raw_ptr<FullscreenPass> addOffscreenToScreen(raw_ptr<RenderEngine>     engine,
     Plan preset;
     preset.passes.push_back(preview_desc);
     preset.passes.push_back(pip_desc);
-    (void)engine->applyPlan(preset, engine);
-    // The node is the handle this function hands back, and a Screen declaration is a FullscreenPass by construction.
+    // THE ANSWER IS THE PLAN'S, NOT A LOOKUP'S (`G4`): a plan the engine did not take changes NOTHING, so the row a
+    // later lookup finds is the PREVIOUS call's - a pass describing a camera, content and target this call never
+    // stated. Handing that back would turn "the recipe did not take" into "it did", which is the one thing this
+    // function's return value exists to say (a frame is recording, or the plan was refused).
+    if (!engine->applyPlan(preset, engine).applied()) {
+        return nullptr;
+    }
+    // The node is the handle this function hands back, and a Screen declaration is a FullscreenPass by construction
+    // (a DrawKind::Fullscreen row becomes a FullscreenPass, see SessionShape::makePassNode).
     return static_cast<FullscreenPass*>(engine->passFor(pip_desc.name, engine));
 }
 

@@ -118,7 +118,10 @@ class ShaderProgram;
  * @param color_format  Off-screen colour format.
  * @param depth_format  Off-screen depth format.
  * @param pip           PiP sub-viewport on the output surface (device px).
- * @return The created FullscreenPass (owned by the engine; do not delete), or null when the recipe was refused.
+ * @return The created FullscreenPass (owned by the engine; do not delete), or null when the engine did not take the
+ *         plan - it was refused while a frame was recording, or its rows were rejected. A refused call states
+ *         NOTHING: the rows keep the shape the previous call gave them, which is why it answers no node at all
+ *         rather than the one a lookup would find.
  */
 [[nodiscard]] VN_GRAPHICS_API raw_ptr<FullscreenPass> addOffscreenToScreen(raw_ptr<RenderEngine>     engine,
                                                                        raw_ptr<Camera>           camera,

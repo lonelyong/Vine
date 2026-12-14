@@ -4407,3 +4407,73 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Numbers**: `test_vk` 305 (304 + 1 allocator skip; the withdrawn witness is deleted, git keeps it), `test_graphics`
   795, `test_core` 178; gates 17/17; TSan `VkResidencyTest.*:StreamSharingTest.*:ResidencyClaimsTest.*:TargetTableTest.*`
   0 warnings; clang-format clean.
+
+## 2026-12-14 - a pass states its attachments as ONE value (`AttachmentPolicy` gets its own header)
+
+- **What was wrong**: `PassDesc` kept SIX fields for one fact - `clear_enabled`, `clear_color`, `clear_extra_colors`,
+  `clear_depth`, `color_ops`, `depth_op` - whose interaction was a precedence rule in prose (`color_ops` EMPTY means
+  "the group flag decides"), and `RenderPass::attachmentPolicy()` then TRANSLATED them into the `AttachmentPolicy` the
+  frame value carries. So one concept had two homes with an identity-plus-defaults function between them, and the
+  declaration and the resolved value could drift by a field the translation forgot. The same shape `Target` and
+  `Output` had already outgrown (B14 for the fields, and `Output::whole_target` + `Output::image` could still both be
+  set, refused only at runtime as `InvalidOutput`).
+- **The rule now** (`graphics-architecture.md` 2.22): a declaration states one fact as one VALUE whose `Kind` (or
+  whose absence) says which form is live. `PassDesc::attachments` is `std::optional<AttachmentPolicy>` and
+  `PassDesc::output` is an `Output` whose `Kind` is `None` / `WholeTarget` / `Image`; the attachment policy is the
+  SAME type `PassDraw::attachment_policy` carries, so nothing is translated.
+- **The three named policies** exist because the two dimensions are independent: `depthOnly()` (keep the picture, own
+  the depth - a HUD), `colorOnly(color)` (clear the colour, keep the depth - a composite presenting over a G-buffer's
+  depth), `drawOver()` (clear nothing). `AttachmentPolicy::statesAnything()` answers "does this announce an attachment
+  fact" (a per-attachment op counts even with both flags false), and `defaultClearColor()` is the ONE spelling of the
+  #333333 grey that used to be a file-static `kDefaultClearColor` in `RenderPass.cpp` (a doc reference in
+  `RenderPass.hpp` pointed at a constant no reader could reach).
+- **"States nothing" vs "states clear-nothing"**: the ABSENCE of the policy means "the kind's policy" (Scene clears
+  both to the grey, Fullscreen clears neither); `drawOver()` states clear-nothing and is carried as NO policy. A Scene
+  pass that says nothing therefore CLEARS - the pair is the reason `drawOver()` had to be named rather than inferred
+  from two false flags.
+- **Contract changes a host sees**: `PassDesc`'s six attachment fields are deleted (a host writes one
+  `AttachmentPolicy`, or writes nothing at all for the kind's policy); `Output::whole_target` / `Output::image`
+  are replaced by `Output::wholeTarget(name)` / `wholeTarget()` / `oneImage(image)` / `oneImage(name, image)` /
+  `nameOnly(name)`, and `Output::isValid()` is deleted. `PlanProblemCode::InvalidOutput`, its `planCodeText` token and
+  `engine.pass.output_invalid` are DELETED (no producer can exist); `InvalidTarget` stays because `Target`'s form
+  fields are public data. `AttachmentPolicy` is now a host-written type, so 2.18's rule put it in its own header
+  (`AttachmentPolicy.hpp`, included by `FrameDescription.hpp` and `PassDesc.hpp`).
+- **Default-colour change, stated**: `AttachmentPolicy::color` used to default to `Colorf{}` (transparent black) with a
+  note explaining that the initialiser "does not describe a clearing frame"; it now defaults to the module's grey, so
+  "states the default" and "states nothing" answer the same colour. The in-tree sites that relied on the old default
+  all set the colour explicitly.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` `12u`, baseline line appended. **No layout moved** - the contract surface
+  hash moved because a type left `FrameDescription.hpp` and one data member's initialiser changed; the bump is the
+  gate's textual freeze asking, and the baseline comment says exactly that.
+- **Tests**: new suite `AttachmentPolicyTest` (5 cases) - the default is the grey, the three named policies say their
+  dimensions, a silent Scene pass clears and announces its kind's policy while `drawOver()` does not, a stated policy
+  reaches `PassDraw` field for field, and a draw-over policy is carried as no policy. Mutation-verified: rebuilding the
+  value from its flags in `attachmentPolicy()` reddens the round-trip case; returning `nullopt` for a silent Scene pass
+  reddens the kind-policy case (the FIRST version of that case passed under that mutation - it asserted the public
+  accessors only, which do not go through `attachmentPolicy()`; the `PassDraw` assertion was added because the probe
+  found the hole).
+- **Numbers**: `test_graphics` 804 (797 + the 5 `AttachmentPolicyTest` cases + 2 `PlanTest` `Target` cases), `test_vk`
+  305 (304 + 1 allocator skip), `test_core` 178, full build exit 0, **17** static gates green. `test_gui`'s 22 red
+  cases are the environment's missing translation catalogs (`lrelease` is not installed; `find build -name '*.qm'`
+  is empty) and every one of them compares a translated literal - unrelated to this batch and red before it.
+- **ABI, both halves**: `VN_RENDER_BACKEND_ABI_VERSION` `12u` for the attachment batch, then `13u` for the closed
+  `Target`; two baseline lines appended. NEITHER moved a byte offset - a type left `FrameDescription.hpp`, one data
+  member's initialiser changed, and five members were renamed to `_` - but the gate freezes DECLARATIONS, so the
+  number moves with them and the baseline comment says exactly which thing the human checked.
+- **Trap for the next batch**: `Output`'s NAME and its CLAIM are two independent facts on purpose (the built-in shadow
+  map claims its whole target and publishes no key, because consumers sample it by identity). Do not "unify" them into
+  one field - `publishes()` is about the name, `kind` is about the claim.
+- **`Target` is CLOSED in the same batch** (the second half of 2.22): its five form fields are private, the three
+  factories (`window()` / `explicitTarget(target)` / `transient(identity, shape, extent)`) are the only way to build
+  one, and read-only accessors (`kind()` / `isWindow()` / `isExplicit()` / `isTransient()` / `target()` // `name()` /
+  `extent()` / `shape()`) are the only way to read one. `ImageInput` was already closed, `Output` closed with the
+  attachment batch, so all four "which form is live" members of `PassDesc` now agree (`G6`). The state that vanished
+  is "two forms at once" (`InvalidTarget` used to report it); what survives is a MISSING PAYLOAD, and
+  `explicitTarget(nullptr)` deliberately KEEPS the null explicit form so the plan refuses it - folding it into the
+  window would draw a bake into the surface (`validatePlan` now names both arms in one sentence).
+  **`target()` is a borrowed `raw_ptr`** (the declaration's owner keeps the target alive), so a reader that outlives
+  the pass takes its own `intrusive_ptr`: `PlanTest`'s orphan-target case does exactly that and would dangle otherwise.
+  Witnesses: `PlanTest.AnExplicitTargetThatNamesNothingIsRefused` (mutation `isValid() -> true` reddens it) and
+  `PlanTest.ThePlanReadsBackTheFormEachPassWasDeclaredWith` (mutation `SessionShape::plan()` rewriting `desc.target =
+  Target{}` reddens it - and note the read-back is the ENGINE's order, so a case must find its row by NAME, not by
+  declaration index: the first version of that case failed on precisely that).

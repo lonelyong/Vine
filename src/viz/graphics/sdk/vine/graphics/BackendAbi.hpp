@@ -91,7 +91,7 @@
  *      both layouts grew again - the same by-value/layout hazard as 10u, and the fields sit before the members the older
  *      revisions read.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 11u
+#define VN_RENDER_BACKEND_ABI_VERSION 13u
 
 VN_GRAPHICS_NS_BEGIN
 

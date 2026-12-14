@@ -60,9 +60,9 @@ namespace detail
  */
 [[nodiscard]] inline bool sameTransientTarget(const Target& left, const Target& right) noexcept
 {
-    return left.isTransient() && right.isTransient() && left.name == right.name &&
-           sameTransientShape(left.shape.value_or(TransientShape{}), right.shape.value_or(TransientShape{})) &&
-           sameTransientExtent(left.extent, right.extent);
+    return left.isTransient() && right.isTransient() && left.name() == right.name() &&
+           sameTransientShape(left.shape().value_or(TransientShape{}), right.shape().value_or(TransientShape{})) &&
+           sameTransientExtent(left.extent(), right.extent());
 }
 
 } // namespace detail

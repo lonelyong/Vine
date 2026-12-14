@@ -5,6 +5,7 @@ set(SRC_FILE_LIST
 	${CMAKE_CURRENT_SOURCE_DIR}/../BackendSeamTest.cpp
 	ChainRegistrationTest.cpp
 	PassScheduleTest.cpp
+	AttachmentPolicyTest.cpp	# A pass' attachment state is ONE value: the declared policy is the carried one
 	GraphicsTest.cpp
 	HeadlessBackendTest.cpp
 	PlanTest.cpp

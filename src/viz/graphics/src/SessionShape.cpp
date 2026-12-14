@@ -413,10 +413,10 @@ intrusive_ptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
             }
             adopted.depth_view.reset();
         }
-        else if (adopted.target.target != nullptr && declared.isValid()) {
-            const DepthView current = adopted.target.target->sharedDepth();
+        else if (adopted.target.target() != nullptr && declared.isValid()) {
+            const DepthView current = adopted.target.target()->sharedDepth();
             if (current.isValid() && current.target() != declared.target()) {
-                if (depth_view_conflicts_.insert(std::make_pair(adopted.target.target.get(), declared.target())).second) {
+                if (depth_view_conflicts_.insert(std::make_pair(adopted.target.target(), declared.target())).second) {
                     diagnostics_.report(detail::engineProblem(u8"engine.compile.depth_view_conflict",
                                                               vn::graphics::DiagnosticCategory::UnsupportedRequest,
                                                               u8"two passes name different depth views for one target; the first "

@@ -76,12 +76,9 @@ PlanResult twoPassOffscreenToWindow(vn::raw_ptr<RenderEngine> engine,
     scene_pass.camera        = camera;
     scene_pass.content       = scene;
     scene_pass.target        = Target::explicitTarget(scene_rt);
-    scene_pass.clear_enabled = true;
-    scene_pass.clear_color   = vn::Color(26, 26, 31).toLinear();
-    scene_pass.clear_depth   = true;
+    scene_pass.attachments   = AttachmentPolicy(vn::Color(26, 26, 31).toLinear(), true);
     scene_pass.depth_policy  = DepthPolicy::TestAndWrite;
-    scene_pass.output.name   = u8"SceneColor";
-    scene_pass.output.whole_target = true;
+    scene_pass.output        = Output::wholeTarget(u8"SceneColor");
 
     PassDesc compose_pass;
     compose_pass.name          = u8"compose_to_window";
@@ -133,8 +130,7 @@ PlanResult deferredFourPass(vn::raw_ptr<RenderEngine> engine,
     gbuffer_pass.content         = scene;
     gbuffer_pass.target          = Target::explicitTarget(gbuffer);
     gbuffer_pass.program_override = gbuffer_program;
-    gbuffer_pass.output.name     = u8"GBuffer";
-    gbuffer_pass.output.whole_target = true;
+    gbuffer_pass.output          = Output::wholeTarget(u8"GBuffer");
 
     gbuffer->setDepthPromotion(false);
     auto composite = vn::make_intrusive<RenderTarget>();
@@ -160,10 +156,9 @@ PlanResult deferredFourPass(vn::raw_ptr<RenderEngine> engine,
     forward_pass.camera        = camera;
     forward_pass.content       = transparent_scene;
     forward_pass.target        = Target::explicitTarget(composite);
-    forward_pass.clear_enabled = false;
+    forward_pass.attachments   = AttachmentPolicy::drawOver();
     forward_pass.depth_policy  = DepthPolicy::TestOnly;
-    forward_pass.output.name   = u8"Composite";
-    forward_pass.output.whole_target = true;
+    forward_pass.output        = Output::wholeTarget(u8"Composite");
 
     PassDesc present_pass;
     present_pass.name          = u8"present";
@@ -235,8 +230,7 @@ vn::intrusive_ptr<PassChain> builderChain(vn::raw_ptr<RenderEngine> engine,
     hud.camera = vn::intrusive_ptr<Camera>(gizmo->camera());
     hud.content = vn::intrusive_ptr<Scene>(gizmo->content());
     hud.viewport = gizmo->boxViewport();
-    hud.clear_enabled = false;                  // keep the picture it is drawn over
-    hud.clear_depth   = true;                   // ...and own the depth inside the box
+    hud.attachments = AttachmentPolicy::depthOnly(); // keep the picture it is drawn over, own the depth in the box
     hud.depth_policy  = DepthPolicy::TestAndWrite; // so the marker's arrows occlude each other
     pipeline->addOverlay(u8"gizmo", gizmo.get(), hud);
     (void)pipeline->apply();

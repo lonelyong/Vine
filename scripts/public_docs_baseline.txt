@@ -384,7 +384,6 @@ src/fw/appfw/sdk/vine/appfw/ConfigItem.hpp	return|ConfigItem::maxInt
 src/fw/appfw/sdk/vine/appfw/ConfigItem.hpp	return|ConfigItem::minDouble
 src/fw/appfw/sdk/vine/appfw/ConfigItem.hpp	return|ConfigItem::minInt
 src/fw/appfw/sdk/vine/appfw/ConfigItem.hpp	return|ConfigItem::range
-src/fw/appfw/sdk/vine/appfw/ConfigItem.hpp	return|ConfigItem::readOnly
 src/fw/appfw/sdk/vine/appfw/ConfigItem.hpp	return|ConfigItem::step
 src/fw/appfw/sdk/vine/appfw/ConfigItem.hpp	return|ConfigItem::type
 src/fw/appfw/sdk/vine/appfw/ConfigManager.hpp	brief|ConfigChangedEventArgs::ConfigChangedEventArgs

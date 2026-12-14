@@ -365,6 +365,33 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     runtime) goes through the same verb; a STRUCTURAL pass is chosen by the recipe's request value and never switched
     (`G1` / `G10`; ADR-2026-12-02's rejected option E is about that case, not about this one).
 
+2.22 **A declaration states one fact as one VALUE, and the value says which form is live** (`G1` / `G4` / `G12`):
+    every "what / where / how much" a `PassDesc` carries is one member whose own `Kind` (or the absence of the value)
+    says which spelling applies, so neither a writer nor a reader needs a precedence rule.
+    Why: the shape this replaces stated one fact in two or three parallel fields that could disagree - `writes` /
+    `writes_image` / `writes_shape` for a target, `output_name` / `output_target` / `output` for a publication, and
+    six loose fields (`clear_enabled` / `clear_color` / `clear_extra_colors` / `clear_depth` / `color_ops` /
+    `depth_op`) for the attachment state - each with a documented "which of these wins". The first two became `Target`
+    and `Output` in the B14 batch (`../memory/graphics.md`, and `graphics-frame-pipeline.md` 9.1); the attachment state
+    became `AttachmentPolicy` in the batch that also gave the resolved value its own header. The test is mechanical:
+    **can a value hold two answers to the same question?** If
+    yes, the pair belongs inside one value with a `Kind`, and the invalid combination stops being a runtime finding
+    (`PlanProblemCode::InvalidTarget` still exists for `Target`, which keeps its `isValid()` because its fields are
+    public data; `InvalidOutput` is DELETED because `Output::Kind` cannot express the pair it reported).
+    Boundary: this is about the DECLARATION's own facts, not about grouping them. `PassDesc` stays one flat value - a
+    nested `state`/`content`/`wiring` split would make a host read three levels to say one pass (`G8`), and the four
+    members that earned a type (`Target`, `Output`, `ImageInput`, `AttachmentPolicy`) each answer a question a backend
+    or the compile ASKS. A field that is only ever read beside its neighbour stays a field.
+    The attachment half, stated because its two spellings are the subtle ones: `PassDesc::attachments` is
+    `std::optional<AttachmentPolicy>`, `AttachmentPolicy` IS the type `PassDraw` carries (so the declaration is not
+    translated into a frame value), and its three named policies are the dimensions a host can want alone -
+    `depthOnly()` (keep the picture, own the depth), `colorOnly(color)` (clear the colour, keep the depth),
+    `drawOver()` (clear nothing - the same announcement as stating no policy). "States nothing" is the ABSENCE of the
+    value and means "the kind's policy" (a Scene pass clears both to the module's grey, a full-screen pass clears
+    neither); "states clear-nothing" is `drawOver()`. `AttachmentPolicy::statesAnything()` is what tells the two apart
+    where a backend needs one answer, and `AttachmentPolicy::defaultClearColor()` is the module's one spelling of the
+    #333333 grey.
+
 ## 3. Features
 
 ### 3.1 Device, window, area, view, engine

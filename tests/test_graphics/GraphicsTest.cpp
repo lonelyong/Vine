@@ -4968,7 +4968,7 @@ TEST(RenderEngineTest, FrameTableDescribesThePassesInTheOrderTheyWillRun)
     offscreen_desc.content       = content;
     offscreen_desc.target        = Target::explicitTarget(target);
     offscreen_desc.viewport      = Viewport{ 10, 20, 30, 40 };
-    offscreen_desc.clear_enabled = false;
+    offscreen_desc.attachments   = AttachmentPolicy::drawOver();
     offscreen_desc.inputs        = { ImageInput::byName(u8"SceneColor") };
     offscreen_desc.output.name   = u8"GBuffer";
 
@@ -4976,8 +4976,7 @@ TEST(RenderEngineTest, FrameTableDescribesThePassesInTheOrderTheyWillRun)
     present_desc.name        = u8"present";
     present_desc.camera      = camera;
     present_desc.content     = content;
-    present_desc.clear_color = Color(128, 128, 128, 255).toLinear();
-    present_desc.clear_depth = false;
+    present_desc.attachments = AttachmentPolicy(Color(128, 128, 128, 255).toLinear(), false);
     // The producer of the name @c gbuffer reads. A plan is checked for unknown inputs before it is applied (a name
     // nobody in the plan and no host binding publishes), so the wire has to be complete - what the COMPILE then says
     // about the ORDER (an input produced after its reader) is a different report, and the one this case reads.
@@ -5374,18 +5373,16 @@ TEST(RenderEngineTest, APassAnnouncesItsClearPolicyToTheBackend)
     PassDesc clearing_desc;
     clearing_desc.camera      = cam;
     clearing_desc.content     = content;
-    clearing_desc.clear_color = Color(10, 20, 30, 255).toLinear();
-    clearing_desc.clear_depth = false;
+    clearing_desc.attachments = AttachmentPolicy(Color(10, 20, 30, 255).toLinear(), false);
     (void)vn::test::applyPassForTest(*engine, std::move(clearing_desc), 0);
 
-    // ...and a pass that does not clear announces NOTHING, even though it carries a colour of its
-    // own: a backend must be able to tell the two apart, so this pass must not overwrite what the
-    // first one said.
+    // ...and a pass that states the policy which clears NOTHING announces NOTHING, so a backend can tell the two
+    // apart and this pass does not overwrite what the first one said. It has to SAY it: a Scene pass whose
+    // declaration states no policy at all clears, because that is its kind's default.
     PassDesc loading_desc;
-    loading_desc.camera        = cam;
-    loading_desc.content       = content;
-    loading_desc.clear_enabled = false;
-    loading_desc.clear_color   = Color(200, 200, 200, 255).toLinear();
+    loading_desc.camera      = cam;
+    loading_desc.content     = content;
+    loading_desc.attachments = AttachmentPolicy::drawOver();
     (void)vn::test::applyPassForTest(*engine, std::move(loading_desc), 1);
 
     engine->frame();
@@ -5413,9 +5410,8 @@ TEST(RenderEngineTest, APassAnnouncesPerAttachmentOpsToTheBackend)
     PassDesc desc;
     desc.camera        = cam;
     desc.content       = content;
-    desc.clear_enabled = false;
-    desc.clear_depth   = false;
-    desc.color_ops = {
+    desc.attachments   = AttachmentPolicy::drawOver();
+    desc.attachments->color_ops = {
         vn::graphics::AttachmentOps{ vn::graphics::LoadOp::Load, vn::graphics::StoreOp::DontCare }
     };
     (void)vn::test::applyPassForTest(*engine, std::move(desc), 0);
@@ -5445,8 +5441,7 @@ TEST(RenderEngineTest, APassMayClearDepthAndKeepTheColourItIsDrawnOver)
     hud_desc.camera        = cam;
     hud_desc.content       = content;
     hud_desc.viewport      = Viewport{ 8, 8, 64, 64 };
-    hud_desc.clear_enabled = false; // the picture stays
-    hud_desc.clear_depth   = true;  // ...and the box' depth is the pass' own
+    hud_desc.attachments   = AttachmentPolicy::depthOnly(); // the picture stays, the box' depth is the pass' own
     (void)vn::test::applyPassForTest(*engine, std::move(hud_desc), 0);
 
     engine->frame();
@@ -6776,12 +6771,13 @@ TEST(SceneViewTest, ARefusedSceneRebindKeepsTheViewAndItsChainOnTheSameScene)
     ASSERT_TRUE(view->setScene(replacement).bound());
     ASSERT_NE(buildFor(*view, engine.get()), nullptr);
 
-    // A ROW THE PLAN CANNOT STATE: a transient target with no identity is invalid, so every commit of this chain's
-    // shape is refused until it is repaired - the "not Busy" half of a refused rebind.
+    // A ROW THE PLAN CANNOT STATE: a transient target with no identity is the one defect a closed `Target` can still
+    // state (see its note), so every commit of this chain's shape is refused until it is repaired - the "not Busy"
+    // half of a refused rebind.
     const PassDesc valid = view->chain()->presentingPass()->declaration();
     PassDesc       broken = valid;
-    broken.name          = u8"broken_row";
-    broken.target.kind   = Target::Kind::Transient; // a transient needs a name (see Target::isValid)
+    broken.name            = u8"broken_row";
+    broken.target          = Target::transient(String()); // a transient identity is what the table is keyed by
     ASSERT_TRUE(view->chain()->addPass(broken));
     ASSERT_TRUE(view->chain()->apply().invalid());
 
@@ -7167,8 +7163,7 @@ TEST(PassDrawTest, WhatAScenePassDescribesIsWhatItAnnounces)
         desc.camera           = cam;
         desc.target           = Target::explicitTarget(target);
         desc.viewport         = Viewport{ 4, 2, 32, 18 };
-        desc.clear_color      = vn::Color(10, 20, 30).toLinear();
-        desc.clear_depth      = false;
+        desc.attachments      = AttachmentPolicy(vn::Color(10, 20, 30).toLinear(), false);
         desc.depth_policy       = DepthPolicy::TestOnly;
         desc.polygon_mode     = PolygonMode::Line;
         desc.program_override = vn::graphics::unlitForwardProgram(); // 走"改写命令"那条路
@@ -7737,7 +7732,7 @@ TEST(RenderEngineTest, ShadowPassIsJustARegisteredScenePass)
     shadow_desc.name        = u8"shadow";
     shadow_desc.camera      = light_cam;
     shadow_desc.target      = Target::explicitTarget(depth);
-    shadow_desc.clear_depth = true;
+    shadow_desc.attachments = AttachmentPolicy{}; // clear both: the map has no colour attachment to lose
     shadow_desc.content     = content;
     (void)vn::test::applyPassForTest(*engine, std::move(shadow_desc), -5);
 
@@ -7795,6 +7790,63 @@ TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
     EXPECT_EQ(screen->sourceTarget(), engine->resolve(u8"SceneColor"));
     ASSERT_NE(engine->resolve(u8"SceneColor"), nullptr);
     EXPECT_TRUE(engine->resolve(u8"SceneColor")->hasColor());
+}
+
+/*
+ * @brief The preset answers what the PLAN said, not what a later lookup finds: a refused recipe names no pass.
+ *
+ * The recipe states two rows and used to discard the plan's answer, then look the PiP node up by name. A plan the
+ * engine REFUSED (a shape change while a frame records) changes nothing, so that lookup answered the PREVIOUS call's
+ * pass - a node describing a camera, content and target this call never stated - and "the recipe did not take" read as
+ * "it did" (G4). The hook is the compile's own report: an unpublished scene makes the frame say so, and the sink runs
+ * while the interval is still held.
+ */
+TEST(PassChainTest, OffscreenToScreenAnswersNullWhenThePlanWasRefused)
+{
+    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    engine->initialize();
+
+    // NEVER PUBLISHED, so this frame's compile reports it - that report is the hook this case needs.
+    auto first_content = intrusive_ptr<Scene>(new Scene());
+    auto first_camera  = intrusive_ptr<Camera>(new Camera());
+    auto* first_screen = addOffscreenToScreen(engine.get(),
+                                              first_camera.get(),
+                                              first_content,
+                                              u8"SceneColor",
+                                              320,
+                                              180,
+                                              RenderTarget::ColorFormat::RGBA8,
+                                              RenderTarget::DepthFormat::D24,
+                                              Viewport{ 8, 8, 160, 90 });
+    ASSERT_NE(first_screen, nullptr);
+
+    auto            replacement_content = intrusive_ptr<Scene>(new Scene());
+    auto            replacement_camera  = intrusive_ptr<Camera>(new Camera());
+    FullscreenPass* from_inside         = nullptr;
+    bool            asked               = false;
+    engine->setDiagnosticSink([&](const RenderDiagnostic&) {
+        if (asked) {
+            return; // the refusal's own report arrives through the same sink
+        }
+        asked       = true;
+        from_inside = addOffscreenToScreen(engine.get(),
+                                           replacement_camera.get(),
+                                           replacement_content,
+                                           u8"SceneColor",
+                                           320,
+                                           180,
+                                           RenderTarget::ColorFormat::RGBA8,
+                                           RenderTarget::DepthFormat::D24,
+                                           Viewport{ 8, 8, 160, 90 });
+    });
+
+    engine->frame();
+    ASSERT_TRUE(asked) << "the case rests on the compile reporting from inside its own build";
+    EXPECT_EQ(from_inside, nullptr) << "a refused recipe names no pass, rather than the one the previous call built";
+    // And the rows keep the shape they had: the refusal stated nothing.
+    EXPECT_EQ(engine->pass(u8"SceneColor_pip")->camera(), first_camera.get()) << "the frame kept the declaration it was built from";
 }
 
 TEST(PassChainTest, ForwardPathBuildsWindowPass)
@@ -9400,8 +9452,8 @@ TEST(RenderPassTest, EachAttachmentClearColourTravelsWithThePassPolicy)
     PassDesc desc;
     desc.kind        = DrawKind::Scene;
     desc.target      = vn::graphics::Target::explicitTarget(target);
-    desc.clear_color = vn::Color(255, 0, 0, 255).toLinear();
-    desc.clear_extra_colors.push_back(vn::Color(0, 255, 0, 255).toLinear());
+    desc.attachments = AttachmentPolicy(vn::Color(255, 0, 0, 255).toLinear(), true);
+    desc.attachments->extra_colors.push_back(vn::Color(0, 255, 0, 255).toLinear());
 
     const auto pass = vn::test::applyPassForTest(*engine, desc);
     ASSERT_NE(pass, nullptr);
@@ -9519,10 +9571,11 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
     EXPECT_EQ(*declaration.order, passStageOrder(PassStage::Transparent) - 1);
     EXPECT_GT(*declaration.order, passStageOrder(PassStage::Shading));
 
-    // WHAT IT DOES WITH THE TARGET: keeps it (a background fills an empty pixel; it never clears the picture) and tests
-    // without writing.
-    ASSERT_TRUE(declaration.clear_enabled.has_value());
-    EXPECT_FALSE(*declaration.clear_enabled);
+    // WHAT IT DOES WITH THE TARGET: keeps it (a background fills an empty pixel; it never clears the picture) and
+    // tests without writing.
+    ASSERT_TRUE(declaration.attachments.has_value());
+    EXPECT_FALSE(declaration.attachments->clear_color);
+    EXPECT_FALSE(declaration.attachments->clear_depth);
     EXPECT_EQ(declaration.depth_policy, DepthPolicy::TestOnly);
 
     // NO ENVIRONMENT YET: the row is there (a map needs no re-registration) and draws nothing.
@@ -9591,7 +9644,7 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     // lighting and the transparent passes state it.
     ASSERT_TRUE(declaration.depth_view.has_value());
     EXPECT_EQ(declaration.depth_view->target(), pipeline->target(BuiltinPipeline::kGBufferTarget));
-    EXPECT_EQ(declaration.target.target.get(), pipeline->target(BuiltinPipeline::kCompositeTarget));
+    EXPECT_EQ(declaration.target.target(), pipeline->target(BuiltinPipeline::kCompositeTarget));
 
     // THE ENVIRONMENT ARRIVES LATER: one statement installs it, and it turns the pass on with it.
     auto cube = intrusive_ptr<CubeMap>(new CubeMap(4, PixelFormat::Rgba8Unorm));
@@ -9761,7 +9814,7 @@ TEST(PassChainTest, AnOverlaysUpdateRunsWhenTheChainUpdatesAndNeverInsideAFrame)
     hud.name          = u8"counted_overlay";
     hud.stage         = PassStage::Overlay;
     hud.kind          = DrawKind::Scene;
-    hud.clear_enabled = false;
+    hud.attachments   = AttachmentPolicy::drawOver();
     ASSERT_TRUE(chain->addOverlay(String(u8"counted"), overlay.get(), hud));
     ASSERT_TRUE(chain->apply().applied());
     ASSERT_NE(chain->pass(String(u8"counted")), nullptr);
@@ -9816,7 +9869,7 @@ TEST(PassChainTest, AnOverlaysWorkerCanBeStatedAsAnotherObject)
     hud.name          = u8"controller_overlay";
     hud.stage         = PassStage::Overlay;
     hud.kind          = DrawKind::Scene;
-    hud.clear_enabled = false;
+    hud.attachments   = AttachmentPolicy::drawOver();
     ASSERT_TRUE(chain->addOverlay(String(u8"controlled"), content.get(), hud));
     ASSERT_TRUE(chain->apply().applied());
 
@@ -9867,7 +9920,7 @@ TEST(PassChainTest, OneUpdateHandsEveryOverlayTheSameFrameContext)
     hud.name          = u8"first_overlay";
     hud.stage         = PassStage::Overlay;
     hud.kind          = DrawKind::Scene;
-    hud.clear_enabled = false;
+    hud.attachments   = AttachmentPolicy::drawOver();
     ASSERT_TRUE(chain->addOverlay(String(u8"first"), first.get(), hud));
     hud.name = u8"second_overlay";
     ASSERT_TRUE(chain->addOverlay(String(u8"second"), second.get(), hud));
@@ -9927,7 +9980,7 @@ TEST(RenderPassTest, DepthStyleIsExplicitAndIndependentOfClear)
     vn::graphics::detail::PassNode::adopt(pass, desc);
     EXPECT_EQ(pass.depthPolicy(), DepthPolicy::Disabled);
     // The two axes are orthogonal: disabling the clear does not flip depth.
-    desc.clear_enabled = false;
+    desc.attachments = AttachmentPolicy::drawOver();
     vn::graphics::detail::PassNode::adopt(pass, desc);
     EXPECT_FALSE(pass.isClearEnabled());
     EXPECT_EQ(pass.depthPolicy(), DepthPolicy::Disabled);
@@ -10075,7 +10128,7 @@ TEST(PassChainTest, ARefusedSurfaceChangeStatesNothing)
     hud.name          = u8"laid_out_overlay";
     hud.stage         = PassStage::Overlay;
     hud.kind          = DrawKind::Scene;
-    hud.clear_enabled = false;
+    hud.attachments   = AttachmentPolicy::drawOver();
     hud.viewport      = Viewport{ 0, 0, 100, 100 };
     ASSERT_TRUE(chain->addOverlay(u8"overlay", nullptr, hud, half_width));
 
@@ -10130,25 +10183,25 @@ TEST(HudPassTest, EngineDrawsPassesInOrderAndSkipsDisabled)
     cam->lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
     auto scene = intrusive_ptr<Scene>(new Scene());
 
-    // Two enabled HUD passes at ascending orders plus a disabled one; every
-    // HUD pass draws over the previous content (clearing disabled).
+    // Two enabled HUD passes at ascending orders plus a disabled one;
+    // every HUD pass draws over the previous content (its policy clears nothing).
     PassDesc low_desc;
-    low_desc.camera        = cam;
-    low_desc.content       = scene;
-    low_desc.clear_enabled = false;
+    low_desc.camera      = cam;
+    low_desc.content     = scene;
+    low_desc.attachments = AttachmentPolicy::drawOver();
     (void)vn::test::applyPassForTest(*engine, std::move(low_desc), 5);
 
     PassDesc high_desc;
-    high_desc.camera        = cam;
-    high_desc.content       = scene;
-    high_desc.clear_enabled = false;
+    high_desc.camera      = cam;
+    high_desc.content     = scene;
+    high_desc.attachments = AttachmentPolicy::drawOver();
     (void)vn::test::applyPassForTest(*engine, std::move(high_desc), 10);
 
     PassDesc hidden_desc;
-    hidden_desc.camera        = cam;
-    hidden_desc.content       = scene;
-    hidden_desc.clear_enabled = false;
-    hidden_desc.enabled       = false;
+    hidden_desc.camera      = cam;
+    hidden_desc.content     = scene;
+    hidden_desc.attachments = AttachmentPolicy::drawOver();
+    hidden_desc.enabled     = false;
     (void)vn::test::applyPassForTest(*engine, std::move(hidden_desc), 7);
 
     const int before = backend->render_calls;
@@ -10182,7 +10235,7 @@ TEST(HudPassTest, SubViewportAndClearPolicy)
     PassDesc hud_desc;
     hud_desc.camera        = cam;
     hud_desc.content       = scene;
-    hud_desc.clear_enabled = false;
+    hud_desc.attachments   = AttachmentPolicy::drawOver();
     hud_desc.viewport      = Viewport{ 4, 5, 96, 96 };
     const auto hud         = vn::test::applyPassForTest(*engine, std::move(hud_desc), 10);
     EXPECT_FALSE(hud->isClearEnabled());
@@ -15728,7 +15781,7 @@ TEST(RenderEngineTest, APassCanBeDeclaredAsAValueAndRunsLikeAnyOther)
     desc.content       = scene;
     desc.target        = vn::graphics::Target::explicitTarget(target);
     desc.output.name   = u8"SceneColor";
-    desc.clear_enabled = true;
+    desc.attachments   = AttachmentPolicy{};
     vn::test::registerPassForTest(*engine, desc);
 
     engine->frame();
@@ -15814,7 +15867,7 @@ TEST(RenderEngineTest, AFullscreenPassCanBeDeclaredAsAValueToo)
  *
  * The descriptor is not a second set of defaults to keep in step with the node's: silence means "the kind's
  * policy", which is the only reading that keeps a declared pass and a hand-built one the same pass. It matters
- * most where the kinds disagree - a full-screen pass composites over what is already there, so a `clear_enabled`
+ * most where the kinds disagree - a full-screen pass composites over what is already there, so a stated clear
  * default of true would repaint the target it was about to draw over.
  */
 TEST(RenderEngineTest, ADeclaredPassClearsTheWayItsKindDoesUntilItSaysOtherwise)
@@ -15847,9 +15900,7 @@ TEST(RenderEngineTest, ADeclaredPassClearsTheWayItsKindDoesUntilItSaysOtherwise)
     PassDesc tinted;
     tinted.name            = u8"tinted";
     tinted.camera          = camera;
-    tinted.clear_enabled   = true;
-    tinted.clear_color     = Color(10, 20, 30, 255).toLinear();
-    tinted.clear_depth     = false;
+    tinted.attachments     = AttachmentPolicy(Color(10, 20, 30, 255).toLinear(), false);
     const auto tinted_node = vn::test::applyPassForTest(*engine, tinted);
     ASSERT_NE(tinted_node, nullptr);
     EXPECT_TRUE(tinted_node->isClearEnabled());
@@ -15889,10 +15940,10 @@ TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
         vn::graphics::TransientShape shape;
         shape.colors = { RenderTarget::ColorFormat::RGBA8 };
         shape.depth  = depth ? std::optional<RenderTarget::DepthFormat>(RenderTarget::DepthFormat::D24) : std::nullopt;
-        desc.target = vn::graphics::Target::transient(u8"gbuffer", shape);
-        if (width > 0 && height > 0) {
-            desc.target.extent = vn::graphics::Extent{ width, height };
-        }
+        desc.target = vn::graphics::Target::transient(u8"gbuffer",
+                                                     shape,
+                                                     width > 0 && height > 0 ? std::optional<vn::graphics::Extent>(vn::graphics::Extent{ width, height })
+                                                                             : std::nullopt);
         vn::test::registerPassForTest(*engine, desc);
     };
 
@@ -16068,11 +16119,10 @@ TEST(RenderEngineTest, OneWireIsReportedByOneCheckWhetherDeclaredByNameOrObject)
 
     const auto make_pass = [&camera](const vn::String& name, RenderTargetPtr target, RenderTargetPtr promise) {
         PassDesc desc;
-        desc.name               = name;
-        desc.camera             = camera;
-        desc.target             = Target::explicitTarget(std::move(target));
-        desc.output.name        = u8"shared";
-        desc.output.whole_target = promise != nullptr;
+        desc.name        = name;
+        desc.camera      = camera;
+        desc.target      = Target::explicitTarget(std::move(target));
+        desc.output      = promise != nullptr ? Output::wholeTarget(u8"shared") : Output::nameOnly(u8"shared");
         return desc;
     };
 
@@ -16715,7 +16765,7 @@ TEST(RenderEngineTest, WholeTargetPromiseSatisfiesAFineImageRead)
     producer_desc.camera              = camera;
     producer_desc.content             = vn::test::emptySceneForTest();
     producer_desc.target              = Target::explicitTarget(gbuffer);
-    producer_desc.output.whole_target = true;
+    producer_desc.output              = Output::wholeTarget();
     (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -3);
 
     // Consumer: the one image it samples (attachment 2), declared at its own grain.
@@ -17057,13 +17107,13 @@ TEST(RenderEngineTest, WholeTargetPromiseCollidingWithAFineOneIsReported)
     fine_desc.name         = u8"fine_owner";
     fine_desc.camera       = camera;
     fine_desc.target       = Target::explicitTarget(shared);
-    fine_desc.output.image = promised_one;
+    fine_desc.output       = Output::oneImage(promised_one);
 
     PassDesc whole_desc;
     whole_desc.name                = u8"whole_owner";
     whole_desc.camera              = camera;
     whole_desc.target              = Target::explicitTarget(shared);
-    whole_desc.output.whole_target = true;
+    whole_desc.output              = Output::wholeTarget();
     (void)vn::test::applyPassForTest(*engine, std::move(fine_desc), 0);
     (void)vn::test::applyPassForTest(*engine, std::move(whole_desc), 1);
 
@@ -17108,7 +17158,7 @@ TEST(RenderEngineTest, DeclaredImageDecidesWhichAttachmentIsSampled)
     producer_desc.camera              = camera;
     producer_desc.content             = vn::test::emptySceneForTest();
     producer_desc.target              = Target::explicitTarget(source);
-    producer_desc.output.whole_target = true;
+    producer_desc.output              = Output::wholeTarget();
     (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -3);
 
     // Declares the third image and NOTHING else: no input name, no pass-side index. The DECLARATION
@@ -17202,7 +17252,7 @@ TEST(RenderEngineTest, DeclaredInputNotProducedThisFrameIsReportedOnce)
     producer_desc.camera              = camera;
     producer_desc.content             = vn::test::emptySceneForTest();
     producer_desc.target              = Target::explicitTarget(source);
-    producer_desc.output.whole_target = true;
+    producer_desc.output              = Output::wholeTarget();
     const auto producer               = vn::test::applyPassForTest(*engine, std::move(producer_desc), -3);
 
     auto sampled = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.albedo"));
@@ -17270,8 +17320,7 @@ TEST(RenderEngineTest, NameAndObjectDeclarationResolveTheWireOnce)
     producer_desc.camera              = camera;
     producer_desc.content             = vn::test::emptySceneForTest();
     producer_desc.target              = Target::explicitTarget(source);
-    producer_desc.output.name         = u8"GBuffer";
-    producer_desc.output.whole_target = true;
+    producer_desc.output              = Output::wholeTarget(u8"GBuffer");
     (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -3);
 
     auto sampled = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.albedo"));
@@ -17315,7 +17364,7 @@ TEST(RenderEngineTest, PromiseAboutATargetThePassDoesNotWriteIsReported)
     drawn_into->setName(u8"drawn_into");
     drawn_into->attachColor(RenderTarget::ColorFormat::RGBA8);
     // TWO LIES A VALUE CAN EXPRESS. A whole-target claim names the target the pass draws into, so "promises one
-    // target but draws into another" is unrepresentable now (see Output::whole_target); what remains is a whole
+    // target but draws into another" is unrepresentable now (see Output::Kind); what remains is a whole
     // claim on a WINDOW pass (no target to promise), and a fine image of a target the pass does not draw into.
     auto promised_fine = RenderTargetPtr(new RenderTarget());
     promised_fine->setName(u8"promised_fine");
@@ -17325,16 +17374,16 @@ TEST(RenderEngineTest, PromiseAboutATargetThePassDoesNotWriteIsReported)
     fine_image->bind(promised_fine, 0);
 
     PassDesc coarse_desc;
-    coarse_desc.name                = u8"coarse_liar";
-    coarse_desc.camera              = camera;
+    coarse_desc.name   = u8"coarse_liar";
+    coarse_desc.camera = camera;
     // No target: this pass draws into the window, so its whole-target claim promises nothing.
-    coarse_desc.output.whole_target = true;
+    coarse_desc.output = Output::wholeTarget();
 
     PassDesc fine_desc;
-    fine_desc.name         = u8"fine_liar";
-    fine_desc.camera       = camera;
-    fine_desc.target       = Target::explicitTarget(drawn_into);
-    fine_desc.output.image = fine_image;
+    fine_desc.name   = u8"fine_liar";
+    fine_desc.camera = camera;
+    fine_desc.target = Target::explicitTarget(drawn_into);
+    fine_desc.output = Output::oneImage(fine_image);
     const auto coarse      = vn::test::applyPassForTest(*engine, std::move(coarse_desc), 0);
     const auto fine        = vn::test::applyPassForTest(*engine, std::move(fine_desc), 1);
 

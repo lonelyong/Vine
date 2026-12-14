@@ -108,23 +108,18 @@ std::string shapeText(double shape)
 
 void SessionShape::compile(EngineFrame& frame, RenderBackend* device)
 {
-    // The compile is one call with two borrowed facts: the frame value it fills and the device a replaced transient
-    // is released through. Neither outlives the call (see the class note).
-    frame_  = &frame;
-    device_ = device;
+    CompileContext context{ frame, device };
     // A TAKE-BACK THAT MET A FRAME LANDS HERE (see deferTakeBack): the engine holds the interval and the previous
     // frame is answered, so this is the first instant the table is nobody's to walk - and draining before
     // compileFrame() means the frame being built no longer announces the rows a dead owner left behind.
-    applyDeferredTakeBacks(device);
-    compileFrame();
+    applyDeferredTakeBacks(context.device);
+    compileFrame(context);
     // The problems the compile found are reported once per episode: what the previous compile already found is not
     // said again, and what is gone is forgotten (see reportPlanProblems).
     reportPlanProblems();
-    frame_  = nullptr;
-    device_ = nullptr;
 }
 
-void SessionShape::compileFrame()
+void SessionShape::compileFrame(CompileContext& context)
 {
     // THIS IS THE FRAME. Everything the frame needs to know is derived here, from the declarations as they
     // stand right now: which pass runs when (the slot list is already ordered), what each declared input
@@ -135,10 +130,6 @@ void SessionShape::compileFrame()
     plan_rows_.clear();
     resources_.beginFrame();
     unusable_inputs_this_frame_.clear();
-    // From here until the list is complete, every report the checks make is COLLECTED, not emitted: the
-    // episode rule is applied once, at the end (see reportPlanProblems).
-    collecting_problems_ = true;
-
     // A host binding is filled by the HOST: it is there from the start of the frame and no pass owns its
     // hand-off, so it seeds what this frame has already produced (an object-typed input addressing one is
     // answered like one addressing a pass' target).
@@ -149,10 +140,10 @@ void SessionShape::compileFrame()
     resources_.beginTransientCompile();
     for (Slot& slot : slots_) {
         if (slot.pass != nullptr && slot.pass->declaration().target.isTransient()) {
-            resolveTransientTarget(slot);
+            resolveTransientTarget(slot, context);
         }
     }
-    resources_.retireUndeclared(device_);
+    resources_.retireUndeclared(context.device);
 
     // The structural checks read DECLARATIONS only, so they run before anything is resolved: a wire the check
     // already spoke about is one problem, and the resolution below stays quiet about it (see unusableInputReported).
@@ -163,10 +154,10 @@ void SessionShape::compileFrame()
     // that does not run in it (disabled, or dropped by a cycle) stays at 0 without a second walk over the slots. The
     // token is the ROW'S REGISTRATION TICKET, not the node's address: a plan change retires and replaces rows, and the
     // allocator hands the removed node's block to its replacement (see detail::PassCost).
-    frame_->pass_costs.assign(slots_.size(), PassCost{});
+    context.frame.pass_costs.assign(slots_.size(), PassCost{});
     for (std::size_t index = 0; index < slots_.size(); ++index) {
-        Slot& slot                           = slots_[index];
-        frame_->pass_costs[index].registration = slot.registration;
+        Slot& slot                                   = slots_[index];
+        context.frame.pass_costs[index].registration = slot.registration;
         PlanRow row;
         row.pass    = slot.pass.get();
         row.content = slot.pass != nullptr ? slot.pass->content() : nullptr;
@@ -203,14 +194,12 @@ void SessionShape::compileFrame()
     // The last of the compile's checks, and the only one that reads the FRAME's own facts (a target's size) next
     // to a declaration's: whether the picture each pass draws is projected for the shape of the rectangle it
     // lands in (see collectPictureShapeMismatches).
-    collectPictureShapeMismatches();
+    collectPictureShapeMismatches(context);
 
     // And then the frame itself, as the value a backend consumes (see buildFrameValue): the same descriptions the
     // passes would have announced one by one, assembled here, before anything is dispatched - the whole point of
     // the engine's own value (compileFrame) reaching the boundary.
-    buildFrameValue();
-
-    collecting_problems_ = false;
+    buildFrameValue(context);
 }
 
 void SessionShape::scheduleRows()
@@ -310,7 +299,7 @@ void SessionShape::scheduleRows()
     }
 }
 
-void SessionShape::buildFrameValue()
+void SessionShape::buildFrameValue(CompileContext& context)
 {
     // EVERY ENABLED PASS HAS AN ENTRY, whether it issues anything or not: "this pass ran and had nothing to
     // issue" is a fact of the frame (its scope opens and closes, and a backend keys per-pass retained state by
@@ -321,13 +310,13 @@ void SessionShape::buildFrameValue()
     std::size_t used = 0;
     // Which entries the expansion has to answer, in run order (the passes whose description issued something). It
     // lives on the FRAME, so the two halves share no mutable state: this half fills it, the engine half walks it.
-    frame_->engine_order.clear();
+    context.frame.engine_order.clear();
     // A window pass has no target to read a device-pixel size from. The frame states the surface size (converted
     // with the surface's pixel ratio, taken when the frame started - see EngineFrame::deviceSize) on every pass;
     // RenderPass::describe prefers a sub-viewport or the target's own size, so off-screen passes are unaffected.
-    const detail::DeviceSize device = frame_->deviceSize();
-    const int               device_width  = device.width;
-    const int               device_height = device.height;
+    const detail::DeviceSize device_size   = context.frame.deviceSize();
+    const int                device_width  = device_size.width;
+    const int                device_height = device_size.height;
     // Rows and slots are one per index (see compileFrame): the row is the frame's answer about a pass, the slot
     // is the declaration itself.
     //
@@ -358,10 +347,10 @@ void SessionShape::buildFrameValue()
 
         // Reuse the entry this index had last frame: the input list keeps its capacity (assign, not a fresh copy) and
         // an already-described pass keeps its description's draw list, which fillPassFacts clears but does not free.
-        if (used == frame_->description.passes.size()) {
-            frame_->description.passes.emplace_back();
+        if (used == context.frame.description.passes.size()) {
+            context.frame.description.passes.emplace_back();
         }
-        FrameDescription::Pass& entry = frame_->description.passes[used++];
+        FrameDescription::Pass& entry = context.frame.description.passes[used++];
         entry.pass                    = pass;
         entry.order                   = row.order;
         entry.inputs.assign(row.inputs.begin(), row.inputs.end());
@@ -398,21 +387,21 @@ void SessionShape::buildFrameValue()
             // write is already published); asking that source for the list is the ENGINE half's step, which runs
             // over the whole described frame (see expandFrameValue) - that is the seam a thread crosses, and it is
             // why it is a function of its own rather than a line in this loop.
-            frame_->engine_order.push_back(index);
+            context.frame.engine_order.push_back(index);
         }
-        if (index < frame_->pass_costs.size()) {
-            frame_->pass_costs[index].micros +=
+        if (index < context.frame.pass_costs.size()) {
+            context.frame.pass_costs[index].micros +=
                 static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - pass_started).count());
         }
     }
     // A frame with fewer running passes than the last one drops the surplus entries (the only frame that frees
     // anything here, and it is a frame whose shape changed).
-    if (frame_->description.passes.size() > used) {
-        frame_->description.passes.resize(used);
+    if (context.frame.description.passes.size() > used) {
+        context.frame.description.passes.resize(used);
     }
 }
 
-void SessionShape::collectPictureShapeMismatches()
+void SessionShape::collectPictureShapeMismatches(CompileContext& context)
 {
     // ONE CAMERA, ONE PICTURE SHAPE (see Camera). A pass' picture is projected with its CAMERA's shape while the
     // rectangle it lands in is its viewport, or the whole target it draws into (the surface, for the window) - and
@@ -443,8 +432,8 @@ void SessionShape::collectPictureShapeMismatches()
         // The rectangle: the pass' viewport when it named one, else the whole thing it draws into. A window pass
         // (no render target) draws into the surface this frame presents, which is what its rectangle is sized
         // from; a surface nobody has sized yet describes no picture, so there is nothing to check.
-        int width  = frame_->width;
-        int height = frame_->height;
+        int width  = context.frame.width;
+        int height = context.frame.height;
         if (raw_ptr<const RenderTarget> drawn_into = pass->renderTarget(); drawn_into != nullptr) {
             width  = drawn_into->width();
             height = drawn_into->height();
@@ -499,23 +488,23 @@ void SessionShape::collectPictureShapeMismatches()
     shape_mismatches_this_frame_.clear();
 }
 
-void SessionShape::resolveTransientTarget(Slot& slot)
+void SessionShape::resolveTransientTarget(Slot& slot, CompileContext& context)
 {
     // The extent: what the declaration states - DEVICE pixels, like `Target::extent` says - or the frame's area, which
     // is the surface this frame was laid out on converted to the same unit (see EngineFrame::deviceSize: one
     // conversion, truncating like every other logical-to-device size in this module). A surface nobody has sized yet is
     // not a reason to build nothing: a 1x1 target keeps the pass' shape defined until the host reports a size.
     const Target&        declared = slot.pass->declaration().target;
-    const TransientShape shape    = declared.shape.value_or(TransientShape{});
-    const DeviceSize     frame_extent = frame_->deviceSize();
-    int                  width        = declared.extent.has_value() ? declared.extent->width : frame_extent.width;
-    int                  height       = declared.extent.has_value() ? declared.extent->height : frame_extent.height;
+    const TransientShape shape    = declared.shape().value_or(TransientShape{});
+    const DeviceSize     frame_extent = context.frame.deviceSize();
+    int                  width        = declared.extent().has_value() ? declared.extent()->width : frame_extent.width;
+    int                  height       = declared.extent().has_value() ? declared.extent()->height : frame_extent.height;
     if (width <= 0 || height <= 0) {
         width  = 1;
         height = 1;
     }
 
-    slot.transient = resources_.resolveTransient(declared.name, shape, width, height, device_);
+    slot.transient = resources_.resolveTransient(declared.name(), shape, width, height, context.device);
     // THE RESOLUTION IS EXECUTION STATE, not a rewrite of the declaration: the pass keeps saying "I asked for this
     // identity" while the frame that resolved it answers `renderTarget()` (see detail::PassNode::resolveTarget).
     detail::PassNode::resolveTarget(*slot.pass, slot.transient);
@@ -909,22 +898,15 @@ void SessionShape::collectOutputClaims()
             continue;
         }
 
-        // THE DECLARATION'S OWN SHAPE (see Target / Output): a value that states two forms at once is a
-        // declaration mistake, reported here instead of letting one of them win silently.
+        // THE DECLARATION'S OWN SHAPE (see Target): a value that states two forms at once is a declaration mistake,
+        // reported here instead of letting one of them win silently. `Output` needs no such check - its Kind says
+        // which promise is live, so "promises both" is not a shape it can hold.
         if (!pass->declaration().target.isValid()) {
             noteProblem(compileProblem(u8"engine.pass.target_invalid",
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
                                        String(u8"pass '") + reportedPassName(pass) +
                                            String(u8"' states a target that mixes its forms: a Target is the "
                                                   u8"window, one explicit target, or one transient name - not several"),
-                                       reportedPassName(pass)));
-        }
-        if (!pass->declaration().output.isValid()) {
-            noteProblem(compileProblem(u8"engine.pass.output_invalid",
-                                       vn::graphics::DiagnosticCategory::ContentSkipped,
-                                       String(u8"pass '") + reportedPassName(pass) +
-                                           String(u8"' promises both a whole target and one image for its output; "
-                                                  u8"one name covers one claim"),
                                        reportedPassName(pass)));
         }
 
@@ -954,8 +936,8 @@ void SessionShape::collectOutputClaims()
         }
 
         // A promise that names a WHOLE target: it claims every image of the target the pass DRAWS INTO (see
-        // Output::whole_target). A window pass has no target, so its promise is about nothing and is reported.
-        if (pass->declaration().output.whole_target && pass->renderTarget() == nullptr) {
+        // Output::Kind). A window pass has no target, so its promise is about nothing and is reported.
+        if (pass->declaration().output.kind == Output::Kind::WholeTarget && pass->renderTarget() == nullptr) {
             noteProblem(compileProblem(u8"engine.pass.output_target_mismatch",
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
                                        String(u8"pass '") + reportedPassName(pass) +

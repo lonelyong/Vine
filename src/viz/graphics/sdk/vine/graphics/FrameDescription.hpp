@@ -10,6 +10,7 @@
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
+#include "AttachmentPolicy.hpp"
 #include "CameraSnapshot.hpp"
 #include "DepthRange.hpp"
 #include "DrawItem.hpp"
@@ -33,110 +34,6 @@ class RenderBackend;
 class RenderPass;
 class RenderTarget;
 class ShaderProgram;
-
-/**
- * @brief What a pass does to its target's attachments: what each loads, what a Clear writes, what each stores.
- *
- * @details
- * - A PASS' OWN FACT, a field of its description (PassDraw::attachment_policy): the pass describes the clear its
- *   content expects and every draw of that pass gets it. Nothing is cleared at call time - a backend that
- *   clears through its attachment load op applies it when the pass records.
- * - TWO INDEPENDENT DIMENSIONS: @ref clear_color and @ref clear_depth say WHICH attachments this pass resets, and
- *   they are not one flag because a HUD overlay needs exactly one of them - "reset the depth, keep the picture
- *   underneath" is `clear_color = false, clear_depth = true`, and that pass then occludes itself correctly without
- *   ever clearing what it is drawn over. The names are the pass DECLARATION's two halves (see
- *   PassDesc::clear_enabled / PassDesc::clear_depth), which is what these are the resolved form of.
- * - PER ATTACHMENT: @ref color is attachment 0's clear and @ref extra_colors carries the ones the pass states
- *   for the rest, in attachment order. An attachment nobody states a colour for is left TRANSPARENT BLACK
- *   (0,0,0,0) until a fragment writes it - that is the contract, not an omission: it lets a consumer tell
- *   "nothing was drawn here" from the stored data itself (the deferred-lighting program reads a stored view
- *   position of ~0 as background). A pass that wants a G-buffer's normal image cleared to (0,0,1,0) states it
- *   there instead of painting every attachment one colour. One that cannot honour these must report it rather
- *   than clearing differently.
- * - PER ATTACHMENT, LOAD AND STORE: @ref color_ops / @ref depth_op state the pair ONE attachment uses, so a pass may
- *   keep one attachment while clearing another and store a third as `DontCare` - a G-buffer or a HUD does exactly
- *   that. Left empty, the two group flags above decide every attachment, which is the ordinary spelling.
- * - DEPTH IS A FLAG, NOT A VALUE: every backend clears depth to its own far plane (reverse-Z here, far = 0 -
- *   see Camera), so a value here would be a second place to get the clip convention wrong.
- * - WHAT A TARGET KEEPS IS THE TARGET'S FACT, and ONE RULE answers both kinds: a pass keeps an attachment when an
- *   earlier pass put a picture there and this pass does not reset that dimension. The two kinds differ in that ONE
- *   input:
- *   - an OFF-SCREEN target keeps what an earlier pass wrote - of this frame or an earlier one - so a pass that
- *     states nothing gets the picture;
- *   - the WINDOW's acquired image holds nothing a pass may keep until the frame's FIRST window pass writes it (its
- *     content before that belongs to the presentation engine), so that pass CLEARS both attachments whatever it
- *     states; from then on the frame's earlier window passes ARE that picture, and a later pass keeps what they
- *     wrote unless it resets the dimension - a later COLOUR clear is a stated dimension like any other and clears.
- *   A backend that cannot honour a request reports it rather than clearing differently (see
- *   DiagnosticCategory::UnsupportedRequest), and a pass that needs a picture no target keeps states it differently
- *   (a previous frame's depth needs an off-screen target to hold it).
- * - A CLEAR COVERS THE WHOLE ATTACHMENT: it is a load operation on the image, not a draw confined to this pass'
- *   viewport or scissor. A HUD that must reset depth only inside its rectangle writes depth there instead of
- *   clearing (see PassDesc::clear_depth).
- * - It lives with the rest of a pass' description, not with the backend interface: a backend is one of its
- *   readers, and it resolves the two dimensions into its own load/store vocabulary.
- *
- * @note
- * - A DEFAULT-CONSTRUCTED policy is not "the default clear": this value is only ever built by the pass that states
- *   one (RenderPass::attachmentPolicy), and that pass' own default colour is the #333333 grey, not the white a
- *   zero-initialised @ref value would be. The initialiser exists so the type can be stored and assigned, not to
- *   describe a clearing frame.
- */
-struct AttachmentPolicy {
-    /** @brief A policy that clears both dimensions: what an ordinary frame start and an off-full-screen pass state. */
-    AttachmentPolicy() = default;
-
-    /** @brief A policy that clears the colour attachments to @p in_color and the depth when @p with_depth.
-     *
-     * @details
-     * - The ordinary spelling, and the one a host reads as "clear to this colour, and keep/drop depth".
-     *
-     * @param in_color    What attachment 0 is cleared to (linear).
-     * @param with_depth  Whether the depth attachment is cleared as well.
-     */
-    AttachmentPolicy(const Colorf& in_color, bool with_depth)
-      : clear_depth(with_depth)
-      , color(in_color)
-    {}
-
-    /**
-     * @brief The spelling of the second dimension alone (see the class note): the colour the pass is drawn over is KEPT, so the pass occludes itself against
-     *   its own depth without ever washing out the picture underneath.
-     */
-    [[nodiscard]] static AttachmentPolicy depthOnly() noexcept
-    {
-        AttachmentPolicy policy;
-        policy.clear_color = false;
-        return policy;
-    }
-
-    /// Whether the COLOUR attachments are cleared; @ref color is what attachment 0 receives.
-    bool clear_color{ true };
-    /// Whether the DEPTH attachment is cleared, to the backend's reverse-Z far plane (see the class note).
-    bool clear_depth{ true };
-    /// Colour attachment 0 is cleared to (the only colour a single-attachment target reads).
-    ///
-    /// LINEAR light, and the only spelling this module takes: an encoded colour is decoded by whoever holds it
-    /// (`Color::toLinear()`), because a conversion here would be the engine handling an encoding it cannot see the
-    /// source of. Alpha is a coverage fraction and is not encoded in either direction.
-    Colorf color{};
-    /// Colours for attachments 1..N-1, in attachment order (see the per-attachment note above).
-    ///
-    /// An absent entry is transparent black, which is what an auxiliary attachment (normals, ids) means by
-    /// "nothing here". A target with more attachments than entries clears the rest to that same value.
-    std::vector<Colorf> extra_colors;
-    /// Per-attachment load/store ops for the colour attachments, in attachment order.
-    ///
-    /// EMPTY means the group spelling decides every attachment: @ref clear_color chooses Clear-or-Load and every
-    /// attachment stores its result. An entry overrides the group for THAT attachment; an entry past the set's colour
-    /// count is ignored. The clear VALUE stays in @ref color / @ref extra_colors - this vector says only what happens,
-    /// never what a Clear writes. A `DontCare` load leaves the previous contents undefined, so a pass that BLENDS
-    /// against the attachment (or reads it in a shader) must state `Load`.
-    std::vector<AttachmentOps> color_ops;
-    /// The depth attachment's load/store ops, or nullopt for the group spelling: @ref clear_depth chooses
-    /// Clear-or-Load and the depth stores its result.
-    std::optional<AttachmentOps> depth_op;
-};
 
 /**
  * @brief ONE DRAW PACKET of a pass: the VIEW it draws, whose content answers it, and what a backend records.

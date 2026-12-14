@@ -54,7 +54,7 @@ PassDesc overlayDeclaration(const char8_t* name)
     declaration.name          = name;
     declaration.stage         = PassStage::Overlay;
     declaration.kind          = DrawKind::Scene;
-    declaration.clear_enabled = false;
+    declaration.attachments   = AttachmentPolicy::drawOver();
     return declaration;
 }
 
@@ -156,11 +156,12 @@ TEST(ChainRegistrationTest, ARefusedRestateLeavesTheChainStatingWhatTheEngineHol
 {
     auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
 
-    // A ROW THE ENGINE WILL NOT TAKE: a transient target that names no identity is not a valid Target value, so every
-    // commit of the chain's shape is refused until the row is repaired.
+    // A ROW THE ENGINE WILL NOT TAKE: a transient target that names no identity is the one defect a closed
+    // `Target` can still state (see its note), so every commit of the chain's shape is refused until the row is
+    // repaired.
     const auto breakTheShape = [](PassChain& chain) {
-        PassDesc broken    = overlayDeclaration(u8"broken_pass");
-        broken.target.kind = Target::Kind::Transient; // a transient needs a name (see Target::isValid)
+        PassDesc broken = overlayDeclaration(u8"broken_pass");
+        broken.target   = Target::transient(String()); // a transient identity is what the table is keyed by
         EXPECT_TRUE(chain.addPass(broken));
         const ChainOutcome invalid = chain.apply();
         EXPECT_TRUE(invalid.invalid()) << "an invalid target value must be refused";
@@ -300,7 +301,7 @@ TEST(ChainRegistrationTest, AHostRegistersAThirdOverlayWithoutTouchingTheChain)
     hud.camera        = intrusive_ptr<Camera>(corner->camera());
     hud.content       = intrusive_ptr<Scene>(corner->content());
     hud.viewport      = corner->boxViewport();
-    hud.clear_enabled = false;
+    hud.attachments   = AttachmentPolicy::drawOver();
 
     int                       laid_out_width  = 0;
     int                       laid_out_height = 0;

@@ -299,7 +299,7 @@
 - **Behaviour**: `Plan` is a value (an ordered `PassDesc` list; a pass' **name** is its identity inside the plan);
   `applyPlan(plan)` takes the difference by name: a new name is added, a same-named one is updated **in place** (the node and the backend state survive), a name that
   disappeared is removed; `plan()` reads the current shape back into the same type (`applyPlan(plan())` is idempotent). Validation yields stable `PlanProblemCode`s
-  (`EmptyPassName` / `DuplicatePassName` / `InvalidTarget` / `InvalidOutput` / `FieldUnusedByKind` / `UnknownInput` / `DependencyCycle` / `TooManyPasses`) and
+  (`EmptyPassName` / `DuplicatePassName` / `InvalidTarget` / `FieldUnusedByKind` / `UnknownInput` / `DependencyCycle` / `TooManyPasses`) and
   accepts the whole plan or rejects the whole plan. `FieldUnusedByKind` is the declaration's own rule: a field the execution its kind names never reads (a Scene
   pass' `program`, a Fullscreen pass' `program_override` or layer mask) is refused instead of being silently ignored - `content` is NOT one of them, because a
   full-screen pass reads it for the scene's lights. The return value is
@@ -697,9 +697,13 @@ A step that breaks its own `K` ⇒ that step is rolled back and the conclusion i
   `SnapshotSource` answers every draw of Published mode, and `Scene::collectDrawItems` is Direct mode's direct path;
   the plan lives in `Plan.hpp` / `Plan.cpp` / `EngineCompile.cpp` (`applyPlan`); preparation lives in the executor's `prepareFrame`:
   `RenderEngine::prepare()` → `RenderFrameExecutor::prepareFrame` → the shipped backend's `Device::FrameDriver::prepareFrame`.
-- **The plan's value shapes**: `PassDesc::target` is a `Target` value (`Window | Explicit | Transient`, §2.8) and `PassDesc::output`
-  is an `Output` value (name + whole_target + image); a value whose formats disagree is refused by `validatePlan` (`InvalidTarget` /
-  `InvalidOutput`). `View` and `RenderArea` are values as well.
+- **The plan's value shapes**: `PassDesc::target` is a CLOSED `Target` (`window()` / `explicitTarget(target)` /
+  `transient(identity, shape, extent)`, private fields, read-only accessors), `PassDesc::output` is a closed `Output`
+  whose `Kind` says whether the name promises the whole drawn target, one image of it, or nothing, and
+  `PassDesc::attachments` is an `optional<AttachmentPolicy>` - the same type the frame value carries, so the
+  declaration is not translated on the way (`graphics-architecture.md` 2.22). What `validatePlan` can still refuse is
+  a MISSING PAYLOAD (an explicit form with a null target, a transient with an empty identity: `InvalidTarget`), never
+  two forms at once - the factories cannot build one. `View` and `RenderArea` are values as well.
 - **Not done**: F10 (the prototype and instance layer) and F12's `poses` half (which waits on F10); `FrameResult` / `query` themselves are in.
 - **Nothing is published implicitly inside a frame**: publication is the content writer's verb, and a frame takes `Scene::publishedSnapshot()` at build time; `bindSnapshot`
   has only the meaning "override" and `unbindSnapshot` withdraws it, the override keyed by `Scene::id()` so that it ends with its scene (`graphics-threading.md` §2.13).

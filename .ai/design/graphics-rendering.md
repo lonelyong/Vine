@@ -422,8 +422,9 @@ the recipe answers in exactly one way per path.
 
 2.18 **A pixel nobody drew is the PASS' clear, on either shading path** (`G1` / `G4` / `G12`; review 41 `V6`, 2026-12-03):
 
-The picture's empty colour is one fact and it belongs to the pass that presents the picture - `PassDesc::clear_color`,
-whose default is the #333333 grey `kDefaultClearColor` decodes. A forward pass leaves an untouched pixel at its clear;
+The picture's empty colour is one fact and it belongs to the pass that presents the picture -
+`PassDesc::attachments` (`AttachmentPolicy::color`), whose default is the #333333 grey
+`AttachmentPolicy::defaultClearColor()` decodes. A forward pass leaves an untouched pixel at its clear;
 the deferred lighting pass writes every pixel it can shade and used to pick the background inside its program
 (`vec3(0.06)`), so one scene presented two different blacks depending on `ShadingPath`, and a host's stated colour
 reached only one of them.
@@ -431,10 +432,10 @@ reached only one of them.
 - **The program does not write background pixels**: where the G-buffer's write mask says nothing was drawn, the lighting
   program `discard`s and the attachment keeps the pass' clear value (alpha included, exactly as a forward pass' untouched
   pixel does). No colour crosses the seam and no binding is added - the value never enters the shader.
-- **The recipe states the clear**: the deferred lighting pass declares `clear_enabled = true` in both shapes (the window
-  pass when there is no forward-only content, the composite writer otherwise), because a stated clear is honoured on
-  every frame while a fresh-target coercion is not - a host that changes `clear_color` sees it on the next frame, as on
-  the forward path.
+- **The recipe states the clear**: the deferred lighting pass declares `AttachmentPolicy::colorOnly()` in both shapes
+  (the window pass when there is no forward-only content, the composite writer otherwise), because a stated clear is
+  honoured on every frame while a fresh-target coercion is not - a host that changes the policy's colour sees it on the
+  next frame, as on the forward path.
 - Boundary: a host that supplies its own lighting program owns its background (its program writes or discards what it
   likes); this point states the RECIPE's program and pass.
 

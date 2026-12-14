@@ -452,12 +452,9 @@ scene_pass.order         = -1;                                  // -1 < 0：排�
 scene_pass.camera        = camera;
 scene_pass.content       = scene;
 scene_pass.target        = Target::explicitTarget(scene_rt);
-scene_pass.clear_enabled = true;                                // 自己是第一笔，清屏
-scene_pass.clear_color   = vn::Color(26, 26, 31).toLinear();    // vn::Color 是 0..255 的 uint8 构造
-scene_pass.clear_depth   = true;
+scene_pass.attachments   = AttachmentPolicy(vn::Color(26, 26, 31).toLinear(), true); // 自己是第一笔：清色 + 清深度，颜色用 vn::Color 0..255 构造
 scene_pass.depth_policy  = DepthPolicy::TestAndWrite;             // 不透明内容：测 + 写
-scene_pass.output.name   = u8"SceneColor";                      // 命名输出（每帧进名字表）
-scene_pass.output.whole_target = true;                          // 对象级承诺：它是这张 target 的唯一写者
+scene_pass.output        = Output::wholeTarget(u8"SceneColor"); // 命名输出（每帧进名字表）+ 对象级承诺：它是这张 target 的唯一写者
 
 // ③ 合成 pass：作为**窗口 pass**（target 留默认 ⇒ 画进窗口），order 0。
 PassDesc compose_pass;
@@ -518,8 +515,7 @@ gbuffer_pass.camera          = camera;
 gbuffer_pass.content         = scene;
 gbuffer_pass.target          = Target::explicitTarget(gbuffer);
 gbuffer_pass.program_override = gbuffer_program;   // 场景 pass 也可以带自己的 program
-gbuffer_pass.output.name     = u8"GBuffer";
-gbuffer_pass.output.whole_target = true;            // 唯一写者 ⇒ 承诺整张 target
+gbuffer_pass.output          = Output::wholeTarget(u8"GBuffer"); // 唯一写者 ⇒ 承诺整张 target
 
 // ③ 延迟光照 + 前向透明的共同落点：一张离屏 composite，它**借** G-buffer 的深度，
 //    于是不透明场景只光栅化一次，前向内容能正确地被不透明物体遮挡。
@@ -548,10 +544,9 @@ forward_pass.kind          = DrawKind::Scene;
 forward_pass.camera        = camera;
 forward_pass.content       = transparent_scene;
 forward_pass.target        = Target::explicitTarget(composite);
-forward_pass.clear_enabled = false;
+forward_pass.attachments   = AttachmentPolicy::drawOver();
 forward_pass.depth_policy  = DepthPolicy::TestOnly;
-forward_pass.output.name   = u8"Composite";
-forward_pass.output.whole_target = true;
+forward_pass.output        = Output::wholeTarget(u8"Composite");
 
 // ⑥ 呈现：把烘好的 composite 拷到窗口（窗口 pass，target 留默认）。
 PassDesc present_pass;
@@ -635,8 +630,7 @@ hud.name = u8"axis_gizmo"; hud.stage = PassStage::Overlay; hud.order = 10;
 hud.camera = vn::intrusive_ptr<Camera>(gizmo->camera());
 hud.content = vn::intrusive_ptr<Scene>(gizmo->content());
 hud.viewport = gizmo->boxViewport();
-hud.clear_enabled = false; // 它画在上面的画面保留
-hud.clear_depth = true; // 盒子里的深度归箭头自己（只清深度、不清颜色）
+hud.attachments = AttachmentPolicy::depthOnly(); // 画在上面的画面保留，盒子里的深度归箭头自己
 hud.depth_policy  = DepthPolicy::TestAndWrite; // 所以三根轴像实体一样互相遮挡
 // 叠层自己更新（FrameUpdate）：注册给链，链在每帧之前调 gizmo->onFrame(context) 镜像源相机朝向。
 // 登记是**声明**：加叠层也是往链的同一张行表里放一行，由下表这次 apply 一起提交
@@ -876,9 +870,9 @@ target 时用 `RGBA16F`，到窗口写出那一步才由硬件编码。三个后
 | `Color(51, 51, 51)`（sRGB 字节，#333333） | 线性光 | `Color(51, 51, 51).toLinear()` ≈ (0.0331, …) |
 | `Colorf(0.5F, …)`（线性光） | 8 位 sRGB | `Colorf(...).toColor()` = **188**，不是 128 |
 
-* **清屏色也是线性值**：`PassDesc::clear_color` / `PassDesc::clear_extra_colors` / `AttachmentPolicy::color` 都取
-  `Colorf`，后端不再 `/255`。默认清屏色是"#333333 在屏幕上看起来的样子"解一次（`kDefaultClearColor`），
-  所以窗口背景就是设计师写下的那个灰。
+* **清屏色也是线性值**：`AttachmentPolicy::color` / `AttachmentPolicy::extra_colors` 都取
+  `Colorf`，后端不再 `/255`。默认清屏色是"#333333 在屏幕上看起来的样子"解一次
+  （`AttachmentPolicy::defaultClearColor()`），所以窗口背景就是设计师写下的那个灰。
 * **alpha 不参与编码**：它是覆盖率，两个方向都只是 `/255` 与 `×255`。编码 alpha 会让每一次混合与透明读回全错。
 * **“反色”是两个数**：`Colorf::inverted()` 补的是**光**（`1 - channel`），`Color::inverted()` 补的是**屏幕上的样本**
   —— 线性 0.2 的反色是 0.8，而它显示出来的那个灰（#333333）的反色是 #cccccc = 0.6039 的线性光。要屏幕上的反色，
@@ -915,7 +909,7 @@ target 时用 `RGBA16F`，到窗口写出那一步才由硬件编码。三个后
 | --- | --- |
 | 浮点颜色是线性值；8 位颜色是 sRGB 编码，两者只由 `toLinear()` / `toColor()` 往来 | `vn::core::Colorf` / `vn::core::Color` 的类注释 |
 | 颜色文本是 CSS hex（`#rgb[a]` / `#rrggbb[aa]`）；打包整数的顺序写在入口名字里 | `vn::core::Color::toString` / `parse` / `fromArgb` / `fromBgr` 的注释 |
-| 清屏色是线性值（默认色写成它显示时的样子，解一次） | `vn::graphics::AttachmentPolicy` / `PassDesc::clear_color` 的注释 |
+| 清屏色是线性值（默认色写成它显示时的样子，解一次） | `vn::graphics::AttachmentPolicy` 的注释 |
 | 颜色图 `*Srgb`、数据图 `*Unorm` | `vn::imaging::PixelFormat` 的文件注释 |
 | target 格式是"投影"，离屏取线性拼写 | `vn::graphics::RenderTarget::ColorFormat` 的枚举注释 |
 | 内建 program 不自己套 gamma | `vn::graphics::forwardProgram` 等工厂所在的 `sdk/vine/graphics/BuiltinShaders.hpp` 文件注释 |
@@ -1086,7 +1080,7 @@ surface->dismiss(surface->presentedView());
   时 input 什么也不做。按下**总是**捕获（拖出控件不断线），松手之前那次拖拽一直是同一个视图 —— 见
   `RenderControlTest.TheViewReceivesInputAndADragKeepsSteeringIt`。
 - **清屏不归它管**：区不碰呈现者的清屏策略（一条呈现没有"谁第一"的歧义）。清成什么颜色、要不要清深度由那条 pass
-  的声明说；换背景色就把 `PassDesc::clear_color` 改掉、把声明重述一次。
+  的声明说；换背景色就把 `PassDesc::attachments` 的 `color` 改掉、把声明重述一次。
 - **生命周期**：视图与区互相**借用**（都不是对方的所有者）—— 视图先死就自己从区上退出去（区回到"还没有呈现"），
   区先死就把视图那一侧指回清掉（并把尺寸交回视图）。所以扔掉视图 = 撤掉它的呈现，`dismiss()` 是显式写法。
 - **谁让引擎活着**：视图与管线**借**引擎（`Lease<RenderEngine>`，`RenderEngine::lease()`），都不持有它 —— 引擎活
@@ -1162,13 +1156,15 @@ desc.target = vn::graphics::Target::transient(u8"gbuffer", shape);
   这就是"机制在底层、组合在应用层"的分界：SDK 给声明、按身份取回、`RenderTarget::shareDepth`、
   `RenderPass` 的输入解析这些**机制**；像"composite 借 G-buffer 的深度"这种**组合**由你自己的配方搭
   （在自己的 `FrameUpdate::onFrame()` 里把借用重述到当前实例，或干脆自己持有那些 target）。
-- **clear 三件套不写就跟随 kind**：`clear_enabled` / `clear_color` / `clear_depth` 都是 `optional` —— 不写时用那种 kind 自己的策略
-  （`Fullscreen` 是叠在已有内容上的全屏档，从不洗、也不洗深度；`Scene` 档洗，默认洗到 `51,51,51,255`）。要覆盖就在声明里写出来。
-- **MRT 每个附件自己的清屏色**：`clear_color` 只管 attachment 0；其余附件用 `clear_extra_colors`（按附件 1..N-1 的顺序）。没写的附件仍清成**透明黑**（那是“没画”的值），所以 G-buffer 想让
+- **清屏是一件事，写成一个值**：`PassDesc::attachments` 是 `std::optional<AttachmentPolicy>` —— 不写就跟随 kind
+  （`Fullscreen` 是叠在已有内容上的全屏档，从不洗、也不洗深度；`Scene` 档洗两个附件，默认洗到 `51,51,51,255`）。
+  要覆盖就写一个策略值，三个名字各说清一种：`AttachmentPolicy::depthOnly()`（保留画面、只要深度）、
+  `AttachmentPolicy::colorOnly(color)`（只洗颜色、保留深度）、`drawOver()`（什么都不洗，等于“我什么都不说”）。
+- **MRT 每个附件自己的清屏色**：`color` 只管 attachment 0；其余附件用 `extra_colors`（按附件 1..N-1 的顺序）。没写的附件仍清成**透明黑**（那是“没画”的值），所以 G-buffer 想让
   法线附件清成 `(0,0,1,0)` 就只写那一格，不必把所有附件涂成同一种颜色。
-- **每个附件可以各自 load / store**：`clear_enabled` / `clear_depth` 只回答“洗不洗”；要“这个附件保留、那个附件丢弃”就在
-  `PassDesc::color_ops` 里按附件顺序写 `AttachmentOps{ load, store }`（深度用 `depth_op`）。没写到的附件仍按
-  `clear_enabled` / `clear_depth` 走；target 上没有旧内容时，写 `Load` 会被后端退化成 `Clear`（没有东西可留）。
+- **每个附件可以各自 load / store**：`clear_color` / `clear_depth` 两个组开关只回答“洗不洗”；要“这个附件保留、那个附件丢弃”就在
+  `AttachmentPolicy::color_ops` 里按附件顺序写 `AttachmentOps{ load, store }`（深度用 `depth_op`）。没写到的附件仍按
+  `clear_color` / `clear_depth` 两个组开关走；target 上没有旧内容时，写 `Load` 会被后端退化成 `Clear`（没有东西可留）。
 - **返回的是结点**：`applyPlan` 是唯一的注册入口；要拿已注册的执行结点按名字回读（`engine->pass(desc.name)`），
   于是"我声明了什么"与"我接下来要调什么"是同一个对象。builder 内部正是这样写的 ——
   它的普通 pass（shadow / gbuffer / lighting / transparent / present / preview）全是描述符，order 一律由 `stage` 决定。

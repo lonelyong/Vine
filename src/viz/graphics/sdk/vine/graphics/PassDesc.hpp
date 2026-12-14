@@ -6,15 +6,14 @@
 #include <optional>
 #include <vector>
 
-#include <vine/Colorf.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
+#include "AttachmentPolicy.hpp"
 #include "Camera.hpp"
 #include "DepthPolicy.hpp"
 #include "DepthRange.hpp"
 #include "DrawKind.hpp"
-#include "DrawState.hpp"
 #include "ImageInput.hpp"
 #include "Output.hpp"
 #include "PassSelection.hpp"
@@ -80,7 +79,7 @@ struct VN_GRAPHICS_API PassDesc {
 
     /// WHAT this pass publishes for later passes (see Output).
     ///
-    /// ONE FIELD: the name is the registry key, and @ref Output::whole_target / @ref Output::image say what it covers.
+    /// ONE FIELD: the name is the registry key, and @ref Output::kind says what the name covers.
     Output output{};
 
     /// The depth image this pass draws against when it is ANOTHER pass' (see DepthView).
@@ -103,36 +102,20 @@ struct VN_GRAPHICS_API PassDesc {
     /// draw's material, so there the list is the pass' wiring rather than a binding table.
     std::vector<ImageInput> inputs;
 
-    /// Whether this pass clears its target's COLOUR attachments, or unset for the KIND's own policy: a full-screen pass
-    /// never clears (it composites over what is already there), a Scene pass does. It is ONE OF TWO independent
-    /// dimensions - `clear_depth` is the other - so a pass that keeps the picture and resets only depth states `false`
-    /// here and `true` there (a HUD overlay that wants a clean depth for its own draws).
-    std::optional<bool> clear_enabled;
-    /// The colour its target is cleared to, or unset for the kind's own default (the #333333 grey a hand-built
-    /// pass clears to — a surface that has its own colour states it here).
+    /// What this pass does to its target's attachments, or unset for the KIND's own policy: a Scene pass clears both
+    /// to the module's #333333 grey (see AttachmentPolicy::defaultClearColor), a full-screen pass clears neither
+    /// because it composites over what is already there.
     ///
-    /// LINEAR, like every other authored colour in this module (see AttachmentPolicy): a host holding an encoded colour
-    /// - a palette, a PNG, a `QColor` - states it with `Color(...).toLinear()`.
-    /// Channels may exceed 1 for a floating-point target: an HDR clear is a value, not a clamped sample.
-    std::optional<Colorf> clear_color;
-    /// Colours for attachments 1..N-1, in attachment order (see AttachmentPolicy): an absent entry is transparent
-    /// black. This is what a G-buffer needs (a normal image cleared to (0,0,1,0) rather than the pass' colour).
-    std::vector<Colorf> clear_extra_colors;
-    /// Whether the depth attachment is cleared, or unset for the kind's own policy: it follows `clear_enabled` for a
-    /// pass that clears (a Scene pass clears both, a full-screen pass neither), and a pass that clears NO colour clears no
-    /// depth either unless it says so here. `clear_enabled = false` + `clear_depth = true` is therefore a DEPTH-ONLY
-    /// clear - and a clear covers the WHOLE attachment (see AttachmentPolicy), not only this pass' viewport, so a
-    /// pass that must reset depth inside its rectangle writes depth there instead of clearing.
-    std::optional<bool> clear_depth;
-    /// Per-attachment load/store for the colour attachments, in attachment order (see AttachmentPolicy::color_ops).
+    /// ONE VALUE, because the questions are one: which attachments are reset, what a Clear writes, what each loads
+    /// before the first draw, what each stores afterwards. A pass that keeps the picture and only resets depth states
+    /// `AttachmentPolicy::depthOnly()`; a G-buffer states its other attachments' colours in `extra_colors`. A clear
+    /// covers the WHOLE attachment (see AttachmentPolicy), not only this pass' viewport, so a pass that must reset
+    /// depth inside its rectangle writes depth there instead of clearing.
     ///
-    /// EMPTY keeps the group spelling: @ref clear_enabled chooses Clear-or-Load and every attachment stores its
-    /// result. A pass that states one entry for attachment 1 overrides the group for that attachment only. A
-    /// `DontCare` load leaves the previous contents undefined, so a pass that BLENDS against the attachment (or reads
-    /// it in a shader) must state `Load`; `DontCare` is for an attachment the pass fully overwrites.
-    std::vector<AttachmentOps> color_ops;
-    /// Per-attachment load/store for the depth attachment (see AttachmentPolicy::depth_op). Unset keeps @ref clear_depth.
-    std::optional<AttachmentOps> depth_op;
+    /// LINEAR colours, like every other authored colour in this module: a host holding an encoded one - a palette, a
+    /// PNG, a `QColor` - states it with `Color(...).toLinear()`. Channels may exceed 1 for a floating-point target: an
+    /// HDR clear is a value, not a clamped sample.
+    std::optional<AttachmentPolicy> attachments;
 
     /// A sub-rectangle of the target to draw into (unset = the whole of it).
     std::optional<Viewport> viewport;
