@@ -4603,3 +4603,18 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Tests**: `OwnedFrameTest.TheOwnedFrameKeepsWhatItsProducersReleased` now witnesses depth range, selection and both
   program descriptions surviving their producers (including the stage text); `test_vk` fixtures migrated to assign the
   description value only; `test_graphics` / `test_vk` / `vn_plugin_demo_plugin` green and all static gates green.
+
+## 2026-12-15 - a light names itself with a handle, and its type says which payload is live
+
+- **What was wrong**: `LightValue` named its light by its raw address (`const void* identity`) while every other
+  content fact carried a `ContentId` handle, and it carried `has_direction` / `has_position` booleans derived from
+  `LightType` - two answers to "which fields are live", with `has_position` silently dropping a hand-built point
+  light and `has_direction` doing the opposite for a directional one.
+- **What landed**: added `LightTag` / `LightId` in `ContentId.hpp`; `Light` mints `id()` at construction and releases it
+  at destruction; `LightValue::id` replaces `identity`; `Scene::lightSet` keys by `(LightId, revision)`;
+  `RenderTarget::shadowOf` -> vk `ShadowSource::light` keeps a `LightId`; `packedSlotOf` takes `LightId`. Removed
+  `LightValue::has_direction` / `has_position`; `lightTypeHasDirection` / `lightTypeHasPosition` are the one answer,
+  used by `Light::value()`, the packer and tests. A disabled light is the only non-ambient light that takes no slot.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 18u -> 19u (LightValue layout: handle replaces pointer, two bools removed).
+- **Tests**: new `LightBlockTest.ALightValueNamesItsLightAndItsTypeSaysWhichPayloadIsLive`; `LightBlockTest` slot test
+  migrated to `LightId`; `test_graphics` / `test_vk` green; demo built; all static gates green (`backend_abi` 19u).

@@ -218,11 +218,9 @@ void Scene::clear()
 
 void Scene::invalidateLightSet() noexcept
 {
-    // THE LIST IS THE CACHE'S IDENTITY (census 2026-11-28 `Z32`): `light_key_` names each light by ADDRESS, and a list
-    // mutator is the one moment those addresses can die. Dropping the cached answer here keeps the invariant that an
-    // address is only ever compared while the list still holds the light it names - which is also why this is a reset
-    // and not a hold: a content-side table never keeps an authored object alive (see the census §4, and `SceneBake`'s
-    // node record, which holds no node either).
+    // THE LIST IS THE CACHE'S IDENTITY: a list mutator is the one moment a removed light's id is released and its slot
+    // may be reused. Dropping the cached answer here keeps the cache a statement about the list it was built from; the
+    // key itself is `(LightId, revision)`, so a stale id can never resolve to a later light either (see ContentId.hpp).
     light_set_.reset();
     light_key_.clear();
 }
@@ -279,14 +277,15 @@ std::shared_ptr<const LightSet> Scene::lightSet() const
 {
     // THE KEY IS THE LIST ITSELF, AS IDENTITY + REVISION: a light's setters write fields in place (nothing on the graph
     // announces it), so the revision is what tells "the same eight lights" from "the same eight lights, one recoloured".
-    // A LIST EDIT IS NOT COMPARED AT ALL: every mutator dropped this cache (see invalidateLightSet), so an address in
-    // `light_key_` can only be compared while the list still holds that light - a light freed and replaced by one at
-    // the same address and revision (census 2026-11-28 `Z32`) never reaches this comparison.
+    // THE IDENTITY IS THE LIGHT'S OWN HANDLE (LightId), not its address: a removed light's id is released, so a stale
+    // entry can never match a later light built in the same block (see ContentId.hpp).
+    // A LIST EDIT IS NOT COMPARED AT ALL: every mutator dropped this cache (see invalidateLightSet).
     // The comparison walks the list on every ask - the copy it replaces walked and copied the same values.
     bool unchanged = light_set_ != nullptr && light_key_.size() == lights_.size();
     for (std::size_t index = 0; unchanged && index < lights_.size(); ++index) {
         const Light* light = lights_[index].get();
-        unchanged          = light_key_[index].first == light &&
+        const LightId id   = light != nullptr ? light->id() : LightId{};
+        unchanged          = light_key_[index].first == id &&
                              light_key_[index].second == (light != nullptr ? light->revision() : 0U);
     }
     if (!unchanged) {
@@ -297,7 +296,7 @@ std::shared_ptr<const LightSet> Scene::lightSet() const
             const Light* light = lights_[index].get();
             // A null entry keeps its slot as the default disabled light, exactly as the per-pass copy did.
             values.push_back(light != nullptr ? light->value() : LightValue{});
-            light_key_[index] = { light, light != nullptr ? light->revision() : 0U };
+            light_key_[index] = { light != nullptr ? light->id() : LightId{}, light != nullptr ? light->revision() : 0U };
         }
         light_set_ = LightSet::create(std::move(values));
     }

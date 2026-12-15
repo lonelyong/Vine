@@ -404,7 +404,7 @@ and every cache has a witness a test can read.**
 - **A dropped light is NOT a refusal** (review 41 `V5`, 2026-12-03): a draw that announces more typed lights than the block carries is still recorded, so the
   overflow cannot travel in `ContentRefusal` (first reason wins, and the draw was not refused). `ContentDraw::record` / `recordFullscreen` answer the two counts
   instead (`ContentDraw::LightCounts`: enabled non-ambient lights announced, and how many the block represents - the synthesized ambient fill excluded on the
-  block's side, an unplaced positional light counted like one the block had no room for), and the device reports ONE `ChannelIgnored` per driver episode
+  block's side, and a typed light the block could not carry counted as dropped), and the device reports ONE `ChannelIgnored` per driver episode
   (`FrameDriver::lights_report`) with `vk.content.lights_ignored`: the sentence names the carried / announced / capacity numbers, `content_refused` stays clear,
   and a frame whose draws all fit ends the episode. The promise is `LightAbi.hpp`'s `kMaxLights` note (and `graphics-scene.md` §2.7); the witness is `T26`.
 

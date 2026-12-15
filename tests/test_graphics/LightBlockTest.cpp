@@ -99,9 +99,7 @@ TEST(LightBlockTest, TheBlockCarriesTheLightsInViewSpace)
     };
     LightValue sun       = lights[1];
     LightValue side      = lights[2];
-    sun.has_direction    = true;
     sun.direction        = vn::math::Vec3d(0.0, 0.0, 1.0); // towards the viewer.
-    side.has_direction   = true;
     side.direction       = vn::math::Vec3d(2.0, 0.0, 0.0); // NOT unit length: the packing normalizes it.
 
     const LightValue  announced[]{ lights[0], sun, side };
@@ -152,7 +150,6 @@ TEST(LightBlockTest, TheDirectionsAreRotatedIntoViewSpace)
     along.type          = LightType::Directional;
     along.color         = vn::Colorf(1.0, 1.0, 1.0, 1.0);
     along.intensity     = 1.0F;
-    along.has_direction = true;
     along.direction     = vn::math::Vec3d(1.0, 0.0, 0.0);
 
     LightValue against  = along;
@@ -172,23 +169,21 @@ TEST(LightBlockTest, TheDirectionsAreRotatedIntoViewSpace)
     EXPECT_NEAR(block.direction_range[2][2], 0.0F, 1e-6F) << "with no leakage between the axes";
 }
 
-TEST(LightBlockTest, DisabledAndUnusableLightsAreNotPacked)
+TEST(LightBlockTest, DisabledLightsAreNotPacked)
 {
     const CameraSnapshot camera = cameraAtPlusZ();
     ASSERT_TRUE(camera.present);
 
     LightValue disabled_ambient = makeLight(LightType::Ambient, 1.0, 0.0, 0.0, 1.0F, /*enabled*/ false);
     LightValue disabled_sun     = makeLight(LightType::Directional, 1.0, 0.0, 0.0, 1.0F, /*enabled*/ false);
-    LightValue unplaced_point   = makeLight(LightType::Point, 1.0, 0.0, 0.0, 1.0F); // no position: lights nowhere
     LightValue sun              = makeLight(LightType::Directional, 0.25, 0.5, 0.75, 1.0F);
-    sun.has_direction           = true;
     sun.direction               = vn::math::Vec3d(0.0, 0.0, 1.0);
 
-    const LightValue  announced[]{ disabled_ambient, disabled_sun, unplaced_point, sun };
+    const LightValue  announced[]{ disabled_ambient, disabled_sun, sun };
     VineLightsBlock   block;
     const std::size_t represented = packLightBlock(announced, camera, block);
 
-    EXPECT_EQ(represented, 1U) << "only the enabled, usable light is lit";
+    EXPECT_EQ(represented, 1U) << "only the enabled light is lit";
     EXPECT_NEAR(block.direction_range[0][2], 1.0F, 1e-6F) << "and it is the one in slot 0";
     EXPECT_FLOAT_EQ(block.position_kind[1][3], kLightKindEmpty) << "the next slot was never used";
     EXPECT_NEAR(block.color_intensity[0][0], 0.25F, 1e-6F);
@@ -228,7 +223,6 @@ TEST(LightBlockTest, APointLightCarriesItsViewSpacePositionAndRange)
     ASSERT_TRUE(camera.present);
 
     LightValue lamp   = makeLight(LightType::Point, 0.9, 0.6, 0.3, 1.5F);
-    lamp.has_position = true;
     lamp.position     = vn::math::Vec3d(0.0, 0.0, 4.0);
     lamp.range        = 12.0F;
 
@@ -253,9 +247,7 @@ TEST(LightBlockTest, ASpotLightCarriesItsConeAsCosines)
     ASSERT_TRUE(camera.present);
 
     LightValue spot           = makeLight(LightType::Spot, 1.0, 1.0, 1.0, 1.0F);
-    spot.has_position         = true;
     spot.position             = vn::math::Vec3d(0.0, 0.0, 2.0);
-    spot.has_direction        = true;
     spot.direction            = vn::math::Vec3d(0.0, 0.0, -1.0);
     spot.range                = 8.0F;
     spot.inner_cone_degrees   = 15.0;
@@ -281,7 +273,6 @@ TEST(LightBlockTest, OnlyEightLightsGetSlots)
     std::vector<LightValue> announced;
     for (std::size_t index = 0; index < 10U; ++index) {
         LightValue light    = makeLight(LightType::Directional, 0.1F * static_cast<float>(index + 1U), 0.0, 0.0, 1.0F);
-        light.has_direction = true;
         light.direction     = vn::math::Vec3d(0.0, 0.0, 1.0);
         announced.push_back(light);
     }
@@ -302,7 +293,6 @@ TEST(LightBlockTest, ACameraThatWasNeverEstablishedLeavesTheBlockEmpty)
 
     LightValue sun      = makeLight(LightType::Directional, 1.0, 1.0, 1.0, 1.0F);
     LightValue ambient  = makeLight(LightType::Ambient, 0.5, 0.5, 0.5, 1.0F);
-    sun.has_direction   = true;
     sun.direction       = vn::math::Vec3d(0.0, 0.0, 1.0);
     const LightValue announced[]{ ambient, sun };
 
@@ -320,29 +310,56 @@ TEST(LightBlockTest, TheSlotARuleShadowNamesIsTheSlotThePackingGave)
     const CameraSnapshot camera = cameraAtPlusZ();
     ASSERT_TRUE(camera.present);
 
-    int        off_id       = 0;
-    int        ambient_id   = 0;
-    int        unplaced_id  = 0;
-    int        sun_id       = 0;
-    LightValue off          = makeLight(LightType::Directional, 1.0, 0.0, 0.0, 1.0F, /*enabled*/ false);
-    off.identity            = &off_id;
-    LightValue ambient      = makeLight(LightType::Ambient, 0.1, 0.1, 0.1, 1.0F);
-    ambient.identity        = &ambient_id;
-    LightValue unplaced     = makeLight(LightType::Point, 0.0, 1.0, 0.0, 1.0F); // no position
-    unplaced.identity       = &unplaced_id;
-    LightValue sun          = makeLight(LightType::Directional, 0.0, 0.0, 1.0, 1.0F);
-    sun.identity            = &sun_id;
-    sun.has_direction       = true;
-    sun.direction           = vn::math::Vec3d(0.0, 0.0, 1.0);
+    const LightId off_id     = ContentRegistry::instance().allocate<LightTag>();
+    const LightId ambient_id = ContentRegistry::instance().allocate<LightTag>();
+    const LightId sun_id     = ContentRegistry::instance().allocate<LightTag>();
+    LightValue    off        = makeLight(LightType::Directional, 1.0, 0.0, 0.0, 1.0F, /*enabled*/ false);
+    off.id                   = off_id;
+    LightValue ambient       = makeLight(LightType::Ambient, 0.1, 0.1, 0.1, 1.0F);
+    ambient.id               = ambient_id;
+    LightValue sun           = makeLight(LightType::Directional, 0.0, 0.0, 1.0, 1.0F);
+    sun.id                   = sun_id;
+    sun.direction            = vn::math::Vec3d(0.0, 0.0, 1.0);
 
-    const LightValue announced[]{ off, ambient, unplaced, sun };
+    const LightValue announced[]{ off, ambient, sun };
     VineLightsBlock  block;
     ASSERT_EQ(packLightBlock(announced, camera, block), 2U) << "the ambient plus the sun";
 
-    EXPECT_EQ(packedSlotOf(announced, &sun_id), 0U) << "a disabled light and an unplaced one take no slot, so the sun is first";
-    EXPECT_EQ(packedSlotOf(announced, &off_id), kMaxLights) << "a disabled light was never packed";
-    EXPECT_EQ(packedSlotOf(announced, &ambient_id), kMaxLights) << "an ambient light fills the ambient field, not a slot";
-    EXPECT_EQ(packedSlotOf(announced, &unplaced_id), kMaxLights) << "a positional light nobody placed takes no slot";
-    EXPECT_EQ(packedSlotOf(announced, nullptr), kMaxLights) << "a null identity names no light";
+    EXPECT_EQ(packedSlotOf(announced, sun_id), 0U) << "a disabled light takes no slot, so the sun is first";
+    EXPECT_EQ(packedSlotOf(announced, off_id), kMaxLights) << "a disabled light was never packed";
+    EXPECT_EQ(packedSlotOf(announced, ambient_id), kMaxLights) << "an ambient light fills the ambient field, not a slot";
+    EXPECT_EQ(packedSlotOf(announced, LightId{}), kMaxLights) << "a null id names no light";
     EXPECT_FLOAT_EQ(block.position_kind[0][3], static_cast<float>(LightType::Directional));
+}
+
+TEST(LightBlockTest, ALightValueNamesItsLightAndItsTypeSaysWhichPayloadIsLive)
+{
+    const LightPtr ambient = Light::createAmbient();
+    const LightPtr sun     = Light::createDirectional(vn::math::Vec3d(0.0, 0.0, 1.0));
+    const LightPtr point   = Light::createPoint(vn::math::Vec3d(1.0, 2.0, 3.0), 5.0F);
+    const LightPtr spot    = Light::createSpot(vn::math::Vec3d(1.0, 2.0, 3.0), vn::math::Vec3d(0.0, 0.0, -1.0));
+
+    EXPECT_FALSE(ambient->id().isNull());
+    EXPECT_NE(ambient->id(), sun->id());
+    EXPECT_NE(sun->id(), point->id());
+    EXPECT_NE(point->id(), spot->id());
+
+    const LightValue sun_value    = sun->value();
+    const LightValue point_value  = point->value();
+    const LightValue spot_value   = spot->value();
+    const LightValue ambient_value = ambient->value();
+    EXPECT_EQ(sun_value.id, sun->id());
+    EXPECT_EQ(point_value.id, point->id());
+    EXPECT_TRUE(lightTypeHasDirection(sun_value.type));
+    EXPECT_FALSE(lightTypeHasPosition(sun_value.type));
+    EXPECT_TRUE(lightTypeHasPosition(point_value.type));
+    EXPECT_FALSE(lightTypeHasDirection(point_value.type));
+    EXPECT_TRUE(lightTypeHasDirection(spot_value.type));
+    EXPECT_TRUE(lightTypeHasPosition(spot_value.type));
+    EXPECT_FALSE(lightTypeHasDirection(ambient_value.type));
+    EXPECT_FALSE(lightTypeHasPosition(ambient_value.type));
+    EXPECT_EQ(sun_value.direction.z, 1.0) << "the type decides direction is live";
+    EXPECT_EQ(sun_value.position.x, 0.0) << "a directional light has no position payload";
+    EXPECT_EQ(point_value.position.x, 1.0) << "the type decides position is live";
+    EXPECT_EQ(point_value.direction.x, 0.0) << "a point light has no direction payload";
 }

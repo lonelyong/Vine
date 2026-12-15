@@ -107,11 +107,7 @@ struct ViewAxes {
  */
 [[nodiscard]] bool takesSlot(const LightValue& light, std::size_t slot) noexcept
 {
-    if (!light.enabled || light.type == LightType::Ambient || slot >= kMaxLights) {
-        return false;
-    }
-    const bool positional = light.type == LightType::Point || light.type == LightType::Spot;
-    return !positional || light.has_position;
+    return light.enabled && light.type != LightType::Ambient && slot < kMaxLights;
 }
 
 } // namespace
@@ -154,7 +150,7 @@ std::size_t packLightBlock(std::span<const LightValue> lights, const CameraSnaps
         float* color_intensity = out.color_intensity[packed].data();
         float* cone            = out.cone[packed].data();
 
-        const bool positional = light.type == LightType::Point || light.type == LightType::Spot;
+        const bool positional = lightTypeHasPosition(light.type);
         if (positional) {
             const std::array<double, 3> view_position = toViewPosition(camera, light.position);
             position_kind[0]                          = static_cast<float>(view_position[0]);
@@ -164,7 +160,7 @@ std::size_t packLightBlock(std::span<const LightValue> lights, const CameraSnaps
         // The kind is the LightType value (see the declaration): the shading's first question about a slot.
         position_kind[3] = static_cast<float>(light.type);
 
-        if (light.has_direction) {
+        if (lightTypeHasDirection(light.type)) {
             const std::array<double, 3> view_direction = toViewDirection(axes, light.direction);
             direction_range[0]                         = static_cast<float>(view_direction[0]);
             direction_range[1]                         = static_cast<float>(view_direction[1]);
@@ -192,9 +188,9 @@ std::size_t packLightBlock(std::span<const LightValue> lights, const CameraSnaps
     return packed + (has_ambient ? 1U : 0U);
 }
 
-std::size_t packedSlotOf(std::span<const LightValue> lights, const void* identity) noexcept
+std::size_t packedSlotOf(std::span<const LightValue> lights, LightId id) noexcept
 {
-    if (identity == nullptr) {
+    if (id.isNull()) {
         return kMaxLights;
     }
     // THE SAME WALK AS packLightBlock, one step at a time: the slot a light is GIVEN is the number of lights that took
@@ -202,7 +198,7 @@ std::size_t packedSlotOf(std::span<const LightValue> lights, const void* identit
     std::size_t packed = 0U;
     for (const LightValue& light : lights) {
         if (takesSlot(light, packed)) {
-            if (light.identity == identity) {
+            if (light.id == id) {
                 return packed;
             }
             ++packed;

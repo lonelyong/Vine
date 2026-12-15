@@ -738,9 +738,11 @@ TEST(SceneTest, ReplacingTheLightingBuildsTheNewSet)
     const auto second = scene.lightSet();
     ASSERT_NE(second, nullptr);
 
-    EXPECT_NE(second.get(), first.get()) << "a replaced lighting is a new list, whatever the addresses say";
+    EXPECT_NE(second.get(), first.get()) << "a replaced lighting is a new list, whatever the ids say";
     ASSERT_EQ(second->size(), 1u);
-    EXPECT_TRUE(second->values()[0].has_direction);
+    EXPECT_EQ(second->values()[0].type, LightType::Directional);
+    ASSERT_FALSE(scene.lights().empty());
+    EXPECT_EQ(second->values()[0].id, scene.lights().front()->id());
     EXPECT_DOUBLE_EQ(second->values()[0].direction.y, 1.0) << "the scene is lit by the rig it now has";
 }
 

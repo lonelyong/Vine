@@ -1399,7 +1399,7 @@ struct Device::Impl {
             out.view                = picture;
             out.has_view_projection = true;
             out.view_projection     = map.producerViewProjection();
-            out.light               = light;
+            out.light               = light->id();
             record                  = map_entry;
             return true;
         }

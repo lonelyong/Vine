@@ -1318,7 +1318,6 @@ TEST(VkContentDrawTest, ALightOverflowIsReportedOncePerEpisode)
             LightValue sun;
             sun.enabled       = true;
             sun.type          = LightType::Directional;
-            sun.has_direction = true;
             sun.direction     = vn::math::Vec3d(0.0, 0.0, 1.0);
             sun.color         = Colorf(1.0F, 1.0F, 1.0F, 1.0F);
             sun.intensity     = 0.08F;

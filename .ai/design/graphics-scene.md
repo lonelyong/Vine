@@ -215,7 +215,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | `Scene::setRoot()` / `root()` / `clear()` | Content root (a node that is already elsewhere is detached first); the derived table names its root by identity, so a swapped tree is a new picture, never the old tree's answer (review 22 `Z30`) |
 | `Scene::setVisible()` / `setOpacity()` | Scene-level folding; `setVisible(false)` empties the published picture too, and releases nothing (review 22 `Z29`) |
 | `Scene::addLight()` / `lights()` / `setLighting()` | Lights |
-| `Scene::lightSet()` | One **immutable shared value** of the lights (`LightSet`): cached by every light's `(identity, revision)` while the list is unchanged, and dropped by every list mutator - a removed light's address can be handed to the next one (census 2026-11-28 `Z32`); zero copies when describing a pass (B11) |
+| `Scene::lightSet()` | One **immutable shared value** of the lights (`LightSet`): cached by every light's `(LightId, revision)` while the list is unchanged, and dropped by every list mutator - a removed light's id is released (see ContentId), so a stale key cannot match a later light; zero copies when describing a pass (B11) |
 | `Scene::collectDrawItems()` | Collection |
 | `DrawItem::reversesWinding()` | Derived placement fact: the command's model matrix reflects, so what it draws is the authored winding reversed — the backend states the other front face for it (§2.13) |
 | `Scene::boundingBox(mask)` | Visible content box |

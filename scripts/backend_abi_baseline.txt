@@ -80,3 +80,5 @@
 17 161fd42a011182b8d2a1fdae3553a8f4868acd1af2d0841e46efed471f5be294
 #      DrawPacket/PassDraw carry program values only: the live ShaderProgram pointers left the frame layout.
 18 7e63207b27737456539c05016da18087296e6af536e853749e4ebe5882be68ea
+#      LightValue carries a LightId handle and its type says which payload fields are live.
+19 0ac0f9f8d97b3b347d0e207b9f73671ad04729d2cbd9ec27a2eeb12743aa5de1

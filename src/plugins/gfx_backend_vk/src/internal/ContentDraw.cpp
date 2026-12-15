@@ -177,7 +177,7 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
 [[nodiscard]] vn::graphics::VineShadowBlock buildShadowBlock(const ContentDraw::ShadowSource& shadow, const vn::graphics::DrawPacket& draw) noexcept
 {
     vn::graphics::VineShadowBlock block{};
-    if (shadow.light == nullptr || !shadow.has_view_projection || shadow.view == VK_NULL_HANDLE || !draw.view.camera.present ||
+    if (shadow.light.isNull() || !shadow.has_view_projection || shadow.view == VK_NULL_HANDLE || !draw.view.camera.present ||
         draw.light_values == nullptr)
     {
         return block;
@@ -186,7 +186,7 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
     const std::span<const vn::graphics::LightValue> announced = draw.light_values->values();
     const vn::graphics::LightValue*                caster    = nullptr;
     for (const vn::graphics::LightValue& light : announced) {
-        if (light.identity == shadow.light) {
+        if (light.id == shadow.light) {
             caster = &light;
             break;
         }

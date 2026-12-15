@@ -23,7 +23,7 @@ VN_GRAPHICS_NS_BEGIN
  * - IMMUTABLE AFTER CREATION (`std::shared_ptr<const LightSet>`): a frame that is already described keeps the
  *   numbers it was lit with while the content thread edits a light - the same rule `DrawPacket::light_values`
  *   and `DrawItem` follow. A new publication/description gets a new set.
- * - `LightValue` carries `identity` for the one match that needs it (`RenderTarget::shadowOf` against the announced
+ * - `LightValue` carries `id` for the one match that needs it (`RenderTarget::shadowOf` against the announced
  *   lights); this type adds no identity of its own - it is the list, not a light.
  * - A NULL HANDLE MEANS "NOTHING ANNOUNCED" and an EMPTY SET means "there are none". They are different statements
  *   (a full-screen pass with no scene says the first; a scene with no lights says the second, which is what restores a

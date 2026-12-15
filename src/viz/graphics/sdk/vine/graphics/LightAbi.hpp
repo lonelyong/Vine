@@ -89,8 +89,8 @@ static_assert(offsetof(VineLightsBlock, cone) == 16U + 3U * kMaxLights * 16U, "V
  *
  * @details
  * - THE ONE PACKING RULE: enabled ambient lights fill the ambient slot (the last one wins), enabled directional /
- *   point / spot lights take slots 0..`kMaxLights`-1 in announcement order, a disabled light takes none, and a
- *   positional light nobody placed takes none either (it would light from the camera's eye). Every backend packs
+ *   point / spot lights take slots 0..`kMaxLights`-1 in announcement order, and a disabled light takes none. A light's
+ *   `type` is the one answer to whether its position/direction are meaningful (see LightValue). Every backend packs
  *   through this function, so a light's term cannot mean two things.
  * - A list that announces no ambient light gets the small ambient fill, so an unlit scene is visible instead of
  *   multiplied by zero. The fill is NOT part of the returned count: it is not a light the host announced.
@@ -117,13 +117,12 @@ VN_GRAPHICS_API std::size_t packLightBlock(std::span<const LightValue> lights, c
  * - THE OTHER HALF OF packLightBlock, by the same walk: what a shadow map needs is not the light's numbers but the
  *   INDEX its term sits at (the shadow block's `params.w` names it), and a second derivation of that rule is how a
  *   map ends up scaling a different light's term.
- * - A light takes a slot only when packLightBlock would give it one: enabled, not ambient, the block not full by then,
- *   and a positional light that was placed.
+ * - A light takes a slot only when packLightBlock would give it one: enabled, not ambient, the block not full by then.
  *
- * @param lights   The lights the same draw packet announced.
- * @param identity The light's identity (see `LightValue::identity`), as a map states whose shadow it is.
- * @return The slot in [0, kMaxLights), or `kMaxLights` when that light took none (and for a null @p identity).
+ * @param lights The lights the same draw packet announced.
+ * @param id     The light's identity (see `LightValue::id`), as a map states whose shadow it is.
+ * @return The slot in [0, kMaxLights), or `kMaxLights` when that light took none (and for a null @p id).
  */
-VN_GRAPHICS_API std::size_t packedSlotOf(std::span<const LightValue> lights, const void* identity) noexcept;
+VN_GRAPHICS_API std::size_t packedSlotOf(std::span<const LightValue> lights, LightId id) noexcept;
 
 VN_GRAPHICS_NS_END

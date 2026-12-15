@@ -128,8 +128,13 @@
  *      pointers are gone. THIS MOVES THE LAYOUT: an `intrusive_ptr<const ShaderProgram>` leaves each struct, so every
  *      member after it (`light_values`; `selection`, `packets`) sits at a new offset - a module compiled against 17u
  *      reads a longer value.
+ * 19u - `LightValue` names its light with a `LightId` handle instead of a raw `const void*` address, and its `type`
+ *      is the one answer to which payload fields are meaningful (the derived `has_direction` / `has_position` flags
+ *      are gone). THIS MOVES THE LAYOUT: the handle replaces the pointer and the two bools are removed, so
+ *      `direction`, `position`, `range`, the cone angles and the shadow fields all sit at new offsets - a module
+ *      compiled against 18u reads a shorter value.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 18u
+#define VN_RENDER_BACKEND_ABI_VERSION 19u
 
 VN_GRAPHICS_NS_BEGIN
 

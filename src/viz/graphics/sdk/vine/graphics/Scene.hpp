@@ -280,12 +280,11 @@ class VN_GRAPHICS_API Scene : public Object, public RefCounted<Scene> {
      * @details
      * - ONE SET PER SCENE, NOT ONE PER PASS (`G10`): the scene owns the copy, every pass a frame describes holds
      *   the same shared value, and a steady frame copies nothing at all.
-     * - THE CACHE KEY IS (identity, revision) OF EVERY LIGHT, in order: a light's setters bump its revision (a light
+     * - THE CACHE KEY IS (LightId, revision) OF EVERY LIGHT, in order: a light's setters bump its revision (a light
      *   announces nothing on the graph, see Light::revision), and every list mutator DROPS the cached set because the
-     *   list is the key's identity. A removed light's address can be handed to the next one, and a fresh light's
-     *   revision starts at 1, so a key compared across a list edit could match two different lights (census 2026-11-28
-     *   `Z32`). Within one list the scene holds every light, so an address cannot be recycled while it is compared - a
-     *   `setColor` reaches the next `describe` without a rebuild when nothing moved.
+     *   list is the key's identity. A removed light's id is released and its slot may be reused with a new generation,
+     *   so a stale key can never match a later light; a `setColor` reaches the next `describe` without a rebuild when
+     *   nothing moved.
      * - The value is what a draw packet announces (`DrawPacket::light_values`); it is NOT a publication, and a
      *   frame that was already described keeps the set it was lit with.
      *
@@ -530,12 +529,11 @@ class VN_GRAPHICS_API Scene : public Object, public RefCounted<Scene> {
     float                 opacity_ = 1.0f;
     NodePtr               root_;
     std::vector<LightPtr> lights_;
-    /// The shared light value and the (identity, revision) pairs it was built for (see lightSet). Mutable: a describe,
+    /// The shared light value and the (LightId, revision) pairs it was built for (see lightSet). Mutable: a describe,
     /// a collect and a publish all read the same cached answer, and none of them edits the scene. Every list mutator
-    /// drops it (`invalidateLightSet`): the key names each light by ADDRESS, so it may only be compared while the list
-    /// still holds the light it names (census 2026-11-28 `Z32`).
+    /// drops it (`invalidateLightSet`): a removed light's id is released and the list is the key's identity.
     mutable std::shared_ptr<const LightSet>                     light_set_{};
-    mutable std::vector<std::pair<const Light*, std::uint64_t>> light_key_{};
+    mutable std::vector<std::pair<LightId, std::uint64_t>>      light_key_{};
 
     /// The derived side (see detail::ScenePublisher): the baked rows, the per-view memo and the publication. Created
     /// by the constructor, which is also why this class' constructor and destructor are out of line.

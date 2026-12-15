@@ -8,6 +8,8 @@
 #include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
 
+#include "ContentId.hpp"
+
 VN_GRAPHICS_NS_BEGIN
 
 class Light;
@@ -28,6 +30,28 @@ enum class LightType
     Point       = 2, // Omni-directional light from a position.
     Spot        = 3, // Cone light from a position, along a direction.
 };
+
+/**
+ * @brief Returns whether @p type carries a direction (directional or spot).
+ *
+ * @param type The light kind to ask about.
+ * @return true when the light's direction is meaningful.
+ */
+[[nodiscard]] constexpr bool lightTypeHasDirection(LightType type) noexcept
+{
+    return type == LightType::Directional || type == LightType::Spot;
+}
+
+/**
+ * @brief Returns whether @p type carries a position (point or spot).
+ *
+ * @param type The light kind to ask about.
+ * @return true when the light's position and range are meaningful.
+ */
+[[nodiscard]] constexpr bool lightTypeHasPosition(LightType type) noexcept
+{
+    return type == LightType::Point || type == LightType::Spot;
+}
 
 /**
  * @brief Per-light shadow-map settings (value type).
@@ -70,29 +94,28 @@ inline constexpr double kMaxSpotConeDegrees = 85.0;
  * - THE LIGHT'S HALF OF THE FRAME'S VALUE CHANNEL, the same shape as `GeometryDescription` / `MaterialDescription`:
  *   a pass taking this value when it describes itself is what lets a frame record without reading a `Light` on the
  *   thread that records it (`Light::value()` is the one conversion, made where the light lives).
- * - `identity` is the light's ADDRESS, used only to match a shadow map's statement of whose it is
- *   (`RenderTarget::shadowOf`) against the lights a draw packet announced. It is never dereferenced after the call
- *   returns - two lights with the same numbers would otherwise be indistinguishable to that match.
+ * - `id` is the light's IDENTITY (a handle minted at construction, see LightId), used only to match a shadow map's
+ *   statement of whose it is (`RenderTarget::shadowOf`) against the lights a draw packet announced. It is never
+ *   dereferenced, and a released id answers "gone" - a recycled address cannot name somebody else's light.
  * - The fields are exactly what the shading block is built from (see LightAbi.hpp's `VineLightsBlock`); adding a
  *   shading input means adding it here and in `Light::value()` together, so the value a frame carries and the value a
- *   light states cannot drift.
+ *   light states cannot drift. `type` is the ONE answer to which of direction / position are meaningful (see
+ *   lightTypeHasDirection / lightTypeHasPosition), so no second flag can contradict it.
  */
 struct VN_GRAPHICS_API LightValue {
-    const void* identity{ nullptr };                         // The light's address (identity only, never read).
-    bool        enabled{ false };                            // Disabled lights are not lit.
-    LightType   type{ LightType::Ambient };                  // Ambient / directional / point / spot.
-    Colorf      color{};                                     // Linear colour.
-    float       intensity{ 1.0F };                           // Intensity multiplier.
-    bool        has_direction{ false };                      // Whether direction means anything.
-    vn::math::Vec3d direction{};                             // World-space direction (directional lights).
-    bool        has_position{ false };                       // Whether position / range mean anything.
+    LightId         id{};                                    // The light's identity (null when the value names no light).
+    bool            enabled{ false };                        // Disabled lights are not lit.
+    LightType       type{ LightType::Ambient };              // Ambient / directional / point / spot.
+    Colorf          color{};                                 // Linear colour.
+    float           intensity{ 1.0F };                       // Intensity multiplier.
+    vn::math::Vec3d direction{};                             // World-space direction (directional / spot lights).
     vn::math::Vec3d position{};                              // World-space position (point / spot lights).
-    float       range{ 0.0F };                               // Distance at which the contribution reaches zero.
-    double      inner_cone_degrees{ 0.0 };                   // Spot cone's full-strength angle (degrees).
-    double      outer_cone_degrees{ 0.0 };                   // Spot cone's zero-strength angle (degrees).
-    bool        cast_shadow{ false };                        // Light::isCastingShadow: the switch that makes it a caster.
-    float           shadow_bias{ 0.0F };                         // ShadowSettings::bias: the map comparison's constant depth bias.
-    float           shadow_strength{ 1.0F };                     // ShadowSettings::strength: how much an occluded pixel is dimmed.
+    float           range{ 0.0F };                           // Distance at which the contribution reaches zero.
+    double          inner_cone_degrees{ 0.0 };               // Spot cone's full-strength angle (degrees).
+    double          outer_cone_degrees{ 0.0 };               // Spot cone's zero-strength angle (degrees).
+    bool            cast_shadow{ false };                    // Light::isCastingShadow: the switch that makes it a caster.
+    float           shadow_bias{ 0.0F };                     // ShadowSettings::bias: the map comparison's constant depth bias.
+    float           shadow_strength{ 1.0F };                 // ShadowSettings::strength: how much an occluded pixel is dimmed.
 };
 
 /**
@@ -115,6 +138,7 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
   public:
     /** @brief Constructs an ambient light (white, full intensity). */
     Light();
+    ~Light() override;
 
     /** @brief Creates an ambient light.
      *
@@ -153,6 +177,16 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
     createSpot(const vn::math::Vec3d& position, const vn::math::Vec3d& direction, double inner_angle = 15.0, double outer_angle = 30.0, float range = 10.0F);
 
   public:
+    /** @brief Gets this light's identity.
+     *
+     * @details
+     * - ALLOCATED AT CONSTRUCTION'S LAST LINE, released with the object, so a table that outlived the light reads
+     *   "gone" instead of resolving to whatever is built at the same address next (see ContentId.hpp).
+     *
+     * @return The light id; never null for a constructed light.
+     */
+    [[nodiscard]] LightId id() const noexcept;
+
     /** @brief Gets the light name.
      *
      * @return The name (empty when never set).
@@ -355,8 +389,9 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
      * @details
      * - THE ONE CONVERSION, made on the side that owns the light (a pass describing itself, a publish copying a
      *   scene's lights). After it, a frame records from the value and never reads the object again.
-     * - `identity` is written as this light's address, which is what a shadow map's `shadowOf` statement is matched
-     *   against - the value is not dereferenced by its readers.
+     * - `id` is this light's handle, which is what a shadow map's `shadowOf` statement is matched against - the
+     *   value is not dereferenced by its readers. `type` is the single answer to which payload fields are live;
+     *   fields a kind does not use are written zero rather than left at a default.
      *
      * @return The light's fields as a value (a copy; no sharing, no lifetime).
      */
@@ -375,6 +410,7 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
     [[nodiscard]] std::uint64_t revision() const noexcept;
 
   private:
+    LightId         id_{};
     String          name_;
     LightType       type_{ LightType::Ambient };
     bool            enabled_{ true };

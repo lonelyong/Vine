@@ -6,7 +6,22 @@ VN_GRAPHICS_NS_BEGIN
 
 VN_OBJECT_META_IMPL(Light, vn::Object);
 
-Light::Light() = default;
+Light::Light()
+{
+    id_ = ContentRegistry::instance().allocate<LightTag>();
+}
+
+Light::~Light()
+{
+    // The id leaves with the object: a value or a shadow map that still names it afterwards reads "gone" instead of
+    // resolving to whatever the slot holds next (see ContentId.hpp).
+    ContentRegistry::instance().release(id_.handle());
+}
+
+LightId Light::id() const noexcept
+{
+    return id_;
+}
 
 String Light::name() const
 {
@@ -96,7 +111,7 @@ bool Light::hasDirection() const
 {
     // A spot light is a directional light with a cone: both state a direction, and the packer writes it for
     // both (a point light's direction slot stays zero, which the shading reads as "no cone").
-    return type_ == LightType::Directional || type_ == LightType::Spot;
+    return lightTypeHasDirection(type_);
 }
 
 vn::math::Vec3d Light::direction() const
@@ -112,7 +127,7 @@ void Light::setDirection(const vn::math::Vec3d& direction)
 
 bool Light::hasPosition() const
 {
-    return type_ == LightType::Point || type_ == LightType::Spot;
+    return lightTypeHasPosition(type_);
 }
 
 vn::math::Vec3d Light::position() const
@@ -219,15 +234,13 @@ LightValue Light::value() const noexcept
     // Every field is written, the conditional ones included: a value that left a member at its default because
     // "this kind of light does not use it" would make a point light read as a directional one at the origin.
     LightValue value;
-    value.identity           = this;
+    value.id                 = id_;
     value.enabled            = enabled_;
     value.type               = type_;
     value.color              = color_;
     value.intensity          = intensity_;
-    value.has_direction      = type_ == LightType::Directional || type_ == LightType::Spot;
-    value.has_position       = type_ == LightType::Point || type_ == LightType::Spot;
-    value.direction          = value.has_direction ? direction_ : vn::math::Vec3d{};
-    value.position           = value.has_position ? position_ : vn::math::Vec3d{};
+    value.direction          = lightTypeHasDirection(type_) ? direction_ : vn::math::Vec3d{};
+    value.position           = lightTypeHasPosition(type_) ? position_ : vn::math::Vec3d{};
     value.range              = range_;
     value.inner_cone_degrees = inner_cone_degrees_;
     value.outer_cone_degrees = outer_cone_degrees_;

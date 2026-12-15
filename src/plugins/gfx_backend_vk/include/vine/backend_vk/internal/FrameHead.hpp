@@ -14,6 +14,7 @@
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
 #include <vine/backend_vk/internal/PassTarget.hpp>
+#include <vine/graphics/ContentId.hpp>
 #include <vine/graphics/DrawState.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/MaterialValues.hpp>
@@ -46,7 +47,7 @@ struct ShadowSource {
     VkImageView     view{ VK_NULL_HANDLE };       ///< The map's depth view, bound at set 0 binding 7.
     bool            has_view_projection{ false }; ///< Whether the producer published how to read the map.
     vn::math::Mat4d view_projection{};            ///< Light clip <- world, in the SDK's clip convention.
-    const void*     light{ nullptr };             ///< Whose map it is (a `Light`'s identity; nullptr = not a map).
+    vn::graphics::LightId light{};                 ///< Whose map it is (a `LightId`; null = not a map).
 };
 
 /**
