@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 #include <vine/Colorf.hpp>
 #include <vine/Object.hpp>
 #include <vine/RefCounted.hpp>
@@ -23,7 +25,7 @@ using LightPtr = intrusive_ptr<Light>;
  *   packed block stores one as a float per slot, so renumbering the enumerators would silently turn every
  *   point light into a directional one. They are written out for that reason, not for style.
  */
-enum class LightType
+enum class LightType : std::uint8_t
 {
     Ambient     = 0, // Constant, directionless fill light (not packed into the lights array).
     Directional = 1, // Parallel light from an infinite distance (e.g. the sun).

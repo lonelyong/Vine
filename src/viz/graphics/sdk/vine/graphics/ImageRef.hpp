@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 #include <vine/Object.hpp>
 #include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
@@ -56,7 +58,7 @@ class VN_GRAPHICS_API ImageRef : public Object, public RefCounted<ImageRef> {
      * sampled, while a depth attachment may not be — that depends on the target's promotion state,
      * which is the backend's business.
      */
-    enum class Kind
+    enum class Kind : std::uint8_t
     {
         Color, // A colour attachment (written by fragment output location i).
         Depth, // A depth attachment (a program reconstructing positions samples this).

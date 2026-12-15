@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 #include <vine/intrusive_ptr.hpp>
 
 #include "RenderState.hpp"
@@ -227,7 +229,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> fullscreenVertexProgram();
  *   empty tile that reads as "the pass wrote nothing". Its alpha, on the other hand, is the occlusion
  *   (1 = unoccluded) and therefore also the row's write evidence (the clear leaves 0).
  */
-enum class FullscreenCopyChannels
+enum class FullscreenCopyChannels : std::uint8_t
 {
     All,   // The whole texel, rgba - the plain copy.
     Alpha, // Its alpha, as grey - for a row whose content rides in that channel.

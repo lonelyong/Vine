@@ -57,7 +57,7 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
      *   ADR-2026-11-26-linear-light-is-encoded-by-the-target-format). A readback of an 8-bit target answers those
      *   stored linear bytes, not the picture the window shows.
      */
-    enum class ColorFormat
+    enum class ColorFormat : std::uint8_t
     {
         RGBA8,   // 8-bit unsigned normalized RGBA. A PROJECTION: it covers the linear (`*_UNORM`) and the
                  // sRGB (`*_SRGB`) spelling of that depth, and which one a target really uses is the
@@ -88,7 +88,7 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
      * - DEPTH IS COMPARED, NEVER COLOUR-MIXED: no transfer function, no resolve and no arithmetic treats a depth texel
      *   as a colour, so a substitution costs precision only.
      */
-    enum class DepthFormat
+    enum class DepthFormat : std::uint8_t
     {
         D16,  // 16-bit unsigned normalized depth.
         D24,  // 24-bit unsigned normalized depth; the shipped backend pairs it with 8 stencil bits (no plain copy).

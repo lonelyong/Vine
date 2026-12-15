@@ -81,7 +81,7 @@ struct VN_GRAPHICS_API RayIntersectionResult {
 class VN_GRAPHICS_API RayIntersection {
   public:
     /** @brief Ray query mode controlling how many hits are collected. */
-    enum class Mode
+    enum class Mode : std::uint8_t
     {
         Nearest, // Only the closest intersection per geometry (fastest).
         AllHits, // Every triangle intersection, sorted near to far.

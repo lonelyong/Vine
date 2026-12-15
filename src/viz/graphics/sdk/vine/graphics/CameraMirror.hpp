@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 #include <vine/raw_ptr.hpp>
 
 VN_GRAPHICS_NS_BEGIN
@@ -8,7 +10,7 @@ VN_GRAPHICS_NS_BEGIN
 class Camera;
 
 /** @brief How a camera follows another camera's view. */
-enum class MirrorMode
+enum class MirrorMode : std::uint8_t
 {
     /// Camera is fully independent (e.g. a minimap or a 2D screen HUD).
     None = 0,

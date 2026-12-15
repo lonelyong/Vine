@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 VN_GRAPHICS_NS_BEGIN
 
 /**
@@ -17,7 +19,7 @@ VN_GRAPHICS_NS_BEGIN
  *   (a fill / line / point rasterisation mode, plus the dynamic-state command that announces it) is the
  *   backend's mapping, and a device that cannot draw lines reports it rather than serving a filled picture.
  */
-enum class PolygonMode
+enum class PolygonMode : std::uint8_t
 {
     Fill,  // Filled polygons (the default).
     Line,  // Wireframe outlines.

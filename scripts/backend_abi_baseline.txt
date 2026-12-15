@@ -84,3 +84,5 @@
 19 0ac0f9f8d97b3b347d0e207b9f73671ad04729d2cbd9ec27a2eeb12743aa5de1
 #      Texture::kind is non-virtual and RenderTarget's projection is one optional value.
 20 a4e3346ae40aff4e3d081ff4a7bcbf999efb4a34836a3650c5277a163850defb
+#      Every public graphics enum states std::uint8_t, so the value layouts that store one shrink.
+21 cead61866b0f87dd0d4fd0f2b7304b012fa7b1b963d435444efe05ba3dd73c9d

@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
 #include <optional>
 
 #include <vine/RefCounted.hpp>
@@ -48,7 +49,7 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
      * - THE VALUES ARE PLUGIN ABI: they are spelled out, never renumbered, and a new metaphor takes the next value
      *   (`Trackball` was appended after the first two shipped).
      */
-    enum class Mode
+    enum class Mode : std::uint8_t
     {
         Orbit       = 0, // Turn about the orbit centre in the world's frame (a CAD turntable: level horizon, clamped poles).
         FirstPerson = 1, // Look about the eye; WASD travels (a walkthrough).
@@ -61,7 +62,7 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
     static_assert(static_cast<int>(Mode::Trackball) == 2);
 
     /** @brief Mouse button that drives the current drag interaction. */
-    enum class DragAction
+    enum class DragAction : std::uint8_t
     {
         None,   // No drag in progress.
         Rotate, // Left button: orbit (rotate).

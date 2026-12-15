@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 VN_GRAPHICS_NS_BEGIN
 
 /**
@@ -25,7 +27,7 @@ VN_GRAPHICS_NS_BEGIN
  *   picture: the chain owns the picture pass the override lands on, and two views drawn by two
  *   chains can be showing two different modes at once.
  */
-enum class ShadingMode
+enum class ShadingMode : std::uint8_t
 {
     Lit,       // The full shading: ambient + directional lights + specular.
     Flat,      // The same lighting with the per-FACE normal (faceted surfaces, no vertex normals read).

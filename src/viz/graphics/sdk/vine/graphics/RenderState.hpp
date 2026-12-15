@@ -1,6 +1,7 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
 #include <optional>
 
 #include "PolygonMode.hpp"
@@ -10,7 +11,7 @@ VN_GRAPHICS_NS_BEGIN
 /**
  * @brief Depth comparison function used when the depth test is enabled.
  */
-enum class CompareOp
+enum class CompareOp : std::uint8_t
 {
     Never,        // Depth never passes.
     Less,         // Pass when the fragment is closer than the stored depth.
@@ -36,7 +37,7 @@ enum class CompareOp
  * - A backend that got the mapping wrong culls the faces it was asked to keep: the object disappears with
  *   no diagnostic.
  */
-enum class CullMode
+enum class CullMode : std::uint8_t
 {
     None,  // No faces are culled (two-sided rendering).
     Front, // Counter-clockwise (front-facing) triangles are culled.
@@ -46,7 +47,7 @@ enum class CullMode
 /**
  * @brief Blend factors used when blending is enabled.
  */
-enum class BlendFactor
+enum class BlendFactor : std::uint8_t
 {
     Zero,             // 0.
     One,              // 1.

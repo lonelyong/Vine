@@ -22,7 +22,7 @@ VN_GRAPHICS_NS_BEGIN
 /**
  * @brief Kind of a shader stage.
  */
-enum class ShaderStageType
+enum class ShaderStageType : std::uint8_t
 {
     Vertex,   // Vertex shader.
     Fragment, // Fragment (pixel) shader.

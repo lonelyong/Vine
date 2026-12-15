@@ -53,7 +53,7 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
 
   public:
     /** @brief How many images of which arrangement a texture is made of. */
-    enum class Kind
+    enum class Kind : std::uint8_t
     {
         D2,   // One 2D image.
         Cube, // Six 2D images, one per cube face.
@@ -326,7 +326,7 @@ class VN_GRAPHICS_API CubeMap : public Texture {
 
   public:
     /** @brief One face of the cube, in Vulkan's layer order. */
-    enum class Face
+    enum class Face : std::uint8_t
     {
         PosX, // Layer 0, +X.
         NegX, // Layer 1, -X.

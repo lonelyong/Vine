@@ -20,7 +20,7 @@ VN_GRAPHICS_NS_BEGIN
  * - The instance matrix is ONE role with four consecutive locations: the vertex stage declares it as a `mat4`, and
  *   a backend that declares one attribute per column walks `instanceMatrixLocation(0..3)`.
  */
-enum class VertexAttribute
+enum class VertexAttribute : std::uint8_t
 {
     Position,      // Object-space position (the only required attribute).
     Normal,        // Shading normal: the smooth stages read it; none is derived when the geometry authors none.

@@ -4634,3 +4634,20 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   are in the backend contract closure).
 - **Tests**: new `RenderTargetTest.AStatedProjectionIsOptionalAndIdentityIsAValue`; `test_graphics` / `test_vk` green;
   demo built; all static gates green (`backend_abi` 20u).
+
+## 2026-12-15 - every public graphics enum states its underlying type
+
+- **What was wrong**: the 28 public `enum class` declarations in the graphics SDK left the underlying type to the
+  implementation, so a value's width was a compiler choice rather than part of the API's layout (the rule is that a
+  public enum appearing in a value field or crossing the seam states its width; appfw's batch did the same).
+- **What landed**: every public enum states `std::uint8_t` (small vocabularies: `LightType`, `AlphaMode`,
+  `TextureSlot`, `PassStage`, `PolygonMode`, `DepthPolicy`, `Topology`, `CompareOp`, `CullMode`, `BlendFactor`,
+  `RenderTarget::ColorFormat` / `DepthFormat`, `ShaderStageType`, `ShaderAbi::VertexAttribute`, `Texture::Kind` /
+  `CubeMap::Face`, `ImageRef::Kind`, `DevicePresentation`, `Camera::ProjectionType`, `CameraManipulator::Mode` /
+  `DragAction`, `MirrorMode`, `ShadingMode`, `ShadingPath`, `ViewDependence`, `AutoRotateMode`,
+  `FullscreenCopyChannels`, `RayIntersection::Mode`); headers that lacked `<cstdint>` include it.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 20u -> 21u. The values in the contract closure that store one shrink
+  (`LightValue::type`, `PassDesc::stage`, `PassRenderState`, `Primitive::topology`, `RenderState`,
+  `MaterialParameters::alpha_mode`, `RenderTarget`'s attachment formats, `Texture::kind_`,
+  `DeviceDesc::presentation`, `Camera::projection_type_`), so the following members move; baseline line appended.
+- **Tests**: `test_graphics` / `test_vk` green; static gates green (`backend_abi` 21u).

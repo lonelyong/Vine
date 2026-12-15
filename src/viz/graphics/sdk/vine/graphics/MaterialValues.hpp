@@ -30,7 +30,7 @@ VN_GRAPHICS_NS_BEGIN
  *   `Blend` is the only mode the transparent queue accepts, and it is drawn by the forward overlay - the
  *   deferred G-buffer records opaque and masked content only.
  */
-enum class AlphaMode
+enum class AlphaMode : std::uint8_t
 {
     Opaque, // Alpha is ignored: drawn in the opaque queue.
     Mask,   // Alpha below the cutoff is discarded; the surviving fragment is opaque to the sort.
@@ -66,7 +66,7 @@ enum class AlphaMode
  *   about the geometry); the other four are 2D only. The UV set is always 0 - a second one would be a geometry
  *   format change, not a material one.
  */
-enum class TextureSlot
+enum class TextureSlot : std::uint8_t
 {
     BaseColor,         // Albedo / reflectance tint (RGB; alpha drives AlphaMode).
     MetallicRoughness, // G = roughness, B = metallic (linear data).

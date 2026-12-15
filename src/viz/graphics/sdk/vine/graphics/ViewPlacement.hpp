@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 #include <vine/RefCounted.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/intrusive_ptr.hpp>
@@ -23,7 +25,7 @@ using vn::math::Mat4d;
  * - ViewAndViewport: the viewport matters too (screen-space scaling), so the collected-list memo must key on
  *   the device-pixel rectangle as well.
  */
-enum class ViewDependence
+enum class ViewDependence : std::uint8_t
 {
     None,            // View-independent placement.
     View,            // Depends on the camera, but not on the device-pixel viewport.

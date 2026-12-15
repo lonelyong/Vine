@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 #include <vine/Object.hpp>
 #include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
@@ -46,7 +48,7 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
     VN_OBJECT_META_DECL;
 
   public:
-    enum class ProjectionType
+    enum class ProjectionType : std::uint8_t
     {
         Perspective,  // Perspective projection.
         Orthographic, // Orthographic projection.

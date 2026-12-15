@@ -1,6 +1,7 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
 #include <limits>
 
 #include <vine/math/Isometry3.hpp>
@@ -55,7 +56,7 @@ class VN_GRAPHICS_API AutoTransform : public Group {
 
   public:
     /** @brief How the automatic rotation is derived from the current camera. */
-    enum class AutoRotateMode
+    enum class AutoRotateMode : std::uint8_t
     {
         NoRotation,     // No automatic rotation: the plain TRS placement (the view-independent matrix).
         RotateToScreen, // Cancel the camera's rotation, so the subtree stays parallel to the screen plane.

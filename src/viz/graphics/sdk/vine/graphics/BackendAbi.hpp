@@ -138,8 +138,17 @@
  *      (`std::optional<Mat4d> producerViewProjection()`) instead of a matrix plus `hasProducerViewProjection`. Both
  *      headers are in the frozen closure: a module compiled against 19u carries the old virtual slot and the old
  *      `RenderTarget` layout.
+ * 21u - every public enum in the graphics SDK states its underlying type (`std::uint8_t`). THIS MOVES THE LAYOUT:
+ *      the public values in the frozen closure that store one (`LightValue::type`, `PassDesc::stage`,
+ *      `PassRenderState`'s `DepthPolicy` / `PolygonMode` / `Topology`, `Primitive::topology`, `RenderState`'s
+ *      `CompareOp` / `CullMode` / `BlendFactor`, `MaterialParameters`' alpha mode and texture slot,
+ *      `RenderTarget`'s attachment formats, `Texture::kind_`, `DeviceDesc::presentation`,
+ *      `Camera::projection_type_` and the remaining enum fields) shrink from four bytes to one, so every member
+ *      after them sits at a new offset - a module compiled against 20u reads a shorter value. The rule itself is
+ *      the one `graphics_global.hpp` and the repository instructions state: a public enum's width is part of the
+ *      layout, so the implementation never picks it.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 20u
+#define VN_RENDER_BACKEND_ABI_VERSION 21u
 
 VN_GRAPHICS_NS_BEGIN
 

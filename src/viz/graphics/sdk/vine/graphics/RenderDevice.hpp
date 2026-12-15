@@ -126,7 +126,7 @@ struct VN_GRAPHICS_API SurfaceTargetResult {
  * - `capabilities().presentation` is answered FROM this value, so a host reads back what it asked for instead of
  *   inferring it from whether a target happened to be handed out.
  */
-enum class DevicePresentation
+enum class DevicePresentation : std::uint8_t
 {
     None,   // The device presents nothing: `capabilities().presentation == false`, and createSurfaceTarget
             // answers NoPresentation without a report.

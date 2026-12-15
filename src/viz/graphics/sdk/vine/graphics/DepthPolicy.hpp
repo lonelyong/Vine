@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 VN_GRAPHICS_NS_BEGIN
 
 /**
@@ -20,7 +22,7 @@ VN_GRAPHICS_NS_BEGIN
  *   side, in switches that name every value and have NO default arm — so a new value makes the compiler
  *   point at every place that must be extended instead of falling through to a "no depth at all" arm.
  */
-enum class DepthPolicy
+enum class DepthPolicy : std::uint8_t
 {
     Disabled,     // No depth test / write (drawn on top - HUD overlays).
     TestOnly,     // Depth test on, depth write off (translucent content).

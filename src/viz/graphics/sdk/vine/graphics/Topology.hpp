@@ -34,7 +34,7 @@ VN_GRAPHICS_NS_BEGIN
  *       so any geometry can be drawn as points out of the box; a caller that wants points bigger than one
  *       pixel supplies a program that writes the size it wants.
  */
-enum class Topology
+enum class Topology : std::uint8_t
 {
     Triangles,     // Triangle list (the default).
     TriangleStrip, // Triangle strip: every vertex after the second closes one triangle.

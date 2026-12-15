@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 VN_GRAPHICS_NS_BEGIN
 
 /**
@@ -15,7 +17,7 @@ VN_GRAPHICS_NS_BEGIN
  *   effects) are ORTHOGONAL to it: they add passes and inputs to whichever path is chosen (see
  *   PassStage), so making the path a type would need one subclass per combination.
  */
-enum class ShadingPath
+enum class ShadingPath : std::uint8_t
 {
     Forward,  // One window scene pass drawing the content.
     Deferred, // A G-buffer pass (offscreen MRT) + a fullscreen lighting pass.

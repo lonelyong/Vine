@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 VN_GRAPHICS_NS_BEGIN
 
 /**
@@ -18,7 +20,7 @@ VN_GRAPHICS_NS_BEGIN
  * - The scale is documented rather than private so a host that registers its own pass (RenderEngine::applyPlan) can
  *   place it by intent too, instead of guessing where the gaps are.
  */
-enum class PassStage
+enum class PassStage : std::uint8_t
 {
     Depth,       // Produces depth for later sampling: shadow maps, depth prepasses.
     Geometry,    // Opaque scene content (the G-buffer pass on a deferred path).
