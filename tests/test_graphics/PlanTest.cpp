@@ -166,23 +166,6 @@ PassDesc namedPass(const char8_t* name, intrusive_ptr<RenderTarget> target, int 
     return desc;
 }
 
-/**
- * @brief A pass whose behaviour is its overridden describe(): the escape hatch a plan cannot spell (W4).
- *
- * It is deliberately not registered through VN_OBJECT_META_DECL: the refusal asks the C++ DYNAMIC type, because
- * that is what "makePassNode would build a different object" means.
- */
-class CustomPass : public RenderPass {
-  public:
-    int describes = 0;
-
-    bool describe(vn::raw_ptr<Scene> scene, PassDraw& out) override
-    {
-        ++describes;
-        return RenderPass::describe(scene, out);
-    }
-};
-
 /** @brief A fresh colour target of one attachment. */
 intrusive_ptr<RenderTarget> colourTarget()
 {

@@ -291,7 +291,7 @@ class SessionShape {
     /** @brief Phase 2: every declared input its consumer cannot draw from (nobody fills it, or no depth exists). */
     void collectUnproducedInputs();
 
-    /** @brief Phase 3: a FullscreenPass whose own declaration says it can never draw. */
+    /** @brief Phase 3: a full-screen pass whose own declaration says it can never draw. */
     void collectFullscreenPassProblems();
 
     /** @brief Phase 4: a declared image nobody bound to a target (one report per image). */

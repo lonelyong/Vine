@@ -10,7 +10,6 @@
 #include <vine/graphics/RenderArea.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/Scene.hpp>
-#include <vine/graphics/FullscreenPass.hpp>
 
 #include "EngineDiagnostics.hpp"
 #include "EngineFrame.hpp"

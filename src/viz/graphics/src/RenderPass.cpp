@@ -21,14 +21,7 @@ constexpr Colorf kUnstatedClearColor{ 0.0F, 0.0F, 0.0F, 0.0F };
 
 VN_OBJECT_META_IMPL(RenderPass, vn::Object);
 
-RenderPass::RenderPass()
-  : RenderPass(DrawKind::Scene)
-{}
-
-RenderPass::RenderPass(DrawKind kind)
-{
-    desc_.kind = kind;
-}
+RenderPass::RenderPass() = default;
 
 RenderPass::~RenderPass() = default;
 
@@ -39,6 +32,8 @@ void RenderPass::adoptDesc(PassDesc desc)
     desc_ = std::move(desc);
     // A resolved transient belonged to the declaration that asked for it; a new declaration needs a new resolution.
     resolved_target_.reset();
+    // The resolved full-screen source belonged to the previous input list; the next frame resolves the new one.
+    source_ = nullptr;
     // A STATED view is applied to the declared target; an absent one is not a statement about the target, so
     // re-stating a declaration never un-says another pass' edge (which is what the engine relies on when it
     // refuses a conflicting view and adopts the rest). An INVALID view is the stated form of "no borrowed depth"
@@ -113,8 +108,8 @@ void RenderPass::fillPassFacts(PassDraw& out)
     out.viewport         = desc_.viewport;
     out.depth_range      = desc_.depth_range;
     out.attachment_policy = attachmentPolicy();
-    // A SCENE pass' program is the frame-side pass-wide override; a Fullscreen pass' program is its packet's
-    // own (see FullscreenPass::describe), so only the Scene kind fills this pass-level field.
+    // A SCENE pass' program is the frame-side pass-wide override; a full-screen pass' program is its packet's
+    // own (see describe), so only the Scene kind fills this pass-level field.
     const bool scene_kind = desc_.kind == DrawKind::Scene;
     out.program_override = scene_kind ? desc_.program : nullptr;
     // Its text as a value, taken with the pointer: the recorder applies THIS, so an override edited while a frame is in
@@ -131,6 +126,22 @@ void RenderPass::fillPassFacts(PassDraw& out)
     out.packets.clear();
 }
 
+void RenderPass::resolveInputTextures(std::span<const ImageSource> inputs)
+{
+    // A FULL-SCREEN pass samples the first PRODUCED input; a Scene pass draws its declaration's content and has no
+    // source of its own. Clearing first is what keeps a restated input list from keeping the previous source.
+    source_ = nullptr;
+    if (desc_.kind != DrawKind::Fullscreen) {
+        return;
+    }
+    for (const ImageSource& input : inputs) {
+        if (input.isProduced() && input.target != nullptr) {
+            source_ = input.target;
+            break;
+        }
+    }
+}
+
 bool RenderPass::writesTarget() const noexcept
 {
     // THE SAME TWO FACTS describe() BRANCHES ON, asked before a description exists (the graph is compiled first):
@@ -138,6 +149,28 @@ bool RenderPass::writesTarget() const noexcept
     // the pass' own effect. A CAMERA-LESS PASS IS A WRITER: its clear is what the backend records for it (see
     // Device's claimPasses - "a clear is the pass' own load-op, so a clear-only pass is a real pass with no draws"),
     // so "it draws nothing" is a statement about packets, not about the target.
+    if (desc_.kind == DrawKind::Fullscreen) {
+        // A full-screen pass is content-agnostic: it announces nothing until an input it could sample EXISTS, and
+        // an imported texture is never a source (resolveInputTextures keeps only produced ones). Past that gate it
+        // writes when a program AND a camera make its packet, or when it states a policy - the depth clear a HUD owns
+        // inside its own rectangle is the one a full-screen pass states.
+        const auto names_a_produced_input = [](const std::vector<ImageInput>& inputs) {
+            for (const ImageInput& input : inputs) {
+                switch (input.kind()) {
+                case ImageInput::Kind::Image:
+                case ImageInput::Kind::Target:
+                case ImageInput::Kind::Name: return true; // a producer may fill one of these
+                case ImageInput::Kind::Texture:
+                case ImageInput::Kind::None: break; // the host owns a texture: it is never this pass' source
+                }
+            }
+            return false;
+        };
+        if (!names_a_produced_input(desc_.inputs)) {
+            return false;
+        }
+        return (desc_.program != nullptr && desc_.camera != nullptr) || attachmentPolicy().has_value();
+    }
     if (content() == nullptr) {
         return false; // a Scene pass with no scene announces nothing at all - not even a target (see describe)
     }
@@ -146,6 +179,36 @@ bool RenderPass::writesTarget() const noexcept
 
 bool RenderPass::describe(raw_ptr<Scene> scene, PassDraw& out)
 {
+    if (desc_.kind == DrawKind::Fullscreen) {
+        if (source_ == nullptr) {
+            // Nothing was resolved to sample: this pass issues nothing at all, not even a target - which is what
+            // keeps a full-screen pass whose input never resolved out of the frame entirely (the engine reports it).
+            return false;
+        }
+        // A full-screen pass is content-agnostic, so a null scene is not its "nothing to issue" - the gate above is.
+        fillPassFacts(out);
+        if (desc_.program == nullptr || camera() == nullptr) {
+            // Nothing to draw with, or no view to build: the ENGINE reports both while it compiles the frame's
+            // declarations (collectFullscreenPassProblems), so this path stays silent and draws nothing.
+            return true;
+        }
+        DrawPacket draw;
+        draw.kind        = DrawKind::Fullscreen;
+        draw.view.camera = CameraSnapshot::of(*camera());
+        draw.source      = source_;
+        draw.program     = desc_.program;
+        // Its text as a value, taken with the pointer (see DrawPacket::program_description): the recorder reads the
+        // value, so a program edited while a frame is in flight keeps the text it was described with.
+        draw.program_description = desc_.program->description();
+        // Forward the content scene's lights so the backend can push them to the full-screen fragment program.
+        // A pass with no scene announces NONE rather than an empty set: a full-screen pass is content-agnostic, and
+        // "there is no scene" is not a statement about the lighting.
+        if (scene != nullptr) {
+            draw.light_values = scene->lightSet();
+        }
+        out.packets.push_back(std::move(draw));
+        return true;
+    }
     if (scene == nullptr) {
         // A scene pass with no scene issues nothing AT ALL - not even a target: a pass that is not drawing must not
         // clear, stack or claim one.

@@ -16,7 +16,6 @@
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/Scene.hpp>
-#include <vine/graphics/FullscreenPass.hpp>
 #include <vine/graphics/Viewport.hpp>
 
 #include "EngineDiagnostics.hpp"
@@ -342,7 +341,7 @@ void SessionShape::buildFrameValue(CompileContext& context)
         // per pass, not per draw.
         const auto pass_started = std::chrono::steady_clock::now();
         // The declared inputs were resolved by the compile (see compileFrame's rows), and the pass is told them
-        // here: they are what a FullscreenPass' effect reads, and they are part of what the pass describes.
+        // here: they are what a full-screen pass' effect reads, and they are part of what the pass describes.
         pass->resolveInputTextures(row.inputs);
 
         // Reuse the entry this index had last frame: the input list keeps its capacity (assign, not a fresh copy) and
@@ -410,7 +409,7 @@ void SessionShape::collectPictureShapeMismatches(CompileContext& context)
     // is handed a rectangle and a camera snapshot that are each perfectly legal.
     //
     // Who this CANNOT be about:
-    //   * a FullscreenPass, whose full-screen triangle is built in clip space and reads no projection (see
+    //   * a full-screen pass, whose full-screen triangle is built in clip space and reads no projection (see
     //     BuiltinShaders::fullscreenVertexProgram): its camera states the view the lighting is computed in, so the
     //     rectangle cannot stretch what it draws;
     //   * a pass that is disabled (it draws nothing), has no camera (it issues no draw - see RenderPass::describe;
@@ -425,7 +424,7 @@ void SessionShape::collectPictureShapeMismatches(CompileContext& context)
         if (pass == nullptr || !pass->isEnabled() || pass->content() == nullptr || pass->camera() == nullptr) {
             continue;
         }
-        if (obj_cast<FullscreenPass>(pass) != nullptr) {
+        if (pass->kind() == DrawKind::Fullscreen) {
             continue;
         }
 
@@ -1134,18 +1133,18 @@ void SessionShape::collectUnproducedInputs()
 
 void SessionShape::collectFullscreenPassProblems()
 {
-    // PHASE 3: A FULLSCREEN PASS THAT CANNOT DRAW WHAT IT DECLARES. Every one of these is a property of the
+    // PHASE 3: A FULL-SCREEN PASS THAT CANNOT DRAW WHAT IT DECLARES. Every one of these is a property of the
     // DECLARATION (nothing else can see them: the backend only ever sees "a pass with nothing to draw"), they are
     // found by the compile (so the frame they belong to is the frame that says so), and they are checked in the
     // order a host has to fix them — each check `continue`s, because the next one is moot until this one is
     // answered and one mistake should read as one message.
     for (const auto& slot : slots_) {
-        auto* pass = obj_cast<FullscreenPass>(slot.pass.get());
-        if (pass == nullptr || !pass->isEnabled()) {
+        const RenderPass* pass = slot.pass.get();
+        if (pass == nullptr || !pass->isEnabled() || pass->kind() != DrawKind::Fullscreen) {
             continue;
         }
 
-        // 1. No program: the shading is a CHOICE the host makes (a FullscreenPass has no implicit one —
+        // 1. No program: the shading is a CHOICE the host makes (a full-screen pass has no implicit one —
         // there is no "plain copy" a backend fills in), so a pass without a program draws nothing.
         // This is the first thing to answer, and it is the one a host is most likely to hit: the
         // picture a pass draws is exactly what it named.
@@ -1154,7 +1153,7 @@ void SessionShape::collectFullscreenPassProblems()
                 noteProblem(detail::engineProblem(u8"engine.screen.no_program",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
                                                   String(u8"pass '") + reportedPassName(pass) +
-                                                      String(u8"' is a FullscreenPass with no program, so it can never draw: name one"
+                                                      String(u8"' is a full-screen pass with no program, so it can never draw: name one"
                                                              u8" (BuiltinShaders::fullscreenCopyProgram() for a plain copy of the"
                                                              u8" source's colour attachment, deferredLightProgram() for deferred"
                                                              u8" lighting, or your own fragment stage)")));
@@ -1169,7 +1168,7 @@ void SessionShape::collectFullscreenPassProblems()
                 noteProblem(detail::engineProblem(u8"engine.screen.no_input",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
                                                   String(u8"pass '") + reportedPassName(pass) +
-                                                      String(u8"' is a FullscreenPass that declares no input, so it can never draw"
+                                                      String(u8"' is a full-screen pass that declares no input, so it can never draw"
                                                              u8" (state one in PassDesc::inputs - ImageInput::byTarget for a whole"
                                                              u8" published target, byName for a published name, byTexture for an"
                                                              u8" imported texture)")));

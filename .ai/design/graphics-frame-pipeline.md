@@ -79,7 +79,7 @@
 - What it is: `Node` is a **position**, not a kind, and contributes placement / children / state contribution / payload only; there is one folding rule:
   child = parent + self (placements multiply, state merges by documented rules, layers union, overrides in order).
 - Why: folding is a value operation ⇒ thread-safe, unit-testable, fuzzable (`G11`); new node behaviour = one more placement value, without touching the folding core (`G9`).
-- Boundary: `StateNode` / `MatrixTransform` / `FullscreenPass` are not "kinds" in the **snapshot** but different values of one concept; the authoring-layer sugar
+- Boundary: `StateNode` / `MatrixTransform` and a full-screen pass (`DrawKind::Fullscreen` on the one `RenderPass` node) are not "kinds" in the **snapshot** but different values of one concept; the authoring-layer sugar
   stays. Hiding is a **snapshot representation** (it produces no rows); `Node::setVisible` stays and publication compiles it into structure (`R5`).
 
 ### 2.5 Identity: the registry and four kinds of id

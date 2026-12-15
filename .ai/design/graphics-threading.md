@@ -281,7 +281,7 @@ There is exactly one answer to "when does this copy expire": the publication val
     describing one object share one value).
   - `ContentRef` (`id + revision`) is the fact tables' key: a `DrawItem` carries `geometry_ref` / `material_ref`, and `program_description`
     carries its own id+revision.
-  - `LightValue` (new) is the light's value half; when a pass describes itself (`RenderPass::describe` / `FullscreenPass::describe`) it snapshots the scene's lights into
+  - `LightValue` (new) is the light's value half; when a pass describes itself (`RenderPass::describe`, whose kind decides the packets) it snapshots the scene's lights into
     `DrawPacket::light_values`, and the program override at the same time into `PassDraw::program_override_description`.
 - **Why** (`G1` / `G4` / `G10`): the **only class of real UB** is the UI changing lights/material/program while the engine thread reads the same non-atomic field (R3-1).
   The value channel makes "frame N draws the value it described with" value semantics rather than a convention; and each command saves 3 `intrusive_ptr` atomic increments/decrements.

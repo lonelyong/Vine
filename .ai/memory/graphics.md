@@ -4567,3 +4567,22 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `OffscreenToScreenBuildsExpectedChain` proves both rows leave when the chain drops, and
   `OffscreenToScreenReanchorAnswersTheChainCommit` proves a refused `restate` inside a frame keeps the row and the
   engine declaration), `vn_plugin_demo_plugin` built, all static gates green; `backend_abi` remains 16u.
+
+## 2026-12-15 - a pass node is one class whose kind decides what it is
+
+- **What was wrong**: `RenderPass` and its public `FullscreenPass` subclass carried the old class-per-kind
+  model after the declaration became a value (`PassDesc`): `RenderPass` documented `describe()` as "the extension
+  point" and exposed virtual `describe` / `writesTarget` / `resolveInputTextures`, while `Plan` refused every
+  subclass as unregistrable, and `SessionShape::makePassNode` had to pick between two node classes by `DrawKind`.
+  A declaration whose kind decided its reading had a second, class-shaped answer to the same question (`G1`,
+  `G4`).
+- **What landed**: `RenderPass` is `final` and the ONE node type; `DrawKind` selects its reading inside
+  `describe()` / `writesTarget()` / `resolveInputTextures()`; the full-screen source (`source_`) and
+  `sourceTarget()` live on the one node (cleared when a declaration is adopted); `FullscreenPass.hpp/.cpp` are
+  deleted and `RenderPass.cpp`/`EngineCompile`/`SessionShape`/tests/demo/guide/design docs migrated. The pass
+  extension point is the declaration's data (architecture 2.11/2.22), not a subclass.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 16u -> 17u (`RenderPass` is in the backend contract closure through
+  `RenderDevice.hpp`; its vtable and the deleted subclass declaration moved). Baseline line appended.
+- **Tests**: `test_graphics` / `test_vk` green; `RenderPassTest.ExecuteIsSugarOverDescribeAndHandsOverAOnePassFrame`
+  rewritten to a plain node (the old subclass-only test removed with `DescribeOnlyPass`; the unused `CustomPass`
+  test helper removed); `vn_plugin_demo_plugin` built; all static gates green (`backend_abi` 17u).

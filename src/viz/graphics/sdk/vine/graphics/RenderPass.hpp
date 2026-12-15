@@ -51,20 +51,22 @@ struct PassNode;
  * - WHAT IS NOT HERE: the facts the FRAME produces - the transient target a compile resolved, the measured record
  *   time - belong to the engine's slot. A pass that declares a transient target still draws into the target the compile
  *   handed it (see renderTarget()).
- * - THE EXTENSION POINT IS describe(). A pass issues what it describes, and describe() needs nothing from a backend
- *   (the picture's shape is the camera's), so a whole frame of descriptions can be assembled before anything runs.
+ * - ONE NODE TYPE, TWO READINGS: `PassDesc::kind` decides what this node describes (see describe) and whether it
+ *   writes (see writesTarget); there is no class per kind and no subclass hook. A host writes a declaration
+ *   (`PassDesc`), never a pass class; the engine builds the one node the declaration asks for, so a graph and its
+ *   picture cannot disagree about which kind is live.
  *
  * @note
  * - Naming: this is an engine-level rendering STAGE (an OSG render stage, a VulkanSceneGraph view + target + clear
  *   policy), NOT a Vulkan render pass. Several passes targeting one framebuffer are recorded into one backend render
  *   pass; the backend owns that distinction.
  */
-class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> {
+class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<RenderPass> {
     VN_OBJECT_META_DECL;
 
   public:
     /**
-     * @brief Constructs a Scene pass: the ordinary stage that draws content through a camera.
+     * @brief Constructs an empty Scene-kind pass (a declaration adopted through the engine sets its kind).
      */
     RenderPass();
     ~RenderPass() override;
@@ -92,6 +94,16 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
     [[nodiscard]] String name() const
     {
         return desc_.name;
+    }
+
+    /**
+     * @brief Gets how this pass executes (see DrawKind).
+     *
+     * @return The declaration's kind (the one field that selects the node's reading).
+     */
+    [[nodiscard]] DrawKind kind() const noexcept
+    {
+        return desc_.kind;
     }
 
     /**
@@ -327,12 +339,27 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
      *   declaration order (see PassDesc::inputs).
      * - An entry stays empty when nothing produced it this frame (reported once per episode).
      * - The sources are BORROWED: whatever produced a target and whatever owns a texture keep them alive.
+     * - A FULL-SCREEN pass keeps the first produced input as the source it samples (see sourceTarget); a Scene
+     *   pass draws its declaration's content and ignores this list (its material textures come from the draw's
+     *   material), so the call changes nothing there.
      *
      * @param inputs Resolved input sources, in declaration order.
      */
-    virtual void resolveInputTextures(std::span<const ImageSource> inputs)
+    void resolveInputTextures(std::span<const ImageSource> inputs);
+
+    /**
+     * @brief Gets the produced source a full-screen pass samples, or null when none resolved.
+     *
+     * @details
+     * - The engine resolves the pass' declared inputs before it describes a full-screen pass; the first PRODUCED
+     *   input (`ImageSource::isProduced()`) is the picture it samples (see describe). A Scene pass never resolves a
+     *   source, so it answers null.
+     *
+     * @return The source target (borrowed), or null when the pass has none / is not full-screen.
+     */
+    [[nodiscard]] raw_ptr<RenderTarget> sourceTarget() const noexcept
     {
-        (void)inputs;
+        return source_;
     }
 
     /**
@@ -395,8 +422,8 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
      *   pass with no source (see describe), so a target a pass merely NAMES is not a written target.
      *
      * @note
-     * - What a pass announces is its own fact, so a subclass overrides this TOGETHER with describe(): a kind that
-     *   states one without the other is a kind whose graph and whose picture disagree (`G12`).
+     * - What a pass announces is its own fact, so describe() and this answer branch on the SAME kind (`G12`): a kind
+     *   that states one without the other is a kind whose graph and whose picture disagree.
      * - The answer is about the pass' OWN content - the scene the engine hands describe() - because a frame compiles
      *   its graph from declarations. `execute(scene)` takes a scene the caller chooses and reads no graph, so it asks
      *   nothing of this.
@@ -405,28 +432,29 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
      *
      * @return true when the pass' announcement changes the target (it draws, or its policy touches the attachments).
      */
-    [[nodiscard]] virtual bool writesTarget() const noexcept;
+    [[nodiscard]] bool writesTarget() const noexcept;
 
     /**
      * @brief Describes what this pass issues this frame: its target, its state and its draw packets.
      *
      * @details
-     * - THE EXTENSION POINT: what a pass does is data, and a subclass that draws something else fills in a different
-     *   description (FullscreenPass draws a full-screen program instead of collected geometry).
      * - ONE CALL, because nothing here needs a backend: the picture's shape is the camera's, and the VIEW it states
      *   is collected by the frame's expansion step (see DrawListSource / `expandPass`), so a whole frame's worth of
      *   requests can be assembled before anything runs.
+     * - THE KIND DECIDES THE PACKETS: a Scene pass collects its content (one packet with a view); a full-screen pass
+     *   samples its resolved source through the declared program (one full-screen packet, or nothing when no source
+     *   resolved). There is no subclass hook - a pass is a declaration, and a declaration is data.
      * - A pass that issues NOTHING this frame answers false (a scene pass with no scene, a full-screen pass with no
      *   resolved source): nothing is announced at all, which keeps "this pass is not running" distinguishable from
      *   "this pass has no picture" (an empty PassDraw::packets).
-     * - THE FRAME'S ORDER IS DECIDED FROM writesTarget(), NOT FROM THIS CALL: an override states that answer beside
-     *   this one, because the graph is compiled before any description is filled.
+     * - THE FRAME'S ORDER IS DECIDED FROM writesTarget(), NOT FROM THIS CALL: the graph is compiled before any
+     *   description is filled.
      *
      * @param scene Content scene to draw (a scene pass with none issues nothing; a content-agnostic pass ignores it).
      * @param out   Receives the description; untouched when this returns false.
      * @return true when this pass issues anything at all this frame.
      */
-    virtual bool describe(raw_ptr<Scene> scene, PassDraw& out);
+    bool describe(raw_ptr<Scene> scene, PassDraw& out);
 
     /**
      * @brief Executes this pass on its own: describes it, then hands the backend the one-pass frame that says so.
@@ -447,18 +475,11 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
 
   protected:
     /**
-     * @brief Constructs a pass of @p kind (the kind decides the defaults the declaration leaves unstated).
-     *
-     * @param kind How this pass executes.
-     */
-    explicit RenderPass(DrawKind kind);
-
-    /**
      * @brief Fills this pass' own facts (target, viewport, clear, state) into @p out.
      *
      * @details
-     * - The ONE mapping from the pass' declaration to a description, so a subclass states what is DIFFERENT about it
-     *   without restating what is the same.
+     * - The ONE mapping from the pass' declaration to a description; the kind-specific packet follows it in
+     *   describe(), so the two kinds cannot state different target / viewport / clear facts.
      *
      * @param out Receives the facts; its draw list is cleared.
      */
@@ -474,18 +495,15 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
      * - ABSENCE comes back as `nullopt` in two cases that mean the same thing: the pass stated no policy (and its
      *   kind is Fullscreen, which composites over what is there), or it stated the one policy that announces nothing
      *   (see AttachmentPolicy::statesAnything). A Scene pass that states nothing announces the default clear.
-     * - PROTECTED BECAUSE THE ANNOUNCEMENT IS THE SUBCLASS' TOO (see describe / writesTarget): a kind that states its
-     *   own description answers "does this pass clear, and how" from this rule instead of restating it.
+     * - PROTECTED BECAUSE THE NODE'S OWN DESCRIPTION USES IT TOO (see describe / writesTarget): the two kinds answer
+     *   "does this pass clear, and how" from this one rule.
      *
      * @return The policy, or nullopt when this pass clears nothing and states no per-attachment op.
      */
     [[nodiscard]] std::optional<AttachmentPolicy> attachmentPolicy() const;
 
     /// The declaration this pass IS: one storage for every fact the pass states.
-    ///
-    /// Protected because a subclass that states something of its own (FullscreenPass names the program it draws through)
-    /// writes it here instead of keeping a second copy of a fact the base already owns.
-    PassDesc desc_;
+    PassDesc desc_; 
 
   private:
     friend struct detail::PassNode;
@@ -538,6 +556,10 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
     /// EXECUTION STATE beside the declaration: set by the frame compile (see resolveTarget), cleared when the
     /// declaration changes, so renderTarget() answers the effect while declaration().target keeps the request.
     intrusive_ptr<RenderTarget> resolved_target_{};
+
+    /// The produced source a full-screen pass samples this frame (see resolveInputTextures), or null for a Scene
+    /// pass / an unresolved input. EXECUTION STATE beside the declaration: cleared when the declaration changes.
+    raw_ptr<RenderTarget> source_ = nullptr;
 };
 
 using RenderPassPtr = intrusive_ptr<RenderPass>;

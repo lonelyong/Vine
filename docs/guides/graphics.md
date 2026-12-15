@@ -167,7 +167,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
     **clear-only pass** —— 它宣告的清屏就是它对 target 的全部作用，所以它仍算**写入者**：读这个 target 的
     pass 会被排在它之后。反过来，**没有 content 的 Scene pass 什么都不宣告**（连 target 都不宣告），
     读它 target 的 pass 会收到"没人写它"的接线报告。
-- `FullscreenPass` —— `RenderPass` 子类，全屏 / 画中画。**必须命名 program**（没有隐式着色，也没有
+- 全屏 pass（`RenderPass` 且 `kind == DrawKind::Fullscreen` —— 不是子类：pass 是 `PassDesc` 值，`kind` 决定读法）—— 全屏 / 画中画。**必须命名 program**（没有隐式着色，也没有
   隐式拷贝）：
   - 把源的**每一张**彩色附件按 binding 0..N-1 绑成采样纹理，用它画一个全屏三角形；想读哪张附件，
     就在 program 里写 `layout(binding = N)`（`fullscreenCopyProgram(N)` 就是这个）；
@@ -426,7 +426,7 @@ geometry->setRevision(geometry->revision() + 1);        // 公告：重建数据
 > （`declaration()` / `name()` 与各项读取器），没有 setter。把字段填进 `PassDesc`，一次
 > `engine->applyPlan(vn::graphics::Plan{ { desc } })` 注册；改一个字段也是同一条路（一次显式差分，见 §3.13）。
 
-不写任何 shader：`FullscreenPass` 配 `BuiltinShaders::fullscreenCopyProgram()` 就是"把一张彩色图拷到目标
+不写任何 shader：一个全屏 pass（`DrawKind::Fullscreen`）配 `BuiltinShaders::fullscreenCopyProgram()` 就是"把一张彩色图拷到目标
 子视口"——**要显式命名**它（没有隐式拷贝），并且这条 pass 需要有相机。
 
 §3.3 / §3.4 / §3.5 三个例子**也是编译过的**：`tests/test_graphics/GuideExamplePasses.cpp` 是它们的可编译副本，
@@ -564,9 +564,9 @@ return applied;
 | # | pass | renderTarget | order | 清屏 | 深度 | 输出 → 输入 |
 | --- | --- | --- | --- | --- | --- | --- |
 | ① | `gbuffer`（场景，program override） | `gbuffer`（MRT 4 色 + D24） | -3 | 是 | `TestAndWrite` | `GBuffer` |
-| ② | `deferred_lighting`（FullscreenPass + program） | `composite` | 0 | 是 | 默认 | 读 `GBuffer`（整捆） |
+| ② | `deferred_lighting`（全屏 pass + program） | `composite` | 0 | 是 | 默认 | 读 `GBuffer`（整捆） |
 | ③ | `forward_transparent`（场景） | `composite`（借 gbuffer 深度） | 1 | **否** | `TestOnly` | `Composite` |
-| ④ | `present`（FullscreenPass + `fullscreenCopyProgram()`） | 无（窗口） | 2 | 否 | 默认 | 读 `Composite`（整捆） |
+| ④ | `present`（全屏 pass + `fullscreenCopyProgram()`） | 无（窗口） | 2 | 否 | 默认 | 读 `Composite`（整捆） |
 
 要点：
 
@@ -576,7 +576,7 @@ return applied;
 - **深度**：不透明 `TestAndWrite`；压在不透明结果上的半透明 `TestOnly`；HUD/覆盖层 `Disabled`。这是 pass 的
   **策略**：内容自己用 `StateNode::setDepth` 写过 depth 的命令不吃它（见 §2.2 的合并规则与
   `resolveRenderState`）。
-- **MRT**：目标侧 `attachColor()` 调四次；程序侧输出按附件序号写；`FullscreenPass` 的 program 会把源的每张
+- **MRT**：目标侧 `attachColor()` 调四次；程序侧输出按附件序号写；全屏 pass 的 program 会把源的每张
   彩色附件绑成纹理 0..N-1。
 
 ### 3.5 例：同样的几张图，用 builder 一次写成
@@ -678,7 +678,7 @@ return pipeline;
 | 导入贴图 | `ImageInput::byTexture(tex, sampler?)` | 不需要生产者 |
 
 - **粒度**：`byImage` 到**某一张附件**（`ImageRef` 带颜色/深度与附件号），`byTarget` / `byName` 是**整捆**
-  （带 program 的 `FullscreenPass` 读的就是整捆）。全屏 ABI：source 的彩色附件占 `binding 0..C-1`、depth 跟随，
+  （带 program 的全屏 pass 读的就是整捆）。全屏 ABI：source 的彩色附件占 `binding 0..C-1`、depth 跟随，
   导入图按**声明顺序**填程序里已经声明的其余 sampler binding（升序）；数量对不上由后端拒绝并报一次，
   不会静默绑错图。
 - **名字是晚绑定的身份，也是备选列表**：声明多个 `byName` 时按顺序解析，第一个解析成功的就是它读的，其余不报错；
@@ -704,9 +704,9 @@ return pipeline;
 | --- | --- |
 | 同一张图被两个 pass 声明为输出 | 两个不同 pass 声明同一 (target, 附件)；同名不同 target 走名字侧 |
 | 消费者声明了输入，但本帧没人产出 | 该图没有生产者/生产者排在其后/生产者禁用 |
-| `FullscreenPass` 完全没有可用输入 | 没声明任何输入（图像 / target / 名字都没有，它没有东西可采样） |
-| `FullscreenPass` 没有 program | 它的画面是**命名**的（没有隐式拷贝），所以没有 program 就永远不画 ⇒ 报一次 |
-| `FullscreenPass` 有 program 但没有相机 | 全屏路径必须先建 view（光源也按这个 view 空间推），否则一个像素都不画 |
+| 全屏 pass 完全没有可用输入 | 没声明任何输入（图像 / target / 名字都没有，它没有东西可采样） |
+| 全屏 pass 没有 program | 它的画面是**命名**的（没有隐式拷贝），所以没有 program 就永远不画 ⇒ 报一次 |
+| 全屏 pass 有 program 但没有相机 | 全屏路径必须先建 view（光源也按这个 view 空间推），否则一个像素都不画 |
 | 承诺的是"这个 pass 并不画进去的 target" | 声明与 `renderTarget()` 对不上（报在真实的那条线上） |
 
 ### 3.8 自己写 shader：location 契约与绑定顺序
@@ -1387,7 +1387,7 @@ scene_rt->setSamples(4);              // 默认 1；0 也当 1（不存在“零
 - **先问设备**：`capabilities().limits.max_samples` 是上限（彩色与深度两个上限的**较小值**：一张 target 只有一个样本
   数，两种附件都得支持）。超过它的描述会被后端**拒绝并报一次**，不会悄悄降级 —— `initialize()` 之后读
   `capabilities()` 再选值。
-- **窗口仍是单采样**：交换链的样本数归平台。要让窗口抗锯齿，就把场景画进多重采样离屏目标，再用 `FullscreenPass`
+- **窗口仍是单采样**：交换链的样本数归平台。要让窗口抗锯齿，就把场景画进多重采样离屏目标，再用一个全屏 pass
   把解析后的图呈现到窗口 —— 也就是 §3.3 的 2 pass 形状，一行不改。
 - **深度也解析**（规则与颜色一致）：被 shader 采样的、被别的 pass 借走的、被 `readDepthImage()` 读的，
   都是那张**单采样解析图**，多重采样那张只当绘制目标。解析方式是 `sample0`（取第一个样本的值）——所以
@@ -1635,7 +1635,7 @@ shader 本身是**真文件**（`src/viz/graphics/shaders/builtin_skybox.vert/.f
 | 路径 | 装配内容 |
 | --- | --- |
 | `ShadingPath::Forward` | 一个 `PassStage::Shading` 的窗口场景 pass 画内容（可选叠加场景是同一窗口 pass 里带深度的第二笔，`PassStage::Transparent`）。 |
-| `ShadingPath::Deferred` | `PassStage::Geometry` 的 pass 把内容画进**规范 G-buffer**（4 张彩色：base colour RGBA16F、八面体法线+roughness+metallic RGBA16F、emissive+occlusion RGBA16F、view position RGBA16F，加 D24 深度；发布为 `"GBuffer"`），再用一个 `Shading` 阶段的全屏光照 `FullscreenPass` 作为窗口 pass。有叠加场景时，光照结果先与离屏 composite 合成再呈现（`Transparent` → `Present`）。 |
+| `ShadingPath::Deferred` | `PassStage::Geometry` 的 pass 把内容画进**规范 G-buffer**（4 张彩色：base colour RGBA16F、八面体法线+roughness+metallic RGBA16F、emissive+occlusion RGBA16F、view position RGBA16F，加 D24 深度；发布为 `"GBuffer"`），再用一个 `Shading` 阶段的全屏光照 pass（`DrawKind::Fullscreen`）作为窗口 pass。有叠加场景时，光照结果先与离屏 composite 合成再呈现（`Transparent` → `Present`）。 |
 
 **demo 的内容是一套词汇表、两条装配线。** 两个示例（forward / deferred）画同一批**切片**，各自只加自己确实画得对的
 那些（规则写在 `DemoScene::buildScene()` 一处，见 `src/apps/vntest/plugins/demo_plugin/src/DemoScene.hpp`）：

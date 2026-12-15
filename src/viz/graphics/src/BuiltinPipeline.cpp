@@ -12,7 +12,6 @@
 #include <vine/graphics/Capabilities.hpp>
 #include <vine/graphics/ChainPresets.hpp>
 #include <vine/graphics/FpsOverlay.hpp>
-#include <vine/graphics/FullscreenPass.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Light.hpp>
 #include <vine/graphics/Material.hpp>
@@ -925,7 +924,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     present_desc.layer_mask                 = request.layer_mask;
     // The recipe names the copy program: the SDK's own passes have no implicit shading either, so
     // "present the baked target" is an SDK program (BuiltinShaders::fullscreenCopyProgram) rather than a
-    // backend-side default (see FullscreenPass::setProgram).
+    // backend-side default (see PassDesc::program).
     present_desc.program                    = fullscreenCopyProgram();
     present_desc.inputs                     = { ImageInput::byTarget(composite) }; // it presents the whole baked target
     pipeline.addPass(present_desc);

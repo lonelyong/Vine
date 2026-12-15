@@ -30,9 +30,10 @@ VN_GRAPHICS_NS_BEGIN
  * @brief What a pass IS, as one value.
  *
  * @details
- * - What the engine does with it: `RenderEngine::applyPlan` turns the descriptor into the execution node for its
- *   kind (Scene -> RenderPass, Fullscreen -> FullscreenPass) and keeps that node as the single storage of the declaration -
- *   the node and the descriptor cannot drift apart, because the node IS a PassDesc (see RenderPass::declaration).
+ * - What the engine does with it: `RenderEngine::applyPlan` turns the descriptor into the engine's ONE execution
+ *   node (`RenderPass`, whose reading is selected by the descriptor's `kind`) and keeps that node as the single
+ *   storage of the declaration - the node and the descriptor cannot drift apart, because the node IS a PassDesc
+ *   (see RenderPass::declaration).
  * - `engine->applyPlan(Plan{ { desc } }, owner)` is the one way a declaration reaches the table (a pass that needs
  *   something the descriptor cannot state has no spelling: what is custom about a picture is data, not a subclass).
  * - What is NOT here: a descriptor cannot invent an execution (that is DrawKind), cannot be a subtree of

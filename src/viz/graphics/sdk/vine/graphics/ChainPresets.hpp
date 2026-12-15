@@ -101,7 +101,7 @@ class ShaderProgram;
  *
  * @details
  * - TWO ROWS, ONE CHAIN: declares a Geometry-stage scene pass rendering into a @p rt_width x @p rt_height
- *   RenderTarget (publishing its colour as @p output_name) and a Preview-stage FullscreenPass sampling that target
+ *   RenderTarget (publishing its colour as @p output_name) and a Preview-stage full-screen pass sampling that target
  *   into the @p pip sub-viewport. Both are DECLARATIONS on @p chain - not engine-scope rows and not a commit: the
  *   host commits the chain with PassChain::apply(), and dropping the chain removes the pair with it.
  * - THE PIP ROW IS ASKED FOR BY @p output_name: its chain role is the same name, so the host reads its declaration

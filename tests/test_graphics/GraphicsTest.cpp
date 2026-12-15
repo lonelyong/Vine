@@ -42,7 +42,6 @@
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
-#include <vine/graphics/FullscreenPass.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
 #include <vine/graphics/StateNode.hpp>
 #include <vine/graphics/Texture.hpp>
@@ -7073,7 +7072,7 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     screen_desc.camera      = cam;
     screen_desc.program     = copy_program;
     screen_desc.inputs      = { ImageInput::byName(u8"SceneColor") };
-    const auto screen       = vn::test::asFullscreenPassForTest(vn::test::applyPassForTest(*engine, std::move(screen_desc), 100));
+    const auto screen       = vn::test::applyPassForTest(*engine, std::move(screen_desc), 100);
     // A full-screen pass composites over existing content, so it never clears.
     EXPECT_FALSE(screen->isClearEnabled());
 
@@ -7106,7 +7105,7 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     orphan_desc.camera      = cam;
     orphan_desc.program     = vn::graphics::fullscreenCopyProgram();
     orphan_desc.inputs      = { ImageInput::byName(u8"SceneColor") };
-    const auto orphan       = vn::test::asFullscreenPassForTest(vn::test::applyPassForTest(*engine2, std::move(orphan_desc), 100));
+    const auto orphan       = vn::test::applyPassForTest(*engine2, std::move(orphan_desc), 100);
     engine2->frame();
     EXPECT_EQ(backend2->program_draws, 0);
     EXPECT_EQ(orphan->sourceTarget(), nullptr);
@@ -7122,7 +7121,7 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     program_less_desc.camera = cam;
     program_less_desc.inputs = { ImageInput::byName(u8"SceneColor") };
     engine3->publish(u8"SceneColor", rt);
-    const auto program_less = vn::test::asFullscreenPassForTest(vn::test::applyPassForTest(*engine3, std::move(program_less_desc), 100));
+    const auto program_less = vn::test::applyPassForTest(*engine3, std::move(program_less_desc), 100);
     EXPECT_EQ(engine3->diagnosticCount(), 0u);
     engine3->frame();
     EXPECT_EQ(backend3->program_draws, 0);
@@ -7241,7 +7240,7 @@ TEST(PassDrawTest, WhatAFullscreenPassDescribesIsWhatItAnnounces)
     desc.camera   = cam;
     desc.program  = program;
     desc.viewport = Viewport{ 0, 0, 16, 16 };
-    FullscreenPass pass;
+    RenderPass pass;
     vn::graphics::detail::PassNode::adopt(pass, std::move(desc));
     const vn::graphics::ImageSource resolved[]{ vn::graphics::ImageSource::producedTarget(source.get()) };
     pass.resolveInputTextures(resolved);
@@ -7303,7 +7302,7 @@ TEST(PassDrawTest, APassWithNothingToIssueAnnouncesNothingAtAll)
     no_source_desc.kind   = DrawKind::Fullscreen;
     no_source_desc.program = vn::graphics::fullscreenCopyProgram();
     no_source_desc.target = Target::explicitTarget(target);
-    FullscreenPass no_source;
+    RenderPass no_source;
     vn::graphics::detail::PassNode::adopt(no_source, std::move(no_source_desc));
     EXPECT_FALSE(no_source.describe(nullptr, described));
     no_source.execute(nullptr, backend.get());
@@ -7392,14 +7391,14 @@ TEST(RenderEngineTest, FullscreenPassProgramCarriesTheAttachmentItReads)
     albedo_desc.camera      = cam;
     albedo_desc.program     = albedo_program;
     albedo_desc.inputs      = { ImageInput::byName(u8"GBuffer") };
-    const auto albedo       = vn::test::asFullscreenPassForTest(vn::test::applyPassForTest(*engine, std::move(albedo_desc), 100));
+    const auto albedo       = vn::test::applyPassForTest(*engine, std::move(albedo_desc), 100);
 
     PassDesc normal_desc;
     normal_desc.kind        = DrawKind::Fullscreen;
     normal_desc.camera      = cam;
     normal_desc.program     = normal_program;
     normal_desc.inputs      = { ImageInput::byName(u8"GBuffer") };
-    const auto normal       = vn::test::asFullscreenPassForTest(vn::test::applyPassForTest(*engine, std::move(normal_desc), 101));
+    const auto normal       = vn::test::applyPassForTest(*engine, std::move(normal_desc), 101);
 
     const int before = backend->program_draws;
     engine->frame();
@@ -7451,7 +7450,7 @@ TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
     light_desc.camera      = cam;
     light_desc.program     = program;
     light_desc.inputs      = { ImageInput::byName(u8"GBuffer") };
-    const auto light       = vn::test::asFullscreenPassForTest(vn::test::applyPassForTest(*engine, std::move(light_desc), 100));
+    const auto light       = vn::test::applyPassForTest(*engine, std::move(light_desc), 100);
     EXPECT_EQ(light->program(), program.get());
 
     const int before = backend->program_draws;
@@ -7537,59 +7536,32 @@ TEST(SceneTest, LightSlots)
 namespace
 {
 
-/**
- * @brief A pass whose whole behaviour is `describe()`: the one extension point a subclass has.
- */
-class DescribeOnlyPass : public RenderPass {
-  public:
-    bool describe(Scene* scene, PassDraw& out) override
-    {
-        ++describes;
-        if (camera() == nullptr) {
-            return false; // nothing to describe, and therefore no frame
-        }
-        fillPassFacts(out);
-        DrawPacket draw;
-        draw.kind   = DrawKind::Scene;
-        draw.view.camera = CameraSnapshot::of(*camera());
-        out.packets.push_back(std::move(draw));
-        (void)scene; // the pass is content-agnostic: its picture is the camera's
-        return true;
-    }
-
-    int describes = 0;
-};
-
 } // namespace
 
 /*
- * @brief `execute()` is sugar over `describe()`, and `describe()` is the ONLY extension point.
+ * @brief `execute()` is sugar over `describe()`, and a pass is a value whose kind decides what it describes.
  *
- * While `execute()` was virtual, a subclass could draw something the engine's compile never saw - two truths for one
- * pass, and the value path could be bypassed without a trace. It is not virtual now: one description becomes a
- * one-pass frame through the same executor entry the engine uses, so a subclass customises `describe()` and nothing
- * else, and a pass that describes nothing hands over no frame at all.
+ * There is no subclass hook: the node is the engine's one pass type, its kind comes from the declaration, and
+ * `execute()` hands the backend the one-pass frame that description makes - the same executor entry the engine uses.
+ * A pass that describes nothing (a Scene pass with no scene) hands over no frame at all.
  */
-TEST(RenderPassTest, ExecuteIsSugarOverDescribeAndTheOnlyExtensionPoint)
+TEST(RenderPassTest, ExecuteIsSugarOverDescribeAndHandsOverAOnePassFrame)
 {
     auto camera  = intrusive_ptr<Camera>(new Camera());
     auto scene   = intrusive_ptr<Scene>(new Scene());
     auto backend = intrusive_ptr<MockBackend>(new MockBackend());
 
-    auto pass = intrusive_ptr<DescribeOnlyPass>(new DescribeOnlyPass());
-    PassDesc pass_desc;
+    RenderPass pass;
+    PassDesc   pass_desc;
     pass_desc.camera = camera;
-    vn::graphics::detail::PassNode::adopt(*pass, std::move(pass_desc));
+    vn::graphics::detail::PassNode::adopt(pass, std::move(pass_desc));
 
-    pass->execute(scene.get(), backend.get());
-    EXPECT_EQ(pass->describes, 1) << "execute goes through describe";
-    ASSERT_EQ(backend->pass_entries.size(), 1U) << "and hands over a one-pass frame";
-    EXPECT_EQ(backend->pass_entries[0], pass.get());
+    pass.execute(scene.get(), backend.get());
+    ASSERT_EQ(backend->pass_entries.size(), 1U) << "execute hands over a one-pass frame";
+    EXPECT_EQ(backend->pass_entries[0], &pass);
 
-    // Nothing to describe is not a frame: no entry is added, and the call still went through describe.
-    vn::graphics::detail::PassNode::adopt(*pass, PassDesc{});
-    pass->execute(scene.get(), backend.get());
-    EXPECT_EQ(pass->describes, 2);
+    // Nothing to describe is not a frame: a Scene pass with no scene issues nothing at all.
+    pass.execute(nullptr, backend.get());
     EXPECT_EQ(backend->pass_entries.size(), 1U) << "a pass that issues nothing hands over nothing";
 }
 
@@ -7779,7 +7751,7 @@ TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
     EXPECT_EQ(engine->passCount(), 2u);
 
     // The PiP row is asked for by the slot name it presents.
-    auto* screen = static_cast<FullscreenPass*>(chain->pass(u8"SceneColor"));
+    auto* screen = chain->pass(u8"SceneColor");
     ASSERT_NE(screen, nullptr);
 
     // The recipe NAMES the copy program on the pass it just built (the SDK's own recipes do not get
@@ -7850,7 +7822,7 @@ TEST(PassChainTest, OffscreenToScreenReanchorAnswersTheChainCommit)
                                      RenderTarget::ColorFormat::RGBA8, RenderTarget::DepthFormat::D24,
                                      Viewport{ 8, 8, 160, 90 }));
     ASSERT_TRUE(chain->apply().applied());
-    auto* screen = static_cast<FullscreenPass*>(chain->pass(u8"SceneColor"));
+    auto* screen = chain->pass(u8"SceneColor");
     ASSERT_NE(screen, nullptr);
 
     PassDesc     moved = screen->declaration();
@@ -9193,7 +9165,7 @@ TEST(PassChainTest, DeferredPresetFallsBackToBuiltinPrograms)
     EXPECT_EQ(engine->passCount(), 2u);
     EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam.get()));
     // The lighting window pass received the built-in default fragment program.
-    auto* light = dynamic_cast<FullscreenPass*>(pipeline->presentingPass());
+    auto* light = pipeline->presentingPass();
     ASSERT_NE(light, nullptr);
     EXPECT_NE(light->program(), nullptr);
 }
@@ -9529,7 +9501,7 @@ TEST(PassChainTest, DeferredPresetWithTransparentContentBuildsComposite)
     // The window pass is the PRESENT pass: it carries the view camera (so
     // RenderControl / SceneView add no default forward pass), targets the
     // window, does not clear, and consumes the published composite.
-    auto* present = dynamic_cast<FullscreenPass*>(pipeline->presentingPass());
+    auto* present = pipeline->presentingPass();
     ASSERT_NE(present, nullptr);
     EXPECT_EQ(present->camera(), cam.get());
     EXPECT_EQ(present->renderTarget(), nullptr);
@@ -17029,7 +17001,7 @@ TEST(RenderEngineTest, FullscreenPassWithoutAProgramIsReportedAndDrawsNothing)
     consumer_desc.kind   = DrawKind::Fullscreen;
     consumer_desc.camera = camera;
     consumer_desc.inputs.push_back(ImageInput::byImage(depth_image));
-    const auto consumer  = vn::test::asFullscreenPassForTest(vn::test::applyPassForTest(*engine, std::move(consumer_desc), 1));
+    const auto consumer  = vn::test::applyPassForTest(*engine, std::move(consumer_desc), 1);
 
     engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
@@ -17198,7 +17170,7 @@ TEST(RenderEngineTest, DeclaredImageDecidesWhichAttachmentIsSampled)
     preview_desc.camera  = camera;
     preview_desc.program = vn::graphics::fullscreenCopyProgram(2);
     preview_desc.inputs.push_back(ImageInput::byImage(sampled));
-    const auto preview   = vn::test::asFullscreenPassForTest(vn::test::applyPassForTest(*engine, std::move(preview_desc), 10));
+    const auto preview   = vn::test::applyPassForTest(*engine, std::move(preview_desc), 10);
 
     engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
@@ -17243,7 +17215,7 @@ TEST(RenderEngineTest, CoarseDeclarationAndTheProgramsBindingPickTheAttachment)
     pip_desc.camera        = camera;
     pip_desc.program       = vn::graphics::fullscreenCopyProgram(1);
     pip_desc.inputs        = { ImageInput::byTarget(baked) };
-    const auto pip         = vn::test::asFullscreenPassForTest(vn::test::applyPassForTest(*engine, std::move(pip_desc), 100));
+    const auto pip         = vn::test::applyPassForTest(*engine, std::move(pip_desc), 100);
 
     engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
@@ -17359,7 +17331,7 @@ TEST(RenderEngineTest, NameAndObjectDeclarationResolveTheWireOnce)
     // ONE declaration: the image the sampler binding reads (a name next to it would be a second statement of
     // the same wire, which is what the one-list rule removes).
     preview_desc.inputs      = { ImageInput::byImage(sampled) };
-    const auto preview       = vn::test::asFullscreenPassForTest(vn::test::applyPassForTest(*engine, std::move(preview_desc), 10));
+    const auto preview       = vn::test::applyPassForTest(*engine, std::move(preview_desc), 10);
 
     engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);

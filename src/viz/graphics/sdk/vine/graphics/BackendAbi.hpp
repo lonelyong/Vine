@@ -119,8 +119,12 @@
  *      CHANGED and the old `SurfaceTargetResult` enum became `SurfaceTargetStatus` inside the new by-value
  *      answer, so a module compiled against 15u has a different vtable slot and reads a different return layout -
  *      rebuild it. The status enum states `std::uint8_t` because it is part of the value that crosses the boundary.
+ * 17u - the pass node is ONE final kind-driven class (`RenderPass`) instead of the `RenderPass` / `FullscreenPass`
+ *      hierarchy. The base's virtual `describe` / `writesTarget` / `resolveInputTextures` became non-virtual, the
+ *      subclass is deleted, and the frozen closure reaches `RenderPass.hpp` through `RenderDevice.hpp`; a module
+ *      compiled against 16u carries the old vtable slots and the deleted subclass's declarations.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 16u
+#define VN_RENDER_BACKEND_ABI_VERSION 17u
 
 VN_GRAPHICS_NS_BEGIN
 

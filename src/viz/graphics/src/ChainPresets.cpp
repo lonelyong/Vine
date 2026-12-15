@@ -192,7 +192,7 @@ bool addOffscreenToScreen(PassChain&               chain,
     preview_desc.target        = Target::explicitTarget(target);
     preview_desc.output        = Output::wholeTarget(output_name); // its only writer: it owns the hand-off
 
-    // The Preview-stage FullscreenPass sampling the target into the PiP sub-viewport. Its picture is the SDK's copy
+    // The Preview-stage full-screen pass sampling the target into the PiP sub-viewport. Its picture is the SDK's copy
     // program, and it carries the view camera because a fullscreen program is drawn through the pass' view.
     PassDesc pip_desc;
     pip_desc.name          = String(output_name) + String(u8"_pip");

@@ -11,7 +11,6 @@
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/Scene.hpp>
-#include <vine/graphics/FullscreenPass.hpp>
 
 #include "EngineDiagnostics.hpp"
 #include "FrameResources.hpp"
@@ -380,16 +379,10 @@ intrusive_ptr<RenderPass> SessionShape::insertSlot(Slot slot)
 
 intrusive_ptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
 {
-    // The declaration is turned into the execution node of its kind ONCE, and the node then IS the declaration
-    // (RenderPass::declaration): a descriptor-declared pass and a hand-built one cannot drift apart, because by the time
-    // the engine holds it, it is a hand-built pass (which is also what keeps the escape hatch the same thing).
-    intrusive_ptr<RenderPass> node;
-    if (desc.kind == DrawKind::Fullscreen) {
-        node = make_intrusive<FullscreenPass>();
-    }
-    else {
-        node = make_intrusive<RenderPass>();
-    }
+    // The declaration is turned into the engine's ONE node type ONCE, and the node then IS the declaration
+    // (RenderPass::declaration): a descriptor-declared pass and a hand-built one cannot drift apart, because by the
+    // time the engine holds it, it is a hand-built pass whose kind is the declaration's own (see RenderPass).
+    intrusive_ptr<RenderPass> node = make_intrusive<RenderPass>();
 
     // The depth edge comes with the pass that states it (see PassDesc::depth_view). Three answers, in the order a
     // host can act on them:

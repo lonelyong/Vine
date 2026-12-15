@@ -237,7 +237,7 @@ enum class FullscreenCopyChannels
  * @brief The built-in plain fullscreen copy: one colour attachment of the source, sampled 1:1.
  *
  * @details
- * - The text behind what a bare FullscreenPass used to get implicitly — now a program the host NAMES, so a
+ * - The text behind what a bare full-screen pass used to get implicitly — now a program the host NAMES, so a
  *   copy that wants different filtering, a colour transform or a tonemap is a different program rather
  *   than a backend setting (see PassDesc::program).
  * - The BINDING is the attachment: @p attachment is written into the fragment stage as its sampler's

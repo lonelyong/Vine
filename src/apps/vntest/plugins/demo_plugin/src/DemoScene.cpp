@@ -52,7 +52,6 @@
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
-#include <vine/graphics/FullscreenPass.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
 #include <vine/graphics/StateNode.hpp>
 #include <vine/graphics/Texture.hpp>
@@ -1013,7 +1012,7 @@ void addOffscreenValidationPass(vn::appfw::gui::RenderControl* render_control)
         if (chain_ptr == nullptr) {
             return;
         }
-        auto* screen = static_cast<vn::graphics::FullscreenPass*>(chain_ptr->pass(u8"SceneColor"));
+        auto* screen = chain_ptr->pass(u8"SceneColor");
         if (screen == nullptr) {
             return;
         }
