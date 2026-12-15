@@ -209,7 +209,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 - `RenderTarget` —— 若干彩色附件 + 可选深度：`attachColor(fmt)` / `attachDepth(fmt)` / `setSize(w,h)`，
   以及 `shareDepth(DepthView)`（借别人的深度；`DepthView` 是个值，命名一张 target 的深度图并保活它）与
   `setDepthPromotion(bool)`（深度是否变成可采样）。借来的深度也可以由**画它的那条 pass** 声明：
-  `PassDesc::depth_view = depthViewOf(other)`（`depthViewOf()` 是由 raw pointer 构造 view 的简写）。
+  `PassDesc::depth_view = depthViewOf(other)`（`depthViewOf()` 是由持有 target 的 `intrusive_ptr` 构造 view 的简写，view 保活它）。
   **样本数也是目标的属性**：`setSamples(n)`（默认 1，0 当 1）—— 离屏目标会自建多重采样图并把**颜色**
   解析成一张单采样图，那张图就是它的彩色内容；上限问 `capabilities().limits.max_samples`，用法与三条限制见 §3.20。
 - `BuiltinPipeline::build(engine, const BuiltinPipelineDesc&)` —— 配方层（结构选择只有一个：

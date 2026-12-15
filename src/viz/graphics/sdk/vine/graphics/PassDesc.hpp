@@ -87,7 +87,8 @@ struct VN_GRAPHICS_API PassDesc {
     /// A deferred-lit composite that tests forward content against the G-buffer's depth is what this states.
     /// Unset means the target's own depth, which is the ordinary case. The PASS states the edge because the pass
     /// is what draws; the engine applies the declaration to the target when the pass is registered (the target's
-    /// borrow is the mechanism a backend builds its framebuffer from).
+    /// borrow is the mechanism a backend builds its framebuffer from). An ENGAGED INVALID view is the explicit
+    /// statement "no borrowed depth" (it clears the mechanism the target had); the two are different statements.
     std::optional<DepthView> depth_view;
 
     /// What this pass READS, in declaration order: one entry per declaration, each naming one identity

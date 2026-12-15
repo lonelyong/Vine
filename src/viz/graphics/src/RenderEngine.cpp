@@ -615,7 +615,7 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
             // the layers it draws. A query that aims with this value asks about the picture the user is looking at.
             frame.presented_view.camera     = CameraSnapshot::of(*presenting->camera());
             frame.presented_view.layer_mask = presenting->layerMask();
-            Viewport viewport               = presenting->viewport();
+            Viewport viewport               = presenting->viewport().value_or(Viewport{});
             if (!viewport.isValid()) {
                 if (raw_ptr<RenderTarget> target = presenting->renderTarget(); target != nullptr) {
                     viewport = Viewport{ 0, 0, target->width(), target->height() };

@@ -148,9 +148,7 @@ FrameTable SessionShape::frameTable(std::span<const PassCost> answered) const
                 break;
             }
         }
-        if (pass->hasViewport()) {
-            row.viewport = pass->viewport();
-        }
+        row.viewport    = pass->viewport();
         row.depth_range = pass->depthRange();
         table.passes.push_back(std::move(row));
     }

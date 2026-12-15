@@ -437,10 +437,9 @@ void SessionShape::collectPictureShapeMismatches(CompileContext& context)
             width  = drawn_into->width();
             height = drawn_into->height();
         }
-        if (pass->hasViewport()) {
-            const Viewport viewport = pass->viewport();
-            width                   = viewport.width;
-            height                  = viewport.height;
+        if (const std::optional<Viewport> viewport = pass->viewport(); viewport.has_value()) {
+            width  = viewport->width;
+            height = viewport->height;
         }
         if (width <= 0 || height <= 0) {
             continue;

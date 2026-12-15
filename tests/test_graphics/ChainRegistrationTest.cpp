@@ -337,8 +337,9 @@ TEST(ChainRegistrationTest, AHostRegistersAThirdOverlayWithoutTouchingTheChain)
     EXPECT_EQ(laid_out_width, 800);
     EXPECT_EQ(laid_out_height, 600);
     EXPECT_DOUBLE_EQ(laid_out_ratio, 2.0);
-    EXPECT_EQ(hud_pass->viewport().width, corner->boxViewport().width) << "the layout's answer is the pass' rectangle";
-    EXPECT_EQ(hud_pass->viewport().height, corner->boxViewport().height) << "the layout's answer is the pass' rectangle";
+    ASSERT_TRUE(hud_pass->viewport().has_value());
+    EXPECT_EQ(hud_pass->viewport()->width, corner->boxViewport().width) << "the layout's answer is the pass' rectangle";
+    EXPECT_EQ(hud_pass->viewport()->height, corner->boxViewport().height) << "the layout's answer is the pass' rectangle";
 
     chain = nullptr;
     EXPECT_EQ(engine->passCount(), 0u) << "the host's overlay left with the same chain";

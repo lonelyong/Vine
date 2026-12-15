@@ -135,13 +135,18 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
     }
 
     /**
-     * @brief Gets the depth image this pass draws against.
+     * @brief Gets the depth image this pass draws against, when it states one.
      *
-     * @return The view stated by `PassDesc::depth_view`, or an invalid view when the pass uses its target's own depth.
+     * @details
+     * - THE DECLARATION'S OWN VALUE: nullopt when the pass states no depth view (its target's own depth / no
+     *   statement); an engaged view is the statement the pass made, including an invalid one ("draw no borrowed
+     *   depth", see DepthView).
+     *
+     * @return The stated view, or nullopt when the pass states none.
      */
-    [[nodiscard]] DepthView depthView() const
+    [[nodiscard]] std::optional<DepthView> depthView() const noexcept
     {
-        return desc_.depth_view.value_or(DepthView{});
+        return desc_.depth_view;
     }
 
     /**
@@ -242,23 +247,17 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
     }
 
     /**
-     * @brief Returns whether a sub-viewport is configured for this pass.
+     * @brief Gets the draw viewport this pass states, when it states one.
      *
-     * @return True when the pass draws into a stated rectangle.
-     */
-    [[nodiscard]] bool hasViewport() const noexcept
-    {
-        return desc_.viewport.has_value();
-    }
-
-    /**
-     * @brief Gets the configured draw viewport.
+     * @details
+     * - ABSENCE IS ABSENCE: nullopt means the pass draws into the whole target (not a default rectangle),
+     *   matching `PassDesc::viewport` and `depthRange()`.
      *
-     * @return The draw rectangle in device pixels; only meaningful when hasViewport() is true.
+     * @return The draw rectangle in device pixels, or nullopt when the pass covers the whole target.
      */
-    [[nodiscard]] Viewport viewport() const noexcept
+    [[nodiscard]] std::optional<Viewport> viewport() const noexcept
     {
-        return desc_.viewport.value_or(Viewport{});
+        return desc_.viewport;
     }
 
     /**
@@ -473,7 +472,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      */
     void execute(raw_ptr<Scene> scene, raw_ptr<RenderBackend> backend, raw_ptr<PresentTarget> present_to = nullptr);
 
-  protected:
+  private:
     /**
      * @brief Fills this pass' own facts (target, viewport, clear, state) into @p out.
      *
@@ -495,17 +494,16 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      * - ABSENCE comes back as `nullopt` in two cases that mean the same thing: the pass stated no policy (and its
      *   kind is Fullscreen, which composites over what is there), or it stated the one policy that announces nothing
      *   (see AttachmentPolicy::statesAnything). A Scene pass that states nothing announces the default clear.
-     * - PROTECTED BECAUSE THE NODE'S OWN DESCRIPTION USES IT TOO (see describe / writesTarget): the two kinds answer
-     *   "does this pass clear, and how" from this one rule.
+     * - PRIVATE BECAUSE THE NODE'S OWN DESCRIPTION USES IT TOO (see describe / writesTarget): the two kinds answer
+     *   "does this pass clear, and how" from this one rule; a final class has no subclass surface.
      *
      * @return The policy, or nullopt when this pass clears nothing and states no per-attachment op.
      */
     [[nodiscard]] std::optional<AttachmentPolicy> attachmentPolicy() const;
 
     /// The declaration this pass IS: one storage for every fact the pass states.
-    PassDesc desc_; 
+    PassDesc desc_;
 
-  private:
     friend struct detail::PassNode;
 
     /**

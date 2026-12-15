@@ -39,7 +39,7 @@ void RenderPass::adoptDesc(PassDesc desc)
     // refuses a conflicting view and adopts the rest). An INVALID view is the stated form of "no borrowed depth"
     // and clears the mechanism it set (the old `PassDesc::depth_view = {}` contract).
     if (desc_.target.target() != nullptr && desc_.depth_view.has_value()) {
-        const DepthView view = depthView();
+        const DepthView& view = *desc_.depth_view;
         if (view.layer() == 0) {
             desc_.target.target()->shareDepth(view);
         }

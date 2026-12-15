@@ -4667,3 +4667,22 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 21u -> 22u: no layout or vtable slot moved, the frozen declaration text
   did; baseline line appended.
 - **Tests**: `test_graphics` / `test_vk` green; static gates green (`backend_abi` 22u, `header_symbols`).
+
+## 2026-12-15 - the pass node's absence is optional, and a final class has no protected surface
+
+- **What was wrong**: `RenderPass` is `final` (one node type whose `DrawKind` selects the reading), yet it still
+  exposed `protected` `fillPassFacts` / `attachmentPolicy` / `desc_` - a subclass surface that cannot exist (`G12`).
+  And each optional declaration fact was answered as a default value beside a boolean (`hasViewport()` +
+  `viewport()` returning `Viewport{}`; `depthView()` returning an invalid `DepthView` for both "no statement" and an
+  engaged invalid view), unlike `depthRange()` and the just-changed `RenderTarget::producerViewProjection()`.
+- **What landed**: `RenderPass::viewport()` returns `std::optional<Viewport>` (`hasViewport()` deleted);
+  `RenderPass::depthView()` returns `std::optional<DepthView>` (exactly the declaration's own value, so an engaged
+  invalid view - the explicit "no borrowed depth" statement - stays distinguishable from unset). Callers migrated:
+  `EngineCompile`, `SessionShape`, `RenderEngine`, tests. The protected block is private; the `attachmentPolicy`
+  doc says why (the node's own describe/writesTarget read it).
+- **Docs**: `PassDesc::depth_view`'s comment states the engaged-invalid meaning; the guide's `depthViewOf()` sentence
+  now says it takes an owning `intrusive_ptr` (it was wrong about a raw pointer).
+- **ABI**: unchanged at 22u (no data member or virtual moved; the ABI gate hashes layout, not non-virtual accessors).
+- **Tests**: new witness assertion in `RenderPassTest.ViewportObjectDefaultsAndRoundTrip` (`depthView()` absence);
+  updated `ViewportObjectDefaultsAndRoundTrip`, `RenderAreaTest`, `ChainRegistrationTest`, `GraphicsTest` and
+  `DepthViewTest`; `test_graphics` / `test_vk` green.

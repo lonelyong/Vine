@@ -6000,7 +6000,7 @@ TEST(SceneViewViewportTest, ADefaultBuildIsTheBehaviourBeforeAnyOptions)
     // A full viewport is what "no viewport" already means: the pass is left without one, so the default path is
     // byte-for-byte the chain it was before viewports existed.
     ASSERT_NE(pipeline->presentingPass(), nullptr);
-    EXPECT_FALSE(pipeline->presentingPass()->hasViewport());
+    EXPECT_FALSE(pipeline->presentingPass()->viewport().has_value());
 }
 
 TEST(SceneViewViewportTest, TheBuildOptionsDecideWhichOverlayPassesExist)
@@ -6512,14 +6512,15 @@ TEST(SceneViewViewportTest, TheAreaSizeDrivesAspectAndLayoutSteps)
     // sub-rectangle states one on the pass itself, in device pixels (RenderPass::setViewport).
     RenderPass* const window = pipeline->presentingPass();
     ASSERT_NE(window, nullptr);
-    EXPECT_FALSE(window->hasViewport());
+    EXPECT_FALSE(window->viewport().has_value());
 
     // The overlays land inside the AREA (they anchor to the corner of their area, in device pixels).
     ASSERT_NE(obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
-    const Viewport readout = pipeline->pass(BuiltinPipeline::kStatsRole)->viewport();
-    EXPECT_GT(readout.width, 0);
-    EXPECT_LE(readout.x + readout.width, 1280 * 2);
-    EXPECT_LE(readout.y + readout.height, 720 * 2);
+    const std::optional<Viewport> readout = pipeline->pass(BuiltinPipeline::kStatsRole)->viewport();
+    ASSERT_TRUE(readout.has_value());
+    EXPECT_GT(readout->width, 0);
+    EXPECT_LE(readout->x + readout->width, 1280 * 2);
+    EXPECT_LE(readout->y + readout->height, 720 * 2);
 
     // Geometry is not recipe: no rebuild happened, the very same chain is still there and nothing was
     // re-registered (whatever the recipe's pass count is, it did not change).
@@ -6634,10 +6635,11 @@ TEST(SceneViewViewportTest, TheOverlayBoxSitsInTheAreaCorner)
 
     // The default gizmo still sits in the bottom-left corner of the surface with its 16 px margin: a full
     // viewport must not move anything.
-    const Viewport box = pipeline->pass(BuiltinPipeline::kGizmoRole)->viewport();
-    EXPECT_EQ(box.x, 16);
-    EXPECT_EQ(box.y, 300 - 16 - kAxisGizmoBoxSize);
-    EXPECT_EQ(box.width, kAxisGizmoBoxSize);
+    const std::optional<Viewport> box = pipeline->pass(BuiltinPipeline::kGizmoRole)->viewport();
+    ASSERT_TRUE(box.has_value());
+    EXPECT_EQ(box->x, 16);
+    EXPECT_EQ(box->y, 300 - 16 - kAxisGizmoBoxSize);
+    EXPECT_EQ(box->width, kAxisGizmoBoxSize);
 }
 
 // 应用自己上屏时，视图**不被建链** —— 那条"表里有声明就不建自己的链"的规则归渲染控件（SurfaceWindow::init 先看
@@ -6983,8 +6985,8 @@ TEST(RenderPassTest, ViewportObjectDefaultsAndRoundTrip)
     desc.viewport = Viewport{ 4, 5, 96, 96 };
     RenderPass pass;
     vn::graphics::detail::PassNode::adopt(pass, std::move(desc));
-    ASSERT_TRUE(pass.hasViewport());
-    const Viewport vp = pass.viewport();
+    ASSERT_TRUE(pass.viewport().has_value());
+    const Viewport vp = *pass.viewport();
     EXPECT_EQ(vp.x, 4);
     EXPECT_EQ(vp.y, 5);
     EXPECT_EQ(vp.width, 96);
@@ -6994,7 +6996,8 @@ TEST(RenderPassTest, ViewportObjectDefaultsAndRoundTrip)
     PassDesc cleared = pass.declaration();
     cleared.viewport.reset();
     vn::graphics::detail::PassNode::adopt(pass, std::move(cleared));
-    EXPECT_FALSE(pass.hasViewport());
+    EXPECT_FALSE(pass.viewport().has_value());
+    EXPECT_FALSE(pass.depthView().has_value()) << "an unstated depth view is absence, not a default DepthView";
 }
 
 TEST(RenderEngineTest, ResizeDoesNotManagePassLayout)
@@ -7024,8 +7027,8 @@ TEST(RenderEngineTest, ResizeDoesNotManagePassLayout)
     // The pass's viewport and the target size are untouched by the engine.
     EXPECT_EQ(target->width(), 320);
     EXPECT_EQ(target->height(), 180);
-    ASSERT_TRUE(pass->hasViewport());
-    const Viewport vp = pass->viewport();
+    ASSERT_TRUE(pass->viewport().has_value());
+    const Viewport vp = *pass->viewport();
     EXPECT_EQ(vp.x, 10);
     EXPECT_EQ(vp.y, 20);
     EXPECT_EQ(vp.width, 100);
@@ -9248,8 +9251,9 @@ TEST(DepthViewTest, APassStatesTheDepthEdgeAndItsTargetGetsTheMechanism)
     desc.depth_view = depthViewOf(lender);
     const auto pass = vn::test::applyPassForTest(*engine, desc);
     ASSERT_NE(pass, nullptr);
-    EXPECT_TRUE(pass->depthView().isValid());
-    EXPECT_EQ(pass->depthView().target(), lender.get());
+    ASSERT_TRUE(pass->depthView().has_value());
+    EXPECT_TRUE(pass->depthView()->isValid());
+    EXPECT_EQ(pass->depthView()->target(), lender.get());
     EXPECT_EQ(drawn_into->depthSource(), lender.get()) << "the pass' declaration reached the target's mechanism";
 
     // Moving the pass to another target carries the edge with it; the target it left keeps what it was told (a
@@ -9265,7 +9269,8 @@ TEST(DepthViewTest, APassStatesTheDepthEdgeAndItsTargetGetsTheMechanism)
     // (An INVALID view is the stated form of "no borrowed depth"; a declaration that states nothing at all leaves
     // another pass' edge alone - see RenderPass::adoptDesc.)
     vn::test::updatePassForTest(*engine, pass, [](PassDesc& stated) { stated.depth_view = DepthView{}; });
-    EXPECT_FALSE(pass->depthView().isValid());
+    ASSERT_TRUE(pass->depthView().has_value()) << "an explicit invalid view is still a stated view";
+    EXPECT_FALSE(pass->depthView()->isValid());
     EXPECT_FALSE(moved->sharedDepth().isValid()) << "clearing the declaration clears the mechanism it set";
 }
 
@@ -9297,7 +9302,7 @@ TEST(DepthViewTest, ALayeredDepthViewIsRefusedRatherThanPointingAtTheWholeImage)
 
     const auto pass = vn::test::applyPassForTest(*engine, desc);
     ASSERT_NE(pass, nullptr);
-    EXPECT_FALSE(pass->depthView().isValid()) << "the declaration is refused, not stored";
+    EXPECT_FALSE(pass->depthView().has_value()) << "the declaration is refused, not stored";
     EXPECT_FALSE(target->sharedDepth().isValid()) << "and nothing was applied to the target";
     EXPECT_EQ(engine->diagnosticCount(), 1U) << "the refusal is said once";
 
@@ -9336,7 +9341,8 @@ TEST(DepthViewTest, TwoDifferentDepthViewsForOneTargetAreRefusedOnce)
     agrees.depth_view   = depthViewOf(first);
     const auto accepted = vn::test::applyPassForTest(*engine, agrees);
     ASSERT_NE(accepted, nullptr);
-    EXPECT_TRUE(accepted->depthView().isValid());
+    ASSERT_TRUE(accepted->depthView().has_value());
+    EXPECT_TRUE(accepted->depthView()->isValid());
     EXPECT_EQ(drawn_into->depthSource(), first.get());
     EXPECT_EQ(engine->diagnosticCount(), 0U) << "the first declaration is not a conflict";
 
@@ -9344,7 +9350,7 @@ TEST(DepthViewTest, TwoDifferentDepthViewsForOneTargetAreRefusedOnce)
     disagrees.depth_view = depthViewOf(second);
     const auto refused   = vn::test::applyPassForTest(*engine, disagrees);
     ASSERT_NE(refused, nullptr);
-    EXPECT_FALSE(refused->depthView().isValid()) << "the conflicting declaration is refused";
+    EXPECT_FALSE(refused->depthView().has_value()) << "the conflicting declaration is refused";
     EXPECT_EQ(drawn_into->depthSource(), first.get()) << "the first one stands";
     EXPECT_EQ(engine->diagnosticCount(), 1U) << "the conflict is said once";
 
@@ -9355,7 +9361,8 @@ TEST(DepthViewTest, TwoDifferentDepthViewsForOneTargetAreRefusedOnce)
     // A pass that agrees with what the target already has is accepted silently.
     const auto agreeing = vn::test::applyPassForTest(*engine, agrees);
     ASSERT_NE(agreeing, nullptr);
-    EXPECT_TRUE(agreeing->depthView().isValid());
+    ASSERT_TRUE(agreeing->depthView().has_value());
+    EXPECT_TRUE(agreeing->depthView()->isValid());
     EXPECT_EQ(engine->diagnosticCount(), 1U);
 }
 
@@ -10144,8 +10151,8 @@ TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
     EXPECT_EQ(gbuffer->width(), 1600);
     EXPECT_EQ(gbuffer->height(), 1200);
 
-    ASSERT_TRUE(gizmo_pass->hasViewport());
-    const Viewport gizmo_rect = gizmo_pass->viewport();
+    ASSERT_TRUE(gizmo_pass->viewport().has_value());
+    const Viewport gizmo_rect = *gizmo_pass->viewport();
     EXPECT_EQ(gizmo_rect.width, 128) << "the box is stated in device pixels and must not be scaled twice";
     EXPECT_EQ(gizmo_rect.x, 16);
     EXPECT_EQ(gizmo_rect.y, 600 * 2 - 16 - 128) << "anchored on the LOGICAL surface (600), ratio applied once";
@@ -10198,12 +10205,13 @@ TEST(PassChainTest, ARefusedSurfaceChangeStatesNothing)
     ASSERT_TRUE(chain->restate(fixed).applied());
     const vn::raw_ptr<RenderPass> overlay_pass = chain->pass(u8"overlay");
     ASSERT_NE(overlay_pass, nullptr);
-    ASSERT_TRUE(overlay_pass->hasViewport());
-    EXPECT_EQ(overlay_pass->viewport().width, 100) << "the refused surface change is not published by a later apply()";
+    ASSERT_TRUE(overlay_pass->viewport().has_value());
+    EXPECT_EQ(overlay_pass->viewport()->width, 100) << "the refused surface change is not published by a later apply()";
 
     // ...and a resize the engine DOES take states the layout (the refusal above was about the plan, not about resize).
     chain->resize(800, 600, 1.0);
-    EXPECT_EQ(overlay_pass->viewport().width, 400) << "the accepted surface change is exactly one statement";
+    ASSERT_TRUE(overlay_pass->viewport().has_value());
+    EXPECT_EQ(overlay_pass->viewport()->width, 400) << "the accepted surface change is exactly one statement";
 }
 
 // ============ HUD passes (top / overlay content) ============

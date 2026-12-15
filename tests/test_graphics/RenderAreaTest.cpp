@@ -372,7 +372,8 @@ TEST(RenderAreaTest, TheAreaOwnsTheSizeAndTheViewReadsIt)
     EXPECT_EQ(view->areaHeight(), 600);
     EXPECT_EQ(view->surfacePixelRatio(), 2.0);
     EXPECT_NEAR(view->camera()->aspect(), 800.0 / 600.0, 1e-9) << "the camera is shaped for the area";
-    EXPECT_FALSE(surface->presentingPass()->hasViewport()) << "a full-area picture is what a pass without a viewport already means";
+    EXPECT_FALSE(surface->presentingPass()->viewport().has_value())
+        << "a full-area picture is what a pass without a viewport already means";
 
     // State the size before anything is presented: the view that comes later is laid out with it at once. A second
     // WINDOW is a second engine (see RenderEngine::createArea), which is what this half uses.
