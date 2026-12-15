@@ -4768,3 +4768,17 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 26u -> 27u (`Camera` layout moved: `view_` removed, `center_` renamed
   `target_`; baseline line appended).
 - **Tests**: `test_graphics` / `test_vk` green; all static gates green (`backend_abi` 27u).
+
+## 2026-12-15 - a camera's aspect is a projection parameter and is refused when invalid
+
+- **What was wrong**: `Camera::setAspect` silently ignored a non-positive shape (and did not even reject
+  `+infinity`, which passed `aspect > 0` and collapsed the horizontal projection scale to zero), while
+  `setPerspective`, `setOrthographic` and `lookAt` refused every state their operation cannot represent.
+  `Node::setOpacity` and two docs cited `setAspect` as the precedent for clamping.
+- **What landed**: `setAspect(double)` is no longer `noexcept` and throws `std::invalid_argument` for a
+  non-finite or non-positive shape, storing nothing (C7's domain rule); the in-tree callers (`SceneView`,
+  `FpsOverlay`, `AxisGizmo`) already pass positive shapes (the first two guard non-positive sizes). Updated
+  the Camera docs, navigation C7 / T12, scene F7, module guide and the Node opacity comment.
+- **ABI**: unchanged at 27u (no layout moved; a non-virtual declaration changed only).
+- **Tests**: new `CameraTest.AnAspectThatCannotExistIsRefusedInsteadOfStretchingThePicture`; `test_graphics` /
+  `test_vk` green; all static gates green.

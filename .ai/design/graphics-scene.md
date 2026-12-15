@@ -142,7 +142,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | # | Fact | Rule |
 |---|---|---|
 | F6 | Visibility | `isVisible` is a hard gate: an invisible subtree leaves collection, picking and the scene box. |
-| F7 | Opacity | The MAGNITUDE: scene × every ancestor × itself. Every setter clamps to [0,1] (`Node::setOpacity` / `Scene::setOpacity`, the `setAspect` precedent), so the product cannot leave the range or flip sign; a subtree that multiplies to **0** emits no command and answers no ray. Material alpha (its factor and its base map's) is a second magnitude and the material's `alphaMode` says how the product is used, so classification reads both - see `graphics-material.md` §2.7 and `DrawItem::isTransparent`. |
+| F7 | Opacity | The MAGNITUDE: scene × every ancestor × itself. Every setter clamps to [0,1] (`Node::setOpacity` / `Scene::setOpacity`), so the product cannot leave the range or flip sign; a subtree that multiplies to **0** emits no command and answers no ray. Material alpha (its factor and its base map's) is a second magnitude and the material's `alphaMode` says how the product is used, so classification reads both - see `graphics-material.md` §2.7 and `DrawItem::isTransparent`. |
 | F8 | Layers | Nearest declaration wins; `clearLayers()` restores inheritance; default `kDefaultLayer`. |
 | F9 | drawOrder | Nearest declaration wins; the outer sort key within a pass (higher = drawn later). |
 | F10 | material / program | Primitive > geometry-level default > nearest `StateNode` > pass. |

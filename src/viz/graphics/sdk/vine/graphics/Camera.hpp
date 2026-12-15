@@ -139,11 +139,17 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
      *   every geometry change). Read it back rather than keeping a second copy: a camera whose aspect
      *   disagrees with the picture it is drawn into projects a stretched picture, and the engine reports
      *   that while compiling the frame.
+     * - A SHAPE THAT CANNOT EXIST IS REFUSED, NOT STORED (`G4`, the rule setPerspective states): width / height
+     *   must be finite and positive - zero divides the horizontal scale by zero, a negative shape flips the
+     *   picture, NaN poisons every projection built from it, and +infinity collapses the horizontal scale to
+     *   zero. A refused call changes NOTHING.
      *
-     * @param aspect Width / height of the picture; a non-positive value is ignored (1.0 is the state a
-     *               camera is born with, which is right for the square pictures a headless test draws).
+     * @param aspect Width / height of the picture (finite and > 0); 1.0 is the state a camera is born with,
+     *               which is right for the square pictures a headless test draws.
+     *
+     * @throws std::invalid_argument when @p aspect is not finite or not positive.
      */
-    void setAspect(double aspect) noexcept;
+    void setAspect(double aspect);
 
     /** @brief Makes this an orthographic camera with the given window.
      *

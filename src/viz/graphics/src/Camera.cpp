@@ -207,11 +207,15 @@ double Camera::aspect() const
     return aspect_;
 }
 
-void Camera::setAspect(double aspect) noexcept
+void Camera::setAspect(double aspect)
 {
-    if (aspect > 0.0) {
-        aspect_ = aspect;
+    // THE SAME RULE AS setPerspective (`G4`): a shape the projection cannot be built with is refused, not stored.
+    // Zero divides the horizontal scale, a negative value flips the picture, NaN poisons every projection built
+    // from it, and +infinity collapses the x scale to zero; the shape in force stays when a call is refused.
+    if (!(aspect > 0.0) || !std::isfinite(aspect)) {
+        throw std::invalid_argument("Camera: the aspect ratio must be finite and positive");
     }
+    aspect_ = aspect;
 }
 
 Mat4d Camera::projectionMatrix() const

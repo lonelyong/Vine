@@ -1220,11 +1220,6 @@ TEST(CameraTest, TheProjectionIsBuiltForTheCamerasOwnShape)
     EXPECT_NEAR(wide.element(0, 0), square.element(0, 0) / 2.0, 1e-9) << "twice as wide a picture halves the world's x scale";
     EXPECT_NEAR(wide.element(1, 1), square.element(1, 1), 1e-9) << "the vertical fov belongs to the camera";
 
-    // A non-positive shape is ignored rather than stored: NaN would poison every projection built from it.
-    cam.setAspect(0.0);
-    cam.setAspect(-3.0);
-    EXPECT_DOUBLE_EQ(cam.aspect(), 2.0) << "the last GOOD shape stays in force";
-
     // An ORTHOGRAPHIC camera is not fitted to a shape at all: its window already IS one (the shadow-map and the
     // tiled-window case), so the aspect is not folded in.
     Camera ortho;
@@ -1232,6 +1227,26 @@ TEST(CameraTest, TheProjectionIsBuiltForTheCamerasOwnShape)
     const Mat4d square_window = ortho.projectionMatrix();
     ortho.setAspect(16.0 / 9.0);
     EXPECT_TRUE(square_window.isEqual(ortho.projectionMatrix(), 1e-12)) << "an orthographic window carries its own shape, whatever the camera's aspect says";
+}
+
+TEST(CameraTest, AnAspectThatCannotExistIsRefusedInsteadOfStretchingThePicture)
+{
+    // A shape the projection cannot be built with is refused, not stored: zero divides the horizontal scale by
+    // zero, a negative shape flips the picture, NaN poisons every projection built from it, and +infinity
+    // collapses the horizontal scale to zero. A refused call changes NOTHING.
+    Camera cam;
+    cam.setPerspective(60.0, 0.1, 100.0);
+    cam.setAspect(2.0);
+    const Mat4d before = cam.projectionMatrix();
+
+    EXPECT_THROW(cam.setAspect(0.0), std::invalid_argument) << "zero divides the horizontal scale";
+    EXPECT_THROW(cam.setAspect(-3.0), std::invalid_argument) << "a negative shape flips the picture";
+    EXPECT_THROW(cam.setAspect(std::nan("")), std::invalid_argument) << "a non-finite shape lies in no range";
+    EXPECT_THROW(cam.setAspect(std::numeric_limits<double>::infinity()), std::invalid_argument)
+        << "an infinite shape collapses the horizontal scale";
+
+    EXPECT_DOUBLE_EQ(cam.aspect(), 2.0) << "the last GOOD shape stays in force";
+    EXPECT_TRUE(before.isEqual(cam.projectionMatrix(), 1e-12)) << "a refused shape changed nothing";
 }
 
 TEST(CameraTest, AProjectionThatCannotExistIsRefusedInsteadOfDrawn)

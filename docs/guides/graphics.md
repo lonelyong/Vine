@@ -70,7 +70,7 @@ engine.setDevice(backend);
 | 属性 | 规则 |
 | --- | --- |
 | 变换 | **相乘**；折好的结果烘焙进 `DrawItem::model_matrix` |
-| `opacity` | **相乘**：scene × 各层祖先 × 自身。每个 setter 都夹取到 `[0, 1]`（`Node::setOpacity` / `Scene::setOpacity`，与 `setAspect` 同一先例），所以乘积不会越界也不会因两个负值相乘翻回正值；**折出 0 的子树不产生命令、也不被拾取**。它是透明度的**幅度**：材质的 alpha 模式决定它怎么用（Opaque 只用它、Mask 把它当阈值、Blend 乘上材质与贴图的 alpha 当输出 alpha），排序与混合开关读**同一个**分类（`DrawItem::isTransparent`） |
+| `opacity` | **相乘**：scene × 各层祖先 × 自身。每个 setter 都夹取到 `[0, 1]`（`Node::setOpacity` / `Scene::setOpacity`），所以乘积不会越界也不会因两个负值相乘翻回正值；**折出 0 的子树不产生命令、也不被拾取**。它是透明度的**幅度**：材质的 alpha 模式决定它怎么用（Opaque 只用它、Mask 把它当阈值、Blend 乘上材质与贴图的 alpha 当输出 alpha），排序与混合开关读**同一个**分类（`DrawItem::isTransparent`） |
 | 渲染状态（blend / depth / cull / polygon） | **最深者覆盖**（折叠进 `DrawItem::authored_state`，**每项 optional**：没有 StateNode 说过某一项，那它在这里就是"没人说"，而不是"设成了默认值"） |
 | 拓扑 | **不是状态**：每条 `Primitive` 自己说（数据事实，见 §3.21）；`RenderPass` 的 `topology` 可以把整片当点/线看，覆盖值由 `resolveRenderState` 报 `Pass` |
 | material / program | **图元**自己的优先 → `Geometry` 的几何级默认 → 最近的祖先 `StateNode` |
@@ -176,7 +176,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 - `Camera` —— 观看（eye / target / up）+ 投影**参数**（fov / near / far、类型、正交盒）**与画面的形状**：
   `lookAt()`、`setPerspective(fov, near, far)`、`setOrthographic(...)`、
   `setAspect(w / h)` / `aspect()`、`projectionMatrix()`（**每次现算**）、`screenToWorldRay(pos)`。
-  **参数造不出矩阵时会抛 `std::invalid_argument`**（2026-12-03 起）：fov 严格在 (0, 180) 度、`0 < near < far`；
+  **参数造不出矩阵时会抛 `std::invalid_argument`**（2026-12-03 起）：画面形状 `aspect` 必须有限且大于 0；fov 严格在 (0, 180) 度、`0 < near < far`；
   正交窗口必须有宽高、深度两端不能重合（**镜像窗口与 `near = 0` 是合法的**，平行画面没有眼睛）；`lookAt` 要求
   有限值、eye ≠ target、up 长度非 0。被拒的调用**什么都不改**，相机保持上一次的投影与机位；up 的**长度不参与**
   视图（`(0, 1e-12, 0)` 就是 `(0, 1, 0)`）。
