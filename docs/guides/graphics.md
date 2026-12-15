@@ -223,9 +223,9 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 - **顺序用阶段说**（`PassStage` + `passStageOrder`）：阴影深度、几何、效果、着色、透明、
   呈现、HUD、预览各占一个档位，效果按"我在谁之前"进入，不去抢别人的魔数。
 - `RenderBackend` —— **三面一体的聚合**（工厂返回、引擎收、测试双实现，2026-10-11 S10a 起）：整帧 `executeFrame()`
-  在 `RenderFrameExecutor` 那面，**窗口是可选的另一半** → `RenderDevice::createSurfaceTarget(handle, why)` 交出一把
-  `WindowPresentTarget`（`PresentTarget` + 窗口自己的两个问题：句柄重公告、读回句柄；尺寸跟随与 `present()` 在基类
-  `PresentTarget` 上）。**句柄带 API 标签**（`NativeWindowHandle` = 值 + `NativeApi`），后端只服务自己认得的
+  在 `RenderFrameExecutor` 那面，**窗口是可选的另一半** → `RenderDevice::createSurfaceTarget(handle)` 交出一个
+  `SurfaceTargetResult`（状态 + 借用的 `WindowPresentTarget`：`PresentTarget` + 窗口自己的两个问题：句柄重公告、
+  读回句柄；尺寸跟随与 `present()` 在基类 `PresentTarget` 上）。**句柄带 API 标签**（`NativeWindowHandle` = 值 + `NativeApi`），后端只服务自己认得的
   API（xcb / Xlib / Win32），不猜。**帧只认基类** —— `executeFrame(frame, present_to)` 与 `RenderPass::execute(..., present_to)` 收
   `PresentTarget*`，所以"呈递端"不必是窗口（编码器 / 网络出口是另一个实现）；只画离屏的设备**继承默认答案**
   （`NoPresentation`，一个呈现端都不实现）；`RenderDevice` 还有能力（`capabilities()`，含 `presentation`）、资源公告与诊断。
@@ -365,11 +365,10 @@ engine->setDevice(RenderBackendRegistry::instance().create(u8"vk"));  // 需插�
 // 区**只能由引擎造**（`RenderEngine::createArea`）：一个引擎一块区，关系有主；第二次 createArea() 答 null 并报一次。
 auto area = engine->createArea();
 if (area == nullptr) { return false; }
-vn::graphics::SurfaceTargetResult why = vn::graphics::SurfaceTargetResult::Ok;
 // 句柄带 API 标签（`NativeWindowHandle`）：Qt 窗口 = Xcb / Win32，`windowing::createWindow()` 造的 = Xlib
-vn::raw_ptr<vn::graphics::WindowPresentTarget> target = engine->device()->createSurfaceTarget(window_handle, &why);
-if (target == nullptr) { return false; }  // 无呈现能力 / 服务不了这块 surface / 窗口已被占用（见 @p why）
-area->bindTarget(target);                 // 区持有目标对象；平台重建窗口 = target->setWindowHandle(new_handle)
+const vn::graphics::SurfaceTargetResult answer = engine->device()->createSurfaceTarget(window_handle);
+if (!answer.ok()) { return false; }       // 无呈现能力 / 服务不了这块 surface / 窗口已被占用（见 answer.status）
+area->bindTarget(answer.target);          // 区持有目标对象；平台重建窗口 = target->setWindowHandle(new_handle)
 area->resize(width, height, dpr);         // 帧上下文 + 目标（窗口那一半）+ 每个呈现的视图，一次说清
 
 // 设备**属于它的创建者**（RenderDevice::initialize）：引擎只借用，绝不 bring up / tear down —— 这正是两个引擎
@@ -1037,9 +1036,9 @@ if (!surface->hasPresentation()) {
 
 // 窗口那一半由**设备**造（S10a）：句柄是造目标时的输入（值 + API 标签），区收的是那把目标对象（借用）；设备"不呈现"就答
 // NoPresentation，窗口已被占用就答 WindowOccupied（各有一句话），宿主照着 failAttach。
-vn::graphics::SurfaceTargetResult why = vn::graphics::SurfaceTargetResult::Ok;
-if (vn::raw_ptr<vn::graphics::WindowPresentTarget> target = device->createSurfaceTarget(handle, &why)) {
-    surface->bindTarget(target);
+const vn::graphics::SurfaceTargetResult answer = device->createSurfaceTarget(handle);
+if (answer.ok()) {
+    surface->bindTarget(answer.target);
 }
 // 平台重建窗口：在**同一把目标**上重公告（设备、缓存与已编译管线都留），不是第二把目标
 surface->target()->setWindowHandle(new_handle);

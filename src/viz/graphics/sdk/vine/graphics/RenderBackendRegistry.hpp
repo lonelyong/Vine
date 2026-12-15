@@ -121,7 +121,7 @@ class VN_GRAPHICS_API RenderBackendFactory {
  * @details
  * - THE MACHINE ANSWER, so a host or a test gates on it instead of matching a sentence: the sentence travels on the
  *   registry's own diagnostic route (see RenderBackendRegistry::diagnostics), which is the same split the device's
- *   createSurfaceTarget uses - a reason out, the words on the channel.
+ *   createSurfaceTarget uses - the status is in the answer, the words on the channel.
  * - The refusals are not collapsed into one "failed": each says what has to be rebuilt or rewired, so a host can act
  *   on it without reading the message.
  */

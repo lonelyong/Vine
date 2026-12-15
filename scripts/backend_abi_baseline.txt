@@ -69,3 +69,10 @@
 #      `FieldUnusedByKind` refusal for `program` on a Scene pass is deleted because the field is now the Scene
 #      kind's override as well.
 15 577c1b3fc9844382950bf184711caa1e51b00d66ce21887d52a71fcad2ff401a
+# 16 - `RenderDevice::createSurfaceTarget` answers with ONE value (`SurfaceTargetResult`, carrying
+#      `SurfaceTargetStatus status` and a borrowed target) instead of returning the target and
+#      writing the reason through an optional `SurfaceTargetResult* why`. THE VIRTUAL'S SIGNATURE
+#      CHANGED and the old `SurfaceTargetResult` enum became `SurfaceTargetStatus` inside the new
+#      by-value answer, so a module compiled against 15 has a different vtable slot and reads a
+#      different return layout.
+16 b0b555362875e6cde4c41c4d8e3cbf6d84d86ffa7e800b249f53d631b34218dd

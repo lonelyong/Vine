@@ -113,8 +113,14 @@
  *      reads them from where the second pointer was. `RenderPass::programOverride()` became `program()` [drift-ok], and
  *      the `FieldUnusedByKind` refusal for `program` on a Scene pass is deleted because the field is now the
  *      Scene kind's override as well.
+ * 16u - `RenderDevice::createSurfaceTarget` answers with ONE value (`SurfaceTargetResult`, carrying
+ *      `SurfaceTargetStatus status` and a borrowed `raw_ptr<WindowPresentTarget> target`) instead of returning the
+ *      target and writing the reason through an optional `SurfaceTargetResult* why`. THE VIRTUAL'S SIGNATURE
+ *      CHANGED and the old `SurfaceTargetResult` enum became `SurfaceTargetStatus` inside the new by-value
+ *      answer, so a module compiled against 15u has a different vtable slot and reads a different return layout -
+ *      rebuild it. The status enum states `std::uint8_t` because it is part of the value that crosses the boundary.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 15u
+#define VN_RENDER_BACKEND_ABI_VERSION 16u
 
 VN_GRAPHICS_NS_BEGIN
 

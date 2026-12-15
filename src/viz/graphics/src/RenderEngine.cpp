@@ -237,8 +237,8 @@ bool RenderEngine::initialize()
     }
     // A device that brings up a window of its OWN (the host named none) is asked for that target here, once (see
     // detail::SurfaceLedger::attach): the frame path has to have something to present through, and the device is the
-    // party that knows whether it presents at all. A device that presents nothing answers nullptr with NoPresentation
-    // and NO report - a display-less device is a first-class state, and the frame path then presents nowhere.
+    // party that knows whether it presents at all. A device that presents nothing answers `NoPresentation` with no
+    // target and NO report - a display-less device is a first-class state, and the frame path then presents nowhere.
     surface_->attach(*device_);
     // A size announced before initialization (a host sizes its widget before it has a device) is NOT replayed here:
     // the first frame hands it to the target at its head (see frame), the same path every later size takes - one

@@ -76,6 +76,7 @@ using vn::graphics::ReadbackStatus;
 using vn::graphics::RenderTarget;
 using vn::graphics::RepairReason;
 using vn::graphics::SurfaceTargetResult;
+using vn::graphics::SurfaceTargetStatus;
 using vn::graphics::TargetAction;
 using vn::graphics::TargetDecision;
 using vn::graphics::TargetDesc;
@@ -4219,7 +4220,7 @@ void Device::releaseRenderTarget(RenderTarget* target)
     (void)impl->target_table.release(target);
 }
 
-vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why)
+vn::graphics::SurfaceTargetResult Device::createSurfaceTarget(const vn::windowing::NativeWindowHandle native_handle)
 {
     // A HOST VERB OWNS THE GATE (see Impl::body_gate): it appends to the device's window list, which every frame body
     // reads - so it waits for the frames in flight. Called from a frame body's thread it answers UnsupportedSurface
@@ -4227,21 +4228,12 @@ vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const
     const vn::graphics::FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
     if (!device_lock) {
         impl->report_host_reentry(u8"createSurfaceTarget()");
-        if (why != nullptr) {
-            *why = SurfaceTargetResult::UnsupportedSurface;
-        }
-        return nullptr;
+        return SurfaceTargetResult(SurfaceTargetStatus::UnsupportedSurface, nullptr);
     }
-    const auto answer = [why](const SurfaceTargetResult result) {
-        if (why != nullptr) {
-            *why = result;
-        }
-    };
 
-    // A DISPLAY-LESS DEVICE ANSWERS SILENTLY: that is a first-class state, not a failure (see SurfaceTargetResult).
+    // A DISPLAY-LESS DEVICE ANSWERS SILENTLY: that is a first-class state, not a failure (see SurfaceTargetStatus).
     if (impl->desc.presentation == DevicePresentation::None) {
-        answer(SurfaceTargetResult::NoPresentation);
-        return nullptr;
+        return SurfaceTargetResult(SurfaceTargetStatus::NoPresentation, nullptr);
     }
 
     // A HANDLE THAT NAMES NOTHING IS THE DEVICE'S OWN WINDOW on a Probe device (see DevicePresentation): created here
@@ -4250,25 +4242,23 @@ vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const
     vn::windowing::NativeWindowHandle window_handle = native_handle;
     if (!window_handle.isValid()) {
         if (impl->desc.presentation != DevicePresentation::Probe) {
-            answer(SurfaceTargetResult::UnsupportedSurface);
             if (impl->window_reports.handle_missing.shouldReport()) {
                 reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                                   DiagnosticCategory::UnsupportedRequest,
                                                   u8"vk.window.handle_missing",
                                                   u8"vk: DevicePresentation::Handle needs a valid native window handle; this device brings up none"));
             }
-            return nullptr;
+            return SurfaceTargetResult(SurfaceTargetStatus::UnsupportedSurface, nullptr);
         }
         vn::String why_window;
         if (!impl->ensureOwnWindow(&why_window)) {
-            answer(SurfaceTargetResult::UnsupportedSurface);
             if (impl->window_reports.own_window.shouldReport()) {
                 reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                                   DiagnosticCategory::UnsupportedRequest,
                                                   u8"vk.window.own_window_failed",
                                                   why_window.empty() ? vn::String(u8"vk: the device-owned window could not be brought up") : std::move(why_window)));
             }
-            return nullptr;
+            return SurfaceTargetResult(SurfaceTargetStatus::UnsupportedSurface, nullptr);
         }
         window_handle = impl->own_window->nativeHandle();
     }
@@ -4277,21 +4267,19 @@ vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const
         // creation input, so a valid handle here is a mode this device did not choose - refused by name, once, instead
         // of leaving the surface creation to fail with a message about a window nobody asked this device to serve.
         if (impl->own_window == nullptr || !(impl->own_window->nativeHandle() == window_handle)) {
-            answer(SurfaceTargetResult::UnsupportedSurface);
             if (impl->window_reports.foreign_window.shouldReport()) {
                 reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                                   DiagnosticCategory::UnsupportedRequest,
                                                   u8"vk.window.foreign_window",
                                                   u8"vk: this device owns its window (DevicePresentation::Probe); a host that brings its own states Handle"));
             }
-            return nullptr;
+            return SurfaceTargetResult(SurfaceTargetStatus::UnsupportedSurface, nullptr);
         }
     }
     for (const auto& surface : impl->surfaces) {
         if (surface->nativeHandle() == window_handle) {
             // THE ASK IS REFUSED, and the host already holds the target the first ask answered (see RenderDevice):
             // one window carries one live swapchain, so a second target would be a second owner of the same surface.
-            answer(SurfaceTargetResult::WindowOccupied);
             // AND THE HOST HAS TO HEAR IT: createSurfaceTarget promises that the two refusals which are not "this
             // device presents nothing" are said once per episode, and a host that asked has to learn why the picture
             // it expected never appears.
@@ -4301,7 +4289,7 @@ vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const
                                                   u8"vk.window.occupied",
                                                   u8"vk: this device already serves that window - one window carries one live swapchain, so the second ask hands out no target"));
             }
-            return nullptr;
+            return SurfaceTargetResult(SurfaceTargetStatus::WindowOccupied, nullptr);
         }
     }
 
@@ -4312,14 +4300,13 @@ vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const
         };
         vn::String reason;
         if (!target->attach(window_device, &reason)) {
-            answer(SurfaceTargetResult::UnsupportedSurface);
             if (impl->window_reports.attach.shouldReport()) {
                 reportDiagnostic(deviceDiagnostic(DiagnosticSeverity::Warning,
                                                   DiagnosticCategory::UnsupportedRequest,
                                                   u8"vk.window.attach_failed",
                                                   reason.empty() ? vn::String(u8"vk: the window target could not be created") : std::move(reason)));
             }
-            return nullptr;
+            return SurfaceTargetResult(SurfaceTargetStatus::UnsupportedSurface, nullptr);
         }
         impl->window_reports.attach.rearm(); // the surface and swapchain exist: this episode is over
         // A target accepted after initialize() still means this session presents.
@@ -4333,8 +4320,7 @@ vn::raw_ptr<vn::graphics::WindowPresentTarget> Device::createSurfaceTarget(const
     // A TARGET IS BEING HANDED OUT: every creation episode is over, so the next refusal is a new one (see
     // WindowReports).
     impl->window_reports.rearmCreation();
-    answer(SurfaceTargetResult::Ok);
-    return raw;
+    return SurfaceTargetResult(SurfaceTargetStatus::Ok, raw);
 }
 
 Capabilities Device::capabilities() const noexcept

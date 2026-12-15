@@ -1241,7 +1241,7 @@ and every cache has a witness a test can read.**
 | `readColorImage` / `readDepthImage` | readable as soon as it is drawn (guaranteed by `C1`) | F11 |
 | `setRenderTarget` / `releaseRenderTarget` | targets are held by the device; a release gives the slices back | F4 / F10 |
 | `releaseContent(...)` | leaves a hole by identity and fills it next frame | §2.5 |
-| `createSurfaceTarget(handle, why)` | one live target per window | F3 |
+| `createSurfaceTarget(handle)` | one `SurfaceTargetResult` (status + borrowed target); one live target per window | F3 |
 | `capabilities()` | reports only what is actually enabled | §2.8 |
 | `handles()` | the escape hatch's value (inside the plugin) | F15 |
 | `contentPipelines()` / `contentCacheCounters()` | the cost model's witnesses (pipeline count, ring / set) | §2.4 |

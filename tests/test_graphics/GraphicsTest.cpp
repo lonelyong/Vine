@@ -4384,20 +4384,14 @@ class MockBackend : public RenderBackend {
     /// How many targets were asked for (see createSurfaceTarget), and the one this double handed out.
     int target_creations = 0;
 
-    [[nodiscard]] vn::raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr) override
+    [[nodiscard]] SurfaceTargetResult createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle) override
     {
         ++target_creations;
         if (!has_surface) {
-            if (why != nullptr) {
-                *why = SurfaceTargetResult::NoPresentation; // a device that presents nothing answers silently.
-            }
-            return nullptr;
+            return SurfaceTargetResult(SurfaceTargetStatus::NoPresentation, nullptr); // a device that presents nothing answers silently.
         }
         surface_half.setWindowHandle(native_handle);
-        if (why != nullptr) {
-            *why = SurfaceTargetResult::Ok;
-        }
-        return &surface_half;
+        return SurfaceTargetResult(SurfaceTargetStatus::Ok, &surface_half);
     }
 
     /**

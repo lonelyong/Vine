@@ -25,7 +25,7 @@ VN_BACKEND_VK_NS_BEGIN
  * - THE PLATFORM SEAM. One file serves X11 (an xcb connection for `NativeApi::Xcb` handles and an Xlib display for
  *   `NativeApi::Xlib` handles, both reached with `dlopen` so the plugin keeps no build-time X dependency); Win32 serves
  *   `NativeApi::Win32` and needs no connection object. A platform this build does not serve answers false with a reason
- *   rather than pretending - the same honesty `SurfaceTargetResult::UnsupportedSurface` carries; a handle whose API this
+ *   rather than pretending - the same honesty `SurfaceTargetStatus::UnsupportedSurface` carries; a handle whose API this
  *   build does not serve is refused BY NAME, not reinterpreted (`windowing-design.md` 2.7 / 6.4).
  * - A CONNECTION IS OPENED ON FIRST USE, by the surface that needs it (see @ref createArea): a session that serves only
  *   a Qt host's xcb window never opens an Xlib display, and a Win32 session holds no connection at all. One rule for

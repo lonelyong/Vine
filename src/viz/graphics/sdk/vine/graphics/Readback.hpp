@@ -60,7 +60,8 @@ VN_GRAPHICS_NS_BEGIN
  * - WHY `Status` AND NOT `Result` (the spelling this carried while a readback answered with nothing but this code):
  *   the verbs return `ReadbackResult<T>` - the classification WITH the picture it classified - so the code is one
  *   member of that answer and is named for what it is (`G4`, `G6`; `FrameCallOutcome::Status` is the same rule, and
- *   `SurfaceTargetResult`, which carries no product of its own, keeps `Result`).
+ *   `SurfaceTargetStatus` is the same code inside `SurfaceTargetResult`; a verb with no product names its code
+ *   `*Result`, such as `BackendRegistrationResult`).
  * - It is a FAMILY-LEVEL name, not a member of the template: `ColorReadback` and `DepthReadback` are two
  *   instantiations of one answer, and a status nested in the template would have made them two incompatible types
  *   for one vocabulary.

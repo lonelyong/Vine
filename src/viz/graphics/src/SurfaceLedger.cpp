@@ -61,20 +61,19 @@ void SurfaceLedger::attach(RenderBackend& device)
 {
     // A device that brings up a window of its OWN (the host named none) is asked for that target here, once: the
     // frame path has to have something to present through, and the device is the party that knows whether it
-    // presents at all (see RenderDevice::createSurfaceTarget). A device that presents nothing answers nullptr with
-    // NoPresentation and NO report - a display-less device is a first-class state, and the frame path then presents
-    // nowhere. An AREA that holds one keeps it (a host that bound a target is never overridden); an engine with no
-    // area at all keeps the answer here, because its frames still have to name a target when the device presents
-    // through a window of its own.
+    // presents at all (see RenderDevice::createSurfaceTarget). A device that presents nothing answers
+    // `NoPresentation` with no target and NO report - a display-less device is a first-class state, and the frame
+    // path then presents nowhere. An AREA that holds one keeps it (a host that bound a target is never overridden);
+    // an engine with no area at all keeps the answer here, because its frames still have to name a target when the
+    // device presents through a window of its own.
     if (area_ != nullptr && !area_->hasTarget()) {
-        SurfaceTargetResult why = SurfaceTargetResult::Ok;
-        if (raw_ptr<WindowPresentTarget> own = device.createSurfaceTarget({}, &why); own != nullptr) {
-            area_->bindTarget(own);
+        const SurfaceTargetResult own = device.createSurfaceTarget({});
+        if (own.ok()) {
+            area_->bindTarget(own.target);
         }
     }
     else if (area_ == nullptr) {
-        SurfaceTargetResult why = SurfaceTargetResult::Ok;
-        own_target_             = device.createSurfaceTarget({}, &why);
+        own_target_ = device.createSurfaceTarget({}).target;
     }
 }
 

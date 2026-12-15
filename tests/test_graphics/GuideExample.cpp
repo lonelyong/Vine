@@ -150,10 +150,9 @@ bool guideHelloTriangle(vn::windowing::NativeWindowHandle window_handle, int wid
 
     auto area = engine->createArea();
     if (area == nullptr) { return false; }
-    vn::graphics::SurfaceTargetResult why = vn::graphics::SurfaceTargetResult::Ok;
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = engine->device()->createSurfaceTarget(window_handle, &why);
-    if (target == nullptr) { return false; }
-    area->bindTarget(target);
+    const vn::graphics::SurfaceTargetResult answer = engine->device()->createSurfaceTarget(window_handle);
+    if (!answer.ok()) { return false; }
+    area->bindTarget(answer.target);
     area->resize(width, height, dpr);
 
     if (!engine->device()->initialize()) { return false; }

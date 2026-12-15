@@ -163,21 +163,14 @@ class StubBackend : public vn::graphics::RenderBackend {
      *   was made for THIS window" is checkable without a GPU. A stub whose `presents_nothing` is set answers the way a display-less device does, without a
      *   report.
      */
-    [[nodiscard]] vn::raw_ptr<vn::graphics::WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle          native_handle,
-                                                                                     vn::graphics::SurfaceTargetResult* why = nullptr) override
+    [[nodiscard]] vn::graphics::SurfaceTargetResult createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle) override
     {
         ++target_calls;
         if (presents_nothing) {
-            if (why != nullptr) {
-                *why = vn::graphics::SurfaceTargetResult::NoPresentation;
-            }
-            return nullptr;
+            return vn::graphics::SurfaceTargetResult(vn::graphics::SurfaceTargetStatus::NoPresentation, nullptr);
         }
         surface_half.setWindowHandle(native_handle);
-        if (why != nullptr) {
-            *why = vn::graphics::SurfaceTargetResult::Ok;
-        }
-        return &surface_half;
+        return vn::graphics::SurfaceTargetResult(vn::graphics::SurfaceTargetStatus::Ok, &surface_half);
     }
 
   public:
@@ -1178,7 +1171,7 @@ TEST(RenderControlTest, TheControlAsksItsDeviceForTheTargetOfTheWindowItGot)
     EXPECT_GE(host.stub()->surface_half.presents.load(), 1);
 }
 
-// 造不出目标就是挂不上：设备"不呈现"的答案（SurfaceTargetResult::NoPresentation）变成控件的失败理由，
+// 造不出目标就是挂不上：设备"不呈现"的答案（SurfaceTargetStatus::NoPresentation）变成控件的失败理由，
 // 而不是一个永远看不见的画面。
 TEST(RenderControlTest, ADeviceThatPresentsNothingFailsTheAttachWithItsReason)
 {

@@ -4524,3 +4524,27 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Truth sweep**: `AttachmentPolicy` class note now states absence = the kind's policy (it still said absence
   draws over); `StateResolution` "two items" -> "items"; `FullscreenPass.hpp`, `graphics-frame-pipeline.md`,
   `appfw-render-view.md`, `ViewerOptions.hpp` and the guide updated from `program_override` to `program`.
+
+## 2026-12-15 - a surface target answer is one value (`SurfaceTargetStatus` + target)
+
+- **What was wrong**: `RenderDevice::createSurfaceTarget` answered one question with two values - the returned
+  `raw_ptr<WindowPresentTarget>` and an optional out-parameter `SurfaceTargetResult* why`. Every caller declared and
+  pre-initialized a `why`, passed `&why`, and then matched the pointer against the code; a caller that passed null got
+  no reason, and an implementation could hand out a target with a status that disagreed. It was the last graphics
+  verb still violating the readback family's rule (`graphics-rendering.md` 2.9): a verb with a product returns ONE
+  `*Result` carrying its `Status`; `createSurfaceTarget` HAS a product yet used the no-product spelling.
+- **What landed**: `SurfaceTargetStatus : std::uint8_t { Ok, NoPresentation, UnsupportedSurface, WindowOccupied }` is
+  the code, and `SurfaceTargetResult { SurfaceTargetStatus status; raw_ptr<WindowPresentTarget> target; ok(); explicit
+  operator bool(); }` is the answer `createSurfaceTarget()` returns. The constructor takes both, so there is no
+  default-constructed answer and the target is non-null exactly on `Ok`. The out-parameter is deleted; the vk device,
+  `SurfaceLedger`, appfw's `SurfaceWindow`, test doubles and guide snippets migrated (`answer.ok()` /
+  `answer.status` / `answer.target`).
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 15u -> 16u; the virtual re-signed and the by-value layout changed;
+  baseline line appended. `SurfaceTargetStatus` states `std::uint8_t` because the enum crosses the boundary inside
+  the answer; `Readback.hpp`'s naming note now points at `SurfaceTargetStatus`. `graphics-rendering.md` 2.9 and
+  `vk-backend.md` updated. `SurfaceLedger` now reads `own.ok()` / `own.target`; `SurfaceWindow` switches on
+  `answer.status`.
+- **Tests**: strengthened witnesses in `HeadlessBackendTest` (a refusal carries no target, `ok()` and the explicit bool
+  agree), `VkProbeTest`, `VkWindowPresentTest`; `GraphicsTest`, `PlanTest`, `PassScheduleTest` and
+  `RenderControlTest` doubles return the answer; `test_graphics` 807/807, `test_vk` 305 (304 passed + 1 allocator
+  skip), all static gates green.

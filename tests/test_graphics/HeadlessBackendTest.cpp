@@ -77,10 +77,10 @@ class HeadlessBackend : public RenderBackend {
     /**
      * @brief The answer that makes this device windowless, counted: it presents nothing, through anything.
      */
-    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr) override
+    [[nodiscard]] SurfaceTargetResult createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle) override
     {
         ++targets_asked;
-        return RenderDevice::createSurfaceTarget(native_handle, why);
+        return RenderDevice::createSurfaceTarget(native_handle);
     }
 
     PresentOutcome executeFrame(const FrameDescription& frame, PresentTarget* present_to = nullptr) override
@@ -192,26 +192,20 @@ class WindowedBackend : public RenderBackend, public WindowPresentTarget {
         return *this;
     }
 
-    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr) override
+    [[nodiscard]] SurfaceTargetResult createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle) override
     {
         ++target_creations;
         if (target_taken) {
-            if (why != nullptr) {
-                *why = SurfaceTargetResult::WindowOccupied;
-            }
             if (occupied_reports.shouldReport()) {
                 reportDiagnostic(DiagnosticSeverity::Warning,
                                  DiagnosticCategory::UnsupportedRequest,
                                  u8"a second window was asked of a device that serves one");
             }
-            return nullptr;
+            return SurfaceTargetResult(SurfaceTargetStatus::WindowOccupied, nullptr);
         }
         target_taken   = true;
         adopted_handle = native_handle;
-        if (why != nullptr) {
-            *why = SurfaceTargetResult::Ok;
-        }
-        return this;
+        return SurfaceTargetResult(SurfaceTargetStatus::Ok, this);
     }
 
     PresentOutcome executeFrame(const FrameDescription&, PresentTarget* present_to = nullptr) override
@@ -342,13 +336,10 @@ class FleetBackend : public RenderBackend {
         return *this;
     }
 
-    [[nodiscard]] raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr) override
+    [[nodiscard]] SurfaceTargetResult createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle) override
     {
         targets.push_back(std::make_unique<FleetTarget>(native_handle));
-        if (why != nullptr) {
-            *why = SurfaceTargetResult::Ok;
-        }
-        return targets.back().get();
+        return SurfaceTargetResult(SurfaceTargetStatus::Ok, targets.back().get());
     }
 
     PresentOutcome executeFrame(const FrameDescription&, PresentTarget* present_to = nullptr) override
@@ -553,9 +544,11 @@ TEST(HeadlessBackendTest, ADeviceThatPresentsNothingAnswersNoTargetSilently)
     int   marker = 0;
     const vn::windowing::NativeWindowHandle handle = testHandle(&marker);
 
-    SurfaceTargetResult why = SurfaceTargetResult::Ok;
-    EXPECT_EQ(backend->createSurfaceTarget(handle, &why), nullptr) << "no window half to hand one out";
-    EXPECT_EQ(why, SurfaceTargetResult::NoPresentation);
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(handle);
+    EXPECT_FALSE(answer.ok()) << "no window half to hand one out";
+    EXPECT_FALSE(static_cast<bool>(answer));
+    EXPECT_EQ(answer.status, SurfaceTargetStatus::NoPresentation);
+    EXPECT_EQ(answer.target, nullptr) << "a refusal carries no target";
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "a first-class state is answered, not reported";
     EXPECT_TRUE(reported.empty());
 
@@ -583,20 +576,25 @@ TEST(HeadlessBackendTest, AWindowAlreadyServedIsRefusedWithItsReasonOnce)
 
     int                 first  = 0;
     int                 second = 0;
-    SurfaceTargetResult why    = SurfaceTargetResult::Ok;
-    EXPECT_NE(backend->createSurfaceTarget(testHandle(&first), &why), nullptr);
-    EXPECT_EQ(why, SurfaceTargetResult::Ok);
+    const SurfaceTargetResult first_answer = backend->createSurfaceTarget(testHandle(&first));
+    EXPECT_TRUE(first_answer.ok());
+    EXPECT_EQ(first_answer.status, SurfaceTargetStatus::Ok);
+    EXPECT_NE(first_answer.target, nullptr);
     EXPECT_EQ(backend->target_creations, 1);
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "the first window is not an episode";
 
-    EXPECT_EQ(backend->createSurfaceTarget(testHandle(&second), &why), nullptr);
-    EXPECT_EQ(why, SurfaceTargetResult::WindowOccupied);
+    const SurfaceTargetResult second_answer = backend->createSurfaceTarget(testHandle(&second));
+    EXPECT_FALSE(second_answer.ok());
+    EXPECT_EQ(second_answer.status, SurfaceTargetStatus::WindowOccupied);
+    EXPECT_EQ(second_answer.target, nullptr) << "a refusal carries no target";
     ASSERT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u);
     ASSERT_EQ(reported.size(), 1u);
     EXPECT_EQ(reported.front().severity, DiagnosticSeverity::Warning);
     EXPECT_EQ(backend->adopted_handle, testHandle(&first)) << "the window it already serves was left alone";
 
-    EXPECT_EQ(backend->createSurfaceTarget(testHandle(&second), &why), nullptr);
+    const SurfaceTargetResult again = backend->createSurfaceTarget(testHandle(&second));
+    EXPECT_FALSE(again.ok());
+    EXPECT_EQ(again.status, SurfaceTargetStatus::WindowOccupied);
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u) << "one report per episode, however often the same ask comes";
 }
 
@@ -618,10 +616,11 @@ TEST(HeadlessBackendTest, ATargetTheHostMadeReachesTheFrameUnreported)
     int   marker = 0;
     const vn::windowing::NativeWindowHandle handle = testHandle(&marker);
 
-    SurfaceTargetResult          why    = SurfaceTargetResult::Ok;
-    raw_ptr<WindowPresentTarget> target = backend->createSurfaceTarget(handle, &why);
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(handle);
+    ASSERT_TRUE(answer.ok());
+    EXPECT_EQ(answer.status, SurfaceTargetStatus::Ok);
+    raw_ptr<WindowPresentTarget> target = answer.target;
     ASSERT_NE(target, nullptr);
-    EXPECT_EQ(why, SurfaceTargetResult::Ok);
     area->bindTarget(target);
     area->resize(640, 480);
 
@@ -709,7 +708,9 @@ TEST(HeadlessBackendTest, AReAnnouncedWindowMovesTheTargetAndTheDeviceStays)
 
     int first  = 0;
     int second = 0;
-    area->bindTarget(backend->createSurfaceTarget(testHandle(&first)));
+    const SurfaceTargetResult first_answer = backend->createSurfaceTarget(testHandle(&first));
+    ASSERT_TRUE(first_answer.ok());
+    area->bindTarget(first_answer.target);
     ASSERT_TRUE(backend->initialize()); // the creator brings the device up (RenderDevice::initialize)
     ASSERT_TRUE(engine->initialize());
     engine->frame();
@@ -755,8 +756,12 @@ TEST(HeadlessBackendTest, OneDeviceServesSeveralAreasWithoutCrossingThem)
 
     int handle_a = 0;
     int handle_b = 0;
-    area_a->bindTarget(device->createSurfaceTarget(testHandle(&handle_a)));
-    area_b->bindTarget(device->createSurfaceTarget(testHandle(&handle_b)));
+    const SurfaceTargetResult answer_a = device->createSurfaceTarget(testHandle(&handle_a));
+    const SurfaceTargetResult answer_b = device->createSurfaceTarget(testHandle(&handle_b));
+    ASSERT_TRUE(answer_a.ok());
+    ASSERT_TRUE(answer_b.ok());
+    area_a->bindTarget(answer_a.target);
+    area_b->bindTarget(answer_b.target);
     ASSERT_NE(area_a->target(), nullptr);
     ASSERT_NE(area_b->target(), nullptr);
     EXPECT_NE(area_a->target(), area_b->target()) << "one target per window, both made by the same device";
@@ -813,7 +818,9 @@ TEST(HeadlessBackendTest, TheDeviceIsAskedForItsOwnTargetOnlyWhenTheAreaHoldsNon
 
     int first  = 0;
     int second = 0;
-    area->bindTarget(backend->createSurfaceTarget(testHandle(&first)));
+    const SurfaceTargetResult first_answer = backend->createSurfaceTarget(testHandle(&first));
+    ASSERT_TRUE(first_answer.ok());
+    area->bindTarget(first_answer.target);
     ASSERT_NE(area->target(), nullptr);
     area->target()->setWindowHandle(testHandle(&second)); // the host follows a window the platform recreated before the attach
 

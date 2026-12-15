@@ -38,8 +38,10 @@ class RenderTarget;
  * - The machine answer is a code the host switches on, and the sentence travels on the diagnostics channel; "this
  *   device presents nothing" is answered SILENTLY, because a display-less device is a first-class
  *   state rather than a failure (see Capabilities::presentation).
+ * - This is the CODE inside SurfaceTargetResult: the created target is the product that answer carries, so it is not
+ *   a value a caller can read without the status that classifies it (see ReadbackStatus for the same split).
  */
-enum class SurfaceTargetResult
+enum class SurfaceTargetStatus : std::uint8_t
 {
     Ok,                 // The target was created.
     NoPresentation,     // This device presents nothing at all: it has no window half (never an error - see
@@ -48,6 +50,62 @@ enum class SurfaceTargetResult
                         // decode, or a window it does not own).
     WindowOccupied,     // The window already has a live target: one window carries one live swapchain,
                         // so the second ask is refused.
+};
+
+/**
+ * @brief The answer of createSurfaceTarget: the window target it handed out, with the status that classifies it.
+ *
+ * @details
+ * - ONE VALUE, status and product together (the ReadbackResult shape): the target is non-null exactly when @ref status
+ *   is #SurfaceTargetStatus::Ok, so a refusal carries no target and a caller cannot lose the reason or read a target
+ *   and a status that disagree.
+ * - EVERY ANSWER STATES ITS CLASSIFICATION: construction takes both, and there is no default constructor - a
+ *   default-constructed answer would have to claim something the device never answered.
+ * - The target is BORROWED, and the device that made it owns it: it lives until that device is DESTROYED or the area
+ *   is unbound (see RenderDevice::createSurfaceTarget and RenderArea::bindTarget). A window closing DETACHES the
+ *   target rather than dangling the handle.
+ *
+ * @note
+ * - The sentence for the two refusals that are not "this device presents nothing" travels on the diagnostics channel
+ *   once per episode (see RenderDevice::createSurfaceTarget); @ref status is the machine-readable half a host
+ *   switches on.
+ */
+struct VN_GRAPHICS_API SurfaceTargetResult {
+    /**
+     * @brief Answers @p status with @p target - the only way to make one, so every answer states its classification.
+     *
+     * @param status What the ask answered (see SurfaceTargetStatus).
+     * @param target The window target, or null on every answer but #SurfaceTargetStatus::Ok.
+     */
+    SurfaceTargetResult(SurfaceTargetStatus status, raw_ptr<WindowPresentTarget> target) noexcept
+      : status(status)
+      , target(target)
+    {}
+
+    /// The classification: #SurfaceTargetStatus::Ok exactly when @ref target is non-null.
+    SurfaceTargetStatus status;
+    /// The borrowed window target (see the struct's own note); null on every answer but #SurfaceTargetStatus::Ok.
+    raw_ptr<WindowPresentTarget> target;
+
+    /**
+     * @brief Gets whether the device handed out a target.
+     *
+     * @return true when @ref status is #SurfaceTargetStatus::Ok.
+     */
+    [[nodiscard]] bool ok() const noexcept
+    {
+        return status == SurfaceTargetStatus::Ok;
+    }
+
+    /**
+     * @brief Answers the call directly, for a caller that tests the value.
+     *
+     * @return true when @ref status is #SurfaceTargetStatus::Ok.
+     */
+    explicit operator bool() const noexcept
+    {
+        return ok();
+    }
 };
 
 /**
@@ -128,8 +186,8 @@ struct VN_GRAPHICS_API DeviceDesc {
  * - WHAT A DEVICE IS ASKED, and what each answer is:
  *   - capabilities(): what it can do, as ONE value (Capabilities) - asked before a frame is driven, because a
  *     capability decides how it is driven;
- *   - createSurfaceTarget(): the window half, one target per window (WindowPresentTarget), or the machine-readable
- *     reason it handed none out (see SurfaceTargetResult);
+ *   - createSurfaceTarget(): the window half, one target per window (WindowPresentTarget), as ONE answer carrying
+ *     the target or the status that refused it (see SurfaceTargetResult);
  *   - readColorImage / readDepthImage: a target's pixels (or depths), or the machine-readable reason there are none
  *     (see ReadbackResult - `Unsupported` is the expected answer for "this device cannot", which is what a host gates
  *     the feature on);
@@ -162,9 +220,9 @@ struct VN_GRAPHICS_API DeviceDesc {
  *   back into the device (a re-entrant frame is refused, not queued, and a readback asked from inside a frame answers
  *   `ReadbackStatus::Failed` instead of waiting for the frame it is itself inside).
  * - FAILURE. A device reports what it could not do instead of degrading silently (see setDiagnosticSink) and never
- *   throws across this interface: initialize() returns false, the readback verbs answer a `ReadbackStatus`,
- *   createSurfaceTarget() answers nullptr with a reason, and a request that cannot be served leaves the previous
- *   state intact. A false return never means "partially applied". A false initialize() must not leave a half-built
+ *   throws across this interface: initialize() returns false, the readback verbs answer a `ReadbackResult`, and
+ *   createSurfaceTarget() answers a `SurfaceTargetResult` whose status names the refusal with no target; a request
+ *   that cannot be served leaves the previous state intact. A false return never means "partially applied". A false initialize() must not leave a half-built
  *   session behind: the creator calls shutdown() only after a successful initialize(), so the device owns the
  *   cleanup of its own partial state.
  * - GROWING THIS INTERFACE. A backend is compiled as its own module, so a verb added here is a change to a foreign
@@ -173,7 +231,7 @@ struct VN_GRAPHICS_API DeviceDesc {
  *   rebuilt into one diagnostic (`engine.backend.abi_mismatch`) instead of a call into the wrong slot.
  *   The default exists so that the recompile a bump demands costs no edit; it never means an old binary keeps working.
  *   WHEN A DEFAULT IS LEGAL, the absence of an answer has to be a TRUE statement about this device: it hands out no
- *   window (createSurfaceTarget answers nullptr with `NoPresentation`), it keeps no per-target or per-driver GPU state
+ *   window (createSurfaceTarget answers `NoPresentation` with no target), it keeps no per-target or per-driver GPU state
  *   (releaseRenderTarget / releasePass / releaseFrameDriver have nothing to reclaim), or it cannot read back
  *   (`Unsupported`). A verb whose omission would LEAK a resource or answer the wrong fact stays pure. Nothing else can
  *   see a forgotten override, which is why a new backend checks its override list against this sentence.
@@ -287,30 +345,26 @@ class VN_GRAPHICS_API RenderDevice {
      * - THE HANDLE IS TAGGED (`windowing::NativeWindowHandle`): it states which platform API may interpret it, so a
      *   backend refuses an API it does not serve instead of handing the wrong library a pointer that looks like a
      *   window (`windowing-design.md` 2.7 / 6.4).
-     * - A device that presents nothing answers nullptr with NoPresentation and NO report: a display-less device is a
-     *   first-class state rather than a failure. The other two refusals are reported once per episode on the
+     * - A device that presents nothing answers `NoPresentation` with no target and NO report: a display-less device
+     *   is a first-class state rather than a failure. The other two refusals are reported once per episode on the
      *   diagnostics channel, because a host that asked for a window it cannot have has to hear it.
      *
      * @param native_handle The window to present through, tagged with its platform API. An INVALID handle names no
      *                      window: a `Probe` device then brings up one of its own, and any other device refuses it (a
      *                      `Handle` device has no window to fall back on, and a `None` device answers NoPresentation
      *                      before looking).
-     * @param why           Receives why no target was created (Ok when one was), or null to ignore; see
-     *                      SurfaceTargetResult.
-     * @return The target, or nullptr when this device hands none out (see @p why). The target is BORROWED, and the
-     *         device that made it owns it: it lives until that device is DESTROYED or the area is unbound (see
-     *         RenderArea::bindTarget - RenderEngine::shutdown unbinds it, and the device's creator is the one that
-     *         releases the device). A window closing is the device's own business: it DETACHES the target (the handle
-     *         is gone, and a resize or a present afterwards is a no-op that answers the truth), it does not hand the
-     *         area a dangling object.
+     * @return The answer: @ref SurfaceTargetResult::status says whether a target was handed out and
+     *         @ref SurfaceTargetResult::target is the borrowed target, non-null exactly on #SurfaceTargetStatus::Ok.
+     *         The target is BORROWED, and the device that made it owns it: it lives until that device is DESTROYED or
+     *         the area is unbound (see RenderArea::bindTarget - RenderEngine::shutdown unbinds it, and the device's
+     *         creator is the one that releases the device). A window closing is the device's own business: it
+     *         DETACHES the target (the handle is gone, and a resize or a present afterwards is a no-op that answers
+     *         the truth), it does not hand the area a dangling object.
      */
-    [[nodiscard]] virtual raw_ptr<WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle, SurfaceTargetResult* why = nullptr)
+    [[nodiscard]] virtual SurfaceTargetResult createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle)
     {
         (void)native_handle;
-        if (why != nullptr) {
-            *why = SurfaceTargetResult::NoPresentation;
-        }
-        return nullptr;
+        return SurfaceTargetResult(SurfaceTargetStatus::NoPresentation, nullptr);
     }
 
     /** @brief Sets a render target the host will use.

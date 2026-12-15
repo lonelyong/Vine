@@ -76,6 +76,7 @@ using vn::graphics::ShaderProgram;
 using vn::graphics::ShaderStage;
 using vn::graphics::ShaderStageType;
 using vn::graphics::SurfaceTargetResult;
+using vn::graphics::SurfaceTargetStatus;
 using vn::graphics::Topology;
 
 namespace
@@ -207,12 +208,12 @@ TEST(VkProbeTest, AProbeDeviceBringsUpItsOwnWindowAndPresents)
 
     // THE SDK'S ORDER: the host asks for what it wants presented BEFORE initialize(). An invalid handle is answered
     // by the device's own window, which is brought up by this call.
-    SurfaceTargetResult why = SurfaceTargetResult::Ok;
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget({}, &why);
-    if (target == nullptr) {
-        GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(why) << ")";
+    const SurfaceTargetResult answer = backend->createSurfaceTarget({});
+    if (!answer.ok()) {
+        GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(answer.status) << ")";
     }
-    ASSERT_EQ(why, SurfaceTargetResult::Ok);
+    ASSERT_EQ(answer.status, SurfaceTargetStatus::Ok);
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
 
     // THE WINDOW IS THE MODULE'S (`windowing::createWindow()`), and its handle states which API created it: Xlib on
     // an X11 build (the module's X11 half is Xlib), Win32 on a Win32 build. A bare pointer could not say that.
@@ -260,8 +261,10 @@ TEST(VkProbeTest, AProbeDeviceBringsUpItsOwnWindowAndPresents)
     // device that already brought its window up answers the second ask with WindowOccupied, see
     // AWindowAlreadyServedIsRefusedWithItsReason).
     backend->shutdown();
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> rebuilt = backend->createSurfaceTarget({}, &why);
-    ASSERT_NE(rebuilt, nullptr) << "the rebuilt session did not bring its window up (result " << static_cast<int>(why) << ")";
+    const SurfaceTargetResult rebuilt_answer = backend->createSurfaceTarget({});
+    ASSERT_TRUE(rebuilt_answer.ok()) << "the rebuilt session did not bring its window up (result "
+                                     << static_cast<int>(rebuilt_answer.status) << ")";
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> rebuilt = rebuilt_answer.target;
     ASSERT_TRUE(backend->initialize()) << "a Probe device has to come up again after shutdown()";
     EXPECT_EQ(presentUntilReady(*backend, windowFrame(), rebuilt, 40), PresentOutcome::Presented);
 
@@ -278,23 +281,27 @@ TEST(VkProbeTest, AWindowAlreadyServedIsRefusedWithItsReason)
     ASSERT_NE(backend, nullptr);
 
     // The device's own window, asked for with an invalid handle: the first ask is not an episode.
-    SurfaceTargetResult why = SurfaceTargetResult::Ok;
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget({}, &why);
-    if (target == nullptr) {
-        GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(why) << ")";
+    const SurfaceTargetResult first = backend->createSurfaceTarget({});
+    if (!first.ok()) {
+        GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(first.status) << ")";
     }
-    ASSERT_EQ(why, SurfaceTargetResult::Ok);
+    ASSERT_EQ(first.status, SurfaceTargetStatus::Ok);
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = first.target;
     EXPECT_EQ(backend->diagnosticCount(), 0U) << "the first window is not an episode";
 
     // THE SECOND ASK: refused, and said once.
-    EXPECT_EQ(backend->createSurfaceTarget({}, &why), nullptr);
-    EXPECT_EQ(why, SurfaceTargetResult::WindowOccupied);
+    const SurfaceTargetResult occupied = backend->createSurfaceTarget({});
+    EXPECT_FALSE(occupied.ok());
+    EXPECT_EQ(occupied.status, SurfaceTargetStatus::WindowOccupied);
+    EXPECT_EQ(occupied.target, nullptr) << "a refusal carries no target";
     ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::UnsupportedRequest), 1U)
         << "a host that asked for a window it cannot have has to hear why no picture appears";
 
     // ONCE PER EPISODE, however often the same ask comes.
-    EXPECT_EQ(backend->createSurfaceTarget({}, &why), nullptr);
-    EXPECT_EQ(why, SurfaceTargetResult::WindowOccupied);
+    const SurfaceTargetResult again = backend->createSurfaceTarget({});
+    EXPECT_FALSE(again.ok());
+    EXPECT_EQ(again.status, SurfaceTargetStatus::WindowOccupied);
+    EXPECT_EQ(again.target, nullptr);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::UnsupportedRequest), 1U);
 
     backend->shutdown();
@@ -310,12 +317,11 @@ TEST(VkProbeTest, AProbeDeviceRefusesAWindowItDidNotMake)
 
     // A HANDLE THE DEVICE DID NOT CREATE is a window this mode does not serve: a Probe device serves the window it
     // created, and a host with a window of its own states that with DevicePresentation::Handle (see DeviceDesc).
-    SurfaceTargetResult why = SurfaceTargetResult::Ok;
-    EXPECT_EQ(backend->createSurfaceTarget(
-                  vn::windowing::NativeWindowHandle{ reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x1234U)), vn::windowing::NativeApi::Xlib },
-                  &why),
-              nullptr);
-    EXPECT_EQ(why, SurfaceTargetResult::UnsupportedSurface);
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(
+        vn::windowing::NativeWindowHandle{ reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x1234U)), vn::windowing::NativeApi::Xlib });
+    EXPECT_FALSE(answer.ok());
+    EXPECT_EQ(answer.status, SurfaceTargetStatus::UnsupportedSurface);
+    EXPECT_EQ(answer.target, nullptr);
     EXPECT_GT(backend->diagnosticCount(vn::graphics::DiagnosticCategory::UnsupportedRequest), 0U)
         << "a host that asked for a window it cannot have has to hear it";
 
@@ -338,12 +344,12 @@ TEST(VkProbeTest, AFailedMoveDropsTheBindingAndTheSameWindowCanBeAnnouncedAgain)
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{});
     ASSERT_NE(backend, nullptr);
 
-    SurfaceTargetResult why = SurfaceTargetResult::Ok;
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget({}, &why);
-    if (target == nullptr) {
-        GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(why) << ")";
+    const SurfaceTargetResult answer = backend->createSurfaceTarget({});
+    if (!answer.ok()) {
+        GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(answer.status) << ")";
     }
-    ASSERT_EQ(why, SurfaceTargetResult::Ok);
+    ASSERT_EQ(answer.status, SurfaceTargetStatus::Ok);
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no display a Probe window can be brought up on";
     }
@@ -391,12 +397,12 @@ TEST(VkProbeTest, ACloseRequestOnTheProbeWindowEndsThePresentation)
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{});
     ASSERT_NE(backend, nullptr);
 
-    SurfaceTargetResult why = SurfaceTargetResult::Ok;
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget({}, &why);
-    if (target == nullptr) {
-        GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(why) << ")";
+    const SurfaceTargetResult answer = backend->createSurfaceTarget({});
+    if (!answer.ok()) {
+        GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(answer.status) << ")";
     }
-    ASSERT_EQ(why, SurfaceTargetResult::Ok);
+    ASSERT_EQ(answer.status, SurfaceTargetStatus::Ok);
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no display a Probe window can be brought up on";
     }
@@ -454,9 +460,10 @@ TEST(VkProbeTest, ACloseRequestOnTheProbeWindowEndsThePresentation)
         << "the session has no window to present through until a host asks again (see Capabilities)";
 
     // AND THE NEXT ASK BRINGS UP A NEW WINDOW: dropping it is the device's answer, not the session's end.
-    SurfaceTargetResult rebuilt_why = SurfaceTargetResult::Ok;
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> rebuilt = backend->createSurfaceTarget({}, &rebuilt_why);
-    ASSERT_NE(rebuilt, nullptr) << "the device did not bring its window up again (result " << static_cast<int>(rebuilt_why) << ")";
+    const SurfaceTargetResult rebuilt_answer = backend->createSurfaceTarget({});
+    ASSERT_TRUE(rebuilt_answer.ok()) << "the device did not bring its window up again (result "
+                                     << static_cast<int>(rebuilt_answer.status) << ")";
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> rebuilt = rebuilt_answer.target;
     EXPECT_TRUE(backend->capabilities().presentation) << "a served window is a presenting session again";
     EXPECT_EQ(presentUntilReady(*backend, windowFrame(), rebuilt, 40), PresentOutcome::Presented);
 

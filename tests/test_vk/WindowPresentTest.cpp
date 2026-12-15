@@ -84,6 +84,7 @@ using vn::graphics::ShaderProgram;
 using vn::graphics::ShaderStage;
 using vn::graphics::ShaderStageType;
 using vn::graphics::SurfaceTargetResult;
+using vn::graphics::SurfaceTargetStatus;
 using vn::graphics::Topology;
 
 namespace
@@ -319,10 +320,10 @@ TEST(VkWindowPresentTest, AWindowFrameIsDrawnAndPresented)
     ASSERT_NE(backend, nullptr) << "the factory did not answer the vk backend";
 
     // THE SDK'S FLOW: the window is a CREATION input, so the target is asked for before initialize().
-    SurfaceTargetResult      result = SurfaceTargetResult::NoPresentation;
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget(testHandle(window), &result);
-    ASSERT_NE(target, nullptr) << "createSurfaceTarget answered " << static_cast<int>(result);
-    EXPECT_EQ(result, SurfaceTargetResult::Ok);
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
+    ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
+    EXPECT_EQ(answer.status, SurfaceTargetStatus::Ok);
+    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
 
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
@@ -386,8 +387,10 @@ TEST(VkWindowPresentTest, AWindowFrameIsDrawnAndPresented)
     EXPECT_EQ(prepared.draw_packets, 1U);
 
     // A SECOND ASK for the same window is refused: one live swapchain per window.
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> again = backend->createSurfaceTarget(testHandle(window), &result);
-    EXPECT_EQ(result, SurfaceTargetResult::WindowOccupied);
+    const SurfaceTargetResult again = backend->createSurfaceTarget(testHandle(window));
+    EXPECT_FALSE(again.ok());
+    EXPECT_EQ(again.status, SurfaceTargetStatus::WindowOccupied);
+    EXPECT_EQ(again.target, nullptr) << "a refusal carries no target";
 
     // EVERY SWAPCHAIN IMAGE IS REUSED EVENTUALLY, and the layout it starts a pass in is THAT IMAGE's fact - PRESENT_SRC
     // once it was presented, UNDEFINED before. Presenting more frames than the swapchain has images forces the
@@ -448,10 +451,10 @@ TEST(VkWindowPresentTest, ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy)
     auto             backend = RenderBackendRegistry::instance().create(u8"vk", desc);
     ASSERT_NE(backend, nullptr) << "the factory did not answer the vk backend";
 
-    SurfaceTargetResult                            result = SurfaceTargetResult::NoPresentation;
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget(testHandle(window), &result);
-    ASSERT_NE(target, nullptr) << "createSurfaceTarget answered " << static_cast<int>(result);
-    ASSERT_EQ(result, SurfaceTargetResult::Ok);
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
+    ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
+    ASSERT_EQ(answer.status, SurfaceTargetStatus::Ok);
+    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
@@ -591,9 +594,9 @@ TEST(VkWindowPresentTest, AFrameWhoseSubmitIsRefusedAnswersLostAndTheNextOnePres
     auto             backend = RenderBackendRegistry::instance().create(u8"vk", desc);
     ASSERT_NE(backend, nullptr) << "the factory did not answer the vk backend";
 
-    SurfaceTargetResult                            result = SurfaceTargetResult::NoPresentation;
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget(testHandle(window), &result);
-    ASSERT_NE(target, nullptr) << "createSurfaceTarget answered " << static_cast<int>(result);
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
+    ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
+    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
@@ -647,9 +650,9 @@ TEST(VkWindowPresentTest, ARebuildThatFailsIsRetriedByTheNextFrame)
     auto             backend = RenderBackendRegistry::instance().create(u8"vk", desc);
     ASSERT_NE(backend, nullptr) << "the factory did not answer the vk backend";
 
-    SurfaceTargetResult                            result = SurfaceTargetResult::NoPresentation;
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget(testHandle(window), &result);
-    ASSERT_NE(target, nullptr) << "createSurfaceTarget answered " << static_cast<int>(result);
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
+    ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
+    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
@@ -719,9 +722,9 @@ TEST(VkWindowPresentTest, AWindowHandleMovesWithoutRebuildingTheDevice)
     auto             backend = RenderBackendRegistry::instance().create(u8"vk", desc);
     ASSERT_NE(backend, nullptr) << "the factory did not answer the vk backend";
 
-    SurfaceTargetResult result = SurfaceTargetResult::NoPresentation;
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget(testHandle(first), &result);
-    ASSERT_NE(target, nullptr) << "createSurfaceTarget answered " << static_cast<int>(result);
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(first));
+    ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
+    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
@@ -779,9 +782,9 @@ TEST(VkWindowPresentTest, ADetachedPresenterAnswersItsOwnReasonInsteadOfAccusing
     auto             backend = RenderBackendRegistry::instance().create(u8"vk", desc);
     ASSERT_NE(backend, nullptr) << "the factory did not answer the vk backend";
 
-    SurfaceTargetResult result = SurfaceTargetResult::NoPresentation;
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = backend->createSurfaceTarget(testHandle(window), &result);
-    ASSERT_NE(target, nullptr) << "createSurfaceTarget answered " << static_cast<int>(result);
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
+    ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
+    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
@@ -861,15 +864,14 @@ TEST(VkWindowPresentTest, TwoWindowsOnOneDeviceKeepTheirOwnPictures)
     ASSERT_NE(backend, nullptr) << "the factory did not answer the vk backend";
 
     // TWO TARGETS, each on its own handle, both asked for BEFORE initialize() (a surface is a creation input).
-    SurfaceTargetResult result = SurfaceTargetResult::NoPresentation;
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> first_target =
-        backend->createSurfaceTarget(testHandle(first), &result);
-    ASSERT_NE(first_target, nullptr) << "createSurfaceTarget answered " << static_cast<int>(result);
-    EXPECT_EQ(result, SurfaceTargetResult::Ok);
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> second_target =
-        backend->createSurfaceTarget(testHandle(second), &result);
-    ASSERT_NE(second_target, nullptr) << "the second window was refused: " << static_cast<int>(result);
-    EXPECT_EQ(result, SurfaceTargetResult::Ok);
+    const SurfaceTargetResult first_answer = backend->createSurfaceTarget(testHandle(first));
+    ASSERT_TRUE(first_answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(first_answer.status);
+    EXPECT_EQ(first_answer.status, SurfaceTargetStatus::Ok);
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> first_target = first_answer.target;
+    const SurfaceTargetResult second_answer = backend->createSurfaceTarget(testHandle(second));
+    ASSERT_TRUE(second_answer.ok()) << "the second window was refused: " << static_cast<int>(second_answer.status);
+    EXPECT_EQ(second_answer.status, SurfaceTargetStatus::Ok);
+    const vn::raw_ptr<vn::graphics::WindowPresentTarget> second_target = second_answer.target;
     EXPECT_NE(first_target, second_target) << "two windows are two targets, not one target twice";
     EXPECT_EQ(first_target->nativeHandle(), testHandle(first));
     EXPECT_EQ(second_target->nativeHandle(), testHandle(second));
@@ -924,10 +926,14 @@ TEST(VkWindowPresentTest, TwoWindowsOnOneDeviceKeepTheirOwnPictures)
     }
 
     // ONE LIVE SWAPCHAIN PER WINDOW: both handles stay occupied, and the second ask is refused for each.
-    EXPECT_EQ(backend->createSurfaceTarget(testHandle(first), &result), nullptr);
-    EXPECT_EQ(result, SurfaceTargetResult::WindowOccupied);
-    EXPECT_EQ(backend->createSurfaceTarget(testHandle(second), &result), nullptr);
-    EXPECT_EQ(result, SurfaceTargetResult::WindowOccupied);
+    const SurfaceTargetResult first_again = backend->createSurfaceTarget(testHandle(first));
+    EXPECT_FALSE(first_again.ok());
+    EXPECT_EQ(first_again.status, SurfaceTargetStatus::WindowOccupied);
+    EXPECT_EQ(first_again.target, nullptr) << "a refusal carries no target";
+    const SurfaceTargetResult second_again = backend->createSurfaceTarget(testHandle(second));
+    EXPECT_FALSE(second_again.ok());
+    EXPECT_EQ(second_again.status, SurfaceTargetStatus::WindowOccupied);
+    EXPECT_EQ(second_again.target, nullptr) << "a refusal carries no target";
     EXPECT_TRUE(backend->initialized()) << "serving a second window is not a device stop";
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U)
@@ -946,12 +952,11 @@ TEST(VkWindowPresentTest, ADeviceWithNoPresentationRefusesAWindow)
     }
     EXPECT_FALSE(backend->capabilities().presentation);
 
-    SurfaceTargetResult why = SurfaceTargetResult::Ok;
-    EXPECT_EQ(backend->createSurfaceTarget(
-                  vn::windowing::NativeWindowHandle{ reinterpret_cast<void*>(static_cast<std::uintptr_t>(1U)), vn::windowing::NativeApi::Xlib },
-                  &why),
-              nullptr);
-    EXPECT_EQ(why, SurfaceTargetResult::NoPresentation) << "a display-less device refuses silently, not with a report";
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(
+        vn::windowing::NativeWindowHandle{ reinterpret_cast<void*>(static_cast<std::uintptr_t>(1U)), vn::windowing::NativeApi::Xlib });
+    EXPECT_FALSE(answer.ok());
+    EXPECT_EQ(answer.status, SurfaceTargetStatus::NoPresentation) << "a display-less device refuses silently, not with a report";
+    EXPECT_EQ(answer.target, nullptr) << "a refusal carries no target";
 
     backend->shutdown();
 }

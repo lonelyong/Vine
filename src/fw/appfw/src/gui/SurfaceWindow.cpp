@@ -225,14 +225,14 @@ vn::windowing::ScrollEvent toScrollEvent(const QWheelEvent& event)
 }
 
 /** @brief Says why a device handed out no surface target, in words a host can act on. */
-String targetRefusalReason(vn::graphics::SurfaceTargetResult why)
+String targetRefusalReason(vn::graphics::SurfaceTargetStatus status)
 {
-    switch (why) {
-    case vn::graphics::SurfaceTargetResult::NoPresentation: return u8"the render backend presents nothing, so this window has no target to draw through";
-    case vn::graphics::SurfaceTargetResult::UnsupportedSurface:
+    switch (status) {
+    case vn::graphics::SurfaceTargetStatus::NoPresentation: return u8"the render backend presents nothing, so this window has no target to draw through";
+    case vn::graphics::SurfaceTargetStatus::UnsupportedSurface:
         return u8"the render backend cannot serve this window (it is not a surface it presents through)";
-    case vn::graphics::SurfaceTargetResult::WindowOccupied: return u8"this window already has a live surface target (one window carries one swapchain)";
-    case vn::graphics::SurfaceTargetResult::Ok: break;
+    case vn::graphics::SurfaceTargetStatus::WindowOccupied: return u8"this window already has a live surface target (one window carries one swapchain)";
+    case vn::graphics::SurfaceTargetStatus::Ok: break;
     }
     return u8"the render backend handed out no surface target";
 }
@@ -822,12 +822,12 @@ bool SurfaceWindow::init()
     // one (before the session comes up, which is what a Vulkan device needs); a window Qt recreated is MOVED onto
     // the target the area already holds - the device, its caches and every compiled pipeline stay behind that.
     if (d->surface->target() == nullptr) {
-        vn::graphics::SurfaceTargetResult why = vn::graphics::SurfaceTargetResult::Ok;
-        if (vn::raw_ptr<vn::graphics::WindowPresentTarget> target = d->engine->device()->createSurfaceTarget(handle, &why); target != nullptr) {
-            d->surface->bindTarget(target);
+        const vn::graphics::SurfaceTargetResult answer = d->engine->device()->createSurfaceTarget(handle);
+        if (answer.ok()) {
+            d->surface->bindTarget(answer.target);
         }
         else {
-            failAttach(targetRefusalReason(why));
+            failAttach(targetRefusalReason(answer.status));
             return false;
         }
     }

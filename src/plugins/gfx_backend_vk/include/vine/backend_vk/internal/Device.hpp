@@ -223,11 +223,10 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @param native_handle The window to present through, tagged with its platform API (an `HWND` on Win32, an xcb or
      *                      Xlib window on X11); an invalid handle asks for the device's own window.
-     * @param why           Receives why no target was created (Ok when one was), or null to ignore.
-     * @return The target, or null (see @p why).
+     * @return The one answer: @ref vn::graphics::SurfaceTargetResult::status classifies the ask and
+     *         @ref vn::graphics::SurfaceTargetResult::target is the borrowed target, non-null exactly on `Ok`.
      */
-    [[nodiscard]] vn::raw_ptr<vn::graphics::WindowPresentTarget> createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle,
-                                                                                  vn::graphics::SurfaceTargetResult* why = nullptr) override;
+    [[nodiscard]] vn::graphics::SurfaceTargetResult createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle) override;
 
     /**
      * @brief Releases this device's GPU residency of a content object the host still owns.
