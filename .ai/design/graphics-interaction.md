@@ -182,8 +182,7 @@ stateDiagram-v2
   are expressed in, and the presented camera snapshot - with one verb: `pick(x, y, layer_mask)`, returning the
   existing `RayIntersectionResult`. It converts the pixel with the extent, sampling the pixel's centre (`x + 0.5` -
   the rule `graphics-navigation.md` §2.6 states), and it uses `CameraSnapshot::screenRay` when a snapshot is
-  present, `Camera::screenToWorldRay` otherwise. That is exactly the two-producer rule `graphics-scene.md` §3.5
-  already states.
+  present, `Camera::screenToWorldRay` otherwise - both are the one implementation `graphics-scene.md` §3.5 states.
 - Why: the product writes the same three steps today, and the camera half is the subtle one - a pick aimed with
   the live camera is one frame off whenever the engine half runs elsewhere (`graphics-threading.md` N17;
   `CameraManipulator::setPresentedCamera` exists for the same reason). Building the picker per call from the

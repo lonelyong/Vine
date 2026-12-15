@@ -22,10 +22,7 @@ bool isFinite(const Vec3d& value) noexcept
 
 } // namespace
 
-Camera::Camera()
-{
-    lookAt(eye_, center_, up_);
-}
+Camera::Camera() = default;
 
 Camera::~Camera() = default;
 
@@ -45,7 +42,7 @@ Camera::ProjectionType Camera::projectionType() const
                                                                  : ProjectionType::Orthographic;
 }
 
-void Camera::lookAt(const Vec3d& eye, const Vec3d& center, const Vec3d& up)
+void Camera::lookAt(const Vec3d& eye, const Vec3d& target, const Vec3d& up)
 {
     // A VIEW THAT CANNOT EXIST IS REFUSED, NOT STORED (`G4`, the rule setPerspective states): `vn::math::lookAt`
     // normalises `eye - target`, and a zero vector normalises to zero - so a camera whose eye IS its target used to get
@@ -63,24 +60,24 @@ void Camera::lookAt(const Vec3d& eye, const Vec3d& center, const Vec3d& up)
     // gets a perfectly good view - refusing it would be a false refusal, and `G4` says the stated rule has to be the
     // real one. Where a tolerance IS right is a COMPUTED length (two world points that should coincide, a cross
     // product): that is what `CameraMirror` / `lightBasis` mean by 1e-9, and it is not this call.
-    if (!isFinite(eye) || !isFinite(center) || !isFinite(up)) {
+    if (!isFinite(eye) || !isFinite(target) || !isFinite(up)) {
         throw std::invalid_argument("Camera: lookAt takes finite vectors");
     }
-    if (!((center - eye).length2() > 0.0)) {
+    if (!((target - eye).length2() > 0.0)) {
         throw std::invalid_argument("Camera: the eye and the target must differ (a zero direction has no view)");
     }
     if (!(up.length2() > 0.0)) {
         throw std::invalid_argument("Camera: the up vector must have a length (a zero one cannot be stated back)");
     }
     eye_    = eye;
-    center_ = center;
+    target_ = target;
     up_     = up.normalized();
-    // THE MATHS IS HANDED THE NORMALISED UP, NOT THE STATED ONE (`G4` / `G10`): its "up is parallel to the view" test
-    // asks `isZero((up x f).length2(), 1e-8)` - a SCALED quantity - so with the raw vector a host's short up would be
-    // classified as parallel while `up()` reported the direction it really has, and the picture came out rolled. With
-    // a unit up the test is the ANGLE between the two (sin^2 <= 1e-8, about 0.006 degrees), which is what "parallel"
-    // means here, and the basis follows the direction the host stated at any scale.
-    view_   = vn::math::lookAt(vn::math::Point3d(eye.x, eye.y, eye.z), vn::math::Point3d(center.x, center.y, center.z), up_);
+    // THE MATHS IS HANDED THE NORMALISED UP, NOT THE STATED ONE (`G4` / `G10`): viewMatrix() passes `up_` to
+    // `vn::math::lookAt`, whose "up is parallel to the view" test asks `isZero((up x f).length2(), 1e-8)` - a SCALED
+    // quantity - so with the raw vector a host's short up would be classified as parallel while `up()` reported the
+    // direction it really has, and the picture came out rolled. With a unit up the test is the ANGLE between the two
+    // (sin^2 <= 1e-8, about 0.006 degrees), which is what "parallel" means here, and the basis follows the direction
+    // the host stated at any scale.
 }
 
 void Camera::setPerspective(double fovy, double zNear, double zFar)
@@ -133,7 +130,7 @@ Vec3d Camera::eye() const
 
 Vec3d Camera::target() const
 {
-    return center_;
+    return target_;
 }
 
 Vec3d Camera::up() const
@@ -201,7 +198,8 @@ std::optional<double> Camera::orthographicTop() const
 
 Mat4d Camera::viewMatrix() const
 {
-    return view_;
+    return vn::math::lookAt(vn::math::Point3d(eye_.x, eye_.y, eye_.z),
+                            vn::math::Point3d(target_.x, target_.y, target_.z), up_);
 }
 
 double Camera::aspect() const
@@ -230,35 +228,9 @@ Mat4d Camera::projectionMatrix() const
 
 vn::geom::spatial::Rayd Camera::screenToWorldRay(const Vec2d& screenPos) const
 {
-    const double ndc_x = (2.0 * screenPos.x) - 1.0;
-    const double ndc_y = 1.0 - (2.0 * screenPos.y);
-
-    // The basis IS the view matrix's (its rows are right / up / backward — see vn::math::lookAt), so a
-    // ray cannot aim anywhere the rendered picture is not: a second hand-rolled look-at would agree only
-    // while the up vector happens to be perpendicular to the view direction, and divide by a length near
-    // zero the moment it is not (lookAt resolves that case by picking a reference axis; a bare cross
-    // product has nothing to fall back on and returns NaNs).
-    const Vec3d right(view_.element(0, 0), view_.element(0, 1), view_.element(0, 2));
-    const Vec3d up(view_.element(1, 0), view_.element(1, 1), view_.element(1, 2));
-    const Vec3d backward(view_.element(2, 0), view_.element(2, 1), view_.element(2, 2));
-    const Vec3d forward = -backward;
-
-    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
-        // Orthographic: direction is the view direction, and the origin travels across the projection
-        // WINDOW — all four bounds, so an off-centre window aims where it renders. Screen [0, 1] maps
-        // onto the window linearly (the same linearity the projection has).
-        const double x = orthographic->left + ((ndc_x + 1.0) * 0.5) * (orthographic->right - orthographic->left);
-        const double y = orthographic->bottom + ((ndc_y + 1.0) * 0.5) * (orthographic->top - orthographic->bottom);
-        const Vec3d  origin = eye_ + right * x + up * y;
-        return vn::geom::spatial::Rayd(vn::math::Point3d(origin.x, origin.y, origin.z), forward);
-    }
-    // Perspective: unproject through the near plane.
-    const double fov_rad  = std::get<PerspectiveState>(projection_).fov * vn::math::DEG_TO_RAD;
-    const double tan_half = std::tan(fov_rad * 0.5);
-    const double x        = ndc_x * tan_half * aspect_;
-    const double y        = ndc_y * tan_half;
-    const Vec3d  dir      = (forward + right * x + up * y).normalized();
-    return vn::geom::spatial::Rayd(vn::math::Point3d(eye_.x, eye_.y, eye_.z), dir);
+    // ONE DEFINITION, ONE ANSWER: the snapshot's pixel ray is the single implementation; a camera's view and
+    // projection are validated at their setters, so the snapshot is present and its projection cannot collapse.
+    return CameraSnapshot::of(*this).screenRay(screenPos).value();
 }
 
 CameraSnapshot CameraSnapshot::of(const Camera& camera)

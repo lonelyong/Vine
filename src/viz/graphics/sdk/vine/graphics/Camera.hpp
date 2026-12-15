@@ -59,7 +59,12 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
     };
 
   public:
-    /** @brief Constructs a camera with a default view and a 1.0 aspect. */
+    /** @brief Constructs a camera with the default view and a 1.0 aspect.
+     *
+     * @details
+     * - Default state: eye (0, 0, 5), target (0, 0, 0), up +Y, perspective 45 deg, near 0.1, far 1000,
+     *   aspect 1.0 (a square picture for a headless test).
+     */
     Camera();
     ~Camera();
 
@@ -90,14 +95,14 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
      *   lookAt overrides all three, and the view matrix is rebuilt from them on demand (see viewMatrix).
      *
      * @param eye    Camera eye position (world space).
-     * @param center Point the camera looks at (world space).
+     * @param target Point the camera looks at (world space).
      * @param up     Up vector (does not need to be orthogonal).
      *
-     * @throws std::invalid_argument when a vector is not finite, when @p eye and @p center coincide (the direction is
+     * @throws std::invalid_argument when a vector is not finite, when @p eye and @p target coincide (the direction is
      *         zero, and a zero direction has no view), or when @p up has no length (it is stored normalised, and a
      *         zero one states a direction the camera does not have). A refused call changes NOTHING.
      */
-    void lookAt(const Vec3d& eye, const Vec3d& center, const Vec3d& up);
+    void lookAt(const Vec3d& eye, const Vec3d& target, const Vec3d& up);
 
     /** @brief Makes this a perspective camera with the given frustum parameters.
      *
@@ -237,7 +242,14 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
      */
     std::optional<double> orthographicTop() const;
 
-    /** @brief Gets the view matrix. */
+    /** @brief Gets the world-to-view matrix built from the stated view.
+     *
+     * @details
+     * - Rebuilt per call from the eye / target / up this camera states - like projectionMatrix(), there is no
+     *   cache to invalidate, and a refused lookAt changes nothing because it stores nothing.
+     *
+     * @return The world -> view matrix.
+     */
     Mat4d viewMatrix() const;
 
     /** @brief Gets the projection matrix for the shape this camera states (see setAspect).
@@ -253,18 +265,18 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
      */
     Mat4d projectionMatrix() const;
 
-    /** @brief Converts screen coordinates to a world-space picking ray.
+    /** @brief Converts a point of the picture in normalised coordinates to a world-space picking ray.
      *
-     * The ray is built from the VIEW MATRIX's own basis, not from a second look-at computation, so a
-     * ray always aims where the rendered picture is — including when the given up vector was parallel
-     * to the view direction, the degenerate case lookAt() resolves internally and a hand-rolled cross
-     * product cannot.
+     * @details
+     * - ONE IMPLEMENTATION WITH THE ANSWERED FRAME: this is `CameraSnapshot::of(*this).screenRay(screenPos)`, so
+     *   the live camera and the frame it produced cannot disagree about a pixel. The snapshot's rule is the rule
+     *   here - both ends of the pixel unprojected at the projection's own near / far ends, the line oriented away
+     *   from the eye, and a parallel picture's ray starting where the pixel crosses the NEAR plane (a perspective's
+     *   ray starts at the eye).
+     * - The view and projection are validated at their setters (lookAt / setPerspective / setOrthographic /
+     *   setAspect), so a camera's projection cannot collapse the picture to a point and the snapshot always answers.
      *
-     * For an orthographic camera the origin travels across the projection WINDOW (all four bounds, see
-     * setOrthographic) and the direction is the view direction.
-     *
-     * @param screenPos Normalized screen coordinates in [0, 1]
-     *                  (pixel / viewport dimension).
+     * @param screenPos Normalized screen coordinates in [0, 1] (pixel / viewport dimension), x right, y down.
      * @return Ray in world space.
      */
     vn::geom::spatial::Rayd screenToWorldRay(const Vec2d& screenPos) const;
@@ -286,14 +298,14 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
     };
 
   private:
-    String        name_;
-    Mat4d         view_{ Mat4d() };
-    // Copy of the last look-at parameters, used for ray generation. The DEFAULTS are a Z-up TOP VIEW - the eye on the
-    // world's up axis, a +Y picture up - which is Vine's convention and not a Y-up one
+    String name_;
+    // THE STATED VIEW: eye / target / up are the state and viewMatrix() builds the matrix from them per call (there
+    // is no stored matrix to keep in step). The DEFAULTS are a Z-up TOP VIEW - the eye on the world's up axis, a +Y
+    // picture up - which is Vine's convention and not a Y-up one
     // (`.ai/design/graphics-navigation.md` §2.9; the engine converts no axis, so Y-up content is turned by the host).
-    Vec3d         eye_{ 0.0, 0.0, 5.0 };
-    Vec3d         center_{ 0.0, 0.0, 0.0 };
-    Vec3d         up_{ 0.0, 1.0, 0.0 };
+    Vec3d  eye_{ 0.0, 0.0, 5.0 };
+    Vec3d  target_{ 0.0, 0.0, 0.0 };
+    Vec3d  up_{ 0.0, 1.0, 0.0 };
     // ONE LIVE PROJECTION (see the class note): the variant's alternative is the form in force, so a
     // perspective field of view and an orthographic window can never both be live. In-place construction keeps
     // the private nested state types out of the default-construction trait a plain `{}` would evaluate.

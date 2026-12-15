@@ -4753,3 +4753,18 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 25u -> 26u (`Camera` layout moved and the declaration surface changed);
   baseline line appended; the 21u history line names the removed `Camera::projection_type_` with `[drift-ok]`.
 - **Tests**: `test_graphics` / `test_vk` green; all static gates green (`backend_abi` 26u).
+
+## 2026-12-15 - a camera states its view, derives its view matrix and uses the snapshot's ray
+
+- **What was wrong**: `Camera` cached a `Mat4d view_` beside the stated eye / target / up even though its own doc
+  promised the view matrix was rebuilt on demand, and `screenToWorldRay()` implemented a second ray construction
+  with an ORTHOGRAPHIC origin on the eye plane while `CameraSnapshot::screenRay()` starts it on the near plane -
+  two answers for one pixel (the snapshot test asserted "same line, different starting point").
+- **What landed**: the view is the stated eye / target / up (target naming used consistently); `viewMatrix()` calls
+  `vn::math::lookAt` per call like `projectionMatrix()`, and `screenToWorldRay()` is
+  `CameraSnapshot::of(*this).screenRay(screenPos)` (one implementation; the orthographic origin is on the near
+  plane in both). Tests assert the origin agrees; `graphics-scene.md` F24 / `graphics-interaction.md` 2.5 state one
+  implementation.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 26u -> 27u (`Camera` layout moved: `view_` removed, `center_` renamed
+  `target_`; baseline line appended).
+- **Tests**: `test_graphics` / `test_vk` green; all static gates green (`backend_abi` 27u).

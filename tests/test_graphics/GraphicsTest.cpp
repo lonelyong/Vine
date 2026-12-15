@@ -1139,7 +1139,9 @@ TEST(CameraTest, TheOrthographicPickingRayTravelsAcrossTheWindow)
 {
     // The same window drives picking: screen [0, 1] maps onto [left, right] x [bottom, top], so the
     // corner of the screen asks about the corner of the window (a centred ray would answer about a
-    // frustum the camera does not use).
+    // frustum the camera does not use). The origin travels on the NEAR plane - where the pixel crosses
+    // the projection's own near end (see CameraSnapshot::screenRay); the eye plane would be a different
+    // depth for the same line.
     Camera cam;
     cam.lookAt(Vec3d(0, 0, 10), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
     cam.setOrthographic(-2.0, 6.0, -1.0, 3.0, 0.5, 100.0);
@@ -1147,7 +1149,7 @@ TEST(CameraTest, TheOrthographicPickingRayTravelsAcrossTheWindow)
     const vn::geom::spatial::Rayd centre = cam.screenToWorldRay(Vec2d(0.5, 0.5));
     EXPECT_NEAR(centre.origin.x, 2.0, 1e-6) << "the window's horizontal centre is x = (+2 + 6)/2";
     EXPECT_NEAR(centre.origin.y, 1.0, 1e-6) << "its vertical centre is y = (-1 + 3)/2";
-    EXPECT_NEAR(centre.origin.z, 10.0, 1e-6);
+    EXPECT_NEAR(centre.origin.z, 10.0 - 0.5, 1e-6) << "the near plane is 0.5 in front of the eye";
     EXPECT_NEAR(centre.direction.z, -1.0, 1e-6);
 
     // Bottom-left of the screen: the window's bottom-left corner, and every ray parallel to the view
@@ -1155,11 +1157,13 @@ TEST(CameraTest, TheOrthographicPickingRayTravelsAcrossTheWindow)
     const vn::geom::spatial::Rayd bottom_left = cam.screenToWorldRay(Vec2d(0.0, 1.0));
     EXPECT_NEAR(bottom_left.origin.x, -2.0, 1e-6);
     EXPECT_NEAR(bottom_left.origin.y, -1.0, 1e-6);
+    EXPECT_NEAR(bottom_left.origin.z, 10.0 - 0.5, 1e-6);
     EXPECT_NEAR(bottom_left.direction.z, -1.0, 1e-6);
 
     const vn::geom::spatial::Rayd top_right = cam.screenToWorldRay(Vec2d(1.0, 0.0));
     EXPECT_NEAR(top_right.origin.x, 6.0, 1e-6);
     EXPECT_NEAR(top_right.origin.y, 3.0, 1e-6);
+    EXPECT_NEAR(top_right.origin.z, 10.0 - 0.5, 1e-6);
 }
 
 TEST(CameraTest, ThePickingRayIsBuiltFromTheViewMatrixBasis)
@@ -14105,23 +14109,22 @@ TEST(CameraSnapshotTest, TheSnapshotsRayIsTheCamerasOwnRay)
     }
 
     // ORTHOGRAPHIC: the ray's DIRECTION is the view's and its origin travels across the window, on the NEAR plane -
-    // the projection's own end, not a depth borrowed from another convention (review 17 W1).
+    // the projection's own end, not a depth borrowed from another convention (review 17 W1). The camera's own ray
+    // IS this snapshot's ray, origin included, because both call the one implementation.
     camera->setOrthographic(-4.0, 4.0, -3.0, 3.0, 0.1, 100.0);
     const CameraSnapshot ortho = CameraSnapshot::of(*camera);
     for (const Vec2d screen01 : { Vec2d(0.5, 0.5), Vec2d(0.2, 0.8) }) {
         const std::optional<vn::geom::spatial::Rayd> ray = ortho.screenRay(screen01);
         ASSERT_TRUE(ray.has_value());
-        const auto  own = camera->screenToWorldRay(screen01);
+        const auto own = camera->screenToWorldRay(screen01);
+        EXPECT_NEAR(ray->direction.x, own.direction.x, 1e-9);
+        EXPECT_NEAR(ray->direction.y, own.direction.y, 1e-9);
+        EXPECT_NEAR(ray->direction.z, own.direction.z, 1e-9);
+        EXPECT_NEAR(ray->origin.x, own.origin.x, 1e-9) << "one ray implementation: the origin agrees too";
+        EXPECT_NEAR(ray->origin.y, own.origin.y, 1e-9);
+        EXPECT_NEAR(ray->origin.z, own.origin.z, 1e-9);
         const Vec3d origin(ray->origin.x, ray->origin.y, ray->origin.z);
         const Vec3d direction(ray->direction.x, ray->direction.y, ray->direction.z);
-        EXPECT_NEAR(direction.x, own.direction.x, 1e-9);
-        EXPECT_NEAR(direction.y, own.direction.y, 1e-9);
-        EXPECT_NEAR(direction.z, own.direction.z, 1e-9);
-        const Vec3d  to_own(own.origin.x - origin.x, own.origin.y - origin.y, own.origin.z - origin.z);
-        const Vec3d  cross = to_own.cross(Vec3d(own.direction.x, own.direction.y, own.direction.z));
-        // Same LINE, not the same starting point: an orthographic camera's `eye` is where its window is centred, not
-        // where the picture begins, so both points are on the ray and only the direction has to agree.
-        EXPECT_NEAR(cross.length(), 0.0, 1e-6) << "the camera's origin is on the snapshot's line";
         // And the starting point is NO FARTHER THAN THE NEAR PLANE: everything the picture shows is in FRONT of the
         // ray, which is what a pick needs (a clip-depth guess put the origin at the MIDDLE of the range instead, and
         // a fitted model sat behind it). An off-centre pixel starts on the near plane; a centre pixel's line passes

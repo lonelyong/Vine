@@ -96,3 +96,5 @@
 25 846802d0ad1de4a6e1efe55ce3569d73b2348f7ced4fbc740938f89609940290
 #      Camera stores one live projection and off-form getters answer optional.
 26 78c3511868be65e52755010df89b1f0a355adb9041de2cc44ca6c547605ab82e
+#      Camera derives its view matrix from stated eye/target/up; screenToWorldRay uses CameraSnapshot::screenRay.
+27 40b8d38e7fad6fb56688ccfbc417203c42b4614bc0e8028e33ef3eedd53fc1af

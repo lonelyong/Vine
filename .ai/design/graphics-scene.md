@@ -174,7 +174,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 
 | # | Feature | Notes |
 |---|---|---|
-| F24 | Ray | Two producers, one answer: `Camera::screenToWorldRay` (the live camera, its own basis - an orthographic origin on the eye plane) and `CameraSnapshot::screenRay` (the AUTHORED picture, unprojected at the projection's own two clip ends - so an orthographic ray starts on the NEAR plane and reaches what the picture shows). A pointer names a PIXEL, so a pick goes through its centre (`index + 0.5`). |
+| F24 | Ray | One answer, one implementation: `CameraSnapshot::screenRay` unprojects both ends of the pixel at the projection's own two clip ends, so an orthographic ray starts on the NEAR plane and reaches what the picture shows (and a perspective one starts at the eye). `Camera::screenToWorldRay` is the live camera's convenience for the same call (`CameraSnapshot::of(*this).screenRay`), so the two cannot give a pixel two different origins. A pointer names a PIXEL, so a pick goes through its centre (`index + 0.5`). |
 | F25 | Scene query | `RayIntersection::intersectScene` / `intersectSceneAll`; a hidden scene (`Scene::isVisible`) and a hidden or fully faded subtree are not picked - the same gates collection applies. |
 | F26 | Hit identity | `geometry + primitiveIndex + instanceIndex`; triangle topologies only (list / strip / fan, `isTriangleTopology`). |
 | F27 | Mask | The same layer rule as collection; containers are not culled by the mask. |

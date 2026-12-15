@@ -173,8 +173,12 @@
  *      and the off-form getters (`fieldOfView()`, `orthographicHeight()`, `orthographicLeft/Right/Bottom/Top()`)
  *      answer `std::optional<double>` instead of a stale parameter from the other form. LAYOUT MOVED: the stored
  *      projection type, fov and four ortho bounds collapsed into the variant, and the declarations moved too.
+ * 27u - `Camera` stores its stated view (eye / target / up) and rebuilds the view matrix on demand instead of
+ *      caching a second copy, and `screenToWorldRay()` delegates to `CameraSnapshot::screenRay()` (one pixel-ray
+ *      implementation; an orthographic ray starts where the pixel crosses the near plane, as the snapshot's does).
+ *      LAYOUT MOVED: the cached `Mat4d view_` left `Camera` and `center_` was renamed `target_`.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 26u
+#define VN_RENDER_BACKEND_ABI_VERSION 27u
 
 VN_GRAPHICS_NS_BEGIN
 
