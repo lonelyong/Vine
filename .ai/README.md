@@ -910,6 +910,28 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   `TaskCompletionSource` instead of hopping (design 2.10), a hop is a claim its awaiter withdraws, the completion loops hold
   their state, both `whenAny` spellings refuse an empty list, `retry` stops retrying a cancellation, and the registration-failure
   plumbing is deleted with its false premise.
+- `async-2026-12-15-review-2.md` — the second async pass, after the 2026-11-28 redesign: **naming semantics and the defects
+  the 189-case suite does not reach** (all 27 headers, 7,943 lines, read against the design page, memory, backlog, review 1
+  and the naming commits `6c4079b5` / `b736a86c`; Debug suite rebuilt and run 189/189). Ten findings - `When.hpp` frees a
+  sibling still inside `final_suspend::await_suspend` under `Destroy` (the `in_await_suspend` flag guards only the waking
+  child and is a racy plain `bool`), and three non-template free functions in `When.hpp` lack `inline`, so a second TU
+  including it fails to link (measured LNK2005); `withTimeout(..., StopAndWait)` waits the full timeout after the wrapped task
+  already finished (measured 406 ms of a 400 ms timer) because the internal timer ignores the environment token;
+  `ScheduleAwaiter` writes `claim_` after `enqueue`; a failed `runShared` spawn poisons a `SharedTask`'s `started` flag; a
+  closed `AsyncQueue` answers with `logic_error` on push and `runtime_error` on pop; `timeoutTask<T>` emits MSVC C4033;
+  `Scope::detach()`'s doc contradicts its implementation; plus `Scope` lock coverage, a stale `notify_all` paragraph and a
+  dead void branch. Ten naming/semantics rows (`CancelPolicy::Destroy` means "abandon wait" in `Scope::join`,
+  `SharedTask::result()` vs `Task::result()`, `WakePeerAndContinue` not named `*Awaiter`, `owns_lock` outside the snake_case
+  exception, awaitable shape and guard API splits, `whenAll`/`whenAny` argument order, forwarding wrappers adding frames,
+  `requestAbort` vs `cancel`, ...) and four record drifts (header count, the stale known-red memory note, pre-rename names in
+  bug docs and one test comment). Lists what was checked and cleared and a suggested order; changes no code. §8 (second pass,
+  appended) adds the lazy member-coroutine use-after-free (`TaskCompletionSource::task()` and `AsyncLatch::wait()` measured
+  with ASan: the body reads `this->state_` on first resume, so destroying the object before awaiting the task is a UAF, and
+  the same shape sits in the CV wait, queue push/pop and `Scope::join`), `Scope::join` with an already-stopped token under
+  `StopAndWait` (measured: throws in 0 ms, child never asked to stop), `/W4` shadow warning and header hygiene rows, three
+  documentation contradictions, two naming rows (`withCancellation` vs `withStopToken`; the member-coroutine lifetime rule),
+  a test-suite audit (S1 `runBoundedly` detaches a thread holding stack references; S2 timing-based races; S3 public API
+  with zero test references) and one more rename drift.
 - `appfw-progress-2026-12-06-review.md` — the progress round, on the bar's host vs the operation's host, the
   foreground slot and the background role, and the meshstudio consumer. One P0: a `LongRunning` command admitted as
   a background task takes the foreground host from `ProgressHost::current()`, resets its indicator and overwrites its
