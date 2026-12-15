@@ -216,11 +216,12 @@ vn::intrusive_ptr<PassChain> builderChain(vn::raw_ptr<RenderEngine> engine,
     engine->device()->executor().setDefaultContentProgram(flatForwardProgram());
     engine->device()->executor().setDefaultContentProgram(forwardProgram());
 
-    auto preview_pass = addOffscreenToScreen(engine, camera.get(), scene, u8"preview", 512, 288,
-                                             RenderTarget::ColorFormat::RGBA8,
-                                             RenderTarget::DepthFormat::D24,
-                                             Viewport{ viewport_x, viewport_y, 320, 180 });
-    if (preview_pass == nullptr) { return nullptr; }
+    if (!addOffscreenToScreen(*pipeline, *camera, scene, u8"preview", 512, 288,
+                              RenderTarget::ColorFormat::RGBA8,
+                              RenderTarget::DepthFormat::D24,
+                              Viewport{ viewport_x, viewport_y, 320, 180 })) {
+        return nullptr;
+    }
 
     auto gizmo = vn::make_intrusive<AxisGizmo>();
     gizmo->setSourceCamera(camera.get());
@@ -233,7 +234,7 @@ vn::intrusive_ptr<PassChain> builderChain(vn::raw_ptr<RenderEngine> engine,
     hud.attachments = AttachmentPolicy::depthOnly(); // keep the picture it is drawn over, own the depth in the box
     hud.state.depth = DepthPolicy::TestAndWrite;     // so the marker's arrows occlude each other
     pipeline->addOverlay(u8"gizmo", gizmo.get(), hud);
-    (void)pipeline->apply();
+    if (!pipeline->apply().applied()) { return nullptr; }
 
     return pipeline;
 }

@@ -7762,19 +7762,25 @@ TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
     // for its scene pass.
     auto content = intrusive_ptr<Scene>(new Scene());
     auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto chain   = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
 
-    auto* screen = addOffscreenToScreen(engine.get(),
-                                        cam.get(),
-                                        content,
-                                        u8"SceneColor",
-                                        640,
-                                        360,
-                                        RenderTarget::ColorFormat::RGBA8,
-                                        RenderTarget::DepthFormat::D24,
-                                        Viewport{ 8, 8, 320, 180 });
-    ASSERT_NE(screen, nullptr);
-    // The recipe adds the off-screen (order < 0) + screen (order > 0) passes.
+    ASSERT_TRUE(addOffscreenToScreen(*chain,
+                                     *cam,
+                                     content,
+                                     u8"SceneColor",
+                                     640,
+                                     360,
+                                     RenderTarget::ColorFormat::RGBA8,
+                                     RenderTarget::DepthFormat::D24,
+                                     Viewport{ 8, 8, 320, 180 }));
+    EXPECT_EQ(engine->passCount(), 0u) << "the recipe declares rows on the chain; apply commits them";
+    ASSERT_TRUE(chain->apply().applied());
+    // The recipe declares the off-screen (order < 0) + screen (order > 0) pair.
     EXPECT_EQ(engine->passCount(), 2u);
+
+    // The PiP row is asked for by the slot name it presents.
+    auto* screen = static_cast<FullscreenPass*>(chain->pass(u8"SceneColor"));
+    ASSERT_NE(screen, nullptr);
 
     // The recipe NAMES the copy program on the pass it just built (the SDK's own recipes do not get
     // an implicit copy either — they pin the SDK program instead).
@@ -7788,18 +7794,48 @@ TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
     EXPECT_EQ(screen->sourceTarget(), engine->resolve(u8"SceneColor"));
     ASSERT_NE(engine->resolve(u8"SceneColor"), nullptr);
     EXPECT_TRUE(engine->resolve(u8"SceneColor")->hasColor());
+
+    chain = nullptr;
+    EXPECT_EQ(engine->passCount(), 0u) << "both rows leave with the chain that owns them";
 }
 
 /*
- * @brief The preset answers what the PLAN said, not what a later lookup finds: a refused recipe names no pass.
- *
- * The recipe states two rows and used to discard the plan's answer, then look the PiP node up by name. A plan the
- * engine REFUSED (a shape change while a frame records) changes nothing, so that lookup answered the PREVIOUS call's
- * pass - a node describing a camera, content and target this call never stated - and "the recipe did not take" read as
- * "it did" (G4). The hook is the compile's own report: an unpublished scene makes the frame say so, and the sink runs
- * while the interval is still held.
+ * @brief Two previews on one chain ask for their PiP rows by their own slot names and leave together.
  */
-TEST(PassChainTest, OffscreenToScreenAnswersNullWhenThePlanWasRefused)
+TEST(PassChainTest, TwoOffscreenPreviewsShareAChainWithoutLeakingRows)
+{
+    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    engine->setDevice(backend);
+    engine->initialize();
+
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto chain   = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+
+    ASSERT_TRUE(addOffscreenToScreen(*chain, *cam, content, u8"First", 320, 180,
+                                     RenderTarget::ColorFormat::RGBA8, RenderTarget::DepthFormat::D24,
+                                     Viewport{ 4, 4, 160, 90 }));
+    ASSERT_TRUE(addOffscreenToScreen(*chain, *cam, content, u8"Second", 320, 180,
+                                     RenderTarget::ColorFormat::RGBA8, RenderTarget::DepthFormat::D24,
+                                     Viewport{ 168, 4, 160, 90 }));
+    ASSERT_TRUE(chain->apply().applied());
+    EXPECT_EQ(engine->passCount(), 4u);
+    EXPECT_NE(chain->pass(u8"First"), nullptr);
+    EXPECT_NE(chain->pass(u8"Second"), nullptr);
+    EXPECT_NE(chain->pass(u8"First"), chain->pass(u8"Second"));
+
+    chain = nullptr;
+    EXPECT_EQ(engine->passCount(), 0u) << "both preview pairs leave with the chain that owns them";
+}
+
+/*
+ * @brief Re-anchoring the PiP is the chain's commit verb: inside a frame it answers Busy and keeps the row.
+ *
+ * The recipe itself declares rows; the commit (apply / restate) is the host's verb, so the refusal answer and the
+ * shape live in one place - ChainOutcome - instead of being inferred from a node lookup.
+ */
+TEST(PassChainTest, OffscreenToScreenReanchorAnswersTheChainCommit)
 {
     auto backend = intrusive_ptr<MockBackend>(new MockBackend());
     auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
@@ -7809,42 +7845,36 @@ TEST(PassChainTest, OffscreenToScreenAnswersNullWhenThePlanWasRefused)
     // NEVER PUBLISHED, so this frame's compile reports it - that report is the hook this case needs.
     auto first_content = intrusive_ptr<Scene>(new Scene());
     auto first_camera  = intrusive_ptr<Camera>(new Camera());
-    auto* first_screen = addOffscreenToScreen(engine.get(),
-                                              first_camera.get(),
-                                              first_content,
-                                              u8"SceneColor",
-                                              320,
-                                              180,
-                                              RenderTarget::ColorFormat::RGBA8,
-                                              RenderTarget::DepthFormat::D24,
-                                              Viewport{ 8, 8, 160, 90 });
-    ASSERT_NE(first_screen, nullptr);
+    auto chain         = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    ASSERT_TRUE(addOffscreenToScreen(*chain, *first_camera, first_content, u8"SceneColor", 320, 180,
+                                     RenderTarget::ColorFormat::RGBA8, RenderTarget::DepthFormat::D24,
+                                     Viewport{ 8, 8, 160, 90 }));
+    ASSERT_TRUE(chain->apply().applied());
+    auto* screen = static_cast<FullscreenPass*>(chain->pass(u8"SceneColor"));
+    ASSERT_NE(screen, nullptr);
 
-    auto            replacement_content = intrusive_ptr<Scene>(new Scene());
-    auto            replacement_camera  = intrusive_ptr<Camera>(new Camera());
-    FullscreenPass* from_inside         = nullptr;
-    bool            asked               = false;
+    PassDesc     moved = screen->declaration();
+    moved.viewport     = Viewport{ 24, 24, 160, 90 };
+    ChainOutcome from_inside{ ChainOutcome::Status::Applied };
+    bool         asked = false;
     engine->setDiagnosticSink([&](const RenderDiagnostic&) {
         if (asked) {
             return; // the refusal's own report arrives through the same sink
         }
         asked       = true;
-        from_inside = addOffscreenToScreen(engine.get(),
-                                           replacement_camera.get(),
-                                           replacement_content,
-                                           u8"SceneColor",
-                                           320,
-                                           180,
-                                           RenderTarget::ColorFormat::RGBA8,
-                                           RenderTarget::DepthFormat::D24,
-                                           Viewport{ 8, 8, 160, 90 });
+        from_inside = chain->restate(moved);
     });
 
     engine->frame();
     ASSERT_TRUE(asked) << "the case rests on the compile reporting from inside its own build";
-    EXPECT_EQ(from_inside, nullptr) << "a refused recipe names no pass, rather than the one the previous call built";
-    // And the rows keep the shape they had: the refusal stated nothing.
+    EXPECT_TRUE(from_inside.refused()) << "a chain commit inside a frame answers Busy, not a lookup's old node";
+    EXPECT_EQ(from_inside.refusal, PlanRefusal::Busy);
     EXPECT_EQ(engine->pass(u8"SceneColor_pip")->camera(), first_camera.get()) << "the frame kept the declaration it was built from";
+    const Viewport kept = screen->declaration().viewport.value_or(Viewport{});
+    EXPECT_EQ(kept.x, 8);
+    EXPECT_EQ(kept.y, 8);
+    EXPECT_EQ(kept.width, 160);
+    EXPECT_EQ(kept.height, 90);
 }
 
 TEST(PassChainTest, ForwardPathBuildsWindowPass)

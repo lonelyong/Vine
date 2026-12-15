@@ -6,13 +6,10 @@
 #include <vine/graphics/BuiltinShaders.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Light.hpp>
+#include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/PassDesc.hpp>
-#include <vine/graphics/RenderEngine.hpp>
-#include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/Scene.hpp>
-#include <vine/graphics/FullscreenPass.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
-#include <vine/graphics/Plan.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -163,65 +160,58 @@ Mat4d spotShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bound
     return camera.projectionMatrix() * camera.viewMatrix();
 }
 
-raw_ptr<FullscreenPass> addOffscreenToScreen(raw_ptr<RenderEngine>     engine,
-                                         raw_ptr<Camera>           camera,
-                                         intrusive_ptr<Scene>      content,
-                                         const String&             output_name,
-                                         int                       rt_width,
-                                         int                       rt_height,
-                                         RenderTarget::ColorFormat color_format,
-                                         RenderTarget::DepthFormat depth_format,
-                                         const Viewport&           pip)
+bool addOffscreenToScreen(PassChain&               chain,
+                          Camera&                 camera,
+                          intrusive_ptr<Scene>    content,
+                          const String&           output_name,
+                          int                     rt_width,
+                          int                     rt_height,
+                          RenderTarget::ColorFormat color_format,
+                          RenderTarget::DepthFormat depth_format,
+                          const Viewport&         pip)
 {
-    if (engine == nullptr || camera == nullptr) {
-        // Scene-pass recipes need a view camera; a preview without one has nothing to draw through.
-        return nullptr;
+    if (output_name.empty()) {
+        // The PiP row is asked for by the slot name (its chain role); an empty name leaves no identity to re-anchor.
+        return false;
     }
 
-    // Off-screen target + an order < 0 scene pass that renders into it and publishes the result under the slot name.
+    // Off-screen target + the scene pass that renders into it and publishes the result under the slot name.
     auto target = make_intrusive<RenderTarget>();
     target->setName(output_name);
     target->setSize(rt_width, rt_height);
     target->attachColor(color_format);
     target->attachDepth(depth_format);
 
-    // Registered as the ENGINE'S OWN row, NOT through a chain: the preset is not a recipe, and a plan's identity is
-    // the NAME - so the source and the PiP get names of their own (the published slot name stays the output's).
+    // Declared on the CALLER'S chain: the source and the PiP get names of their own (the published slot name stays
+    // the output's), and the chain's scope owns both rows.
     PassDesc preview_desc;
     preview_desc.name          = String(output_name) + String(u8"_source");
     preview_desc.stage         = PassStage::Geometry;
-    preview_desc.camera        = intrusive_ptr<Camera>(camera);
+    preview_desc.camera        = intrusive_ptr<Camera>(&camera);
     preview_desc.content       = std::move(content);
     preview_desc.target        = Target::explicitTarget(target);
     preview_desc.output        = Output::wholeTarget(output_name); // its only writer: it owns the hand-off
 
-    // The order > 0 FullscreenPass sampling the slot into the PiP sub-viewport. Its picture is the SDK's copy program,
-    // and it carries the view camera because a fullscreen program is drawn through the pass' view.
+    // The Preview-stage FullscreenPass sampling the target into the PiP sub-viewport. Its picture is the SDK's copy
+    // program, and it carries the view camera because a fullscreen program is drawn through the pass' view.
     PassDesc pip_desc;
-    pip_desc.name                          = String(output_name) + String(u8"_pip");
-    pip_desc.stage                         = PassStage::Preview;
-    pip_desc.kind                          = DrawKind::Fullscreen;
-    pip_desc.camera                        = intrusive_ptr<Camera>(camera);
+    pip_desc.name          = String(output_name) + String(u8"_pip");
+    pip_desc.stage         = PassStage::Preview;
+    pip_desc.kind          = DrawKind::Fullscreen;
+    pip_desc.camera        = intrusive_ptr<Camera>(&camera);
     // The recipe names the copy program: the SDK's own passes have no implicit shading either, so "present the baked
     // target" is an SDK program (BuiltinShaders::fullscreenCopyProgram) rather than a backend-side default.
-    pip_desc.program                       = fullscreenCopyProgram();
-    pip_desc.inputs                        = { ImageInput::byTarget(target) }; // samples the whole published target
-    pip_desc.viewport                      = pip;
-    // ONE PLAN, BOTH ROWS: the PiP samples the target the preview row renders into, stated by the identity the
-    // builder holds - there is no name for the plan to check, because the object IS the wire.
-    Plan preset;
-    preset.passes.push_back(preview_desc);
-    preset.passes.push_back(pip_desc);
-    // THE ANSWER IS THE PLAN'S, NOT A LOOKUP'S (`G4`): a plan the engine did not take changes NOTHING, so the row a
-    // later lookup finds is the PREVIOUS call's - a pass describing a camera, content and target this call never
-    // stated. Handing that back would turn "the recipe did not take" into "it did", which is the one thing this
-    // function's return value exists to say (a frame is recording, or the plan was refused).
-    if (!engine->applyPlan(preset, engine).applied()) {
-        return nullptr;
+    pip_desc.program       = fullscreenCopyProgram();
+    pip_desc.inputs        = { ImageInput::byTarget(target) }; // samples the whole published target
+    pip_desc.viewport      = pip;
+
+    // THE ROLE-BEARING ROW FIRST: addPass refuses a role another pass already uses, and a refused declaration must
+    // add neither row. The source row then has a non-empty name and no role, so it cannot be refused.
+    if (!chain.addPass(pip_desc, output_name)) {
+        return false;
     }
-    // The node is the handle this function hands back, and a Screen declaration is a FullscreenPass by construction
-    // (a DrawKind::Fullscreen row becomes a FullscreenPass, see SessionShape::makePassNode).
-    return static_cast<FullscreenPass*>(engine->passFor(pip_desc.name, engine));
+    chain.addPass(preview_desc);
+    return true;
 }
 
 VN_GRAPHICS_NS_END

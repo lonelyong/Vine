@@ -6,7 +6,6 @@
 #include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Point3.hpp>
-#include <vine/raw_ptr.hpp>
 
 #include "RenderTarget.hpp"
 #include "Viewport.hpp"
@@ -15,9 +14,8 @@ VN_GRAPHICS_NS_BEGIN
 
 class Camera;
 class Light;
-class RenderEngine;
+class PassChain;
 class Scene;
-class FullscreenPass;
 class ShaderProgram;
 
 /** @brief Builds the default G-buffer geometry program (scene -> MRT).
@@ -99,38 +97,41 @@ class ShaderProgram;
  */
 [[nodiscard]] VN_GRAPHICS_API vn::math::Mat4d spotShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bounds, Camera& camera);
 
-/** @brief Recipe: render content into an off-screen target and composite it back as a picture-in-picture full-screen pass.
+/** @brief Recipe: declare an off-screen scene pass and a picture-in-picture full-screen pass on @p chain.
  *
  * @details
- * - Creates an order < 0 scene pass rendering into a @p rt_width x @p rt_height RenderTarget (publishing its colour as
- *   @p output_name), an order > 0 FullscreenPass that samples @p output_name into the @p pip sub-viewport.
- * - OWNERSHIP: both passes are registered on the engine IMMEDIATELY and the engine keeps them alive - they are NOT
- *   owned by any PassChain, so only the whole-session `RenderEngine::applyPlan` removes them (a plan that drops the
- *   screen pass alone would leave the off-screen pass drawing into a target nobody samples).
- * - The caller re-anchors the PiP viewport once the surface size is known (see PassDesc::viewport).
+ * - TWO ROWS, ONE CHAIN: declares a Geometry-stage scene pass rendering into a @p rt_width x @p rt_height
+ *   RenderTarget (publishing its colour as @p output_name) and a Preview-stage FullscreenPass sampling that target
+ *   into the @p pip sub-viewport. Both are DECLARATIONS on @p chain - not engine-scope rows and not a commit: the
+ *   host commits the chain with PassChain::apply(), and dropping the chain removes the pair with it.
+ * - THE PIP ROW IS ASKED FOR BY @p output_name: its chain role is the same name, so the host reads its declaration
+ *   from `chain.pass(output_name)` and re-anchors it through PassChain::restate() (the chain's commit verb) once
+ *   the surface size is known (see PassDesc::viewport).
+ * - ALL OR NOTHING AT DECLARATION: the role-bearing PiP row is declared first; if the role already names another
+ *   pass, nothing is declared and the recipe answers false. The source row has a non-empty name and no role, so it
+ *   cannot be refused after the PiP row was taken.
  *
- * @param engine        Engine the passes are registered on (null answers null).
- * @param camera        View camera the preview scene pass draws through (null answers null).
+ * @param chain         Chain the two rows belong to; both leave with it when the chain is dropped.
+ * @param camera        View camera both passes draw through (borrowed; each declaration holds its own reference).
  * @param content       Scene the preview pass draws (may be null: the pass then draws nothing).
- * @param output_name   Name the off-screen target is published under and the full-screen pass resolves.
+ * @param output_name   Name the off-screen target is published under and the PiP pass is asked for by; must not be
+ *                      empty.
  * @param rt_width      Off-screen target width.
  * @param rt_height     Off-screen target height.
  * @param color_format  Off-screen colour format.
  * @param depth_format  Off-screen depth format.
  * @param pip           PiP sub-viewport on the output surface (device px).
- * @return The created FullscreenPass (owned by the engine; do not delete), or null when the engine did not take the
- *         plan - it was refused while a frame was recording, or its rows were rejected. A refused call states
- *         NOTHING: the rows keep the shape the previous call gave them, which is why it answers no node at all
- *         rather than the one a lookup would find.
+ * @return true when both rows are now this chain's; false when @p output_name is empty or already names another
+ *         pass' role (in either case nothing is declared).
  */
-[[nodiscard]] VN_GRAPHICS_API raw_ptr<FullscreenPass> addOffscreenToScreen(raw_ptr<RenderEngine>     engine,
-                                                                       raw_ptr<Camera>           camera,
-                                                                       intrusive_ptr<Scene>      content,
-                                                                       const String&             output_name,
-                                                                       int                       rt_width,
-                                                                       int                       rt_height,
-                                                                       RenderTarget::ColorFormat color_format,
-                                                                       RenderTarget::DepthFormat depth_format,
-                                                                       const Viewport&           pip);
+[[nodiscard]] VN_GRAPHICS_API bool addOffscreenToScreen(PassChain&               chain,
+                                                       Camera&                 camera,
+                                                       intrusive_ptr<Scene>    content,
+                                                       const String&           output_name,
+                                                       int                     rt_width,
+                                                       int                     rt_height,
+                                                       RenderTarget::ColorFormat color_format,
+                                                       RenderTarget::DepthFormat depth_format,
+                                                       const Viewport&         pip);
 
 VN_GRAPHICS_NS_END

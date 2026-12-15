@@ -116,10 +116,6 @@ every refusal); `ReadbackOutcome`, every `bool` + out-parameter overload and the
 `BC-41` / `BC-42`). What a host drops is the out-vector and the `why` pointer; the pixels themselves are unchanged, and
 `T70` (the unconsumed classification table) is closed by deletion.
 
-| # | Item | What | Trigger | Source |
-|---|---|---|---|---|
-| T107 | Two recipes, two ownership models | `BuiltinPipeline::build` answers an OWNING `PassChain` (its rows leave with it), while `addOffscreenToScreen` answers a BORROWED `FullscreenPass` whose two rows are registered under the ENGINE's own identity - so nothing a host can drop takes them back. The preset's own note states it ("only the whole-session `RenderEngine::applyPlan` removes them"), and the tree already shows the consequence: `GuideExamplePasses.cpp` returns a chain that does NOT own the preview pair it just built. The stated reason for the engine scope ("a plan that drops the screen pass alone would leave the off-screen pass drawing into a target nobody samples") is exactly what a chain's single scope prevents, so the argument for the engine scope is an argument FOR the chain. Fix shape: the preset declares its two rows onto a `PassChain` like every other recipe does (`G6`), which also makes the pair all-or-nothing; the host re-anchors the PiP through the chain's commit verb (`restate`) instead of a `(void)applyPlan` | a host that builds a preview and expects it to leave with the thing it belongs to, or two previews with different output names over one session (each adds a row plus a target nothing releases) | `ChainPresets.hpp` (`addOffscreenToScreen` note), `src/viz/graphics/src/ChainPresets.cpp`, `tests/test_graphics/GuideExamplePasses.cpp` |
-
 ### 2.8 Presentation fidelity (shadow quality, smoothing)
 
 | # | Item | What | Trigger | Source |

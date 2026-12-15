@@ -533,6 +533,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 | `BuiltinPipeline::canSample(path, samples)` | The same kind of ask for the sample count: the deferred path refuses multisampling, and this is that rule without a build |
 | `BuiltinPipeline::kMainRole` / `kShadowRole` / `kTransparentRole` / `kBackgroundRole` / `kGizmoRole` / `kStatsRole`, `kGBufferTarget` / `kCompositeTarget` / `kPictureTarget` | The recipe's public vocabulary |
 | `BuiltinPipeline::setBackgroundMap(chain, map)` | The one background switch (the map and the pass' visibility together) |
+| `addOffscreenToScreen(chain, camera, content, output_name, ...)` | The off-screen + PiP preset: declares its pair on `chain` (the PiP row under role `output_name`), so both rows commit and leave with the chain |
 
 ### 4.4 `SceneView` / `RenderArea`
 

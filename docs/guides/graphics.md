@@ -214,7 +214,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
   解析成一张单采样图，那张图就是它的彩色内容；上限问 `capabilities().limits.max_samples`，用法与三条限制见 §3.20。
 - `BuiltinPipeline::build(engine, const BuiltinPipelineDesc&)` —— 配方层（结构选择只有一个：
   `ShadingPath::Forward | Deferred`，其余是效果与选项，见 `.ai/design/graphics-architecture.md`）、
-  `addOffscreenToScreen(...)`（离屏 + PiP），并暴露延迟所需的公有件（`defaultGbufferTarget()`、
+  `addOffscreenToScreen(chain, ...)`（把离屏 + PiP 两行声明到链上，随链提交/撤下），并暴露延迟所需的公有件（`defaultGbufferTarget()`、
   `defaultGbufferGeometryProgram()`、`defaultDeferredLightProgram()`）。它装配出来的就是**你手写也会写的
   那些对象**，返回值 `PassChain` 句柄持有它们（`presentingPass()`、`target(BuiltinPipeline::kGBufferTarget)`、`resize(w,h)`），
   **并持有它们的注册**：丢掉句柄 = 那些 pass 从帧里撤下来（链自己就是注册范围：引擎的槽位表把链记为
@@ -613,12 +613,14 @@ engine->device()->executor().setDefaultContentProgram(forwardProgram());       /
 
 // 离屏 + 画中画（内部就是 §3.3 的两个 pass）。注意最后那个矩形是 VIEWPORT ⇒ **device 像素**
 // （surface_w 是逻辑像素，所以高 DPI 下要各自乘 dpr；见 RenderPass::setViewport）。
-// 返回值是 [[nodiscard]] 的那条 FullscreenPass：它回答"加没加上"，拒绝时是 null。
-auto preview_pass = addOffscreenToScreen(engine, camera.get(), scene, u8"preview", 512, 288,
-                                         RenderTarget::ColorFormat::RGBA8,
-                                         RenderTarget::DepthFormat::D24,
-                                         Viewport{ viewport_x, viewport_y, 320, 180 });
-if (preview_pass == nullptr) { return nullptr; }
+// 配方把两行声明到这条链上，不立刻提交：返回值只回答"声明是否被链收下"（角色冲突/空名时 false）；
+// PiP 行以 `output_name` 为角色，之后通过 `pipeline->pass(u8"preview")` 取它的声明，再用 `restate()` 重锚。
+if (!addOffscreenToScreen(*pipeline, *camera, scene, u8"preview", 512, 288,
+                          RenderTarget::ColorFormat::RGBA8,
+                          RenderTarget::DepthFormat::D24,
+                          Viewport{ viewport_x, viewport_y, 320, 180 })) {
+    return nullptr;
+}
 
 // 也可以自己加 HUD：叠层是**内容对象**（自己带 scene + 取景相机 + 盒子），画的是一条普通 pass 声明。
 auto gizmo = vn::make_intrusive<AxisGizmo>();
@@ -635,7 +637,7 @@ hud.state.depth = DepthPolicy::TestAndWrite;     // 所以三根轴像实体一�
 // 登记是**声明**：加叠层也是往链的同一张行表里放一行，由下表这次 apply 一起提交
 // （所以叠层可以读后面那条 pass 发布的名字）。
 pipeline->addOverlay(u8"gizmo", gizmo.get(), hud);
-(void)pipeline->apply();
+if (!pipeline->apply().applied()) { return nullptr; }
 
 return pipeline;
 ```
@@ -647,7 +649,7 @@ return pipeline;
 | 主窗口 forward | 一个无 target、order 0 的 `RenderPass` + 相机 + 内容 | `build(Forward)` |
 | 延迟管线 | §3.4 的 6 步（target / 4 个 pass / program / 借深度） | `build(Deferred)` |
 | G-buffer 布局与 program | 自己 `attachColor` × 4 + 写 MRT program | `defaultGbufferTarget()` / `defaultGbufferGeometryProgram()` |
-| 离屏 + PiP | §3.3 + `setViewport()` | `addOffscreenToScreen(...)` |
+| 离屏 + PiP | §3.3 + `setViewport()` | `addOffscreenToScreen(chain, ...)` |
 | 尺寸跟随窗口 | 逐个 `setSize()` | `PassChain::resize(w, h)` |
 | 任意自定义 pass | `engine->applyPlan(Plan{ { desc } })`（`PassDesc` 数据，§3.13） | `builder.addPass(desc, role)` |
 

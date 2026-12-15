@@ -44,6 +44,7 @@
 #include <vine/graphics/Light.hpp>
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/MatrixTransform.hpp>
+#include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/Node.hpp>
 #include <vine/graphics/RenderEngine.hpp>
 #include <vine/graphics/RenderPass.hpp>
@@ -945,12 +946,17 @@ void addOffscreenValidationPass(vn::appfw::gui::RenderControl* render_control)
         return;
     }
     auto* engine = render_control->engine();
-    if (engine == nullptr) {
+    auto* view   = render_control->view();
+    if (engine == nullptr || view == nullptr || view->camera() == nullptr) {
         return;
     }
+    auto* chain = view->chain();
+    if (chain == nullptr) {
+        return; // addOffscreenValidationPass runs after the demo chain is adopted (see install)
+    }
 
-    // Recipe #1 (addOffscreenToScreen): compose the "off-screen RT -> PiP
-    // FullscreenPass" wiring instead of hand-building the two passes.
+    // Recipe #1 (addOffscreenToScreen): declare the "off-screen RT -> PiP
+    // FullscreenPass" pair on the chain instead of registering engine-scope rows.
     const double dpr    = render_control->devicePixelRatio();
     const int    margin = static_cast<int>(10.0 * dpr);
     const int    pip_w  = static_cast<int>(320.0 * dpr);
@@ -987,21 +993,30 @@ void addOffscreenValidationPass(vn::appfw::gui::RenderControl* render_control)
     int px = 0, py = 0;
     anchorRect(pip_w, pip_h, px, py);
 
-    auto* screen = vn::graphics::addOffscreenToScreen(engine,
-                                                      render_control->view()->camera(),
-                                                      render_control->view()->scene(),
-                                                      u8"SceneColor",
-                                                      640,
-                                                      360,
-                                                      vn::graphics::RenderTarget::ColorFormat::RGBA8,
-                                                      vn::graphics::RenderTarget::DepthFormat::D24,
-                                                      vn::graphics::Viewport{ px, py, pip_w, pip_h });
-    if (screen == nullptr) {
+    const bool declared = vn::graphics::addOffscreenToScreen(*chain,
+                                                             *view->camera(),
+                                                             view->scene(),
+                                                             u8"SceneColor",
+                                                             640,
+                                                             360,
+                                                             vn::graphics::RenderTarget::ColorFormat::RGBA8,
+                                                             vn::graphics::RenderTarget::DepthFormat::D24,
+                                                             vn::graphics::Viewport{ px, py, pip_w, pip_h });
+    if (!declared || !chain->apply().applied()) {
         return;
     }
 
     // Re-anchor once the backend surface is realized and sized.
-    QTimer::singleShot(600, [render_control, screen, pip_w, pip_h, margin, dpr] {
+    QTimer::singleShot(600, [render_control, pip_w, pip_h, margin, dpr] {
+        auto* view_ptr = render_control->view();
+        auto* chain_ptr = view_ptr != nullptr ? view_ptr->chain() : nullptr;
+        if (chain_ptr == nullptr) {
+            return;
+        }
+        auto* screen = static_cast<vn::graphics::FullscreenPass*>(chain_ptr->pass(u8"SceneColor"));
+        if (screen == nullptr) {
+            return;
+        }
         auto* engine_ptr = render_control->engine();
         int   sw         = (engine_ptr != nullptr) ? engine_ptr->areaWidth() : 0;
         int   sh         = (engine_ptr != nullptr) ? engine_ptr->areaHeight() : 0;
@@ -1021,11 +1036,11 @@ void addOffscreenValidationPass(vn::appfw::gui::RenderControl* render_control)
             h = sh / 2;
             w = static_cast<int>(h * 16 / 9);
         }
-        // A PASS IS ITS DECLARATION: re-anchoring is one field of one value handed back to the plan (the preset
-        // stated the row under the engine's own identity - see addOffscreenToScreen).
+        // A PASS IS ITS DECLARATION: re-anchoring is one field of the row, committed through the chain's
+        // own verb so a refused commit leaves the shape the engine holds.
         vn::graphics::PassDesc desc = screen->declaration();
         desc.viewport               = vn::graphics::Viewport{ sw - w - margin, sh - h - margin, w, h };
-        (void)engine_ptr->applyPlan(vn::graphics::Plan{ { std::move(desc) } }, engine_ptr);
+        (void)chain_ptr->restate(desc);
     });
 }
 
@@ -1683,7 +1698,6 @@ void DemoScene::install()
     auto overlay_scene = buildScene(demoUsesDeferred());
 
     addDemoLighting(render_control);
-    addOffscreenValidationPass(render_control);
     // Dev switch: VN_VSG_SLOT_DEMO stacks a second (camera, content slot) overlay pass on the main
     // camera to validate same-view multi-slot drawing.
     addSlotOverlayDemo(render_control);
@@ -1701,6 +1715,9 @@ void DemoScene::install()
     // rides on the built pipeline. Under Deferred the overlay scene is handed to the builder as
     // transparent content, so it composites depth-on over the deferred-lit result.
     addDemoPipeline(render_control, overlay_scene);
+    // Dev switch VN_VSG_OFFSCREEN declares its preview pair on the chain the pipeline adopted, so both rows
+    // leave with that chain instead of living under the engine's own identity.
+    addOffscreenValidationPass(render_control);
     // Dev switch: setting VN_SHADER_PRESET names the FLAT program as the default content program,
     // exercising the whole engine/backend path (default = forwardProgram(), set by the engine).
     if (std::getenv("VN_SHADER_PRESET") != nullptr) {

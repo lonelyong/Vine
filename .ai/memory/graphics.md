@@ -4548,3 +4548,22 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   agree), `VkProbeTest`, `VkWindowPresentTest`; `GraphicsTest`, `PlanTest`, `PassScheduleTest` and
   `RenderControlTest` doubles return the answer; `test_graphics` 807/807, `test_vk` 305 (304 passed + 1 allocator
   skip), all static gates green.
+
+## 2026-12-15 - an off-screen preview is a pair of rows on its PassChain (T107)
+
+- **What was wrong**: `addOffscreenToScreen` registered its scene source pass and PiP fullscreen pass under the
+  engine's own identity and answered only a borrowed `FullscreenPass`; no host handle could drop the pair, so a
+  returned chain did not own the preview rows it had just built (`GuideExamplePasses.cpp`) and a second preview with
+  a different output name left its rows and target behind.
+- **What landed**: `addOffscreenToScreen(PassChain&, Camera&, intrusive_ptr<Scene>, output_name, ...)` returns
+  `bool` and only DECLARES the two rows on the caller's chain: the Geometry-stage source pass
+  (`<output_name>_source`) and the Preview-stage fullscreen PiP (`<output_name>_pip`), with the PiP row stated under
+  the role `output_name`. The host commits with `PassChain::apply()` and re-anchors the PiP through
+  `PassChain::restate(desc)`; `DemoScene`, `GuideExamplePasses`, tests, guide and the architecture table migrated.
+  The role-bearing PiP row is declared first, so an empty `output_name` or a role conflict answers false with
+  neither row declared; the source row cannot be refused after it. No backend ABI change: `ChainPresets.hpp` is not
+  in the backend contract closure.
+- **Tests**: `test_graphics` 808/808 (new `TwoOffscreenPreviewsShareAChainWithoutLeakingRows`; updated
+  `OffscreenToScreenBuildsExpectedChain` proves both rows leave when the chain drops, and
+  `OffscreenToScreenReanchorAnswersTheChainCommit` proves a refused `restate` inside a frame keeps the row and the
+  engine declaration), `vn_plugin_demo_plugin` built, all static gates green; `backend_abi` remains 16u.
