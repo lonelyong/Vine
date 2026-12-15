@@ -4618,3 +4618,19 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 18u -> 19u (LightValue layout: handle replaces pointer, two bools removed).
 - **Tests**: new `LightBlockTest.ALightValueNamesItsLightAndItsTypeSaysWhichPayloadIsLive`; `LightBlockTest` slot test
   migrated to `LightId`; `test_graphics` / `test_vk` green; demo built; all static gates green (`backend_abi` 19u).
+
+## 2026-12-15 - a texture's kind is stored once, and an unset projection is absence
+
+- **What was wrong**: `Texture::kind()` was virtual while the base already stored `kind_`, so `Texture2D` and `CubeMap`
+  each returned a second constant for the same fact (the subclass answer could disagree with the stored kind).
+  `RenderTarget` kept `producer_view_projection_` plus `producer_view_projection_stated_`, and returned the identity
+  matrix when unset - "unset" and "a producer stated the identity projection" were one value plus a bool.
+- **What landed**: `Texture::kind()` is non-virtual and returns the stored kind (the named subclasses pass it to the
+  protected constructor and no longer override); `RenderTarget::producerViewProjection()` returns
+  `const std::optional<Mat4d>&`, `hasProducerViewProjection()` is gone, and the vk shadow resolver / tests ask the
+  optional. Also corrected the stale `DrawListSource` header note (the frame source is the internal snapshot source;
+  `Scene::collectDrawItems` is the content-side query, not a second frame source).
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 19u -> 20u (Texture's virtual list and RenderTarget's layout/declarations
+  are in the backend contract closure).
+- **Tests**: new `RenderTargetTest.AStatedProjectionIsOptionalAndIdentityIsAValue`; `test_graphics` / `test_vk` green;
+  demo built; all static gates green (`backend_abi` 20u).

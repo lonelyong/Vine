@@ -1336,7 +1336,7 @@ struct Device::Impl {
      * @details
      * - WHICH INPUT: the first one whose TARGET says it is a shadow map (`RenderTarget::shadowOf`), whose depth this
      *   device actually built and whose host left promotable, and whose producer published how to read it
-     *   (`hasProducerViewProjection`) - that is the SDK's rule, restated here because this backend consumes
+     *   (`producerViewProjection().has_value()`) - that is the SDK's rule, restated here because this backend consumes
      *   the frame value directly. A G-buffer's depth is not a shadow: a
      *   target nobody stated a light for is skipped, which is the defect the rule exists to prevent.
      * - WHY IT TAKES NO COMMANDS (`K7`, review 9): this is the RESOLUTION - which record, which view, whose light, which
@@ -1371,7 +1371,8 @@ struct Device::Impl {
                 continue;
             }
             const vn::raw_ptr<const vn::graphics::Light> light = map.shadowOf();
-            if (light == nullptr || !map.hasProducerViewProjection()) {
+            const std::optional<vn::math::Mat4d>     view_projection = map.producerViewProjection();
+            if (light == nullptr || !view_projection.has_value()) {
                 continue; // not a map, or a map nobody said how to read (shading nothing is the honest answer)
             }
             if (!map.isDepthPromoted()) {
@@ -1398,7 +1399,7 @@ struct Device::Impl {
 
             out.view                = picture;
             out.has_view_projection = true;
-            out.view_projection     = map.producerViewProjection();
+            out.view_projection     = *view_projection;
             out.light               = light->id();
             record                  = map_entry;
             return true;

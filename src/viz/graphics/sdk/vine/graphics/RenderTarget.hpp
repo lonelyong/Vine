@@ -2,6 +2,7 @@
 #include "graphics_global.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include <vine/Object.hpp>
@@ -295,31 +296,23 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
      *   `light_vp * inverse(view)` — and stating it here keeps the ONE derivation (the pipeline that built the light
      *   camera) as the only one, whether the consumer is a fullscreen pass or a content slot that has to fill a block
      *   (see ShaderAbi.hpp VineShadowBlock).
-     * - Left as the identity when nobody states one, which is what "this target is not a projected image" means: a
-     *   consumer reading it gets the identity, not a plausible-looking wrong matrix.
+     * - LEFT UNSET when nobody states one, which is what "this target is not a projected image" means: the answer is
+     *   `nullopt`, never a plausible-looking identity matrix. The identity is a real projection a producer may state.
      *
      * @param view_projection The producer's projection * view matrix.
      */
     void setProducerViewProjection(const vn::math::Mat4d& view_projection);
 
-    /** @brief Gets the view-projection this target's producer rendered with.
-     *
-     * @return The producer's projection * view matrix (identity when unset).
-     */
-    const Mat4d& producerViewProjection() const;
-
-    /** @brief Whether a producer ever STATED a view-projection for this target.
+    /** @brief Gets the view-projection this target's producer rendered with, when one was stated.
      *
      * @details
-     * - The matrix alone cannot answer this (an unset one IS the identity), and the answer is what separates a target
-     *   a camera-driven producer published - a shadow map is exactly that: the shadow pass writes the light camera's
-     *   view-projection onto it - from one that merely happens to have a depth attachment.
-     * - A consumer looking for a shadow map has to ask this rather than trust the order a pass declares its inputs
-     *   in.
+     * - ABSENCE IS NOT IDENTITY: a target nobody projected answers `nullopt`; a shadow map (or any camera-rendered
+     *   target whose producer stated one) answers the matrix. A consumer looking for a shadow map asks this, not the
+     *   order a pass declares its inputs in.
      *
-     * @return true once setProducerViewProjection() has been called.
+     * @return The producer's projection * view matrix, or nullopt when none was stated.
      */
-    bool hasProducerViewProjection() const;
+    [[nodiscard]] const std::optional<Mat4d>& producerViewProjection() const noexcept;
 
     /** @brief States that this target IS the shadow map of @p light; gets whose map it is.
      *
@@ -352,10 +345,9 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
     bool                     has_depth_       = false;
     bool                     depth_promotion_ = true; // depth ends sampleable (SHADER_READ_ONLY)
     DepthView                depth_view_;             // the depth image this target draws against (invalid = own)
-    // The view-projection the producer rendered this target with (see
-    // setProducerViewProjection); identity until someone states one.
-    Mat4d                      producer_view_projection_;
-    bool                       producer_view_projection_stated_ = false;
+    // The view-projection the producer rendered this target with (see setProducerViewProjection), or nullopt when
+    // nobody stated one - absence is not the identity matrix (see producerViewProjection).
+    std::optional<Mat4d>       producer_view_projection_;
     intrusive_ptr<const Light> shadow_of_; // whose shadow map this is, when it is one (held: see setShadowOf)
     int                        width_   = 1;
     int                        height_  = 1;

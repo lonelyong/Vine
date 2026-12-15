@@ -133,8 +133,13 @@
  *      are gone). THIS MOVES THE LAYOUT: the handle replaces the pointer and the two bools are removed, so
  *      `direction`, `position`, `range`, the cone angles and the shadow fields all sit at new offsets - a module
  *      compiled against 18u reads a shorter value.
+ * 20u - `Texture::kind()` is no longer virtual (the stored kind passed to the protected constructor is the one answer;
+ *      `Texture2D` / `CubeMap` no longer override it), and `RenderTarget`'s projection is ONE optional value
+ *      (`std::optional<Mat4d> producerViewProjection()`) instead of a matrix plus `hasProducerViewProjection`. Both
+ *      headers are in the frozen closure: a module compiled against 19u carries the old virtual slot and the old
+ *      `RenderTarget` layout.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 19u
+#define VN_RENDER_BACKEND_ABI_VERSION 20u
 
 VN_GRAPHICS_NS_BEGIN
 

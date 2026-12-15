@@ -129,12 +129,14 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
     /**
      * @brief Gets the kind this texture was described with.
      *
-     * A NAMING answer, not the one a consumer branches on: a backend that needs to know how much to upload
-     * asks `layerCount()`, so that adding a kind means adding a type rather than editing every switch.
+     * THE ONE STORED KIND: the named subclass (`Texture2D` / `CubeMap`) passes it to the protected constructor, so
+     * there is no second subclass answer to override. A NAMING fact, not the one a consumer branches on: a backend
+     * that needs to know how much to upload asks `layerCount()`, so adding a kind means adding a type rather than
+     * editing every switch.
      *
      * @return The kind.
      */
-    [[nodiscard]] virtual Kind kind() const noexcept;
+    [[nodiscard]] Kind kind() const noexcept;
 
     /**
      * @brief Gets the width in pixels of every face.
@@ -293,13 +295,6 @@ class VN_GRAPHICS_API Texture2D : public Texture {
 
   public:
     /**
-     * @brief Gets the kind, for diagnostics.
-     *
-     * @return Always `Kind::D2`.
-     */
-    [[nodiscard]] Kind kind() const noexcept override;
-
-    /**
      * @brief Fills the texture with its image, or clears it.
      *
      * @param image The image filling the texture, which must match the description, or null to clear it.
@@ -354,13 +349,6 @@ class VN_GRAPHICS_API CubeMap : public Texture {
     CubeMap(int size, imaging::PixelFormat format, int mip_count = 1);
 
   public:
-    /**
-     * @brief Gets the kind, for diagnostics.
-     *
-     * @return Always `Kind::Cube`.
-     */
-    [[nodiscard]] Kind kind() const noexcept override;
-
     /**
      * @brief Gets a stable, human-readable name for a face, for diagnostics.
      *

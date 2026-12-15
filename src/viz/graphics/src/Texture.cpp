@@ -180,11 +180,6 @@ Texture2D::Texture2D(int width, int height, imaging::PixelFormat format, int mip
   : Texture(Kind::D2, width, height, format, mip_count)
 {}
 
-Texture::Kind Texture2D::kind() const noexcept
-{
-    return Kind::D2;
-}
-
 void Texture2D::setImage(intrusive_ptr<const imaging::Image> image)
 {
     setLayer(0, image);
@@ -214,11 +209,6 @@ const char* CubeMap::faceName(Face face) noexcept
 CubeMap::CubeMap(int size, imaging::PixelFormat format, int mip_count)
   : Texture(Kind::Cube, size, size, format, mip_count)
 {}
-
-Texture::Kind CubeMap::kind() const noexcept
-{
-    return Kind::Cube;
-}
 
 void CubeMap::setFaceImage(Face face, intrusive_ptr<const imaging::Image> image)
 {

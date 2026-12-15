@@ -4271,6 +4271,16 @@ TEST(RenderTargetTest, OffscreenDescription)
     EXPECT_FALSE(rt.isValid());
 }
 
+TEST(RenderTargetTest, AStatedProjectionIsOptionalAndIdentityIsAValue)
+{
+    RenderTarget rt;
+    EXPECT_FALSE(rt.producerViewProjection().has_value()) << "unset is absence, not the identity matrix";
+
+    rt.setProducerViewProjection(Mat4d{});
+    ASSERT_TRUE(rt.producerViewProjection().has_value());
+    EXPECT_TRUE(rt.producerViewProjection()->isEqual(Mat4d{}, 1e-12)) << "a stated identity is a projection";
+}
+
 TEST(RenderTargetTest, MultipleColorAttachments)
 {
     RenderTarget rt;
@@ -8665,7 +8675,8 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
     // The stated matrix IS the one derivation, for this light and this content.
     auto        light_camera = intrusive_ptr<Camera>(new Camera());
     const Mat4d expected     = directionalShadowMatrix(*sun, content->boundingBox(), *light_camera);
-    const Mat4d stated       = shadow->producerViewProjection();
+    ASSERT_TRUE(shadow->producerViewProjection().has_value());
+    const Mat4d stated       = *shadow->producerViewProjection();
     for (int r = 0; r < 4; ++r) {
         for (int c = 0; c < 4; ++c) {
             EXPECT_DOUBLE_EQ(stated(r, c), expected(r, c)) << "at (" << r << ", " << c << ")";
@@ -8751,7 +8762,8 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheForwardPathToo)
     // test: the same assertions, because it is the same pass builder).
     auto        light_camera = intrusive_ptr<Camera>(new Camera());
     const Mat4d expected     = directionalShadowMatrix(*sun, content->boundingBox(), *light_camera);
-    const Mat4d stated       = shadow->producerViewProjection();
+    ASSERT_TRUE(shadow->producerViewProjection().has_value());
+    const Mat4d stated       = *shadow->producerViewProjection();
     for (int r = 0; r < 4; ++r) {
         for (int c = 0; c < 4; ++c) {
             EXPECT_DOUBLE_EQ(stated(r, c), expected(r, c)) << "at (" << r << ", " << c << ")";
@@ -8808,7 +8820,8 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
 
     auto        light_camera = intrusive_ptr<Camera>(new Camera());
     const Mat4d expected     = spotShadowMatrix(*spot, content->boundingBox(), *light_camera);
-    const Mat4d stated       = shadow->producerViewProjection();
+    ASSERT_TRUE(shadow->producerViewProjection().has_value());
+    const Mat4d stated       = *shadow->producerViewProjection();
     for (int r = 0; r < 4; ++r) {
         for (int c = 0; c < 4; ++c) {
             EXPECT_DOUBLE_EQ(stated(r, c), expected(r, c)) << "at (" << r << ", " << c << ")";

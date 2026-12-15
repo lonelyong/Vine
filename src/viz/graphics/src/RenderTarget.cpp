@@ -41,18 +41,12 @@ void RenderTarget::setDepthPromotion(bool promote)
 
 void RenderTarget::setProducerViewProjection(const Mat4d& view_projection)
 {
-    producer_view_projection_        = view_projection;
-    producer_view_projection_stated_ = true;
+    producer_view_projection_ = view_projection;
 }
 
-const Mat4d& RenderTarget::producerViewProjection() const
+const std::optional<Mat4d>& RenderTarget::producerViewProjection() const noexcept
 {
     return producer_view_projection_;
-}
-
-bool RenderTarget::hasProducerViewProjection() const
-{
-    return producer_view_projection_stated_;
 }
 
 void RenderTarget::setShadowOf(intrusive_ptr<const Light> light)
