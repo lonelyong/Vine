@@ -41,18 +41,18 @@ namespace
 constexpr double kShapeTolerance = 0.02;
 
 /**
- * @brief The shape of the picture an orthographic camera's projection is built for.
+ * @brief The shape of the picture an orthographic window projects.
  *
- * An orthographic camera's window carries its own shape and its aspect is not read at all (see Camera), so the
- * rectangle it draws into is measured against the window.
+ * A parallel picture's window carries its own shape and the camera's aspect is not read at all (see Camera), so
+ * the rectangle it draws into is measured against the window.
  *
- * @param camera Camera to read.
+ * @param window Orthographic window to read (see Camera::OrthographicWindow).
  * @return The window's width / height, or 1.0 for a window with no area.
  */
-double orthographicShape(const Camera& camera) noexcept
+double orthographicShape(const Camera::OrthographicWindow& window) noexcept
 {
-    const double height = *camera.orthographicTop() - *camera.orthographicBottom();
-    const double width  = *camera.orthographicRight() - *camera.orthographicLeft();
+    const double height = window.height();
+    const double width  = window.width();
     return (height > 0.0 && width > 0.0) ? width / height : 1.0;
 }
 
@@ -446,7 +446,8 @@ void SessionShape::collectPictureShapeMismatches(CompileContext& context)
         }
 
         const Camera& camera    = *pass->camera();
-        const double  picture   = camera.projectionType() == Camera::ProjectionType::Orthographic ? orthographicShape(camera) : camera.aspect();
+        const std::optional<Camera::OrthographicWindow> window = camera.orthographicWindow();
+        const double  picture   = window.has_value() ? orthographicShape(*window) : camera.aspect();
         const double  rectangle = static_cast<double>(width) / static_cast<double>(height);
         // A sub-pixel difference is a device-pixel rounding, not a mistake: the rectangle of a pane is the pane's
         // logical size scaled by the pixel ratio, and that conversion truncates (see PixelGeometry.hpp's

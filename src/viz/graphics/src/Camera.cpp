@@ -118,7 +118,7 @@ void Camera::setOrthographic(double left, double right, double bottom, double to
     // The window is kept whole (see the header): the height alone is enough for a query but not for a
     // consumer that rebuilds the projection, which would then render a centred frustum while the engine
     // culls with an off-centre one.
-    projection_ = OrthographicState{ left, right, bottom, top };
+    projection_ = OrthographicWindow{ left, right, bottom, top };
     near_plane_ = zNear;
     far_plane_  = zFar;
 }
@@ -156,42 +156,10 @@ std::optional<double> Camera::fieldOfView() const
     return std::nullopt;
 }
 
-std::optional<double> Camera::orthographicHeight() const
+std::optional<Camera::OrthographicWindow> Camera::orthographicWindow() const
 {
-    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
-        return orthographic->top - orthographic->bottom;
-    }
-    return std::nullopt;
-}
-
-std::optional<double> Camera::orthographicLeft() const
-{
-    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
-        return orthographic->left;
-    }
-    return std::nullopt;
-}
-
-std::optional<double> Camera::orthographicRight() const
-{
-    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
-        return orthographic->right;
-    }
-    return std::nullopt;
-}
-
-std::optional<double> Camera::orthographicBottom() const
-{
-    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
-        return orthographic->bottom;
-    }
-    return std::nullopt;
-}
-
-std::optional<double> Camera::orthographicTop() const
-{
-    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
-        return orthographic->top;
+    if (const auto* orthographic = std::get_if<OrthographicWindow>(&projection_)) {
+        return *orthographic;
     }
     return std::nullopt;
 }
@@ -222,7 +190,7 @@ Mat4d Camera::projectionMatrix() const
 {
     // Rebuilt per call from the live projection. For an orthographic camera the window already carries the shape,
     // so the aspect is not read at all.
-    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
+    if (const auto* orthographic = std::get_if<OrthographicWindow>(&projection_)) {
         return vn::math::ortho<double>(orthographic->left, orthographic->right, orthographic->bottom, orthographic->top,
                                        near_plane_, far_plane_);
     }

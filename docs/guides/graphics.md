@@ -174,8 +174,10 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
   - **纯拷贝 = `BuiltinShaders::fullscreenCopyProgram()`**（SDK 的命名程序，不是后端默认）；
   - **必须有相机**（否则什么都不画，引擎在接线期报一次）；**没有 program 也不画**（同样接线期报一次）。
 - `Camera` —— 观看（eye / target / up）+ 投影**参数**（fov / near / far、类型、正交盒）**与画面的形状**：
-  `lookAt()`、`setPerspective(fov, near, far)`、`setOrthographic(...)`、
+  `lookAt()`、`setPerspective(fov, near, far)`、`setOrthographic(...)` / `orthographicWindow()`、
   `setAspect(w / h)` / `aspect()`、`projectionMatrix()`（**每次现算**）、`screenToWorldRay(pos)`。
+  正交窗口是**一个值** `Camera::OrthographicWindow`（四边 + 带符号的 `width()` / `height()`），
+  `orthographicWindow()` 一次读回全部四条边。
   **参数造不出矩阵时会抛 `std::invalid_argument`**（2026-12-03 起）：画面形状 `aspect` 必须有限且大于 0；fov 严格在 (0, 180) 度、`0 < near < far`；
   正交窗口必须有宽高、深度两端不能重合（**镜像窗口与 `near = 0` 是合法的**，平行画面没有眼睛）；`lookAt` 要求
   有限值、eye ≠ target、up 长度非 0。被拒的调用**什么都不改**，相机保持上一次的投影与机位；up 的**长度不参与**
@@ -197,7 +199,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
     距离上，所以轨道状态仍然有意义）；正偏航向左转、正俯仰抬头。第一人称的鼠标左键拖拽和方向键都只把自己的单位
     （像素 / 一个键步）换算成它 —— 两个设备不会各有一套"看"的算法。`orbit()` 仍是**转台**的动词（绕中心转机位，
     眼睛会沿弧线走），要绕中心转就别用 `look()`。
-  - **平移**读画面自己的尺度：正交用 `Camera::orthographicHeight()`，透视用锚点深度 × fov；眼睛的距离不参与正交平移。
+  - **平移**读画面自己的尺度：正交用 `Camera::orthographicWindow()->height()`，透视用锚点深度 × fov；眼睛的距离不参与正交平移。
   - **`Mode` 只说隐喻**：`Orbit`（绕中心转）/ `FirstPerson`（绕**眼睛**看 + 键盘移动，眼睛本身不动）；拖哪个键是
     `DragAction` 的事，`Pan` / `Zoom` 两个模式已删（没有任何代码比较过它们）。
   - **指针 = 事件说的那个像素**：位置是像素索引，取样本走像素中心（`index + 0.5`）；按下、移动、滚轮各自带位置，

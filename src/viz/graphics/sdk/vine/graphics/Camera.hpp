@@ -58,6 +58,36 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
         Orthographic, // Orthographic projection.
     };
 
+    /**
+     * @brief The whole orthographic window in view space: the parallel picture's four frustum bounds.
+     *
+     * @details
+     * - ONE VALUE for the whole window: `setOrthographic` states the four bounds together and a projection is
+     *   only defined by all four, so a reader gets them together instead of four independent optional answers
+     *   that could suggest a half-stated window.
+     * - A MIRRORED window (`left > right` or `bottom > top`) is legal and flips that axis; `width()` and
+     *   `height()` therefore answer the SIGNED extents (`right - left`, `top - bottom`) the projection maths uses.
+     */
+    struct OrthographicWindow
+    {
+        double left{ 0.0 };   ///< Left bound in view space.
+        double right{ 0.0 };  ///< Right bound in view space.
+        double bottom{ 0.0 }; ///< Bottom bound in view space.
+        double top{ 0.0 };    ///< Top bound in view space.
+
+        /** @brief Gets the signed window width (`right - left`; negative for a mirrored x axis).
+         *
+         * @return The horizontal extent in view space.
+         */
+        double width() const noexcept { return right - left; }
+
+        /** @brief Gets the signed window height (`top - bottom`; negative for a mirrored y axis).
+         *
+         * @return The vertical extent in view space.
+         */
+        double height() const noexcept { return top - bottom; }
+    };
+
   public:
     /** @brief Constructs a camera with the default view and a 1.0 aspect.
      *
@@ -87,7 +117,7 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
      */
     ProjectionType projectionType() const;
 
-    /** @brief Points the camera at @p center from @p eye, keeping @p up as its up direction.
+    /** @brief Points the camera at @p target from @p eye, keeping @p up as its up direction.
      *
      * @details
      * - This states the VIEW, not a matrix: eye and target are kept as given and up is stored NORMALISED (the view
@@ -214,39 +244,16 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
      */
     std::optional<double> fieldOfView() const;
 
-    /** @brief Gets the orthographic view height (top - bottom) when this camera is orthographic.
+    /** @brief Gets the whole orthographic window when this camera is orthographic.
      *
-     * @return The window height in view space, or nullopt when the camera is perspective.
+     * @details
+     * - ONE VALUE (see OrthographicWindow): the four bounds `setOrthographic` stated, returned together. A
+     *   perspective camera has no window, so the answer is absent; `projectionType()` still names the form.
+     * - A mirrored window is returned as stated; `OrthographicWindow::width()` / `height()` are signed extents.
+     *
+     * @return The window in view space, or nullopt when the camera is perspective.
      */
-    std::optional<double> orthographicHeight() const;
-
-    /** @brief Gets the orthographic window's left bound when this camera is orthographic.
-     *
-     * The window is the whole orthographic frustum in view space; together with the three accessors
-     * below it is what a backend must use to build the matching projection (see the class note). Value
-     * of the last setOrthographic() call.
-     *
-     * @return Left bound (view space), or nullopt when the camera is perspective.
-     */
-    std::optional<double> orthographicLeft() const;
-
-    /** @brief Gets the orthographic window's right bound when this camera is orthographic.
-     *
-     * @return Right bound (view space), or nullopt when the camera is perspective.
-     */
-    std::optional<double> orthographicRight() const;
-
-    /** @brief Gets the orthographic window's bottom bound when this camera is orthographic.
-     *
-     * @return Bottom bound (view space), or nullopt when the camera is perspective.
-     */
-    std::optional<double> orthographicBottom() const;
-
-    /** @brief Gets the orthographic window's top bound when this camera is orthographic.
-     *
-     * @return Top bound (view space), or nullopt when the camera is perspective.
-     */
-    std::optional<double> orthographicTop() const;
+    std::optional<OrthographicWindow> orthographicWindow() const;
 
     /** @brief Gets the world-to-view matrix built from the stated view.
      *
@@ -294,15 +301,6 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
         double fov{ 45.0 };
     };
 
-    /// The whole orthographic window: an off-centre window cannot be expressed by its height alone.
-    struct OrthographicState
-    {
-        double left{ -5.0 };
-        double right{ 5.0 };
-        double bottom{ -5.0 };
-        double top{ 5.0 };
-    };
-
   private:
     String name_;
     // THE STATED VIEW: eye / target / up are the state and viewMatrix() builds the matrix from them per call (there
@@ -313,9 +311,10 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
     Vec3d  target_{ 0.0, 0.0, 0.0 };
     Vec3d  up_{ 0.0, 1.0, 0.0 };
     // ONE LIVE PROJECTION (see the class note): the variant's alternative is the form in force, so a
-    // perspective field of view and an orthographic window can never both be live. In-place construction keeps
-    // the private nested state types out of the default-construction trait a plain `{}` would evaluate.
-    std::variant<PerspectiveState, OrthographicState> projection_{ std::in_place_type<PerspectiveState> };
+    // perspective field of view and an orthographic window can never both be live. OrthographicWindow is the
+    // public value itself, so storage and the getter share one definition of the four bounds. In-place
+    // construction keeps the private PerspectiveState out of the trait a plain `{}` would evaluate.
+    std::variant<PerspectiveState, OrthographicWindow> projection_{ std::in_place_type<PerspectiveState> };
     // The projection parameters common to both forms (no matrix: it is rebuilt per call). The aspect is here
     // because the projection cannot be built without it and every reader must read the same number.
     double near_plane_ = 0.1;

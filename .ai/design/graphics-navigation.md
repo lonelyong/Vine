@@ -29,7 +29,7 @@ disagree with another formula.
 
 - One owner per fact: the manipulator owns the viewpoint and writes only the camera's view; the camera owns the picture.
 - One zoom operation, of which the wheel is one caller, so the switch, the step and the anchor policy exist once.
-- Each projection's scale named once and readable (`Camera::orthographicHeight()` for the parallel picture).
+- Each projection's scale named once and readable (`Camera::orthographicWindow()->height()` for the parallel picture).
 - A vocabulary that cannot lie: a `Mode` states a metaphor, a `DragAction` states a gesture.
 - The conventions a host must know (handedness, up axis, world unit) stated where a host reads them.
 
@@ -183,7 +183,7 @@ removed again because a preference is not a ribbon state and the shell's render 
 
 | # | Feature | Notes |
 |---|---|---|
-| F6 | Parallel scale | `Camera::orthographicHeight()` is the scale; a zoom scales all four bounds, a resize reshapes only the width (`C5`, `T6`). |
+| F6 | Parallel scale | `Camera::orthographicWindow()->height()` is the scale; a zoom scales all four bounds, a resize reshapes only the width (`C5`, `T6`). |
 | F7 | Zoom to the anchor | With `dollyToCursor` on, the picked point keeps its picture position: the orbit centre slides for a perspective picture, the window slides for a parallel one (`C6`, `T7`). |
 | F8 | Framing | `fitToBox` centres the orbit and sizes the picture for one explicit world box; `fitToScreen` is the same call with the scene's visible box, so a host that frames a part (a selected node) and a host that frames everything cannot drift apart. Both scale the clip planes with the content (`N2`, `T8`, `T14`) and leave the camera's direction and up untouched. |
 
@@ -218,7 +218,7 @@ removed again because a preference is not a ribbon state and the shell's render 
 | `fitToBox` | Frame one world box: centre, distance and clip planes as `fitToScreen` does for the scene. |
 | `fitToScreen` / `home` | Fit the content; restore the construction view. |
 | `pickAt` / `setCenterFromScreen` | The pointer-to-world route as a public query and a command. |
-| `orthographicHeight` / `setOrthographic` | The camera side: the parallel picture's extent is a value a host reads and states. |
+| `orthographicWindow` / `setOrthographic` | The camera side: the parallel picture's extent is one value a host reads (`Camera::OrthographicWindow`) and states. |
 | `onResize` | Keeps the parallel picture's height and gives it the camera's shape. |
 
 ## 5. Constraints, Requirements and Invariants
@@ -267,7 +267,7 @@ removed again because a preference is not a ribbon state and the shell's render 
 | D1 | The wheel flies the eye through the scene (both eye and centre move) | It made the orbit centre a point `distance` ahead of the eye instead of a place in the world, so the next rotation orbited a point the user never chose, and the step could not ease (`P4`). Travel stays available as `moveForward` (`N1`). |
 | D2 | The orthographic window derived from `fieldOfView` and the eye distance | `fieldOfView` is a perspective parameter, and the derivation made the eye distance both the scale and the clip placement, so the clamp fought every zoom (`P1`). |
 | D3 | A `Pan` / `Zoom` entry in `Mode` | A mode that no comparison reads describes nothing, and it competes with `DragAction` for "what a drag does" (`N3`). |
-| D4 | A `Camera::setOrthographicZoom` | A second way to state the same window would let the two disagree; the four bounds with `orthographicHeight()` already name the quantity, and one writer sequence (scale, reshape, fit) is enough. |
+| D4 | A `Camera::setOrthographicZoom` | A second way to state the same window would let the two disagree; the four bounds with `orthographicWindow()` already name the quantity, and one writer sequence (scale, reshape, fit) is enough. |
 | D5 | An automatic axis conversion at the import boundary | The engine would rotate a host's content behind its back: the numbers the host wrote (a camera, a light direction, a pick result's coordinates) would live in a different frame from the tree, and a second convention would have to reach every default - the sun, the billboard axis, the shadow camera (`G1` `G7` `G13`). The host's one `MatrixTransform` is visible, testable and reversible (§2.9). |
 | D6 | `OrbitCameraManipulator::setWorldUp` (the up axis as a per-host parameter) | One world, one up (§2.9). Once the horizon is a parameter, every default beside it - the sun's direction, the billboard's default axis, the shadow camera's reference axis - is a second place that can disagree, and a Y-up host ends up half-converted: a Z horizon with a Y-up sun (`G1` `G6`). |
 | D7 | The arrows travel and the look stays on the mouse | It gives `moveForward` two sets of keys and the gaze none, and the buttons that natively read "turn / look up" would do neither; a walkthrough driven from the keyboard alone loses its look. The arrows look; a host that wants them to travel maps its own events (`C2`, `N3`). |

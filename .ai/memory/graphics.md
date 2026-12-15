@@ -4782,3 +4782,18 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **ABI**: unchanged at 27u (no layout moved; a non-virtual declaration changed only).
 - **Tests**: new `CameraTest.AnAspectThatCannotExistIsRefusedInsteadOfStretchingThePicture`; `test_graphics` /
   `test_vk` green; all static gates green.
+
+## 2026-12-15 - the orthographic window is one value
+
+- **What was wrong**: `Camera` answered its orthographic window through five independent optional getters
+  (`orthographicHeight()`, `orthographicLeft/Right/Bottom/Top()`); callers checked one and dereferenced the
+  other four, so the invariant that all four are engaged together lived only in the caller, and the private
+  `OrthographicState` was a second definition of the same four bounds.
+- **What landed**: nested public `Camera::OrthographicWindow` (`left` / `right` / `bottom` / `top` plus signed
+  `width()` / `height()`), returned by `std::optional<OrthographicWindow> orthographicWindow()`; the private
+  projection variant stores that public value itself and the five getters are gone. `EngineCompile`,
+  `OrbitCameraManipulator` and the tests read the window once. Docs: navigation F6 / interface / D4 and the
+  module guide.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 27u -> 28u (`Camera`'s variant alternative changed and the nested
+  type joins the frozen closure; baseline line appended).
+- **Tests**: `test_graphics` / `test_vk` green; all static gates green (`backend_abi` 28u).

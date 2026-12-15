@@ -239,11 +239,11 @@ void OrbitCameraManipulator::pan(double screenDx, double screenDy)
     const Vec3d up = right.cross(forward).normalized();
 
     double world_per_pixel = 0.0;
-    if (cam->projectionType() == Camera::ProjectionType::Orthographic) {
+    if (const std::optional<Camera::OrthographicWindow> window = cam->orthographicWindow()) {
         // ONE SCALE, AND IT IS THE WINDOW: a parallel picture has no depth, so the eye-to-centre distance and the field
         // of view (which an orthographic camera does not have) must not enter here. The window's height over the
         // picture's pixel height is the whole answer, and it is exact for an authored off-centre window too.
-        world_per_pixel = *cam->orthographicHeight() / vh;
+        world_per_pixel = window->height() / vh;
     }
     else {
         const double tan_half = std::tan(*cam->fieldOfView() * kDegToRad * 0.5);
@@ -832,17 +832,21 @@ double OrbitCameraManipulator::clampDistance(double distance) const
 void OrbitCameraManipulator::fitOrthoWindowToAspect()
 {
     Camera* cam = camera_;
-    if (cam == nullptr || cam->projectionType() != Camera::ProjectionType::Orthographic) {
+    if (cam == nullptr) {
+        return;
+    }
+    const std::optional<Camera::OrthographicWindow> window = cam->orthographicWindow();
+    if (!window.has_value()) {
         return;
     }
     // The HEIGHT is the picture's scale - it is what a zoom changes - so a new shape changes only the width and keeps
     // the window's own centre: an off-centre window (a tiled view, one eye of a stereo pair) stays off-centre.
-    const double height = *cam->orthographicHeight();
+    const double height = window->height();
     if (!(height > 0.0)) {
         return;
     }
-    const double centre_x = 0.5 * (*cam->orthographicLeft() + *cam->orthographicRight());
-    const double centre_y = 0.5 * (*cam->orthographicBottom() + *cam->orthographicTop());
+    const double centre_x = 0.5 * (window->left + window->right);
+    const double centre_y = 0.5 * (window->bottom + window->top);
     const double width    = height * viewportAspect();
     cam->setOrthographic(centre_x - 0.5 * width, centre_x + 0.5 * width, centre_y - 0.5 * height, centre_y + 0.5 * height, cam->nearPlane(), cam->farPlane());
 }
@@ -850,13 +854,17 @@ void OrbitCameraManipulator::fitOrthoWindowToAspect()
 void OrbitCameraManipulator::zoomOrthoWindow(double factor)
 {
     Camera* cam = camera_;
-    if (cam == nullptr || cam->projectionType() != Camera::ProjectionType::Orthographic) {
+    if (cam == nullptr) {
         return;
     }
-    double left   = *cam->orthographicLeft() * factor;
-    double right  = *cam->orthographicRight() * factor;
-    double bottom = *cam->orthographicBottom() * factor;
-    double top    = *cam->orthographicTop() * factor;
+    const std::optional<Camera::OrthographicWindow> window = cam->orthographicWindow();
+    if (!window.has_value()) {
+        return;
+    }
+    double left   = window->left * factor;
+    double right  = window->right * factor;
+    double bottom = window->bottom * factor;
+    double top    = window->top * factor;
     // A window with no extent has no inverse (the projection divides by it), so a scale that would collapse it is
     // refused instead of passed on. Precision, not a limit: fp64 carries about fifteen decades of it.
     if (!(top - bottom > 0.0) || !(right - left > 0.0) || !std::isfinite(top) || !std::isfinite(right)) {

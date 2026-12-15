@@ -98,3 +98,5 @@
 26 78c3511868be65e52755010df89b1f0a355adb9041de2cc44ca6c547605ab82e
 #      Camera derives its view matrix from stated eye/target/up; screenToWorldRay uses CameraSnapshot::screenRay.
 27 40b8d38e7fad6fb56688ccfbc417203c42b4614bc0e8028e33ef3eedd53fc1af
+#      Camera orthographic window is one OrthographicWindow value returned by orthographicWindow().
+28 3cc52ff56505dd90fd1c9e7a811dedd575730578e963cefa674ea6b98eebd3bc

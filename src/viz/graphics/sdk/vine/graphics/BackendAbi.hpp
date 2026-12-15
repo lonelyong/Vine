@@ -177,8 +177,12 @@
  *      caching a second copy, and `screenToWorldRay()` delegates to `CameraSnapshot::screenRay()` (one pixel-ray
  *      implementation; an orthographic ray starts where the pixel crosses the near plane, as the snapshot's does).
  *      LAYOUT MOVED: the cached `Mat4d view_` left `Camera` and `center_` was renamed `target_`.
+ * 28u - `Camera`'s orthographic window is ONE value (`Camera::OrthographicWindow`, returned by
+ *      `orthographicWindow()`); the separate getters `orthographicHeight()`,
+ *      `orthographicLeft/Right/Bottom/Top()` are gone. LAYOUT AND SURFACE MOVED: the projection variant stores
+ *      the public value itself and the nested type joins the frozen closure.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 27u
+#define VN_RENDER_BACKEND_ABI_VERSION 28u
 
 VN_GRAPHICS_NS_BEGIN
 

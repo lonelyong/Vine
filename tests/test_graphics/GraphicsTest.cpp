@@ -1064,7 +1064,7 @@ TEST(CameraTest, Defaults)
     EXPECT_EQ(cam.projectionType(), Camera::ProjectionType::Perspective);
     ASSERT_TRUE(cam.fieldOfView().has_value());
     EXPECT_NEAR(*cam.fieldOfView(), 45.0, 1e-9);
-    EXPECT_FALSE(cam.orthographicHeight().has_value()) << "an orthographic window is absent on a perspective camera";
+    EXPECT_FALSE(cam.orthographicWindow().has_value()) << "an orthographic window is absent on a perspective camera";
     EXPECT_NEAR(cam.nearPlane(), 0.1, 1e-9);
     EXPECT_NEAR(cam.farPlane(), 1000.0, 1e-9);
     EXPECT_EQ(cam.eye(), Vec3d(0, 0, 5));
@@ -1114,12 +1114,14 @@ TEST(CameraTest, TheOrthographicWindowIsKeptWhole)
 
     EXPECT_EQ(cam.projectionType(), Camera::ProjectionType::Orthographic);
     EXPECT_FALSE(cam.fieldOfView().has_value()) << "a field of view is absent on an orthographic camera";
-    ASSERT_TRUE(cam.orthographicHeight().has_value());
-    EXPECT_NEAR(*cam.orthographicLeft(), -2.0, 1e-9);
-    EXPECT_NEAR(*cam.orthographicRight(), 6.0, 1e-9);
-    EXPECT_NEAR(*cam.orthographicBottom(), -1.0, 1e-9);
-    EXPECT_NEAR(*cam.orthographicTop(), 3.0, 1e-9);
-    EXPECT_NEAR(*cam.orthographicHeight(), 4.0, 1e-9);
+    const std::optional<Camera::OrthographicWindow> window = cam.orthographicWindow();
+    ASSERT_TRUE(window.has_value());
+    EXPECT_NEAR(window->left, -2.0, 1e-9);
+    EXPECT_NEAR(window->right, 6.0, 1e-9);
+    EXPECT_NEAR(window->bottom, -1.0, 1e-9);
+    EXPECT_NEAR(window->top, 3.0, 1e-9);
+    EXPECT_NEAR(window->width(), 8.0, 1e-9);
+    EXPECT_NEAR(window->height(), 4.0, 1e-9);
 
     // The stored window IS the projection: the matrix's own centre (what maps to NDC 0,0) is the
     // window's centre — ((left + right) / 2, (bottom + top) / 2) — and not the view axis.
@@ -1863,18 +1865,19 @@ TEST(CameraManipulatorTest, TheWheelIsOneFactorInBothProjections)
         }
 
         OrbitCameraManipulator manip(cam.get()); // no scene: nothing is picked, so the wheel slides nothing
-        const Vec3d            eye0   = cam->eye();
-        const double           scale0 = orthographic ? *cam->orthographicHeight() : manip.orbitDistance();
+        const Vec3d  eye0   = cam->eye();
+        const double scale0 = orthographic ? cam->orthographicWindow().value().height() : manip.orbitDistance();
 
         vn::windowing::ScrollEvent scroll; // one notch toward the user: zoom in
         scroll.deltaY = 1.0;
         manip.onScroll(scroll);
 
         if (orthographic) {
-            EXPECT_NEAR((*cam->orthographicRight() - *cam->orthographicLeft()) / *cam->orthographicHeight(), 8.0 / 6.0, 1e-12)
+            const Camera::OrthographicWindow window = cam->orthographicWindow().value();
+            EXPECT_NEAR(window.width() / window.height(), 8.0 / 6.0, 1e-12)
                 << "a zoom scales both axes: the window keeps the shape it had";
         }
-        const double scale1 = orthographic ? *cam->orthographicHeight() : manip.orbitDistance();
+        const double scale1 = orthographic ? cam->orthographicWindow().value().height() : manip.orbitDistance();
         return { scale1 / scale0, (cam->eye() - eye0).length() };
     };
 
@@ -1901,11 +1904,12 @@ TEST(CameraManipulatorTest, AnAuthoredOffCentreOrthographicWindowSurvivesGesture
     manip.orbit(0.4, 0.2);
     manip.pan(60.0, -20.0);
 
-    ASSERT_TRUE(cam->orthographicHeight().has_value());
-    EXPECT_DOUBLE_EQ(*cam->orthographicLeft(), -2.0);
-    EXPECT_DOUBLE_EQ(*cam->orthographicRight(), 6.0);
-    EXPECT_DOUBLE_EQ(*cam->orthographicBottom(), -1.0);
-    EXPECT_DOUBLE_EQ(*cam->orthographicTop(), 3.0);
+    const std::optional<Camera::OrthographicWindow> window = cam->orthographicWindow();
+    ASSERT_TRUE(window.has_value());
+    EXPECT_DOUBLE_EQ(window->left, -2.0);
+    EXPECT_DOUBLE_EQ(window->right, 6.0);
+    EXPECT_DOUBLE_EQ(window->bottom, -1.0);
+    EXPECT_DOUBLE_EQ(window->top, 3.0);
 }
 
 TEST(CameraManipulatorTest, AnOrthographicPanMovesThePictureAtTheWindowsOwnScale)
@@ -1928,7 +1932,7 @@ TEST(CameraManipulatorTest, AnOrthographicPanMovesThePictureAtTheWindowsOwnScale
     const Vec3d moved = manip.orbitCenter() - before;
     EXPECT_NEAR(moved.length(), 4.0, 1e-9) << "one picture height of drag is one window height of world";
     EXPECT_NEAR(moved.normalized().dot(up), 1.0, 1e-9);
-    EXPECT_NEAR(*cam->orthographicHeight(), 4.0, 1e-12) << "a pan moves the picture, it does not rescale it";
+    EXPECT_NEAR(cam->orthographicWindow().value().height(), 4.0, 1e-12) << "a pan moves the picture, it does not rescale it";
 }
 
 TEST(CameraManipulatorTest, AFirstPersonLookTurnsAboutTheEye)
@@ -2025,8 +2029,10 @@ TEST(CameraManipulatorTest, AnOrthographicFitToScreenSizesTheWindowToTheScene)
     ASSERT_TRUE(manip.fitToScreen());
 
     // The picture's extent covers the scene's bounding sphere with the fit's margin...
-    EXPECT_GE(*cam->orthographicHeight() * 0.5, radius * 1.14);
-    EXPECT_GE((*cam->orthographicRight() - *cam->orthographicLeft()) * 0.5, radius * 1.14);
+    const std::optional<Camera::OrthographicWindow> window = cam->orthographicWindow();
+    ASSERT_TRUE(window.has_value());
+    EXPECT_GE(window->height() * 0.5, radius * 1.14);
+    EXPECT_GE(window->width() * 0.5, radius * 1.14);
     // ... and the eye sits outside the content, because what is behind the near plane is clipped.
     EXPECT_GT(manip.orbitDistance(), radius * 1.05);
 }
@@ -2164,12 +2170,16 @@ TEST(CameraManipulatorTest, TheInteractionShapeIsTheCameraPictureNotThePane)
     // picture nobody is looking at).
     cam->setAspect(2.0);
     manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
-    EXPECT_DOUBLE_EQ(*cam->orthographicRight() - *cam->orthographicLeft(), 2.0 * (*cam->orthographicTop() - *cam->orthographicBottom()));
+    const std::optional<Camera::OrthographicWindow> wide = cam->orthographicWindow();
+    ASSERT_TRUE(wide.has_value());
+    EXPECT_DOUBLE_EQ(wide->width(), 2.0 * wide->height());
 
     // The camera is given another shape: the window follows it, and the pane is not consulted.
     cam->setAspect(3.0);
     manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
-    EXPECT_DOUBLE_EQ(*cam->orthographicRight() - *cam->orthographicLeft(), 3.0 * (*cam->orthographicTop() - *cam->orthographicBottom()));
+    const std::optional<Camera::OrthographicWindow> wider = cam->orthographicWindow();
+    ASSERT_TRUE(wider.has_value());
+    EXPECT_DOUBLE_EQ(wider->width(), 3.0 * wider->height());
 }
 
 TEST(CameraManipulatorTest, HomeRestoresInitialView)
