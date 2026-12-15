@@ -10,10 +10,12 @@
 #include <vine/raw_ptr.hpp>
 
 #include "Camera.hpp"
+#include "DepthRange.hpp"
 #include "DrawItem.hpp"
 #include "FrameDescription.hpp"
 #include "ImageInput.hpp"
 #include "Light.hpp"
+#include "PassSelection.hpp"
 #include "RenderTarget.hpp"
 #include "ShaderProgram.hpp"
 
@@ -26,7 +28,7 @@ class RenderPass;
  *
  * @details
  * - The owned twin of @ref DrawPacket. Every handle is an owning one, so the value outlives the scene, the
- *   camera and the program it was assembled from - which is what lets a caller build a frame on one thread, keep it,
+ *   camera and the program value it was assembled from - which is what lets a caller build a frame on one thread, keep it,
  *   and hand it to an executor later (or serialise it, or record it). The commands are a `shared_ptr` in both forms:
  *   one collection is usually drawn by several passes, and ownership of it is already shared.
  *
@@ -44,8 +46,8 @@ struct OwnedDrawPacket {
     std::shared_ptr<const std::vector<DrawItem>> commands;
     /// Fullscreen packet: the target whose colour attachments the program samples (held).
     intrusive_ptr<RenderTarget> source;
-    /// Fullscreen packet: the fragment program to draw the source through (held).
-    intrusive_ptr<const ShaderProgram> program;
+    /// Fullscreen packet: the fragment program to draw the source through, as the value the frame carries (held).
+    ShaderProgramDescriptionPtr program_description;
     /// The lights this draw announces, as values, or null for NONE (see DrawPacket::light_values).
     LightSetPtr light_values;
 };
@@ -54,20 +56,25 @@ struct OwnedDrawPacket {
  * @brief What ONE pass of an owned frame issues: the borrowed @ref PassDraw with owning handles.
  *
  * @details
- * - Same shape, different ownership: `target` is held rather than borrowed, and the packets are @ref OwnedDrawPacket. The
- *   fields that are plain values (viewport, attachment policy, state) are copied verbatim, because a value cannot dangle.
+ * - Same shape, different ownership: `target` is held rather than borrowed, and the packets are @ref OwnedDrawPacket. Every
+ *   other field is the borrowed shape's own value, copied verbatim - the program included, which crosses as a value
+ *   (`ShaderProgramDescriptionPtr`) rather than a live object - so a value cannot dangle and no member can be forgotten.
  */
 struct OwnedPassDraw {
     /// The off-screen target this pass draws into (held; null = the presenting surface).
     intrusive_ptr<RenderTarget> target;
     /// The sub-rectangle it draws into, or nullopt for the whole of it.
     std::optional<Viewport> viewport;
+    /// The depth band its draws are mapped into, or nullopt for the whole depth buffer (see DepthRange).
+    std::optional<DepthRange> depth_range;
     /// The attachment policy it announces, or nullopt for none (see AttachmentPolicy).
     std::optional<AttachmentPolicy> attachment_policy;
     /// This pass' state for the content it draws.
     PassRenderState state{};
-    /// The program the pass draws all of its content with (held; null = per-geometry programs).
-    intrusive_ptr<const ShaderProgram> program_override;
+    /// Which of a packet's commands this pass records (see PassSelection).
+    PassSelection selection{ PassSelection::All };
+    /// The program the pass draws all of its content with, as the value the frame carries (held; null = per-geometry programs).
+    ShaderProgramDescriptionPtr program_override_description;
     /// The draw packets, in the order they happen.
     std::vector<OwnedDrawPacket> packets;
 };
@@ -105,7 +112,7 @@ struct OwnedPass {
  *   the thread that owns the device. That shape is right for the engine's own path - it costs no reference counting
  *   per frame - and wrong for the three cases where a frame must outlive its producers: offline rendering, remote
  *   rendering (a worker thread or another process), and frame recording/replay. This is those cases' value.
- * - WHAT IT OWNS: the passes, their targets, the cameras and programs their draws name, the command collections (whose
+ * - WHAT IT OWNS: the passes, their targets, the cameras their draws name and the program values they carry, the command collections (whose
  *   commands own their geometry and materials), the announced light values, and the input declarations. Nothing in it
  *   points at
  *   something it does not keep alive.
@@ -188,20 +195,22 @@ class OwnedFrame {
     [[nodiscard]] static PassDraw borrow(const OwnedPassDraw& owned)
     {
         PassDraw out;
-        out.target           = owned.target.get();
-        out.viewport         = owned.viewport;
-        out.attachment_policy = owned.attachment_policy;
-        out.state            = owned.state;
-        out.program_override = owned.program_override;
+        out.target                    = owned.target.get();
+        out.viewport                  = owned.viewport;
+        out.depth_range               = owned.depth_range;
+        out.attachment_policy         = owned.attachment_policy;
+        out.state                     = owned.state;
+        out.selection                 = owned.selection;
+        out.program_override_description = owned.program_override_description;
         out.packets.reserve(owned.packets.size());
         for (const OwnedDrawPacket& draw : owned.packets) {
             DrawPacket borrowed_draw;
-            borrowed_draw.kind     = draw.kind;
-            borrowed_draw.view     = draw.view;
-            borrowed_draw.commands = draw.commands;
-            borrowed_draw.source   = draw.source.get();
-            borrowed_draw.program  = draw.program;
-            borrowed_draw.light_values = draw.light_values;
+            borrowed_draw.kind                = draw.kind;
+            borrowed_draw.view                = draw.view;
+            borrowed_draw.commands            = draw.commands;
+            borrowed_draw.source              = draw.source.get();
+            borrowed_draw.program_description = draw.program_description;
+            borrowed_draw.light_values        = draw.light_values;
             out.packets.push_back(std::move(borrowed_draw));
         }
         return out;

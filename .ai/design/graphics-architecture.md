@@ -404,9 +404,10 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     pass draws its one triangle through it (null draws nothing). The previous pair (`program` for Fullscreen,
     `program_override` for Scene) was two fields for one question and needed a `FieldUnusedByKind` refusal that
     said which kind may name which; with one field the reading is the kind's, as it already is for `content`
-    (a Scene pass draws it, a Fullscreen pass takes its light set). The frame-side split stays: a Scene pass
-    carries the override on `PassDraw::program_override` (per command), a Fullscreen pass on its packet's
-    `DrawPacket::program`, and `RenderPass::program()` reads the declaration's own member.
+    (a Scene pass draws it, a Fullscreen pass takes its light set). The frame-side split stays, and both halves carry the
+    program's VALUE, never a live `ShaderProgram`: a Scene pass carries `PassDraw::program_override_description`
+    (per command), a Fullscreen pass carries `DrawPacket::program_description`, and `RenderPass::program()` reads
+    the declaration's own member.
 
 2.23 **A capability the contract documents must be STATABLE, or the contract is wrong** (`G4` / `G8` / `G1`): an item
     a value carries, a function folds and a note promises has to be reachable from the door a host writes through; an

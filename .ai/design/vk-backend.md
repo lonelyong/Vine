@@ -465,7 +465,7 @@ and every cache has a witness a test can read.**
   `PassSelection::Opaque` pass (a depth map) answers "not recorded" for a command the sort calls transparent, so the plan
   stays empty and the recorder skips exactly that command - the pass' other commands keep theirs. The command list is never
   filtered: it is the shared, immutable list every pass of the frame draws, and rewriting it per pass would cost a
-  command-sized copy on every frame (the same trade `PassDraw::program_override` documents). The empty plan carries no `ContentRefusal`
+  command-sized copy on every frame (the same trade `PassDraw::program_override_description` documents). The empty plan carries no `ContentRefusal`
   - the pass asked for the content's opaque set and this command is not in it, which is an answer, not a failure.
   Witness: `VkShadowTest.ADepthPassRecordsOnlyWhatCanOcclude` runs one blended caster twice (selection `Opaque` vs `All`) and
   reads the map's texels.
@@ -1694,7 +1694,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   `~/.local/share/vulkan`): `validation=on`, `test_vk` 237/237 with the `VK_EXT_debug_utils` case no longer skipping, and
   **0 driver messages** (warning or error) across the suite - which is `R1` / `T5` measured rather than asserted. What it
   found was a FIXTURE defect, not a backend one: `VkShadowTest`'s map passes built their `PassDraw` without
-  `PassDraw::program_override`, so a depth-only pass drew the content's colour-writing program (23 layer warnings, one
+  `PassDraw::program_override_description`, so a depth-only pass drew the content's colour-writing program (23 layer warnings, one
   per draw). The product states the override (`BuiltinPipelineBuilder::buildShadowPass`); the fixture now does too, through one
   helper (`ShadowTest::useDepthProgram`), and the case that collects driver messages asserts none arrive instead of
   tolerating warnings.

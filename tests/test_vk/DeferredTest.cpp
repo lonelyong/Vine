@@ -270,7 +270,6 @@ struct Scene {
     draw.kind                 = DrawKind::Fullscreen;
     draw.view.camera               = identityCamera();
     draw.source               = scene.gbuffer.get();
-    draw.program              = scene.light_program;
     draw.program_description  = scene.light_program->description();
     draw.light_values         = vn::graphics::LightSet::create({ ambientLight() });
     pass.packets.push_back(std::move(draw));
@@ -302,7 +301,6 @@ struct Scene {
     draw.kind                = DrawKind::Fullscreen;
     draw.view.camera              = identityCamera();
     draw.source              = source;
-    draw.program             = program;
     draw.program_description = program->description();
     pass.packets.push_back(std::move(draw));
 

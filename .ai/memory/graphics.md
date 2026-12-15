@@ -4586,3 +4586,20 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Tests**: `test_graphics` / `test_vk` green; `RenderPassTest.ExecuteIsSugarOverDescribeAndHandsOverAOnePassFrame`
   rewritten to a plain node (the old subclass-only test removed with `DescribeOnlyPass`; the unused `CustomPass`
   test helper removed); `vn_plugin_demo_plugin` built; all static gates green (`backend_abi` 17u).
+
+## 2026-12-15 - a frame carries program values, and the owned frame keeps its whole shape
+
+- **What was wrong**: `DrawPacket` and `PassDraw` carried each program twice - a live `intrusive_ptr<const ShaderProgram>`
+  next to its `ShaderProgramDescriptionPtr`, with a fallback rule in `packetDraws` and the vk recorder deciding which
+  field won. The frame value channel says "no live objects"; a description already holds the text, identity and revision
+  the backend reads. `OwnedFrame` mirrored the borrowed shape by hand and had already drifted: `OwnedPassDraw` dropped
+  `depth_range` and `selection`, and `OwnedDrawPacket` dropped the program description, so an owned frame silently lost
+  those facts when borrowed.
+- **What landed**: removed `DrawPacket::program` and `PassDraw::program_override`; `program_description` /
+  `program_override_description` are the one program values (`packetDraws` checks the description only, the vk
+  fullscreen plan no longer falls back to an object). `OwnedPassDraw` gained `depth_range` and `selection`,
+  `OwnedDrawPacket` gained `program_description`, and `OwnedFrame::borrow` copies them. ABI 17u -> 18u (FrameDescription
+  seed layout shrank; baseline line appended).
+- **Tests**: `OwnedFrameTest.TheOwnedFrameKeepsWhatItsProducersReleased` now witnesses depth range, selection and both
+  program descriptions surviving their producers (including the stage text); `test_vk` fixtures migrated to assign the
+  description value only; `test_graphics` / `test_vk` / `vn_plugin_demo_plugin` green and all static gates green.

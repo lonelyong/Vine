@@ -78,3 +78,5 @@
 16 b0b555362875e6cde4c41c4d8e3cbf6d84d86ffa7e800b249f53d631b34218dd
 #      RenderPass is one final kind-driven node: the virtuals became non-virtual and FullscreenPass is deleted.
 17 161fd42a011182b8d2a1fdae3553a8f4868acd1af2d0841e46efed471f5be294
+#      DrawPacket/PassDraw carry program values only: the live ShaderProgram pointers left the frame layout.
+18 7e63207b27737456539c05016da18087296e6af536e853749e4ebe5882be68ea

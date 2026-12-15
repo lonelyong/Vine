@@ -423,7 +423,6 @@ TEST(VkMsaaTest, AMultisampledPictureIsWhatTheFullScreenCopyShows)
     show.kind                = DrawKind::Fullscreen;
     show.view.camera         = identityCamera();
     show.source              = source.get();
-    show.program             = copy;
     show.program_description = copy->description();
     ASSERT_EQ(backend->executeFrame(drawingFrame(destination.get(), std::move(show)), nullptr), PresentOutcome::Skipped);
 

@@ -1693,11 +1693,8 @@ struct ContentCaches::Impl {
                                       FrameBuilds&                                 builds)
     {
         plan      = FrameHead::DrawPlan{}; // see planCommand(DrawItem): an empty plan is "this draw records nothing"
-        // THE PROGRAM'S TEXT: the value the frame carries, else the live program's cached description.
+        // THE PROGRAM'S TEXT: the ONE value the frame carries (there is no live program field).
         vn::graphics::ShaderProgramDescriptionPtr fragment_description = draw.program_description;
-        if (fragment_description == nullptr && draw.program != nullptr) {
-            fragment_description = draw.program->description();
-        }
         if (fragment_description == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                            contentRefusalCode(ContentRefusalCause::FullscreenNoProgram),

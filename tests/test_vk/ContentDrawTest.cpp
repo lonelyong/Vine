@@ -1419,7 +1419,6 @@ TEST(VkContentDrawTest, AFullscreenCopySamplesTheSourceTarget)
     fullscreen_draw.kind                 = DrawKind::Fullscreen;
     fullscreen_draw.view.camera               = identityCamera();
     fullscreen_draw.source               = source.get();
-    fullscreen_draw.program              = copy;
     fullscreen_draw.program_description  = copy->description();
     const PresentOutcome outcome              = backend->executeFrame(fullscreenFrame(destination.get(), std::move(fullscreen_draw)));
     EXPECT_EQ(outcome, PresentOutcome::Skipped);
@@ -1523,7 +1522,6 @@ TEST(VkContentDrawTest, AFragmentOnlyProgramIsAWholeFullScreenProgram)
     fullscreen_draw.kind                = DrawKind::Fullscreen;
     fullscreen_draw.view.camera         = identityCamera();
     fullscreen_draw.source              = source.get();
-    fullscreen_draw.program             = fragment_only;
     fullscreen_draw.program_description = fragment_only->description();
     const PresentOutcome outcome        = backend->executeFrame(fullscreenFrame(destination.get(), std::move(fullscreen_draw)));
     EXPECT_EQ(outcome, PresentOutcome::Skipped);
@@ -1588,7 +1586,6 @@ TEST(VkContentDrawTest, AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays)
     fullscreen_draw.kind                = DrawKind::Fullscreen;
     fullscreen_draw.view.camera              = identityCamera();
     fullscreen_draw.source              = source.get();
-    fullscreen_draw.program             = copy;
     fullscreen_draw.program_description = copy->description();
 
     FrameDescription frame;
@@ -2116,7 +2113,6 @@ TEST(VkContentDrawTest, AShadowedFullFullscreenPassGetsTheEngineShadowBindings)
     fullscreen_draw.kind                = DrawKind::Fullscreen;
     fullscreen_draw.view.camera              = identityCamera();
     fullscreen_draw.source              = source.get();
-    fullscreen_draw.program             = lit;
     fullscreen_draw.program_description = lit->description();
     EXPECT_EQ(backend->executeFrame(fullscreenFrame(destination.get(), std::move(fullscreen_draw))), PresentOutcome::Skipped);
 

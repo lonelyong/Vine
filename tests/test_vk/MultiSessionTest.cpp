@@ -1233,7 +1233,6 @@ void main()
     fullscreen.kind                = DrawKind::Fullscreen;
     fullscreen.view.camera         = identityCamera();
     fullscreen.source              = source.get();
-    fullscreen.program             = copy;
     fullscreen.program_description = copy->description();
 
     std::vector<DrawPacket> draws;
@@ -1332,7 +1331,6 @@ void main()
     copy_draw.kind                = DrawKind::Fullscreen;
     copy_draw.view.camera         = identityCamera();
     copy_draw.source              = source.get();
-    copy_draw.program             = copy;
     copy_draw.program_description = copy->description();
 
     std::vector<DrawPacket> draws;

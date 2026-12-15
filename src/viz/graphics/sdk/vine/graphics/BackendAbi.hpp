@@ -123,8 +123,13 @@
  *      hierarchy. The base's virtual `describe` / `writesTarget` / `resolveInputTextures` became non-virtual, the
  *      subclass is deleted, and the frozen closure reaches `RenderPass.hpp` through `RenderDevice.hpp`; a module
  *      compiled against 16u carries the old vtable slots and the deleted subclass's declarations.
+ * 18u - `DrawPacket` and `PassDraw` carry a program as ONE value: `program_description` and
+ *      `program_override_description` remain, while the live `DrawPacket::program` and `PassDraw::program_override`
+ *      pointers are gone. THIS MOVES THE LAYOUT: an `intrusive_ptr<const ShaderProgram>` leaves each struct, so every
+ *      member after it (`light_values`; `selection`, `packets`) sits at a new offset - a module compiled against 17u
+ *      reads a longer value.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 17u
+#define VN_RENDER_BACKEND_ABI_VERSION 18u
 
 VN_GRAPHICS_NS_BEGIN
 

@@ -111,9 +111,8 @@ void RenderPass::fillPassFacts(PassDraw& out)
     // A SCENE pass' program is the frame-side pass-wide override; a full-screen pass' program is its packet's
     // own (see describe), so only the Scene kind fills this pass-level field.
     const bool scene_kind = desc_.kind == DrawKind::Scene;
-    out.program_override = scene_kind ? desc_.program : nullptr;
-    // Its text as a value, taken with the pointer: the recorder applies THIS, so an override edited while a frame is in
-    // flight keeps the text the frame described itself with (see PassDraw::program_override_description).
+    // Its text as a value, taken with the pointer: the frame carries the program VALUE, so an override edited while a
+    // frame is in flight keeps the text the frame described itself with (see PassDraw::program_override_description).
     out.program_override_description =
         (scene_kind && desc_.program != nullptr) ? desc_.program->description() : ShaderProgramDescriptionPtr{};
     // This pass' state for the content it draws - its depth policy and its overrides, the DECLARATION'S OWN value:
@@ -196,7 +195,6 @@ bool RenderPass::describe(raw_ptr<Scene> scene, PassDraw& out)
         draw.kind        = DrawKind::Fullscreen;
         draw.view.camera = CameraSnapshot::of(*camera());
         draw.source      = source_;
-        draw.program     = desc_.program;
         // Its text as a value, taken with the pointer (see DrawPacket::program_description): the recorder reads the
         // value, so a program edited while a frame is in flight keeps the text it was described with.
         draw.program_description = desc_.program->description();
@@ -250,7 +248,7 @@ bool RenderPass::describe(raw_ptr<Scene> scene, PassDraw& out)
     draw.light_values = scene->lightSet();
     // The command list is NOT collected here: `draw.commands` stays null and the frame's expansion asks the source the
     // draw was bound to (see FrameExpand and detail::bindSceneDraws). A program override is a PASS fact, not a
-    // per-command rewrite (see PassDraw::program_override): the backend resolves it per command exactly like the
+    // per-command rewrite (see PassDraw::program_override_description): the backend resolves it per command exactly like the
     // pass' state.
     out.packets.push_back(std::move(draw));
     return true;

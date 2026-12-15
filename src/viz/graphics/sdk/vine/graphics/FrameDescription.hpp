@@ -33,7 +33,6 @@ class Light;
 class RenderBackend;
 class RenderPass;
 class RenderTarget;
-class ShaderProgram;
 
 /**
  * @brief ONE DRAW PACKET of a pass: the VIEW it draws, whose content answers it, and what a backend records.
@@ -88,12 +87,12 @@ struct VN_GRAPHICS_API DrawPacket {
     std::shared_ptr<const std::vector<DrawItem>> commands;
     /// Fullscreen packet: the target whose colour attachments the full-screen program samples.
     raw_ptr<RenderTarget> source = nullptr;
-    /// Fullscreen packet: the fragment program to draw the source through (required; null means no draw).
-    intrusive_ptr<const ShaderProgram> program;
-    /// Fullscreen packet: @ref program's text as a value, taken with the pointer (see ShaderProgramDescription).
+    /// Fullscreen packet: the fragment program to draw the source through, as the ONE value it is
+    /// (see ShaderProgramDescription); null means no draw.
     ///
-    /// The recorder reads THIS, not the object: the same rule every other cross-thread value follows. A hand-built
-    /// description that names only the object falls back to its cached conversion (the content-side door).
+    /// The frame carries the program's TEXT, identity and revision, never a live `ShaderProgram` object - the
+    /// same value-channel rule every other content fact follows. A hand-built description states this value
+    /// directly (`program->description()`); there is no second spelling to fall back from.
     ShaderProgramDescriptionPtr program_description;
     /// The lights this packet announces, as VALUES taken when the pass described itself (see LightValue).
     ///
@@ -134,22 +133,18 @@ struct VN_GRAPHICS_API PassDraw {
     PassRenderState state{};
     /// Which of a packet's commands this pass records (see PassSelection), as the declaration stated it.
     ///
-    /// A PASS FACT, like @ref state and @ref program_override: the selection travels with the pass and the shared
-    /// command lists stay untouched, so a depth pass that wants only the surfaces which occlude costs no copy of the
-    /// list the colour passes draw (the same trade, for the same reason - see @ref program_override).
+    /// A PASS FACT, like @ref state and @ref program_override_description: the selection travels with the pass and the
+    /// shared command lists stay untouched, so a depth pass that wants only the surfaces which occlude costs no copy
+    /// of the list the colour passes draw (the same trade, for the same reason - see @ref program_override_description).
     PassSelection selection{ PassSelection::All };
-    /// The program this pass draws ALL of its content with, or null for per-geometry programs (see
-    /// PassDesc::program).
+    /// The program this pass draws ALL of its content with, as the ONE value it is (see ShaderProgramDescription),
+    /// or null for per-geometry programs (see PassDesc::program).
     ///
     /// THE BACKEND APPLIES IT, the way it applies @ref state: the pass states the override ONCE and the draw list
     /// stays the shared, immutable list it was collected as. Rewriting every command's program instead cost a
     /// command-sized copy (allocation + memcpy + three refcounts per command) on every frame the override existed -
     /// the same trade the rasterisation override already made (see StateResolution.hpp's resolveRenderState).
-    intrusive_ptr<const ShaderProgram> program_override;
-    /// @ref program_override's text as a value, taken with the pointer (see ShaderProgramDescription).
-    ///
-    /// The recorder applies THIS, not the object: an override edited while a frame is in flight keeps the text the
-    /// frame described itself with.
+    /// The frame carries the program's TEXT, identity and revision, never a live `ShaderProgram` object.
     ShaderProgramDescriptionPtr program_override_description;
     /// The draw packets, in the order they happen. Empty is a real answer: a pass that announces its target and
     /// state but has nothing to draw with (no camera, no program) issues no packet, and does NOT become a draw of
@@ -236,7 +231,7 @@ FrameDescription VN_GRAPHICS_API singlePassFrame(raw_ptr<const RenderPass> pass,
  * - THE ONE DEFINITION the counts and the recorder share. A packet is issued when its own value says so - it is
  *   NOT about the GPU commands inside it (one drawable is one command whatever its primitives):
  *   - a packet with no camera (`view.present == false`) issues nothing - the pass said it has no view to build;
- *   - a full-screen packet needs a program (the object or its text) - without one there is nothing to run;
+ *   - a full-screen packet needs a program value (`program_description`) - without one there is nothing to run;
  *   - a scene packet needs commands - an empty list draws nothing.
  * - IT IS INLINE ON PURPOSE: a predicate over a value header must not become an exported symbol every backend links
  *   against, and it is what keeps "which packet counts" a single sentence instead of one per caller.
@@ -250,7 +245,7 @@ FrameDescription VN_GRAPHICS_API singlePassFrame(raw_ptr<const RenderPass> pass,
         return false;
     }
     if (description.kind == DrawKind::Fullscreen) {
-        return description.program != nullptr || description.program_description != nullptr;
+        return description.program_description != nullptr;
     }
     return description.commands != nullptr && !description.commands->empty();
 }

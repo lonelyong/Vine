@@ -48,10 +48,10 @@ VN_GRAPHICS_NS_BEGIN
  *     own storage for them (a pass' resolved input vector, a scene's command list) as soon as it returns - so a
  *     backend that needs the data later copies what it keeps, at the moment it is called.
  *   - OWNED, and these three members are the whole list: `DrawPacket::commands` (a `shared_ptr`),
- *     `DrawPacket::program` and `PassDraw::program_override` (both `intrusive_ptr`). They keep what they name
- *     alive for as long as the value that holds them lives - which is what lets a described frame outlive the edit
- *     that produced it - so a backend MAY keep them across the call without copying, and doing so is not a leak: the
- *     reference is the value's.
+ *     `DrawPacket::program_description` and `PassDraw::program_override_description` (both `intrusive_ptr`). They
+ *     keep what they name alive for as long as the value that holds them lives - which is what lets a described frame
+ *     outlive the edit that produced it - so a backend MAY keep them across the call without copying, and doing so is
+ *     not a leak: the reference is the value's.
  *   - A member added later says which of the two it is, in its own comment.
  * - WHAT MAY BE RETAINED. Retained GPU state (a content view, a compiled pipeline, a sampling slot, a texture cache)
  *   is expected, but it must be keyed by the lifetime of what it serves (a pass' identity, the target's object),

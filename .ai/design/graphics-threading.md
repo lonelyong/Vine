@@ -290,10 +290,12 @@ There is exactly one answer to "when does this copy expire": the publication val
   time (`DiagnosticsHandle::report`), so the route's counters are relaxed atomics and its sink is copied out under a lock and invoked with none held. A sink may therefore be
   entered by two threads at once: one that touches shared state has to serialise it (§2.4).
 - **Boundary**: the lights' live-pointer channel is gone: `DrawPacket::lights` and `FrameRecorder`'s object-shaped
-  `setLights` are both gone, and `light_values` is the only channel. The live pointers that remain are `DrawItem::geometry/material/program`
-  and `PassDraw::program_override`: they carry **identity and lifetime** (stream binding needs objects, residency accounting needs shares, `releaseContent` needs to ask "who else
-  holds it"), and the recording side reads only the **invariant** (id) from them — revision / isTransparent / light values all come from values. Deleting them would need a
-  content registration channel (the trigger of T30/T22), and there is no consumer today (`G8`).
+  `setLights` are both gone, and `light_values` is the only channel. The live pointers that remain are `DrawItem::geometry/material/program`:
+  they carry **identity and lifetime** (stream binding needs objects, residency accounting needs shares, `releaseContent` needs to ask "who else
+  holds it"), and the recording side reads only the **invariant** (id) from them — revision / isTransparent / light values all come from values.
+  A frame's pass and packet carry program VALUES only (`PassDraw::program_override_description` / `DrawPacket::program_description`), never a
+  live `ShaderProgram`. Deleting the command's live pointers would need a content registration channel (the trigger of T30/T22), and there is no
+  consumer today (`G8`).
   Program/material values are re-taken at the publication boundary through `detail::refreshValues` (they do not go through node mutators, and the epoch cannot see them).
 
 ### 2.15 Publication and expansion are two halves, and the frame value carries only the publication (`G2` / `G12`)

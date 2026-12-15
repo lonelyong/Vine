@@ -322,7 +322,6 @@ makeQuad(float x0, float x1, float z)
 void useDepthProgram(PassDraw& pass)
 {
     const intrusive_ptr<ShaderProgram> depth_program = vn::graphics::depthOnlyProgram();
-    pass.program_override                            = depth_program;
     pass.program_override_description                = depth_program->description();
 }
 
@@ -669,7 +668,6 @@ void main()
     fullscreen_draw.kind                = DrawKind::Fullscreen;
     fullscreen_draw.view.camera              = identityCamera();
     fullscreen_draw.source              = source.get();
-    fullscreen_draw.program             = read_program;
     fullscreen_draw.program_description = read_program->description();
 
     const intrusive_ptr<vn::graphics::RenderPass> fullscreen_pass_identity(new vn::graphics::RenderPass());

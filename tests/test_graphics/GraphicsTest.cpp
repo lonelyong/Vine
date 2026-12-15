@@ -4415,7 +4415,7 @@ class MockBackend : public RenderBackend {
     std::vector<std::size_t> draw_item_counts;
     int                      last_viewport[4] = { 0, 0, 0, 0 };
     // Programs of the commands of the last content draw (per command).
-    std::vector<const ShaderProgram*> last_programs;
+    std::vector<vn::graphics::ShaderProgramDescriptionPtr> last_programs;
     // Rasterisation mode of the commands of the last content draw (per command).
     std::vector<PolygonMode> last_polygon_modes;
     /// The EFFECTIVE point size of every command, resolved the same way (see last_polygon_modes).
@@ -4487,7 +4487,7 @@ class MockBackend : public RenderBackend {
     std::vector<std::optional<vn::graphics::PolygonMode>> last_commands_authored_polygon_modes;
     int                                                   program_draws       = 0;
     RenderTarget*                                         last_program_source = nullptr;
-    const ShaderProgram*                                  last_program        = nullptr;
+    vn::graphics::ShaderProgramDescriptionPtr            last_program;
     CameraSnapshot                                        last_program_camera{};
     /// What this double reports for RenderDevice::capabilities: off-screen targets TRUE by default, because
     /// the double honours every target it is handed (a pass test is not asking about target support).
@@ -4594,11 +4594,11 @@ class MockBackend : public RenderBackend {
             if (draw.kind == DrawKind::Fullscreen) {
                 ++program_draws;
                 last_program_source = draw.source;
-                last_program        = draw.program.get();
+                last_program        = draw.program_description;
                 last_program_camera = draw.view.camera;
             }
             else if (draw.commands != nullptr) {
-                consumeCommands(*draw.commands, draw.view.camera, description.program_override.get());
+                consumeCommands(*draw.commands, draw.view.camera, description.program_override_description);
             }
         }
     }
@@ -4606,10 +4606,13 @@ class MockBackend : public RenderBackend {
     /**
      * @brief Records one content draw packet's commands (the scene kind of the two).
      *
-     * The pass' program override is applied here, exactly as a real backend applies it (see PassDraw::program_override
-     * and FrameRecorder::render): the commands handed over are the shared list the engine collected, never a rewrite.
+     * The pass' program override is applied here, exactly as a real backend applies it (see
+     * PassDraw::program_override_description and FrameRecorder::render): the commands handed over are the shared list
+     * the engine collected, never a rewrite.
      */
-    void consumeCommands(const std::vector<DrawItem>& commands, const CameraSnapshot& camera, const ShaderProgram* program_override)
+    void consumeCommands(const std::vector<DrawItem>& commands,
+                         const CameraSnapshot& camera,
+                         const vn::graphics::ShaderProgramDescriptionPtr& program_override)
     {
         ++render_calls;
         last_camera = camera;
@@ -4626,7 +4629,7 @@ class MockBackend : public RenderBackend {
         last_line_widths.clear();
         last_line_widths.reserve(commands.size());
         for (const auto& command : commands) {
-            last_programs.push_back(program_override != nullptr ? program_override : command.program.get());
+            last_programs.push_back(program_override != nullptr ? program_override : command.programDescription());
             last_commands_authored_polygon_modes.push_back(command.authored_state.polygonMode);
             // The EFFECTIVE mode, resolved the way a real backend does it: what the content authored, weighed
             // against the pass that draws it (the rasterisation override travels with the pass' state, not in the
@@ -7083,7 +7086,7 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     // the backend to composite it exactly once this frame, through its program.
     EXPECT_EQ(backend->program_draws - before, 1);
     EXPECT_EQ(backend->last_program_source, rt.get());
-    EXPECT_EQ(backend->last_program, copy_program.get());
+    EXPECT_EQ(backend->last_program, copy_program->description());
     EXPECT_EQ(screen->sourceTarget(), rt.get());
     // The registry holds the off-screen target after the producer ran.
     EXPECT_EQ(engine->resolve(u8"SceneColor"), rt.get());
@@ -7213,11 +7216,11 @@ TEST(PassDrawTest, WhatAScenePassDescribesIsWhatItAnnounces)
     EXPECT_EQ(backend->render_calls, 1);
     EXPECT_EQ(backend->program_draws, 0) << "场景档走 render()，不走全屏程序";
     // 程序覆盖是 PASS 的事实，不是"改写命令"：命令表就是收集来的那张共享表（一个字节都不改），覆盖随 PassDraw
-    // 走，后端记录这条绘制调用时才对每条命令解析（见 PassDraw::program_override / FrameRecorder::render）。
-    EXPECT_EQ(described.program_override, pass.program());
+    // 走，后端记录这条绘制调用时才对每条命令解析（见 PassDraw::program_override_description / FrameRecorder::render）。
+    EXPECT_EQ(described.program_override_description, pass.program()->description());
     EXPECT_NE(draw.commands->front().program, pass.program()) << "命令表是共享的：改写它会让每一帧多复制一整张表";
     ASSERT_FALSE(backend->last_programs.empty());
-    EXPECT_EQ(backend->last_programs.front(), pass.program()) << "后端看到的是生效的程序";
+    EXPECT_EQ(backend->last_programs.front(), pass.program()->description()) << "后端看到的是生效的程序";
 }
 
 TEST(PassDrawTest, WhatAFullscreenPassDescribesIsWhatItAnnounces)
@@ -7255,8 +7258,8 @@ TEST(PassDrawTest, WhatAFullscreenPassDescribesIsWhatItAnnounces)
     const vn::graphics::DrawPacket& draw = described.packets.front();
     EXPECT_EQ(draw.kind, vn::graphics::DrawKind::Fullscreen);
     EXPECT_EQ(draw.source, source.get());
-    EXPECT_EQ(draw.program.get(), program.get());
-    EXPECT_EQ(described.program_override, nullptr)
+    EXPECT_EQ(draw.program_description, program->description());
+    EXPECT_EQ(described.program_override_description, nullptr)
         << "the pass-wide override is the Scene kind's frame-side field; a full-screen pass keeps its program on the packet";
     EXPECT_TRUE(draw.view.camera.view.isEqual(cam->viewMatrix(), 1e-12)) << "the pass' own view, as a value";
     EXPECT_FALSE(draw.light_values != nullptr) << "没有场景 ⇒ 不公告灯（\"没有场景\"不是关于光照的陈述）";
@@ -7264,7 +7267,7 @@ TEST(PassDrawTest, WhatAFullscreenPassDescribesIsWhatItAnnounces)
     // 线上走的真的是全屏程序那条路，参数就是描述里那几个
     EXPECT_EQ(backend->program_draws, 1);
     EXPECT_EQ(backend->last_program_source, draw.source);
-    EXPECT_EQ(backend->last_program, draw.program.get());
+    EXPECT_EQ(backend->last_program, draw.program_description);
     EXPECT_TRUE(backend->last_program_camera.view.isEqual(draw.view.camera.view, 1e-12)) << "the same view the description stated";
     EXPECT_EQ(backend->render_calls, 0) << "全屏档走 drawFullscreenProgram()，不走 render()";
     // 清屏在构造里就关了：描述里没有 clear，线上也没收到 setClearPolicy（0 值不是"清了黑色"）
@@ -7409,7 +7412,7 @@ TEST(RenderEngineTest, FullscreenPassProgramCarriesTheAttachmentItReads)
     EXPECT_EQ(normal->sourceTarget(), rt.get());
     EXPECT_EQ(backend->program_draws, before + 2);
     EXPECT_EQ(backend->last_program_source, rt.get());
-    EXPECT_EQ(backend->last_program, normal_program.get()); // the later pass read attachment 1
+    EXPECT_EQ(backend->last_program, normal_program->description()); // the later pass read attachment 1
 }
 
 TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
@@ -7460,7 +7463,7 @@ TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
     // lighting program, sampling the MRT source under the pass camera.
     EXPECT_EQ(backend->program_draws, before + 1);
     EXPECT_EQ(backend->last_program_source, rt.get());
-    EXPECT_EQ(backend->last_program, program.get());
+    EXPECT_EQ(backend->last_program, program->description());
     EXPECT_TRUE(backend->last_program_camera.view.isEqual(cam->viewMatrix(), 1e-12));
 }
 
@@ -9360,6 +9363,8 @@ TEST(OwnedFrameTest, TheOwnedFrameKeepsWhatItsProducersReleased)
     /// its producers released, so the comparison below must not read the camera it just let go of (the thread
     /// sanitizer reports that as a use-after-free).
     Mat4d camera_view{};
+    vn::graphics::ContentRef expected_program_ref{};
+    std::string             expected_program_source;
 
     {
         PassDesc pass_desc;
@@ -9374,6 +9379,13 @@ TEST(OwnedFrameTest, TheOwnedFrameKeepsWhatItsProducersReleased)
         auto geometry = intrusive_ptr<Geometry>(new Geometry());
         auto material = intrusive_ptr<Material>(new Material());
         auto commands = std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ DrawItem(geometry, material, Mat4d{}) });
+        auto program  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+        ShaderStage program_stage;
+        program_stage.source = u8"void main() { }";
+        program->addStage(program_stage);
+        const ShaderProgramDescriptionPtr program_description = program->description();
+        expected_program_ref    = program_description->ref();
+        expected_program_source = program_description->stages().front().source.as_std_str();
 
         pass_raw    = pass.get();
         target_raw  = target.get();
@@ -9389,12 +9401,21 @@ TEST(OwnedFrameTest, TheOwnedFrameKeepsWhatItsProducersReleased)
         owned_pass.inputs.push_back(ImageInput::byTarget(target));
 
         OwnedPassDraw description;
-        description.target = target;
-        description.attachment_policy = AttachmentPolicy{ Color(0, 0, 0, 255).toLinear(), true };
+        description.target                    = target;
+        description.depth_range               = DepthRange{ 0.25F, 0.75F };
+        description.attachment_policy         = AttachmentPolicy{ Color(0, 0, 0, 255).toLinear(), true };
+        description.selection                 = PassSelection::Opaque;
+        description.program_override_description = program_description;
         OwnedDrawPacket draw;
         draw.view.camera = CameraSnapshot::of(*camera);
-        draw.commands = commands;
+        draw.commands    = commands;
         description.packets.push_back(std::move(draw));
+        OwnedDrawPacket fullscreen;
+        fullscreen.kind                = DrawKind::Fullscreen;
+        fullscreen.view.camera         = CameraSnapshot::of(*camera);
+        fullscreen.source              = target;
+        fullscreen.program_description = program_description;
+        description.packets.push_back(std::move(fullscreen));
 
         owned_pass.draw = std::move(description);
         owned.passes.push_back(std::move(owned_pass));
@@ -9414,11 +9435,22 @@ TEST(OwnedFrameTest, TheOwnedFrameKeepsWhatItsProducersReleased)
     ASSERT_TRUE(frame.passes[0].draw.has_value()) << "a pass that issues something keeps its description";
     const PassDraw& description = *frame.passes[0].draw;
     EXPECT_EQ(description.target, target_raw);
+    ASSERT_TRUE(description.depth_range.has_value());
+    EXPECT_EQ(*description.depth_range, (DepthRange{ 0.25F, 0.75F }));
     ASSERT_TRUE(description.attachment_policy.has_value());
-    ASSERT_EQ(description.packets.size(), 1U);
+    EXPECT_EQ(description.selection, PassSelection::Opaque);
+    ASSERT_NE(description.program_override_description, nullptr);
+    EXPECT_EQ(description.program_override_description->ref(), expected_program_ref);
+    EXPECT_EQ(description.program_override_description->stages().front().source.as_std_str(), expected_program_source);
+    ASSERT_EQ(description.packets.size(), 2U);
     EXPECT_TRUE(description.packets[0].view.camera.view.isEqual(camera_view, 1e-12)) << "the camera the pass held, as a value";
     ASSERT_NE(description.packets[0].commands, nullptr) << "the command collection is held, not borrowed";
     EXPECT_EQ(description.packets[0].commands->size(), 1U);
+    EXPECT_EQ(description.packets[1].kind, DrawKind::Fullscreen);
+    EXPECT_EQ(description.packets[1].source, target_raw);
+    ASSERT_NE(description.packets[1].program_description, nullptr);
+    EXPECT_EQ(description.packets[1].program_description->ref(), expected_program_ref);
+    EXPECT_EQ(description.packets[1].program_description->stages().front().source.as_std_str(), expected_program_source);
 
     // The borrowed value drives the same executor entry a compiled frame uses: owned is an ownership rule, not a
     // second wire.
@@ -10727,7 +10759,7 @@ TEST(RenderPassTest, ProgramOverrideReplacesEffectiveProgram)
     EXPECT_EQ(overridden.program(), override_program.get());
     overridden.execute(scene.get(), backend.get());
     ASSERT_EQ(backend->last_programs.size(), 1u);
-    EXPECT_EQ(backend->last_programs[0], override_program.get());
+    EXPECT_EQ(backend->last_programs[0], override_program->description());
 }
 
 // ============ RenderBackendRegistry ============
@@ -15289,8 +15321,8 @@ TEST(RenderEngineTest, TheFrameValueIsEveryPassAndEveryDrawTheFrameRan)
     ASSERT_EQ(backend->render_cameras.size(), 1u);
     EXPECT_TRUE(scene_pass.packets[0].view.camera.view.isEqual(backend->render_cameras[0].view, 1e-12));
     EXPECT_EQ(scene_pass.packets[0].commands->size(), backend->draw_item_counts[0]);
-    // 覆盖是 PASS 的事实（见 PassDraw::program_override）：命令表是共享的、原样的，画的时候由后端逐命令解析。
-    EXPECT_EQ(scene_pass.program_override.get(), override_program.get()) << "the pass states the override once, and the backend draws its commands with it";
+    // 覆盖是 PASS 的事实（见 PassDraw::program_override_description）：命令表是共享的、原样的，画的时候由后端逐命令解析。
+    EXPECT_EQ(scene_pass.program_override_description, override_program->description()) << "the pass states the override once, and the backend draws its commands with it";
     EXPECT_NE(scene_pass.packets[0].commands->front().program.get(), override_program.get()) << "the shared command list is never rewritten";
 
     // ③ BEFORE ②: a pass with no camera issues no DRAW, but the clear it announces IS its effect on the target - it is
@@ -15314,7 +15346,7 @@ TEST(RenderEngineTest, TheFrameValueIsEveryPassAndEveryDrawTheFrameRan)
     ASSERT_EQ(screen_pass.packets.size(), 1u);
     EXPECT_EQ(screen_pass.packets[0].kind, DrawKind::Fullscreen);
     EXPECT_EQ(screen_pass.packets[0].source, backend->last_program_source);
-    EXPECT_EQ(screen_pass.packets[0].program.get(), backend->last_program);
+    EXPECT_EQ(screen_pass.packets[0].program_description, backend->last_program);
     EXPECT_EQ(backend->program_draws, 1);
 
     // ④ a pass with no content: an entry with NO description - nothing at all was announced for it, which is a
@@ -17026,7 +17058,7 @@ TEST(RenderEngineTest, FullscreenPassWithoutAProgramIsReportedAndDrawsNothing)
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(backend->program_draws, 1);
     EXPECT_EQ(backend->last_program_source, target.get());
-    EXPECT_EQ(backend->last_program, program.get());
+    EXPECT_EQ(backend->last_program, program->description());
 }
 
 /**

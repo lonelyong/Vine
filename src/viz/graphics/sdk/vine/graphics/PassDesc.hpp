@@ -135,8 +135,8 @@ struct VN_GRAPHICS_API PassDesc {
     /// content with this program OVERRIDE (every command's own program is replaced; null leaves each
     /// geometry's program - the ordinary case), while a FULL-SCREEN pass draws its one triangle through
     /// this program (null draws nothing, reported once). The frame-side split follows the execution: a
-    /// Scene pass states it as the pass-wide override (`PassDraw::program_override`), a full-screen pass
-    /// as its packet's program (`DrawPacket::program`).
+    /// Scene pass states it as the pass-wide override (`PassDraw::program_override_description`), a full-screen pass
+    /// as its packet's program value (`DrawPacket::program_description`).
     intrusive_ptr<ShaderProgram> program{ nullptr };
 
     /// What this pass says about the state of the content it draws - the PASS SIDE of the state priority table

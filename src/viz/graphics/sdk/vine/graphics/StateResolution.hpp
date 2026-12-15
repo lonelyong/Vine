@@ -66,7 +66,7 @@ inline bool operator!=(const ResolvedRenderState& lhs, const ResolvedRenderState
  *   pass draws, because it is a viewing switch ("show me the edges") that a content-authored Line must not
  *   be able to veto.
  * - `program` is deliberately NOT here: it is not a render state but a different SHADING, so it travels as its own
- *   field of the pass draw (PassDraw::program_override) and the backend resolves it per command exactly the way it
+ *   field of the pass draw (PassDraw::program_override_description) and the backend resolves it per command exactly the way it
  *   resolves `state` - the command list itself is never rewritten (PassDesc::program).
  */
 struct VN_GRAPHICS_API PassRenderState {
