@@ -490,8 +490,8 @@ Aabbd AutoTransform::boundingBox() const
     // An automatic billboard can point in any direction; a sphere around position covers every orientation.
     // The subtree box is already in this node's own frame (pivot and scale included), so its farthest corner
     // is the radius to use.
-    Aabbd local = Aabbd::empty();
-    if (!subtreeBounds(local) || !local.isValid()) {
+    const std::optional<Aabbd> local = subtreeBounds();
+    if (!local.has_value() || !local->isValid()) {
         return Group::boundingBox();
     }
 
@@ -502,8 +502,8 @@ Aabbd AutoTransform::boundingBox() const
     }
 
     const Mat4d  parent_world = parent() != nullptr ? parent()->worldMatrix() : Mat4d();
-    const auto   mn           = local.min();
-    const auto   mx           = local.max();
+    const auto   mn           = local->min();
+    const auto   mx           = local->max();
     double       radius       = 0.0;
     const double xs[2]        = { mn.x, mx.x };
     const double ys[2]        = { mn.y, mx.y };

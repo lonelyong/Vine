@@ -88,3 +88,5 @@
 21 cead61866b0f87dd0d4fd0f2b7304b012fa7b1b963d435444efe05ba3dd73c9d
 #      Borrowed graphics object references are spelled raw_ptr<T> in the public signatures; no layout moved.
 22 0eb6e26e22eb0f5a5df9360cd941a3ecb6319614752ce233319be7428b22c95e
+#      screenRay, pickAt and the virtual subtreeBounds answer one optional value; the subtreeBounds slot moved.
+23 07dd4c67e0fbc6fd6a1ab6379aaa612789dcfde16c47d3656fd1961cf56763a3

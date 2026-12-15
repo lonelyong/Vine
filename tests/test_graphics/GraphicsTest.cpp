@@ -1358,9 +1358,9 @@ TEST(CameraManipulatorTest, PressOnGeometryKeepsCentre)
     OrbitCameraManipulator manip(cam.get(), &scene);
     manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
 
-    Vec3d hit;
-    ASSERT_TRUE(manip.pickAt(400.0, 300.0, hit));
-    EXPECT_NEAR(hit.z, 0.0, 1e-6); // on the triangle plane (in front of target)
+    const std::optional<Vec3d> hit = manip.pickAt(400.0, 300.0);
+    ASSERT_TRUE(hit.has_value());
+    EXPECT_NEAR(hit->z, 0.0, 1e-6); // on the triangle plane (in front of target)
 
     vn::windowing::MouseEvent press;
     press.button  = vn::windowing::MouseButton::Left;
@@ -1395,8 +1395,7 @@ TEST(CameraManipulatorTest, PressOnEmptyKeepsCentre)
     OrbitCameraManipulator manip(cam.get(), &scene);
     manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
 
-    Vec3d hit;
-    EXPECT_FALSE(manip.pickAt(400.0, 300.0, hit));
+    EXPECT_FALSE(manip.pickAt(400.0, 300.0).has_value());
 
     vn::windowing::MouseEvent press;
     press.button  = vn::windowing::MouseButton::Left;
@@ -1797,12 +1796,12 @@ TEST(CameraManipulatorTest, WheelKeepsThePickedPointWhereItWasUnlessDollyToCurso
         scroll.x      = 600.0;
         scroll.y      = 250.0;
 
-        Vec3d anchor;
-        EXPECT_TRUE(manip.pickAt(scroll.x, scroll.y, anchor)) << "the fixture's triangle must cover the chosen pixel";
+        const std::optional<Vec3d> anchor = manip.pickAt(scroll.x, scroll.y);
+        EXPECT_TRUE(anchor.has_value()) << "the fixture's triangle must cover the chosen pixel";
         Notch notch{};
-        picture_offset(*cam, anchor, notch.before_x, notch.before_y);
+        picture_offset(*cam, *anchor, notch.before_x, notch.before_y);
         manip.onScroll(scroll);
-        picture_offset(*cam, anchor, notch.after_x, notch.after_y);
+        picture_offset(*cam, *anchor, notch.after_x, notch.after_y);
         return notch;
     };
 
@@ -14084,17 +14083,16 @@ TEST(CameraSnapshotTest, TheSnapshotsRayIsTheCamerasOwnRay)
     const CameraSnapshot picture = CameraSnapshot::of(*camera);
     ASSERT_TRUE(picture.present);
     for (const Vec2d screen01 : { Vec2d(0.5, 0.5), Vec2d(0.25, 0.75), Vec2d(0.9, 0.1) }) {
-        Vec3d origin;
-        Vec3d direction;
-        ASSERT_TRUE(picture.screenRay(screen01, origin, direction)) << "a picture holds a camera, so it answers";
+        const std::optional<vn::geom::spatial::Rayd> ray = picture.screenRay(screen01);
+        ASSERT_TRUE(ray.has_value()) << "a picture holds a camera, so it answers";
         const auto own = camera->screenToWorldRay(screen01);
-        EXPECT_NEAR(direction.x, own.direction.x, 1e-9);
-        EXPECT_NEAR(direction.y, own.direction.y, 1e-9);
-        EXPECT_NEAR(direction.z, own.direction.z, 1e-9);
+        EXPECT_NEAR(ray->direction.x, own.direction.x, 1e-9);
+        EXPECT_NEAR(ray->direction.y, own.direction.y, 1e-9);
+        EXPECT_NEAR(ray->direction.z, own.direction.z, 1e-9);
         // A perspective's ray starts AT the eye: the near plane is where the picture is sampled, not where it begins.
-        EXPECT_NEAR(origin.x, own.origin.x, 1e-9);
-        EXPECT_NEAR(origin.y, own.origin.y, 1e-9);
-        EXPECT_NEAR(origin.z, own.origin.z, 1e-9);
+        EXPECT_NEAR(ray->origin.x, own.origin.x, 1e-9);
+        EXPECT_NEAR(ray->origin.y, own.origin.y, 1e-9);
+        EXPECT_NEAR(ray->origin.z, own.origin.z, 1e-9);
     }
 
     // ORTHOGRAPHIC: the ray's DIRECTION is the view's and its origin travels across the window, on the NEAR plane -
@@ -14102,10 +14100,11 @@ TEST(CameraSnapshotTest, TheSnapshotsRayIsTheCamerasOwnRay)
     camera->setOrthographic(-4.0, 4.0, -3.0, 3.0, 0.1, 100.0);
     const CameraSnapshot ortho = CameraSnapshot::of(*camera);
     for (const Vec2d screen01 : { Vec2d(0.5, 0.5), Vec2d(0.2, 0.8) }) {
-        Vec3d origin;
-        Vec3d direction;
-        ASSERT_TRUE(ortho.screenRay(screen01, origin, direction));
-        const auto own = camera->screenToWorldRay(screen01);
+        const std::optional<vn::geom::spatial::Rayd> ray = ortho.screenRay(screen01);
+        ASSERT_TRUE(ray.has_value());
+        const auto  own = camera->screenToWorldRay(screen01);
+        const Vec3d origin(ray->origin.x, ray->origin.y, ray->origin.z);
+        const Vec3d direction(ray->direction.x, ray->direction.y, ray->direction.z);
         EXPECT_NEAR(direction.x, own.direction.x, 1e-9);
         EXPECT_NEAR(direction.y, own.direction.y, 1e-9);
         EXPECT_NEAR(direction.z, own.direction.z, 1e-9);
@@ -14125,9 +14124,7 @@ TEST(CameraSnapshotTest, TheSnapshotsRayIsTheCamerasOwnRay)
     }
 
     // An empty snapshot answers nothing, which is how a query knows to keep the live camera.
-    Vec3d origin;
-    Vec3d direction;
-    EXPECT_FALSE(CameraSnapshot{}.screenRay(Vec2d(0.5, 0.5), origin, direction));
+    EXPECT_FALSE(CameraSnapshot{}.screenRay(Vec2d(0.5, 0.5)).has_value());
 }
 
 TEST(CameraSnapshotTest, AnOrthographicPicturePicksWhatItShows)
@@ -14152,13 +14149,11 @@ TEST(CameraSnapshotTest, AnOrthographicPicturePicksWhatItShows)
     camera->setOrthographic(-4.0, 4.0, -3.0, 3.0, 0.1, 100.0);
     camera->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
 
-    const CameraSnapshot       picture = CameraSnapshot::of(*camera);
-    Vec3d                      origin;
-    Vec3d                      direction;
-    ASSERT_TRUE(picture.screenRay(Vec2d(0.2, 0.8), origin, direction));
-    EXPECT_NEAR(origin.z, 5.0 - camera->nearPlane(), 1e-9) << "the ray starts at the near plane, not mid-range";
-    const vn::geom::spatial::Rayd ray(vn::math::Point3d(origin.x, origin.y, origin.z), direction);
-    const RayIntersectionResult  hit = RayIntersection::intersectScene(ray, scene.get());
+    const CameraSnapshot                          picture = CameraSnapshot::of(*camera);
+    const std::optional<vn::geom::spatial::Rayd> ray     = picture.screenRay(Vec2d(0.2, 0.8));
+    ASSERT_TRUE(ray.has_value());
+    EXPECT_NEAR(ray->origin.z, 5.0 - camera->nearPlane(), 1e-9) << "the ray starts at the near plane, not mid-range";
+    const RayIntersectionResult hit = RayIntersection::intersectScene(*ray, scene.get());
     ASSERT_TRUE(hit.hit) << "the picture's pixel shows the triangle, so a pick through it must reach it";
     EXPECT_NEAR(hit.point.z, -5.0, 1e-9);
 }
@@ -14190,9 +14185,10 @@ TEST(CameraSnapshotTest, APointerQueryAimsWithThePictureNotTheLiveCamera)
     camera->lookAt(Vec3d(0, 200, 0.001), Vec3d(0, 0, 0), Vec3d(0, 0, -1));
 
     // WHAT THE PICTURE SEES THROUGH ITS CENTRE: the triangle, from the pose above.
-    Vec3d picture_origin;
-    Vec3d picture_direction;
-    ASSERT_TRUE(picture.screenRay(Vec2d(0.5, 0.5), picture_origin, picture_direction));
+    const std::optional<vn::geom::spatial::Rayd> picture_ray = picture.screenRay(Vec2d(0.5, 0.5));
+    ASSERT_TRUE(picture_ray.has_value());
+    const Vec3d picture_origin(picture_ray->origin.x, picture_ray->origin.y, picture_ray->origin.z);
+    const Vec3d picture_direction(picture_ray->direction.x, picture_ray->direction.y, picture_ray->direction.z);
 
     manipulator->setPresentedCamera(picture);
     // THE PICTURE'S CENTRE, in pixel indices: a pointer names a pixel and the ray goes through its centre, so the
@@ -14213,10 +14209,11 @@ TEST(CameraSnapshotTest, APointerQueryAimsWithThePictureNotTheLiveCamera)
     // A picture aimed at the OTHER piece (what the user sees after panning, say): its centre pixel lands on that piece,
     // so a press answering with it is both ON this picture's ray and far from the first answer.
     elsewhere->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(3.25, 3.25, -5.0), Vec3d(0.0, 1.0, 0.0));
-    const CameraSnapshot side = CameraSnapshot::of(*elsewhere);
-    Vec3d                  side_origin;
-    Vec3d                  side_direction;
-    ASSERT_TRUE(side.screenRay(Vec2d(0.5, 0.5), side_origin, side_direction));
+    const CameraSnapshot                          side = CameraSnapshot::of(*elsewhere);
+    const std::optional<vn::geom::spatial::Rayd> side_ray = side.screenRay(Vec2d(0.5, 0.5));
+    ASSERT_TRUE(side_ray.has_value());
+    const Vec3d side_origin(side_ray->origin.x, side_ray->origin.y, side_ray->origin.z);
+    const Vec3d side_direction(side_ray->direction.x, side_ray->direction.y, side_ray->direction.z);
 
     manipulator->setPresentedCamera(side);
     (void)manipulator->setCenterFromScreen(399.5, 399.5);

@@ -40,9 +40,8 @@ struct LeafBox {
  */
 LeafBox readLeafBox(const Node& node)
 {
-    Aabbd local = Aabbd::empty();
-    if (node.subtreeBounds(local)) {
-        return LeafBox{ local, std::nullopt, false }; // the engine's own leaf: already in its own frame
+    if (const std::optional<Aabbd> local = node.subtreeBounds(); local.has_value()) {
+        return LeafBox{ *local, std::nullopt, false }; // the engine's own leaf: already in its own frame
     }
     const Aabbd world = node.boundingBox();
     if (!world.isValid()) {

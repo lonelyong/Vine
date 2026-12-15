@@ -39,48 +39,40 @@ std::uint64_t Node::contentEpoch() const noexcept
     return content_epoch_;
 }
 
-bool Node::subtreeBounds(Aabbd& box) const
+std::optional<Aabbd> Node::subtreeBounds() const
 {
     // The leaf types (Geometry) override this with their own frame's box. What is left here
     // is the container's union and the plain node's empty answer; any other class is unknown and the walk
     // falls back to its world-space boundingBox().
     if (const auto* group = obj_cast<Group>(this)) {
         if (cached_known_ && cached_stamp_ == bounds_stamp_) {
-            box = cached_bounds_;
-            return true;
+            return cached_bounds_;
         }
         ++cache_stats_.bounds_recomputes;
-        Aabbd subtree  = Aabbd::empty();
-        bool  complete = true;
+        Aabbd subtree = Aabbd::empty();
         for (const auto& child : group->children()) {
-            Aabbd child_box = Aabbd::empty();
-            if (!child->subtreeBounds(child_box)) {
-                complete = false;
-                break;
+            const std::optional<Aabbd> child_box = child->subtreeBounds();
+            if (!child_box.has_value()) {
+                // Some node below answers only in world space (a custom leaf): this frame's box is UNKNOWN.
+                // The cache stays invalid (no stamp is stored) so every collect takes the from-scratch path -
+                // correct, and the documented price of a node the engine cannot see inside.
+                cached_known_ = false;
+                return std::nullopt;
             }
-            subtree.expandBy(child_box.transformed(child->localTransformMatrix()));
-        }
-        if (!complete) {
-            // Some node below answers only in world space (a custom leaf): this frame's box is UNKNOWN.
-            // The cache stays invalid (no stamp is stored) so every collect takes the from-scratch path -
-            // correct, and the documented price of a node the engine cannot see inside.
-            cached_known_ = false;
-            return false;
+            subtree.expandBy(child_box->transformed(child->localTransformMatrix()));
         }
         cached_bounds_ = subtree;
         cached_stamp_  = bounds_stamp_;
         cached_known_  = true;
-        box            = cached_bounds_;
-        return true;
+        return cached_bounds_;
     }
     // An exact plain Node has no content and no children: it answers empty. Any OTHER class answers
     // through its own boundingBox() only, which lives in world space and cannot be expressed in this
     // frame - unknown, so the walk falls back (and stays sound for any subclass).
     if (typeid(*this) == typeid(Node)) {
-        box = Aabbd::empty();
-        return true;
+        return Aabbd::empty();
     }
-    return false;
+    return std::nullopt;
 }
 
 std::uint32_t Node::subtreeLayerUnion(std::uint32_t inherited_layers) const

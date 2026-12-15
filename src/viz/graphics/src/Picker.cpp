@@ -1,5 +1,7 @@
 #include <vine/graphics/Picker.hpp>
 
+#include <optional>
+
 #include <vine/geom/spatial/Ray.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/math/Vector2.hpp>
@@ -29,12 +31,11 @@ RayIntersectionResult Picker::pick(double x, double y, std::uint32_t layer_mask)
                                     (y + 0.5) / static_cast<double>(pixel_extent_.y) };
 
     if (presented_.present) {
-        Vec3d origin;
-        Vec3d direction;
-        if (!presented_.screenRay(screen01, origin, direction)) {
+        const std::optional<vn::geom::spatial::Rayd> ray = presented_.screenRay(screen01);
+        if (!ray.has_value()) {
             return RayIntersectionResult{}; // the presented picture holds no usable camera
         }
-        return RayIntersection::intersectScene(vn::geom::spatial::Rayd(vn::math::Point3d(origin.x, origin.y, origin.z), direction), scene_, layer_mask);
+        return RayIntersection::intersectScene(*ray, scene_, layer_mask);
     }
 
     if (camera_ == nullptr) {

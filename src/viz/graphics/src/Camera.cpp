@@ -262,10 +262,10 @@ CameraSnapshot CameraSnapshot::of(const Camera& camera)
     return snapshot;
 }
 
-bool CameraSnapshot::screenRay(const vn::math::Vec2d& screen01, Vec3d& origin, Vec3d& direction) const
+std::optional<vn::geom::spatial::Rayd> CameraSnapshot::screenRay(const vn::math::Vec2d& screen01) const
 {
     if (!present) {
-        return false;
+        return std::nullopt;
     }
     // NDC first: a window pointer is x-right / y-DOWN over the picture, clip space is y-UP.
     const double ndc_x = (2.0 * screen01.x) - 1.0;
@@ -309,7 +309,7 @@ bool CameraSnapshot::screenRay(const vn::math::Vec2d& screen01, Vec3d& origin, V
     const Vec3d  along          = offset(near_point, far_point);
     const double squared_length_of_segment = squared_length(along);
     if (squared_length_of_segment < 1e-24) {
-        return false; // the projection collapsed the picture to a point: there is no ray to give
+        return std::nullopt; // the projection collapsed the picture to a point: there is no ray to give
     }
     const double length = std::sqrt(squared_length_of_segment);
     const Vec3d  unit(along.x / length, along.y / length, along.z / length);
@@ -323,9 +323,8 @@ bool CameraSnapshot::screenRay(const vn::math::Vec2d& screen01, Vec3d& origin, V
     const double scale        = std::max(1.0, std::sqrt(squared_length(to_near)));
     const bool   eye_on_the_ray = squared_length(perpendicular) <= (1e-18 * scale * scale);
 
-    origin    = eye_on_the_ray ? eye : near_point;
-    direction = unit;
-    return true;
+    const Vec3d origin = eye_on_the_ray ? eye : near_point;
+    return vn::geom::spatial::Rayd(vn::math::Point3d(origin.x, origin.y, origin.z), unit);
 }
 
 VN_GRAPHICS_NS_END

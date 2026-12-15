@@ -155,8 +155,15 @@
  *      `Geometry::buffer` / `primitive` / `bvh`, `DrawItem::primitive`, `ShaderProgram::stage`
  *      and `variantOf`). NO LAYOUT MOVED and no vtable slot changed: `raw_ptr<T>` is a plain `T*` alias.
  *      The contract surface text moved (the gate freezes declarations), so the number moves with it.
+ * 23u - three query verbs answer ONE value instead of `bool` + an out-parameter:
+ *      `CameraSnapshot::screenRay(screen01)` returns `std::optional<Rayd>`,
+ *      `OrbitCameraManipulator::pickAt(x, y)` returns `std::optional<Vec3d>`, and the virtual
+ *      `Node::subtreeBounds()` / `Geometry::subtreeBounds()` returns `std::optional<Aabbd>` (nullopt = the node
+ *      cannot state its bound in its own frame; the walk falls back to world space). THE VIRTUAL'S SIGNATURE
+ *      MOVED: a module compiled against 22u carries the old vtable slot; the other two are non-virtual
+ *      declarations in the closure, so the frozen surface moves with them.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 22u
+#define VN_RENDER_BACKEND_ABI_VERSION 23u
 
 VN_GRAPHICS_NS_BEGIN
 

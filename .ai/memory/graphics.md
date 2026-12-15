@@ -4686,3 +4686,21 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Tests**: new witness assertion in `RenderPassTest.ViewportObjectDefaultsAndRoundTrip` (`depthView()` absence);
   updated `ViewportObjectDefaultsAndRoundTrip`, `RenderAreaTest`, `ChainRegistrationTest`, `GraphicsTest` and
   `DepthViewTest`; `test_graphics` / `test_vk` green.
+
+## 2026-12-15 - a query with a product answers one value
+
+- **What was wrong**: three public query verbs still answered `bool` plus an out-parameter -
+  `CameraSnapshot::screenRay(screen01, Vec3d&, Vec3d&)`, `OrbitCameraManipulator::pickAt(x, y, Vec3d&)` and the
+  virtual `Node::subtreeBounds(Aabbd&)` (overridden by `Geometry`) - so a caller pre-initialised outputs and could not
+  read "is there an answer" from the return value alone (the one-answer rule `graphics-rendering.md` 2.9 states for
+  readback and surface-target answers).
+- **What landed**: `CameraSnapshot::screenRay(const Vec2d&)` returns `std::optional<vn::geom::spatial::Rayd>`,
+  `OrbitCameraManipulator::pickAt(double, double)` returns `std::optional<Vec3d>`, and the virtual
+  `Node::subtreeBounds()` / `Geometry::subtreeBounds()` returns `std::optional<Aabbd>` (nullopt = the node cannot
+  state its bound in its own frame; the walk falls back to world space). Call sites migrated: `Picker`,
+  `OrbitCameraManipulator`, `Node`, `Geometry`, `DrawListBake`, `AutoTransform`, tests.
+- **Deliberately left**: `RenderPass::describe(scene, PassDraw& out)` stays an out-parameter because `EngineCompile`
+  reuses the frame's `PassDraw` buffer across frames (`fillPassFacts` clears but does not free its draw list).
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 22u -> 23u (the `subtreeBounds` virtual slot moved; the other two are
+  non-virtual declarations in the closure); baseline line appended.
+- **Tests**: `test_graphics` / `test_vk` green; static gates green (`backend_abi` 23u).

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Geometry.hpp>
@@ -442,20 +443,19 @@ raw_ptr<Scene> OrbitCameraManipulator::scene() const
     return scene_;
 }
 
-bool OrbitCameraManipulator::pickAt(double screenX, double screenY, Vec3d& outPoint) const
+std::optional<Vec3d> OrbitCameraManipulator::pickAt(double screenX, double screenY) const
 {
     if (scene_ == nullptr || camera_ == nullptr) {
-        return false;
+        return std::nullopt;
     }
     Vec3d origin;
     Vec3d direction;
     makeScreenRay(screenX, screenY, origin, direction);
     RayIntersectionResult result = RayIntersection::intersectScene(vn::geom::spatial::Rayd(vn::math::Point3d(origin.x, origin.y, origin.z), direction), scene_);
     if (!result.hit) {
-        return false;
+        return std::nullopt;
     }
-    outPoint = result.point;
-    return true;
+    return result.point;
 }
 
 bool OrbitCameraManipulator::setCenterFromScreen(double screenX, double screenY)
@@ -650,8 +650,13 @@ void OrbitCameraManipulator::makeScreenRay(double screenX, double screenY, Vec3d
     // moved since the frame that is on screen was answered, and a pick that used the new pose would resolve an anchor
     // or a selection off by exactly that much. With nothing set (inline mode, a still picture) this is the live camera,
     // as it has always been.
-    if (presented_camera_.has_value() && presented_camera_->screenRay(Vec2d(picture_x, picture_y), origin, direction)) {
-        return;
+    if (presented_camera_.has_value()) {
+        if (const std::optional<vn::geom::spatial::Rayd> ray = presented_camera_->screenRay(Vec2d(picture_x, picture_y));
+            ray.has_value()) {
+            origin    = Vec3d(ray->origin.x, ray->origin.y, ray->origin.z);
+            direction = Vec3d(ray->direction.x, ray->direction.y, ray->direction.z);
+            return;
+        }
     }
     if (cam == nullptr) {
         return;
@@ -664,10 +669,9 @@ void OrbitCameraManipulator::makeScreenRay(double screenX, double screenY, Vec3d
 Vec3d OrbitCameraManipulator::resolveAnchor(double screenX, double screenY, bool& onRay) const
 {
     onRay = false;
-    Vec3d hit;
-    if (pickAt(screenX, screenY, hit)) {
+    if (const std::optional<Vec3d> hit = pickAt(screenX, screenY); hit.has_value()) {
         onRay = true;
-        return hit;
+        return *hit;
     }
     if (scene_ != nullptr) {
         const Aabbd bounds = scene_->boundingBox();

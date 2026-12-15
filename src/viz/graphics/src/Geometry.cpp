@@ -555,19 +555,18 @@ Aabbd Geometry::localBounds() const
     return local_bounds_.box;
 }
 
-bool Geometry::subtreeBounds(Aabbd& box) const
+std::optional<Aabbd> Geometry::subtreeBounds() const
 {
     // A SUBCLASS may place itself differently (the legacy contract let it answer through its own
     // boundingBox()): only the engine's exact leaf can hand out the data box in its own frame.
     if (typeid(*this) != typeid(Geometry)) {
-        return false;
+        return std::nullopt;
     }
     const Aabbd data_box = localBounds();
-    box                  = Aabbd::empty();
     if (primitives_.empty()) {
-        box = data_box;
-        return true;
+        return data_box;
     }
+    Aabbd box = Aabbd::empty();
     for (const Primitive& primitive : primitives_) {
         if (!primitive.hasInstances()) {
             box.expandBy(data_box); // this draw is one placement of the data
@@ -581,7 +580,7 @@ bool Geometry::subtreeBounds(Aabbd& box) const
             }
         }
     }
-    return true;
+    return box;
 }
 
 Aabbd Geometry::boundingBox() const
@@ -589,9 +588,8 @@ Aabbd Geometry::boundingBox() const
     // The same LOCAL box a collection walk transforms with the matrix IT accumulated (see Scene.cpp's
     // bounds cache), placed by this leaf's own worldMatrix(): one spelling of "place the box"
     // (Aabb::transformed), so the walk's answer and this one cannot disagree (a test pins it).
-    Aabbd local;
-    if (subtreeBounds(local)) {
-        return local.transformed(worldMatrix());
+    if (const std::optional<Aabbd> local = subtreeBounds(); local.has_value()) {
+        return local->transformed(worldMatrix());
     }
     return localBounds().transformed(worldMatrix());
 }

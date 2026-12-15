@@ -117,7 +117,7 @@ void expectSameDrawList(const std::vector<DrawItem>& actual, const std::shared_p
  * @brief A leaf the engine cannot see inside: it states its bound in WORLD space only, at a size the test sets.
  *
  * @details
- * - A Geometry subclass answers `subtreeBounds` with false (see Node::subtreeBounds), so its row can only be built
+ * - A Geometry subclass answers `subtreeBounds` with nullopt (see Node::subtreeBounds), so its row can only be built
  *   from the world-space answer `boundingBox()` gives. Driving that answer is how a test moves a box without touching
  *   a single vertex.
  */

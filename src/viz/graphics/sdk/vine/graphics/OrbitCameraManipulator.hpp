@@ -274,12 +274,11 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      *   a point/topology override) and a billboard's per-view rotation: a pick selects the CONTENT, not the current
      *   viewing of it (see RayIntersection and AutoTransform).
      *
-     * @param screenX  Screen x in device pixels.
-     * @param screenY  Screen y in device pixels.
-     * @param outPoint Receives the world-space hit point on success.
-     * @return true when a model was hit.
+     * @param screenX Screen x in device pixels.
+     * @param screenY Screen y in device pixels.
+     * @return The world-space hit point, or nullopt when no model was hit.
      */
-    bool pickAt(double screenX, double screenY, Vec3d& outPoint) const;
+    [[nodiscard]] std::optional<Vec3d> pickAt(double screenX, double screenY) const;
 
     /** @brief Sets the orbit centre to the point under the cursor.
      *

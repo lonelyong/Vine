@@ -1,6 +1,9 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <optional>
+
+#include <vine/geom/spatial/Ray.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Vector2.hpp>
 #include <vine/math/Vector3.hpp>
@@ -62,14 +65,13 @@ struct VN_GRAPHICS_API CameraSnapshot {
      *   through it reaches geometry at any depth the picture shows. No device clip convention (reverse-Z, near at 1)
      *   is read here: a snapshot never carries one.
      *
-     * @param screen01  The point in NORMALISED picture coordinates - 0..1 across it, x right and y DOWN, which is the
-     *                  convention a window pointer arrives in (not OpenGL's y-up clip space).
-     * @param origin    Receives the ray's origin in world space.
-     * @param direction Receives the ray's direction in world space, normalised.
-     * @return false when this snapshot holds no camera (see @ref present), or when its projection collapses the
-     *         picture to a point (a degenerate shape: there is no ray to give).
+     * @param screen01 The point in NORMALISED picture coordinates - 0..1 across it, x right and y DOWN, which is the
+     *                 convention a window pointer arrives in (not OpenGL's y-up clip space).
+     * @return The world-space ray (origin and unit direction), or nullopt when this snapshot holds no camera
+     *         (see @ref present), or when its projection collapses the picture to a point (a degenerate shape:
+     *         there is no ray to give).
      */
-    [[nodiscard]] bool screenRay(const vn::math::Vec2d& screen01, Vec3d& origin, Vec3d& direction) const;
+    [[nodiscard]] std::optional<vn::geom::spatial::Rayd> screenRay(const vn::math::Vec2d& screen01) const;
 };
 
 VN_GRAPHICS_NS_END

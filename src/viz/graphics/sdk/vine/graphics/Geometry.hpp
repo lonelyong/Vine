@@ -936,12 +936,12 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   moved subtree invalidates only its ancestors. Geometry answers its data box placed by each
      *   primitive's visible instances; a container answers its children's union.
      * - Only the ENGINE's exact Geometry answers here. A subclass may place itself differently through its
-     *   own boundingBox(), so it returns false and the walk falls back to world space (the legacy contract).
+     *   own boundingBox(), so it returns nullopt and the walk falls back to world space (the legacy contract).
      *
-     * @param box Receives the local box (possibly empty).
-     * @return true for an exact Geometry; false for a subclass that answers only in world space.
+     * @return The local box (possibly empty) for an exact Geometry; nullopt for a subclass that answers only in
+     *         world space.
      */
-    [[nodiscard]] bool subtreeBounds(Aabbd& box) const override;
+    [[nodiscard]] std::optional<Aabbd> subtreeBounds() const override;
 
     /** @brief Gets how many times this geometry's local data box was computed.
      *
