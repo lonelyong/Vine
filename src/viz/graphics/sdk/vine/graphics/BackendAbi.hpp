@@ -124,7 +124,8 @@
  *      subclass is deleted, and the frozen closure reaches `RenderPass.hpp` through `RenderDevice.hpp`; a module
  *      compiled against 16u carries the old vtable slots and the deleted subclass's declarations.
  * 18u - `DrawPacket` and `PassDraw` carry a program as ONE value: `program_description` and
- *      `program_override_description` remain, while the live `DrawPacket::program` and `PassDraw::program_override`
+ *      `program_override_description` remain, while the live `DrawPacket::program` [drift-ok] and
+ *      `PassDraw::program_override` [drift-ok]
  *      pointers are gone. THIS MOVES THE LAYOUT: an `intrusive_ptr<const ShaderProgram>` leaves each struct, so every
  *      member after it (`light_values`; `selection`, `packets`) sits at a new offset - a module compiled against 17u
  *      reads a longer value.
@@ -147,8 +148,15 @@
  *      after them sits at a new offset - a module compiled against 20u reads a shorter value. The rule itself is
  *      the one `graphics_global.hpp` and the repository instructions state: a public enum's width is part of the
  *      layout, so the implementation never picks it.
+ * 22u - borrowed object references in the graphics SDK's public signatures are spelled `raw_ptr<T>` /
+ *      `raw_ptr<const T>` instead of a bare `T*` (`RenderDevice::createFrameDriver`, `setRenderTarget`,
+ *      `releaseRenderTarget`, `readColorImage`, `readDepthImage`, `makeReadbackImage`,
+ *      `RenderFrameExecutor::executeFrame` / `prepareFrame`, `Scene::collectDrawItems`,
+ *      `Geometry::buffer` / `primitive` / `bvh`, `DrawItem::primitive`, `ShaderProgram::stage`
+ *      and `variantOf`). NO LAYOUT MOVED and no vtable slot changed: `raw_ptr<T>` is a plain `T*` alias.
+ *      The contract surface text moved (the gate freezes declarations), so the number moves with it.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 21u
+#define VN_RENDER_BACKEND_ABI_VERSION 22u
 
 VN_GRAPHICS_NS_BEGIN
 

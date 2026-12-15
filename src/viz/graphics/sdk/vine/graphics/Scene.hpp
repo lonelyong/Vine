@@ -341,7 +341,7 @@ class VN_GRAPHICS_API Scene : public Object, public RefCounted<Scene> {
      * @return The shared list of collected render commands (empty when there is nothing to draw).
      */
     std::shared_ptr<const std::vector<DrawItem>>
-    collectDrawItems(raw_ptr<const Camera> camera, std::uint32_t layer_mask = kAllLayers, const Viewport* viewport = nullptr) const;
+    collectDrawItems(raw_ptr<const Camera> camera, std::uint32_t layer_mask = kAllLayers, raw_ptr<const Viewport> viewport = nullptr) const;
 
     /** @brief Collects the commands for one explicit view (the primary entry point).
      *

@@ -472,7 +472,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param location Shader attribute location to query.
      * @return The channel, or null when unset.
      */
-    const AttributeChannel* buffer(std::uint32_t location) const;
+    raw_ptr<const AttributeChannel> buffer(std::uint32_t location) const;
 
     /** @brief Gets the number of distinct attribute buffers present.
      *
@@ -680,7 +680,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param index Primitive index.
      * @return The primitive, or null when @p index is out of range.
      */
-    [[nodiscard]] const Primitive* primitive(std::size_t index) const;
+    [[nodiscard]] raw_ptr<const Primitive> primitive(std::size_t index) const;
 
     /** @brief Gets how many draws this geometry is.
      *
@@ -1004,7 +1004,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @return The tree, or null when none is prepared for the current stream.
      */
     [[nodiscard]]
-    const Bvh* bvh(std::size_t draw = 0) const;
+    raw_ptr<const Bvh> bvh(std::size_t draw = 0) const;
 
     /** @brief Gets whether draw @p draw has a tree for the bytes it draws now.
      *

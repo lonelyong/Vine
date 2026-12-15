@@ -86,3 +86,5 @@
 20 a4e3346ae40aff4e3d081ff4a7bcbf999efb4a34836a3650c5277a163850defb
 #      Every public graphics enum states std::uint8_t, so the value layouts that store one shrink.
 21 cead61866b0f87dd0d4fd0f2b7304b012fa7b1b963d435444efe05ba3dd73c9d
+#      Borrowed graphics object references are spelled raw_ptr<T> in the public signatures; no layout moved.
+22 0eb6e26e22eb0f5a5df9360cd941a3ecb6319614752ce233319be7428b22c95e

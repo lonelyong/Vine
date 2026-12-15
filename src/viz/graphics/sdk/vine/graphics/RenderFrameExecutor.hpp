@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <vine/raw_ptr.hpp>
+
 #include "FrameDescription.hpp"
 #include "FrameReport.hpp"
 #include "PrepareReport.hpp"
@@ -104,7 +106,7 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      *         failure - and #Lost when a surface was named and the picture did not reach it. A host acts on #Lost (it
      *         re-attaches); a caller that does not look at it is saying the frame's picture is not its business.
      */
-    virtual PresentOutcome executeFrame(const FrameDescription& frame, PresentTarget* present_to = nullptr) = 0;
+    virtual PresentOutcome executeFrame(const FrameDescription& frame, raw_ptr<PresentTarget> present_to = nullptr) = 0;
 
     /** @brief Prepares a frame's CONTENT ahead of time: builds what executeFrame() would have to build, without
      *         submitting anything.
@@ -151,7 +153,7 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      * @return What the request did (see PrepareReport) - the counts are what THIS call built, so a second prepare of
      *         an unchanged frame answers zeros.
      */
-    [[nodiscard]] virtual PrepareReport prepareFrame(const FrameDescription& frame, PresentTarget* present_to = nullptr)
+    [[nodiscard]] virtual PrepareReport prepareFrame(const FrameDescription& frame, raw_ptr<PresentTarget> present_to = nullptr)
     {
         (void)frame;
         (void)present_to;

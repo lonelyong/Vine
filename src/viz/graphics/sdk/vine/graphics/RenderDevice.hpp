@@ -311,7 +311,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @return The borrowed executor, or null when the device cannot hand one out (not initialized, or exhausted).
      */
-    [[nodiscard]] virtual RenderFrameExecutor* createFrameDriver()
+    [[nodiscard]] virtual raw_ptr<RenderFrameExecutor> createFrameDriver()
     {
         return &executor();
     }
@@ -380,7 +380,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @param target Render target the host will use, or nullptr for the default framebuffer.
      */
-    virtual void setRenderTarget(RenderTarget* target) = 0;
+    virtual void setRenderTarget(raw_ptr<RenderTarget> target) = 0;
 
     /** @brief Forgets every piece of state the device keyed by this pass' identity.
      *
@@ -428,7 +428,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @param target The target being removed (borrowed for the call).
      */
-    virtual void releaseRenderTarget(RenderTarget* target)
+    virtual void releaseRenderTarget(raw_ptr<RenderTarget> target)
     {
         (void)target;
     }
@@ -578,7 +578,7 @@ class VN_GRAPHICS_API RenderDevice {
      *                   colour output writes.
      * @return The answer (see readColorImage(const ImageRef&)).
      */
-    [[nodiscard]] ColorReadback readColorImage(const RenderTarget* target, int attachment = 0)
+    [[nodiscard]] ColorReadback readColorImage(raw_ptr<const RenderTarget> target, int attachment = 0)
     {
         return readColorImage(*makeReadbackImage(target, attachment, ImageRef::Kind::Color));
     }
@@ -588,7 +588,7 @@ class VN_GRAPHICS_API RenderDevice {
      * @param target Off-screen target whose depth buffer to read (borrowed; null answers Invalid).
      * @return The answer (see readDepthImage(const ImageRef&)).
      */
-    [[nodiscard]] DepthReadback readDepthImage(const RenderTarget* target)
+    [[nodiscard]] DepthReadback readDepthImage(raw_ptr<const RenderTarget> target)
     {
         return readDepthImage(*makeReadbackImage(target, 0, ImageRef::Kind::Depth));
     }
@@ -744,7 +744,7 @@ class VN_GRAPHICS_API RenderDevice {
      * @param kind       Which image of the target this is.
      * @return The image, bound when @p target is not null.
      */
-    [[nodiscard]] static intrusive_ptr<ImageRef> makeReadbackImage(const RenderTarget* target, int attachment, ImageRef::Kind kind);
+    [[nodiscard]] static intrusive_ptr<ImageRef> makeReadbackImage(raw_ptr<const RenderTarget> target, int attachment, ImageRef::Kind kind);
 
     RenderDevice() = default;
 

@@ -4651,3 +4651,19 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `MaterialParameters::alpha_mode`, `RenderTarget`'s attachment formats, `Texture::kind_`,
   `DeviceDesc::presentation`, `Camera::projection_type_`), so the following members move; baseline line appended.
 - **Tests**: `test_graphics` / `test_vk` green; static gates green (`backend_abi` 21u).
+
+## 2026-12-15 - borrowed graphics references are spelled raw_ptr in the public API
+
+- **What was wrong**: the public graphics signatures mixed bare object pointers with the ownership vocabulary: newer
+  headers said `raw_ptr<T>` while `RenderDevice` (`createFrameDriver` / `setRenderTarget` / `releaseRenderTarget` /
+  `readColorImage` / `readDepthImage` / `makeReadbackImage`), `RenderFrameExecutor` (`executeFrame` / `prepareFrame`),
+  `Scene::collectDrawItems`, `Geometry::buffer` / `primitive` / `bvh`, `DrawItem::primitive`,
+  `ShaderProgram::stage` and `variantOf` spelled a borrowed reference `T*` - so a reader could not tell borrowed
+  from owned from the declaration alone (`graphics_global.hpp` names `raw_ptr` as the one borrowed spelling).
+- **What landed**: those signatures spell `raw_ptr<T>` / `raw_ptr<const T>` (no type, layout or vtable slot changed -
+  `raw_ptr` is a `T*` alias); headers that lacked `<vine/raw_ptr.hpp>` include it. Added the missing `[drift-ok]`
+  hatch on the 18u `DrawPacket::program` / `PassDraw::program_override` names in `BackendAbi.hpp` (a pre-existing
+  `check_header_symbols` finding).
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 21u -> 22u: no layout or vtable slot moved, the frozen declaration text
+  did; baseline line appended.
+- **Tests**: `test_graphics` / `test_vk` green; static gates green (`backend_abi` 22u, `header_symbols`).

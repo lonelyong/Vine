@@ -243,7 +243,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return The primitive, or null when the geometry was edited under this command.
      */
-    [[nodiscard]] const Primitive* primitive() const noexcept
+    [[nodiscard]] raw_ptr<const Primitive> primitive() const noexcept
     {
         return geometry != nullptr ? geometry->primitive(primitive_index) : nullptr;
     }

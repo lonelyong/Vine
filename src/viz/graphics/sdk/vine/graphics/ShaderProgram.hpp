@@ -13,6 +13,7 @@
 #include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
 #include <vine/intrusive_ptr.hpp>
+#include <vine/raw_ptr.hpp>
 
 #include "ContentId.hpp"
 #include "DescriptionCache.hpp"
@@ -229,7 +230,7 @@ class VN_GRAPHICS_API ShaderProgram : public Object, public RefCounted<ShaderPro
      * @param index Stage index.
      * @return Stage, or null when out of range.
      */
-    const ShaderStage* stage(std::size_t index) const;
+    raw_ptr<const ShaderStage> stage(std::size_t index) const;
 
     /** @brief Gets all stages (read-only).
      *
