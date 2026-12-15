@@ -128,10 +128,15 @@ struct VN_GRAPHICS_API PassDesc {
     /// a LAYER value, so nothing else may read that depth back as geometry (see DepthRange).
     std::optional<DepthRange> depth_range;
 
-    /// The full-screen program a full-screen pass draws through (null draws nothing; reported once).
+    /// The program this pass draws through, or null for the default.
+    ///
+    /// ONE FIELD, TWO READINGS - and the pass' KIND says which one applies: a SCENE pass draws its
+    /// content with this program OVERRIDE (every command's own program is replaced; null leaves each
+    /// geometry's program - the ordinary case), while a FULL-SCREEN pass draws its one triangle through
+    /// this program (null draws nothing, reported once). The frame-side split follows the execution: a
+    /// Scene pass states it as the pass-wide override (`PassDraw::program_override`), a full-screen pass
+    /// as its packet's program (`DrawPacket::program`).
     intrusive_ptr<ShaderProgram> program{ nullptr };
-    /// The program override a Scene pass draws ALL of its geometry with (the view-mode path, see M1).
-    intrusive_ptr<ShaderProgram> program_override{ nullptr };
 
     /// What this pass says about the state of the content it draws - the PASS SIDE of the state priority table
     /// (see PassRenderState and resolveRenderState), or defaults for a pass that says nothing.

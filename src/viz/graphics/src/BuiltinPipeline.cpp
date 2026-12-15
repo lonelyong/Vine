@@ -529,7 +529,7 @@ BuiltinPipelineBuilder::buildShadowPass(PassChain& pipeline, const intrusive_ptr
     // validation warning plus per-fragment shading work no one reads. The override is the pass's statement "everything
     // here writes depth and nothing else" (see BuiltinShaders::depthOnlyProgram), and it leaves the drawables - their
     // geometry, their variants, their matrices - untouched.
-    desc.program_override = depthOnlyProgram();
+    desc.program = depthOnlyProgram();
     // Its only writer owns the hand-off: the pass that samples it declares this target as an input,
     // and the engine answers that from the passes that DREW into it. NO NAME is published - a consumer samples the map
     // it already holds (see ImageInput::byTarget) - so the claim is stated without a registry key.
@@ -763,12 +763,11 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     gbuf_desc.content                = request.content;
     gbuf_desc.layer_mask             = request.layer_mask;
     gbuf_desc.target           = Target::explicitTarget(gbuffer);
-    // The program is a SCENE pass' override (`PassDesc::program_override`): `PassDesc::program` is the
-    // full-screen field a full-screen pass draws through, so naming it here left the G-buffer pass with no program at
-    // all - every body then drew with its own (or the engine's forward) program, which writes ONE colour output:
-    // the geometry landed in albedo and the normal / specular / position attachments kept their transparent-black
-    // clear, so the lighting read nothing and a PiP of either of those three was black.
-    gbuf_desc.program_override = std::move(gbuf_program);
+    // The program is the SCENE pass' per-command override (`PassDesc::program`): the G-buffer pass must draw
+    // through it, or every body falls back to its own (or the engine's forward) program, which writes ONE colour
+    // output: the geometry lands in albedo while the normal / specular / position attachments keep their
+    // transparent-black clear, so the lighting reads nothing and a PiP of either of those three is black.
+    gbuf_desc.program = std::move(gbuf_program);
     // The same wire, declared at object level: this pass is the G-buffer's ONLY writer, so it owns the
     // hand-off and claims the whole target (one line instead of one per colour attachment - the
     // promise is shape-agnostic). The name is also the per-frame registry key (design §14), which is why

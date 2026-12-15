@@ -139,7 +139,7 @@ struct VN_GRAPHICS_API PassDraw {
     /// list the colour passes draw (the same trade, for the same reason - see @ref program_override).
     PassSelection selection{ PassSelection::All };
     /// The program this pass draws ALL of its content with, or null for per-geometry programs (see
-    /// PassDesc::program_override).
+    /// PassDesc::program).
     ///
     /// THE BACKEND APPLIES IT, the way it applies @ref state: the pass states the override ONCE and the draw list
     /// stays the shared, immutable list it was collected as. Rewriting every command's program instead cost a

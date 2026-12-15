@@ -106,8 +106,15 @@
  *      `enabled` sit at new offsets - a module compiled against 13u reads them from where the old fields were. The item
  *      the old spelling could not state at all (`topology`, whose override `resolveRenderState` has always folded) is
  *      statable now and refused on a Fullscreen pass, whose one triangle assembles nothing.
+ * 15u - `PassDesc` states the program it draws through as ONE field (`program`), whose reading the pass' kind
+ *      decides (a Scene pass' per-command override, a Fullscreen pass' draw program), replacing the
+ *      `program` / `program_override` pair. THIS MOVES THE LAYOUT: two `intrusive_ptr` members collapse into one,
+ *      so `state`, `selection`, `layer_mask` and `enabled` sit at new offsets - a module compiled against 14u
+ *      reads them from where the second pointer was. `RenderPass::programOverride()` became `program()` [drift-ok], and
+ *      the `FieldUnusedByKind` refusal for `program` on a Scene pass is deleted because the field is now the
+ *      Scene kind's override as well.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 14u
+#define VN_RENDER_BACKEND_ABI_VERSION 15u
 
 VN_GRAPHICS_NS_BEGIN
 

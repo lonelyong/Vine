@@ -192,14 +192,14 @@ TEST(ChainRegistrationTest, ARefusedRestateLeavesTheChainStatingWhatTheEngineHol
         ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
         chain->setWindowPass(String(u8"hud_pass"));
         ASSERT_TRUE(chain->apply().applied());
-        ASSERT_EQ(chain->pass(String(u8"hud"))->declaration().program_override, nullptr);
+        ASSERT_EQ(chain->pass(String(u8"hud"))->declaration().program, nullptr);
         breakTheShape(*chain);
 
         EXPECT_FALSE(chain->setShadingMode(ShadingMode::Flat).applied()) << "the commit was refused";
-        EXPECT_EQ(chain->pass(String(u8"hud"))->declaration().program_override, nullptr) << "the picture pass was not re-programmed";
+        EXPECT_EQ(chain->pass(String(u8"hud"))->declaration().program, nullptr) << "the picture pass was not re-programmed";
 
         repairTheShape(*chain);
-        EXPECT_EQ(chain->pass(String(u8"hud"))->declaration().program_override, nullptr) << "a refused mode was published by a later apply()";
+        EXPECT_EQ(chain->pass(String(u8"hud"))->declaration().program, nullptr) << "a refused mode was published by a later apply()";
     }
 }
 
@@ -445,8 +445,8 @@ TEST(ChainRegistrationTest, AHostComposesAChainAndStatesItsPicturePass)
     ASSERT_NE(chain->picturePass(), chain->presentingPass()) << "a baked picture presents through a different pass";
 
     EXPECT_TRUE(chain->setShadingMode(ShadingMode::Unlit).applied());
-    ASSERT_NE(chain->picturePass()->programOverride(), nullptr) << "the mode lands on the picture";
-    EXPECT_EQ(chain->presentingPass()->programOverride(), nullptr) << "...not on the copy that presents it";
+    ASSERT_NE(chain->picturePass()->program(), nullptr) << "the mode lands on the picture";
+    EXPECT_EQ(chain->presentingPass()->program(), nullptr) << "...not on the copy that presents it";
 }
 
 /*

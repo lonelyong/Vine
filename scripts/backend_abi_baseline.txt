@@ -61,3 +61,11 @@
 #      fields were. The item the old spelling could not state (`topology`) is statable now and refused on a Fullscreen
 #      pass, whose one triangle assembles nothing.
 14 5457065581c75837aa69b13d848b0e183f16f5725f765a15158547d3406db70c
+# 15 - `PassDesc` states the program it draws through as ONE field (`program`), whose reading the pass' kind
+#      decides (a Scene pass' per-command override, a Fullscreen pass' draw program), replacing the
+#      `program` / `program_override` pair. THIS MOVES THE LAYOUT: two `intrusive_ptr` members collapse into one,
+#      so `state`, `selection`, `layer_mask` and `enabled` sit at new offsets - a module compiled against 14 reads
+#      them from where the second pointer was. `RenderPass::programOverride()` became `program()`, and the
+#      `FieldUnusedByKind` refusal for `program` on a Scene pass is deleted because the field is now the Scene
+#      kind's override as well.
+15 577c1b3fc9844382950bf184711caa1e51b00d66ce21887d52a71fcad2ff401a

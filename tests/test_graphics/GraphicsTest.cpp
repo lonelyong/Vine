@@ -6365,15 +6365,15 @@ TEST(SceneViewViewportTest, WireframeIsAnEdgePassWithTheUnlitColourAndNoRebuild)
     EXPECT_EQ(engine->passCount(), pass_count);
     ASSERT_TRUE(window->polygonModeOverride().has_value());
     EXPECT_EQ(*window->polygonModeOverride(), PolygonMode::Line);
-    ASSERT_NE(window->programOverride(), nullptr);
-    EXPECT_NE(window->programOverride()->name().find(u8"builtin_forward_unlit"), vn::String::npos)
+    ASSERT_NE(window->program(), nullptr);
+    EXPECT_NE(window->program()->name().find(u8"builtin_forward_unlit"), vn::String::npos)
         << "线框用无光照的表面色（这就是 wireframe 的惯例：看结构，不看明暗）";
 
     // Back to Lit: BOTH overrides go away (and again with no rebuild).
     EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Lit).applied());
     EXPECT_EQ(view->chain(), pipeline.get());
     EXPECT_FALSE(window->polygonModeOverride().has_value());
-    EXPECT_EQ(window->programOverride(), nullptr);
+    EXPECT_EQ(window->program(), nullptr);
 }
 
 TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
@@ -6392,7 +6392,7 @@ TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
 
     // Lit is the content's own program: no override at all (the default path is untouched).
     EXPECT_EQ(pipeline->shadingMode(), ShadingMode::Lit);
-    EXPECT_EQ(window->programOverride(), nullptr);
+    EXPECT_EQ(window->program(), nullptr);
 
     // The four modes are three overrides plus Lit - and every one of them is a PASS property: same chain, same
     // registered passes, so the switch costs an assignment instead of a build.
@@ -6402,13 +6402,13 @@ TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
         EXPECT_EQ(view->chain(), pipeline.get()) << "换着色模式不该重建管线";
         EXPECT_EQ(engine->passCount(), pass_count) << "换着色模式不该动 pass 表";
         const bool lit = mode == ShadingMode::Lit;
-        EXPECT_EQ(window->programOverride() == nullptr, lit) << "Lit 用内容自己的程序，其余三种是覆盖";
+        EXPECT_EQ(window->program() == nullptr, lit) << "Lit 用内容自己的程序，其余三种是覆盖";
     }
 
     // ... and the override is a REAL program (a name the backend diagnostics can name), not an empty placeholder.
     EXPECT_TRUE(pipeline->setShadingMode(ShadingMode::Unlit).applied());
-    ASSERT_NE(window->programOverride(), nullptr);
-    EXPECT_NE(window->programOverride()->name().find(u8"builtin_forward"), vn::String::npos);
+    ASSERT_NE(window->program(), nullptr);
+    EXPECT_NE(window->program()->name().find(u8"builtin_forward"), vn::String::npos);
 
     // Changing the STRUCTURE is what costs a build (so the two costs stay separated). The old handle is released
     // first, because while it is held the replaced chain keeps its own passes registered (its destructor is what
@@ -6440,6 +6440,8 @@ TEST(SceneViewViewportTest, ADeferredPictureRefusesANonLitModeAndKeepsItsChain)
     RenderPass* const window     = pipeline->presentingPass();
     const std::size_t pass_count = engine->passCount();
     ASSERT_NE(window, nullptr);
+    const auto program_before = window->program();
+    ASSERT_NE(program_before, nullptr) << "the lighting pass draws through its full-screen program";
 
     // THE ASK AND THE ANSWER AGREE: the chain can express Lit (the absent override) and nothing else on this picture.
     EXPECT_TRUE(pipeline->canExpress(ShadingMode::Lit));
@@ -6450,7 +6452,7 @@ TEST(SceneViewViewportTest, ADeferredPictureRefusesANonLitModeAndKeepsItsChain)
     EXPECT_EQ(pipeline->shadingMode(), ShadingMode::Lit) << "the refusal changed nothing";
     EXPECT_EQ(pipeline->presentingPass(), window) << "same chain, same node";
     EXPECT_EQ(engine->passCount(), pass_count);
-    EXPECT_EQ(window->programOverride(), nullptr);
+    EXPECT_EQ(window->program(), program_before) << "the refused mode did not re-program the pass";
 
     // AND THE G-BUFFER IS STILL THE PICTURE: the refusal did not swap the recipe for a forward one.
     EXPECT_NE(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr);
@@ -7166,7 +7168,7 @@ TEST(PassDrawTest, WhatAScenePassDescribesIsWhatItAnnounces)
         desc.attachments      = AttachmentPolicy(vn::Color(10, 20, 30).toLinear(), false);
         desc.state.depth      = DepthPolicy::TestOnly;
         desc.state.polygonMode = PolygonMode::Line;
-        desc.program_override = vn::graphics::unlitForwardProgram(); // 走"改写命令"那条路
+        desc.program = vn::graphics::unlitForwardProgram(); // 走"改写命令"那条路
         return desc;
     }();
     // 这一格的形状写在 CAMERA 上（一个相机一张形状）：pass 的矩形只决定"画在哪"，形状是相机的状态。
@@ -7219,10 +7221,10 @@ TEST(PassDrawTest, WhatAScenePassDescribesIsWhatItAnnounces)
     EXPECT_EQ(backend->program_draws, 0) << "场景档走 render()，不走全屏程序";
     // 程序覆盖是 PASS 的事实，不是"改写命令"：命令表就是收集来的那张共享表（一个字节都不改），覆盖随 PassDraw
     // 走，后端记录这条绘制调用时才对每条命令解析（见 PassDraw::program_override / FrameRecorder::render）。
-    EXPECT_EQ(described.program_override, pass.programOverride());
-    EXPECT_NE(draw.commands->front().program, pass.programOverride()) << "命令表是共享的：改写它会让每一帧多复制一整张表";
+    EXPECT_EQ(described.program_override, pass.program());
+    EXPECT_NE(draw.commands->front().program, pass.program()) << "命令表是共享的：改写它会让每一帧多复制一整张表";
     ASSERT_FALSE(backend->last_programs.empty());
-    EXPECT_EQ(backend->last_programs.front(), pass.programOverride()) << "后端看到的是生效的程序";
+    EXPECT_EQ(backend->last_programs.front(), pass.program()) << "后端看到的是生效的程序";
 }
 
 TEST(PassDrawTest, WhatAFullscreenPassDescribesIsWhatItAnnounces)
@@ -7261,6 +7263,8 @@ TEST(PassDrawTest, WhatAFullscreenPassDescribesIsWhatItAnnounces)
     EXPECT_EQ(draw.kind, vn::graphics::DrawKind::Fullscreen);
     EXPECT_EQ(draw.source, source.get());
     EXPECT_EQ(draw.program.get(), program.get());
+    EXPECT_EQ(described.program_override, nullptr)
+        << "the pass-wide override is the Scene kind's frame-side field; a full-screen pass keeps its program on the packet";
     EXPECT_TRUE(draw.view.camera.view.isEqual(cam->viewMatrix(), 1e-12)) << "the pass' own view, as a value";
     EXPECT_FALSE(draw.light_values != nullptr) << "没有场景 ⇒ 不公告灯（\"没有场景\"不是关于光照的陈述）";
     EXPECT_EQ(backend->light_sets, 0);
@@ -8190,10 +8194,12 @@ TEST(PassChainTest, AMultisampledForwardPictureIsBakedAndPresented)
     EXPECT_EQ(picture->presentingPass()->renderTarget(), nullptr) << "the copy draws into the window";
     EXPECT_EQ(picture->picturePass()->renderTarget(), target) << "the pass that draws into the picture owns it";
 
-    // A mode is a per-geometry override, so it has to land on the pass with geometry - not on the copy.
+    // A mode is a per-geometry override, so it has to land on the pass with geometry - not on the copy, which
+    // keeps the full-screen program it draws through.
     ASSERT_TRUE(picture->setShadingMode(ShadingMode::Flat).applied());
-    EXPECT_NE(picture->picturePass()->programOverride(), nullptr);
-    EXPECT_EQ(picture->presentingPass()->programOverride(), nullptr);
+    ASSERT_NE(picture->picturePass()->program(), nullptr);
+    ASSERT_NE(picture->presentingPass()->program(), nullptr) << "the copy draws through its own full-screen program";
+    EXPECT_NE(picture->presentingPass()->program(), picture->picturePass()->program()) << "the mode did not land on the copy";
 
     // One sample is the old shape: the window pass IS the picture, and nothing is baked.
     options.samples    = 1;
@@ -8420,7 +8426,7 @@ TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Unlit);
     EXPECT_FALSE(chain->isPassEnabled(gizmo));
     EXPECT_FALSE(chain->isPassEnabled(stats));
-    EXPECT_NE(chain->picturePass()->programOverride(), nullptr) << "the mode landed on the pass that draws";
+    EXPECT_NE(chain->picturePass()->program(), nullptr) << "the mode landed on the pass that draws";
 
     // A ROW THIS CHAIN DOES NOT STATE REFUSES THE WHOLE SET: the mode does not change either, which is what "one plan"
     // means - the same all-or-nothing answer setShadingMode gives for a picture it cannot draw.
@@ -8848,19 +8854,15 @@ TEST(PassChainTest, DeferredPresetBuildsGbufferAndLightingPasses)
     EXPECT_EQ(window->renderTarget(), nullptr);
 
     // The G-buffer pass draws the content THROUGH the G-buffer program, and it is a SCENE pass: the program
-    // rides on that pass' OVERRIDE. `PassDesc::program` is the field only a full-screen pass draws through, so a
-    // scene declaration that names it is a scene pass with NO program at all - every body then draws with its
-    // own program (or the engine's forward one) which writes ONE colour output: the geometry lands in albedo
-    // and the normal / specular / position attachments keep their transparent-black clear, which is exactly
-    // what made the demo's three G-buffer previews black (see SdkPixelTest's deferred case for the pixels).
+    // rides on that pass' `program` field (ONE field with two readings by kind: a Scene pass's program is the
+    // per-command override, a full-screen pass's program is the one it draws through).
     const FrameTable plan = engine->frameTable();
     ASSERT_EQ(plan.passes.size(), 2U);
     const RenderPass* const geometry_pass = plan.passes.front().pass;
     ASSERT_NE(geometry_pass, nullptr);
     EXPECT_EQ(plan.passes.front().order, -40) << "几何 pass 在光照之前";
-    EXPECT_EQ(geometry_pass->programOverride(), gbuf_prog.get()) << "G-buffer 那条 pass 必须带着 MRT 的几何程序";
-    EXPECT_EQ(window->programOverride(), nullptr) << "lighting 是 fullscreen pass：程序在它自己的 program 上";
-    EXPECT_EQ(static_cast<FullscreenPass*>(window)->program(), light_prog.get());
+    EXPECT_EQ(geometry_pass->program(), gbuf_prog.get()) << "G-buffer 那条 pass 必须带着 MRT 的几何程序";
+    EXPECT_EQ(window->program(), light_prog.get()) << "lighting 是 fullscreen pass：程序在它自己的 program 字段上";
 
     RenderTarget* gbuffer = pipeline->target(BuiltinPipeline::kGBufferTarget);
     ASSERT_NE(gbuffer, nullptr);
@@ -10722,11 +10724,11 @@ TEST(RenderPassTest, ProgramOverrideReplacesEffectiveProgram)
     // same content scene can be re-rendered with a different shader.
     auto override_program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
     PassDesc override_desc;
-    override_desc.camera           = camera;
-    override_desc.program_override = override_program;
+    override_desc.camera  = camera;
+    override_desc.program = override_program;
     RenderPass overridden;
     vn::graphics::detail::PassNode::adopt(overridden, std::move(override_desc));
-    EXPECT_EQ(overridden.programOverride(), override_program.get());
+    EXPECT_EQ(overridden.program(), override_program.get());
     overridden.execute(scene.get(), backend.get());
     ASSERT_EQ(backend->last_programs.size(), 1u);
     EXPECT_EQ(backend->last_programs[0], override_program.get());
@@ -15236,7 +15238,7 @@ TEST(RenderEngineTest, TheFrameValueIsEveryPassAndEveryDrawTheFrameRan)
     first_desc.content        = scene;
     first_desc.target         = Target::explicitTarget(target);
     first_desc.viewport       = Viewport{ 0, 0, 160, 90 };
-    first_desc.program_override = override_program;
+    first_desc.program        = override_program;
     // ② a full-screen pass sampling ①'s target.
     PassDesc second_desc;
     second_desc.name          = u8"composite";

@@ -19,7 +19,15 @@
   OVERRIDES. Both are the very values `PassDraw` carries, so nothing is translated: `RenderPass::state()` answers the
   declaration's own member (the narrow accessors read it), and `stateOverrides()` is gone. `topology` is refused on a
   Fullscreen pass (`FieldUnusedByKind`) - its one triangle assembles nothing, and the effective assembly enters the
-  pipeline key. `VN_RENDER_BACKEND_ABI_VERSION` is 14u, and this bump DID move `PassDesc`'s layout (12u / 13u did not).
+  pipeline key. `VN_RENDER_BACKEND_ABI_VERSION` was 14u after this batch (the program batch below moved it to 15u),
+  and this bump DID move `PassDesc`'s layout (12u / 13u did not).
+- **A pass states its draw program as ONE field (2026-12-15, `graphics-architecture.md` 2.22)**: `PassDesc::program`
+  is one field with two readings by kind - a Scene pass's program OVERRIDES every command's own program (null leaves
+  each geometry's program), while a Fullscreen pass draws its one triangle through it (null draws nothing).
+  `PassDesc::program_override`, `RenderPass::programOverride()` and the two `FieldUnusedByKind` program arms are gone;
+  `RenderPass::program()` reads the declaration's own member. `PassDraw::program_override` (Scene, frame-side) and
+  `DrawPacket::program` (Fullscreen) remain the kind-specific frame facts. `VN_RENDER_BACKEND_ABI_VERSION` is 15u, and
+  this bump moved `PassDesc`'s layout (two `intrusive_ptr` members collapsed into one).
 - **The sort key is `detail::SortKey`** (`DrawListBake.hpp`): drawOrder → layer (smallest layer number) → opaque/transparent → quantised camera-space depth (1/4096 units) → row/primitive index. The representative point is the **world box centre** (no box falls back to the matrix origin), and `sortCollected` uses `std::sort` (`tie` guarantees no equal keys); it is the last step of `selectRows`, so a caller receives a sorted `Selection`.
 - **A row is three parts** (`DrawListBake.hpp`): `RowLinks` (parent / subtree end / child count in walk order), `RowOwn` (`Fold`: placement, opacity, layers, draw order, view placement; `Body`: state, material, program, own bounds, geometry, draws) and `ResolvedRow` (the fold's one value, with `resolved_serial` moved only by `storeResolved`). `refreshRow` classifies an edit from the groups: `Body` equal → `RefoldSubtree`, otherwise `RebuildTable`; a chunk-share test compares `RowLinks` + `resolved_serial`.
 - **Chunk sharing and the publication cache are the publisher's**: `ScenePublisher::publication_cache_` holds the last snapshot; `SceneBake` is only the row table (+ `nodes` / `node_epochs` / `next_serial`).
@@ -132,7 +140,13 @@
 ## 3. Targets, layers, colour, image sources
 
 - `RenderTarget` is a **description**; the backend creates images from it. `RenderTarget::setSamples` is the only MSAA entry, and the sample count goes into `RenderPassCompatibility` ⇒ pipeline key ⇒ attachment/image. Colour and depth each resolve to one single-sample image (depth `sample0`, no averaging).
-- **A pass's target and its publication are each a value** (B14): `PassDesc::target` = `Target{Kind::Window|Explicit|Transient, target, name, extent, shape}` (`Target.hpp`), `PassDesc::output` = `Output{name, whole_target, image}` (`Output.hpp`); the six `writes*` / `output_*` fields are deleted. `Target::isValid` / `Output::isValid` are checked by `validatePlan` (`InvalidTarget` / `InvalidOutput`); a transient resolved by compile goes into `RenderPass::setResolvedTarget` and **does not** rewrite the declaration.
+- **A pass's target, publication and attachments are values** (B14 + 2026-12-14): `PassDesc::target` is the
+  closed `Target` (`window()` / `explicitTarget(target)` / `transient(identity, shape, extent)`), `PassDesc::output`
+  is the closed `Output` (`wholeTarget(name)` / `wholeTarget()` / `oneImage(...)` / `nameOnly(name)`), and
+  `PassDesc::attachments` is `std::optional<AttachmentPolicy>` (absence = the kind's policy; `depthOnly()` /
+  `colorOnly(color)` / `drawOver()` name the dimensions). `Target::isValid()` reports only a missing payload;
+  `Output::isValid()` and `InvalidOutput` are deleted. A transient resolved by the compile goes into the engine's
+  resolved target (`PassNode::resolveTarget`) and **does not** rewrite the declaration.
 - **The seam no longer spells Vulkan formats and subpasses** (B8, 2026-11-17): the attachment formats in `RenderPassCompatibility` are `DeviceFormat` (an opaque code, 0 = `kUndefined` = “no such attachment / not learned”), and the render-pass structure is a backend-computed `RenderPassKey` (0 = `kNotStated`; both backends emitted `kSingleSubpassRenderPass` then). Both ends only compare, never decode; `RenderPassKey` is the **structure half** and takes part in equality **beside** format/depth/sample count, not as their hash. `ImageLayout` was still the SDK's Vulkan semantics then (it left in `T15`, see the bullet below).
 - **T15 closed (2026-11-23)**: `ImageLayout` and `LoadOpVariantKey` LEFT the SDK. Each backend owns its own
   (`gfx_backend_vk/internal/ImageLayout.hpp`; the load-op variant key left the tree with its only producer, the retired backend). The seam now carries the neutral vocabulary (`LoadOp` / `StoreOp`,
@@ -4486,3 +4500,27 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `PlanTest.ThePlanReadsBackTheFormEachPassWasDeclaredWith` (mutation `SessionShape::plan()` rewriting `desc.target =
   Target{}` reddens it - and note the read-back is the ENGINE's order, so a case must find its row by NAME, not by
   declaration index: the first version of that case failed on precisely that).
+
+## 2026-12-15 - a pass states its draw program as one field
+
+- **What was wrong**: `PassDesc` kept two fields for one question - `program` (Fullscreen) and `program_override`
+  (Scene's per-command override) - and `Plan.cpp` refused each on the other kind with `FieldUnusedByKind`. That is
+  two declarations plus a refusal rule for a fact whose meaning is decided by `DrawKind`, beside `content` which is
+  already one field with two readings by kind; and `RenderPass::programOverride()` / `FullscreenPass::program()`
+  gave two accessor spellings for the one declaration member.
+- **What landed**: `PassDesc::program` is ONE field for both kinds (Scene: per-command override; Fullscreen: the
+  program it draws through) with docs saying so; `PassDesc::program_override` deleted; `RenderPass::program()`
+  reads `desc_.program` and `FullscreenPass::program()` is inherited; `Plan.cpp` drops both program arms of
+  `FieldUnusedByKind` (layer mask and topology remain); `RenderPass::fillPassFacts` maps `desc_.program` to
+  `PassDraw::program_override` only for Scene (Fullscreen keeps `DrawPacket::program`); all in-tree callers migrated
+  (`BuiltinPipeline`, `PassChain`, demo scene, tests, guide, design docs).
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 14u -> 15u; `PassDesc` layout moved (two `intrusive_ptr` members
+  collapsed into one); baseline line appended. The old accessor name is recorded in the 15u revision list with
+  `[drift-ok]`.
+- **Tests**: `test_graphics` 807/807, `test_vk` 305 (304 passed + 1 allocator skip), all 14 static gates green.
+  Updated witnesses: `PlanTest.AFieldTheKindDoesNotReadIsRefused` now accepts a Scene pass with `program` and checks
+  it applied; `PassDrawTest.WhatAFullscreenPassDescribesIsWhatItAnnounces` asserts the full-screen pass keeps its
+  program on the packet and leaves `PassDraw::program_override` null.
+- **Truth sweep**: `AttachmentPolicy` class note now states absence = the kind's policy (it still said absence
+  draws over); `StateResolution` "two items" -> "items"; `FullscreenPass.hpp`, `graphics-frame-pipeline.md`,
+  `appfw-render-view.md`, `ViewerOptions.hpp` and the guide updated from `program_override` to `program`.

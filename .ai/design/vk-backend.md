@@ -465,7 +465,7 @@ and every cache has a witness a test can read.**
   `PassSelection::Opaque` pass (a depth map) answers "not recorded" for a command the sort calls transparent, so the plan
   stays empty and the recorder skips exactly that command - the pass' other commands keep theirs. The command list is never
   filtered: it is the shared, immutable list every pass of the frame draws, and rewriting it per pass would cost a
-  command-sized copy on every frame (the same trade `program_override` documents). The empty plan carries no `ContentRefusal`
+  command-sized copy on every frame (the same trade `PassDraw::program_override` documents). The empty plan carries no `ContentRefusal`
   - the pass asked for the content's opaque set and this command is not in it, which is an answer, not a failure.
   Witness: `VkShadowTest.ADepthPassRecordsOnlyWhatCanOcclude` runs one blended caster twice (selection `Opaque` vs `All`) and
   reads the map's texels.

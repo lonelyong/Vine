@@ -514,7 +514,7 @@ gbuffer_pass.kind            = DrawKind::Scene;
 gbuffer_pass.camera          = camera;
 gbuffer_pass.content         = scene;
 gbuffer_pass.target          = Target::explicitTarget(gbuffer);
-gbuffer_pass.program_override = gbuffer_program;   // 场景 pass 也可以带自己的 program
+gbuffer_pass.program          = gbuffer_program;   // 场景 pass 也可以带自己的 program
 gbuffer_pass.output          = Output::wholeTarget(u8"GBuffer"); // 唯一写者 ⇒ 承诺整张 target
 
 // ③ 延迟光照 + 前向透明的共同落点：一张离屏 composite，它**借** G-buffer 的深度，
@@ -710,8 +710,9 @@ return pipeline;
 
 ### 3.8 自己写 shader：location 契约与绑定顺序
 
-**单 pass 还是多 pass 与这件事无关**：只看这个 pass 有没有 program —— 场景 pass 用
-`PassDesc::program_override`，全屏 / 后处理用 `PassDesc::program`。
+**单 pass 还是多 pass 与这件事无关**：只看这个 pass 有没有 program —— 场景与全屏都写
+`PassDesc::program`，它的含义由 pass 的 `kind` 决定：场景 pass 是覆盖每条命令自己的 program，
+全屏 / 后处理是它画那个三角形所用的 program。
 
 **先分清三个数字**（后文只用这三个词）：
 
@@ -725,7 +726,7 @@ return pipeline;
 
 | | 内建路径 | 自定义 program 路径 |
 | --- | --- | --- |
-| 触发条件 | 该 draw 的 program 为空 | `PassDesc::program_override` / `PassDesc::program` 给了 program |
+| 触发条件 | 该 draw 的 program 为空 | `PassDesc::program` 给了 program |
 | program 谁提供 | 内容的**默认 program**（`RenderEngine::setDefaultContentProgram`，默认 `forwardProgram()`） | 宿主自己写的 `ShaderProgram` |
 | shader location 从哪来 | **模块契约的编号**（0/1/2/8，见下表） | **通道 location 一一对应**（canonical 的 0/1/2/8 也是常量） |
 | 顶点数据从哪取 | 固定 `buffer(0)` / `buffer(1)` / `buffer(2)` / `buffer(8)` + 自定义通道 | **完全相同**（两条路径取的是同一批数据） |
@@ -986,7 +987,7 @@ view->resize(w, h, dpr);                  // 只喂**表面**尺寸 + 比例；"
   `samples`（画面画几个样本，仅 forward）也是**recipe 字段**：阴影图是被采样 pass 声明的输入，样本数是画面 target 的形状，
   改其中任何一个都 = 一次重建（View 页的两个按钮就是它们）。
 - **档（`ShadingMode`）是 pass 属性，不是重建**：`Lit` 用内容自己的 program，`Flat/Unlit/Normals` 是同一段
-  fragment 文本的另一个 `#define`（声明的 `program_override`），`Wireframe` 再加
+  fragment 文本的另一个 `#define`（声明的 `program`），`Wireframe` 再加
   `PassDesc::state.polygonMode = PolygonMode::Line`。链自己用 `restate()` 把这一条差分交回计划（见 E-04）。**档不决定链**：
   一份 recipe 建哪条链只看 recipe 字段（`path` / `shadows` / `samples` / overlay 是否存在），所以"延迟请求 + 非 Lit 档"
   是一个**被拒绝**的请求（全屏画面没有几何可着色），不是一条悄悄改成前向的画面 —— 请求怎么写的，画的就是什么。
@@ -1599,7 +1600,7 @@ HDR 且这个场景不发光，直接拷 rgb 会得到一块**读起来像"没�
 是 1（白）、清屏处是 0（黑），这正是"这张附件到底写了没有"的证据。判"有没有画"看法线格和基础色格：法线格对着一面
 正对相机的表面应是**纯蓝**（八面体 (0,0) 在 rg、粗糙度在 b），基础色格应是场景的颜色。位置格**天生就暗**——视图位置
 的 z 是负的（视图朝向的那根轴），复制进 8 位窗口时钳成 0 ——那不是"没画"。任一格**整格透明黑/全黑**（`(0,0,0,0)`，
-即附件的清屏值）才是接线断了：G-buffer 那道几何 pass 必须带 `program_override`（见 §3 的"配方与 pass 属性"一节），
+即附件的清屏值）才是接线断了：G-buffer 那道几何 pass 必须带 `program`（见 §3 的"配方与 pass 属性"一节），
 否则每个物体用自己的/前向的程序画，只写基础色一张附件，其余三张就停在清屏值上（2026-10-11 修掉的那个：默认 demo 的
 后三格全黑）。
 

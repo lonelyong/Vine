@@ -113,11 +113,14 @@ void RenderPass::fillPassFacts(PassDraw& out)
     out.viewport         = desc_.viewport;
     out.depth_range      = desc_.depth_range;
     out.attachment_policy = attachmentPolicy();
-    out.program_override = desc_.program_override;
+    // A SCENE pass' program is the frame-side pass-wide override; a Fullscreen pass' program is its packet's
+    // own (see FullscreenPass::describe), so only the Scene kind fills this pass-level field.
+    const bool scene_kind = desc_.kind == DrawKind::Scene;
+    out.program_override = scene_kind ? desc_.program : nullptr;
     // Its text as a value, taken with the pointer: the recorder applies THIS, so an override edited while a frame is in
     // flight keeps the text the frame described itself with (see PassDraw::program_override_description).
     out.program_override_description =
-        desc_.program_override != nullptr ? desc_.program_override->description() : ShaderProgramDescriptionPtr{};
+        (scene_kind && desc_.program != nullptr) ? desc_.program->description() : ShaderProgramDescriptionPtr{};
     // This pass' state for the content it draws - its depth policy and its overrides, the DECLARATION'S OWN value:
     // what a backend needs to resolve each command's final state travels without a translation, so the value a host
     // wrote is the value the recorder folds (StateResolution.hpp's resolveRenderState).

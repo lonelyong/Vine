@@ -336,13 +336,18 @@ class VN_GRAPHICS_API RenderPass : public Object, public RefCounted<RenderPass> 
     }
 
     /**
-     * @brief Gets the pass-level program override.
+     * @brief Gets the program this pass draws through (see PassDesc::program).
      *
-     * @return The program every command is rewritten to, or null for per-geometry programs.
+     * @details
+     * - ONE FIELD, TWO READINGS by the pass' kind: a Scene pass's program OVERRIDES every command's
+     *   own program (null leaves each geometry's program), while a full-screen pass draws its triangle
+     *   through it (null draws nothing).
+     *
+     * @return The program (borrowed), or null for the kind's default (per-geometry programs / no draw).
      */
-    [[nodiscard]] raw_ptr<ShaderProgram> programOverride() const noexcept
+    [[nodiscard]] raw_ptr<ShaderProgram> program() const noexcept
     {
-        return desc_.program_override.get();
+        return desc_.program.get();
     }
 
     /**

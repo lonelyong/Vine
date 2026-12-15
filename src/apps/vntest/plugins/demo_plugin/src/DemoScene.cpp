@@ -1215,7 +1215,7 @@ void addGbufferDemo(vn::appfw::gui::RenderControl* render_control)
     gbuf.name              = u8"gbuffer_pass";
     gbuf.camera            = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
     gbuf.target            = vn::graphics::Target::explicitTarget(target);
-    gbuf.program_override  = vn::graphics::defaultGbufferGeometryProgram();
+    gbuf.program           = vn::graphics::defaultGbufferGeometryProgram();
     // The G-buffer's only writer owns the hand-off (design §14).
     gbuf.output            = vn::graphics::Output::wholeTarget(u8"GBuffer");
     addDemoPass(*engine, render_control, gbuf, render_control->view()->scene(), -3);
@@ -1281,7 +1281,7 @@ void addDeferredDemo(vn::appfw::gui::RenderControl* render_control)
     gbuf.name                = u8"deferred_gbuffer";
     gbuf.camera              = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
     gbuf.target              = vn::graphics::Target::explicitTarget(target);
-    gbuf.program_override    = vn::graphics::defaultGbufferGeometryProgram();
+    gbuf.program             = vn::graphics::defaultGbufferGeometryProgram();
     // The G-buffer's only writer owns the hand-off (design §14).
     gbuf.output              = vn::graphics::Output::wholeTarget(u8"GBuffer");
     addDemoPass(*engine, render_control, gbuf, render_control->view()->scene(), -3);

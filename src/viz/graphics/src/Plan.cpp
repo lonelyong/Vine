@@ -144,17 +144,10 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
         // one on the other kind is a declaration nothing consumes - refused here instead of being left to look like
         // a declaration at the call site (see DrawKind).
         //
-        // `content` is NOT one of them for a Fullscreen pass: FullscreenPass reads it for the scene's LIGHT SET, so a
-        // composite pass names the scene whose lights its program shades with. The fields below are the ones the
-        // other execution truly never reads.
+        // `content` and `program` are NOT among them: each is ONE field with two readings by kind (a full-screen
+        // pass reads `content` for the scene's LIGHT SET, and a Scene pass reads `program` as its per-command
+        // override). The fields below are the ones the other execution truly never reads.
         if (pass.kind == DrawKind::Fullscreen) {
-            if (pass.program_override != nullptr) {
-                problems.push_back(PlanProblem{ PlanProblemCode::FieldUnusedByKind,
-                                                name,
-                                                String(u8"pass '") + name +
-                                                    String(u8"' is a Fullscreen pass and states program_override; its "
-                                                           u8"program is `program`") });
-            }
             if (pass.layer_mask != kAllLayers) {
                 problems.push_back(PlanProblem{ PlanProblemCode::FieldUnusedByKind,
                                                 name,
@@ -174,14 +167,6 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
                                                            u8"draws one triangle, so the override would select nothing "
                                                            u8"while recompiling its pipeline") });
             }
-        }
-        else if (pass.program != nullptr) {
-            problems.push_back(PlanProblem{ PlanProblemCode::FieldUnusedByKind,
-                                            name,
-                                            String(u8"pass '") + name +
-                                                String(u8"' is a Scene pass and states `program`; a scene pass shades "
-                                                       u8"its content through program_override and its per-geometry "
-                                                       u8"programs") });
         }
         if (name.empty()) {
             problems.push_back(PlanProblem{ PlanProblemCode::EmptyPassName,

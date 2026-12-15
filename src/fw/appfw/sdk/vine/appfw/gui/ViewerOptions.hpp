@@ -59,7 +59,7 @@ struct VN_APPFW_API PipelineRecipe {
  * @brief WHAT THE PICTURE MEANS AND WHICH DECLARED OVERLAYS SHOW: one pass' state. A change never allocates.
  *
  * @details
- * - A STYLE FIELD IS ONE `PassDesc` MEMBER (`G14`): `mode` is `program_override` + `polygon_mode` on the picture pass,
+ * - A STYLE FIELD IS ONE `PassDesc` MEMBER (`G14`): `mode` is `program` + `state.polygonMode` on the picture pass,
  *   and an overlay's visibility is that leaf pass' `enabled`. So a change is one plan of the fields that differ and
  *   can never build or allocate - which is why a per-click choice is a style field and not a recipe one.
  * - IT MAY STILL BE REFUSED: the chain says whether it can express a mode (`PassChain::canExpress`), and a declaration

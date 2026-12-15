@@ -25,11 +25,6 @@ raw_ptr<RenderTarget> FullscreenPass::sourceTarget() const
     return source_;
 }
 
-raw_ptr<ShaderProgram> FullscreenPass::program() const
-{
-    return desc_.program.get();
-}
-
 void FullscreenPass::resolveInputTextures(std::span<const ImageSource> inputs)
 {
     source_ = nullptr;

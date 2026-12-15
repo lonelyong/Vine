@@ -314,7 +314,7 @@ makeQuad(float x0, float x1, float z)
  *   validation layer reports exactly that at every draw ("writes to output Location 0 but there is no
  *   VkRenderingInfo::pColorAttachments[0]"), and the picture looks unchanged because the write is discarded. Stating a
  *   DIFFERENT program (a position-only stage, say) would place geometry with a second copy of the transform.
- * - It is the same pair `BuiltinPipelineBuilder::buildShadowPass` states (`PassDesc::program_override`), so a case here draws a
+ * - It is the same pair `BuiltinPipelineBuilder::buildShadowPass` states (`PassDesc::program`), so a case here draws a
  *   depth map the way a host's shadow chain does.
  *
  * @param pass The map pass whose program is stated (borrowed; its target is a depth-only render target).

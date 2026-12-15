@@ -276,8 +276,8 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
       and why its mapping fits in one place; adding a member is an ordinary batch (2.11's propagation rule, plus an
       ABI bump when a value crossing the seam changes), not a refactor.
     * **OPEN** - what a host extends without the framework changing: a pass is a declaration (`PassDesc`, whose target,
-      inputs, program, viewport, state and hook are all data), a program is supplied (`PassDesc::program` /
-      `program_override`), a material implements `MaterialValues::resolved()`, a node type subclasses `Node` / `Group` /
+      inputs, program, viewport, state and hook are all data), a program is supplied (`PassDesc::program` - one field
+      whose reading the pass' kind decides), a material implements `MaterialValues::resolved()`, a node type subclasses `Node` / `Group` /
       `StateNode`, a backend implements `RenderBackend`.
     * **NOT EXTENSIBLE, only configurable** - what the DEVICE answers and a host reads: `Capabilities`, `Limits`, the two
       report values. A host branches on these; it does not add to them.
@@ -399,6 +399,14 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     `polygonModeOverride()`, `pointSizeOverride()`, `lineWidthOverride()`) read that one member, which is what makes
     them views of a home rather than copies of it - and `RenderPass::state()` returns the member itself, so a backend
     folds what the host wrote.
+    The program half, for the same reason: `PassDesc::program` is ONE field with TWO readings by kind - a Scene
+    pass's program OVERRIDES every command's own program (null leaves each geometry's program), while a Fullscreen
+    pass draws its one triangle through it (null draws nothing). The previous pair (`program` for Fullscreen,
+    `program_override` for Scene) was two fields for one question and needed a `FieldUnusedByKind` refusal that
+    said which kind may name which; with one field the reading is the kind's, as it already is for `content`
+    (a Scene pass draws it, a Fullscreen pass takes its light set). The frame-side split stays: a Scene pass
+    carries the override on `PassDraw::program_override` (per command), a Fullscreen pass on its packet's
+    `DrawPacket::program`, and `RenderPass::program()` reads the declaration's own member.
 
 2.23 **A capability the contract documents must be STATABLE, or the contract is wrong** (`G4` / `G8` / `G1`): an item
     a value carries, a function folds and a note promises has to be reachable from the door a host writes through; an

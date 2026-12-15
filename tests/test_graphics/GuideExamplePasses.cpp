@@ -129,7 +129,7 @@ PlanResult deferredFourPass(vn::raw_ptr<RenderEngine> engine,
     gbuffer_pass.camera          = camera;
     gbuffer_pass.content         = scene;
     gbuffer_pass.target          = Target::explicitTarget(gbuffer);
-    gbuffer_pass.program_override = gbuffer_program;
+    gbuffer_pass.program          = gbuffer_program;
     gbuffer_pass.output          = Output::wholeTarget(u8"GBuffer");
 
     gbuffer->setDepthPromotion(false);

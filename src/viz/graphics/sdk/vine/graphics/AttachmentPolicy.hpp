@@ -54,9 +54,10 @@ VN_GRAPHICS_NS_BEGIN
  *
  * @note
  * - A DEFAULT-CONSTRUCTED policy IS the default clear: both dimensions reset, attachment 0 to the module's
- *   #333333 grey (@ref defaultClearColor). A pass that states NO policy draws over what the target already holds,
- *   and that is the ABSENCE of this value (`std::optional<AttachmentPolicy>`), never a policy whose two flags are
- *   false - the difference between "clears nothing" and "says nothing" stays where a reader can see it.
+ *   #333333 grey (@ref defaultClearColor). The ABSENCE of this value (`std::optional<AttachmentPolicy>`) means
+ *   the KIND's policy (a Scene pass clears both, a full-screen pass clears neither), while a stated policy that
+ *   clears nothing (see drawOver()) is carried by the frame value as no policy - the difference between
+ *   "clears nothing" and "says nothing" stays where a reader can see it.
  */
 struct AttachmentPolicy {
     /** @brief A policy that clears both dimensions: what an ordinary frame start and an off-full-screen pass state. */

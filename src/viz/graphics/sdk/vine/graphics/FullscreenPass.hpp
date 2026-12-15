@@ -11,14 +11,13 @@
 VN_GRAPHICS_NS_BEGIN
 
 class RenderTarget;
-class ShaderProgram;
 
 /**
  * @brief A full-screen (screen-space) pass: it draws a published target's images through a PROGRAM.
  *
  * @details
  * - It renders no scene geometry: it samples the inputs it received (@ref RenderPass::resolveInputTextures)
- *   and draws a full-screen triangle through its fragment program (PassDesc::program_override) into this pass's output target -
+ *   and draws a full-screen triangle through its fragment program (PassDesc::program) into this pass's output target -
  *   or the backbuffer when no target is set - optionally into a sub-viewport rectangle (PassDesc::viewport).
  * - A PROGRAM IS REQUIRED and there is no implicit one: a pass with no program draws NOTHING (reported once
  *   at wiring time). The common cases have SDK programs (BuiltinShaders::fullscreenCopyProgram for a copy,
@@ -45,12 +44,6 @@ class VN_GRAPHICS_API FullscreenPass : public RenderPass {
      * @return The source, or null when nothing resolved yet.
      */
     raw_ptr<RenderTarget> sourceTarget() const;
-
-    /** @brief Gets the pass's fullscreen fragment program.
-     *
-     * @return The program, or null when unset.
-     */
-    raw_ptr<ShaderProgram> program() const;
 
     /** @brief Receives the engine-resolved input sources.
      *

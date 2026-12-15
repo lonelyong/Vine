@@ -300,9 +300,10 @@
   `applyPlan(plan)` takes the difference by name: a new name is added, a same-named one is updated **in place** (the node and the backend state survive), a name that
   disappeared is removed; `plan()` reads the current shape back into the same type (`applyPlan(plan())` is idempotent). Validation yields stable `PlanProblemCode`s
   (`EmptyPassName` / `DuplicatePassName` / `InvalidTarget` / `FieldUnusedByKind` / `UnknownInput` / `DependencyCycle` / `TooManyPasses`) and
-  accepts the whole plan or rejects the whole plan. `FieldUnusedByKind` is the declaration's own rule: a field the execution its kind names never reads (a Scene
-  pass' `program`, a Fullscreen pass' `program_override` or layer mask) is refused instead of being silently ignored - `content` is NOT one of them, because a
-  full-screen pass reads it for the scene's lights. The return value is
+  accepts the whole plan or rejects the whole plan. `FieldUnusedByKind` is the declaration's own rule: a field the execution its kind names never reads (a
+  Fullscreen pass' layer mask or topology override) is refused instead of being silently ignored - `content` and `program` are NOT among them, because each is
+  one field with two readings by kind (a full-screen pass reads `content` for the scene's lights, and a Scene pass reads `program` as its per-command
+  override). The return value is
   the three-state `PlanResult`: `Applied` / `Invalid` + a problem list / `Refused` + `PlanRefusal` (`Busy` = a frame is recording in the engine, `EngineGone` = the
   `PassRegistry`'s engine is gone). A kind change rebuilds the built-in node; a plan expresses `DrawKind` only, and a pass subclass is no longer an expressible shape.
 - **Constraints** (`C7`): by name, not by pointer (in the scope form it is `(owner, name)`).
