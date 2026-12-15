@@ -26,7 +26,6 @@ void RenderTarget::attachColor(ColorFormat format)
 void RenderTarget::attachDepth(DepthFormat format)
 {
     depth_format_ = format;
-    has_depth_    = true;
 }
 
 bool RenderTarget::isDepthPromoted() const
@@ -107,7 +106,7 @@ bool RenderTarget::hasColor() const
 
 bool RenderTarget::hasDepth() const
 {
-    return has_depth_ || depth_view_.isValid();
+    return depth_format_.has_value() || depth_view_.isValid();
 }
 
 int RenderTarget::colorCount() const
@@ -115,22 +114,22 @@ int RenderTarget::colorCount() const
     return static_cast<int>(color_formats_.size());
 }
 
-RenderTarget::ColorFormat RenderTarget::colorFormat(int index) const
+std::optional<RenderTarget::ColorFormat> RenderTarget::colorFormat(int index) const noexcept
 {
     if (index < 0 || index >= static_cast<int>(color_formats_.size())) {
-        return ColorFormat::RGBA8;
+        return std::nullopt;
     }
     return color_formats_[static_cast<std::size_t>(index)];
 }
 
-RenderTarget::DepthFormat RenderTarget::depthFormat() const
+std::optional<RenderTarget::DepthFormat> RenderTarget::depthFormat() const noexcept
 {
     return depth_format_;
 }
 
 bool RenderTarget::isValid() const
 {
-    return (!color_formats_.empty() || has_depth_) && width_ > 0 && height_ > 0;
+    return (!color_formats_.empty() || depth_format_.has_value()) && width_ > 0 && height_ > 0;
 }
 
 VN_GRAPHICS_NS_END

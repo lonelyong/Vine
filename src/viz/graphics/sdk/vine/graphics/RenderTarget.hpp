@@ -267,13 +267,24 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
 
     /** @brief Gets the format of one color attachment (attachment 0 unless one is named).
      *
-     * @param index Color attachment index in [0, colorCount()); out of range answers RGBA8.
-     * @return The attachment's format.
+     * @details
+     * - ABSENCE IS ABSENCE: an index that names no configured attachment answers nullopt, never a
+     *   plausible-looking default format.
+     *
+     * @param index Color attachment index in [0, colorCount()).
+     * @return The attachment's format, or nullopt when @p index names no configured attachment.
      */
-    ColorFormat colorFormat(int index = 0) const;
+    [[nodiscard]] std::optional<ColorFormat> colorFormat(int index = 0) const noexcept;
 
-    /** @brief Gets the configured depth attachment format. */
-    DepthFormat depthFormat() const;
+    /** @brief Gets the configured depth attachment format.
+     *
+     * @details
+     * - ABSENCE IS ABSENCE: a target that owns no depth attachment answers nullopt. A borrowed depth
+     *   (see shareDepth) is the lender's image and the lender's format; ask the lender.
+     *
+     * @return The own depth format, or nullopt when this target owns no depth attachment.
+     */
+    [[nodiscard]] std::optional<DepthFormat> depthFormat() const noexcept;
 
     /** @brief Returns whether this is a usable off-screen buffer.
      *
@@ -340,10 +351,9 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
     // Optional identity label for diagnostics and logs (see setName()).
     String name_;
     // One entry per configured color attachment, in attachment order.
-    std::vector<ColorFormat> color_formats_;
-    DepthFormat              depth_format_    = DepthFormat::D24;
-    bool                     has_depth_       = false;
-    bool                     depth_promotion_ = true; // depth ends sampleable (SHADER_READ_ONLY)
+    std::vector<ColorFormat>   color_formats_;
+    std::optional<DepthFormat> depth_format_;
+    bool                       depth_promotion_ = true; // depth ends sampleable (SHADER_READ_ONLY)
     DepthView                depth_view_;             // the depth image this target draws against (invalid = own)
     // The view-projection the producer rendered this target with (see setProducerViewProjection), or nullopt when
     // nobody stated one - absence is not the identity matrix (see producerViewProjection).

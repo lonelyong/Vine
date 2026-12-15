@@ -92,3 +92,5 @@
 23 07dd4c67e0fbc6fd6a1ab6379aaa612789dcfde16c47d3656fd1961cf56763a3
 #      Output's fields are private behind kind()/name()/image(); no layout moved.
 24 6150ca9a0e5b430479587ff4e2a90b197742927e9a97d2c67cced522504b599a
+#      RenderTarget attachments answer optional formats and store depth as one optional.
+25 846802d0ad1de4a6e1efe55ce3569d73b2348f7ced4fbc740938f89609940290

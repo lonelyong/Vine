@@ -190,13 +190,14 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     wanted.width  = target.width();
     wanted.height = target.height();
     for (int index = 0; index < target.colorCount(); ++index) {
-        wanted.shape.color_formats.push_back(target.colorFormat(index));
+        const std::optional<vn::graphics::RenderTarget::ColorFormat> format = target.colorFormat(index);
+        wanted.shape.color_formats.push_back(*format);
         wanted.shape.device_color_formats.push_back(
-            vn::graphics::DeviceFormat{ static_cast<std::uint32_t>(colorFormatOf(target.colorFormat(index))) });
+            vn::graphics::DeviceFormat{ static_cast<std::uint32_t>(colorFormatOf(*format)) });
     }
-    if (target.hasDepth()) {
-        wanted.shape.depth_format        = target.depthFormat();
-        wanted.shape.device_depth_format = vn::graphics::DeviceFormat{ static_cast<std::uint32_t>(depthFormatOf(target.depthFormat())) };
+    if (const std::optional<vn::graphics::RenderTarget::DepthFormat> depth = target.depthFormat()) {
+        wanted.shape.depth_format        = *depth;
+        wanted.shape.device_depth_format = vn::graphics::DeviceFormat{ static_cast<std::uint32_t>(depthFormatOf(*depth)) };
     }
     // WHETHER ANYBODY MAY READ THE DEPTH IS THE HOST'S STATEMENT, and it travels with the shape because it decides which
     // IMAGES exist: a multisampled target whose depth is read owns a single-sample picture (the resolve), one that is
@@ -419,7 +420,8 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     // with a message no host can act on - and a format this backend never attempts is a capability question, not a
     // guess about a spelling. Refused once per episode, naming the format.
     for (int index = 0; index < target.colorCount(); ++index) {
-        const vn::graphics::RenderTarget::ColorFormat format = target.colorFormat(index);
+        const std::optional<vn::graphics::RenderTarget::ColorFormat> claimed = target.colorFormat(index);
+        const vn::graphics::RenderTarget::ColorFormat                format  = *claimed;
         if ((limits_.buildable_color_formats & (1U << static_cast<std::uint32_t>(format))) != 0U) {
             continue;
         }

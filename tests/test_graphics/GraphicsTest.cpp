@@ -4252,6 +4252,8 @@ TEST(RenderTargetTest, OffscreenDescription)
     EXPECT_FALSE(rt.isValid());
     EXPECT_FALSE(rt.hasColor());
     EXPECT_FALSE(rt.hasDepth());
+    EXPECT_FALSE(rt.colorFormat().has_value());
+    EXPECT_FALSE(rt.depthFormat().has_value()) << "no depth attachment is absence, not a default format";
 
     rt.setSize(320, 240);
     rt.attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -4259,8 +4261,8 @@ TEST(RenderTargetTest, OffscreenDescription)
 
     EXPECT_TRUE(rt.hasColor());
     EXPECT_TRUE(rt.hasDepth());
-    EXPECT_EQ(rt.colorFormat(), RenderTarget::ColorFormat::RGBA8);
-    EXPECT_EQ(rt.depthFormat(), RenderTarget::DepthFormat::D24);
+    EXPECT_EQ(rt.colorFormat(), std::optional<RenderTarget::ColorFormat>{ RenderTarget::ColorFormat::RGBA8 });
+    EXPECT_EQ(rt.depthFormat(), std::optional<RenderTarget::DepthFormat>{ RenderTarget::DepthFormat::D24 });
     EXPECT_TRUE(rt.isValid());
     EXPECT_EQ(rt.width(), 320);
     EXPECT_EQ(rt.height(), 240);
@@ -4285,8 +4287,8 @@ TEST(RenderTargetTest, MultipleColorAttachments)
     RenderTarget rt;
     EXPECT_EQ(rt.colorCount(), 0);
     EXPECT_FALSE(rt.hasColor());
-    // Out-of-range format access falls back to the default RGBA8.
-    EXPECT_EQ(rt.colorFormat(0), RenderTarget::ColorFormat::RGBA8);
+    // Out-of-range format access is absence, not a fallback format.
+    EXPECT_FALSE(rt.colorFormat(0).has_value());
 
     // A G-buffer / MRT target: several colour attachments, one per texture.
     rt.setSize(640, 360);
@@ -4297,13 +4299,13 @@ TEST(RenderTargetTest, MultipleColorAttachments)
 
     EXPECT_TRUE(rt.hasColor());
     EXPECT_EQ(rt.colorCount(), 3);
-    EXPECT_EQ(rt.colorFormat(), RenderTarget::ColorFormat::RGBA8); // attachment 0 unchanged
-    EXPECT_EQ(rt.colorFormat(0), RenderTarget::ColorFormat::RGBA8);
-    EXPECT_EQ(rt.colorFormat(1), RenderTarget::ColorFormat::RGBA16F);
-    EXPECT_EQ(rt.colorFormat(2), RenderTarget::ColorFormat::RGBA32F);
-    // Out-of-range index keeps the safe default.
-    EXPECT_EQ(rt.colorFormat(3), RenderTarget::ColorFormat::RGBA8);
-    EXPECT_EQ(rt.colorFormat(-1), RenderTarget::ColorFormat::RGBA8);
+    EXPECT_EQ(rt.colorFormat(), std::optional<RenderTarget::ColorFormat>{ RenderTarget::ColorFormat::RGBA8 }); // attachment 0 unchanged
+    EXPECT_EQ(rt.colorFormat(0), std::optional<RenderTarget::ColorFormat>{ RenderTarget::ColorFormat::RGBA8 });
+    EXPECT_EQ(rt.colorFormat(1), std::optional<RenderTarget::ColorFormat>{ RenderTarget::ColorFormat::RGBA16F });
+    EXPECT_EQ(rt.colorFormat(2), std::optional<RenderTarget::ColorFormat>{ RenderTarget::ColorFormat::RGBA32F });
+    // Out-of-range index is absence.
+    EXPECT_FALSE(rt.colorFormat(3).has_value());
+    EXPECT_FALSE(rt.colorFormat(-1).has_value());
     EXPECT_TRUE(rt.hasDepth());
     EXPECT_TRUE(rt.isValid());
 
@@ -4320,7 +4322,7 @@ TEST(RenderTargetTest, MultipleColorAttachments)
     }
     EXPECT_EQ(product.colorCount(), static_cast<int>(narrow.size()));
     for (std::size_t index = 0; index < narrow.size(); ++index) {
-        EXPECT_EQ(product.colorFormat(static_cast<int>(index)), narrow[index]);
+        EXPECT_EQ(product.colorFormat(static_cast<int>(index)), std::optional<RenderTarget::ColorFormat>{ narrow[index] });
     }
     EXPECT_TRUE(product.isValid());
 }

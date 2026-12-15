@@ -165,8 +165,12 @@
  * 24u - `Output` is a closed value: its three fields are private and `kind()` / `name()` / `image()`
  *      answer them, with the named factories the only construction. NO LAYOUT MOVED (the same three
  *      members in the same order); only the contract surface text moved, so the number moves with it.
+ * 25u - `RenderTarget::colorFormat()` / `depthFormat()` answer `std::optional` (no configured attachment
+ *      is absence, never a plausible default format), and the stored depth format is one
+ *      `std::optional<DepthFormat>` with the `has_depth_` bool gone. LAYOUT MOVED and the non-virtual
+ *      declarations in the closure moved with it.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 24u
+#define VN_RENDER_BACKEND_ABI_VERSION 25u
 
 VN_GRAPHICS_NS_BEGIN
 

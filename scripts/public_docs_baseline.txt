@@ -719,7 +719,6 @@ src/viz/graphics/sdk/vine/graphics/RenderBackendRegistry.hpp	return|RenderBacken
 src/viz/graphics/sdk/vine/graphics/RenderBackendRegistry.hpp	return|RenderBackendRegistry::instance
 src/viz/graphics/sdk/vine/graphics/RenderBackendRegistry.hpp	return|RenderBackendRegistry::names
 src/viz/graphics/sdk/vine/graphics/RenderTarget.hpp	brief|RenderTarget::RenderTarget
-src/viz/graphics/sdk/vine/graphics/RenderTarget.hpp	return|RenderTarget::depthFormat
 src/viz/graphics/sdk/vine/graphics/RenderTarget.hpp	return|RenderTarget::hasColor
 src/viz/graphics/sdk/vine/graphics/RenderTarget.hpp	return|RenderTarget::hasDepth
 src/viz/graphics/sdk/vine/graphics/RenderTarget.hpp	return|RenderTarget::height

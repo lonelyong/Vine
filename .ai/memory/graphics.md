@@ -4719,3 +4719,20 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   frozen declaration surface changed); baseline line appended.
 - **Tests**: `RenderPassTest.ObjectTypedOutputAndInputImages` checks the factory accessors; `test_graphics` /
   `test_vk` green; all static gates green (`backend_abi` 24u).
+
+## 2026-12-15 - a target's attachment format is optional; absence is not D24
+
+- **What was wrong**: `RenderTarget::depthFormat()` returned `D24` when the target had no depth attachment, and
+  `colorFormat(index)` returned `RGBA8` for an index that named no attachment - two plausible default formats that
+  hid an absent attachment. The target also stored `depth_format_` beside a `has_depth_` bool: two fields for one
+  fact.
+- **What landed**: the depth format is one `std::optional<DepthFormat>` (`has_depth_` is deleted), and
+  `depthFormat()` / `colorFormat(index)` return `std::optional` (`nullopt` = no such attachment; a borrowed depth
+  belongs to its lender, not to the borrower's own field). `hasDepth()` / `isValid()` read the optional, and
+  `isValid()` still requires an own attachment so a borrowed depth alone does not make a target renderable. vk
+  `TargetTable` dereferences the optionals and still takes a borrower's shape depth format from the lender; tests
+  assert the optional answers and out-of-range absence.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 24u -> 25u (`RenderTarget` layout moved: the depth format and its presence
+  collapsed into one optional; declarations moved). Baseline line appended; `public_docs_baseline.txt` retired the
+  now-documented `depthFormat` return row.
+- **Tests**: `test_graphics` / `test_vk` green; all static gates green (`backend_abi` 25u).
