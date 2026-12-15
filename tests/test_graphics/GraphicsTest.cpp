@@ -4977,7 +4977,7 @@ TEST(RenderEngineTest, FrameTableDescribesThePassesInTheOrderTheyWillRun)
     offscreen_desc.viewport      = Viewport{ 10, 20, 30, 40 };
     offscreen_desc.attachments   = AttachmentPolicy::drawOver();
     offscreen_desc.inputs        = { ImageInput::byName(u8"SceneColor") };
-    offscreen_desc.output.name   = u8"GBuffer";
+    offscreen_desc.output        = Output::nameOnly(u8"GBuffer");
 
     PassDesc present_desc;
     present_desc.name        = u8"present";
@@ -4987,7 +4987,7 @@ TEST(RenderEngineTest, FrameTableDescribesThePassesInTheOrderTheyWillRun)
     // The producer of the name @c gbuffer reads. A plan is checked for unknown inputs before it is applied (a name
     // nobody in the plan and no host binding publishes), so the wire has to be complete - what the COMPILE then says
     // about the ORDER (an input produced after its reader) is a different report, and the one this case reads.
-    present_desc.output.name = u8"SceneColor";
+    present_desc.output = Output::nameOnly(u8"SceneColor");
 
     PassDesc hud_desc;
     hud_desc.name    = u8"hud";
@@ -6957,8 +6957,8 @@ TEST(RenderPassTest, NamedOutputAndInputSlots)
     // nothing (ImageInput::byName("") answers Kind::None), so an entry either names a published output or is a
     // hole that keeps its position in the list - never a second spelling of an object.
     PassDesc desc;
-    desc.output.name = u8"SceneColor";
-    desc.inputs      = { ImageInput::byName(u8"ShadowMap"), ImageInput::byName(u8"SceneColor"), ImageInput::byName(u8"") };
+    desc.output = Output::nameOnly(u8"SceneColor");
+    desc.inputs = { ImageInput::byName(u8"ShadowMap"), ImageInput::byName(u8"SceneColor"), ImageInput::byName(u8"") };
     RenderPass pass;
     vn::graphics::detail::PassNode::adopt(pass, std::move(desc));
 
@@ -7078,7 +7078,7 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     PassDesc off_desc;
     off_desc.camera      = cam;
     off_desc.target      = Target::explicitTarget(rt);
-    off_desc.output.name = u8"SceneColor";
+    off_desc.output      = Output::nameOnly(u8"SceneColor");
     (void)vn::test::applyPassForTest(*engine, std::move(off_desc), -2);
 
     // Consumer: a FullscreenPass declaring it wants the published "SceneColor", and NAMING the program it
@@ -7114,7 +7114,7 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     engine2->initialize();
     PassDesc idle_desc;
     idle_desc.name        = u8"idle_producer";
-    idle_desc.output.name = u8"SceneColor";
+    idle_desc.output      = Output::nameOnly(u8"SceneColor");
     idle_desc.enabled     = false;
     (void)vn::test::applyPassForTest(*engine2, std::move(idle_desc), -2);
     PassDesc orphan_desc;
@@ -7393,7 +7393,7 @@ TEST(RenderEngineTest, FullscreenPassProgramCarriesTheAttachmentItReads)
     PassDesc producer_desc;
     producer_desc.camera      = cam;
     producer_desc.target      = Target::explicitTarget(rt);
-    producer_desc.output.name = u8"GBuffer";
+    producer_desc.output      = Output::nameOnly(u8"GBuffer");
     (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -2);
 
     // Two consumers reading different colour attachments of the same target: the ATTACHMENT is the
@@ -7448,7 +7448,7 @@ TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
     PassDesc producer_desc;
     producer_desc.camera      = cam;
     producer_desc.target      = Target::explicitTarget(rt);
-    producer_desc.output.name = u8"GBuffer";
+    producer_desc.output      = Output::nameOnly(u8"GBuffer");
     (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -3);
 
     // Lighting consumer: a FullscreenPass carrying a fragment program samples the
@@ -9041,7 +9041,7 @@ TEST(PassChainTest, DeclaredPassInputsReachTheBackend)
     // see PlanTest), and the compile is what reports that nothing produced it this frame.
     PassDesc idle_desc;
     idle_desc.name        = u8"idle";
-    idle_desc.output.name = u8"NothingPublishesThis";
+    idle_desc.output      = Output::nameOnly(u8"NothingPublishesThis");
     idle_desc.enabled     = false;
     (void)vn::test::applyPassForTest(*engine, std::move(idle_desc), -1);
 
@@ -15553,7 +15553,7 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     producer_desc.camera      = camera;
     producer_desc.content     = scene;
     producer_desc.target      = Target::explicitTarget(source);
-    producer_desc.output.name = u8"GBuffer";
+    producer_desc.output      = Output::nameOnly(u8"GBuffer");
     (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), 2);
 
     PassDesc screen_desc;
@@ -15606,7 +15606,7 @@ TEST(RenderEngineTest, UnresolvedDeclaredInputIsReportedOnceAndRearmed)
     producer_desc.name        = u8"gbuffer";
     producer_desc.camera      = camera;
     producer_desc.target      = Target::explicitTarget(RenderTargetPtr(new RenderTarget()));
-    producer_desc.output.name = u8"GBuffer";
+    producer_desc.output      = Output::nameOnly(u8"GBuffer");
     producer_desc.enabled     = false;
     const auto producer       = vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
     (void)vn::test::applyPassForTest(*engine, std::move(consumer_desc), 0);
@@ -15661,7 +15661,7 @@ TEST(RenderEngineTest, TwoProducersUnderOneOutputNameAreReportedOnce)
         desc.name        = name;
         desc.camera      = camera;
         desc.target      = Target::explicitTarget(std::move(target));
-        desc.output.name = u8"shared";
+        desc.output      = Output::nameOnly(u8"shared");
         return desc;
     };
     const auto first       = vn::test::applyPassForTest(*engine, make_producer(u8"first", RenderTargetPtr(new RenderTarget())), -2);
@@ -15715,7 +15715,7 @@ TEST(RenderEngineTest, PublishingANameWithoutARenderTargetIsReported)
     PassDesc presenter_desc;
     presenter_desc.name        = u8"presenter";
     presenter_desc.camera      = camera;
-    presenter_desc.output.name = u8"SceneColor"; // renders into the window: nothing to publish
+    presenter_desc.output      = Output::nameOnly(u8"SceneColor"); // renders into the window: nothing to publish
     const auto presenter       = vn::test::applyPassForTest(*engine, std::move(presenter_desc), 0);
 
     engine->frame();
@@ -15777,7 +15777,7 @@ TEST(RenderEngineTest, ADeclarationChangeLandsInTheFrameThatFollowsIt)
 
     // A declaration that becomes WRONG in place is reported by the frame that sees it - no setter had to tell
     // the engine it moved - and it stays ONE episode while it lasts.
-    vn::test::updatePassForTest(*engine, main_pass, [](PassDesc& stated) { stated.output.name = u8"SceneColor"; });
+    vn::test::updatePassForTest(*engine, main_pass, [](PassDesc& stated) { stated.output = Output::nameOnly(u8"SceneColor"); });
     engine->frame();
     const std::size_t problems_before = engine->diagnosticCount();
     vn::test::updatePassForTest(*engine, main_pass, [](PassDesc& stated) { stated.target = Target{}; }); // publishes an output name while rendering into the window
@@ -15830,7 +15830,7 @@ TEST(RenderEngineTest, APassCanBeDeclaredAsAValueAndRunsLikeAnyOther)
     desc.camera        = camera;
     desc.content       = scene;
     desc.target        = vn::graphics::Target::explicitTarget(target);
-    desc.output.name   = u8"SceneColor";
+    desc.output        = Output::nameOnly(u8"SceneColor");
     desc.attachments   = AttachmentPolicy{};
     vn::test::registerPassForTest(*engine, desc);
 
@@ -15886,7 +15886,7 @@ TEST(RenderEngineTest, AFullscreenPassCanBeDeclaredAsAValueToo)
     producer.camera      = camera;
     producer.content     = scene;
     producer.target      = vn::graphics::Target::explicitTarget(source);
-    producer.output.name = u8"SceneColor";
+    producer.output      = Output::nameOnly(u8"SceneColor");
     vn::test::registerPassForTest(*engine, producer);
 
     // The consumer: a full-screen pass that samples the published name through a program.
@@ -16274,8 +16274,10 @@ TEST(RenderPassTest, ObjectTypedOutputAndInputImages)
     auto whole = intrusive_ptr<RenderTarget>(new RenderTarget());
 
     PassDesc desc;
-    desc.output.name  = u8"SceneColor";
-    desc.output.image = color;
+    desc.output = Output::oneImage(u8"SceneColor", color);
+    EXPECT_EQ(desc.output.kind(), Output::Kind::Image);
+    EXPECT_EQ(desc.output.name(), u8"SceneColor");
+    EXPECT_EQ(desc.output.image(), color.get());
     desc.inputs.push_back(ImageInput::byImage(color));
     desc.inputs.push_back(ImageInput::byImage(depth));
     desc.inputs.push_back(ImageInput::byTarget(whole));
@@ -16302,7 +16304,7 @@ TEST(RenderPassTest, ObjectTypedOutputAndInputImages)
     EXPECT_TRUE(pass.inputs().empty());
     EXPECT_TRUE(pass.output() != nullptr);
 
-    cleared.output.image = nullptr;
+    cleared.output = Output::nameOnly(u8"SceneColor");
     vn::graphics::detail::PassNode::adopt(pass, std::move(cleared));
     EXPECT_EQ(pass.output(), nullptr);
 }
@@ -16334,9 +16336,9 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
     const auto make_producer = [&camera, &image](const vn::String& name, RenderTargetPtr target) {
         PassDesc desc;
         desc.name        = name;
-        desc.camera      = camera;
-        desc.target      = Target::explicitTarget(std::move(target));
-        desc.output.image = image;
+        desc.camera = camera;
+        desc.target = Target::explicitTarget(std::move(target));
+        desc.output = Output::oneImage(image);
         return desc;
     };
     const PassDesc first_desc  = make_producer(u8"first", RenderTargetPtr(new RenderTarget()));
@@ -16417,10 +16419,10 @@ TEST(RenderEngineTest, TwoImageRefsOfOneAttachmentAreReportedOnce)
 
     const auto make_producer = [&camera, &target](const vn::String& name, intrusive_ptr<ImageRef> image) {
         PassDesc desc;
-        desc.name         = name;
-        desc.camera       = camera;
-        desc.target       = Target::explicitTarget(target);
-        desc.output.image = std::move(image);
+        desc.name   = name;
+        desc.camera = camera;
+        desc.target = Target::explicitTarget(target);
+        desc.output = Output::oneImage(std::move(image));
         return desc;
     };
     const PassDesc first_desc  = make_producer(u8"first", declared_by_first);
@@ -16483,10 +16485,10 @@ TEST(RenderEngineTest, TwoImagesOfOneTargetWithDifferentAttachmentsAreNotACollis
 
     const auto make_pass = [&camera, &target](const vn::String& name, intrusive_ptr<ImageRef> image) {
         PassDesc desc;
-        desc.name         = name;
-        desc.camera       = camera;
-        desc.target       = Target::explicitTarget(target);
-        desc.output.image = std::move(image);
+        desc.name   = name;
+        desc.camera = camera;
+        desc.target = Target::explicitTarget(target);
+        desc.output = Output::oneImage(std::move(image));
         return desc;
     };
     (void)vn::test::applyPassForTest(*engine, make_pass(u8"gbuffer", albedo), -2);
@@ -16522,10 +16524,10 @@ TEST(RenderEngineTest, TwoDistinctUnboundImagesAreNotACollision)
 
     const auto make_pass = [&camera](const vn::String& name, intrusive_ptr<ImageRef> image) {
         PassDesc desc;
-        desc.name         = name;
-        desc.camera       = camera;
-        desc.target       = Target::explicitTarget(RenderTargetPtr(new RenderTarget()));
-        desc.output.image = std::move(image);
+        desc.name   = name;
+        desc.camera = camera;
+        desc.target = Target::explicitTarget(RenderTargetPtr(new RenderTarget()));
+        desc.output = Output::oneImage(std::move(image));
         return desc;
     };
     (void)vn::test::applyPassForTest(*engine, make_pass(u8"first", intrusive_ptr<ImageRef>(new ImageRef(u8"not_bound_yet"))), -2);
@@ -16598,7 +16600,7 @@ TEST(RenderEngineTest, DeclaredInputImageWithoutProducerIsReportedOnce)
     producer_desc.camera       = camera;
     producer_desc.content      = vn::test::emptySceneForTest(); // a pass with no content announces nothing, so it writes nothing
     producer_desc.target       = Target::explicitTarget(source);
-    producer_desc.output.image = image;
+    producer_desc.output       = Output::oneImage(image);
     const auto producer        = vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
     engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
@@ -16651,7 +16653,7 @@ TEST(RenderEngineTest, AProducerRegisteredLaterIsScheduledFirstAndAWholeMissingP
     producer_desc.camera       = camera;
     producer_desc.content      = vn::test::emptySceneForTest();
     producer_desc.target       = Target::explicitTarget(source);
-    producer_desc.output.image = image;
+    producer_desc.output       = Output::oneImage(image);
     const auto producer        = vn::test::applyPassForTest(*engine, std::move(producer_desc), 5);
 
     engine->frame();
@@ -16704,7 +16706,7 @@ TEST(RenderEngineTest, PassReadingTheTargetItDrawsIntoIsLeftToTheBackend)
     // pass has to be valid apart from the one thing under test.
     pass_desc.program      = vn::graphics::fullscreenCopyProgram();
     pass_desc.target       = Target::explicitTarget(target); // it draws into the very target it reads
-    pass_desc.output.image = image;
+    pass_desc.output       = Output::oneImage(image);
     pass_desc.inputs.push_back(ImageInput::byImage(image));
     (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
 
@@ -16976,7 +16978,7 @@ TEST(RenderEngineTest, AnUnboundDeclaredImageIsReportedAtWiringTime)
     producer_desc.camera       = camera;
     producer_desc.content      = vn::test::emptySceneForTest();
     producer_desc.target       = Target::explicitTarget(target);
-    producer_desc.output.image = unbound; // declared, but never bound to that target
+    producer_desc.output       = Output::oneImage(unbound); // declared, but never bound to that target
     (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
 
     PassDesc consumer_desc;
@@ -17113,13 +17115,13 @@ TEST(RenderEngineTest, DepthAndColorAttachmentZeroAreDistinctImages)
     depths_desc.name         = u8"depth_owner";
     depths_desc.camera       = camera;
     depths_desc.target       = Target::explicitTarget(target);
-    depths_desc.output.image = depth_image;
+    depths_desc.output       = Output::oneImage(depth_image);
 
     PassDesc colors_desc;
     colors_desc.name         = u8"color_owner";
     colors_desc.camera       = camera;
     colors_desc.target       = Target::explicitTarget(target); // a promise has to be about what the pass writes
-    colors_desc.output.image = color_image;
+    colors_desc.output       = Output::oneImage(color_image);
     (void)vn::test::applyPassForTest(*engine, std::move(depths_desc), 0);
     (void)vn::test::applyPassForTest(*engine, std::move(colors_desc), 1);
 
@@ -17552,7 +17554,7 @@ TEST(RenderEngineTest, FullscreenPassWithAProgramAndNoCameraIsReported)
     producer_desc.name        = u8"scene";
     producer_desc.camera      = camera;
     producer_desc.target      = Target::explicitTarget(RenderTargetPtr(new RenderTarget()));
-    producer_desc.output.name = u8"SceneColor";
+    producer_desc.output      = Output::nameOnly(u8"SceneColor");
     (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
 
     auto        program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -17633,7 +17635,7 @@ TEST(RenderEngineTest, FullscreenPassWithoutAnyInputIsReportedOnce)
     producer_desc.camera       = camera;
     producer_desc.content      = vn::test::emptySceneForTest();
     producer_desc.target       = Target::explicitTarget(source);
-    producer_desc.output.image = image;
+    producer_desc.output       = Output::oneImage(image);
     (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
     engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
@@ -17691,7 +17693,7 @@ TEST(RenderEngineTest, PublishingOneTargetUnderOneNameTwiceIsNotACollision)
         desc.name        = name;
         desc.camera      = camera;
         desc.target      = Target::explicitTarget(shared_target);
-        desc.output.name = u8"shared";
+        desc.output      = Output::nameOnly(u8"shared");
         return std::make_pair(desc, order);
     };
     auto first  = make_producer(u8"first", -2);

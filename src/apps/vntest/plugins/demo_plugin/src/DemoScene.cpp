@@ -1138,7 +1138,7 @@ void addOffscreenMultiSlotDemo(vn::appfw::gui::RenderControl* render_control)
     pass_main.name        = u8"multislot_main";
     pass_main.camera      = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
     pass_main.target      = vn::graphics::Target::explicitTarget(target);
-    pass_main.output.name = u8"MultiColor";
+    pass_main.output      = vn::graphics::Output::nameOnly(u8"MultiColor");
     addDemoPass(*engine, render_control, pass_main, render_control->view()->scene(), -2); // content = view scene
 
     // Slot 1: an extra scene drawn on top (no clear -> on-top, depth-off).

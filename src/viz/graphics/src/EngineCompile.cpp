@@ -935,7 +935,7 @@ void SessionShape::collectOutputClaims()
 
         // A promise that names a WHOLE target: it claims every image of the target the pass DRAWS INTO (see
         // Output::Kind). A window pass has no target, so its promise is about nothing and is reported.
-        if (pass->declaration().output.kind == Output::Kind::WholeTarget && pass->renderTarget() == nullptr) {
+        if (pass->declaration().output.kind() == Output::Kind::WholeTarget && pass->renderTarget() == nullptr) {
             noteProblem(compileProblem(u8"engine.pass.output_target_mismatch",
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
                                        String(u8"pass '") + reportedPassName(pass) +

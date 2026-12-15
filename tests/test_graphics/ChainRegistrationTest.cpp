@@ -224,8 +224,8 @@ TEST(ChainRegistrationTest, AnOverlayMayReadANameAPassDeclaredAfterItPublishes)
     producer.stage       = PassStage::Shading;
     producer.kind        = DrawKind::Scene;
     producer.camera      = cam.get();
-    producer.content     = content;
-    producer.output.name = u8"picture";
+    producer.content = content;
+    producer.output  = Output::nameOnly(u8"picture");
 
     PassDesc hud = overlayDeclaration(u8"hud_reading_the_picture");
     hud.camera   = cam.get();

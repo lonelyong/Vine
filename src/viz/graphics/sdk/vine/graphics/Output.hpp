@@ -23,7 +23,7 @@ VN_GRAPHICS_NS_BEGIN
  * - THE WHOLE-TARGET CLAIM HAS NO TARGET OF ITS OWN: it is the target the pass DRAWS INTO (see PassDesc::target),
  *   so "publishes a target it does not render into" is not a wiring mistake to report - it is unrepresentable. A
  *   pass that draws into the window has no target to promise, which the plan reports.
- * - The fine claim (@ref image) is the same `ImageRef` a consumer names: producer and consumer point at ONE object,
+ * - The fine claim (image()) is the same `ImageRef` a consumer names: producer and consumer point at ONE object,
  *   so a hand-off cannot be mistyped (see ImageRef). Binding it to a target the pass does not draw into is reported
  *   by the wiring check.
  *
@@ -38,14 +38,17 @@ VN_GRAPHICS_NS_BEGIN
  */
 struct VN_GRAPHICS_API Output {
     /**
-     * @brief What this name covers; it says whether @ref image is meaningful.
+     * @brief What this name covers; it says whether image() is meaningful.
      */
     enum class Kind : std::uint8_t
     {
         None,        // Publishes the name and promises nothing about what it covers.
         WholeTarget, // The name covers the WHOLE of the target the pass draws into (every colour attachment).
-        Image,       // The name covers ONE image (@ref image): a target's attachment, or its depth.
+        Image,       // The name covers ONE image (see image()): a target's attachment, or its depth.
     };
+
+    /** @brief Constructs the default: publishes nothing and claims nothing. */
+    Output() = default;
 
     /**
      * @brief Claims the whole of the target the pass draws into, published under @p name.
@@ -56,8 +59,8 @@ struct VN_GRAPHICS_API Output {
     [[nodiscard]] static Output wholeTarget(String name)
     {
         Output output;
-        output.kind = Kind::WholeTarget;
-        output.name = std::move(name);
+        output.kind_ = Kind::WholeTarget;
+        output.name_ = std::move(name);
         return output;
     }
 
@@ -74,7 +77,7 @@ struct VN_GRAPHICS_API Output {
     [[nodiscard]] static Output wholeTarget()
     {
         Output output;
-        output.kind = Kind::WholeTarget;
+        output.kind_ = Kind::WholeTarget;
         return output;
     }
 
@@ -92,8 +95,8 @@ struct VN_GRAPHICS_API Output {
     {
         Output output;
         if (!name.empty()) {
-            output.kind = Kind::None;
-            output.name = std::move(name);
+            output.kind_ = Kind::None;
+            output.name_ = std::move(name);
         }
         return output;
     }
@@ -108,8 +111,8 @@ struct VN_GRAPHICS_API Output {
     {
         Output output;
         if (image != nullptr) {
-            output.kind  = Kind::Image;
-            output.image = std::move(image);
+            output.kind_  = Kind::Image;
+            output.image_ = std::move(image);
         }
         return output;
     }
@@ -125,30 +128,46 @@ struct VN_GRAPHICS_API Output {
     {
         Output output;
         if (image != nullptr) {
-            output.kind  = Kind::Image;
-            output.name  = std::move(name);
-            output.image = std::move(image);
+            output.kind_  = Kind::Image;
+            output.name_  = std::move(name);
+            output.image_ = std::move(image);
         }
         return output;
+    }
+
+    /** @brief Gets which promise this name carries (see Kind). */
+    [[nodiscard]] Kind kind() const noexcept
+    {
+        return kind_;
+    }
+
+    /** @brief Gets the name later passes consume the output by (empty = this pass publishes nothing). */
+    [[nodiscard]] const String& name() const noexcept
+    {
+        return name_;
+    }
+
+    /** @brief Gets the ONE image this pass promises, or null for none (engaged when kind() is #Kind::Image). */
+    [[nodiscard]] raw_ptr<ImageRef> image() const noexcept
+    {
+        return image_.get();
     }
 
     /**
      * @brief Gets whether this output publishes a name at all.
      *
-     * @return true when @ref name is not empty (which is not the same question as whether it claims images:
-     *         see @ref kind).
+     * @return true when name() is not empty (which is not the same question as whether it claims images:
+     *         see kind()).
      */
     [[nodiscard]] bool publishes() const noexcept
     {
-        return !name.empty();
+        return !name_.empty();
     }
 
-    /// Which promise this name carries (see Kind).
-    Kind kind{ Kind::None };
-    /// The name later passes consume the output by (empty = this pass publishes nothing).
-    String name{};
-    /// The ONE image this pass promises, or null for none (meaningful when @ref kind is #Kind::Image).
-    intrusive_ptr<ImageRef> image{};
+  private:
+    Kind                    kind_{ Kind::None }; // Which promise this name carries.
+    String                  name_{};              // The name later passes consume the output by.
+    intrusive_ptr<ImageRef> image_{};             // The ONE image this pass promises (see Kind::Image).
 };
 
 VN_GRAPHICS_NS_END

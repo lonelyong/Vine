@@ -182,7 +182,7 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
                                             String(u8"two passes answer the name '") + name +
                                                 String(u8"'; one plan is one pass per name, so the diff has one node to update") });
         }
-        const String& output = plan.passes[index].output.name;
+        const String& output = plan.passes[index].output.name();
         if (!output.empty()) {
             // Two publishers of one name is the compile's business (the latest publication serves the name);
             // for the EDGE it is enough that the name is served, so the first publisher answers it.
@@ -314,7 +314,7 @@ String Plan::describe() const
             }
             text += pass.inputs[input].description();
         }
-        text += String(u8"] output=") + (pass.output.name.empty() ? String(u8"-") : pass.output.name);
+        text += String(u8"] output=") + (pass.output.name().empty() ? String(u8"-") : pass.output.name());
     }
     return text;
 }

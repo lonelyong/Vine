@@ -427,12 +427,12 @@ TEST(PlanTest, AnUnknownInputIsRefusedWithItsCodeUnlessTheHostServesIt)
 TEST(PlanTest, ACycleIsRefusedWithItsCodeAndFeedbackIsNotACycle)
 {
     PassDesc a;
-    a.name        = u8"a";
-    a.output.name = u8"a-out";
+    a.name   = u8"a";
+    a.output = Output::nameOnly(u8"a-out");
     a.inputs      = { ImageInput::byName(String(u8"b-out")) };
     PassDesc b;
-    b.name        = u8"b";
-    b.output.name = u8"b-out";
+    b.name   = u8"b";
+    b.output = Output::nameOnly(u8"b-out");
     b.inputs      = { ImageInput::byName(String(u8"a-out")) };
     Plan cycle;
     cycle.passes.push_back(a);
@@ -440,8 +440,8 @@ TEST(PlanTest, ACycleIsRefusedWithItsCodeAndFeedbackIsNotACycle)
     EXPECT_TRUE(carries(validatePlan(cycle), PlanProblemCode::DependencyCycle));
 
     PassDesc feedback;
-    feedback.name        = u8"feedback";
-    feedback.output.name = u8"self";
+    feedback.name   = u8"feedback";
+    feedback.output = Output::nameOnly(u8"self");
     feedback.inputs      = { ImageInput::byName(String(u8"self")) };
     Plan allowed;
     allowed.passes.push_back(feedback);
@@ -1009,9 +1009,9 @@ TEST(PlanTest, TwoPassesPublishingOneNameAreReportedAndTheLastOneServesIt)
 
     Plan shape;
     PassDesc writer_a = namedPass(u8"writer_a", colourTarget(), 0, camera);
-    writer_a.output.name = u8"SceneColor";
+    writer_a.output = Output::nameOnly(u8"SceneColor");
     PassDesc writer_b = namedPass(u8"writer_b", colourTarget(), 10, camera);
-    writer_b.output.name = u8"SceneColor";
+    writer_b.output = Output::nameOnly(u8"SceneColor");
     shape.passes.push_back(std::move(writer_a));
     shape.passes.push_back(std::move(writer_b));
     ASSERT_TRUE(engine->applyPlan(shape).applied());

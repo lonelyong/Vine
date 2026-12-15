@@ -90,3 +90,5 @@
 22 0eb6e26e22eb0f5a5df9360cd941a3ecb6319614752ce233319be7428b22c95e
 #      screenRay, pickAt and the virtual subtreeBounds answer one optional value; the subtreeBounds slot moved.
 23 07dd4c67e0fbc6fd6a1ab6379aaa612789dcfde16c47d3656fd1961cf56763a3
+#      Output's fields are private behind kind()/name()/image(); no layout moved.
+24 6150ca9a0e5b430479587ff4e2a90b197742927e9a97d2c67cced522504b599a

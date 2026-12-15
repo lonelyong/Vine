@@ -162,8 +162,11 @@
  *      cannot state its bound in its own frame; the walk falls back to world space). THE VIRTUAL'S SIGNATURE
  *      MOVED: a module compiled against 22u carries the old vtable slot; the other two are non-virtual
  *      declarations in the closure, so the frozen surface moves with them.
+ * 24u - `Output` is a closed value: its three fields are private and `kind()` / `name()` / `image()`
+ *      answer them, with the named factories the only construction. NO LAYOUT MOVED (the same three
+ *      members in the same order); only the contract surface text moved, so the number moves with it.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 23u
+#define VN_RENDER_BACKEND_ABI_VERSION 24u
 
 VN_GRAPHICS_NS_BEGIN
 

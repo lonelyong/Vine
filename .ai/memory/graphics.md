@@ -4704,3 +4704,18 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 22u -> 23u (the `subtreeBounds` virtual slot moved; the other two are
   non-virtual declarations in the closure); baseline line appended.
 - **Tests**: `test_graphics` / `test_vk` green; static gates green (`backend_abi` 23u).
+
+## 2026-12-15 - Output is a closed value like Target and ImageInput
+
+- **What was wrong**: `Output` states that its `Kind` says which promise is live and that "promises both" is not
+  a shape it can hold, yet its `kind` / `name` / `image` fields were public. Readers used the fields independently
+  (`RenderPass::output()` returned `image` without checking `kind`, `EngineCompile` checked `kind` separately from
+  `output()`), so one declaration could publish a name while claiming a whole target and one image at once - and a
+  test could claim an image with `Kind::None` by assigning the field directly.
+- **What landed**: `Output` is closed: fields are private, `kind()` / `name()` / `image()` answer them, and the
+  factories (`wholeTarget`, `nameOnly`, `oneImage`) are the only construction. `RenderPass`, `EngineCompile`, `Plan`
+  and the tests/DemoScene state factory values or read accessors instead of assigning fields.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 23u -> 24u (no layout moved - same three members in the same order; the
+  frozen declaration surface changed); baseline line appended.
+- **Tests**: `RenderPassTest.ObjectTypedOutputAndInputImages` checks the factory accessors; `test_graphics` /
+  `test_vk` green; all static gates green (`backend_abi` 24u).

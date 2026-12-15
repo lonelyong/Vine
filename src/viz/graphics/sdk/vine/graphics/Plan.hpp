@@ -228,7 +228,7 @@ struct VN_GRAPHICS_API Plan {
  * - What it checks, in the order a host reads them: `TooManyPasses`, `EmptyPassName`, `DuplicatePassName`,
  *   `UnknownInput`, `DependencyCycle`. It returns EVERY problem, not the first, so one call tells a host
  *   everything that has to change.
- * - Inputs are matched BY NAME: an `ImageInput::byName` entry is checked against `PassDesc::output.name`
+ * - Inputs are matched BY NAME: an `ImageInput::byName` entry is checked against `PassDesc::output.name()`
  *   (and against @p external_outputs); a #Kind::Image / #Kind::Target entry is an IDENTITY, and an
  *   identity is checked by the compile that resolves it (see RenderEngine::frameTable) - it is
  *   answerable only there, because whether a target was produced is a fact of the frame. Both readers

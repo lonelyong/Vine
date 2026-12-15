@@ -293,7 +293,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      */
     [[nodiscard]] String outputName() const
     {
-        return desc_.output.name;
+        return desc_.output.name();
     }
 
     /**
@@ -303,7 +303,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      */
     [[nodiscard]] raw_ptr<ImageRef> output() const noexcept
     {
-        return desc_.output.image.get();
+        return desc_.output.image();
     }
 
     /**
@@ -313,7 +313,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      */
     [[nodiscard]] raw_ptr<RenderTarget> outputTarget() const noexcept
     {
-        return desc_.output.kind == Output::Kind::WholeTarget ? renderTarget() : nullptr;
+        return desc_.output.kind() == Output::Kind::WholeTarget ? renderTarget() : nullptr;
     }
 
     /**
