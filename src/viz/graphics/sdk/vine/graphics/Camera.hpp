@@ -2,6 +2,8 @@
 #include "graphics_global.hpp"
 
 #include <cstdint>
+#include <optional>
+#include <variant>
 
 #include <vine/Object.hpp>
 #include <vine/RefCounted.hpp>
@@ -32,9 +34,11 @@ using vn::math::Vec3d;
  *   letting the picture be quietly wrong. What this replaced derived the aspect from the pass' rectangle at
  *   render time - a shape only the BACKEND could answer, depending on what had been announced before it
  *   (see `.ai/design/graphics-architecture.md`).
- * - The projection PARAMETERS are all state here: fov / near / far, the aspect, and the orthographic
- *   WINDOW (kept whole - see setOrthographic). The perspective projection is rebuilt per call;
- *   an orthographic one ignores the aspect, because its window already carries a shape.
+ * - THE PROJECTION IS ONE VALUE, in one of two forms: perspective with its field of view, or
+ *   orthographic with its whole window (see setOrthographic); near / far and the aspect are common state.
+ *   The off-form getters answer nullopt rather than a stale parameter from the other form, and the
+ *   projection is rebuilt per call (an orthographic one ignores the aspect, because its window already
+ *   carries a shape).
  *
  * @note
  * - projectionMatrix() is the CPU-side matrix: a right-handed view looking down -Z with clip space z in
@@ -192,45 +196,46 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
      */
     double farPlane() const;
 
-    /** @brief Gets the field of view in degrees (perspective only).
+    /** @brief Gets the field of view in degrees when this camera is perspective.
      *
-     * @return The vertical field of view.
+     * @return The vertical field of view, or nullopt when the camera is orthographic (a parallel picture has
+     *         no field of view).
      */
-    double fieldOfView() const;
+    std::optional<double> fieldOfView() const;
 
-    /** @brief Gets the orthographic view height (top - bottom).
+    /** @brief Gets the orthographic view height (top - bottom) when this camera is orthographic.
      *
-     * @return The window height in view space.
+     * @return The window height in view space, or nullopt when the camera is perspective.
      */
-    double orthographicHeight() const;
+    std::optional<double> orthographicHeight() const;
 
-    /** @brief Gets the orthographic window's left bound.
+    /** @brief Gets the orthographic window's left bound when this camera is orthographic.
      *
      * The window is the whole orthographic frustum in view space; together with the three accessors
      * below it is what a backend must use to build the matching projection (see the class note). Value
      * of the last setOrthographic() call.
      *
-     * @return Left bound (view space).
+     * @return Left bound (view space), or nullopt when the camera is perspective.
      */
-    double orthographicLeft() const;
+    std::optional<double> orthographicLeft() const;
 
-    /** @brief Gets the orthographic window's right bound.
+    /** @brief Gets the orthographic window's right bound when this camera is orthographic.
      *
-     * @return Right bound (view space).
+     * @return Right bound (view space), or nullopt when the camera is perspective.
      */
-    double orthographicRight() const;
+    std::optional<double> orthographicRight() const;
 
-    /** @brief Gets the orthographic window's bottom bound.
+    /** @brief Gets the orthographic window's bottom bound when this camera is orthographic.
      *
-     * @return Bottom bound (view space).
+     * @return Bottom bound (view space), or nullopt when the camera is perspective.
      */
-    double orthographicBottom() const;
+    std::optional<double> orthographicBottom() const;
 
-    /** @brief Gets the orthographic window's top bound.
+    /** @brief Gets the orthographic window's top bound when this camera is orthographic.
      *
-     * @return Top bound (view space).
+     * @return Top bound (view space), or nullopt when the camera is perspective.
      */
-    double orthographicTop() const;
+    std::optional<double> orthographicTop() const;
 
     /** @brief Gets the view matrix. */
     Mat4d viewMatrix() const;
@@ -265,27 +270,39 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
     vn::geom::spatial::Rayd screenToWorldRay(const Vec2d& screenPos) const;
 
   private:
-    String         name_;
-    Mat4d          view_{ Mat4d() };
-    ProjectionType projection_type_ = ProjectionType::Perspective;
+    /// The live projection form's own parameter(s); near / far and the aspect are common state below.
+    struct PerspectiveState
+    {
+        double fov{ 45.0 };
+    };
+
+    /// The whole orthographic window: an off-centre window cannot be expressed by its height alone.
+    struct OrthographicState
+    {
+        double left{ -5.0 };
+        double right{ 5.0 };
+        double bottom{ -5.0 };
+        double top{ 5.0 };
+    };
+
+  private:
+    String        name_;
+    Mat4d         view_{ Mat4d() };
     // Copy of the last look-at parameters, used for ray generation. The DEFAULTS are a Z-up TOP VIEW - the eye on the
     // world's up axis, a +Y picture up - which is Vine's convention and not a Y-up one
     // (`.ai/design/graphics-navigation.md` §2.9; the engine converts no axis, so Y-up content is turned by the host).
-    Vec3d eye_{ 0.0, 0.0, 5.0 };
-    Vec3d center_{ 0.0, 0.0, 0.0 };
-    Vec3d up_{ 0.0, 1.0, 0.0 };
-    // The projection PARAMETERS (no matrix: it is rebuilt per call). The aspect is here because the projection
-    // cannot be built without it and every reader must read the same number (see the class note).
-    double near_plane_   = 0.1;
-    double far_plane_    = 1000.0;
-    double fov_          = 45.0;
-    double aspect_       = 1.0;
-    // The orthographic window, kept WHOLE: a backend that rebuilds the projection from parameters (and
-    // the picking ray) needs all four bounds, and the height alone cannot express an off-centre one.
-    double ortho_left_   = -5.0;
-    double ortho_right_  = 5.0;
-    double ortho_bottom_ = -5.0;
-    double ortho_top_    = 5.0;
+    Vec3d         eye_{ 0.0, 0.0, 5.0 };
+    Vec3d         center_{ 0.0, 0.0, 0.0 };
+    Vec3d         up_{ 0.0, 1.0, 0.0 };
+    // ONE LIVE PROJECTION (see the class note): the variant's alternative is the form in force, so a
+    // perspective field of view and an orthographic window can never both be live. In-place construction keeps
+    // the private nested state types out of the default-construction trait a plain `{}` would evaluate.
+    std::variant<PerspectiveState, OrthographicState> projection_{ std::in_place_type<PerspectiveState> };
+    // The projection parameters common to both forms (no matrix: it is rebuilt per call). The aspect is here
+    // because the projection cannot be built without it and every reader must read the same number.
+    double near_plane_ = 0.1;
+    double far_plane_  = 1000.0;
+    double aspect_     = 1.0;
 };
 
 using CameraPtr = intrusive_ptr<Camera>;

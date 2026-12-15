@@ -94,3 +94,5 @@
 24 6150ca9a0e5b430479587ff4e2a90b197742927e9a97d2c67cced522504b599a
 #      RenderTarget attachments answer optional formats and store depth as one optional.
 25 846802d0ad1de4a6e1efe55ce3569d73b2348f7ced4fbc740938f89609940290
+#      Camera stores one live projection and off-form getters answer optional.
+26 78c3511868be65e52755010df89b1f0a355adb9041de2cc44ca6c547605ab82e

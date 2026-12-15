@@ -4736,3 +4736,20 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   collapsed into one optional; declarations moved). Baseline line appended; `public_docs_baseline.txt` retired the
   now-documented `depthFormat` return row.
 - **Tests**: `test_graphics` / `test_vk` green; all static gates green (`backend_abi` 25u).
+
+## 2026-12-15 - a camera stores one live projection, and the other form's getters are absent
+
+- **What was wrong**: `Camera` stored `projection_type_` beside both parameter sets (`fov_` and the four
+  orthographic bounds), so an orthographic camera answered `fieldOfView()` = 45 and a perspective camera answered
+  `orthographicHeight()` = 10 - stale parameters from the inactive form, documented "perspective only" rather than
+  absent.
+- **What landed**: the projection is one `std::variant<PerspectiveState, OrthographicState>` (constructed in place:
+  libstdc++'s `variant{}` default-ctor constraint evaluates `is_default_constructible` on a private nested type from
+  `std` context and fails), with near / far / aspect common. `projectionType()` derives from the alternative,
+  `setPerspective` / `setOrthographic` replace it, and `fieldOfView()`, `orthographicHeight()` and
+  `orthographicLeft/Right/Bottom/Top()` return `std::optional<double>` (`nullopt` = the camera has the other form).
+  `OrbitCameraManipulator`, `EngineCompile::orthographicShape` and the tests dereference under their projection
+  checks; the camera tests witness the inactive form is `nullopt`.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 25u -> 26u (`Camera` layout moved and the declaration surface changed);
+  baseline line appended; the 21u history line names the removed `Camera::projection_type_` with `[drift-ok]`.
+- **Tests**: `test_graphics` / `test_vk` green; all static gates green (`backend_abi` 26u).

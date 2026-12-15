@@ -51,8 +51,8 @@ constexpr double kShapeTolerance = 0.02;
  */
 double orthographicShape(const Camera& camera) noexcept
 {
-    const double height = camera.orthographicTop() - camera.orthographicBottom();
-    const double width  = camera.orthographicRight() - camera.orthographicLeft();
+    const double height = *camera.orthographicTop() - *camera.orthographicBottom();
+    const double width  = *camera.orthographicRight() - *camera.orthographicLeft();
     return (height > 0.0 && width > 0.0) ? width / height : 1.0;
 }
 

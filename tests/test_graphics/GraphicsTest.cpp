@@ -1062,7 +1062,9 @@ TEST(CameraTest, Defaults)
 {
     Camera cam;
     EXPECT_EQ(cam.projectionType(), Camera::ProjectionType::Perspective);
-    EXPECT_NEAR(cam.fieldOfView(), 45.0, 1e-9);
+    ASSERT_TRUE(cam.fieldOfView().has_value());
+    EXPECT_NEAR(*cam.fieldOfView(), 45.0, 1e-9);
+    EXPECT_FALSE(cam.orthographicHeight().has_value()) << "an orthographic window is absent on a perspective camera";
     EXPECT_NEAR(cam.nearPlane(), 0.1, 1e-9);
     EXPECT_NEAR(cam.farPlane(), 1000.0, 1e-9);
     EXPECT_EQ(cam.eye(), Vec3d(0, 0, 5));
@@ -1111,11 +1113,13 @@ TEST(CameraTest, TheOrthographicWindowIsKeptWhole)
     cam.setOrthographic(-2.0, 6.0, -1.0, 3.0, 0.5, 100.0);
 
     EXPECT_EQ(cam.projectionType(), Camera::ProjectionType::Orthographic);
-    EXPECT_NEAR(cam.orthographicLeft(), -2.0, 1e-9);
-    EXPECT_NEAR(cam.orthographicRight(), 6.0, 1e-9);
-    EXPECT_NEAR(cam.orthographicBottom(), -1.0, 1e-9);
-    EXPECT_NEAR(cam.orthographicTop(), 3.0, 1e-9);
-    EXPECT_NEAR(cam.orthographicHeight(), 4.0, 1e-9);
+    EXPECT_FALSE(cam.fieldOfView().has_value()) << "a field of view is absent on an orthographic camera";
+    ASSERT_TRUE(cam.orthographicHeight().has_value());
+    EXPECT_NEAR(*cam.orthographicLeft(), -2.0, 1e-9);
+    EXPECT_NEAR(*cam.orthographicRight(), 6.0, 1e-9);
+    EXPECT_NEAR(*cam.orthographicBottom(), -1.0, 1e-9);
+    EXPECT_NEAR(*cam.orthographicTop(), 3.0, 1e-9);
+    EXPECT_NEAR(*cam.orthographicHeight(), 4.0, 1e-9);
 
     // The stored window IS the projection: the matrix's own centre (what maps to NDC 0,0) is the
     // window's centre — ((left + right) / 2, (bottom + top) / 2) — and not the view axis.
@@ -1245,7 +1249,8 @@ TEST(CameraTest, AProjectionThatCannotExistIsRefusedInsteadOfDrawn)
     EXPECT_THROW(cam.setPerspective(60.0, 0.1, std::numeric_limits<double>::infinity()), std::invalid_argument)
         << "an infinite far plane leaves the z row as infinity / infinity";
 
-    EXPECT_NEAR(cam.fieldOfView(), 60.0, 1e-12);
+    ASSERT_TRUE(cam.fieldOfView().has_value());
+    EXPECT_NEAR(*cam.fieldOfView(), 60.0, 1e-12);
     EXPECT_DOUBLE_EQ(cam.nearPlane(), 0.1);
     EXPECT_DOUBLE_EQ(cam.farPlane(), 100.0);
     EXPECT_TRUE(before.isEqual(cam.projectionMatrix(), 1e-12)) << "a refused projection changed nothing";
@@ -1737,7 +1742,8 @@ TEST(CameraManipulatorTest, WheelZoomsByARatioAndNotByALength)
         // 30 deg above the horizon in a Z-up world: a basis the spherical model carries without the pole.
         cam->lookAt(Vec3d(0.0, orbit * 0.86602540378443865, orbit * 0.5), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
         cam->setPerspective(60.0, 0.1, 1000.0);
-        EXPECT_NEAR(cam->fieldOfView(), 60.0, 1e-12);
+        EXPECT_TRUE(cam->fieldOfView().has_value());
+        EXPECT_NEAR(cam->fieldOfView().value(), 60.0, 1e-12);
 
         OrbitCameraManipulator manip(cam.get()); // no scene: nothing is picked, so no anchor sits on the ray
         const Vec3d            eye0 = cam->eye();
@@ -1839,17 +1845,17 @@ TEST(CameraManipulatorTest, TheWheelIsOneFactorInBothProjections)
 
         OrbitCameraManipulator manip(cam.get()); // no scene: nothing is picked, so the wheel slides nothing
         const Vec3d            eye0   = cam->eye();
-        const double           scale0 = orthographic ? cam->orthographicHeight() : manip.orbitDistance();
+        const double           scale0 = orthographic ? *cam->orthographicHeight() : manip.orbitDistance();
 
         vn::windowing::ScrollEvent scroll; // one notch toward the user: zoom in
         scroll.deltaY = 1.0;
         manip.onScroll(scroll);
 
         if (orthographic) {
-            EXPECT_NEAR((cam->orthographicRight() - cam->orthographicLeft()) / cam->orthographicHeight(), 8.0 / 6.0, 1e-12)
+            EXPECT_NEAR((*cam->orthographicRight() - *cam->orthographicLeft()) / *cam->orthographicHeight(), 8.0 / 6.0, 1e-12)
                 << "a zoom scales both axes: the window keeps the shape it had";
         }
-        const double scale1 = orthographic ? cam->orthographicHeight() : manip.orbitDistance();
+        const double scale1 = orthographic ? *cam->orthographicHeight() : manip.orbitDistance();
         return { scale1 / scale0, (cam->eye() - eye0).length() };
     };
 
@@ -1876,10 +1882,11 @@ TEST(CameraManipulatorTest, AnAuthoredOffCentreOrthographicWindowSurvivesGesture
     manip.orbit(0.4, 0.2);
     manip.pan(60.0, -20.0);
 
-    EXPECT_DOUBLE_EQ(cam->orthographicLeft(), -2.0);
-    EXPECT_DOUBLE_EQ(cam->orthographicRight(), 6.0);
-    EXPECT_DOUBLE_EQ(cam->orthographicBottom(), -1.0);
-    EXPECT_DOUBLE_EQ(cam->orthographicTop(), 3.0);
+    ASSERT_TRUE(cam->orthographicHeight().has_value());
+    EXPECT_DOUBLE_EQ(*cam->orthographicLeft(), -2.0);
+    EXPECT_DOUBLE_EQ(*cam->orthographicRight(), 6.0);
+    EXPECT_DOUBLE_EQ(*cam->orthographicBottom(), -1.0);
+    EXPECT_DOUBLE_EQ(*cam->orthographicTop(), 3.0);
 }
 
 TEST(CameraManipulatorTest, AnOrthographicPanMovesThePictureAtTheWindowsOwnScale)
@@ -1902,7 +1909,7 @@ TEST(CameraManipulatorTest, AnOrthographicPanMovesThePictureAtTheWindowsOwnScale
     const Vec3d moved = manip.orbitCenter() - before;
     EXPECT_NEAR(moved.length(), 4.0, 1e-9) << "one picture height of drag is one window height of world";
     EXPECT_NEAR(moved.normalized().dot(up), 1.0, 1e-9);
-    EXPECT_NEAR(cam->orthographicHeight(), 4.0, 1e-12) << "a pan moves the picture, it does not rescale it";
+    EXPECT_NEAR(*cam->orthographicHeight(), 4.0, 1e-12) << "a pan moves the picture, it does not rescale it";
 }
 
 TEST(CameraManipulatorTest, AFirstPersonLookTurnsAboutTheEye)
@@ -1999,8 +2006,8 @@ TEST(CameraManipulatorTest, AnOrthographicFitToScreenSizesTheWindowToTheScene)
     ASSERT_TRUE(manip.fitToScreen());
 
     // The picture's extent covers the scene's bounding sphere with the fit's margin...
-    EXPECT_GE(cam->orthographicHeight() * 0.5, radius * 1.14);
-    EXPECT_GE((cam->orthographicRight() - cam->orthographicLeft()) * 0.5, radius * 1.14);
+    EXPECT_GE(*cam->orthographicHeight() * 0.5, radius * 1.14);
+    EXPECT_GE((*cam->orthographicRight() - *cam->orthographicLeft()) * 0.5, radius * 1.14);
     // ... and the eye sits outside the content, because what is behind the near plane is clipped.
     EXPECT_GT(manip.orbitDistance(), radius * 1.05);
 }
@@ -2138,12 +2145,12 @@ TEST(CameraManipulatorTest, TheInteractionShapeIsTheCameraPictureNotThePane)
     // picture nobody is looking at).
     cam->setAspect(2.0);
     manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
-    EXPECT_DOUBLE_EQ(cam->orthographicRight() - cam->orthographicLeft(), 2.0 * (cam->orthographicTop() - cam->orthographicBottom()));
+    EXPECT_DOUBLE_EQ(*cam->orthographicRight() - *cam->orthographicLeft(), 2.0 * (*cam->orthographicTop() - *cam->orthographicBottom()));
 
     // The camera is given another shape: the window follows it, and the pane is not consulted.
     cam->setAspect(3.0);
     manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
-    EXPECT_DOUBLE_EQ(cam->orthographicRight() - cam->orthographicLeft(), 3.0 * (cam->orthographicTop() - cam->orthographicBottom()));
+    EXPECT_DOUBLE_EQ(*cam->orthographicRight() - *cam->orthographicLeft(), 3.0 * (*cam->orthographicTop() - *cam->orthographicBottom()));
 }
 
 TEST(CameraManipulatorTest, HomeRestoresInitialView)

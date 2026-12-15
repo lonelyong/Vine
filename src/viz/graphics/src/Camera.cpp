@@ -25,7 +25,6 @@ bool isFinite(const Vec3d& value) noexcept
 Camera::Camera()
 {
     lookAt(eye_, center_, up_);
-    setPerspective(fov_, near_plane_, far_plane_);
 }
 
 Camera::~Camera() = default;
@@ -42,7 +41,8 @@ void Camera::setName(const String& name)
 
 Camera::ProjectionType Camera::projectionType() const
 {
-    return projection_type_;
+    return std::holds_alternative<PerspectiveState>(projection_) ? ProjectionType::Perspective
+                                                                 : ProjectionType::Orthographic;
 }
 
 void Camera::lookAt(const Vec3d& eye, const Vec3d& center, const Vec3d& up)
@@ -100,10 +100,9 @@ void Camera::setPerspective(double fovy, double zNear, double zFar)
     if (!(zFar > zNear) || !std::isfinite(zFar)) {
         throw std::invalid_argument("Camera: the far plane must be finite and beyond the near plane");
     }
-    projection_type_ = ProjectionType::Perspective;
-    fov_             = fovy;
-    near_plane_      = zNear;
-    far_plane_       = zFar;
+    projection_ = PerspectiveState{ fovy };
+    near_plane_ = zNear;
+    far_plane_  = zFar;
 }
 
 void Camera::setOrthographic(double left, double right, double bottom, double top, double zNear, double zFar)
@@ -119,16 +118,12 @@ void Camera::setOrthographic(double left, double right, double bottom, double to
     if (right == left || top == bottom || zFar == zNear) {
         throw std::invalid_argument("Camera: the orthographic window and its depth range must not be degenerate");
     }
-    projection_type_ = ProjectionType::Orthographic;
     // The window is kept whole (see the header): the height alone is enough for a query but not for a
     // consumer that rebuilds the projection, which would then render a centred frustum while the engine
     // culls with an off-centre one.
-    ortho_left_      = left;
-    ortho_right_     = right;
-    ortho_bottom_    = bottom;
-    ortho_top_       = top;
-    near_plane_      = zNear;
-    far_plane_       = zFar;
+    projection_ = OrthographicState{ left, right, bottom, top };
+    near_plane_ = zNear;
+    far_plane_  = zFar;
 }
 
 Vec3d Camera::eye() const
@@ -156,34 +151,52 @@ double Camera::farPlane() const
     return far_plane_;
 }
 
-double Camera::fieldOfView() const
+std::optional<double> Camera::fieldOfView() const
 {
-    return fov_;
+    if (const auto* perspective = std::get_if<PerspectiveState>(&projection_)) {
+        return perspective->fov;
+    }
+    return std::nullopt;
 }
 
-double Camera::orthographicHeight() const
+std::optional<double> Camera::orthographicHeight() const
 {
-    return ortho_top_ - ortho_bottom_;
+    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
+        return orthographic->top - orthographic->bottom;
+    }
+    return std::nullopt;
 }
 
-double Camera::orthographicLeft() const
+std::optional<double> Camera::orthographicLeft() const
 {
-    return ortho_left_;
+    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
+        return orthographic->left;
+    }
+    return std::nullopt;
 }
 
-double Camera::orthographicRight() const
+std::optional<double> Camera::orthographicRight() const
 {
-    return ortho_right_;
+    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
+        return orthographic->right;
+    }
+    return std::nullopt;
 }
 
-double Camera::orthographicBottom() const
+std::optional<double> Camera::orthographicBottom() const
 {
-    return ortho_bottom_;
+    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
+        return orthographic->bottom;
+    }
+    return std::nullopt;
 }
 
-double Camera::orthographicTop() const
+std::optional<double> Camera::orthographicTop() const
 {
-    return ortho_top_;
+    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
+        return orthographic->top;
+    }
+    return std::nullopt;
 }
 
 Mat4d Camera::viewMatrix() const
@@ -205,12 +218,14 @@ void Camera::setAspect(double aspect) noexcept
 
 Mat4d Camera::projectionMatrix() const
 {
-    // Rebuilt per call from the state above. For an orthographic camera the window already carries the shape,
+    // Rebuilt per call from the live projection. For an orthographic camera the window already carries the shape,
     // so the aspect is not read at all.
-    if (projection_type_ == ProjectionType::Orthographic) {
-        return vn::math::ortho<double>(ortho_left_, ortho_right_, ortho_bottom_, ortho_top_, near_plane_, far_plane_);
+    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
+        return vn::math::ortho<double>(orthographic->left, orthographic->right, orthographic->bottom, orthographic->top,
+                                       near_plane_, far_plane_);
     }
-    return vn::math::perspective<double>(fov_ * vn::math::DEG_TO_RAD, aspect_, near_plane_, far_plane_);
+    return vn::math::perspective<double>(std::get<PerspectiveState>(projection_).fov * vn::math::DEG_TO_RAD, aspect_,
+                                         near_plane_, far_plane_);
 }
 
 vn::geom::spatial::Rayd Camera::screenToWorldRay(const Vec2d& screenPos) const
@@ -228,17 +243,17 @@ vn::geom::spatial::Rayd Camera::screenToWorldRay(const Vec2d& screenPos) const
     const Vec3d backward(view_.element(2, 0), view_.element(2, 1), view_.element(2, 2));
     const Vec3d forward = -backward;
 
-    if (projection_type_ == ProjectionType::Orthographic) {
+    if (const auto* orthographic = std::get_if<OrthographicState>(&projection_)) {
         // Orthographic: direction is the view direction, and the origin travels across the projection
         // WINDOW — all four bounds, so an off-centre window aims where it renders. Screen [0, 1] maps
         // onto the window linearly (the same linearity the projection has).
-        const double x      = ortho_left_ + ((ndc_x + 1.0) * 0.5) * (ortho_right_ - ortho_left_);
-        const double y      = ortho_bottom_ + ((ndc_y + 1.0) * 0.5) * (ortho_top_ - ortho_bottom_);
+        const double x = orthographic->left + ((ndc_x + 1.0) * 0.5) * (orthographic->right - orthographic->left);
+        const double y = orthographic->bottom + ((ndc_y + 1.0) * 0.5) * (orthographic->top - orthographic->bottom);
         const Vec3d  origin = eye_ + right * x + up * y;
         return vn::geom::spatial::Rayd(vn::math::Point3d(origin.x, origin.y, origin.z), forward);
     }
     // Perspective: unproject through the near plane.
-    const double fov_rad  = fov_ * vn::math::DEG_TO_RAD;
+    const double fov_rad  = std::get<PerspectiveState>(projection_).fov * vn::math::DEG_TO_RAD;
     const double tan_half = std::tan(fov_rad * 0.5);
     const double x        = ndc_x * tan_half * aspect_;
     const double y        = ndc_y * tan_half;

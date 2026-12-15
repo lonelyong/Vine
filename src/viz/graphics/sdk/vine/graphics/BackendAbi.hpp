@@ -144,7 +144,7 @@
  *      `PassRenderState`'s `DepthPolicy` / `PolygonMode` / `Topology`, `Primitive::topology`, `RenderState`'s
  *      `CompareOp` / `CullMode` / `BlendFactor`, `MaterialParameters`' alpha mode and texture slot,
  *      `RenderTarget`'s attachment formats, `Texture::kind_`, `DeviceDesc::presentation`,
- *      `Camera::projection_type_` and the remaining enum fields) shrink from four bytes to one, so every member
+ *      `Camera::projection_type_` [drift-ok] and the remaining enum fields) shrink from four bytes to one, so every member
  *      after them sits at a new offset - a module compiled against 20u reads a shorter value. The rule itself is
  *      the one `graphics_global.hpp` and the repository instructions state: a public enum's width is part of the
  *      layout, so the implementation never picks it.
@@ -169,8 +169,12 @@
  *      is absence, never a plausible default format), and the stored depth format is one
  *      `std::optional<DepthFormat>` with the `has_depth_` bool gone. LAYOUT MOVED and the non-virtual
  *      declarations in the closure moved with it.
+ * 26u - `Camera` stores ONE live projection (a perspective field of view or an orthographic whole window),
+ *      and the off-form getters (`fieldOfView()`, `orthographicHeight()`, `orthographicLeft/Right/Bottom/Top()`)
+ *      answer `std::optional<double>` instead of a stale parameter from the other form. LAYOUT MOVED: the stored
+ *      projection type, fov and four ortho bounds collapsed into the variant, and the declarations moved too.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 25u
+#define VN_RENDER_BACKEND_ABI_VERSION 26u
 
 VN_GRAPHICS_NS_BEGIN
 
