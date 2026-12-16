@@ -33,3 +33,8 @@ Make the release, wait and re-acquisition of the CV wait agree with the guard's 
 - `AsyncConditionVariableTest.GuardWaitReacquiresAndReleasesOnce`: after the wait the guard holds the lock again and the destructor releases it exactly once.
 - `AsyncConditionVariableTest.AbandonedGuardWaitDoesNotUnlockTwice`: after `whenAny` destroys the waiter the mutex can still be locked, and Debug builds no longer trip `assert(locked_)` in `AsyncMutex::unlock()`.
 - The full `test_async` suite passes in Debug and under ASan.
+
+> **Correction (2026-12-16)**: `lockAsync(mutex)` is now the member `AsyncMutex::scopedLock()`, and
+> `AsyncLockGuard` / `AsyncReaderGuard` / `AsyncWriterGuard` share `detail::BasicLockGuard` with the
+> same `unlock()` / `owns_lock()` / `mutex()` / `operator bool` surface (`async-design.md` §2.11).
+> The guard overload remains the recommended wait form.

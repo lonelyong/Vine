@@ -8,93 +8,11 @@
 #include <mutex>
 #include <utility>
 
+#include "detail/LockGuard.hpp"
+
 VN_ASYNC_NS_BEGIN
 
 class AsyncReaderWriterLock;
-
-/**
- * @brief RAII guard releasing a held read lock on destruction.
- */
-class AsyncReaderGuard {
-  public:
-    AsyncReaderGuard() noexcept = default;
-
-    explicit AsyncReaderGuard(AsyncReaderWriterLock* lock) noexcept
-      : lock_(lock)
-    {}
-
-    AsyncReaderGuard(AsyncReaderGuard&& other) noexcept
-      : lock_(std::exchange(other.lock_, nullptr))
-    {}
-
-    AsyncReaderGuard& operator=(AsyncReaderGuard&& other) noexcept
-    {
-        if (this != &other) {
-            if (lock_) {
-                release();
-            }
-            lock_ = std::exchange(other.lock_, nullptr);
-        }
-        return *this;
-    }
-
-    ~AsyncReaderGuard()
-    {
-        if (lock_) {
-            release();
-        }
-    }
-
-    AsyncReaderGuard(const AsyncReaderGuard&)            = delete;
-    AsyncReaderGuard& operator=(const AsyncReaderGuard&) = delete;
-
-  private:
-    void release() noexcept;
-
-    AsyncReaderWriterLock* lock_{ nullptr };
-};
-
-/**
- * @brief RAII guard releasing a held write lock on destruction.
- */
-class AsyncWriterGuard {
-  public:
-    AsyncWriterGuard() noexcept = default;
-
-    explicit AsyncWriterGuard(AsyncReaderWriterLock* lock) noexcept
-      : lock_(lock)
-    {}
-
-    AsyncWriterGuard(AsyncWriterGuard&& other) noexcept
-      : lock_(std::exchange(other.lock_, nullptr))
-    {}
-
-    AsyncWriterGuard& operator=(AsyncWriterGuard&& other) noexcept
-    {
-        if (this != &other) {
-            if (lock_) {
-                release();
-            }
-            lock_ = std::exchange(other.lock_, nullptr);
-        }
-        return *this;
-    }
-
-    ~AsyncWriterGuard()
-    {
-        if (lock_) {
-            release();
-        }
-    }
-
-    AsyncWriterGuard(const AsyncWriterGuard&)            = delete;
-    AsyncWriterGuard& operator=(const AsyncWriterGuard&) = delete;
-
-  private:
-    void release() noexcept;
-
-    AsyncReaderWriterLock* lock_{ nullptr };
-};
 
 /**
  * @brief Async reader-writer lock with writer preference.
@@ -122,7 +40,10 @@ class AsyncWriterGuard {
  * immediately acquire or release this lock. Granted readers are resumed one
  * at a time (never holding a waiter pointer across a resume), so a resumed
  * reader whose completion destroys a sibling waiter is safe: the destroyed
- * sibling unregisters itself from the shared list.
+ * sibling unregisters itself from the shared list. If that destroys the last
+ * granted reader, its destructor hands the lock to the next waiter (writer
+ * preference, or the next queued readers) just as unlockRead() does, so a
+ * writer queued after the grant cannot be stranded with readers_ == 0.
  *
  * Threading: the lock's state is mutex-guarded, so an acquire and the release that follows it
  * may come from different threads; the waiters a release wakes are resumed on the releasing
@@ -136,143 +57,30 @@ class AsyncReaderWriterLock {
     AsyncReaderWriterLock& operator=(const AsyncReaderWriterLock&) = delete;
 
     /**
-     * @brief Awaiter that acquires a read lock and yields a guard.
+     * @brief Awaiter that acquires a read lock and yields an AsyncReaderGuard.
      */
-    class ReaderAwaiter {
-      public:
-        explicit ReaderAwaiter(AsyncReaderWriterLock& lock) noexcept
-          : lock_(lock)
-        {}
-
-        ReaderAwaiter(const ReaderAwaiter&)            = delete;
-        ReaderAwaiter& operator=(const ReaderAwaiter&) = delete;
-
-        ~ReaderAwaiter() noexcept
-        {
-            if (waiter_) {
-                std::lock_guard<std::mutex> lock(lock_.mutex_);
-                lock_.dequeueReader(*this);
-            }
-        }
-
-        [[nodiscard]]
-        bool await_ready() const noexcept
-        {
-            return lock_.tryAcquireReader();
-        }
-
-        bool await_suspend(std::coroutine_handle<> h) noexcept
-        {
-            // await_ready() is only an optimistic fast path; the state must be
-            // re-checked under mutex_ here, or a release between the two checks
-            // could be lost and this coroutine would never wake.
-            waiter_ = h;
-            std::lock_guard<std::mutex> lock(lock_.mutex_);
-            if (!lock_.writer_ && !lock_.writers_head_) {
-                ++lock_.readers_;
-                waiter_ = {};
-                return false; // Acquired inline.
-            }
-            lock_.enqueueReader(*this);
-            return true;
-        }
-
-        [[nodiscard]]
-        AsyncReaderGuard await_resume() noexcept
-        {
-            return AsyncReaderGuard{ &lock_ };
-        }
-
-      private:
-        friend class AsyncReaderWriterLock;
-
-        AsyncReaderWriterLock&  lock_;
-        std::coroutine_handle<> waiter_{};
-        /// true after a release granted this reader's slot but before it is
-        /// resumed; distinguishes granted readers from later-queued ones.
-        bool           granted_{ false };
-        ReaderAwaiter* next_{ nullptr };
-        ReaderAwaiter* prev_{ nullptr };
-    };
+    class ReaderAwaiter;
 
     /**
-     * @brief Awaiter that acquires a write lock and yields a guard.
+     * @brief Awaiter that acquires a write lock and yields an AsyncWriterGuard.
      */
-    class WriterAwaiter {
-      public:
-        explicit WriterAwaiter(AsyncReaderWriterLock& lock) noexcept
-          : lock_(lock)
-        {}
-
-        WriterAwaiter(const WriterAwaiter&)            = delete;
-        WriterAwaiter& operator=(const WriterAwaiter&) = delete;
-
-        ~WriterAwaiter() noexcept
-        {
-            if (waiter_) {
-                std::lock_guard<std::mutex> lock(lock_.mutex_);
-                lock_.dequeueWriter(*this);
-            }
-        }
-
-        [[nodiscard]]
-        bool await_ready() const noexcept
-        {
-            return lock_.tryAcquireWriter();
-        }
-
-        bool await_suspend(std::coroutine_handle<> h) noexcept
-        {
-            // await_ready() is only an optimistic fast path; the state must be
-            // re-checked under mutex_ here, or a release between the two checks
-            // could be lost and this coroutine would never wake.
-            waiter_ = h;
-            std::lock_guard<std::mutex> lock(lock_.mutex_);
-            if (lock_.readers_ == 0 && !lock_.writer_) {
-                lock_.writer_ = true;
-                waiter_       = {};
-                return false; // Acquired inline.
-            }
-            lock_.enqueueWriter(*this);
-            return true;
-        }
-
-        [[nodiscard]]
-        AsyncWriterGuard await_resume() noexcept
-        {
-            return AsyncWriterGuard{ &lock_ };
-        }
-
-      private:
-        friend class AsyncReaderWriterLock;
-
-        AsyncReaderWriterLock&  lock_;
-        std::coroutine_handle<> waiter_{};
-        WriterAwaiter*          next_{ nullptr };
-        WriterAwaiter*          prev_{ nullptr };
-    };
+    class WriterAwaiter;
 
     /**
      * @brief Returns an awaiter that acquires a read lock.
      *
-     * @return An awaiter; co_await it to hold a read lock until the guard dies.
+     * @return A direct awaiter; co_await it to hold a read lock until the guard dies.
      */
     [[nodiscard]]
-    ReaderAwaiter readLock() noexcept
-    {
-        return ReaderAwaiter{ *this };
-    }
+    ReaderAwaiter readLock() noexcept;
 
     /**
      * @brief Returns an awaiter that acquires a write lock.
      *
-     * @return An awaiter; co_await it to hold a write lock until the guard dies.
+     * @return A direct awaiter; co_await it to hold a write lock until the guard dies.
      */
     [[nodiscard]]
-    WriterAwaiter writeLock() noexcept
-    {
-        return WriterAwaiter{ *this };
-    }
+    WriterAwaiter writeLock() noexcept;
 
     /**
      * @brief Releases a read lock, waking queued writers or readers.
@@ -285,17 +93,8 @@ class AsyncReaderWriterLock {
     void unlockWrite() noexcept;
 
   private:
-    friend class AsyncReaderGuard;
-    friend class AsyncWriterGuard;
     friend class ReaderAwaiter;
     friend class WriterAwaiter;
-
-    bool tryAcquireReader() noexcept;
-    bool tryAcquireWriter() noexcept;
-    void enqueueReader(ReaderAwaiter& a) noexcept;
-    void dequeueReader(ReaderAwaiter& a) noexcept;
-    void enqueueWriter(WriterAwaiter& a) noexcept;
-    void dequeueWriter(WriterAwaiter& a) noexcept;
 
     /**
      * @brief Waiters to resume after a release, collected under mutex_.
@@ -305,6 +104,13 @@ class AsyncReaderWriterLock {
         /// true when queued readers were granted and must be resumed.
         bool wake_readers{ false };
     };
+
+    bool tryAcquireReader() noexcept;
+    bool tryAcquireWriter() noexcept;
+    void enqueueReader(ReaderAwaiter& a) noexcept;
+    bool dequeueReader(ReaderAwaiter& a, WakeBatch& batch) noexcept;
+    void enqueueWriter(WriterAwaiter& a) noexcept;
+    void dequeueWriter(WriterAwaiter& a) noexcept;
 
     /**
      * @brief Detaches one queued writer or all queued readers; mutex_ must be held.
@@ -326,16 +132,168 @@ class AsyncReaderWriterLock {
     WriterAwaiter* writers_tail_{ nullptr };
 };
 
-inline void AsyncReaderGuard::release() noexcept
+/**
+ * @brief RAII guard releasing a held read lock on destruction.
+ *
+ * @details
+ * - Exposes the shared guard surface (`unlock()`, `owns_lock()`, `mutex()` and `operator bool`),
+ *   matching std::shared_lock and folly::coro's lock guards.
+ */
+using AsyncReaderGuard = detail::BasicLockGuard<AsyncReaderWriterLock, &AsyncReaderWriterLock::unlockRead>;
+
+/**
+ * @brief RAII guard releasing a held write lock on destruction.
+ *
+ * @details
+ * - Exposes the shared guard surface (`unlock()`, `owns_lock()`, `mutex()` and `operator bool`),
+ *   matching std::unique_lock and folly::coro's lock guards.
+ */
+using AsyncWriterGuard = detail::BasicLockGuard<AsyncReaderWriterLock, &AsyncReaderWriterLock::unlockWrite>;
+
+/**
+ * @brief Awaiter that acquires a read lock and yields an AsyncReaderGuard.
+ */
+class AsyncReaderWriterLock::ReaderAwaiter {
+  public:
+    /**
+     * @brief Binds the awaiter to the lock it will acquire.
+     *
+     * @param lock Lock to acquire for reading.
+     */
+    explicit ReaderAwaiter(AsyncReaderWriterLock& lock) noexcept
+      : lock_(lock)
+    {}
+
+    ReaderAwaiter(const ReaderAwaiter&)            = delete;
+    ReaderAwaiter& operator=(const ReaderAwaiter&) = delete;
+
+    ~ReaderAwaiter() noexcept;
+
+    [[nodiscard]]
+    bool await_ready() const noexcept
+    {
+        return lock_.tryAcquireReader();
+    }
+
+    bool await_suspend(std::coroutine_handle<> h) noexcept
+    {
+        // await_ready() is only an optimistic fast path; the state must be
+        // re-checked under mutex_ here, or a release between the two checks
+        // could be lost and this coroutine would never wake.
+        waiter_ = h;
+        std::lock_guard<std::mutex> lock(lock_.mutex_);
+        if (!lock_.writer_ && !lock_.writers_head_) {
+            ++lock_.readers_;
+            waiter_ = {};
+            return false; // Acquired inline.
+        }
+        lock_.enqueueReader(*this);
+        return true;
+    }
+
+    [[nodiscard]]
+    AsyncReaderGuard await_resume() noexcept
+    {
+        return AsyncReaderGuard{ &lock_ };
+    }
+
+  private:
+    friend class AsyncReaderWriterLock;
+
+    AsyncReaderWriterLock&  lock_;
+    std::coroutine_handle<> waiter_{};
+    /// true after a release granted this reader's slot but before it is
+    /// resumed; distinguishes granted readers from later-queued ones.
+    bool           granted_{ false };
+    ReaderAwaiter* next_{ nullptr };
+    ReaderAwaiter* prev_{ nullptr };
+};
+
+/**
+ * @brief Awaiter that acquires a write lock and yields an AsyncWriterGuard.
+ */
+class AsyncReaderWriterLock::WriterAwaiter {
+  public:
+    /**
+     * @brief Binds the awaiter to the lock it will acquire.
+     *
+     * @param lock Lock to acquire for writing.
+     */
+    explicit WriterAwaiter(AsyncReaderWriterLock& lock) noexcept
+      : lock_(lock)
+    {}
+
+    WriterAwaiter(const WriterAwaiter&)            = delete;
+    WriterAwaiter& operator=(const WriterAwaiter&) = delete;
+
+    ~WriterAwaiter() noexcept
+    {
+        if (waiter_) {
+            std::lock_guard<std::mutex> lock(lock_.mutex_);
+            lock_.dequeueWriter(*this);
+        }
+    }
+
+    [[nodiscard]]
+    bool await_ready() const noexcept
+    {
+        return lock_.tryAcquireWriter();
+    }
+
+    bool await_suspend(std::coroutine_handle<> h) noexcept
+    {
+        // await_ready() is only an optimistic fast path; the state must be
+        // re-checked under mutex_ here, or a release between the two checks
+        // could be lost and this coroutine would never wake.
+        waiter_ = h;
+        std::lock_guard<std::mutex> lock(lock_.mutex_);
+        if (lock_.readers_ == 0 && !lock_.writer_) {
+            lock_.writer_ = true;
+            waiter_       = {};
+            return false; // Acquired inline.
+        }
+        lock_.enqueueWriter(*this);
+        return true;
+    }
+
+    [[nodiscard]]
+    AsyncWriterGuard await_resume() noexcept
+    {
+        return AsyncWriterGuard{ &lock_ };
+    }
+
+  private:
+    friend class AsyncReaderWriterLock;
+
+    AsyncReaderWriterLock&  lock_;
+    std::coroutine_handle<> waiter_{};
+    WriterAwaiter*          next_{ nullptr };
+    WriterAwaiter*          prev_{ nullptr };
+};
+
+inline AsyncReaderWriterLock::ReaderAwaiter AsyncReaderWriterLock::readLock() noexcept
 {
-    lock_->unlockRead();
-    lock_ = nullptr;
+    return ReaderAwaiter{ *this };
 }
 
-inline void AsyncWriterGuard::release() noexcept
+inline AsyncReaderWriterLock::WriterAwaiter AsyncReaderWriterLock::writeLock() noexcept
 {
-    lock_->unlockWrite();
-    lock_ = nullptr;
+    return WriterAwaiter{ *this };
+}
+
+inline AsyncReaderWriterLock::ReaderAwaiter::~ReaderAwaiter() noexcept
+{
+    if (waiter_) {
+        AsyncReaderWriterLock::WakeBatch batch;
+        bool                            wake = false;
+        {
+            std::lock_guard<std::mutex> lock(lock_.mutex_);
+            wake = lock_.dequeueReader(*this, batch);
+        }
+        if (wake) {
+            lock_.resume(batch);
+        }
+    }
 }
 
 inline bool AsyncReaderWriterLock::tryAcquireReader() noexcept
@@ -406,7 +364,7 @@ inline AsyncReaderWriterLock::WakeBatch AsyncReaderWriterLock::takeWaitersLocked
         // Grant every queued reader at once and mark each as granted. They
         // stay in the shared list so the resume loop can pop one at a time
         // and so an abandoned (destroyed) granted reader unregisters itself.
-        batch.wake_readers = true;
+        batch.wake_readers = (readers_head_ != nullptr);
         for (auto* a = readers_head_; a; a = a->next_) {
             a->granted_ = true;
         }
@@ -475,7 +433,7 @@ inline void AsyncReaderWriterLock::enqueueReader(ReaderAwaiter& a) noexcept
     readers_tail_ = &a;
 }
 
-inline void AsyncReaderWriterLock::dequeueReader(ReaderAwaiter& a) noexcept
+inline bool AsyncReaderWriterLock::dequeueReader(ReaderAwaiter& a, WakeBatch& batch) noexcept
 {
     if (a.prev_) {
         a.prev_->next_ = a.next_;
@@ -484,7 +442,7 @@ inline void AsyncReaderWriterLock::dequeueReader(ReaderAwaiter& a) noexcept
         readers_head_ = a.next_;
     }
     else {
-        return;
+        return false;
     }
 
     if (a.next_) {
@@ -494,14 +452,25 @@ inline void AsyncReaderWriterLock::dequeueReader(ReaderAwaiter& a) noexcept
         readers_tail_ = a.prev_;
     }
 
-    if (a.granted_) {
-        --readers_; // Destroyed before resuming; its granted slot is returned.
-    }
-    else {
-        --waiting_readers_;
-    }
     a.prev_ = nullptr;
     a.next_ = nullptr;
+
+    if (a.granted_) {
+        a.granted_ = false;
+        --readers_; // Destroyed before resuming; its granted slot is returned.
+        // A granted reader can be destroyed by the completion of a resumed sibling (a whenAny
+        // winner destroys its still-suspended losers). If that drops the last granted reader,
+        // the lock is free and must be handed to the next waiter just as unlockRead() does;
+        // otherwise a writer that queued after the grant would stay parked with readers_ == 0.
+        if (readers_ == 0 && !writer_) {
+            batch = takeWaitersLocked();
+            return batch.writer != nullptr || batch.wake_readers;
+        }
+        return false;
+    }
+
+    --waiting_readers_;
+    return false;
 }
 
 inline void AsyncReaderWriterLock::enqueueWriter(WriterAwaiter& a) noexcept

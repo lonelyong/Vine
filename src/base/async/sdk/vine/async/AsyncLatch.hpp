@@ -24,6 +24,20 @@ struct LatchState {
     AsyncEvent  done;
 };
 
+/**
+ * @brief Drives wait() with the latch state already copied into the coroutine frame.
+ *
+ * The public member is a plain forwarder: its state copy happens at call time, before the task
+ * is returned, so destroying the latch before the task is awaited is safe.
+ *
+ * @param state Shared latch state kept alive by the coroutine frame.
+ * @return A task completing when the latch releases.
+ */
+inline Task<void> waitOnLatch(std::shared_ptr<LatchState> state)
+{
+    co_await state->done;
+}
+
 } // namespace detail
 
 /**
@@ -68,20 +82,21 @@ class AsyncLatch {
      */
     void countDown(std::size_t n = 1)
     {
+        // Hold the state from entry: the last waiter released inside set() may destroy the latch
+        // object before this call returns, and the state must stay alive for the whole call.
+        auto state = state_;
+
         bool ready = false;
         {
-            std::lock_guard<std::mutex> lock(state_->mutex);
-            if (n > state_->count) {
-                n = state_->count;
+            std::lock_guard<std::mutex> lock(state->mutex);
+            const bool was_pending = state->count != 0;
+            if (n > state->count) {
+                n = state->count;
             }
-            state_->count -= n;
-            ready = (state_->count == 0);
+            state->count -= n;
+            ready = was_pending && state->count == 0;
         }
         if (ready) {
-            // The latch itself may be destroyed by the last waiter released inside set(), so the state is held here for
-            // the duration of the call: the waiters keep their own reference while they wait, and this one covers the
-            // resume loop that ends their waits.
-            auto state = state_;
             state->done.set();
         }
     }
@@ -101,13 +116,15 @@ class AsyncLatch {
     /**
      * @brief Awaits until the count reaches zero.
      *
+     * The returned task keeps the latch state alive, so the latch object may be destroyed before
+     * the task is awaited.
+     *
      * @return A task completing when the latch releases.
      */
     [[nodiscard]]
     Task<void> wait()
     {
-        auto state = state_; // Keep the latch alive while awaiting.
-        co_await state->done;
+        return detail::waitOnLatch(state_);
     }
 
   private:

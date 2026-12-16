@@ -59,17 +59,42 @@ struct SharedTaskState {
 };
 
 /**
- * @brief Drives a SharedTask's source task once and publishes the outcome.
- *
- * Runs as a DetachedTask so it survives its own suspensions. On completion it
- * caches the result (or exception) in the shared state and resumes every
- * waiter. The caller must not hold the state mutex when spawning this.
+ * @brief Marks the shared task completed and resumes every registered waiter.
  *
  * Waiters are popped and resumed one at a time, never holding a handle across
  * a resume: a resumed waiter whose completion destroys a still-suspended
  * sibling (e.g. a whenAny winner destroying the losers) unregisters itself, so
  * the next iteration simply does not find it. Swapping the whole list out
  * first would resume a destroyed frame instead.
+ *
+ * @param state Shared state whose waiters are drained.
+ */
+template <typename T>
+void resumeSharedWaiters(const std::shared_ptr<SharedTaskState<T>>& state)
+{
+    for (;;) {
+        std::coroutine_handle<> h;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            // Published before the first resume: a waiter resumed below may
+            // re-enter (await the SharedTask again) and must see it completed.
+            state->completed = true;
+            if (state->waiters.empty()) {
+                break;
+            }
+            h = state->waiters.back();
+            state->waiters.pop_back();
+        }
+        h.resume(); // Resume outside the lock.
+    }
+}
+
+/**
+ * @brief Drives a SharedTask's source task once and publishes the outcome.
+ *
+ * Runs as a DetachedTask so it survives its own suspensions. On completion it
+ * caches the result (or exception) in the shared state and resumes every
+ * waiter. The caller must not hold the state mutex when spawning this.
  */
 template <typename T>
 DetachedTask runShared(std::shared_ptr<SharedTaskState<T>> state)
@@ -97,21 +122,7 @@ DetachedTask runShared(std::shared_ptr<SharedTaskState<T>> state)
         state->exception = std::current_exception();
     }
 
-    for (;;) {
-        std::coroutine_handle<> h;
-        {
-            std::lock_guard<std::mutex> lock(state->mutex);
-            // Published before the first resume: a waiter resumed below may
-            // re-enter (await the SharedTask again) and must see it completed.
-            state->completed = true;
-            if (state->waiters.empty()) {
-                break;
-            }
-            h = state->waiters.back();
-            state->waiters.pop_back();
-        }
-        h.resume(); // Resume outside the lock.
-    }
+    resumeSharedWaiters(state);
 }
 
 /**
@@ -165,6 +176,7 @@ class SharedTaskAwaiter {
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
             if (state_->completed) {
+                handle_ = {};
                 return false;
             }
             if (!state_->started) {
@@ -173,10 +185,30 @@ class SharedTaskAwaiter {
             }
         }
         if (should_start) {
-            detail::runShared(state_);
+            try {
+                detail::runShared(state_);
+            }
+            catch (...) {
+                // Spawning the detached driver failed (its frame could not be allocated). Another
+                // awaiter may have registered while this thread was starting, so publish the failure
+                // to the shared state and wake those waiters before rethrowing to the starter;
+                // resetting `started` alone would strand a concurrently parked waiter with nobody
+                // left to run the source.
+                auto exception = std::current_exception();
+                {
+                    std::lock_guard<std::mutex> lock(state_->mutex);
+                    state_->exception = std::move(exception);
+                    state_->completed = true;
+                    state_->started   = false;
+                }
+                handle_ = {};
+                detail::resumeSharedWaiters(state_);
+                throw;
+            }
         }
         std::lock_guard<std::mutex> lock(state_->mutex);
         if (state_->completed) {
+            handle_ = {};
             return false; // Completed during spawn; resume inline.
         }
         state_->waiters.push_back(h);
@@ -275,6 +307,8 @@ class SharedTask {
      *   normal path from paying for the exception.
      * - The reference points into the cached state and is valid while this SharedTask is alive;
      *   a copy of the result has to be made before the last SharedTask handle goes away.
+     * - Unlike Task::result(), this only reads the cache: it never starts the source and never
+     *   blocks (before completion it throws std::logic_error instead).
      *
      * @return The shared result (const reference), valid as long as a SharedTask for this
      *         computation is alive.

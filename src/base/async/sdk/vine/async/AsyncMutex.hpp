@@ -7,6 +7,8 @@
 #include <mutex>
 #include <utility>
 
+#include "detail/LockGuard.hpp"
+
 VN_ASYNC_NS_BEGIN
 
 /**
@@ -16,6 +18,11 @@ VN_ASYNC_NS_BEGIN
  * resumed in FIFO order. Thread-safe: the locked flag and waiter queue are
  * guarded by an internal mutex, and resumed waiters run on the thread that
  * released the mutex.
+ *
+ * `lock()` is the manual-std-style acquisition and requires a matching
+ * `unlock()`; `scopedLock()` is the same acquisition that yields an
+ * `AsyncLockGuard` and is the default choice for coroutine code. Both return
+ * direct awaiters tied to this mutex; neither allocates a coroutine frame.
  *
  * Lifetime: the mutex must outlive every coroutine waiting on it and every
  * guard obtained from it. An abandoned wait (the awaiting coroutine is
@@ -86,7 +93,7 @@ class AsyncMutex {
     };
 
     /**
-     * @brief Returns an awaiter that acquires the mutex.
+     * @brief Returns an awaiter that acquires the mutex without creating a guard.
      *
      * @return An awaiter; co_await it to hold the lock until unlock().
      */
@@ -95,6 +102,25 @@ class AsyncMutex {
     {
         return LockAwaiter{ *this };
     }
+
+    /**
+     * @brief Awaiter that acquires the mutex and yields an AsyncLockGuard.
+     *
+     * @details
+     * - Returned by `scopedLock()`. It behaves like `LockAwaiter` while waiting and turns
+     *   the acquired lock into an RAII guard in `await_resume()`.
+     */
+    class ScopedLockAwaiter;
+
+    /**
+     * @brief Returns an awaiter that acquires the mutex and yields an AsyncLockGuard.
+     *
+     * Usage: auto guard = co_await mutex.scopedLock();
+     *
+     * @return A direct awaiter producing an AsyncLockGuard; the mutex must outlive the guard.
+     */
+    [[nodiscard]]
+    ScopedLockAwaiter scopedLock() noexcept;
 
     /**
      * @brief Releases the mutex, resuming the next waiter if any.
@@ -120,95 +146,29 @@ class AsyncMutex {
 
 /**
  * @brief RAII guard that unlocks an AsyncMutex on destruction.
- */
-class AsyncLockGuard {
-  public:
-    AsyncLockGuard() noexcept = default;
-
-    explicit AsyncLockGuard(AsyncMutex* mutex) noexcept
-      : mutex_(mutex)
-    {}
-
-    /**
-     * @brief Transfers ownership of the held lock; the source guard becomes empty.
-     */
-    AsyncLockGuard(AsyncLockGuard&& other) noexcept
-      : mutex_(std::exchange(other.mutex_, nullptr))
-    {}
-
-    AsyncLockGuard& operator=(AsyncLockGuard&& other) noexcept
-    {
-        if (this != &other) {
-            unlock();
-            mutex_ = std::exchange(other.mutex_, nullptr);
-        }
-        return *this;
-    }
-
-    ~AsyncLockGuard()
-    {
-        unlock();
-    }
-
-    AsyncLockGuard(const AsyncLockGuard&)            = delete;
-    AsyncLockGuard& operator=(const AsyncLockGuard&) = delete;
-
-    /**
-     * @brief Releases the lock early; the guard becomes empty.
-     */
-    void unlock() noexcept
-    {
-        if (mutex_) {
-            mutex_->unlock();
-            mutex_ = nullptr;
-        }
-    }
-
-    /**
-     * @brief Returns whether the guard still holds the lock.
-     *
-     * @return true if the lock has not been released.
-     */
-    [[nodiscard]]
-    bool owns_lock() const noexcept
-    {
-        return mutex_ != nullptr;
-    }
-
-    /**
-     * @brief Returns the mutex this guard unlocks, or null when it holds none.
-     *
-     * @details
-     * - Exists for operations that have to release and re-acquire the lock around a wait
-     *   (AsyncConditionVariable::wait(AsyncLockGuard&)): the guard is emptied while the wait
-     *   runs, then re-armed with the same mutex when it resumes.
-     *
-     * @return The guarded mutex, or null when the guard is empty.
-     */
-    [[nodiscard]]
-    AsyncMutex* mutex() const noexcept
-    {
-        return mutex_;
-    }
-
-  private:
-    AsyncMutex* mutex_{ nullptr };
-};
-
-/**
- * @brief Awaiter that acquires the mutex and yields an AsyncLockGuard.
  *
- * Usage: auto guard = co_await lockAsync(mutex);
+ * @details
+ * - Exposes the shared guard surface (`unlock()`, `owns_lock()`, `mutex()` and `operator bool`),
+ *   matching std::unique_lock and folly::coro's lock guards.
+ * - Obtained from `AsyncMutex::scopedLock()`; `mutex()` returns the guarded mutex so a
+ *   condition wait can empty and re-arm the guard.
  */
-class AsyncLockGuardAwaiter {
+using AsyncLockGuard = detail::BasicLockGuard<AsyncMutex, &AsyncMutex::unlock>;
+
+class AsyncMutex::ScopedLockAwaiter {
   public:
-    explicit AsyncLockGuardAwaiter(AsyncMutex& mutex) noexcept
+    /**
+     * @brief Binds the awaiter to the mutex it will acquire.
+     *
+     * @param mutex Mutex to acquire when awaited.
+     */
+    explicit ScopedLockAwaiter(AsyncMutex& mutex) noexcept
       : mutex_(mutex)
       , lock_(mutex)
     {}
 
-    AsyncLockGuardAwaiter(const AsyncLockGuardAwaiter&)            = delete;
-    AsyncLockGuardAwaiter& operator=(const AsyncLockGuardAwaiter&) = delete;
+    ScopedLockAwaiter(const ScopedLockAwaiter&)            = delete;
+    ScopedLockAwaiter& operator=(const ScopedLockAwaiter&) = delete;
 
     [[nodiscard]]
     bool await_ready() const noexcept
@@ -221,25 +181,22 @@ class AsyncLockGuardAwaiter {
         return lock_.await_suspend(h);
     }
 
+    [[nodiscard]]
     AsyncLockGuard await_resume() noexcept
     {
         return AsyncLockGuard{ &mutex_ };
     }
 
   private:
-    AsyncMutex&             mutex_;
-    AsyncMutex::LockAwaiter lock_;
+    /// Mutex handed to the returned guard; kept alive by the await expression's contract.
+    AsyncMutex& mutex_;
+    /// Manual acquisition state (queue registration and unregister-on-destruction).
+    LockAwaiter lock_;
 };
 
-/**
- * @brief Awaits the mutex and yields an AsyncLockGuard on success.
- *
- * @param mutex Mutex to acquire.
- * @return An awaiter producing an AsyncLockGuard.
- */
-inline AsyncLockGuardAwaiter lockAsync(AsyncMutex& mutex)
+inline AsyncMutex::ScopedLockAwaiter AsyncMutex::scopedLock() noexcept
 {
-    return AsyncLockGuardAwaiter{ mutex };
+    return ScopedLockAwaiter{ *this };
 }
 
 inline bool AsyncMutex::tryAcquireLocked() noexcept
@@ -305,7 +262,7 @@ inline void AsyncMutex::unlock() noexcept
         }
     }
     if (popped) {
-        auto h          = popped->waiter_;
+        auto h         = popped->waiter_;
         popped->waiter_ = {}; // ownership transfers to the waiter
         h.resume();
     }

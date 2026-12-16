@@ -346,6 +346,7 @@ class QueuePopAwaiter {
         handle_ = h;
         std::lock_guard<std::mutex> lock(state_->mutex);
         if (!state_->items.empty() || state_->closed) {
+            handle_ = {};
             return false;
         }
         state_->poppers.push_back(h);
@@ -363,6 +364,7 @@ class QueuePopAwaiter {
      *   not from here, where the peer's completion could destroy this still-running coroutine.
      *
      * @return The value, or nullopt when there was nothing to take and the caller must re-await.
+     * @throws std::runtime_error when the queue is closed and empty.
      */
     std::optional<T> await_resume()
     {
@@ -472,12 +474,14 @@ class QueuePushAwaiter {
         handle_ = h;
         std::lock_guard<std::mutex> lock(state_->mutex);
         if (state_->closed) {
+            handle_ = {};
             return false; // await_resume() reports the closed queue.
         }
         if (state_->capacity == 0 || state_->items.size() < state_->capacity) {
             detail::enqueueLocked(state_, std::move(value_));
             enqueued_  = true;
             woke_peer_ = !state_->poppers.empty();
+            handle_    = {};
             return false; // Enqueued under the lock; nothing left to wait for.
         }
         state_->pushers.push_back(h);
@@ -494,6 +498,7 @@ class QueuePushAwaiter {
      *   in await_suspend().
      *
      * @return true when this push is finished, false when it has to be awaited again.
+     * @throws std::runtime_error when the queue is closed.
      */
     bool await_resume()
     {
@@ -506,7 +511,7 @@ class QueuePushAwaiter {
             {
                 std::lock_guard<std::mutex> lock(state_->mutex);
                 if (state_->closed) {
-                    throw std::logic_error("async::AsyncQueue: push on closed queue");
+                    throw std::runtime_error("async::AsyncQueue: push on closed queue");
                 }
                 detail::enqueueLocked(state_, std::move(value_));
                 enqueued_  = true;
@@ -520,7 +525,7 @@ class QueuePushAwaiter {
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
             if (state_->closed) {
-                throw std::logic_error("async::AsyncQueue: push on closed queue");
+                throw std::runtime_error("async::AsyncQueue: push on closed queue");
             }
         }
         return false;
@@ -549,17 +554,73 @@ class QueuePushAwaiter {
     bool woke_peer_{ false };
 };
 
+/**
+ * @brief Drives push() after the queue's shared state has been captured.
+ *
+ * Taking the state by value makes the returned task keep the queue's state alive even if the
+ * AsyncQueue object is destroyed before or while the task is awaited.
+ *
+ * @tparam T Element type.
+ * @param state Shared queue state kept alive by the coroutine frame.
+ * @param value Value to enqueue; moved into the queue.
+ * @return A task completing once the value is enqueued.
+ */
+template <typename T>
+Task<void> pushWithState(std::shared_ptr<AsyncQueueState<T>> state, T value)
+{
+    // Re-awaited on a spurious wake-up (a slot that was free again was taken by another
+    // pusher); the awaiter claims the slot under the lock each time.
+    QueuePushAwaiter<T> awaiter{ state, std::move(value) };
+    while (!co_await awaiter) {
+    }
+    if (awaiter.wokePeer()) {
+        // Hand the item to a waiting consumer and stay suspended until it has had its turn:
+        // a consumer that wins a whenAny destroys its losers, and this coroutine has to be
+        // suspended - a legal destruction point - when that happens.
+        co_await WakePeerAndContinue<T>{ state, PeerKind::Poppers };
+    }
+}
+
+/**
+ * @brief Drives pop() after the queue's shared state has been captured.
+ *
+ * @tparam T Element type.
+ * @param state Shared queue state kept alive by the coroutine frame.
+ * @return A task yielding the next value.
+ */
+template <typename T>
+Task<T> popWithState(std::shared_ptr<AsyncQueueState<T>> state)
+{
+    // Re-awaited on a spurious wake-up (another consumer took the item first).
+    QueuePopAwaiter<T> awaiter{ state };
+    for (;;) {
+        std::optional<T> value = co_await awaiter;
+        if (value) {
+            if (awaiter.wokePeer()) {
+                // Free a bounded producer's slot and stay suspended until it has had its turn:
+                // a producer that wins a whenAny destroys its losers, and this coroutine has to
+                // be suspended - a legal destruction point - when that happens. A destroyed
+                // pop has already taken its value; Destroy discards it with the task.
+                co_await WakePeerAndContinue<T>{ state, PeerKind::Pushers };
+            }
+            co_return std::move(*value);
+        }
+    }
+}
+
 } // namespace detail
 
 /**
  * @brief Thread-safe async producer-consumer queue.
  *
- * push() enqueues a value (the returned task must be awaited or discarded);
- * pop() suspends until a value is available. With a non-zero capacity the
- * queue is bounded and push() suspends when full until a popper frees room.
- * close() stops further pushes; poppers of a closed, empty queue throw
+ * push() enqueues a value when the returned task runs, and pop() suspends until
+ * a value is available; both are lazy tasks and must be awaited (a dropped Task
+ * runs nothing). With a non-zero capacity the queue is bounded and push()
+ * suspends when full until a popper frees room. close() stops further pushes;
+ * pushing on a closed queue and popping from a closed, empty queue throw
  * std::runtime_error, while remaining items can still be drained. Multiple
- * producers and consumers are supported.
+ * producers and consumers are supported. A push()/pop() task keeps the shared
+ * state alive, so the AsyncQueue object may be destroyed before it is awaited.
  *
  * A non-zero capacity is an exact bound: the room is claimed under the same lock
  * that enqueues, so concurrent pushers cannot overfill the queue.
@@ -604,22 +665,12 @@ class AsyncQueue {
      * @brief Enqueues a value, suspending when a bounded queue is full.
      *
      * @param value Value to enqueue; moved into the queue.
-     * @return A task completing once the value is enqueued.
+     * @return A task completing once the value is enqueued; throws std::runtime_error on a closed queue.
      */
     [[nodiscard]]
     Task<void> push(T value)
     {
-        // Re-awaited on a spurious wake-up (a slot that was free again was taken by another
-        // pusher); the awaiter claims the slot under the lock each time.
-        detail::QueuePushAwaiter<T> awaiter{ state_, std::move(value) };
-        while (!co_await awaiter) {
-        }
-        if (awaiter.wokePeer()) {
-            // Hand the item to a waiting consumer and stay suspended until it has had its turn:
-            // a consumer that wins a whenAny destroys its losers, and this coroutine has to be
-            // suspended - a legal destruction point - when that happens.
-            co_await detail::WakePeerAndContinue<T>{ state_, detail::PeerKind::Poppers };
-        }
+        return detail::pushWithState(state_, std::move(value));
     }
 
     /**
@@ -652,26 +703,12 @@ class AsyncQueue {
     /**
      * @brief Removes and returns the next value, suspending if empty.
      *
-     * @return A task yielding the next value; throws if closed and empty.
+     * @return A task yielding the next value; throws std::runtime_error if closed and empty.
      */
     [[nodiscard]]
     Task<T> pop()
     {
-        // Re-awaited on a spurious wake-up (another consumer took the item first).
-        detail::QueuePopAwaiter<T> awaiter{ state_ };
-        for (;;) {
-            std::optional<T> value = co_await awaiter;
-            if (value) {
-                if (awaiter.wokePeer()) {
-                    // Free a bounded producer's slot and stay suspended until it has had its turn:
-                    // a producer that wins a whenAny destroys its losers, and this coroutine has to
-                    // be suspended - a legal destruction point - when that happens. A destroyed
-                    // pop has already taken its value; Destroy discards it with the task.
-                    co_await detail::WakePeerAndContinue<T>{ state_, detail::PeerKind::Pushers };
-                }
-                co_return std::move(*value);
-            }
-        }
+        return detail::popWithState(state_);
     }
 
     /**

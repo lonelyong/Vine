@@ -11,9 +11,16 @@ VN_ASYNC_NS_BEGIN
 /**
  * @brief Counting semaphore that can be awaited from a coroutine.
  *
- * co_await semaphore.acquire() suspends until a permit is available. When a
- * permit is released, the next waiter is resumed on the thread that called
- * release(). Thread-safe.
+ * co_await semaphore.acquire() suspends until a permit is available. Waiters
+ * are served in FIFO order: when a permit is released, the next waiter is
+ * resumed on the thread that called release(), and a new acquirer (including
+ * try_acquire()) does not barge ahead of a queued waiter. Thread-safe.
+ *
+ * Lifetime: the semaphore must outlive every coroutine waiting on it and every
+ * release() that resumes one; the waiter queue is intrusive (nodes live in the
+ * awaiting coroutine frames) and release() accesses the semaphore again after
+ * each resumed waiter returns. An abandoned wait is safe: the awaiter
+ * unregisters itself.
  */
 class AsyncSemaphore {
   public:
@@ -29,7 +36,12 @@ class AsyncSemaphore {
     /**
      * @brief Consumes a permit without suspending.
      *
-     * @return true if a permit was consumed, false if none is available.
+     * @details
+     * - A queued waiter is served first: while waiters are parked this reports false even if a
+     *   permit was just released for one of them (the FIFO policy of tokio::sync::Semaphore; a
+     *   count-only std::counting_semaphore allows barging).
+     *
+     * @return true if a permit was consumed, false if none is available or waiters are queued.
      */
     [[nodiscard]]
     bool try_acquire() noexcept;
@@ -99,7 +111,7 @@ class AsyncSemaphore {
 inline bool AsyncSemaphore::try_acquire() noexcept
 {
     std::lock_guard lock(mutex_);
-    if (count_ > 0) {
+    if (count_ > 0 && head_ == nullptr) {
         --count_;
         return true;
     }
@@ -110,7 +122,7 @@ inline bool AsyncSemaphore::AcquireAwaiter::await_suspend(std::coroutine_handle<
 {
     waiter_ = h;
     std::lock_guard lock(semaphore_.mutex_);
-    if (semaphore_.count_ > 0) {
+    if (semaphore_.head_ == nullptr && semaphore_.count_ > 0) {
         --semaphore_.count_;
         waiter_ = {};
         return false; // do not suspend
@@ -141,9 +153,10 @@ inline void AsyncSemaphore::release(std::ptrdiff_t n) noexcept
     // Grant and resume waiters one at a time, popping from the shared list
     // under the lock, so a resumed waiter whose completion destroys a still-
     // suspended sibling (e.g. a whenAny winner) never leaves a stale handle:
-    // the destroyed sibling unregisters itself and is simply not popped. A
-    // concurrent fast-path acquirer may take a permit between iterations; the
-    // permit count stays exact, so no permit is lost or double-granted.
+    // the destroyed sibling unregisters itself and is simply not popped. New
+    // acquirers queue while a waiter is parked (try_acquire and await_suspend
+    // check head_ == nullptr), so a released permit reaches the queue before a
+    // fast path can take it; permits left after the queue drains stay in count_.
     for (;;) {
         std::coroutine_handle<> h;
         {

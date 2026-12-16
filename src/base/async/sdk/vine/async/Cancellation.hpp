@@ -40,7 +40,9 @@ class TaskCancelledException : public vn::Exception {
  *   is freed; a child running its own code on another thread is not, and freeing it there is
  *   undefined. `runOn` / `run` keep a callable's child parked while the work runs on a worker;
  *   a coroutine that hopped with `scheduleOn` and then kept working is the caller's to guard
- *   (`../design/async-design.md` 2.10).
+ *   (`../design/async-design.md` 2.10). In `Scope::join`, `Destroy` names the default wait
+ *   abandonment instead: the join task returns without waiting and the self-owned children keep
+ *   running (`Scope.hpp`).
  * - StopAndWait: the children are asked to stop through the environment token they were handed,
  *   and the composition stays parked until every one of them has finished. This is what Trio
  *   nurseries, Kotlin's coroutineScope and P2300/asio request_stop do, and it is what C#'s
@@ -85,6 +87,7 @@ inline void throwIfCancelled(const CancellationToken& token)
  * @param token Cancellation token handed to the task as its environment.
  * @param task Task to run; handed over, so it must not be awaited anywhere else.
  * @return A task that completes as task does, or throws TaskCancelledException.
+ * @note withStopToken() is the same injection without the already-cancelled pre-check.
  */
 template <typename T>
 [[nodiscard]]

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <coroutine>
+#include <cstdint>
 #include <deque>
 #include <map>
 #include <memory>
@@ -28,10 +29,11 @@ namespace detail
  * @brief One pending wake-up in the shared timer service.
  *
  * Owned by the awaiter; the service keeps only a weak reference, so a timer
- * can never outlive the frame waiting on it. scheduled/settled/aborted are
- * guarded by the service mutex: `scheduled` publishes the node into the
- * deadline queue, `aborted` records a token cancellation that arrived while
- * arming, and `settled` is the claim deciding who may resume the continuation.
+ * can never outlive the frame waiting on it. Every flag and `id` is guarded by
+ * the service mutex: `scheduled` publishes the node into the deadline queue,
+ * `aborted` records a token cancellation that arrived while arming, `settled`
+ * is the claim deciding who may resume the continuation, and `in_timers` /
+ * `id` locate the node's map entry so `cancel()` can erase it immediately.
  */
 struct TimerNode {
     std::chrono::steady_clock::time_point deadline{};
@@ -48,6 +50,12 @@ struct TimerNode {
 
     /// true while the node sits in the service's early-wake queue.
     bool queued{ false };
+
+    /// Key under which the node sits in the service's deadline map while `in_timers` is true.
+    std::uint64_t id{ 0 };
+
+    /// true while the node's entry is still in the deadline map; cancel() erases it.
+    bool in_timers{ false };
 };
 
 /**
@@ -75,8 +83,8 @@ struct PostedWake {
  * waits exactly until the earliest deadline (no polling slices), and a token
  * cancellation wakes its waiter at once - on the timer thread, never in the
  * cancelling thread's stack. The service owns no coroutine state: nodes are
- * weak references, so a node whose awaiter is gone is simply dropped when its
- * deadline is reached.
+ * weak references, so a node whose awaiter is gone is simply dropped - at once
+ * when its awaiter cancels it, or at its deadline otherwise.
  *
  * Lifetime: the instance is intentionally never destroyed. It owns a
  * process-wide thread, and any static-destruction order would either join that
@@ -117,9 +125,9 @@ class TimerService {
     void requestAbort(const std::shared_ptr<TimerNode>& node) noexcept;
 
     /**
-     * @brief Abandons a wait without resuming it (its frame is going away).
+     * @brief Abandons a wait without resuming it (its frame is going away) and drops its deadline entry.
      *
-     * @param node Node to abandon; ignored when it was already claimed.
+     * @param node Node to abandon; a no-op when it was already claimed.
      */
     void cancel(const std::shared_ptr<TimerNode>& node) noexcept;
 
@@ -158,8 +166,12 @@ class TimerService {
     std::mutex              mutex_;
     std::condition_variable cv_;
 
-    /// Pending deadlines, earliest first; entries whose owner is gone expire here.
-    std::multimap<std::chrono::steady_clock::time_point, std::weak_ptr<TimerNode>> timers_;
+    /// Pending deadlines, earliest first, keyed by (deadline, id) so a cancelled or early-woken
+    /// timer is erased at once instead of lingering in the map until its original deadline.
+    std::map<std::pair<std::chrono::steady_clock::time_point, std::uint64_t>, std::weak_ptr<TimerNode>> timers_;
+
+    /// Next timer id; guards uniqueness of the map key. Guarded by mutex_.
+    std::uint64_t next_timer_id_{ 0 };
 
     /// Waits whose token was cancelled, to be resumed by the timer thread.
     std::deque<std::weak_ptr<TimerNode>> early_;
@@ -190,8 +202,10 @@ inline bool TimerService::schedule(const std::shared_ptr<TimerNode>& node)
     if (node->aborted) {
         return false; // Cancelled while arming: never schedule a dead wait.
     }
+    node->id = ++next_timer_id_;
+    timers_.emplace(std::make_pair(node->deadline, node->id), node);
     node->scheduled = true;
-    timers_.emplace(node->deadline, node);
+    node->in_timers = true;
     ensureWorkerLocked();
     // The new deadline may be earlier than the one the worker waits for.
     cv_.notify_all();
@@ -220,7 +234,11 @@ inline void TimerService::requestAbort(const std::shared_ptr<TimerNode>& node) n
 inline void TimerService::cancel(const std::shared_ptr<TimerNode>& node) noexcept
 {
     std::lock_guard lock(mutex_);
-    node->settled = true; // Its entry expires at the deadline, without a resume.
+    node->settled = true; // Never resumed; dropping its map entry also stops it from waiting out the deadline.
+    if (node->in_timers) {
+        timers_.erase(std::make_pair(node->deadline, node->id));
+        node->in_timers = false;
+    }
 }
 
 /**
@@ -285,9 +303,15 @@ inline void TimerService::run() noexcept
             early_.pop_front();
 
             std::coroutine_handle<> continuation{};
-            if (node && !node->settled) {
-                node->settled = true;
-                continuation  = node->continuation;
+            if (node) {
+                if (!node->settled) {
+                    node->settled = true;
+                    continuation  = node->continuation;
+                }
+                if (node->in_timers) {
+                    timers_.erase(std::make_pair(node->deadline, node->id));
+                    node->in_timers = false;
+                }
             }
             if (continuation) {
                 lock.unlock();
@@ -302,10 +326,13 @@ inline void TimerService::run() noexcept
             continue;
         }
 
-        if (timers_.begin()->first > std::chrono::steady_clock::now()) {
+        // Copy the deadline before releasing the lock: another thread may cancel it while the
+        // thread waits, erasing the map entry the wait_until reference pointed at.
+        const auto next_deadline = timers_.begin()->first.first;
+        if (next_deadline > std::chrono::steady_clock::now()) {
             // Sleep exactly until the earliest deadline; schedule() and
             // requestAbort() notify when the queue changes.
-            cv_.wait_until(lock, timers_.begin()->first);
+            cv_.wait_until(lock, next_deadline);
             continue;
         }
 
@@ -317,9 +344,12 @@ inline void TimerService::run() noexcept
         timers_.erase(it);
 
         std::coroutine_handle<> continuation{};
-        if (node && !node->settled) {
-            node->settled = true;
-            continuation  = node->continuation;
+        if (node) {
+            node->in_timers = false;
+            if (!node->settled) {
+                node->settled = true;
+                continuation  = node->continuation;
+            }
         }
 
         if (continuation) {

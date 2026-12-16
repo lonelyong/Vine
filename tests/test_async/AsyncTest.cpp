@@ -284,8 +284,18 @@ async::Task<void> reportIfReleased(async::AsyncEvent& release, std::atomic<bool>
 
 async::Task<void> lockGuardRelease(async::AsyncMutex& mutex)
 {
-    auto guard = co_await async::lockAsync(mutex);
+    auto guard = co_await mutex.scopedLock();
     (void)guard;
+    co_return;
+}
+
+async::Task<void> scopedLockProbe(async::AsyncMutex& mutex, bool& owns, bool& same_mutex, bool& cleared)
+{
+    auto guard = co_await mutex.scopedLock();
+    owns       = guard.owns_lock() && static_cast<bool>(guard);
+    same_mutex = guard.mutex() == &mutex;
+    guard.unlock();
+    cleared = !guard.owns_lock() && !static_cast<bool>(guard) && guard.mutex() == nullptr;
     co_return;
 }
 
@@ -322,6 +332,21 @@ async::DetachedTask semAcquireSet(async::AsyncSemaphore& sem, bool& acquired)
 {
     co_await sem.acquire();
     acquired = true;
+}
+
+async::Task<void> semTryAcquireThenSignal(async::AsyncSemaphore& sem,
+                                          std::shared_ptr<std::atomic<bool>> took,
+                                          std::shared_ptr<std::atomic<bool>> done)
+{
+    co_await sem.acquire();
+    took->store(sem.try_acquire(), std::memory_order_release);
+    done->store(true, std::memory_order_release);
+}
+
+async::Task<void> semAcquireOnly(async::AsyncSemaphore& sem, std::shared_ptr<std::atomic<bool>> done)
+{
+    co_await sem.acquire();
+    done->store(true, std::memory_order_release);
 }
 
 async::Task<void> resumeOnPoolTask(async::ThreadPoolScheduler& scheduler, bool& ran)
@@ -586,6 +611,20 @@ async::Task<void> rwWriterLockUnlock(async::AsyncReaderWriterLock& lock)
     co_return;
 }
 
+async::Task<void> rwGuardProbe(async::AsyncReaderWriterLock& lock, bool& reader_guard, bool& writer_guard, bool& reacquired)
+{
+    auto reader = co_await lock.readLock();
+    reader_guard = reader.owns_lock() && static_cast<bool>(reader) && reader.mutex() == &lock;
+    reader.unlock();
+
+    auto writer = co_await lock.writeLock();
+    writer_guard = writer.owns_lock() && static_cast<bool>(writer) && writer.mutex() == &lock;
+    writer.unlock();
+
+    auto again  = co_await lock.readLock();
+    reacquired = again.owns_lock();
+}
+
 async::DetachedTask cvWaiterDetached(async::AsyncMutex& mutex, async::AsyncConditionVariable& cv, bool& woken)
 {
     co_await mutex.lock();
@@ -822,6 +861,50 @@ async::Task<void> rwReaderMakeAny(async::AsyncReaderWriterLock& lock, std::atomi
     co_await async::whenAny(std::move(tasks));
 }
 
+async::Task<void> rwReadTripWriter(async::AsyncReaderWriterLock& lock, std::shared_ptr<async::AsyncEvent> writer_trigger)
+{
+    auto guard = co_await lock.readLock();
+    (void)guard;
+    writer_trigger->set();
+}
+
+async::Task<void> rwReadReturn(async::AsyncReaderWriterLock& lock)
+{
+    auto guard = co_await lock.readLock();
+    (void)guard;
+}
+
+async::DetachedTask rwRaceReadersThenRelease(async::AsyncReaderWriterLock& lock, std::shared_ptr<async::AsyncEvent> writer_trigger)
+{
+    co_await async::whenAny(rwReadTripWriter(lock, writer_trigger), rwReadReturn(lock));
+}
+
+async::DetachedTask rwWriterWaitForTrigger(async::AsyncReaderWriterLock& lock,
+                                           std::shared_ptr<async::AsyncEvent> writer_trigger,
+                                           std::shared_ptr<std::atomic<bool>> writer_acquired)
+{
+    co_await *writer_trigger;
+    auto guard = co_await lock.writeLock();
+    (void)guard;
+    writer_acquired->store(true, std::memory_order_release);
+}
+
+async::Task<void> rwGrantedReaderHandsOffScenario(async::AsyncReaderWriterLock& lock,
+                                                  std::shared_ptr<async::AsyncEvent> writer_trigger,
+                                                  std::shared_ptr<std::atomic<bool>> writer_acquired)
+{
+    auto writer_guard = co_await lock.writeLock();
+    (void)writer_guard;
+
+    // Both readers queue behind the writer. Their whenAny owns both; the first one to resume (B)
+    // trips the writer waiter while still holding its read lock, then releases and wins the
+    // composition, which destroys the still-suspended granted sibling C.
+    rwRaceReadersThenRelease(lock, writer_trigger);
+    rwWriterWaitForTrigger(lock, writer_trigger, writer_acquired);
+
+    co_return; // destroying writer_guard grants B and C and triggers the cascade
+}
+
 async::Task<void> tcsLoser(async::TaskCompletionSource<int>& tcs, std::atomic<int>& registered, std::atomic<int>& completed)
 {
     ++registered;
@@ -876,7 +959,7 @@ cancellationProbe(std::vector<async::AnyTask> tasks, CancellationToken token, st
         // token, so under the default StopAndWait the composition would wait for that child forever
         // (the price pinned by WhenAllStopAndWaitIsHeldByAChildThatIgnoresTheToken). This probe is
         // about where the cancellation is observed, not about the policy.
-        co_await async::whenAll(std::move(tasks), token, async::CancelPolicy::Destroy);
+        co_await async::whenAll(async::WhenOptions{ .token = token, .policy = async::CancelPolicy::Destroy }, std::move(tasks));
     }
     catch (const async::TaskCancelledException&) {
         wake_thread = std::this_thread::get_id();
@@ -973,18 +1056,29 @@ async::Task<int> sleepThenAnswer(std::chrono::milliseconds delay)
 template <typename Fn>
 bool runBoundedly(Fn fn, std::chrono::milliseconds timeout = std::chrono::seconds(5))
 {
-    std::atomic<bool> finished{ false };
-    std::thread       worker([&] {
-        fn();
-        finished.store(true);
+    struct State {
+        explicit State(Fn f)
+          : fn(std::move(f))
+        {}
+
+        Fn                fn;
+        std::atomic<bool> finished{ false };
+    };
+
+    // Keep the callable and the completion flag in the shared state the worker owns: on the
+    // timeout path the worker is detached and must not touch runBoundedly's dead stack frame.
+    auto              state  = std::make_shared<State>(std::move(fn));
+    std::thread       worker([state] {
+        state->fn();
+        state->finished.store(true);
     });
 
     const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (!finished.load() && std::chrono::steady_clock::now() < deadline) {
+    while (!state->finished.load() && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
 
-    if (!finished.load()) {
+    if (!state->finished.load()) {
         worker.detach();
         return false;
     }
@@ -1429,7 +1523,7 @@ TEST(TaskTest, WhenAllAlreadyCancelled)
     std::vector<async::AnyTask> tasks;
     tasks.push_back(async::discard(never()));
 
-    EXPECT_THROW(async::whenAll(std::move(tasks), source.get_token()).result(), async::TaskCancelledException);
+    EXPECT_THROW(async::whenAll(async::WhenOptions{ .token = source.get_token() }, std::move(tasks)).result(), async::TaskCancelledException);
 }
 
 TEST(TaskTest, WhenAllCancellation)
@@ -1547,6 +1641,20 @@ TEST(AsyncMutexTest, LockUnlock)
     mutex.unlock();
 }
 
+TEST(AsyncMutexTest, ScopedLockYieldsTheSharedGuardApi)
+{
+    async::AsyncMutex mutex;
+    bool             owns = false;
+    bool             same = false;
+    bool             cleared = false;
+    std::move(scopedLockProbe(mutex, owns, same, cleared)).result();
+    EXPECT_TRUE(owns);
+    EXPECT_TRUE(same);
+    EXPECT_TRUE(cleared);
+    EXPECT_TRUE(mutex.try_lock());
+    mutex.unlock();
+}
+
 TEST(AsyncMutexTest, LockGuardReleases)
 {
     async::AsyncMutex mutex;
@@ -1655,6 +1763,33 @@ TEST(AsyncSemaphoreTest, NonPositiveReleaseLeavesTheCountAlone)
     EXPECT_FALSE(sem.try_acquire());
 }
 
+TEST(AsyncSemaphoreTest, ANewAcquirerDoesNotBargeAheadOfAQueuedWaiter)
+{
+    // Fairness check against tokio::sync::Semaphore's rule (permits are given out in request
+    // order): the second permit released must reach the queued waiter, not a try_acquire() run by
+    // the first waiter's continuation. That continuation runs inside release(2)'s first resume,
+    // so the ordering is deterministic on one thread.
+    async::AsyncSemaphore sem(0);
+    auto                  took        = std::make_shared<std::atomic<bool>>(false);
+    auto                  first_done  = std::make_shared<std::atomic<bool>>(false);
+    auto                  second_done = std::make_shared<std::atomic<bool>>(false);
+    async::Scope          scope;
+
+    scope.spawn(semTryAcquireThenSignal(sem, took, first_done));
+    scope.spawn(semAcquireOnly(sem, second_done));
+
+    sem.release(2);
+
+    EXPECT_FALSE(took->load(std::memory_order_acquire)) << "a new acquirer stole the queued waiter's permit";
+    EXPECT_TRUE(first_done->load(std::memory_order_acquire));
+    const bool second_ran = second_done->load(std::memory_order_acquire);
+    EXPECT_TRUE(second_ran) << "the queued waiter was left parked while a permit was handed to try_acquire()";
+    if (!second_ran) {
+        sem.release(); // cleanup so a failing run cannot leave a Scope child parked
+    }
+    scope.join().result();
+}
+
 TEST(ThreadPoolSchedulerTest, ResumeOnPool)
 {
     vn::ThreadPool             pool(2);
@@ -1745,6 +1880,20 @@ TEST(TaskCompletionSourceTest, TrySetTwiceReturnsFalse)
     EXPECT_FALSE(tcs.trySetResult(2));
 }
 
+TEST(TaskCompletionSourceTest, TrySetNullExceptionIsRejectedNotReportedAsAlreadyCompleted)
+{
+    async::TaskCompletionSource<int> source;
+    EXPECT_THROW((void)source.trySetException(std::exception_ptr{}), std::invalid_argument);
+    EXPECT_FALSE(source.isCompleted());
+    EXPECT_TRUE(source.trySetResult(3));
+    EXPECT_EQ(source.task().result(), 3);
+
+    async::TaskCompletionSource<void> void_source;
+    EXPECT_THROW((void)void_source.trySetException(std::exception_ptr{}), std::invalid_argument);
+    EXPECT_FALSE(void_source.isCompleted());
+    EXPECT_TRUE(void_source.trySetResult());
+}
+
 TEST(TaskCompletionSourceTest, SetTwiceThrows)
 {
     async::TaskCompletionSource<int> tcs;
@@ -1764,7 +1913,7 @@ TEST(TaskCompletionSourceTest, SetFromAnotherThread)
     setter.join();
 }
 
-TEST(ScopeTest, AddAndJoin)
+TEST(ScopeTest, SpawnAndJoin)
 {
     async::Scope scope;
     bool         a = false;
@@ -1951,7 +2100,8 @@ TEST(TypedWhenAnyTest, StopAndWaitWaitsForTheLoserItAskedToStop)
 
     std::thread runner([&] {
         try {
-            value.store(async::whenAny(std::move(tasks), source.get_token(), async::CancelPolicy::StopAndWait).result(), std::memory_order_release);
+            value.store(async::whenAny(async::WhenOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
+                        std::memory_order_release);
         }
         catch (const async::TaskCancelledException&) {
         }
@@ -1991,7 +2141,8 @@ TEST(TypedWhenAnyTest, StopAndWaitIsHeldByALoserItCannotAskToStop)
 
     std::thread runner([&] {
         try {
-            value.store(async::whenAny(std::move(tasks), source.get_token(), async::CancelPolicy::StopAndWait).result(), std::memory_order_release);
+            value.store(async::whenAny(async::WhenOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
+                        std::memory_order_release);
         }
         catch (const async::TaskCancelledException&) {
         }
@@ -2034,7 +2185,7 @@ TEST(WhenLifetimeTest, AStopAndWaitWinnerAndItsLastLoserBothWakeAParkedDriver)
 
     // StopAndWait wakes the driver twice - once when the winner publishes, once when the last
     // loser reports - and both go through the same hand-off.
-    async::whenAny(async::CancelPolicy::StopAndWait, async::sleepFor(1ms), async::sleepFor(10ms)).result();
+    async::whenAny(async::WhenOptions{ .policy = async::CancelPolicy::StopAndWait }, async::sleepFor(1ms), async::sleepFor(10ms)).result();
     SUCCEED();
 }
 
@@ -2193,6 +2344,18 @@ TEST(AsyncLatchTest, WaitSuspendsUntilReady)
     std::move(task).result();
     t.join();
     EXPECT_TRUE(released);
+}
+
+TEST(AsyncRwLockTest, GuardsExposeTheSharedGuardApi)
+{
+    async::AsyncReaderWriterLock lock;
+    bool                            reader_guard = false;
+    bool                            writer_guard = false;
+    bool                            reacquired = false;
+    std::move(rwGuardProbe(lock, reader_guard, writer_guard, reacquired)).result();
+    EXPECT_TRUE(reader_guard);
+    EXPECT_TRUE(writer_guard);
+    EXPECT_TRUE(reacquired);
 }
 
 TEST(AsyncRwLockTest, BasicReadWrite)
@@ -2609,6 +2772,48 @@ TEST(FinallyTest, DismissSkips)
     EXPECT_FALSE(cleaned);
 }
 
+TEST(FinallyTest, AThrowingMoveLeavesTheSourceGuardDismissed)
+{
+    // The move constructor dismisses the source before moving the callback, so a callback whose
+    // move throws does not leave the source guard active (and later running a moved-from
+    // callback from its destructor) - the order folly's ScopeGuard uses.
+    struct MoveThrowingCallback {
+        bool* invoked;
+        bool* throw_now;
+
+        MoveThrowingCallback(bool* invoked_, bool* throw_now_) noexcept
+          : invoked(invoked_)
+          , throw_now(throw_now_)
+        {}
+
+        MoveThrowingCallback(const MoveThrowingCallback&) = delete;
+
+        MoveThrowingCallback(MoveThrowingCallback&& other)
+          : invoked(other.invoked)
+          , throw_now(other.throw_now)
+        {
+            if (*throw_now) {
+                throw std::runtime_error("callback move failed");
+            }
+        }
+
+        void operator()() noexcept
+        {
+            *invoked = true;
+        }
+    };
+
+    bool                                 invoked   = false;
+    bool                                 throw_now = false;
+    async::Finally<MoveThrowingCallback> guard{ MoveThrowingCallback{ &invoked, &throw_now } };
+
+    throw_now = true;
+    EXPECT_THROW((async::Finally<MoveThrowingCallback>{ std::move(guard) }), std::runtime_error);
+    throw_now = false;
+
+    EXPECT_FALSE(invoked) << "a guard whose move threw still ran the partially moved callback";
+}
+
 TEST(YieldTest, Resumes)
 {
     bool ran  = false;
@@ -2783,7 +2988,7 @@ TEST(TaskTest, WhenAllCancelledDoesNotStartChildren)
     bool                          ran = false;
     std::vector<async::Task<int>> tasks;
     tasks.push_back(ranOne(ran));
-    EXPECT_THROW(async::whenAll(std::move(tasks), source.get_token()).result(), async::TaskCancelledException);
+    EXPECT_THROW(async::whenAll(async::WhenOptions{ .token = source.get_token() }, std::move(tasks)).result(), async::TaskCancelledException);
     EXPECT_FALSE(ran); // Children must not start when already cancelled.
 }
 
@@ -2796,11 +3001,11 @@ TEST(TaskTest, WhenAllVariadicVoidCancelledDoesNotStartChildren)
     source.request_stop();
 
     bool ran = false;
-    EXPECT_THROW(async::whenAll(source.get_token(), ranOneVoid(ran)).result(), async::TaskCancelledException);
+    EXPECT_THROW(async::whenAll(async::WhenOptions{ .token = source.get_token() }, ranOneVoid(ran)).result(), async::TaskCancelledException);
     EXPECT_FALSE(ran);
 
     bool ran_any = false;
-    EXPECT_THROW(async::whenAny(source.get_token(), ranOneVoid(ran_any), noop()).result(), async::TaskCancelledException);
+    EXPECT_THROW(async::whenAny(async::WhenOptions{ .token = source.get_token() }, ranOneVoid(ran_any), noop()).result(), async::TaskCancelledException);
     EXPECT_FALSE(ran_any);
 }
 
@@ -2888,6 +3093,21 @@ TEST(AsyncQueueTest, CloseWinnerDestroysLoserIsSafe)
         runner.join();
         EXPECT_GE(popped.load(), 1);
     }
+}
+
+TEST(AsyncRwLockTest, AGrantedReaderDestroyedBeforeResumeHandsTheLockOn)
+{
+    // A writer queued after the reader grant must wake when a resumed sibling's composition
+    // destroys the last granted reader: readers_ reaches zero through ~ReaderAwaiter(), not
+    // unlockRead(), so that path has to hand the lock on like unlockRead() does.
+    async::AsyncReaderWriterLock lock;
+    auto                         trigger  = std::make_shared<async::AsyncEvent>();
+    auto                         acquired = std::make_shared<std::atomic<bool>>(false);
+
+    rwGrantedReaderHandsOffScenario(lock, trigger, acquired).result();
+
+    EXPECT_TRUE(acquired->load(std::memory_order_acquire))
+        << "the queued writer stayed parked after the last granted reader was destroyed";
 }
 
 TEST(AsyncRwLockTest, UnlockWriteWinnerDestroysLoserReaderIsSafe)
@@ -3678,7 +3898,7 @@ TEST(TaskTest, WhenAllDestroyPolicyNeverAsksTheSurvivorsToStop)
     tasks.push_back(sleepInEnvironment(std::chrono::milliseconds(200), cancelled, finished));
 
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_THROW(async::whenAll(std::move(tasks), vn::CancellationToken{}, async::CancelPolicy::Destroy).result(), std::runtime_error);
+    EXPECT_THROW(async::whenAll(async::WhenOptions{ .policy = async::CancelPolicy::Destroy }, std::move(tasks)).result(), std::runtime_error);
     const auto elapsed = std::chrono::steady_clock::now() - start;
 
     EXPECT_FALSE(cancelled.load()) << "Destroy must not ask anyone to stop";
@@ -3705,7 +3925,8 @@ TEST(TaskTest, WhenAllStopAndWaitOnCancellationAsksAndWaits)
     });
 
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_THROW(async::whenAll(std::move(tasks), source.get_token(), async::CancelPolicy::StopAndWait).result(), async::TaskCancelledException);
+    EXPECT_THROW(async::whenAll(async::WhenOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
+                 async::TaskCancelledException);
     const auto elapsed = std::chrono::steady_clock::now() - start;
     canceller.join();
 
@@ -3775,7 +3996,7 @@ TEST(TaskTest, WhenAnyStopAndWaitIsHeldByALoserItCannotAskToStop)
 
     std::thread runner([&] {
         try {
-            async::whenAny(std::move(tasks), source.get_token(), async::CancelPolicy::StopAndWait).result();
+            async::whenAny(async::WhenOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result();
         }
         catch (const async::TaskCancelledException&) {
         }
@@ -3918,7 +4139,7 @@ namespace
  */
 async::Task<void> guardWaiter(async::AsyncMutex& mutex, async::AsyncConditionVariable& cv, std::atomic<bool>& woken)
 {
-    auto guard = co_await async::lockAsync(mutex);
+    auto guard = co_await mutex.scopedLock();
     co_await cv.wait(guard);
     woken.store(true, std::memory_order_release);
 }
@@ -4199,7 +4420,7 @@ TEST(TaskTest, WithCancellationCancelsTheTaskWhileItRuns)
 
 TEST(ScopeTest, ABatchAfterRequestStopGetsAFreshUnrequestedToken)
 {
-    // requestStop() applies to the batch it was made in. A later add() starts a new batch, so it
+    // requestStop() applies to the batch it was made in. A later spawn() starts a new batch, so it
     // must be handed a fresh source instead of inheriting the stopped one.
     async::Scope scope;
     scope.spawn(noop());
@@ -4332,6 +4553,88 @@ TEST(AsyncLatchTest, ALatchDestroyedByItsLastWaiterDoesNotFreeItsState)
         latch->countDown();
         scope.join().result();
     }
+}
+
+TEST(WithTimeoutTest, StopAndWaitRetiresTheTimerWhenTheTaskWins)
+{
+    // The timer is the composition's own child: under StopAndWait the composition asks its
+    // children to stop when the task wins, and the timer sleeps on that environment token so it
+    // retires at once instead of holding the race for the whole timeout.
+    const auto start = std::chrono::steady_clock::now();
+    auto       task  = async::withTimeout(answer(), std::chrono::milliseconds(1000), async::WhenOptions{ .policy = async::CancelPolicy::StopAndWait });
+    EXPECT_EQ(std::move(task).result(), 42);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_LT(elapsed, std::chrono::milliseconds(500)) << "withTimeout waited out the timer after the task had already won";
+}
+
+TEST(AsyncQueueTest, PushOnAClosedQueueThrowsRuntimeError)
+{
+    async::AsyncQueue<int> queue;
+    queue.close();
+    EXPECT_THROW(queue.push(1).result(), std::runtime_error);
+    EXPECT_THROW(queue.pop().result(), std::runtime_error);
+}
+
+TEST(AsyncQueueTest, ParkedPushWokenByCloseThrowsRuntimeError)
+{
+    async::AsyncQueue<int> queue(1);
+    ASSERT_TRUE(queue.tryPush(1));
+
+    async::Scope scope;
+    scope.spawn(queue.push(2)); // parks because the bounded queue is full
+    queue.close();              // wakes the parked producer
+    EXPECT_THROW(scope.join().result(), std::runtime_error);
+}
+
+TEST(TaskCompletionSourceTest, TaskSurvivesSourceDestroyedBeforeAwait)
+{
+    auto* source = new async::TaskCompletionSource<int>();
+    auto  task   = source->task();
+    source->setResult(7);
+    delete source;
+    EXPECT_EQ(std::move(task).result(), 7);
+}
+
+TEST(AsyncLatchTest, WaitTaskSurvivesLatchDestroyedBeforeAwait)
+{
+    auto* latch = new async::AsyncLatch(1);
+    auto  task  = latch->wait();
+    latch->countDown();
+    delete latch;
+    EXPECT_NO_THROW(std::move(task).result());
+}
+
+TEST(AsyncQueueTest, PushAndPopTasksSurviveQueueDestroyedBeforeAwait)
+{
+    auto* queue   = new async::AsyncQueue<int>();
+    ASSERT_TRUE(queue->tryPush(5));
+    auto popTask = queue->pop();
+    delete queue;
+    EXPECT_EQ(std::move(popTask).result(), 5);
+
+    auto* queue2   = new async::AsyncQueue<int>();
+    auto  pushTask = queue2->push(9);
+    delete queue2;
+    EXPECT_NO_THROW(std::move(pushTask).result());
+}
+
+TEST(ScopeTest, JoinStopAndWaitWithAlreadyStoppedTokenAsksChildrenToStopAndWaits)
+{
+    async::Scope      scope;
+    std::atomic<bool> cancelled{ false };
+    std::atomic<bool> finished{ false };
+    scope.spawn(sleepInEnvironment(std::chrono::milliseconds(2000), cancelled, finished));
+
+    vn::CancellationSource source;
+    source.request_stop(); // already cancelled when join() is called
+
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_THROW(scope.join(source.get_token(), async::CancelPolicy::StopAndWait).result(), async::TaskCancelledException);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    EXPECT_TRUE(cancelled.load()) << "the child never saw the scope stop request";
+    EXPECT_TRUE(finished.load()) << "join() returned before the child finished";
+    EXPECT_LT(elapsed, std::chrono::milliseconds(1000)) << "the child was asked to stop, so join should not wait out its sleep";
 }
 
 TEST(RetryTest, CancellationIsNotRetried)

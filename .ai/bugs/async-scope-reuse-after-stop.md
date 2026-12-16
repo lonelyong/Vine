@@ -30,3 +30,5 @@ State the contract between `requestStop()` and batch reuse: if a new batch is me
 
 - `ScopeTest.ABatchAfterRequestStopGetsAFreshUnrequestedToken`: the new batch still receives the scope's token (`stop_possible()`) while `stop_requested()` is false.
 - The existing `ChildrenRunInTheScopesEnvironment...`, `JoinStopAndWait...` and `ADetachedScope...` cases still pass.
+
+> **Correction (2026-12-16)**: `Scope::add()` was renamed to `Scope::spawn()` in `b736a86c`; the contract above is unchanged.

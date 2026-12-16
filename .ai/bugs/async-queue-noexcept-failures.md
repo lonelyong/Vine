@@ -35,3 +35,5 @@ Make the queue's failure contract uniform: remove the `noexcept` that does not h
 
 - `AsyncQueueTest.AThrowingMoveFailsThePushInsteadOfTerminating`: each move of `T` is made to throw in turn, and every one must reach the caller as the task's error (before the fix it was `std::terminate`).
 - The full `test_async` suite passes in Debug and under ASan.
+
+> **Correction (2026-12-16)**: the `failure_` / `detail::tryRegisterWaiter` mechanism described in "Fix" was later deleted in `23cee4b0`; a throw from `await_suspend` now propagates through the language (design §2.2).

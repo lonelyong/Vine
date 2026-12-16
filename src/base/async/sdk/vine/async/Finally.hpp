@@ -29,8 +29,8 @@ class Finally {
     {}
 
     Finally(Finally&& other) noexcept(std::is_nothrow_move_constructible_v<F>)
-      : f_(std::move(other.f_))
-      , active_(std::exchange(other.active_, false))
+      : active_(std::exchange(other.active_, false))
+      , f_(std::move(other.f_))
     {}
 
     Finally(const Finally&)            = delete;
@@ -53,8 +53,11 @@ class Finally {
     }
 
   private:
-    F    f_;
+    /// Declared before f_: the move constructor dismisses the source before moving the callback,
+    /// so a throwing callback move leaves the source inactive instead of calling a partially
+    /// moved-from callback from its destructor.
     bool active_{ true };
+    F    f_;
 };
 
 /**

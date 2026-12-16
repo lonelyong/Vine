@@ -49,6 +49,9 @@ inline detail::StopTokenRequest currentStopToken() noexcept
  * call site changes behaviour - and it is the point to revisit if compositions should propagate
  * their token into children by default (see .ai/backlog/async.md).
  *
+ * @note Unlike withCancellation(), this does not check the token: a task handed to it still runs
+ *       until it reads the token itself.
+ *
  * @tparam T Result type of the task.
  * @param token Environment the body should run in; a default token means "no environment".
  * @param task Task to run; handed over, so it must not be awaited anywhere else.

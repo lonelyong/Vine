@@ -47,15 +47,15 @@ T runToCompletion(Task<T>&& task, Pump pump)
 {
     detail::WaitEvent event;
 
-    auto syncTask                    = detail::makeWaitTask(std::move(task));
-    syncTask.handle_.promise().event = &event;
+    auto syncTask                   = detail::makeWaitTask(std::move(task));
+    syncTask.handle.promise().event = &event;
 
-    syncTask.handle_.resume();
+    syncTask.handle.resume();
     while (!event.waitFor(std::chrono::microseconds(200))) {
         pump();
     }
 
-    auto& promise = syncTask.handle_.promise();
+    auto& promise = syncTask.handle.promise();
     if (promise.exception) {
         std::rethrow_exception(std::move(promise.exception));
     }

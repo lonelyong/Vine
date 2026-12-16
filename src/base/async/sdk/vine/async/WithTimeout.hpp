@@ -2,19 +2,17 @@
 
 #include "async_global.hpp"
 
-#include <atomic>
 #include <chrono>
-#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
-#include <vine/CancellationToken.hpp>
 #include <vine/Exception.hpp>
 #include <vine/String.hpp>
 
 #include "Cancellation.hpp"
 #include "Sleep.hpp"
+#include "StopToken.hpp"
 #include "Task.hpp"
 #include "When.hpp"
 
@@ -36,8 +34,7 @@ namespace detail
 {
 
 /**
- * @brief Throws the timeout exception; noreturn gives the coroutine no
- *        fall-through path, so it cannot fall off the end without a value.
+ * @brief Throws the timeout exception from a void task.
  */
 [[noreturn]] inline void throwTimeout()
 {
@@ -45,14 +42,35 @@ namespace detail
 }
 
 /**
+ * @brief Throws the timeout exception and supplies the value type a coroutine's
+ *        co_return expression needs so the compiler sees no fall-through path.
+ *
+ * @tparam T Result type the coroutine's promise expects.
+ * @return Never returns; always throws TimeoutException.
+ */
+template <typename T>
+[[noreturn]] T throwTimeoutValue()
+{
+    throw TimeoutException{};
+}
+
+/**
  * @brief A task that "wins" the timeout race by throwing TimeoutException.
+ *
+ * Sleeps on this task's own environment token, so a StopAndWait composition that asks its
+ * children to stop retires the timer at once instead of waiting out the deadline.
  */
 template <typename T>
 [[nodiscard]]
-Task<T> timeoutTask(std::chrono::milliseconds timeout, CancellationToken token)
+Task<T> timeoutTask(std::chrono::milliseconds timeout)
 {
-    co_await sleepFor(timeout, std::move(token));
-    throwTimeout();
+    co_await sleepFor(timeout, co_await currentStopToken());
+    if constexpr (std::is_void_v<T>) {
+        throwTimeout();
+    }
+    else {
+        co_return throwTimeoutValue<T>();
+    }
 }
 
 } // namespace detail
@@ -63,26 +81,27 @@ Task<T> timeoutTask(std::chrono::milliseconds timeout, CancellationToken token)
  * Races the task against a timer; if the timer wins, the still-running task is
  * destroyed (cooperative cancellation via structured concurrency) and
  * TimeoutException is thrown. If the task wins, its result or exception is
- * returned unchanged. The token is forwarded to the timer. CancelPolicy::StopAndWait makes the
- * race's loser be asked to stop and waited for instead of destroyed - a task that ignores its
- * environment token would then hold the composition until it finishes on its own.
+ * returned unchanged. The token cancels the race (checked before any child starts; while the race
+ * runs it asks the composition to stop). CancelPolicy::StopAndWait makes the race's loser be asked
+ * to stop and waited for instead of destroyed - a task that ignores its environment token would
+ * then hold the composition until it finishes on its own, while the internal timer retires at
+ * once when the task wins.
  *
  * @tparam T Result type of the task (non-void).
  * @param task Task to run.
  * @param timeout Maximum duration allowed.
- * @param token Optional token forwarded to the timer.
- * @param policy What to do with the race's loser; defaults to destroying it.
+ * @param options Cancellation token and policy overrides; the policy defaults to Destroy.
  * @return A task yielding the result or throwing TimeoutException.
  */
 template <typename T>
 requires(!std::is_void_v<T>)
 [[nodiscard]]
-Task<T> withTimeout(Task<T> task, std::chrono::milliseconds timeout, CancellationToken token = {}, CancelPolicy policy = CancelPolicy::Destroy)
+Task<T> withTimeout(Task<T> task, std::chrono::milliseconds timeout, WhenOptions options = {})
 {
     std::vector<Task<T>> race;
     race.push_back(std::move(task));
-    race.push_back(detail::timeoutTask<T>(timeout, std::move(token)));
-    co_return co_await whenAny(std::move(race), CancellationToken{}, policy);
+    race.push_back(detail::timeoutTask<T>(timeout));
+    return whenAny(std::move(options), std::move(race));
 }
 
 /**
@@ -92,22 +111,22 @@ Task<T> withTimeout(Task<T> task, std::chrono::milliseconds timeout, Cancellatio
  *
  * @param task Void task to run.
  * @param timeout Maximum duration allowed.
- * @param token Optional token forwarded to the timer.
- * @param policy What to do with the race's loser; defaults to destroying it.
+ * @param options Cancellation token and policy overrides; the policy defaults to Destroy.
  * @return A task completing on success or throwing TimeoutException.
  */
 [[nodiscard]]
-inline Task<void> withTimeout(Task<void> task, std::chrono::milliseconds timeout, CancellationToken token = {}, CancelPolicy policy = CancelPolicy::Destroy)
+inline Task<void> withTimeout(Task<void> task, std::chrono::milliseconds timeout, WhenOptions options = {})
 {
     // Races the task against timeoutTask<void>, which throws TimeoutException
     // when the timer fires. If the task finishes first, whenAny destroys the
-    // still-running timer; if the timer wins, its exception propagates through
-    // whenAny. No coroutine lambda is used here so the timer task is unaffected
-    // by compiler coroutine-lambda capture bugs.
+    // still-running timer (or asks it to stop under StopAndWait); if the timer
+    // wins, its exception propagates through whenAny. No coroutine lambda is
+    // used here so the timer task is unaffected by compiler coroutine-lambda
+    // capture bugs.
     std::vector<AnyTask> race;
     race.push_back(std::move(task));
-    race.push_back(detail::timeoutTask<void>(timeout, std::move(token)));
-    co_await whenAny(std::move(race), CancellationToken{}, policy);
+    race.push_back(detail::timeoutTask<void>(timeout));
+    return whenAny(std::move(options), std::move(race));
 }
 
 VN_ASYNC_NS_END

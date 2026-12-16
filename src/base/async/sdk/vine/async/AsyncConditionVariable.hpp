@@ -158,6 +158,36 @@ inline CvWaiter::~CvWaiter() noexcept
     }
 }
 
+/**
+ * @brief Drives wait(mutex) with the condition's shared state already in the frame.
+ *
+ * @param state Shared condition state kept alive by the coroutine frame.
+ * @param mutex Mutex the caller holds; re-acquired before the task returns.
+ * @return A task completing when notified and the mutex is re-held.
+ */
+inline Task<void> waitOnCondition(std::shared_ptr<CvState> state, AsyncMutex& mutex)
+{
+    mutex.unlock();
+    co_await CvWaiter{ std::move(state) };
+    co_await mutex.lock();
+}
+
+/**
+ * @brief Drives wait(guard) with the condition's shared state already in the frame.
+ *
+ * @param state Shared condition state kept alive by the coroutine frame.
+ * @param guard Guard holding the mutex this wait releases and re-acquires.
+ * @return A task completing when notified and the mutex is re-held by the guard.
+ */
+inline Task<void> waitOnCondition(std::shared_ptr<CvState> state, AsyncLockGuard& guard)
+{
+    AsyncMutex* mutex = guard.mutex();
+    assert(mutex); // The caller must hold the lock through this guard.
+    guard.unlock();
+    co_await CvWaiter{ std::move(state) };
+    guard = co_await mutex->scopedLock();
+}
+
 } // namespace detail
 
 /**
@@ -196,8 +226,9 @@ inline CvWaiter::~CvWaiter() noexcept
  * queued_ protects the LIST against concurrent destruction, not the frame.
  *
  * Threading: notify_one()/notify_all() may be called from any thread, and the waiters they wake
- * are resumed on the notifying thread. The condition variable must outlive every waiting
- * coroutine; the predicate and the mutex stay the caller's (see the loop rule above).
+ * are resumed on the notifying thread. A wait() task keeps the shared state alive, so the condition
+ * variable object may be destroyed before the task is awaited; the predicate and the mutex stay the
+ * caller's (see the loop rule above).
  * notify_all() releases the waiters that were queued when it was called: a waiter that a resumed
  * predicate loop registers again during that call belongs to the next generation and waits for the
  * next notification.
@@ -218,15 +249,13 @@ class AsyncConditionVariable {
      *   abandoned (its coroutine destroyed by a whenAny loser, for example) leaves a guard that
      *   still believes it owns the lock and unlocks it a second time.
      *
-     * @param mutex Mutex the caller holds; re-acquired before returning.
+     * @param mutex Mutex the caller holds; re-acquired before returning; must outlive the wait.
      * @return A task completing when notified and the mutex is re-held.
      */
     [[nodiscard]]
     Task<void> wait(AsyncMutex& mutex)
     {
-        mutex.unlock();
-        co_await detail::CvWaiter{ state_ };
-        co_await mutex.lock();
+        return detail::waitOnCondition(state_, mutex);
     }
 
     /**
@@ -235,24 +264,21 @@ class AsyncConditionVariable {
      * @details
      * - The guard is empty while the wait runs, so destroying an abandoned wait (a whenAny
      *   sibling, for example) does not leave behind a guard that still claims the lock.
-     * - On return the guard owns the mutex again; use it as any guard obtained from lockAsync().
+     * - On return the guard owns the mutex again; use it as any guard obtained from
+     *   AsyncMutex::scopedLock().
      * - Prefer this overload whenever the caller holds the lock through AsyncLockGuard.
      *
      * @warning
      * - The guard must hold a mutex when the wait starts; an empty guard is a programming error.
      *
-     * @param guard Guard holding the mutex this wait releases and re-acquires.
+     * @param guard Guard holding the mutex this wait releases and re-acquires; guard and mutex must
+     *        outlive the wait.
      * @return A task completing when notified and the mutex is re-held by the guard.
      */
     [[nodiscard]]
     Task<void> wait(AsyncLockGuard& guard)
     {
-        AsyncMutex* mutex = guard.mutex();
-        assert(mutex); // The caller must hold the lock through this guard.
-        guard.unlock();
-        co_await detail::CvWaiter{ state_ };
-        co_await mutex->lock();
-        guard = AsyncLockGuard{ mutex };
+        return detail::waitOnCondition(state_, guard);
     }
 
     /**
@@ -311,11 +337,11 @@ class AsyncConditionVariable {
      *   same way.
      *
      * The sticky flag is armed in the SAME critical section as the emptiness
-     * check. Arming it afterwards lets a waiter slip into the gap: it
-     * registers (sees no sticky), then the sticky is set, and it is never
-     * resumed — a lost wakeup. With the atomic check-and-arm, a waiter that
-     * registers during this notify either finds a non-empty list (and is
-     * popped) or consumes the sticky flag; it can never be lost.
+     * check: an empty list sets `notified` under the same lock, so a waiter
+     * registering afterwards consumes that flag in await_suspend instead of
+     * parking. A waiter that registers during the release loop gets the new
+     * epoch and is left for the next notification; it cannot slip between the
+     * emptiness check and the sticky arm.
      */
     void notify_all() noexcept
     {

@@ -66,9 +66,9 @@ struct TaskPromiseReturn {
     /// Result slot; empty until the body co_returns.
     std::optional<T> value{};
 
-    void return_value(T value)
+    void return_value(T result)
     {
-        this->value.emplace(std::move(value));
+        this->value.emplace(std::move(result));
     }
 };
 
@@ -271,13 +271,13 @@ class WaitTask {
     using handle_type = std::coroutine_handle<promise_type>;
 
     explicit WaitTask(handle_type h) noexcept
-      : handle_(h)
+      : handle(h)
     {}
 
     ~WaitTask()
     {
-        if (handle_) {
-            handle_.destroy();
+        if (handle) {
+            handle.destroy();
         }
     }
 
@@ -285,12 +285,12 @@ class WaitTask {
     WaitTask& operator=(const WaitTask&) = delete;
 
     WaitTask(WaitTask&& other) noexcept
-      : handle_(std::exchange(other.handle_, {}))
+      : handle(std::exchange(other.handle, {}))
     {}
 
     WaitTask& operator=(WaitTask&&) = delete;
 
-    handle_type handle_;
+    handle_type handle;
 };
 
 /**
@@ -540,19 +540,22 @@ class [[nodiscard]] Task {
      * and runs up to its first suspension, and work handed to another thread (the pool, a device) is
      * waited for correctly - only work that needs this thread back does not arrive.
      *
+     * @note Unlike SharedTask::result(), this starts and consumes the task and blocks; SharedTask::result()
+     *       only reads a cached result and never starts the source.
+     *
      * @return The task's result; the task is empty afterwards.
      */
     T result()
     {
         detail::WaitEvent event;
 
-        auto driver                    = detail::makeWaitTask(std::move(*this));
-        driver.handle_.promise().event = &event;
+        auto driver                   = detail::makeWaitTask(std::move(*this));
+        driver.handle.promise().event = &event;
 
-        driver.handle_.resume();
+        driver.handle.resume();
         event.wait();
 
-        auto& promise = driver.handle_.promise();
+        auto& promise = driver.handle.promise();
         if (promise.exception) {
             std::rethrow_exception(std::move(promise.exception));
         }

@@ -3,6 +3,7 @@
 #include "async_global.hpp"
 
 #include <coroutine>
+#include <cstddef>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -70,21 +71,82 @@ DetachedTask runScopeChild(std::shared_ptr<ScopeState> state, Task<T> task)
     }
 }
 
+/**
+ * @brief Drives join() after the scope's shared state and stop source have been captured.
+ *
+ * Taking both by value at call time keeps the join task valid even if the Scope object is
+ * destroyed before the task is awaited; the stop source copy shares the batch's stop state.
+ *
+ * @param state Shared scope state.
+ * @param source Stop source of the current batch; a copy shares its stop state.
+ * @param token Cancellation token for the wait.
+ * @param policy What to do about the children when the token is cancelled.
+ * @return A task completing when the children have finished.
+ */
+inline Task<void> joinScope(std::shared_ptr<ScopeState> state, std::stop_source source, CancellationToken token, CancelPolicy policy)
+{
+    if (policy == CancelPolicy::Destroy) {
+        throwIfCancelled(token);
+    }
+
+    std::stop_callback cancellation{ token, [state]() noexcept { detail::deferWake(state); } };
+
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (state->pending == 0) {
+                break;
+            }
+            // Re-arm before waiting: done is manual-reset and may have
+            // been set by a previous cancellation.
+            state->done.reset();
+        }
+
+        if (token.stop_requested()) {
+            if (policy == CancelPolicy::Destroy) {
+                throw TaskCancelledException{};
+            }
+            // StopAndWait: ask the children to wind down and keep waiting for them; the
+            // throw after the loop is what reports the cancellation once they are done.
+            source.request_stop();
+        }
+
+        co_await state->done;
+
+        if (token.stop_requested() && policy == CancelPolicy::Destroy) {
+            throw TaskCancelledException{};
+        }
+    }
+
+    std::exception_ptr ex;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        ex = state->first_exception;
+    }
+    if (token.stop_requested() && policy == CancelPolicy::StopAndWait) {
+        throw TaskCancelledException{};
+    }
+    if (ex) {
+        std::rethrow_exception(ex);
+    }
+}
+
 } // namespace detail
 
 /**
  * @brief Structured concurrency scope for dynamically-created children.
  *
- * The C++/folly co_scope equivalent. spawn() starts a child task eagerly so it
- * runs concurrently with the enclosing coroutine; co_await join() suspends
+ * The P3149 std::async_scope equivalent. spawn() starts a child task eagerly
+ * so it runs concurrently with the enclosing coroutine; co_await join() suspends
  * until every spawned child completes, rethrowing the first child failure.
  *
- * Children are self-owned (they run to completion independently), so the
- * Scope must not be destroyed while a join() task is still waiting; await
- * join() before the Scope goes out of scope to guarantee all children have
- * finished. A child may be spawned after a previous join(); this starts a fresh
- * batch whose failures are collected by the next join(), and whose stop source
- * is new: a requestStop() aimed at the previous batch does not reach it.
+ * Children are self-owned (they run to completion independently) and hold the
+ * shared state, as does a join() task, so the Scope object may be destroyed
+ * before a join() task finishes; await join() before the Scope goes out of
+ * scope when the caller needs the completion guarantee. A child may be spawned
+ * after a previous join(); this starts a fresh batch whose failures are collected by the next
+ * join(), and whose stop source is new: a requestStop() aimed at the previous batch does not
+ * reach it.
  *
  * Environment: the scope owns a std::stop_source and hands its token to every child it spawns, so
  * a child that reads co_await currentStopToken() - and passes that token to the operations it
@@ -93,21 +155,23 @@ DetachedTask runScopeChild(std::shared_ptr<ScopeState> state, Task<T> task)
  * uses to notice a scope that went away with work still running. detach() is how a caller says
  * "leave this batch alone".
  *
- * spawn() and join() must not be called concurrently from different threads:
- * the pending counter and the first-failure slot are batch-level state whose
- * spawn/join interleaving is intentionally left to the caller to serialize.
+ * spawn(), join(), requestStop() and detach() mutate the current batch and must
+ * not be called concurrently from different threads; the pending counter and the
+ * first-failure slot are batch-level state whose interleaving is intentionally
+ * left to the caller to serialize. pendingChildren() reads the counter under the
+ * state mutex and may be observed from another thread.
  */
 class Scope {
   public:
     Scope() = default;
 
     /**
-     * @brief Asks the children of the current batch to stop, and stops tracking them for stop requests.
+     * @brief Leaves the current batch alone: the destructor does not ask it to stop.
      *
-     * Children that read their environment token (co_await currentStopToken()) and pass it to
-     * what they await observe the request and can finish early; one that never looks is unaffected.
-     * The scope still waits for them in join() - detach() is the call that lets them be ignored.
-     * The next spawn() starts a fresh batch that is tracked again.
+     * @details
+     * - detach() does not request a stop itself; children that read their environment token keep
+     *   their current token, and join() still waits for them.
+     * - The next spawn() after the batch has finished starts a fresh batch that is tracked again.
      */
     void detach() noexcept
     {
@@ -220,7 +284,12 @@ class Scope {
      * for them normally (cancellation never leaves the internal event armed).
      * CancelPolicy::StopAndWait replaces that abandoned wait with the scope's own stop request:
      * the children are asked to stop (they hold the scope's token) and join() stays parked until
-     * the last of them has finished, then throws TaskCancelledException.
+     * the last of them has finished, then throws TaskCancelledException. An already-cancelled
+     * token follows the same policy: StopAndWait asks the running children to stop and waits for
+     * them, while Destroy throws without waiting.
+     *
+     * The returned task keeps the scope's shared state and stop source alive, so the Scope object
+     * may be destroyed before the task is awaited.
      *
      * @param token Optional cancellation token.
      * @param policy What to do about the children when the token is cancelled; defaults to
@@ -230,53 +299,7 @@ class Scope {
     [[nodiscard]]
     Task<void> join(CancellationToken token = {}, CancelPolicy policy = CancelPolicy::Destroy)
     {
-        throwIfCancelled(token);
-
-        // Cancellation only wakes the wait; join() re-checks the token and the
-        // pending counter after every wakeup, so a cancelled join never leaves
-        // done armed for a later join(). The wake-up is handed to the timer thread: this
-        // callback runs inside request_stop(), and resuming join() here would destroy this
-        // stop_callback from inside its own callback (see detail::deferWake).
-        std::stop_callback cancellation{ token, [state = state_]() noexcept { detail::deferWake(state); } };
-
-        for (;;) {
-            {
-                std::lock_guard<std::mutex> lock(state_->mutex);
-                if (state_->pending == 0) {
-                    break;
-                }
-                // Re-arm before waiting: done is manual-reset and may have
-                // been set by a previous cancellation.
-                state_->done.reset();
-            }
-
-            if (token.stop_requested()) {
-                if (policy == CancelPolicy::Destroy) {
-                    throw TaskCancelledException{};
-                }
-                // StopAndWait: ask the children to wind down and keep waiting for them; the
-                // throw after the loop is what reports the cancellation once they are done.
-                requestStop();
-            }
-
-            co_await state_->done;
-
-            if (token.stop_requested() && policy == CancelPolicy::Destroy) {
-                throw TaskCancelledException{};
-            }
-        }
-
-        std::exception_ptr ex;
-        {
-            std::lock_guard<std::mutex> lock(state_->mutex);
-            ex = state_->first_exception;
-        }
-        if (token.stop_requested() && policy == CancelPolicy::StopAndWait) {
-            throw TaskCancelledException{};
-        }
-        if (ex) {
-            std::rethrow_exception(ex);
-        }
+        return detail::joinScope(state_, source_, std::move(token), policy);
     }
 
   private:

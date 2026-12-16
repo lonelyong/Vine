@@ -65,8 +65,9 @@ class AsyncEvent {
      * outside the internal mutex, on the calling thread.
      *
      * Only the waiters queued at the moment set() is called are released.
-     * Waiters registered afterwards (e.g. a resumed coroutine synchronously
-     * starting a new wait on the same event) wait for the next set().
+     * A waiter registered afterwards (for example a resumed coroutine starting a new
+     * wait on the same event) does not belong to this set(): while the event stays
+     * set it completes inline, and after reset() it waits for the next set().
      */
     void set() noexcept;
 

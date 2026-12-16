@@ -93,23 +93,31 @@ class ThreadPoolScheduler {
          */
         void await_suspend(std::coroutine_handle<> h)
         {
-            auto claim     = std::make_shared<Claim>();
-            claim->waiter  = h;
-            // The refusal is the pool's to report (ThreadPool::enqueue throws std::logic_error) and it propagates here:
-            // the awaiter's promise is the thread it lands on, so resuming elsewhere or never resuming are both worse.
-            (void)pool_.enqueue([claim]() {
-                std::coroutine_handle<> resume{};
-                {
-                    std::lock_guard<std::mutex> lock(claim->mutex);
-                    if (!claim->abandoned) {
-                        resume = std::exchange(claim->waiter, {});
+            auto claim    = std::make_shared<Claim>();
+            claim->waiter = h;
+            // Publish the claim before enqueue: a worker may take the claim and resume this
+            // coroutine before await_suspend returns, and the resume path clears the member.
+            claim_ = claim;
+            try {
+                // The refusal is the pool's to report (ThreadPool::enqueue throws std::logic_error) and it propagates here:
+                // the awaiter's promise is the thread it lands on, so resuming elsewhere or never resuming are both worse.
+                (void)pool_.enqueue([claim]() {
+                    std::coroutine_handle<> resume{};
+                    {
+                        std::lock_guard<std::mutex> lock(claim->mutex);
+                        if (!claim->abandoned) {
+                            resume = std::exchange(claim->waiter, {});
+                        }
                     }
-                }
-                if (resume) {
-                    resume.resume(); // Never hold the claim's lock across the resume.
-                }
-            });
-            claim_ = std::move(claim);
+                    if (resume) {
+                        resume.resume(); // Never hold the claim's lock across the resume.
+                    }
+                });
+            }
+            catch (...) {
+                claim_.reset();
+                throw;
+            }
         }
 
         /**
@@ -226,7 +234,7 @@ template <typename F, typename... Args>
 [[nodiscard]]
 Task<std::invoke_result_t<F, Args...>> run(F f, Args... args)
 {
-    co_return co_await runOn(vn::ThreadPool::defaultPool(), std::move(f), std::move(args)...);
+    return runOn(vn::ThreadPool::defaultPool(), std::move(f), std::move(args)...);
 }
 
 VN_ASYNC_NS_END

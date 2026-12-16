@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cassert>
 #include <coroutine>
+#include <cstddef>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -23,6 +24,22 @@
 #include "Task.hpp"
 
 VN_ASYNC_NS_BEGIN
+
+/**
+ * @brief Options shared by whenAll(), whenAny() and withTimeout().
+ *
+ * @details
+ * - `policy` left unset selects the combinator's own default: StopAndWait for whenAll(),
+ *   Destroy for whenAny() and withTimeout(). Set it to choose explicitly.
+ * - `token` is the cancellation token checked before any child starts and observed while the
+ *   composition runs; an empty token means no cancellation.
+ */
+struct WhenOptions {
+    /// Cancellation token for the composition; empty means no cancellation.
+    CancellationToken token{};
+    /// What to do with children the composition is done with; nullopt keeps the combinator's default.
+    std::optional<CancelPolicy> policy{};
+};
 
 namespace detail
 {
@@ -44,11 +61,13 @@ enum class WhenMode
  *   driver is parked its handle sits in `parked_`, and a child that completes exchanges it out and
  *   *returns* it, so the child's `final_suspend::await_suspend` can symmetric-transfer to the
  *   driver instead of resuming it.
- * - That ordering is the point. A driver that finishes is destroyed together with its children,
- *   and destroying a coroutine is only defined while it is suspended: during `await_suspend` it is
- *   not, so resuming the driver there destroys a frame that is still executing (undefined
- *   behaviour, invisible to sanitizers because nothing is written to the frame afterwards).
- *   Handing the handle back makes the child suspended first.
+ * - That ordering is the point. [expr.await] suspends the coroutine before `await_suspend` is
+ *   entered and lets another thread resume or destroy it while `await_suspend` still runs, but
+ *   then `await_suspend` must not touch the coroutine frame or the awaiter again. Returning the
+ *   handle makes the compiler suspend this child and transfer only after `await_suspend` returns,
+ *   so the driver destroys the child only after that function's stack frame is gone; resuming the
+ *   driver inline from inside `await_suspend` would destroy a frame whose function is still
+ *   executing.
  * - A completion that arrives while nobody is parked sets `pending_`, and the next park consumes
  *   it without suspending. That is the "the event is already set" rule, with no re-arm window: a
  *   manual-reset flag had to be cleared before each wait, and a completion landing in that window
@@ -255,6 +274,17 @@ struct WhenState {
     CancelPolicy             policy{ CancelPolicy::Destroy };
     std::exception_ptr       first_exception{};
     std::stop_source         source{};
+    /// Children currently inside their final `await_suspend`; the last one out may hand the driver back.
+    std::atomic<std::size_t> finalizing{ 0 };
+    /// Set by a child that needs the driver woken once the last finalizer has left.
+    std::atomic<bool>        wake_pending{ false };
+    /// true while the driver is parked waiting for finalizers to drain.
+    ///
+    /// Together with `finalizing` this is a two-variable handshake: the driver publishes this
+    /// request before loading the count, the last finalizer decrements the count before reading
+    /// the request, and both sides use seq_cst. release/acquire on two different atomics could
+    /// let both sides read the old values (store buffering) and lose the wake-up.
+    std::atomic<bool>        waiting_for_finalizers{ false };
     /// The driver's park slot; see WhenBaton.
     WhenBaton baton;
 };
@@ -297,8 +327,8 @@ class WhenChild {
     struct promise_type {
         std::shared_ptr<WhenState> state;
 
-        /// true while this child's final `await_suspend` is waking the driver; see ~WhenChild.
-        bool in_await_suspend{ false };
+        /// true while this child's final `await_suspend` is running; see ~WhenChild.
+        std::atomic<bool> in_await_suspend{ false };
 
         [[nodiscard]]
         WhenChild get_return_object() noexcept
@@ -322,44 +352,62 @@ class WhenChild {
             {
                 // A thread-stack copy keeps the state alive through the transfer below: the driver
                 // may complete and be destroyed inside it, taking this frame with it.
-                auto state  = h.promise().state;
-                bool failed = h.promise().exception != nullptr;
-                bool finish = false;
+                auto& p            = h.promise();
+                auto  shared_state = p.state;
+                bool  failed       = p.exception != nullptr;
+                bool  finish       = false;
 
-                if (state->mode == WhenMode::All) {
+                shared_state->finalizing.fetch_add(1, std::memory_order_seq_cst);
+                p.in_await_suspend.store(true, std::memory_order_relaxed);
+
+                if (shared_state->mode == WhenMode::All) {
                     // Record the first failure among all children, in any order.
-                    const bool first_failure = failed && !state->exception_recorded.exchange(true);
+                    const bool first_failure = failed && !shared_state->exception_recorded.exchange(true);
                     if (first_failure) {
-                        state->first_exception = std::move(h.promise().exception);
+                        shared_state->first_exception = std::move(p.exception);
                     }
-                    const bool last = (--state->remaining == 0);
+                    const bool last = (--shared_state->remaining == 0);
                     // The last child always ends the wait. A failure wakes the composition early
                     // only under StopAndWait, where it is the cue to ask the survivors to stop and
                     // then keep waiting; under Destroy waking early would make the composition
                     // abandon and destroy them, which is the behaviour that policy exists to keep.
-                    finish          = last || (first_failure && state->policy == CancelPolicy::StopAndWait);
+                    finish          = last || (first_failure && shared_state->policy == CancelPolicy::StopAndWait);
                 }
                 else {
                     // Only the first child to finish publishes its failure.
-                    const bool first = !state->any_finished.exchange(true);
+                    const bool first = !shared_state->any_finished.exchange(true);
                     if (first && failed) {
-                        state->first_exception = std::move(h.promise().exception);
+                        shared_state->first_exception = std::move(p.exception);
                     }
-                    const bool last = (--state->remaining == 0);
+                    const bool last = (--shared_state->remaining == 0);
                     // Under StopAndWait the losers are still on their way out after the first one
                     // won, so the composition has to be woken again when the last of them reports.
-                    finish          = first || (last && state->policy == CancelPolicy::StopAndWait);
+                    finish          = first || (last && shared_state->policy == CancelPolicy::StopAndWait);
                 }
 
                 if (finish) {
-                    // Hand the driver back instead of resuming it. This coroutine is not suspended
-                    // until await_suspend returns, and a driver that completes is destroyed
-                    // together with its children - including this one - so resuming it here would
-                    // destroy a frame that is still executing.
-                    h.promise().in_await_suspend = true;
-                    std::coroutine_handle<> next = state->baton.wake();
-                    h.promise().in_await_suspend = false;
-                    return next;
+                    shared_state->wake_pending.store(true, std::memory_order_release);
+                }
+
+                // [expr.await] suspends the coroutine before await_suspend is entered and lets
+                // another thread resume or destroy it before this function returns; await_suspend
+                // must then not touch the coroutine frame or this awaiter again. Clear the debug
+                // flag first, then make the finalizing decrement the last frame access: the
+                // driver's load of zero synchronizes with this release and may destroy the frame
+                // while only stack locals (shared_state) and shared state are still used.
+                p.in_await_suspend.store(false, std::memory_order_release);
+
+                // A child frame may be destroyed only after every child that reached its
+                // final_suspend has stopped touching it; the last finalizer hands the driver back.
+                // seq_cst pairs with the driver's `waiting_for_finalizers` store/load handshake.
+                const bool last_finalizer = shared_state->finalizing.fetch_sub(1, std::memory_order_seq_cst) == 1;
+                const bool wake = last_finalizer && (shared_state->wake_pending.exchange(false, std::memory_order_acq_rel)
+                                                     || shared_state->waiting_for_finalizers.load(std::memory_order_seq_cst));
+                if (wake) {
+                    // Hand the driver back instead of resuming it: returning the handle makes the
+                    // compiler suspend this coroutine before transferring, so the driver cannot run
+                    // and destroy it while this function's stack frame is still alive.
+                    return shared_state->baton.wake();
                 }
 
                 // Stay suspended: the composition destroys this frame.
@@ -412,11 +460,11 @@ class WhenChild {
     ~WhenChild()
     {
         if (handle_) {
-            // Debug check for the lifetime rule this class exists to keep: the composition owns
-            // this frame and destroys it when it completes, so the frame must already be suspended
-            // by then. A wake path that resumes the driver from inside await_suspend gets here with
-            // the flag still set. See WhenBaton.
-            assert(!handle_.promise().in_await_suspend && "a composition child was destroyed from inside its own final await_suspend");
+            // Debug check for the frame-access rule: the driver destroys a child only after that
+            // child's final await_suspend published finalizing == 0 (release), and await_suspend
+            // clears this flag before that publication. Reading true here means the frame is
+            // being destroyed while its final await_suspend still touches it (see [expr.await]).
+            assert(!handle_.promise().in_await_suspend.load(std::memory_order_acquire) && "a composition child was destroyed while its final await_suspend still touched its frame");
             handle_.destroy();
         }
     }
@@ -470,7 +518,7 @@ inline WhenChild composeChild(AnyTask task, std::stop_token token)
  * @return A task completing per mode, rethrowing the first child failure.
  */
 [[nodiscard]]
-Task<void> whenDriver(WhenMode mode, std::vector<AnyTask> tasks, CancellationToken token, CancelPolicy policy)
+inline Task<void> whenDriver(WhenMode mode, std::vector<AnyTask> tasks, CancellationToken token, CancelPolicy policy)
 {
     throwIfCancelled(token);
 
@@ -519,6 +567,15 @@ Task<void> whenDriver(WhenMode mode, std::vector<AnyTask> tasks, CancellationTok
     if (state->policy == CancelPolicy::StopAndWait) {
         co_await waitForChildren(state);
     }
+
+    // Destroyed children must be suspended: wait until every child that reached its
+    // final_suspend has left await_suspend before this driver unwinds and destroys them.
+    // seq_cst pairs with the last finalizer's `finalizing` decrement (see WhenState).
+    state->waiting_for_finalizers.store(true, std::memory_order_seq_cst);
+    while (state->finalizing.load(std::memory_order_seq_cst) != 0) {
+        co_await ParkAwaiter<WhenState>{ state };
+    }
+    state->waiting_for_finalizers.store(false, std::memory_order_seq_cst);
 
     if (state->cancelled) {
         throw TaskCancelledException{};
@@ -592,16 +649,32 @@ using TupleResults = std::tuple<typename TupleResult<Ts>::type...>;
  * container is consumed.
  *
  * @param tasks Tasks to await; each element must be non-empty.
- * @param token Optional cancellation token.
- * @param policy What to do with children the composition is done with; defaults to waiting.
  * @return A task that completes when every input task completes.
  */
 [[nodiscard]]
-Task<void> whenAll(std::vector<AnyTask> tasks, CancellationToken token = {}, CancelPolicy policy = CancelPolicy::StopAndWait)
+inline Task<void> whenAll(std::vector<AnyTask> tasks)
 {
     // Forwarded, not wrapped in another coroutine: the driver is already lazy and
     // owns the children, so an extra frame would buy nothing.
-    return detail::whenDriver(detail::WhenMode::All, std::move(tasks), std::move(token), policy);
+    return detail::whenDriver(detail::WhenMode::All, std::move(tasks), CancellationToken{}, CancelPolicy::StopAndWait);
+}
+
+/**
+ * @brief Awaits all tasks concurrently with explicit options.
+ *
+ * @details
+ * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - Every task is started immediately and handed the composition's environment token.
+ *
+ * @param options Cancellation token and policy overrides.
+ * @param tasks Tasks to await; each element must be non-empty.
+ * @return A task that completes when every input task completes.
+ */
+[[nodiscard]]
+inline Task<void> whenAll(WhenOptions options, std::vector<AnyTask> tasks)
+{
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
+    return detail::whenDriver(detail::WhenMode::All, std::move(tasks), std::move(options.token), policy);
 }
 
 /**
@@ -616,14 +689,30 @@ Task<void> whenAll(std::vector<AnyTask> tasks, CancellationToken token = {}, Can
  * StopAndWait, asks them to stop and waits). The container is consumed.
  *
  * @param tasks Tasks to await; each element must be non-empty.
- * @param token Optional cancellation token.
- * @param policy What to do with children the composition is done with; defaults to destroying.
  * @return A task that completes when the first input task completes.
  */
 [[nodiscard]]
-Task<void> whenAny(std::vector<AnyTask> tasks, CancellationToken token = {}, CancelPolicy policy = CancelPolicy::Destroy)
+inline Task<void> whenAny(std::vector<AnyTask> tasks)
 {
-    return detail::whenDriver(detail::WhenMode::Any, std::move(tasks), std::move(token), policy);
+    return detail::whenDriver(detail::WhenMode::Any, std::move(tasks), CancellationToken{}, CancelPolicy::Destroy);
+}
+
+/**
+ * @brief Awaits until the first task completes, with explicit options.
+ *
+ * @details
+ * - `options.policy` defaults to CancelPolicy::Destroy when unset.
+ * - Every task is started immediately and handed the composition's environment token.
+ *
+ * @param options Cancellation token and policy overrides.
+ * @param tasks Tasks to await; each element must be non-empty.
+ * @return A task that completes when the first input task completes.
+ */
+[[nodiscard]]
+inline Task<void> whenAny(WhenOptions options, std::vector<AnyTask> tasks)
+{
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::Destroy);
+    return detail::whenDriver(detail::WhenMode::Any, std::move(tasks), std::move(options.token), policy);
 }
 
 namespace detail
@@ -697,6 +786,15 @@ Task<std::tuple<Ts...>> whenAllDriver(CancellationToken token, CancelPolicy poli
         co_await waitForChildren(state);
     }
 
+    // Destroyed children must be suspended: wait until every child that reached its
+    // final_suspend has left await_suspend before this driver unwinds and destroys them.
+    // seq_cst pairs with the last finalizer's `finalizing` decrement (see WhenState).
+    state->waiting_for_finalizers.store(true, std::memory_order_seq_cst);
+    while (state->finalizing.load(std::memory_order_seq_cst) != 0) {
+        co_await ParkAwaiter<WhenState>{ state };
+    }
+    state->waiting_for_finalizers.store(false, std::memory_order_seq_cst);
+
     if (state->cancelled) {
         throw TaskCancelledException{};
     }
@@ -724,6 +822,17 @@ struct WhenAnyState {
     std::exception_ptr       exception{};
     std::optional<T>         result{};
     std::stop_source         source{};
+    /// Children currently inside their final `await_suspend`; the last one out may hand the driver back.
+    std::atomic<std::size_t> finalizing{ 0 };
+    /// Set by a child that needs the driver woken once the last finalizer has left.
+    std::atomic<bool>        wake_pending{ false };
+    /// true while the driver is parked waiting for finalizers to drain.
+    ///
+    /// Together with `finalizing` this is a two-variable handshake: the driver publishes this
+    /// request before loading the count, the last finalizer decrements the count before reading
+    /// the request, and both sides use seq_cst. release/acquire on two different atomics could
+    /// let both sides read the old values (store buffering) and lose the wake-up.
+    std::atomic<bool>        waiting_for_finalizers{ false };
     /// The driver's park slot; see WhenBaton.
     WhenBaton baton;
 };
@@ -743,8 +852,8 @@ class WhenAnyChild {
         std::exception_ptr               exception{};
         std::optional<T>                 result{};
 
-        /// true while this child's final `await_suspend` is waking the driver; see ~WhenAnyChild.
-        bool in_await_suspend{ false };
+        /// true while this child's final `await_suspend` is running; see ~WhenAnyChild.
+        std::atomic<bool> in_await_suspend{ false };
 
         [[nodiscard]]
         WhenAnyChild get_return_object() noexcept
@@ -766,15 +875,17 @@ class WhenAnyChild {
 
             std::coroutine_handle<> await_suspend(std::coroutine_handle<promise_type> h) noexcept
             {
-                auto& p    = h.promise();
-                // Thread-stack copy keeps the state alive through the transfer below.
-                auto state = p.state;
+                auto& p            = h.promise();
+                auto  shared_state = p.state;
+
+                shared_state->finalizing.fetch_add(1, std::memory_order_seq_cst);
+                p.in_await_suspend.store(true, std::memory_order_relaxed);
 
                 // Only the first child to finish publishes its outcome.
-                const bool first = !state->first_done.exchange(true);
+                const bool first = !shared_state->first_done.exchange(true);
                 if (first) {
                     if (p.exception) {
-                        state->exception = std::move(p.exception);
+                        shared_state->exception = std::move(p.exception);
                     }
                     else {
                         assert(p.result.has_value());
@@ -783,25 +894,41 @@ class WhenAnyChild {
                         // terminate. It becomes this child's failure instead, and the
                         // composition rethrows it like any other.
                         try {
-                            state->result.emplace(std::move(p.result).value());
+                            shared_state->result.emplace(std::move(p.result).value());
                         }
                         catch (...) {
-                            state->exception = std::current_exception();
+                            shared_state->exception = std::current_exception();
                         }
                     }
                 }
 
                 // StopAndWait keeps waiting after the winner has published, so the composition has
                 // to be woken again when the last of the losers reports.
-                const bool last = (--state->remaining == 0);
-                if (first || (last && state->policy == CancelPolicy::StopAndWait)) {
-                    // Hand the driver back instead of resuming it: this coroutine is not suspended
-                    // until await_suspend returns, and a driver that completes is destroyed
-                    // together with its children - including this one.
-                    p.in_await_suspend = true;
-                    std::coroutine_handle<> next = state->baton.wake();
-                    p.in_await_suspend = false;
-                    return next;
+                const bool last = (--shared_state->remaining == 0);
+                const bool finish = first || (last && shared_state->policy == CancelPolicy::StopAndWait);
+                if (finish) {
+                    shared_state->wake_pending.store(true, std::memory_order_release);
+                }
+
+                // [expr.await] suspends the coroutine before await_suspend is entered and lets
+                // another thread resume or destroy it before this function returns; await_suspend
+                // must then not touch the coroutine frame or this awaiter again. Clear the debug
+                // flag first, then make the finalizing decrement the last frame access: the
+                // driver's load of zero synchronizes with this release and may destroy the frame
+                // while only stack locals (shared_state) and shared state are still used.
+                p.in_await_suspend.store(false, std::memory_order_release);
+
+                // A child frame may be destroyed only after every child that reached its
+                // final_suspend has stopped touching it; the last finalizer hands the driver back.
+                // seq_cst pairs with the driver's `waiting_for_finalizers` store/load handshake.
+                const bool last_finalizer = shared_state->finalizing.fetch_sub(1, std::memory_order_seq_cst) == 1;
+                const bool wake = last_finalizer && (shared_state->wake_pending.exchange(false, std::memory_order_acq_rel)
+                                                     || shared_state->waiting_for_finalizers.load(std::memory_order_seq_cst));
+                if (wake) {
+                    // Hand the driver back instead of resuming it: returning the handle makes the
+                    // compiler suspend this coroutine before transferring, so the driver cannot run
+                    // and destroy it while this function's stack frame is still alive.
+                    return shared_state->baton.wake();
                 }
 
                 // Stay suspended; the composition destroys this frame.
@@ -862,9 +989,10 @@ class WhenAnyChild {
     ~WhenAnyChild()
     {
         if (handle_) {
-            // Debug check for the same rule WhenChild keeps: the composition destroys this frame
-            // when it completes, so the frame must already be suspended by then.
-            assert(!handle_.promise().in_await_suspend && "a composition child was destroyed from inside its own final await_suspend");
+            // Debug check for the same rule WhenChild keeps: the driver destroys this frame only
+            // after the child's final await_suspend published finalizing == 0, which follows
+            // clearing this flag.
+            assert(!handle_.promise().in_await_suspend.load(std::memory_order_acquire) && "a composition child was destroyed while its final await_suspend still touched its frame");
             handle_.destroy();
         }
     }
@@ -877,6 +1005,7 @@ class WhenAnyChild {
      */
     void start(std::shared_ptr<WhenAnyState<T>> state) noexcept
     {
+        assert(handle_);
         handle_.promise().state = std::move(state);
         handle_.resume();
     }
@@ -897,14 +1026,7 @@ template <typename T>
 WhenAnyChild<T> composeAnyChild(Task<T> task, std::stop_token token)
 {
     TaskEnvironment::setToken(task, token);
-
-    if constexpr (std::is_void_v<T>) {
-        co_await std::move(task);
-        co_return;
-    }
-    else {
-        co_return co_await std::move(task);
-    }
+    co_return co_await std::move(task);
 }
 
 /**
@@ -943,8 +1065,6 @@ std::vector<AnyTask> toAnyTasks(Task<Ts>... tasks)
  *
  * @tparam Ts Result types of the tasks.
  * @param tasks Tasks to await; each must be non-empty.
- * @param token Optional cancellation token; when supplied it is the first
- *        argument.
  * @return A task producing the tuple of all results.
  */
 template <typename... Ts>
@@ -952,52 +1072,28 @@ requires(sizeof...(Ts) > 0) && (std::conjunction_v<std::negation<std::is_void<Ts
 [[nodiscard]]
 Task<detail::TupleResults<Ts...>> whenAll(Task<Ts>... tasks)
 {
-    co_return co_await detail::whenAllDriver(CancellationToken{}, CancelPolicy::StopAndWait, std::move(tasks)...);
-}
-
-template <typename... Ts>
-requires(sizeof...(Ts) > 0) && (std::conjunction_v<std::negation<std::is_void<Ts>>...>)
-[[nodiscard]]
-Task<detail::TupleResults<Ts...>> whenAll(CancellationToken token, Task<Ts>... tasks)
-{
-    co_return co_await detail::whenAllDriver(std::move(token), CancelPolicy::StopAndWait, std::move(tasks)...);
+    return detail::whenAllDriver(CancellationToken{}, CancelPolicy::StopAndWait, std::move(tasks)...);
 }
 
 /**
- * @brief Awaits heterogeneous tasks concurrently and returns all results, with an explicit policy.
+ * @brief Awaits heterogeneous tasks concurrently and returns all results, with explicit options.
  *
- * The explicit-policy counterpart of the forms above: CancelPolicy::Destroy is the one to reach for
- * when a task ignores its environment token, since such a task parks a StopAndWait composition
- * until it finishes on its own.
+ * @details
+ * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - `options.token` is checked before any task starts and observed while the composition runs.
  *
  * @tparam Ts Result types of the tasks.
- * @param policy What to do with the children the composition is done with.
+ * @param options Cancellation token and policy overrides.
  * @param tasks Tasks to await; each must be non-empty.
  * @return A task producing the tuple of all results.
  */
 template <typename... Ts>
 requires(sizeof...(Ts) > 0) && (std::conjunction_v<std::negation<std::is_void<Ts>>...>)
 [[nodiscard]]
-Task<detail::TupleResults<Ts...>> whenAll(CancelPolicy policy, Task<Ts>... tasks)
+Task<detail::TupleResults<Ts...>> whenAll(WhenOptions options, Task<Ts>... tasks)
 {
-    co_return co_await detail::whenAllDriver(CancellationToken{}, policy, std::move(tasks)...);
-}
-
-/**
- * @brief Awaits heterogeneous tasks concurrently and returns all results, with an explicit policy and token.
- *
- * @tparam Ts Result types of the tasks.
- * @param policy What to do with the children the composition is done with.
- * @param token Cancellation token checked before any task is started.
- * @param tasks Tasks to await; each must be non-empty.
- * @return A task producing the tuple of all results.
- */
-template <typename... Ts>
-requires(sizeof...(Ts) > 0) && (std::conjunction_v<std::negation<std::is_void<Ts>>...>)
-[[nodiscard]]
-Task<detail::TupleResults<Ts...>> whenAll(CancelPolicy policy, CancellationToken token, Task<Ts>... tasks)
-{
-    co_return co_await detail::whenAllDriver(std::move(token), policy, std::move(tasks)...);
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
+    return detail::whenAllDriver(std::move(options.token), policy, std::move(tasks)...);
 }
 
 /**
@@ -1011,8 +1107,6 @@ Task<detail::TupleResults<Ts...>> whenAll(CancelPolicy policy, CancellationToken
  *
  * @tparam Ts Task types; every one of them must be void.
  * @param tasks Tasks to await; each must be non-empty.
- * @param token Optional cancellation token; when supplied it is the first
- *        argument.
  * @return A task completing when every input task completes.
  */
 template <typename... Ts>
@@ -1020,77 +1114,52 @@ requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
 [[nodiscard]]
 Task<void> whenAll(Task<Ts>... tasks)
 {
-    co_await detail::whenDriver(detail::WhenMode::All, detail::toAnyTasks(std::move(tasks)...), CancellationToken{}, CancelPolicy::StopAndWait);
-}
-
-template <typename... Ts>
-requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
-[[nodiscard]]
-Task<void> whenAll(CancellationToken token, Task<Ts>... tasks)
-{
-    co_await detail::whenDriver(detail::WhenMode::All, detail::toAnyTasks(std::move(tasks)...), std::move(token), CancelPolicy::StopAndWait);
+    return detail::whenDriver(detail::WhenMode::All, detail::toAnyTasks(std::move(tasks)...), CancellationToken{}, CancelPolicy::StopAndWait);
 }
 
 /**
- * @brief Awaits void tasks concurrently with an explicit policy; variadic form.
+ * @brief Awaits void tasks concurrently with explicit options; variadic form.
  *
- * The CancelPolicy::Destroy counterpart of the forms above, for a task that ignores its
- * environment token and would therefore park a StopAndWait composition.
+ * @details
+ * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
  *
  * @tparam Ts Task types; every one of them must be void.
- * @param policy What to do with the children the composition is done with.
+ * @param options Cancellation token and policy overrides.
  * @param tasks Tasks to await; each must be non-empty.
  * @return A task completing when every input task completes.
  */
 template <typename... Ts>
 requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
 [[nodiscard]]
-Task<void> whenAll(CancelPolicy policy, Task<Ts>... tasks)
+Task<void> whenAll(WhenOptions options, Task<Ts>... tasks)
 {
-    co_await detail::whenDriver(detail::WhenMode::All, detail::toAnyTasks(std::move(tasks)...), CancellationToken{}, policy);
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
+    return detail::whenDriver(detail::WhenMode::All, detail::toAnyTasks(std::move(tasks)...), std::move(options.token), policy);
 }
 
 /**
- * @brief Awaits void tasks concurrently with an explicit policy and token; variadic form.
+ * @brief Awaits same-typed tasks concurrently and returns all results, with explicit options.
  *
- * @tparam Ts Task types; every one of them must be void.
- * @param policy What to do with the children the composition is done with.
- * @param token Cancellation token checked before any task is started.
- * @param tasks Tasks to await; each must be non-empty.
- * @return A task completing when every input task completes.
- */
-template <typename... Ts>
-requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
-[[nodiscard]]
-Task<void> whenAll(CancelPolicy policy, CancellationToken token, Task<Ts>... tasks)
-{
-    co_await detail::whenDriver(detail::WhenMode::All, detail::toAnyTasks(std::move(tasks)...), std::move(token), policy);
-}
-
-/**
- * @brief Awaits same-typed tasks concurrently and returns all results.
- *
- * Equivalent to whenAll(std::vector<AnyTask>) but preserves each result. The
- * returned task produces a std::vector with results in input order, and every task is handed the
- * composition's environment token. If a task throws, the first exception observed by completion
- * order is rethrown after every task has finished, and the survivors are asked to stop first (the
- * default policy, StopAndWait). If the token is already cancelled, TaskCancelledException is
- * thrown without starting any task; cancellation while waiting asks the children to stop and then
- * waits for them, and the exception is thrown once the last of them has reported.
- * CancelPolicy::Destroy restores the older behaviour of abandoning the unfinished children. The
- * container is consumed.
+ * @details
+ * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - The returned task produces a std::vector with results in input order; every task is handed
+ *   the composition's environment token.
+ * - If a task throws, the first exception observed by completion order is rethrown after every
+ *   task has finished, and the survivors are asked to stop first. If the token is already
+ *   cancelled, TaskCancelledException is thrown without starting any task.
  *
  * @tparam T Result type of the tasks (non-void).
+ * @param options Cancellation token and policy overrides.
  * @param tasks Tasks to await; each must be non-empty.
- * @param token Optional cancellation token.
- * @param policy What to do with children the composition is done with; defaults to waiting.
  * @return A task producing the vector of all results.
  */
 template <typename T>
 requires(!std::is_void_v<T>)
 [[nodiscard]]
-Task<typename detail::VectorResult<T>::type> whenAll(std::vector<Task<T>> tasks, CancellationToken token = {}, CancelPolicy policy = CancelPolicy::StopAndWait)
+Task<typename detail::VectorResult<T>::type> whenAll(WhenOptions options, std::vector<Task<T>> tasks)
 {
+    const CancellationToken token  = std::move(options.token);
+    const CancelPolicy      policy = options.policy.value_or(CancelPolicy::StopAndWait);
     throwIfCancelled(token);
 
     const std::size_t count = tasks.size();
@@ -1126,6 +1195,15 @@ Task<typename detail::VectorResult<T>::type> whenAll(std::vector<Task<T>> tasks,
         co_await detail::waitForChildren(state);
     }
 
+    // Destroyed children must be suspended: wait until every child that reached its
+    // final_suspend has left await_suspend before this driver unwinds and destroys them.
+    // seq_cst pairs with the last finalizer's `finalizing` decrement (see WhenState).
+    state->waiting_for_finalizers.store(true, std::memory_order_seq_cst);
+    while (state->finalizing.load(std::memory_order_seq_cst) != 0) {
+        co_await detail::ParkAwaiter<detail::WhenState>{ state };
+    }
+    state->waiting_for_finalizers.store(false, std::memory_order_seq_cst);
+
     if (state->cancelled) {
         throw TaskCancelledException{};
     }
@@ -1142,27 +1220,46 @@ Task<typename detail::VectorResult<T>::type> whenAll(std::vector<Task<T>> tasks,
 }
 
 /**
- * @brief Awaits same-typed tasks and returns the first result.
+ * @brief Awaits same-typed tasks concurrently and returns all results.
  *
- * Every task is started immediately and handed the composition's environment token; the returned
- * task completes with the result of whichever task finishes first. If that first task threw, its
- * exception is rethrown; under the default policy the remaining tasks are destroyed together with
- * the composition (structured concurrency), and CancelPolicy::StopAndWait asks them to stop and
- * waits for them instead. If the token is already cancelled, TaskCancelledException is thrown
- * without starting any task; cancellation while waiting destroys the children (or, under
- * StopAndWait, asks them to stop and waits). The container is consumed.
+ * Equivalent to whenAll(std::vector<AnyTask>) but preserves each result, with the default
+ * StopAndWait policy and no cancellation token. The container is consumed.
  *
  * @tparam T Result type of the tasks (non-void).
+ * @param tasks Tasks to await; each must be non-empty.
+ * @return A task producing the vector of all results.
+ */
+template <typename T>
+requires(!std::is_void_v<T>)
+[[nodiscard]]
+Task<typename detail::VectorResult<T>::type> whenAll(std::vector<Task<T>> tasks)
+{
+    return whenAll(WhenOptions{}, std::move(tasks));
+}
+
+/**
+ * @brief Awaits same-typed tasks and returns the first result, with explicit options.
+ *
+ * @details
+ * - `options.policy` defaults to CancelPolicy::Destroy when unset.
+ * - Every task is started immediately and handed the composition's environment token; the
+ *   returned task completes with the result of whichever task finishes first.
+ * - If the first task threw, its exception is rethrown; the losers are destroyed (or, under
+ *   StopAndWait, asked to stop and waited for). If the token is already cancelled,
+ *   TaskCancelledException is thrown without starting any task. The container is consumed.
+ *
+ * @tparam T Result type of the tasks (non-void).
+ * @param options Cancellation token and policy overrides.
  * @param tasks Tasks to await; must not be empty.
- * @param token Optional cancellation token.
- * @param policy What to do with children the composition is done with; defaults to destroying.
  * @return A task producing the first task's result.
  */
 template <typename T>
 requires(!std::is_void_v<T>)
 [[nodiscard]]
-Task<T> whenAny(std::vector<Task<T>> tasks, CancellationToken token = {}, CancelPolicy policy = CancelPolicy::Destroy)
+Task<T> whenAny(WhenOptions options, std::vector<Task<T>> tasks)
 {
+    const CancellationToken token  = std::move(options.token);
+    const CancelPolicy      policy = options.policy.value_or(CancelPolicy::Destroy);
     throwIfCancelled(token);
 
     const std::size_t count = tasks.size();
@@ -1196,6 +1293,15 @@ Task<T> whenAny(std::vector<Task<T>> tasks, CancellationToken token = {}, Cancel
         co_await detail::waitForChildren(state);
     }
 
+    // Destroyed children must be suspended: wait until every child that reached its
+    // final_suspend has left await_suspend before this driver unwinds and destroys them.
+    // seq_cst pairs with the last finalizer's `finalizing` decrement (see WhenState).
+    state->waiting_for_finalizers.store(true, std::memory_order_seq_cst);
+    while (state->finalizing.load(std::memory_order_seq_cst) != 0) {
+        co_await detail::ParkAwaiter<detail::WhenAnyState<T>>{ state };
+    }
+    state->waiting_for_finalizers.store(false, std::memory_order_seq_cst);
+
     if (state->cancelled) {
         throw TaskCancelledException{};
     }
@@ -1207,22 +1313,34 @@ Task<T> whenAny(std::vector<Task<T>> tasks, CancellationToken token = {}, Cancel
 }
 
 /**
+ * @brief Awaits same-typed tasks and returns the first result.
+ *
+ * Equivalent to whenAny(std::vector<Task<T>>) with the default Destroy policy and no cancellation
+ * token. The container is consumed.
+ *
+ * @tparam T Result type of the tasks (non-void).
+ * @param tasks Tasks to await; must not be empty.
+ * @return A task producing the first task's result.
+ */
+template <typename T>
+requires(!std::is_void_v<T>)
+[[nodiscard]]
+Task<T> whenAny(std::vector<Task<T>> tasks)
+{
+    return whenAny(WhenOptions{}, std::move(tasks));
+}
+
+/**
  * @brief Awaits same-typed tasks and returns the first result; variadic form.
  *
  * Shorthand for whenAny(std::vector<Task<T>>): pass tasks directly without
  * building a container. All tasks must share the same non-void result type.
- * Semantics match the vector form: every task is handed the composition's environment token, the
- * returned task completes with the first finisher's result (or rethrows its exception), and the
- * remaining tasks are destroyed with the composition (or, under CancelPolicy::StopAndWait, asked to
- * stop and waited for). An already-cancelled token throws TaskCancelledException without starting
- * any task.
+ * Uses the default Destroy policy and no cancellation token.
  *
  * @tparam T Result type shared by every task.
  * @tparam Ts Remaining task types (same as T).
  * @param first First task.
  * @param rest Remaining tasks.
- * @param token Optional cancellation token; when supplied it is the first
- *        argument.
  * @return A task producing the first task's result.
  */
 template <typename T, typename... Ts>
@@ -1234,32 +1352,18 @@ Task<T> whenAny(Task<T> first, Task<Ts>... rest)
     tasks.reserve(1 + sizeof...(Ts));
     tasks.push_back(std::move(first));
     (tasks.push_back(std::move(rest)), ...);
-    co_return co_await whenAny(std::move(tasks), CancellationToken{}, CancelPolicy::Destroy);
-}
-
-template <typename T, typename... Ts>
-requires(!std::is_void_v<T>) && (std::is_same_v<T, Ts> && ...)
-[[nodiscard]]
-Task<T> whenAny(CancellationToken token, Task<T> first, Task<Ts>... rest)
-{
-    throwIfCancelled(token);
-
-    std::vector<Task<T>> tasks;
-    tasks.reserve(1 + sizeof...(Ts));
-    tasks.push_back(std::move(first));
-    (tasks.push_back(std::move(rest)), ...);
-    co_return co_await whenAny(std::move(tasks), std::move(token), CancelPolicy::Destroy);
+    return whenAny(WhenOptions{}, std::move(tasks));
 }
 
 /**
- * @brief Awaits same-typed tasks and returns the first result, with an explicit policy.
+ * @brief Awaits same-typed tasks and returns the first result, with explicit options; variadic form.
  *
- * StopAndWait is the policy to reach for when the losers have something to release: the composition
- * asks them to stop and stays parked until they have all wound down, instead of destroying them.
+ * @details
+ * - `options.policy` defaults to CancelPolicy::Destroy when unset.
  *
  * @tparam T Result type shared by every task.
  * @tparam Ts Remaining task types (same as T).
- * @param policy What to do with the children the composition is done with.
+ * @param options Cancellation token and policy overrides.
  * @param first First task.
  * @param rest Remaining tasks.
  * @return A task producing the first task's result.
@@ -1267,38 +1371,13 @@ Task<T> whenAny(CancellationToken token, Task<T> first, Task<Ts>... rest)
 template <typename T, typename... Ts>
 requires(!std::is_void_v<T>) && (std::is_same_v<T, Ts> && ...)
 [[nodiscard]]
-Task<T> whenAny(CancelPolicy policy, Task<T> first, Task<Ts>... rest)
+Task<T> whenAny(WhenOptions options, Task<T> first, Task<Ts>... rest)
 {
     std::vector<Task<T>> tasks;
     tasks.reserve(1 + sizeof...(Ts));
     tasks.push_back(std::move(first));
     (tasks.push_back(std::move(rest)), ...);
-    co_return co_await whenAny(std::move(tasks), CancellationToken{}, policy);
-}
-
-/**
- * @brief Awaits same-typed tasks and returns the first result, with an explicit policy and token.
- *
- * @tparam T Result type shared by every task.
- * @tparam Ts Remaining task types (same as T).
- * @param policy What to do with the children the composition is done with.
- * @param token Cancellation token checked before any task is started.
- * @param first First task.
- * @param rest Remaining tasks.
- * @return A task producing the first task's result.
- */
-template <typename T, typename... Ts>
-requires(!std::is_void_v<T>) && (std::is_same_v<T, Ts> && ...)
-[[nodiscard]]
-Task<T> whenAny(CancelPolicy policy, CancellationToken token, Task<T> first, Task<Ts>... rest)
-{
-    throwIfCancelled(token);
-
-    std::vector<Task<T>> tasks;
-    tasks.reserve(1 + sizeof...(Ts));
-    tasks.push_back(std::move(first));
-    (tasks.push_back(std::move(rest)), ...);
-    co_return co_await whenAny(std::move(tasks), std::move(token), policy);
+    return whenAny(std::move(options), std::move(tasks));
 }
 
 /**
@@ -1306,15 +1385,10 @@ Task<T> whenAny(CancelPolicy policy, CancellationToken token, Task<T> first, Tas
  *
  * The void counterpart of the form above and the direct form of
  * whenAny(std::vector<AnyTask>): pass Task<void> values without building a
- * container. Semantics match the container form - every task is started and handed the composition's
- * environment token, the returned task completes when the first task finishes, the remaining tasks
- * are destroyed with the composition (or, under CancelPolicy::StopAndWait, asked to stop and waited
- * for), and an already-cancelled token throws without starting any task.
+ * container. Uses the default Destroy policy and no cancellation token.
  *
  * @tparam Ts Task types; every one of them must be void.
  * @param tasks Tasks to await; each must be non-empty.
- * @param token Optional cancellation token; when supplied it is the first
- *        argument.
  * @return A task completing when the first input task completes.
  */
 template <typename... Ts>
@@ -1322,48 +1396,27 @@ requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
 [[nodiscard]]
 Task<void> whenAny(Task<Ts>... tasks)
 {
-    co_await detail::whenDriver(detail::WhenMode::Any, detail::toAnyTasks(std::move(tasks)...), CancellationToken{}, CancelPolicy::Destroy);
-}
-
-template <typename... Ts>
-requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
-[[nodiscard]]
-Task<void> whenAny(CancellationToken token, Task<Ts>... tasks)
-{
-    co_await detail::whenDriver(detail::WhenMode::Any, detail::toAnyTasks(std::move(tasks)...), std::move(token), CancelPolicy::Destroy);
+    return detail::whenDriver(detail::WhenMode::Any, detail::toAnyTasks(std::move(tasks)...), CancellationToken{}, CancelPolicy::Destroy);
 }
 
 /**
- * @brief Awaits void tasks and completes with the first of them, with an explicit policy; variadic form.
+ * @brief Awaits void tasks and completes with the first of them, with explicit options; variadic form.
+ *
+ * @details
+ * - `options.policy` defaults to CancelPolicy::Destroy when unset.
  *
  * @tparam Ts Task types; every one of them must be void.
- * @param policy What to do with the children the composition is done with.
+ * @param options Cancellation token and policy overrides.
  * @param tasks Tasks to await; each must be non-empty.
  * @return A task completing when the first input task completes.
  */
 template <typename... Ts>
 requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
 [[nodiscard]]
-Task<void> whenAny(CancelPolicy policy, Task<Ts>... tasks)
+Task<void> whenAny(WhenOptions options, Task<Ts>... tasks)
 {
-    co_await detail::whenDriver(detail::WhenMode::Any, detail::toAnyTasks(std::move(tasks)...), CancellationToken{}, policy);
-}
-
-/**
- * @brief Awaits void tasks and completes with the first of them, with an explicit policy and token.
- *
- * @tparam Ts Task types; every one of them must be void.
- * @param policy What to do with the children the composition is done with.
- * @param token Cancellation token checked before any task is started.
- * @param tasks Tasks to await; each must be non-empty.
- * @return A task completing when the first input task completes.
- */
-template <typename... Ts>
-requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
-[[nodiscard]]
-Task<void> whenAny(CancelPolicy policy, CancellationToken token, Task<Ts>... tasks)
-{
-    co_await detail::whenDriver(detail::WhenMode::Any, detail::toAnyTasks(std::move(tasks)...), std::move(token), policy);
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::Destroy);
+    return detail::whenDriver(detail::WhenMode::Any, detail::toAnyTasks(std::move(tasks)...), std::move(options.token), policy);
 }
 
 VN_ASYNC_NS_END

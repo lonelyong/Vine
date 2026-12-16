@@ -31,3 +31,5 @@ Decide the result contract first: several consumers sharing one read-only value,
 
 - `TaskCompletionSourceTest.EveryValueTaskReceivesItsOwnCopy`: both `std::string` tasks read `"payload"`.
 - The existing `MultipleWaiters`, `VoidSource` and concurrent `setResult` cases still pass.
+
+> **Correction (2026-12-16)**: `TcsState<T>` / `TcsAwaiter` are now `TaskCompletionSourceState<T>` / `TaskCompletionSourceAwaiter<T>` (`b736a86c`).
