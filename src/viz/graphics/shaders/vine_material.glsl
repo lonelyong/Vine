@@ -207,7 +207,10 @@ VineSurface vnSampleMaterial(vec3 vn_n, vec3 vn_position, vec2 vn_uv)
     }
     if ((vn_material.flags.x & VN_MATERIAL_FLAG_OCCLUSION) != 0u)
     {
-        vn_surface.occlusion *= texture(vn_occlusionMap, vn_uv).r;
+        // glTF occlusionTexture.strength blends the map toward 1 (0 = no occlusion, 1 = full map); the factor in
+        // params.z still scales the ambient term independently.
+        const float vn_occlusion_texel = texture(vn_occlusionMap, vn_uv).r;
+        vn_surface.occlusion *= 1.0 + vn_material.params2.y * (vn_occlusion_texel - 1.0);
     }
     if ((vn_material.flags.x & VN_MATERIAL_FLAG_EMISSIVE) != 0u)
     {
@@ -216,6 +219,8 @@ VineSurface vnSampleMaterial(vec3 vn_n, vec3 vn_position, vec2 vn_uv)
     if ((vn_material.flags.x & VN_MATERIAL_FLAG_NORMAL) != 0u)
     {
         vec3 vn_tangent_normal = texture(vn_normalMap, vn_uv).xyz * 2.0 - 1.0;
+        // glTF normalTexture.scale scales the tangent-space XY before normalization.
+        vn_tangent_normal.xy *= vn_material.params2.x;
         // glTF's normal maps are authored for OpenGL, where +Y points UP the image, while this engine's v grows
         // DOWN it (Vulkan's origin is the top row - the same fact that makes the G-buffer upright). The basis
         // is built from the sampler's own coordinate system, so the green channel is flipped here; without it

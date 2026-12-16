@@ -68,9 +68,9 @@ struct ShadowSource {
  *   (the buffers, the pipeline, the state, the slots); a release or a replacement that lands while the frame records
  *   cannot change what this frame already resolved, and the objects the values name are parked until the device's
  *   watermark (see `ContentCaches::releaseLater`), so they stay valid for the frame that copied them.
- * - WHAT IS FRAME-LEVEL AND WHAT IS PER PACKET. The 1x1 white stand-in and the two samplers are the same for every
- *   packet of one frame, so they live HERE (resolved once at the head); the slots a packet binds are its own, so they
- *   live in its `DrawPlan`. Recording reads the head and the plan, and asks no cache (`C3`).
+ * - WHAT IS FRAME-LEVEL AND WHAT IS PER PACKET. The 1x1 white stand-ins (2D and cube) and the two samplers are the
+ *   same for every packet of one frame, so they live HERE (resolved once at the head); the slots a packet binds are
+ *   its own, so they live in its `DrawPlan`. Recording reads the head and the plan, and asks no cache (`C3`).
  * - THE CONTAINERS ARE REUSED ACROSS FRAMES. `beginFrame` / `beginPass` clear the slots and keep their capacity, so a
  *   steady frame resolves without growing the vectors.
  * - WHAT IT IS NOT. It is not a cache (see `ContentCaches`), and it is not the frame's scratch (see `FrameScratch`):
@@ -135,28 +135,29 @@ class FrameHead final {
         std::array<SlotBinding, detail::kTextureSlots> slots{};
 
         /// A full-screen packet's imported textures, in declaration order (see ContentCaches::resolveImports): an
-        /// absent entry is one the cache could not serve, and its binding samples the stand-in. The recorder places
-        /// them after the source's picture set - not at a constant binding (see ContentDraw::recordFullscreen).
-        std::array<SlotBinding, detail::kTextureSlots> imports{};
+        /// absent entry is one the cache could not serve, and its binding samples the stand-in. The capacity is the
+        /// full-screen ABI's sampler span; the recorder places them after the source's picture set - not at a constant
+        /// binding (see ContentDraw::recordFullscreen).
+        std::array<SlotBinding, detail::kFullscreenSamplerBindings> imports{};
         /// How many entries of @ref imports the pass declared (the rest are untouched).
         std::uint32_t import_count{ 0 };
 
         /** @brief Releases what this plan names; the stream vector keeps its capacity. */
         void clear() noexcept
         {
-            pipeline        = VK_NULL_HANDLE;
-            resolved        = {};
+            pipeline          = VK_NULL_HANDLE;
+            resolved          = {};
             color_attachments = 0;
-            material        = {};
-            variant         = {};
-            vertex_count    = 0;
-            instance_buffer = VK_NULL_HANDLE;
-            index_buffer    = VK_NULL_HANDLE;
-            index_count     = 0;
+            material          = {};
+            variant           = {};
+            vertex_count      = 0;
+            instance_buffer   = VK_NULL_HANDLE;
+            index_buffer      = VK_NULL_HANDLE;
+            index_count       = 0;
             first_index       = 0;
-            slots           = {};
-            imports         = {};
-            import_count    = 0U;
+            slots             = {};
+            imports           = {};
+            import_count      = 0U;
             vertex_streams.clear();
         }
     };
@@ -250,13 +251,7 @@ class FrameHead final {
             passes_.reserve(reserve_passes);
             ++storage_grows_;
         }
-        for (Pass& slot : passes_) {
-            slot.clear();
-        }
-        used_            = 0;
-        fallback_view    = VK_NULL_HANDLE;
-        fallback_sampler = VK_NULL_HANDLE;
-        shadow_sampler   = VK_NULL_HANDLE;
+        clear();
     }
 
     /**
@@ -333,16 +328,20 @@ class FrameHead final {
         for (Pass& slot : passes_) {
             slot.clear();
         }
-        used_            = 0;
-        fallback_view    = VK_NULL_HANDLE;
-        fallback_sampler = VK_NULL_HANDLE;
-        shadow_sampler   = VK_NULL_HANDLE;
+        used_               = 0;
+        fallback_view       = VK_NULL_HANDLE;
+        fallback_cube_view  = VK_NULL_HANDLE;
+        fallback_sampler    = VK_NULL_HANDLE;
+        shadow_sampler      = VK_NULL_HANDLE;
     }
 
   public:
-    /// The 1x1 white stand-in an absent texture slot binds (see ContentCaches::resolveTextures); null when it could
-    /// not be made, which is the one condition under which a call must not record.
+    /// The 1x1 white stand-in an absent 2D texture slot binds (see ContentCaches::resolveTextures); null when it
+    /// could not be made, which is the one condition under which a call must not record.
     VkImageView fallback_view{ VK_NULL_HANDLE };
+    /// The 1x1x6 white cube stand-in a cube-sampled BaseColor slot binds when its map is absent; paired with
+    /// fallback_view (both are built together).
+    VkImageView fallback_cube_view{ VK_NULL_HANDLE };
     /// The sampler the stand-in is read with (it also serves a full-screen packet's source attachments).
     VkSampler fallback_sampler{ VK_NULL_HANDLE };
     /// The sampler a shadow map is read with; null when the image cache has none (the recorder falls back to the

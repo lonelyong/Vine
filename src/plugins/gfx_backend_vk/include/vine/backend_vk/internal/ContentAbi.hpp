@@ -65,6 +65,9 @@ inline constexpr std::uint32_t kTextureBindingBase = 1U;
 /// @brief The content ABI's texture-slot count (see `TextureSlot`): the slots occupy this many consecutive bindings.
 inline constexpr std::uint32_t kTextureSlots = vn::graphics::kTextureSlotCount;
 
+/// @brief The BaseColor slot index: the one slot that may carry a cube map (graphics-material.md §2.9).
+inline constexpr std::uint32_t kBaseColorSlot = static_cast<std::uint32_t>(vn::graphics::TextureSlot::BaseColor);
+
 /// @brief Set 0's light block (`VineLightsBlock`) - the ONE binding the content and the full-screen paths share.
 inline constexpr std::uint32_t kLightsBinding = 6U;
 
@@ -104,6 +107,7 @@ inline constexpr std::uint32_t kDrawBinding = 0U;
 // gap at 5 is the depth slot's, which the lights' shared spelling leaves free.
 static_assert(kTextureBindingBase + kTextureSlots <= kLightsBinding,
               "the texture slots must fit between the material and the lights");
+static_assert(kBaseColorSlot < kTextureSlots, "the BaseColor slot is one of the material's texture slots");
 static_assert(kShadowBlockBinding == kShadowMapBinding + 1U,
               "BuiltinShaders::shadowBindings states the shadow block at the map's binding + 1");
 static_assert(kFullscreenSamplerBindingBase + kFullscreenSamplerBindings <= kLightsBinding,
@@ -112,12 +116,10 @@ static_assert(kFullscreenSamplerBindingBase + kFullscreenSamplerBindings <= kLig
 // `maxPerStageDescriptorSamplers >= 16`, and a content pass binds the texture slots plus the shadow map.
 static_assert(kTextureSlots + 1U <= 16U,
               "Vulkan guarantees maxPerStageDescriptorSamplers >= 16: the texture slots and the shadow map must fit under it");
-// AND THE FULL-SCREEN SET'S WRITE FITS ITS LAYOUT: `FrameScratch::buildFullscreenSet` writes `kTextureSlots` sampler
-// descriptors at binding 0, while the layout it writes into offers `kFullscreenSamplerBindings` of them. Equality is not
-// required (spare bindings are legal); a write past the last one is not, and a sixth material slot would otherwise
-// overwrite the lights binding with a sampler (review 42 F5).
-static_assert(kTextureSlots <= kFullscreenSamplerBindings,
-              "the full-screen set writes kTextureSlots sampler descriptors into a layout sized by kFullscreenSamplerBindings");
+// THE FULL-SCREEN ABI OWNS ITS SAMPLER SPAN: `ContentCaches::create` lays out `kFullscreenSamplerBindings` sampler
+// bindings at `kFullscreenSamplerBindingBase + slot`, and `FrameScratch::buildFullscreenSet` writes the same span - so
+// the full-screen set never depends on the material's kTextureSlots, and the sampler bindings cannot overwrite the
+// lights binding (the static_assert above bounds the span).
 
 /**
  * @brief How a shadow map is read: nearest texels, clamped to the edge, no mip interpolation.

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 
 #include <vine/graphics/BuiltinShaders.hpp>
 #include <vine/graphics/Camera.hpp>
@@ -145,12 +146,13 @@ Mat4d spotShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bound
     const double near_plane = std::max(axis_min, 0.01);
     const double far_plane  = std::max(axis_max, near_plane + 1.0);
 
+    if (light.outerConeAngle() > kMaxSpotShadowConeDegrees) {
+        throw std::invalid_argument("spotShadowMatrix: the spot cone is wider than a single perspective shadow map covers");
+    }
     // The cone the map covers is the spot's OUTER cone plus a small margin: the map edge then sits where the light is
-    // already at zero strength (see vnEvaluateLight), so nothing fades at the map's border. The ceiling is the LIGHT's
-    // own (kMaxSpotConeDegrees, review 41 V7), so the lit cone and the shadowed cone are one rule: at the widest cones
-    // the margin is eaten by the clamp instead of leaving a lit ring no map covers - and there the light is at zero
-    // strength exactly at the map's edge.
-    const double half_angle = std::clamp(light.outerConeAngle() * 1.02, 0.5, kMaxSpotConeDegrees);
+    // already at zero strength (see vnEvaluateLight), so nothing fades at the map's border. The receiver only calls
+    // this for outer <= kMaxSpotShadowConeDegrees (88): outer * 1.02 <= 89.76 < 90 keeps the perspective FOV below 180.
+    const double half_angle = std::max(0.5, light.outerConeAngle() * 1.02);
     const double fov_y      = 2.0 * half_angle;
 
     camera.lookAt(eye, eye + basis.forward, basis.up);

@@ -128,7 +128,7 @@ VN_IMAGEIO_API const std::set<vn::String>& supportedExtensions();
  * + green, so answering it would put luma in a channel the caller called red.
  *
  * The result has exactly ONE mip level: a container stores one image, and generating the chain above it is
- * a separate operation this module does not perform.
+ * a separate operation (`imaging::generateMipChain` builds it in CPU memory).
  *
  * @param bytes  Encoded file bytes.
  * @param format Pixel layout to decode into; must be one of the 8-bit colour layouts.

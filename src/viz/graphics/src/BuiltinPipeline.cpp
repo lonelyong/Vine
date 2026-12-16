@@ -1,6 +1,5 @@
 ﻿#include "BuiltinPipelineBuilder.hpp"
 
-#include <span>
 #include <vector>
 
 #include <vine/geom/spatial/Aabb.hpp>
@@ -79,6 +78,41 @@ class Backdrop final : public Scene {
 
   private:
     intrusive_ptr<Material> material_;
+};
+
+/**
+ * @brief Whether a spot light's cone fits the single perspective shadow map the built-in chain builds.
+ *
+ * @details
+ * - ONE PREDICATE FOR TWO READERS: `shadowCaster` chooses the caster and `reportRequestedShadows` counts the
+ *   shadow-casting spots a perspective map cannot cover. Both must agree on which cone is shadowable, or the report
+ *   and the pass describe different lights.
+ *
+ * @param light The light to judge.
+ * @return true for every light except a spot whose outer cone exceeds `kMaxSpotShadowConeDegrees`.
+ */
+[[nodiscard]] bool spotConeFitsShadowMap(const Light& light) noexcept
+{
+    return light.type() != LightType::Spot || light.outerConeAngle() <= kMaxSpotShadowConeDegrees;
+}
+
+/**
+ * @brief What one scene's shadow-casting lights resolve to for the built-in chain.
+ *
+ * @details
+ * - ONE VALUE FOR THE THREE COUNTS, so the report classifies them in the same scan that counts them instead of
+ *   carrying three separate out-parameters through the loop.
+ */
+struct ShadowCasterCount {
+    std::size_t representable{ 0 };   ///< Enabled casters a 2D shadow map represents.
+    std::size_t unrepresentable{ 0 }; ///< Enabled casters no 2D shadow map represents (a point light).
+    std::size_t wide_spots{ 0 };      ///< Enabled spot casters wider than a perspective map covers.
+
+    /** @brief Gets every enabled caster this scene asks to shadow with. */
+    [[nodiscard]] std::size_t total() const noexcept
+    {
+        return representable + unrepresentable + wide_spots;
+    }
 };
 
 } // namespace
@@ -236,7 +270,7 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         PassDesc desc;
         desc.name          = u8"axis_gizmo";
         desc.stage         = PassStage::Overlay;
-        desc.order                = overlay_base + request.gizmo.order;
+        desc.order         = overlay_base + request.gizmo.order;
         desc.camera        = intrusive_ptr<Camera>(gizmo->camera());
         desc.content       = intrusive_ptr<Scene>(gizmo->content());
         desc.viewport      = gizmo->boxViewport();
@@ -270,7 +304,7 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         PassDesc desc;
         desc.name          = u8"fps_overlay";
         desc.stage         = PassStage::Overlay;
-        desc.order                = overlay_base + request.fps.order;
+        desc.order         = overlay_base + request.fps.order;
         desc.camera        = intrusive_ptr<Camera>(fps->camera());
         desc.content       = intrusive_ptr<Scene>(fps->content());
         desc.viewport      = fps->boxViewport();
@@ -355,7 +389,7 @@ void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& r
 {
     // A shadow is asked for by the LIGHT (Light::isCastingShadow + ShadowSettings) - that is where the request lives,
     // and it outlives any one pipeline. What this reports is the request the built-in chain did NOT honour, and it
-    // has exactly FOUR reasons - counted apart, because "N lights cast nothing" cannot be told from a mistyped
+    // has exactly FIVE reasons - counted apart, because "N lights cast nothing" cannot be told from a mistyped
     // setting:
     //
     //   1. the chain builds ONE map, so a SECOND caster has none (by design, see graphics-rendering.md N8);
@@ -363,7 +397,9 @@ void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& r
     //   3. the shading is the HOST'S (a Deferred request carrying its own lighting program): the map would be a pass
     //      nothing samples, so the first caster gets none;
     //   4. a caster of the TRANSPARENT scene: the map is rendered from the opaque content, so blended content is
-    //      shadowed by it and cannot cast into it.
+    //      shadowed by it and cannot cast into it;
+    //   5. a SPOT wider than a single perspective map covers (`kMaxSpotShadowConeDegrees`): the light stays at
+    //      its full cone and simply casts no shadow.
     //
     // A report that fires whenever a request EXISTS - what this did while the deferred path already built the pass -
     // tells the host its picture is unshadowed while it is shadowed, which is worse than saying nothing.
@@ -376,11 +412,9 @@ void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& r
     // THE COUNT IS PER SCENE, because the map is rendered from ONE of them: the shadow pass frames the OPAQUE content, so a
     // caster of the transparent scene is neither "a second caster" (there is no map for it at all) nor "a path that builds
     // none" (the path does build one) - it has a reason of its own below.
-    std::size_t buildable       = 0; // enabled casters of the content whose kind a 2D map represents
-    std::size_t unrepresentable = 0; // enabled content casters no 2D map represents (a point light)
-    std::size_t blended         = 0; // enabled casters of the transparent scene: the map's content is the opaque one
-    // One count per scene, because two counters mean two reasons: a content caster the map represents, and one it does not.
-    const auto count            = [](const Scene* scene, std::size_t& representable, std::size_t& points) {
+    // One count per scene, because the counters name different reasons: a content caster the map represents, one it
+    // cannot represent, and one a single perspective map is too narrow to cover.
+    const auto count = [](const Scene* scene, ShadowCasterCount& counts) {
         if (scene == nullptr) {
             return;
         }
@@ -388,20 +422,28 @@ void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& r
             if (light == nullptr || !light->isEnabled() || !light->isCastingShadow()) {
                 continue;
             }
-            if (light->hasDirection()) {
-                ++representable;
+            if (!spotConeFitsShadowMap(*light)) {
+                ++counts.wide_spots;
+            }
+            else if (light->hasDirection()) {
+                ++counts.representable;
             }
             else {
-                ++points;
+                ++counts.unrepresentable;
             }
         }
     };
-    count(request.content.get(), buildable, unrepresentable);
+    ShadowCasterCount content_count{};
+    count(request.content.get(), content_count);
     // The transparent scene's casters are all one reason (the map is drawn from the opaque content), so a point light
     // there is counted with them rather than as the content's "no 2D map" case.
-    std::size_t blended_points = 0;
-    count(request.transparent.get(), blended, blended_points);
-    blended += blended_points;
+    ShadowCasterCount transparent_count{};
+    count(request.transparent.get(), transparent_count);
+
+    const std::size_t buildable       = content_count.representable;
+    const std::size_t unrepresentable = content_count.unrepresentable;
+    const std::size_t wide_spots      = content_count.wide_spots;
+    const std::size_t blended         = transparent_count.total();
 
     // The integer goes in as ASCII digits, like every other message in the SDK.
     const auto report = [this](const std::string& message) { reportBuildRefusal(u8"engine.shadow.not_built", String::fromUtf8(message)); };
@@ -424,6 +466,13 @@ void BuiltinPipelineBuilder::reportRequestedShadows(const BuiltinPipelineDesc& r
         report(points + " shadow-casting point light(s) cast nothing in this chain: a point light's shadow is six faces"
                         " of one map, which this pipeline does not build (backlog S6). See"
                         " .ai/design/graphics-rendering.md §6 N8");
+    }
+    if (wide_spots > 0U) {
+        const std::string spots = std::to_string(wide_spots);
+        report(spots + " shadow-casting spot light(s) cast nothing: a single perspective shadow map covers up to "
+                        + std::to_string(static_cast<int>(kMaxSpotShadowConeDegrees))
+                        + " degrees, while the light still lights its full cone. See"
+                          " .ai/design/graphics-rendering.md §2.7");
     }
     if (blended > 0U) {
         // THE FOURTH REASON, and it is its own: the map is rendered from the OPAQUE content, so a transparent scene's
@@ -470,7 +519,8 @@ intrusive_ptr<const Light> shadowCaster(const BuiltinPipelineDesc& request)
     // one taken from its cone. A POINT light has no pass yet (it needs six faces; see backlog S6) and is reported
     // rather than silently ignored.
     for (const auto& light : request.content->lights()) {
-        if (light != nullptr && light->isEnabled() && light->isCastingShadow() && light->hasDirection()) {
+        if (light != nullptr && light->isEnabled() && light->isCastingShadow() && light->hasDirection()
+            && spotConeFitsShadowMap(*light)) {
             return light; // a strong handle: the map holds its light (RenderTarget::setShadowOf)
         }
     }

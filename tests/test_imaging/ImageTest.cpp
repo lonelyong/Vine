@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
+#include <cstring>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -15,6 +17,7 @@ using vn::intrusive_ptr;
 using vn::imaging::bytesPerPixel;
 using vn::imaging::channelCount;
 using vn::imaging::formatName;
+using vn::imaging::generateMipChain;
 using vn::imaging::Image;
 using vn::imaging::isDepthFormat;
 using vn::imaging::isSrgbFormat;
@@ -280,6 +283,111 @@ TEST(ImageTest, RejectsAMipCountOutsideTheChainsCapacity)
 
     EXPECT_NO_THROW(Image(8, 4, PixelFormat::Rgba8Unorm, 1));
     EXPECT_NO_THROW(Image(8, 4, PixelFormat::Rgba8Unorm, 4));
+}
+
+TEST(ImageTest, GenerateMipChainAveragesLinearAndSrgbInTheRightSpace)
+{
+    // 2x2: black, red, green, white -> the linear average is (0.5, 0.5, 0.25, 1).
+    Image base(2, 2, PixelFormat::Rgba8Unorm, 1);
+    const auto colours = std::array<std::array<std::uint8_t, 4>, 4>{
+        {
+         { 0U, 0U, 0U, 255U },
+         { 255U, 0U, 0U, 255U },
+         { 0U, 255U, 0U, 255U },
+         { 255U, 255U, 255U, 255U },
+        }
+    };
+    for (std::size_t texel = 0; texel < colours.size(); ++texel) {
+        for (std::size_t channel = 0; channel < 4U; ++channel) {
+            base.mipData(0)[texel * 4U + channel] = static_cast<std::byte>(colours[texel][channel]);
+        }
+    }
+
+    const intrusive_ptr<Image> chain = generateMipChain(base);
+    ASSERT_EQ(chain->mipCount(), 2);
+    ASSERT_EQ(chain->mipData(0).size(), base.mipData(0).size());
+    for (std::size_t byte = 0; byte < base.mipData(0).size(); ++byte) {
+        EXPECT_EQ(chain->mipData(0)[byte], base.mipData(0)[byte]);
+    }
+    const auto level = chain->mipData(1);
+    EXPECT_NEAR(std::to_integer<int>(level[0]), 128, 1);
+    EXPECT_NEAR(std::to_integer<int>(level[1]), 128, 1);
+    EXPECT_NEAR(std::to_integer<int>(level[2]), 64, 1);
+    EXPECT_EQ(std::to_integer<int>(level[3]), 255);
+
+    // Two black and two white texels in sRGB average to linear 0.5 -> 188 encoded, not 128.
+    Image srgb(2, 2, PixelFormat::Rgba8Srgb, 1);
+    for (std::size_t texel = 0; texel < 4U; ++texel) {
+        const std::uint8_t value = texel < 2U ? 0U : 255U;
+        srgb.mipData(0)[texel * 4U + 0U] = static_cast<std::byte>(value);
+        srgb.mipData(0)[texel * 4U + 1U] = static_cast<std::byte>(value);
+        srgb.mipData(0)[texel * 4U + 2U] = static_cast<std::byte>(value);
+        srgb.mipData(0)[texel * 4U + 3U] = std::byte{ 255U };
+    }
+    const intrusive_ptr<Image> srgb_chain = generateMipChain(srgb);
+    ASSERT_EQ(srgb_chain->mipCount(), 2);
+    EXPECT_NEAR(std::to_integer<int>(srgb_chain->mipData(1)[0]), 188, 1);
+}
+
+TEST(ImageTest, GenerateMipChainCoversOddFootprintsAndRefusesDepth)
+{
+    Image base(3, 1, PixelFormat::R8Unorm, 1);
+    base.mipData(0)[0] = std::byte{ 0U };
+    base.mipData(0)[1] = std::byte{ 128U };
+    base.mipData(0)[2] = std::byte{ 255U };
+
+    const intrusive_ptr<Image> chain = generateMipChain(base, 2);
+    ASSERT_EQ(chain->mipCount(), 2);
+    EXPECT_EQ(chain->mipWidth(1), 1);
+    EXPECT_NEAR(std::to_integer<int>(chain->mipData(1)[0]), 128, 1) << "the 3-wide footprint is covered whole";
+
+    Image floats(2, 1, PixelFormat::R32Float, 1);
+    float a = 1.0F;
+    float b = 3.0F;
+    std::memcpy(floats.mipData(0).data(), &a, sizeof(a));
+    std::memcpy(floats.mipData(0).data() + sizeof(a), &b, sizeof(b));
+    const intrusive_ptr<Image> averaged = generateMipChain(floats);
+    float result = 0.0F;
+    std::memcpy(&result, averaged->mipData(1).data(), sizeof(result));
+    EXPECT_FLOAT_EQ(result, 2.0F);
+
+    EXPECT_THROW((void)generateMipChain(base, 3), std::invalid_argument);
+    EXPECT_EQ(generateMipChain(base, 1)->mipCount(), 1);
+    Image depth(2, 2, PixelFormat::D32Float, 1);
+    EXPECT_THROW((void)generateMipChain(depth), std::invalid_argument);
+}
+
+TEST(ImageTest, GenerateMipChainRoundsHalfFloatsToNearestEven)
+{
+    const auto writeHalf = [](Image& image, const std::size_t texel, const std::uint16_t bits) {
+        std::memcpy(image.mipData(0).data() + texel * 2U, &bits, sizeof(bits));
+    };
+    const auto readHalf = [](const Image& image, const int level) {
+        std::uint16_t bits = 0U;
+        std::memcpy(&bits, image.mipData(level).data(), sizeof(bits));
+        return bits;
+    };
+
+    // 1.9990234375 (0x3FFF) and 2.0 (0x4000) average to the midpoint 1.99951171875, whose
+    // half result is 2.0 by round-to-nearest-even: the carry out of the 10-bit mantissa
+    // must increment the exponent instead of being truncated away.
+    Image midpoint(2, 1, PixelFormat::R16Float, 1);
+    writeHalf(midpoint, 0U, 0x3FFFU);
+    writeHalf(midpoint, 1U, 0x4000U);
+    EXPECT_EQ(readHalf(*generateMipChain(midpoint, 2), 1), 0x4000U);
+
+    // A normal conversion keeps its mantissa: (1.0078125 + 1.0) / 2 = 1.00390625 has
+    // half bits 0x3C04; checking a mantissa with bit 15 set catches a bogus exponent bump.
+    Image normal(2, 1, PixelFormat::R16Float, 1);
+    writeHalf(normal, 0U, 0x3C08U);
+    writeHalf(normal, 1U, 0x3C00U);
+    EXPECT_EQ(readHalf(*generateMipChain(normal, 2), 1), 0x3C04U);
+
+    // The smallest half subnormal must survive the read-average-write round trip.
+    Image subnormal(2, 1, PixelFormat::R16Float, 1);
+    writeHalf(subnormal, 0U, 0x0001U);
+    writeHalf(subnormal, 1U, 0x0001U);
+    EXPECT_EQ(readHalf(*generateMipChain(subnormal, 2), 1), 0x0001U);
 }
 
 TEST(ImageTest, IsAReferenceCountedObject)

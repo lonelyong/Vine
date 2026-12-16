@@ -215,14 +215,14 @@ void main()
     auto material = intrusive_ptr<Material>(new Material());
     material->setName(String(name));
 
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte> texel = image->mipData(0);
     texel[0] = std::byte{ 255U };
     texel[1] = std::byte{ 0U };
     texel[2] = std::byte{ 0U };
     texel[3] = std::byte{ 255U };
 
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     texture->setImage(image);
     material->setTexture(TextureSlot::BaseColor, texture);
     return material;

@@ -143,9 +143,9 @@ layout(set = 0, binding = 0, std140) uniform VineMaterialBlock
 {
     vec4 base_color;
     vec4 emissive;
-    vec4 specular;
     vec4 params;
-    vec4 extra;
+    vec4 params2;
+    uvec4 flags;
 } vn_material;
 layout(location = 0) out vec4 out_color;
 void main()

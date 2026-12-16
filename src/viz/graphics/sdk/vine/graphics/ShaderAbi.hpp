@@ -196,9 +196,9 @@ constexpr std::uint32_t kMaterialFlagEmissive          = 1u << 4u;
  * - Field order and std140 offsets are the contract (see the GLSL `VineMaterialBlock` in the SDK's
  *   `shaders/vine_params.glsl`, the ONE declaration of the parameter blocks), so the two sides cannot drift: a member
  *   added here without the GLSL fails the static_asserts below or the structural test, never silently mis-reads.
- * - The four rows are graphics-material.md §3.4's: `base_color` (rgb linear albedo, a = the material's own alpha),
- *   `emissive` (rgb linear emission, a = strength), `params` (x metallic, y roughness, z occlusion, w alpha cutoff)
- *   and `flags`.
+ * - The five rows are graphics-material.md §3.4's: `base_color` (rgb linear albedo, a = the material's own alpha),
+ *   `emissive` (rgb linear emission, a = strength), `params` (x metallic, y roughness, z occlusion, w alpha cutoff),
+ *   `params2` (x normal scale, y occlusion strength, z/w reserved) and `flags`.
  *
  * @note
  * - Transparency's MAGNITUDE is not part of it: opacity is a per-drawable value (VineDrawBlock::params.x), because
@@ -216,6 +216,7 @@ struct alignas(16) VineMaterialBlock {
     std::array<float, 4>         emissive{ 0.0f, 0.0f, 0.0f, 1.0f };   // rgb = emission, a = strength.
     std::array<float, 4>         params{ 0.0f, 0.5f, 1.0f, 0.5f };     // x metallic, y roughness, z occlusion,
                                                                        // w alpha cutoff.
+    std::array<float, 4>         params2{ 1.0f, 1.0f, 0.0f, 0.0f };    // x normal scale, y occlusion strength, z/w reserved.
     std::array<std::uint32_t, 4> flags{};                              // bit0-4 texture slots, bit8-9 alpha mode; rest reserved.
 
     /**
@@ -235,12 +236,13 @@ struct alignas(16) VineMaterialBlock {
     friend constexpr bool operator==(const VineMaterialBlock& a, const VineMaterialBlock& b) noexcept = default;
 };
 
-static_assert(sizeof(VineMaterialBlock) == 64U, "the material block is four 16-byte std140 rows");
+static_assert(sizeof(VineMaterialBlock) == 80U, "the material block is five 16-byte std140 rows");
 static_assert(alignof(VineMaterialBlock) == 16U, "every member is a vec4 row, so the block's alignment is 16");
 static_assert(offsetof(VineMaterialBlock, base_color) == 0U, "std140: the first row starts the block");
 static_assert(offsetof(VineMaterialBlock, emissive) == 16U, "std140: one vec4 row between the two");
 static_assert(offsetof(VineMaterialBlock, params) == 32U, "std140: the factor row follows the emission row");
-static_assert(offsetof(VineMaterialBlock, flags) == 48U, "std140: the flag row closes the block");
+static_assert(offsetof(VineMaterialBlock, params2) == 48U, "std140: the map-scalar row follows the factor row");
+static_assert(offsetof(VineMaterialBlock, flags) == 64U, "std140: the flag row closes the block");
 
 // The light block is the one L1 shape filled from scene values; it, its capacity and its packers live in
 // LightAbi.hpp, so this header stays a leaf (dependency direction: ShaderAbi.hpp <- LightAbi.hpp <- a backend).

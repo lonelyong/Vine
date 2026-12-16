@@ -8,6 +8,7 @@
 
 #include <vine/Object.hpp>
 #include <vine/RefCounted.hpp>
+#include <vine/intrusive_ptr.hpp>
 
 #include "PixelFormat.hpp"
 
@@ -160,5 +161,23 @@ class VN_IMAGING_API Image : public Object, public RefCounted<Image> {
     PixelFormat              format_    = PixelFormat::Unknown;
     int                      mip_count_ = 1;
 };
+
+/**
+ * @brief Builds a mip chain from @p base by box-filtering each level from the one above.
+ *
+ * @details
+ * - The chain is produced in LINEAR light for sRGB formats (decode, average, encode), and as a plain average
+ *   for UNORM/float formats. Odd dimensions are covered completely: each destination texel averages the whole
+ *   source footprint that maps to it, so a 3-wide level reduces to the average of all three columns.
+ * - `mip_count == 0` means the full chain (`Image::mipCapacity(width, height)`); an explicit count must lie in
+ *   `[1, mipCapacity]`. Depth formats have no colour mip semantics and are refused.
+ * - Only level 0 of @p base is read; any levels above it are rebuilt from that base level.
+ *
+ * @param base      The base-level image; must be a colour format.
+ * @param mip_count Number of levels including the base level, or 0 for the full chain.
+ * @return A new image holding the requested chain; the base level is copied verbatim.
+ * @throws std::invalid_argument for a depth/Unknown format or an out-of-range @p mip_count.
+ */
+[[nodiscard]] VN_IMAGING_API intrusive_ptr<Image> generateMipChain(const Image& base, int mip_count = 0);
 
 VN_IMAGING_NS_END

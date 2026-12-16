@@ -23,9 +23,9 @@ layout(location = 12) in mat4 vn_InstanceModel;
 #endif
 #ifdef VN_TEXTURED
 // The same reserved texcoord slot the forward stage reads, in the same two widths: three scalars is a
-// direction for a cube map, two is a UV pair for a 2-D map. Both kinds are NAMED and neither is a
-// default (the backend sets exactly one per drawable), so the branches below stay paired with the
-// fragment stage's.
+// direction for a cube BaseColor slot, two is a UV pair for a 2-D one. Both kinds are NAMED and neither
+// is a default (the backend sets exactly one per drawable from the material slot kind), so the branches
+// below stay paired with the fragment stage's.
 #if defined(VN_TEXCOORD_CUBE)
 layout(location = 8) in vec3 vn_TexCoord0;
 #elif defined(VN_TEXCOORD_UV)

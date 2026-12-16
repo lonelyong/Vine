@@ -620,23 +620,32 @@ template <class RowAt>
                 const ShaderProgramPtr program = draw.program != nullptr ? draw.program : row.resolved.program;
                 const ShaderProgramDescriptionPtr program_description =
                     draw.program_description != nullptr ? draw.program_description : row.resolved.program_description;
-                auto&                  cmd     = selection.commands.emplace_back(row.own.body.geometry, material, world, draw.primitive_index);
-                cmd.node                       = row.identity;
-                cmd.description                = row.own.body.description;
-                cmd.geometry_ref               = contentRefOf(row.identity, row.own.body.description != nullptr ? row.own.body.description->revision() : 0U);
-                cmd.material_description       = material_description;
-                cmd.material_ref               = material_description != nullptr
-                                                     ? ContentRef{ material != nullptr ? material->id().handle() : Handle{},
-                                                                   material_description->revision() }
-                                                     : ContentRef{};
-                cmd.opacity                    = effective;
-                cmd.draw_order                 = row.resolved.draw_order;
-                cmd.authored_state             = row.resolved.state;
-                cmd.program                    = program;
-                cmd.program_description        = program_description;
-                cmd.instance_transforms        = draw.instance_transforms;
-                cmd.first_instance             = draw.first_instance;
-                cmd.instance_count             = draw.instance_count;
+                // THE SNAPSHOT IS THE ONLY SOURCE: the convenience constructor would call
+                // Geometry::description() / MaterialValues::description() on the live objects, minting a value from a
+                // thread that owns no content (and a value this command does not keep). Every field below comes
+                // from the row or the publication, so the select stays a pure read.
+                DrawItem& cmd            = selection.commands.emplace_back();
+                cmd.geometry             = row.own.body.geometry;
+                cmd.description          = row.own.body.description;
+                cmd.geometry_ref         = contentRefOf(row.identity, row.own.body.description != nullptr ? row.own.body.description->revision() : 0U);
+                cmd.primitive_index      = draw.primitive_index;
+                cmd.material             = material;
+                cmd.model_matrix         = world;
+                cmd.node                 = row.identity;
+                cmd.material_description = material_description;
+                cmd.material_ref         = material_description != nullptr
+                                               ? ContentRef{ material != nullptr ? material->id().handle() : Handle{},
+                                                             material_description->revision() }
+                                               : ContentRef{};
+                cmd.opacity              = effective;
+                cmd.draw_order           = row.resolved.draw_order;
+                cmd.authored_state       = row.resolved.state;
+                cmd.applyMaterialSides();
+                cmd.program              = program;
+                cmd.program_description  = program_description;
+                cmd.instance_transforms  = draw.instance_transforms;
+                cmd.first_instance       = draw.first_instance;
+                cmd.instance_count       = draw.instance_count;
                 keys.push_back(makeSortKey(selection.commands.back(),
                                            row.resolved.layers,
                                            sort_box,

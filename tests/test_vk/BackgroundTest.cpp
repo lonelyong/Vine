@@ -150,9 +150,9 @@ constexpr double kFovY = 1.04719755119659758;
 [[nodiscard]] intrusive_ptr<vn::graphics::CubeMap> makeCubeMap()
 {
     constexpr int                              kFaceSize = 4;
-    const intrusive_ptr<vn::graphics::CubeMap> cube(new vn::graphics::CubeMap(kFaceSize, vn::imaging::PixelFormat::Rgba8Unorm));
+    const intrusive_ptr<vn::graphics::CubeMap> cube(new vn::graphics::CubeMap(kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb));
     for (int face = 0; face < cube->layerCount(); ++face) {
-        auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(kFaceSize, kFaceSize, vn::imaging::PixelFormat::Rgba8Unorm));
+        auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(kFaceSize, kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb));
         const std::span<std::byte> pixels = image->mipData(0);
         for (std::size_t texel = 0; texel < pixels.size(); ++texel) {
             pixels[texel] = static_cast<std::byte>(kFaceColors[face][texel % 4U]);

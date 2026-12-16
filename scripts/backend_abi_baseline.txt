@@ -100,3 +100,5 @@
 27 40b8d38e7fad6fb56688ccfbc417203c42b4614bc0e8028e33ef3eedd53fc1af
 #      Camera orthographic window is one OrthographicWindow value returned by orthographicWindow().
 28 3cc52ff56505dd90fd1c9e7a811dedd575730578e963cefa674ea6b98eebd3bc
+#      Material block gained params2 (normal scale, occlusion strength); MaterialParameters gained double-sided and Material grew its API.
+29 a24058a3e4e6fe37decec2c6cdc56e7aca09d8b7686ded2be32511c561391b45

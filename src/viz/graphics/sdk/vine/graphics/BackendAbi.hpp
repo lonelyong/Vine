@@ -182,7 +182,7 @@
  *      `orthographicLeft/Right/Bottom/Top()` are gone. LAYOUT AND SURFACE MOVED: the projection variant stores
  *      the public value itself and the nested type joins the frozen closure.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 28u
+#define VN_RENDER_BACKEND_ABI_VERSION 29u
 
 VN_GRAPHICS_NS_BEGIN
 

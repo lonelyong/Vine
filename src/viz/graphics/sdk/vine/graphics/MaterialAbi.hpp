@@ -22,7 +22,8 @@ VN_GRAPHICS_NS_BEGIN
  *   8-9 the alpha mode (`kMaterialAlphaModeShift`). The slot bits are an INPUT because when a slot "carries a map" is
  *   the caller's knowledge: a backend that only binds the maps it actually uploaded must leave a failed slot's bit
  *   clear so the shader uses that slot's constant fallback.
- * - Every field is written, the reserved flag words included.
+ * - Every field is written, the reserved map-scalar and flag words included. `double_sided` is a material fact that
+ *   resolves into render state, not a shading byte, so it is not part of the block.
  * - This header, not `ShaderAbi.hpp`: the block's SHAPE is the ABI (there), but filling it needs the material model,
  *   and the shape header stays dependency-free (the same split as `LightAbi.hpp` / `DrawAbi.hpp`).
  *

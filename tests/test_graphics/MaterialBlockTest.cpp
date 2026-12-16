@@ -31,6 +31,8 @@ TEST(MaterialBlockTest, TheFactorsLandInTheirRowsAndTheCapacityStripesInTheFlags
     values.metallic     = 0.6F;
     values.roughness    = 0.2F;
     values.occlusion    = 0.9F;
+    values.normal_scale = 0.4F;
+    values.occlusion_strength = 0.7F;
     values.alpha_mode   = AlphaMode::Blend;
     values.alpha_cutoff = 0.35F;
 
@@ -45,6 +47,10 @@ TEST(MaterialBlockTest, TheFactorsLandInTheirRowsAndTheCapacityStripesInTheFlags
     EXPECT_FLOAT_EQ(block.params[1], 0.2F) << "params.y is roughness";
     EXPECT_FLOAT_EQ(block.params[2], 0.9F) << "params.z is occlusion";
     EXPECT_FLOAT_EQ(block.params[3], 0.35F) << "params.w is the alpha cutoff";
+    EXPECT_FLOAT_EQ(block.params2[0], 0.4F) << "params2.x is the normal scale";
+    EXPECT_FLOAT_EQ(block.params2[1], 0.7F) << "params2.y is the occlusion strength";
+    EXPECT_FLOAT_EQ(block.params2[2], 0.0F);
+    EXPECT_FLOAT_EQ(block.params2[3], 0.0F);
 
     EXPECT_EQ(block.flags[0], kMaterialFlagBaseColor | kMaterialFlagNormal | (2U << kMaterialAlphaModeShift))
         << "bits 0-4 are the slot mask the caller stated, bits 8-9 the alpha mode's ordinal (Blend = 2)";
@@ -82,6 +88,7 @@ TEST(MaterialBlockTest, TheDefaultMaterialPacksToTheBlockTheAbiDeclares)
     EXPECT_EQ(block.base_color, declared.base_color);
     EXPECT_EQ(block.emissive, declared.emissive);
     EXPECT_EQ(block.params, declared.params);
+    EXPECT_EQ(block.params2, declared.params2);
     EXPECT_EQ(block.flags, declared.flags);
     EXPECT_EQ(block.flags[0], 0U) << "a default material carries no map, and AlphaMode::Opaque is 0";
 }

@@ -1,6 +1,35 @@
 ﻿#include <vine/graphics/Material.hpp>
 
+#include <optional>
+
 VN_GRAPHICS_NS_BEGIN
+
+namespace
+{
+
+/**
+ * @brief Stores @p value in @p field and moves @p revision only when the value differs.
+ *
+ * @details
+ * - EACH SETTER COMPARES FIRST (see Material::revision): a host that re-applies the values it already set - the
+ *   common "recompute my settings every frame" shape - costs nothing, and a consumer keyed on the revision keeps
+ *   what it has instead of rebuilding an identical row.
+ *
+ * @param field    The stored parameter.
+ * @param value    The value being stated.
+ * @param revision The material's revision counter.
+ */
+template <typename T>
+void assignIfChanged(T& field, const T& value, std::uint64_t& revision)
+{
+    if (field == value) {
+        return;
+    }
+    field = value;
+    ++revision;
+}
+
+} // namespace
 
 VN_OBJECT_META_IMPL(Material, MaterialValues);
 
@@ -56,68 +85,57 @@ Material::Material() = default;
 
 void Material::setBaseColor(const Colorf& color)
 {
-    // Each setter compares FIRST (see revision()): a host that re-applies the values it already set - the common
-    // "recompute my settings every frame" shape - costs nothing, and a consumer keyed on the revision keeps what
-    // it has instead of rebuilding an identical row.
-    if (parameters_.base_color == color) {
-        return;
-    }
-    parameters_.base_color = color;
-    ++revision_;
+    assignIfChanged(parameters_.base_color, color, revision_);
 }
 
 void Material::setEmissive(const Colorf& color)
 {
-    if (parameters_.emissive == color) {
-        return;
-    }
-    parameters_.emissive = color;
-    ++revision_;
+    assignIfChanged(parameters_.emissive, color, revision_);
 }
 
 void Material::setMetallic(float metallic)
 {
-    if (parameters_.metallic == metallic) {
-        return;
-    }
-    parameters_.metallic = metallic;
-    ++revision_;
+    assignIfChanged(parameters_.metallic, metallic, revision_);
 }
 
 void Material::setRoughness(float roughness)
 {
-    if (parameters_.roughness == roughness) {
-        return;
-    }
-    parameters_.roughness = roughness;
-    ++revision_;
+    assignIfChanged(parameters_.roughness, roughness, revision_);
 }
 
 void Material::setOcclusion(float occlusion)
 {
-    if (parameters_.occlusion == occlusion) {
-        return;
-    }
-    parameters_.occlusion = occlusion;
-    ++revision_;
+    assignIfChanged(parameters_.occlusion, occlusion, revision_);
+}
+
+void Material::setNormalScale(float scale)
+{
+    assignIfChanged(parameters_.normal_scale, scale, revision_);
+}
+
+void Material::setOcclusionStrength(float strength)
+{
+    assignIfChanged(parameters_.occlusion_strength, strength, revision_);
+}
+
+void Material::setDoubleSided(bool double_sided)
+{
+    assignIfChanged(parameters_.double_sided, std::optional<bool>{ double_sided }, revision_);
+}
+
+void Material::clearDoubleSided()
+{
+    assignIfChanged(parameters_.double_sided, std::optional<bool>{}, revision_);
 }
 
 void Material::setAlphaMode(AlphaMode mode)
 {
-    if (parameters_.alpha_mode == mode) {
-        return;
-    }
-    parameters_.alpha_mode = mode;
-    ++revision_;
+    assignIfChanged(parameters_.alpha_mode, mode, revision_);
 }
 
 void Material::setAlphaCutoff(float cutoff)
 {
-    if (parameters_.alpha_cutoff == cutoff) {
-        return;
-    }
-    parameters_.alpha_cutoff = cutoff;
-    ++revision_;
+    assignIfChanged(parameters_.alpha_cutoff, cutoff, revision_);
 }
 
 void Material::setTexture(TextureSlot slot, intrusive_ptr<Texture> texture, const Sampler& sampler)

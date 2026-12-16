@@ -26,8 +26,8 @@ layout(location = 2) in vec4 vn_Color;
 #endif
 #ifdef VN_TEXTURED
 // The slot's KIND is NAMED, never defaulted: the backend sets exactly ONE of the two names for every
-// drawable, from the width of the geometry's texcoord channel (three scalars is a direction, two is a
-// UV pair - see ProgramVariant), so a variant that samples the slot without saying what the slot
+// drawable, from the material's BaseColor slot kind (Cube is a direction sampled by a cube map, D2 is a UV pair -
+// see ProgramVariant), so a variant that samples the slot without saying what the slot
 // IS cannot be built at all. The fragment stage below declares the matching sampler.
 #if defined(VN_TEXCOORD_CUBE)
 // A cube map is sampled BY DIRECTION, so the same slot carries three scalars (xyz) instead of a UV

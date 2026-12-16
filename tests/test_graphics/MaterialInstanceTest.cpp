@@ -156,6 +156,47 @@ TEST(MaterialInstanceTest, TheTransparencySortReadsTheResolvedMode)
     EXPECT_TRUE(command.isTransparent()) << "the engine's default material is opaque: opacity decides";
 }
 
+TEST(MaterialInstanceTest, MapScalarsAndTwoSidednessOverrideAsItems)
+{
+    const intrusive_ptr<Material> asset = makeStatedMaterial();
+    asset->setNormalScale(0.5f);
+    asset->setOcclusionStrength(0.25f);
+    asset->setDoubleSided(false);
+    auto instance = vn::make_intrusive<MaterialInstance>(asset);
+
+    EXPECT_FLOAT_EQ(instance->normalScale(), 0.5f);
+    EXPECT_FLOAT_EQ(instance->occlusionStrength(), 0.25f);
+    ASSERT_TRUE(instance->doubleSided().has_value());
+    EXPECT_FALSE(*instance->doubleSided());
+
+    instance->setNormalScale(1.5f);
+    instance->setOcclusionStrength(2.0f);
+    instance->setDoubleSided(true);
+    EXPECT_FLOAT_EQ(instance->normalScale(), 1.5f);
+    EXPECT_FLOAT_EQ(instance->occlusionStrength(), 2.0f);
+    ASSERT_TRUE(instance->doubleSided().has_value());
+    EXPECT_TRUE(*instance->doubleSided());
+    EXPECT_EQ(instance->overrideMask(),
+              materialItemBit(MaterialItem::NormalScale) | materialItemBit(MaterialItem::OcclusionStrength)
+                  | materialItemBit(MaterialItem::DoubleSided));
+
+    const DrawItem live(vn::intrusive_ptr<Geometry>(), MaterialValuesPtr(instance), vn::math::Mat4d{});
+    ASSERT_TRUE(live.authored_state.cullMode.has_value());
+    EXPECT_EQ(*live.authored_state.cullMode, CullMode::None) << "the instance's two-sided override reaches the draw";
+
+    instance->clearOverride(MaterialItem::DoubleSided);
+    ASSERT_TRUE(instance->doubleSided().has_value());
+    EXPECT_FALSE(*instance->doubleSided()) << "clearing restores the asset's statement";
+
+    DrawItem published(vn::intrusive_ptr<Geometry>(), MaterialValuesPtr(), vn::math::Mat4d{});
+    published.material             = instance;
+    published.material_description = instance->description();
+    published.applyMaterialSides();
+    ASSERT_TRUE(published.authored_state.cullMode.has_value());
+    EXPECT_EQ(*published.authored_state.cullMode, CullMode::Back)
+        << "the resolved asset statement reaches the published draw";
+}
+
 TEST(MaterialInstanceTest, ASwapOfParentIsAnEdit)
 {
     const intrusive_ptr<Material> first  = makeStatedMaterial();

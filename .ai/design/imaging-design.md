@@ -85,6 +85,7 @@ A module below `graphics` cannot meaningfully talk about a GPU texture.
 | F2 | `Image` | a 2D image + mip chain, one allocation | landed |
 | F3 | mip layout | a compact 2D grid per level, an offset table + a sentinel | landed |
 | F4 | format queries | `channelCount` / `bytesPerPixel` / `isDepthFormat` / `isSrgbFormat` / `formatName` | landed |
+| F5 | mip generation | `generateMipChain(base, mip_count)` box-filters each level from the one above, in linear light for sRGB | landed |
 
 ### 3.1.1 F1 `PixelFormat`
 
@@ -111,7 +112,7 @@ A module below `graphics` cannot meaningfully talk about a GPU texture.
 - **Constraints** (C3): a compact 2D grid per level, no padding between rows; the whole chain is one allocation.
 - **Requirements** (R3): the size of a level = the difference of two offsets; no separate size table.
 - **Acceptance** (T3): the mip cases in `test_imaging`.
-- **Caveats** (N3): the upload side already works per level (`makeMipmapLayout`); what is missing is only generating the levels beyond level 0.
+- **Caveats** (N3): the upload side works per level (`makeMipmapLayout`); `generateMipChain` builds the levels beyond level 0.
 
 ### 3.1.4 F4 format queries
 
@@ -120,6 +121,16 @@ A module below `graphics` cannot meaningfully talk about a GPU texture.
 - **Requirements** (R4): adding a format = teaching one place (`PixelFormat.cpp`), not every call site.
 - **Acceptance** (T4): the format query cases in `test_imaging`.
 - **Caveats** (N4): `-Wswitch` forces a new format to be handled, a guard a lookup table does not give.
+
+### 3.1.5 F5 mip generation
+
+- **Behaviour**: `generateMipChain(base, mip_count = 0)` returns a new `Image` holding the requested chain; each level box-filters
+  the previous one (sRGB formats decode, average and re-encode in linear light; odd dimensions cover the whole source footprint).
+- **Constraints** (C5): decoding still produces level 0 only; `mip_count == 0` means the full `mipCapacity`; depth/Unknown and
+  out-of-range counts throw `std::invalid_argument`.
+- **Requirements** (R5): the generator lives in `imaging` (CPU pixels only) and has no renderer dependency.
+- **Acceptance** (T3): the generation cases in `test_imaging` (linear and sRGB averages, odd footprint, float, refusals).
+- **Caveats** (N5): a caller still constructs `Texture` with the returned `mipCount()` and feeds each level; the generator does not upload.
 
 ## 4. Public Interface
 
@@ -141,6 +152,7 @@ A module below `graphics` cannot meaningfully talk about a GPU texture.
 | `mipCapacity(width, height)` | the maximum mip count | static |
 | `width()` / `height()` / `format()` / `mipCount()` | queries | — |
 | `mipData(level)` / `mipByteSize(level)` | access | clamps an out-of-range level |
+| `generateMipChain(base, mip_count)` | builds a full or explicit chain by box-filtering each level from the previous one; sRGB formats average in linear light; depth/Unknown and invalid counts throw | free function; `mip_count == 0` means the full chain |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -200,7 +212,7 @@ A module below `graphics` cannot meaningfully talk about a GPU texture.
 | --- | --- | --- |
 | T1 | PixelFormat queries / Unknown | `test_imaging` |
 | T2 | Image construction / zero-init / illegal arguments | `test_imaging` |
-| T3 | mip layout / offsets / clamping | `test_imaging` |
+| T3 | mip layout / offsets / clamping / generation (linear and sRGB average, odd footprints, float and half rounding, refusals) | `test_imaging` |
 | T4 | the Texture / Material migration has no regression | `test_graphics` (642), `test_vk` (186) |
 
 ## 9. Status and Evolution
@@ -208,11 +220,11 @@ A module below `graphics` cannot meaningfully talk about a GPU texture.
 ### 9.1 Current Status
 
 `PixelFormat` / `Image` are in place; `graphics::Texture` (2D + Cube) and `Material::textureFile()` → `Texture*`
-are migrated; `ImageIO` decoding is implemented (public surface in `imageio-design.md`).
+are migrated; `ImageIO` decoding is implemented (public surface in `imageio-design.md`), and `generateMipChain` builds a chain
+from a decoded or generated base level.
 
 ### 9.2 Known Gaps and Backlog
 
-- **no mip generation**: decoding produces one mip; the upload side already works per level, what is missing is the step that expands level 0 into a chain.
 - **no `imaging::Image`-level read-back wrapper**: the backends already have `readColorImage()/readDepthImage()`, and window read-back goes through an X11 script.
 - `RenderTarget`'s `ColorFormat`/`DepthFormat` duplicate `PixelFormat` and should be folded into the latter eventually (a public API change, its own batch).
 - `Texture3D`/`2DArray` cannot be expressed (`Image` is strictly two-dimensional).

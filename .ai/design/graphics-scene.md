@@ -100,8 +100,9 @@ constant that agrees with `gl_FrontFacing` and with `CullMode` (pinned in pixels
 argument had the sign wrong once and every correctly wound surface was a back face to the shading).
 The engine's DEFAULT is `CullMode::None`, stated here rather than left implicit in `ResolvedRenderState`: a tessellated
 B-rep face or a bounded sheet is a surface on both sides, so no culling is the safe default for content the engine builds
-itself. A source that STATES the fact is honoured at import (`models::Material::hasDoubleSided` → `CullMode::None` /
-`Back` in `SceneBuild`), and "states nothing" is not "false" — an unstated OBJ keeps the engine default.
+itself. The material carries the statement (`Material::setDoubleSided`, optional: unset / true / false); import sets it on the
+material, `DrawItem::applyMaterialSides()` resolves it into the draw's authored cull state (`None` / `Back`) when no
+`StateNode` stated a cull mode, and "states nothing" is not "false" — an unstated OBJ keeps the engine default.
 THE PLACEMENT IS PART OF THE RULE, because "front" means the front the geometry was AUTHORED with: a reflection (a
 negative determinant — a negative scale in a transform, `DrawItem::reversesWinding()`) reverses the winding of every
 triangle it places and leaves the authored normal pointing outward, so the draw states the OTHER front face

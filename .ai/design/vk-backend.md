@@ -635,9 +635,10 @@ and every cache has a witness a test can read.**
 - **Why**: `G6` (one resource-lifecycle rule for both kinds of content, stated once) + `G10` (a competitor that wants the
   texture meanwhile records its own copy, which is the bounded cost the alternative - waiting for another driver's frame -
   would charge every time).
-- **Boundary**: the 1x1 stand-in is a SHARED CONSTANT, not an asset (§6.19 P19): a frame that finds it mid-fill binds it
-  rather than dropping every draw that needs it, and the one thing not shared is its failure - a batch that never ran
-  drops it, so the next frame makes a fresh one. `ContentImages::Progress::pending` / `pending_bytes` say what is
+- **Boundary**: the 1x1 stand-ins (a 2D view and a 6-face cube view, each matching the sampler kind that binds it)
+  are SHARED CONSTANTS, not assets (§6.19 P19): a frame that finds one mid-fill binds it rather than dropping every
+  draw that needs it, and the one thing not shared is its failure - a batch that never ran drops it, so the next frame
+  makes a fresh one. `ContentImages::Progress::pending` / `pending_bytes` say what is
   recorded and not yet proven, and they are deliberately NOT part of `live`.
 - **Cases**: `VkPrepareUploadTest.APrepareWhoseSubmitFailsPublishesNothingAndTheNextFrameUploadsAgain` (§8 T10).
 
@@ -686,8 +687,8 @@ and every cache has a witness a test can read.**
   reads it - and may fail: it records no command, so its failure path destroys what it built and leaves the caller's
   command buffer exactly as it found it. The **record** half states `UNDEFINED -> TRANSFER_DST`, one
   `vkCmdCopyBufferToImage` carrying every region, `TRANSFER_DST -> SHADER_READ_ONLY`, hands the staging buffer to the
-  batch, and ANSWERS NOTHING. The stand-in takes the same order (image, memory, view, 4-byte buffer, then the record
-  verb), so there is one copy path rather than a second one for the 1x1.
+  batch, and ANSWERS NOTHING. The stand-ins take the same order (image, memory, view, tiny white buffer, then the
+  record verb), so there is one copy path rather than a second one for the 1x1s.
 - **Why**: `G3` (prepare -> record -> commit reads in one pass) + `G4` (the SIGNATURE carries the rule: the record half
   has no failure to report, so no caller can believe it may "undo" a recorded command) + `G10` (one allocation, one
   mapping and one copy command per upload instead of one per layer). The alternative the review offered - park the
@@ -973,7 +974,7 @@ and every cache has a witness a test can read.**
 | F4 | Offscreen targets | dynamic-rendering attachment sets, MRT, MSAA + depth resolve, borrowed depth, resize keeping the pipelines | landed |
 | F5 | Content drawing | program → SPIR-V → pipeline (the pipeline states a vertex AND a fragment module, §2.22); state mapping; vertex / index / instance streams | landed |
 | F6 | Fullscreen drawing | the screen ABI (source pictures, then the pass' imported textures); depth forced to Disabled; binds the shadow map the pass resolved | landed |
-| F7 | Textures and samplers | revision cache, the 1×1 stand-in, uploads before the rendering instance | landed |
+| F7 | Textures and samplers | revision cache, the 1×1 2D/cube stand-ins, uploads before the rendering instance | landed |
 | F8 | The constant ring | one persistently mapped buffer per frame, slices + dynamic offsets | landed |
 | F9 | Descriptor-set cache | cached by (the view set, the shadow map); released entry by entry, swept periodically | landed |
 | F10 | Device memory pool | blocks + slices, usage / kind, granularity, whole-block mapping | landed |
@@ -1265,7 +1266,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 |---|---|---|
 | `Device` | session, frames, the window table, reports (the target table is `TargetTable`) | 4.1 above |
 | `ContentDraw` | content / fullscreen recording, programs and pipelines, the ring, the set cache, the pipeline cache object | F5 / F6 / F8 / F9 / F12; the state shadow and `stateCommands()` (the recording path's witness) are its; `DrawScope` is what one pass records with (§2.20) |
-| `ContentImages` | texture revisions, samplers, the stand-in, the per-driver upload batch and its two outcomes (`batchCompleted` / `batchAbandoned`) | F7 / §2.21 |
+| `ContentImages` | texture revisions, samplers, the 2D/cube stand-ins, the per-driver upload batch and its two outcomes (`batchCompleted` / `batchAbandoned`) | F7 / §2.21 |
 | `PassTarget` | WHERE one pass draws: an off-screen set or the window's acquired image, as one value with the facts and the verbs a pass needs | §2.20 |
 | `TargetTable` | host target → object (map + shape + build / rebuild / repair) + the per-frame claims + release / park + the wait-free value snapshot (`peek`) + the device facts a build checks (sample set, colour ceiling, extent ceiling) | F4 / §2.18 / §2.27 |
 | `TargetObjects` | an offscreen target's attachment set: images, views and the layout each one is in (`beginPass` / `endPass`) | F4 |

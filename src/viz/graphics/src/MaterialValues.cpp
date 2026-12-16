@@ -57,6 +57,21 @@ float MaterialValues::occlusion() const noexcept
     return resolved().occlusion;
 }
 
+float MaterialValues::normalScale() const noexcept
+{
+    return resolved().normal_scale;
+}
+
+float MaterialValues::occlusionStrength() const noexcept
+{
+    return resolved().occlusion_strength;
+}
+
+std::optional<bool> MaterialValues::doubleSided() const noexcept
+{
+    return resolved().double_sided;
+}
+
 float MaterialValues::alphaCutoff() const noexcept
 {
     return resolved().alpha_cutoff;

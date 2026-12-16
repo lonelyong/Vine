@@ -24,8 +24,8 @@ VN_GRAPHICS_NS_BEGIN
  * - ONE number, several consumers: the GLSL arrays are this length, `VineLightsBlock` is sized by it, and a test reads
  *   the declared length back out of the embedded shader text - so a change reaches both sides or fails.
  *
- * @note The ambient term is not a slot: an enabled ambient light fills the block's ambient field, so any number of
- *       them are represented by one value (the last one wins) and only typed lights consume a slot.
+ * @note The ambient term is not a slot: every enabled ambient light contributes to the block's ambient field,
+ *       summed as colour x intensity (radiance) with alpha 1, and only typed lights consume a slot.
  */
 inline constexpr std::size_t kMaxLights = 8U;
 
@@ -62,7 +62,7 @@ inline constexpr float kLightKindEmpty = -1.0F;
  * @note Fill it with packLightBlock; a block written by hand is a second copy of the rule.
  */
 struct alignas(16) VineLightsBlock {
-    /// rgb + intensity.
+    /// rgb = summed ambient radiance (colour x intensity), a = 1.
     std::array<float, 4> ambient{};
     /// xyz = the light's view-space position, w = its kind (`LightType` value, `kLightKindEmpty` when unused).
     std::array<std::array<float, 4>, kMaxLights> position_kind{};
@@ -88,7 +88,8 @@ static_assert(offsetof(VineLightsBlock, cone) == 16U + 3U * kMaxLights * 16U, "V
  * @brief Packs a draw packet's announced lights into the shading block, in view space.
  *
  * @details
- * - THE ONE PACKING RULE: enabled ambient lights fill the ambient slot (the last one wins), enabled directional /
+ * - THE ONE PACKING RULE: every enabled ambient light contributes its radiance (colour x intensity) to the ambient
+ *   field, and enabled directional /
  *   point / spot lights take slots 0..`kMaxLights`-1 in announcement order, and a disabled light takes none. A light's
  *   `type` is the one answer to whether its position/direction are meaningful (see LightValue). Every backend packs
  *   through this function, so a light's term cannot mean two things.

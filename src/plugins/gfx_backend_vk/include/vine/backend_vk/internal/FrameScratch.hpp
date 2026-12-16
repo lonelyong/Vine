@@ -139,7 +139,7 @@ class VN_BACKEND_VK_API FrameScratch final {
 
     /** @brief Answers the full-screen set for one call's source and map (see @ref contentSetFor). */
     [[nodiscard]] VkDescriptorSet
-    fullscreenSetFor(const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots, VkImageView shadow_view, VkSampler shadow_sampler);
+    fullscreenSetFor(const std::array<VkDescriptorImageInfo, detail::kFullscreenSamplerBindings>& slots, VkImageView shadow_view, VkSampler shadow_sampler);
 
     /** @brief The per-draw set: one handle per ring generation (its only binding is the ring's draw block). */
     [[nodiscard]] VkDescriptorSet drawSetFor();

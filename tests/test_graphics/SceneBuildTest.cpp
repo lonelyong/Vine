@@ -363,20 +363,24 @@ TEST(SceneBuildTest, ASourceThatStatesItsSidesCullsTheOtherOne)
     ASSERT_NE(group, nullptr);
     ASSERT_EQ(group->children().size(), 3U);
 
-    // A stated fact is a StateNode over the leaf; an unstated one leaves the leaf where it was, so the engine default
-    // answers (ResolvedRenderState's CullMode::None, stated in graphics-scene.md 2.13).
-    const auto* both = dynamic_cast<const vn::graphics::StateNode*>(group->children()[0].get());
-    ASSERT_NE(both, nullptr) << "a two-sided source states its cull mode";
-    ASSERT_TRUE(both->cullMode().has_value());
-    EXPECT_EQ(*both->cullMode(), vn::graphics::CullMode::None);
+    // Two-sidedness is a MATERIAL fact now: the leaf stays a Geometry and its material carries the statement.
+    const auto* both = dynamic_cast<const Geometry*>(group->children()[0].get());
+    ASSERT_NE(both, nullptr) << "two-sidedness adds no state node";
+    ASSERT_NE(both->material(), nullptr);
+    ASSERT_TRUE(both->material()->doubleSided().has_value());
+    EXPECT_TRUE(*both->material()->doubleSided());
 
-    const auto* one = dynamic_cast<const vn::graphics::StateNode*>(group->children()[1].get());
-    ASSERT_NE(one, nullptr) << "a single-sided source states its cull mode";
-    ASSERT_TRUE(one->cullMode().has_value());
-    EXPECT_EQ(*one->cullMode(), vn::graphics::CullMode::Back);
+    const auto* one = dynamic_cast<const Geometry*>(group->children()[1].get());
+    ASSERT_NE(one, nullptr);
+    ASSERT_NE(one->material(), nullptr);
+    ASSERT_TRUE(one->material()->doubleSided().has_value());
+    EXPECT_FALSE(*one->material()->doubleSided());
 
-    EXPECT_NE(dynamic_cast<const Geometry*>(group->children()[2].get()), nullptr)
-        << "a source that stated nothing adds no state node - the engine default is the answer";
+    const auto* unstated_leaf = dynamic_cast<const Geometry*>(group->children()[2].get());
+    ASSERT_NE(unstated_leaf, nullptr);
+    ASSERT_NE(unstated_leaf->material(), nullptr);
+    EXPECT_FALSE(unstated_leaf->material()->doubleSided().has_value())
+        << "a source that stated nothing leaves the engine default (no culling) in force";
 }
 
 TEST(SceneBuildTest, OneSourceMaterialIsOneGraphicsMaterial)

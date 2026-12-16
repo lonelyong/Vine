@@ -134,9 +134,12 @@ std::size_t packLightBlock(std::span<const LightValue> lights, const CameraSnaps
             continue;
         }
         if (light.type == LightType::Ambient) {
-            // The ambient slot is one light: a second ambient light replaces the first rather than adding to it (the
-            // block has no room for a sum, and "the last announcement wins" is the reference rule).
-            out.ambient = { light.color.r, light.color.g, light.color.b, light.intensity };
+            // AMBIENT LIGHTS ARE ADDITIVE: sum colour x intensity (radiance) into the block's ambient field,
+            // not last-writer-wins. The alpha is set to 1 below so the shading's `ambient.rgb * ambient.a`
+            // evaluates the sum for any count of ambient lights.
+            out.ambient[0] += light.color.r * light.intensity;
+            out.ambient[1] += light.color.g * light.intensity;
+            out.ambient[2] += light.color.b * light.intensity;
             has_ambient = true;
             continue;
         }
@@ -180,7 +183,10 @@ std::size_t packLightBlock(std::span<const LightValue> lights, const CameraSnaps
         ++packed;
     }
 
-    if (!has_ambient) {
+    if (has_ambient) {
+        out.ambient[3] = 1.0F;
+    }
+    else {
         // Keep an unlit pass visible: without any ambient the shading multiplies the albedo by zero. The fill is NOT
         // counted below - it is not a light the host announced (see the declaration).
         out.ambient = { 0.15F, 0.15F, 0.15F, 1.0F };

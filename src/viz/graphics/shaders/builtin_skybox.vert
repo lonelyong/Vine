@@ -22,7 +22,7 @@
 //     culling is what keeps the picture from being sampled through the hemisphere facing away from the eye.
 layout(push_constant) uniform PushConstants { mat4 projection; mat4 modelView; } vn_pc;
 layout(location = 0) in vec3 vn_Vertex;
-// The reserved texcoord slot, in the width the data carries: three scalars is a direction for a cube
+// The reserved texcoord slot, in the width the material's sampled kind needs: three scalars is a direction for a cube
 // map (VN_TEXCOORD_CUBE), and the pair is everything else - VN_TEXCOORD_UV, and a build with NO
 // kind at all, which is a real state for this program: a program's stages are compiled once with no defines, before any
 // drawable states its variant, and a sky has no map gate to hide that compile behind (a sky always has its map). Both are

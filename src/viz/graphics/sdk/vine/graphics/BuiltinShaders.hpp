@@ -163,13 +163,13 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> gbufferGeometryProgram();
  *   `CullMode::Front`. Culling is not an optimisation here - both shells of the box sit at the far plane, so the depth
  *   test cannot choose between them, and under an orthographic projection (where nothing is clipped by `w`) keeping
  *   the near shell would sample the hemisphere facing AWAY from the eye.
- * - The sampler KIND follows the texcoord channel's width, exactly like the engine's own content stages (three
- *   scalars: a cube map; two: a 2-D map), which is what keeps a material of the wrong kind from becoming an unbindable
- *   descriptor. The returned program therefore names BOTH kinds in its import pragma (VN_TEXCOORD_UV / VN_TEXCOORD_CUBE)
- *   and samples the pair when neither is set - which is the shape its PROGRAM-LEVEL compile gets (a stage set is built
- *   once with no defines) and the shape a mis-widthed channel takes. A backend that binds the sampler kind to the
- *   texcoord width keeps it honest by setting exactly one of the two, and one that sets neither still gets a program
- *   whose sampler matches the coordinates its data carries.
+ * - The sampler KIND follows the material's BaseColor slot kind, exactly like the engine's own content stages (Cube:
+ *   a cube map reading the three-scalar direction; D2: a 2-D map reading the pair), which is what keeps a material
+ *   of the wrong kind from becoming an unbindable descriptor. The returned program therefore names BOTH kinds in its
+ *   import pragma (VN_TEXCOORD_UV / VN_TEXCOORD_CUBE) and samples the pair when neither is set - which is the shape
+ *   its PROGRAM-LEVEL compile gets (a stage set is built once with no defines). A backend sets exactly one of the
+ *   two from the material slot kind, and one that sets neither still gets a program whose sampler matches the
+ *   coordinates its data carries.
  *
  * @note
  * - The chain that declares a background (`BuiltinPipelineDesc::background`) builds the box, the material and the pass, and

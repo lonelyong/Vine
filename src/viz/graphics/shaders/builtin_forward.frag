@@ -80,15 +80,14 @@ void main()
     // its vertices (and the vertex colour stream stays free to carry authored colours, which its alpha does not
     // compete with). The engine sorts a drawable by this value plus the mode (`DrawItem::isTransparent`), so the
     // picture and the order read the same pair.
-    float vn_alpha = vnAlphaCoverage(vn_surface.alpha, vn_draw.params.x);
 #ifdef VN_VERTEX_COLOR
-    // An AUTHORED vertex colour modulates the albedo only. Its alpha is
-    // deliberately NOT an opacity input: opacity belongs to the draw block, so
-    // one drawable's alpha cannot leak into another geometry that shares the
-    // same vertex stream, and a model's fourth colour component means what the
-    // model says it means.
+    // An AUTHORED vertex colour modulates the albedo AND the material's own alpha (glTF COLOR_0 is RGBA).
+    // The drawable's opacity stays the draw block's magnitude, so one drawable's alpha cannot leak into another
+    // geometry that shares the same vertex stream.
     vn_surface.base_color *= vn_color.rgb;
+    vn_surface.alpha *= vn_color.a;
 #endif
+    float vn_alpha = vnAlphaCoverage(vn_surface.alpha, vn_draw.params.x);
 #ifdef VN_UNLIT
     // Unlit: the surface colour IS the answer - no light term, no specular, and the drawable's opacity
     // unchanged. It is the mode that separates "is this the shape?" from "is this the shading?" (a viewer

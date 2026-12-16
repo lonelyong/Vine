@@ -2217,6 +2217,19 @@ TEST(RayIntersectionTest, HitsTriangle)
     EXPECT_NEAR(result.normal.z, 1.0, 1e-6);
 }
 
+TEST(RayIntersectionTest, AMirroredPlacementKeepsTheAuthoredNormal)
+{
+    auto geom = geometryOf(*makeUnitTriangle());
+
+    // A reflection in X maps the authored triangle to the negative-X half; the ray is aimed at the image.
+    Mat4d mirror;
+    mirror(0, 0) = -1.0;
+    vn::geom::spatial::Rayd ray(vn::math::Point3d(-0.25, 0.25, 1.0), Vec3d(0, 0, -1));
+    const RayIntersectionResult result = RayIntersection::intersect(ray, geom.get(), mirror);
+    ASSERT_TRUE(result.hit);
+    EXPECT_NEAR(result.normal.z, 1.0, 1e-6) << "the authored front normal transforms covariantly through a mirror";
+}
+
 TEST(RayIntersectionTest, MissesTriangle)
 {
     auto geom = geometryOf(*makeUnitTriangle());
@@ -2754,6 +2767,9 @@ TEST(MaterialTest, Setters)
     mat.setMetallic(0.75f);
     mat.setRoughness(0.25f);
     mat.setOcclusion(0.5f);
+    mat.setNormalScale(0.4f);
+    mat.setOcclusionStrength(0.7f);
+    mat.setDoubleSided(true);
     mat.setAlphaMode(AlphaMode::Blend);
     mat.setAlphaCutoff(0.125f);
 
@@ -2765,13 +2781,43 @@ TEST(MaterialTest, Setters)
     EXPECT_FLOAT_EQ(mat.metallic(), 0.75f);
     EXPECT_FLOAT_EQ(mat.roughness(), 0.25f);
     EXPECT_FLOAT_EQ(mat.occlusion(), 0.5f);
+    EXPECT_FLOAT_EQ(mat.normalScale(), 0.4f);
+    EXPECT_FLOAT_EQ(mat.occlusionStrength(), 0.7f);
+    ASSERT_TRUE(mat.doubleSided().has_value());
+    EXPECT_TRUE(*mat.doubleSided());
     EXPECT_EQ(mat.alphaMode(), AlphaMode::Blend);
     EXPECT_FLOAT_EQ(mat.alphaCutoff(), 0.125f);
 }
 
+TEST(MaterialTest, AMaterialsTwoSidedStatementReachesAuthoredCulling)
+{
+    auto material = vn::make_intrusive<Material>();
+    material->setDoubleSided(false);
+    DrawItem one_sided(intrusive_ptr<Geometry>(), material, Mat4d{});
+    ASSERT_TRUE(one_sided.authored_state.cullMode.has_value());
+    EXPECT_EQ(*one_sided.authored_state.cullMode, CullMode::Back);
+
+    material->setDoubleSided(true);
+    DrawItem two_sided(intrusive_ptr<Geometry>(), material, Mat4d{});
+    ASSERT_TRUE(two_sided.authored_state.cullMode.has_value());
+    EXPECT_EQ(*two_sided.authored_state.cullMode, CullMode::None);
+
+    // An explicit StateNode cull statement wins over the material's statement.
+    material->setDoubleSided(false);
+    DrawItem explicit_cull(intrusive_ptr<Geometry>(), material, Mat4d{});
+    explicit_cull.authored_state.cullMode = CullMode::Front;
+    explicit_cull.applyMaterialSides();
+    ASSERT_TRUE(explicit_cull.authored_state.cullMode.has_value());
+    EXPECT_EQ(*explicit_cull.authored_state.cullMode, CullMode::Front);
+
+    material->clearDoubleSided();
+    DrawItem unspecified(intrusive_ptr<Geometry>(), material, Mat4d{});
+    EXPECT_FALSE(unspecified.authored_state.cullMode.has_value()) << "unstated leaves the engine default (no culling)";
+}
+
 TEST(MaterialTest, CarriesTheFiveTextureSlots)
 {
-    auto texture = intrusive_ptr<Texture>(new Texture2D(4, 4, PixelFormat::Rgba8Unorm));
+    auto texture = intrusive_ptr<Texture>(new Texture2D(4, 4, PixelFormat::Rgba8Srgb));
     auto other   = intrusive_ptr<Texture>(new Texture2D(2, 2, PixelFormat::Rgba8Unorm));
 
     Material mat;
@@ -2813,7 +2859,7 @@ TEST(MaterialTest, CarriesTheFiveTextureSlots)
  */
 TEST(MaterialTest, TheRevisionMovesWhenAShadingValueChanges)
 {
-    auto     texture = intrusive_ptr<Texture>(new Texture2D(4, 4, PixelFormat::Rgba8Unorm));
+    auto     texture = intrusive_ptr<Texture>(new Texture2D(4, 4, PixelFormat::Rgba8Srgb));
     Material mat;
     EXPECT_EQ(mat.revision(), 0u) << "a material nobody changed has not changed";
 
@@ -7521,6 +7567,22 @@ TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
 
 // ============ Light ============
 
+TEST(LightTest, ConeAnglesRefuseImpossibleValues)
+{
+    auto spot = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 60.0, 50.0F));
+    EXPECT_THROW(spot->setInnerConeAngle(61.0), std::invalid_argument);
+    EXPECT_THROW(spot->setInnerConeAngle(-1.0), std::invalid_argument);
+    EXPECT_THROW(spot->setOuterConeAngle(91.0), std::invalid_argument);
+    EXPECT_THROW(spot->setOuterConeAngle(20.0), std::invalid_argument);
+    EXPECT_DOUBLE_EQ(spot->innerConeAngle(), 30.0) << "a refused setter leaves the light unchanged";
+    EXPECT_DOUBLE_EQ(spot->outerConeAngle(), 60.0);
+
+    auto narrow = Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 5.0, 10.0, 50.0F);
+    EXPECT_DOUBLE_EQ(narrow->innerConeAngle(), 5.0) << "a narrow cone below the default inner angle constructs";
+    EXPECT_DOUBLE_EQ(narrow->outerConeAngle(), 10.0);
+    EXPECT_THROW((void)Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 20.0), std::invalid_argument);
+}
+
 TEST(LightTest, AmbientFactoryDefaults)
 {
     auto light = Light::createAmbient();
@@ -7560,6 +7622,38 @@ TEST(LightTest, Setters)
     EXPECT_FLOAT_EQ(light->intensity(), 2.5f);
     light->setCastShadow(true);
     EXPECT_TRUE(light->isCastingShadow());
+}
+
+TEST(LightTest, SettersMoveTheRevisionOnlyWhenAValueChanges)
+{
+    auto light = Light::createDirectional(vn::math::Vec3d(0.0, 0.0, -1.0));
+    const std::uint64_t initial = light->revision();
+    EXPECT_EQ(initial, 1U) << "a fresh light starts at its construction revision";
+
+    const Colorf         color    = light->color();
+    const ShadowSettings settings = light->shadowSettings();
+    light->setName(u8"sun");
+    light->setEnabled(light->isEnabled());
+    light->setColor(color);
+    light->setIntensity(light->intensity());
+    light->setDirection(light->direction());
+    light->setPosition(light->position());
+    light->setRange(light->range());
+    light->setInnerConeAngle(light->innerConeAngle());
+    light->setOuterConeAngle(light->outerConeAngle());
+    light->setCastShadow(light->isCastingShadow());
+    light->setShadowSettings(settings);
+    light->setShadowResolution(settings.resolution);
+    light->setShadowBias(settings.bias);
+    light->setShadowStrength(settings.strength);
+    EXPECT_EQ(light->revision(), initial) << "re-applying the values a light already holds and renaming it are not edits";
+
+    light->setColor(Colorf(0.2f, 0.4f, 0.6f));
+    EXPECT_EQ(light->revision(), initial + 1U);
+    light->setColor(Colorf(0.2f, 0.4f, 0.6f));
+    EXPECT_EQ(light->revision(), initial + 1U) << "the second assignment changes nothing";
+    light->setShadowBias(settings.bias + 0.001F);
+    EXPECT_EQ(light->revision(), initial + 2U);
 }
 
 TEST(SceneTest, LightSlots)
@@ -8876,6 +8970,37 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
     EXPECT_EQ(engine->diagnosticCount(), problems_before) << "one caster, one pass: nothing requested is left unbuilt";
 }
 
+TEST(PassChainTest, ASpotWiderThanTheShadowMapStaysLitAndReportsNoShadow)
+{
+    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto content = intrusive_ptr<Scene>(new Scene());
+    auto cam     = intrusive_ptr<Camera>(new Camera());
+
+    std::vector<RenderDiagnostic> reported;
+    engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    auto spot = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 90.0, 50.0F));
+    ASSERT_DOUBLE_EQ(spot->outerConeAngle(), 90.0) << "the light keeps the glTF-legal hemisphere";
+    spot->setCastShadow(true);
+    spot->setShadowResolution(64);
+    content->addLight(spot);
+
+    BuiltinPipelineDesc options;
+    options.camera  = cam.get();
+    options.content = content;
+    auto pipeline   = BuiltinPipeline::build(engine.get(), options);
+    ASSERT_NE(pipeline, nullptr);
+    EXPECT_EQ(engine->passCount(), 1u) << "the content pass only: one perspective map cannot cover a 90-degree spot";
+
+    bool reported_wide = false;
+    for (const RenderDiagnostic& diagnostic : reported) {
+        if (diagnostic.code == u8"engine.shadow.not_built" && diagnostic.message.find(u8"spot") != String::npos) {
+            reported_wide = true;
+        }
+    }
+    EXPECT_TRUE(reported_wide) << "the unshadowed spot is reported rather than silently narrowed";
+}
+
 TEST(PassChainTest, DeferredPresetBuildsGbufferAndLightingPasses)
 {
     auto engine     = intrusive_ptr<RenderEngine>(new RenderEngine());
@@ -9023,10 +9148,10 @@ TEST(PassChainTest, TheSpotShadowCameraFramesTheConeFromTheLightsPosition)
  * the light's zero-strength edge, never inside a lit ring. Before the fix the light kept its 88 degrees while the fit
  * clamped to 85, so the ring between 85 and 88 was lit by a light that could never receive a shadow.
  */
-TEST(PassChainTest, ASpotAtTheConeCeilingIsAConeItsShadowCameraCovers)
+TEST(PassChainTest, ASpotAtTheShadowCeilingIsAConeItsShadowCameraCovers)
 {
-    auto spot = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 88.0, 50.0F));
-    ASSERT_DOUBLE_EQ(spot->outerConeAngle(), vn::graphics::kMaxSpotConeDegrees) << "one ceiling for the lit cone and the fit";
+    auto spot = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, vn::graphics::kMaxSpotShadowConeDegrees, 50.0F));
+    ASSERT_DOUBLE_EQ(spot->outerConeAngle(), vn::graphics::kMaxSpotShadowConeDegrees) << "the perspective map covers this cone";
 
     // A receiver just inside the light's OWN cone, ten units in front of it: the edge is at tan(outer) * 10.
     const double outer_radians = spot->outerConeAngle() * 3.14159265358979323846 / 180.0;
@@ -9040,9 +9165,11 @@ TEST(PassChainTest, ASpotAtTheConeCeilingIsAConeItsShadowCameraCovers)
     EXPECT_LE(std::abs(inside.x), 1.0) << "the widest lit angle lies inside the shadow map";
     EXPECT_LE(std::abs(inside.y), 1.0) << "the widest lit angle lies inside the shadow map";
 
-    // The boundary itself: 90 degrees is a hemisphere (a degenerate perspective), so the ceiling wins instead.
+    // A valid glTF cone of 90 degrees stays a light; it is only the single perspective shadow map that cannot cover it.
     auto wider = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 90.0, 50.0F));
-    EXPECT_DOUBLE_EQ(wider->outerConeAngle(), vn::graphics::kMaxSpotConeDegrees) << "a hemisphere is a point light with a direction";
+    EXPECT_DOUBLE_EQ(wider->outerConeAngle(), vn::graphics::kMaxSpotConeDegrees) << "a hemisphere is a legal light";
+    EXPECT_THROW((void)spotShadowMatrix(*wider, bounds, *camera), std::invalid_argument)
+        << "one perspective map cannot cover a hemisphere";
 }
 
 /**
@@ -18193,6 +18320,8 @@ TEST(SceneMutationTest, SwappingMaterialAndProgramTakesEffectOnTheNextCollection
 
     auto material_x = MaterialPtr(new Material());
     auto material_y = MaterialPtr(new Material());
+    material_x->setDoubleSided(false);
+    material_y->setDoubleSided(true);
     auto program_x  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
     program_x->setName(u8"program-x");
     auto program_y = intrusive_ptr<ShaderProgram>(new ShaderProgram());
@@ -18204,15 +18333,20 @@ TEST(SceneMutationTest, SwappingMaterialAndProgramTakesEffectOnTheNextCollection
     ASSERT_EQ(commands.size(), 1u);
     EXPECT_EQ(commands[0].material.get(), material_x.get());
     EXPECT_EQ(commands[0].program.get(), program_x.get());
+    ASSERT_TRUE(commands[0].authored_state.cullMode.has_value());
+    EXPECT_EQ(*commands[0].authored_state.cullMode, CullMode::Back);
 
     // A swap on the same drawable: the next collection carries the new
-    // identities, not the ones it started with.
+    // identities, not the ones it started with - and the new material's
+    // two-sidedness, not the old wrapper's state.
     geom->setMaterial(material_y);
     geom->setProgram(program_y);
     commands = (*scene.collectDrawItems(&cam));
     ASSERT_EQ(commands.size(), 1u);
     EXPECT_EQ(commands[0].material.get(), material_y.get());
     EXPECT_EQ(commands[0].program.get(), program_y.get());
+    ASSERT_TRUE(commands[0].authored_state.cullMode.has_value());
+    EXPECT_EQ(*commands[0].authored_state.cullMode, CullMode::None);
 
     // And clearing both falls back to the inherited defaults.
     geom->setMaterial(nullptr);
@@ -18221,6 +18355,7 @@ TEST(SceneMutationTest, SwappingMaterialAndProgramTakesEffectOnTheNextCollection
     ASSERT_EQ(commands.size(), 1u);
     EXPECT_EQ(commands[0].material, nullptr);
     EXPECT_EQ(commands[0].program, nullptr);
+    EXPECT_FALSE(commands[0].authored_state.cullMode.has_value());
 }
 
 TEST(SceneMutationTest, RemovingASubtreeDropsItsCommandsAndShrinksTheBox)

@@ -7,10 +7,10 @@
 layout(location = 0) in vec3 vn_dir;
 layout(location = 0) out vec4 vn_out_color;
 // The material's texture, at the binding every content program samples it from (set 0 / binding 1,
-// the base-colour texture slot). The KIND follows the coordinate the vertex stage declared, exactly
+// the base-colour texture slot). The KIND follows the material's BaseColor slot kind, exactly
 // like the engine's own content stages, so the backend's kind check can keep a mismatched material
 // from becoming an unbindable descriptor. The pair branch is VN_TEXCOORD_UV and the no-kind build
-// the vertex stage explains (a sky whose channel is not a direction).
+// the vertex stage explains (a sky whose material is not a cube map).
 //
 // `vn_skyMap` is an ABI key, not a local: the content set routes an image BY NAME (an image's origin is
 // answered from this exact spelling), so the prefix marks the drawable's own texture -

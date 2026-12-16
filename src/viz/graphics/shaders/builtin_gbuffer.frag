@@ -57,6 +57,12 @@ void main()
     // geometry pass records opaque and masked content only; a host that wants blended content on this path puts
     // it in a forward overlay pass, which is what the Deferred preset does. A masked fragment that survives the
     // threshold is fully opaque, exactly as in the forward stage.
+#ifdef VN_VERTEX_COLOR
+    // An AUTHORED vertex colour modulates the albedo AND the material's own alpha (glTF COLOR_0 is RGBA) -
+    // the same rule the forward stage applies, so the projection and the picture agree.
+    vn_surface.base_color *= vn_color.rgb;
+    vn_surface.alpha *= vn_color.a;
+#endif
     if (vnAlphaMode() == VN_ALPHA_MODE_BLEND)
     {
         discard;
@@ -68,12 +74,6 @@ void main()
     // material's BASE colour (not its diffuse lobe): the lighting pass derives the diffuse part and the
     // reflectance from it and the metallic it reads beside the normal, so f0 is never stored - a derived value
     // in an attachment is how two paths come to disagree about it (vine_gbuffer.glsl).
-#ifdef VN_VERTEX_COLOR
-    // An AUTHORED vertex colour modulates the albedo only - the same rule and the same reason the forward stage
-    // states: its alpha is not an opacity input, because opacity belongs to the draw block, and a model's fourth
-    // colour component means what the model says it means.
-    vn_surface.base_color *= vn_color.rgb;
-#endif
     vn_out_base_color = vec4(vn_surface.base_color, 1.0);
     // rg = the shading normal (octahedral), b = roughness, a = metallic: one row of the surface the deferred
     // pass rebuilds, which is the design's point that the G-buffer IS the material's projection.

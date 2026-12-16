@@ -107,10 +107,10 @@ TEST(LightBlockTest, TheBlockCarriesTheLightsInViewSpace)
     const std::size_t represented = packLightBlock(announced, camera, block);
 
     EXPECT_EQ(represented, 3U) << "one ambient plus two directional lights are all packed";
-    EXPECT_FLOAT_EQ(block.ambient[0], 0.2F);
-    EXPECT_FLOAT_EQ(block.ambient[1], 0.3F);
-    EXPECT_FLOAT_EQ(block.ambient[2], 0.4F);
-    EXPECT_FLOAT_EQ(block.ambient[3], 0.5F) << "the ambient slot carries rgb + intensity";
+    EXPECT_FLOAT_EQ(block.ambient[0], 0.1F);
+    EXPECT_FLOAT_EQ(block.ambient[1], 0.15F);
+    EXPECT_FLOAT_EQ(block.ambient[2], 0.2F);
+    EXPECT_FLOAT_EQ(block.ambient[3], 1.0F) << "the ambient slot carries summed radiance (colour x intensity)";
 
     // Slot 0, in announcement order: a world +Z direction stays view +Z for this camera. `w` of the direction slot
     // is the RANGE (0 = no cutoff, which is what a directional light states).
@@ -135,6 +135,23 @@ TEST(LightBlockTest, TheBlockCarriesTheLightsInViewSpace)
     EXPECT_FLOAT_EQ(block.position_kind[2][3], kLightKindEmpty);
     EXPECT_FLOAT_EQ(block.direction_range[2][2], 0.0F);
     EXPECT_FLOAT_EQ(block.color_intensity[2][0], 0.0F);
+}
+
+TEST(LightBlockTest, AmbientLightsAdd)
+{
+    const CameraSnapshot camera = cameraAtPlusZ();
+    ASSERT_TRUE(camera.present);
+
+    const LightValue first  = makeLight(LightType::Ambient, 0.2, 0.3, 0.4, 0.5F);
+    const LightValue second = makeLight(LightType::Ambient, 0.1, 0.1, 0.1, 2.0F);
+    const LightValue announced[]{ first, second };
+    VineLightsBlock block;
+    ASSERT_EQ(packLightBlock(announced, camera, block), 1U) << "ambient is one field, not a slot per light";
+
+    EXPECT_FLOAT_EQ(block.ambient[0], 0.3F) << "0.2 * 0.5 + 0.1 * 2.0";
+    EXPECT_FLOAT_EQ(block.ambient[1], 0.35F);
+    EXPECT_FLOAT_EQ(block.ambient[2], 0.4F);
+    EXPECT_FLOAT_EQ(block.ambient[3], 1.0F);
 }
 
 TEST(LightBlockTest, TheDirectionsAreRotatedIntoViewSpace)

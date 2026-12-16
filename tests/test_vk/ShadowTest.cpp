@@ -276,7 +276,7 @@ makeQuad(float x0, float x1, float z)
  */
 [[nodiscard]] intrusive_ptr<Texture2D> makeCutOutMap()
 {
-    auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(4, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(4, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte> texels = image->mipData(0);
     for (int texel = 0; texel < 4; ++texel) {
         const std::size_t at = static_cast<std::size_t>(texel) * 4U;
@@ -285,7 +285,7 @@ makeQuad(float x0, float x1, float z)
         texels[at + 2U]      = std::byte{ 255U };
         texels[at + 3U]      = texel < 2 ? std::byte{ 255U } : std::byte{ 0U };
     }
-    auto map = intrusive_ptr<Texture2D>(new Texture2D(4, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto map = intrusive_ptr<Texture2D>(new Texture2D(4, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     map->setImage(image);
     return map;
 }

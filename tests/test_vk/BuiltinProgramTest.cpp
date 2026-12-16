@@ -96,7 +96,8 @@ constexpr int kTargetSize = 64;
  * backend that leaves a declared attribute unfed draws undefined values (validation says so, and the picture would
  * be the driver's interpretation). The colour and texcoord channels are the variant switches.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle(bool with_colour, bool with_texcoords2, float half_extent = 0.75F)
+[[nodiscard]] intrusive_ptr<Geometry> makeTriangle(bool with_colour, bool with_texcoords2, float half_extent = 0.75F,
+                                                   float colour_alpha = 1.0F)
 {
     const float x = half_extent;
     auto        geometry = intrusive_ptr<Geometry>(new Geometry());
@@ -113,9 +114,9 @@ constexpr int kTargetSize = 64;
     if (with_colour) {
         // An AUTHORED red colour: the shaded albedo is the material's white times this.
         geometry->setColors(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
-            1.0F, 0.0F, 0.0F, 1.0F,
-            1.0F, 0.0F, 0.0F, 1.0F,
-            1.0F, 0.0F, 0.0F, 1.0F,
+            1.0F, 0.0F, 0.0F, colour_alpha,
+            1.0F, 0.0F, 0.0F, colour_alpha,
+            1.0F, 0.0F, 0.0F, colour_alpha,
         })));
     }
     if (with_texcoords2) {
@@ -144,13 +145,13 @@ constexpr int kTargetSize = 64;
  */
 [[nodiscard]] intrusive_ptr<Texture2D> makePixel(const std::uint8_t r, const std::uint8_t g, const std::uint8_t b)
 {
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte> texel = image->mipData(0);
     texel[0]                         = static_cast<std::byte>(r);
     texel[1]                         = static_cast<std::byte>(g);
     texel[2]                         = static_cast<std::byte>(b);
     texel[3]                         = std::byte{ 255U };
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     texture->setImage(image);
     return texture;
 }
@@ -318,6 +319,37 @@ TEST(VkBuiltinProgramTest, AVertexColourChannelModulatesTheAlbedoOnItsOwnVariant
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }))
         << "the engine's `VN_VERTEX_COLOR` variant did not modulate the white material with the authored colour";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::CompileFailed), 0U);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkBuiltinProgramTest, AVertexColourAlphaParticipatesInMaskCoverage)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const intrusive_ptr<RenderTarget>  target   = makeTarget();
+    const intrusive_ptr<ShaderProgram> program  = unlitProgram();
+    const intrusive_ptr<Material>      material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    material->setAlphaMode(vn::graphics::AlphaMode::Mask);
+    material->setAlphaCutoff(0.75F);
+
+    const auto draw = [&](const intrusive_ptr<Geometry>& geometry) {
+        backend->executeFrame(frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(
+            std::vector<DrawItem>{ commandOf(geometry, program, material) })));
+        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        EXPECT_TRUE(read.ok());
+        return read.ok() ? pixelAt(read.values, kTargetSize / 2, kTargetSize / 2) : std::array<int, 4>{};
+    };
+
+    EXPECT_EQ(draw(makeTriangle(true, false, 0.75F, 1.0F)), (std::array<int, 4>{ 255, 0, 0, 255 }))
+        << "vertex alpha 1 survives the mask";
+    EXPECT_EQ(draw(makeTriangle(true, false, 0.75F, 0.5F)), (std::array<int, 4>{ 0, 0, 0, 255 }))
+        << "vertex alpha 0.5 * material alpha 1 < cutoff 0.75 must be discarded";
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::CompileFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
     backend->shutdown();

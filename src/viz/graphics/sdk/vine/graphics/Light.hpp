@@ -79,15 +79,12 @@ struct VN_GRAPHICS_API ShadowSettings {
  * @brief The widest spot cone, in degrees from the axis: `Light::outerConeAngle`'s ceiling.
  *
  * @details
- * - ONE CEILING, TWO READERS: `Light::setOuterConeAngle` clamps the LIT cone to it, and `spotShadowMatrix`
- *   (`ChainPresets.hpp`) fits the shadow camera's half-angle inside the same number - so a cone that lights is always a
- *   cone the map covers. A second, smaller number in the fit is how a spot came to light a ring it could never shade
- *   (review 41 `V7`).
- * - WHY NOT 90: a 90-degree half-angle is a hemisphere, and the perspective shadow camera it would need is a 180-degree
- *   field of view - a degenerate projection (`Camera::setPerspective` validates nothing, so the matrix would silently
- *   be infinite). A hemisphere of light is what a POINT light is for.
+ * - THE LIGHT'S DOMAIN IS [0, 90]: 90 degrees is a hemisphere, which glTF's `KHR_lights_punctual` allows for
+ *   `outerConeAngle`. The shadow map is a separate concern: one perspective map covers a cone up to
+ *   `kMaxSpotShadowConeDegrees` (`ChainPresets.hpp`); a wider spot still lights its full cone and builds no
+ *   shadow map (the builder reports it), rather than the light being silently narrowed.
  */
-inline constexpr double kMaxSpotConeDegrees = 85.0;
+inline constexpr double kMaxSpotConeDegrees = 90.0;
 
 /**
  * @brief ONE light as a frame REMEMBERS it: its numbers plus an identity, never the object.
@@ -171,9 +168,10 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
      * @param position    World-space position.
      * @param direction   World-space propagation direction.
      * @param inner_angle Angle from the axis where the cone is still at full strength (degrees).
-     * @param outer_angle Angle from the axis where it has fallen to zero (degrees, > inner_angle).
+     * @param outer_angle Angle from the axis where it has fallen to zero (degrees, >= inner_angle).
      * @param range       Distance at which the contribution reaches zero (see setRange).
      * @return The new light (white, full intensity, enabled).
+     * @throws std::invalid_argument when the angles are non-finite or violate `0 <= inner <= outer <= 90`.
      */
     static LightPtr
     createSpot(const vn::math::Vec3d& position, const vn::math::Vec3d& direction, double inner_angle = 15.0, double outer_angle = 30.0, float range = 10.0F);
@@ -308,7 +306,13 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
 
     /** @brief Sets the spot cone's inner angle (degrees from the axis).
      *
+     * @details
+     * - The value must be finite and in `[0, outerConeAngle]`; an impossible value is refused and leaves the
+     *   light unchanged, the same rule `Camera` and `Texture` state for their domains. When widening an existing
+     *   cone, set the outer angle first so the pair stays valid.
+     *
      * @param degrees Angle at which the cone is still at full strength (0..outerConeAngle).
+     * @throws std::invalid_argument for a non-finite value, a negative value or one past the outer cone.
      */
     void setInnerConeAngle(double degrees);
 
@@ -321,11 +325,12 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
     /** @brief Sets the spot cone's outer angle (degrees from the axis).
      *
      * @details
-     * - Clamped to (innerConeAngle, kMaxSpotConeDegrees]: a cone wider than a hemisphere is a point light with a
-     *   direction, a soft edge needs a positive width, and the shadow camera (`spotShadowMatrix`) can cover exactly the
-     *   cones this ceiling allows - so the lit cone and the shadowed cone cannot disagree.
+     * - The value must be finite and in `[innerConeAngle, kMaxSpotConeDegrees]`; an impossible value is refused
+     *   and leaves the light unchanged. A cone wider than `kMaxSpotShadowConeDegrees` is a valid LIGHT; it
+     *   simply has no single perspective shadow map (see `BuiltinPipeline`).
      *
      * @param degrees Angle at which the cone has fallen to zero.
+     * @throws std::invalid_argument for a non-finite value, one below the inner cone or one above 90 degrees.
      */
     void setOuterConeAngle(double degrees);
 
@@ -405,7 +410,8 @@ class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
      * - A LIGHT ANNOUNCES NOTHING ON THE GRAPH: its setters write fields in place, so `Scene` cannot see an edit
      *   through the node epochs. This counter is the cheap key a cache needs (`Scene::lightSet` rebuilds the shared
      *   set only when one of its lights' revisions moved).
-     * - `setName` does NOT bump it: the name is not part of the value a frame carries.
+     * - `setName` does NOT bump it: the name is not part of the value a frame carries. Re-applying a value the light
+     *   already holds is not an edit either (the setters compare first, as `Material`'s shading setters do).
      *
      * @return The revision (1 for a light that was never edited).
      */

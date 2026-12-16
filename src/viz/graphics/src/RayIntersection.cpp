@@ -198,6 +198,7 @@ void forEachTriangleHit(const Geometry* geometry, const vn::geom::spatial::Rayd&
  * @param triangle_index  Triangle index within the mesh.
  * @param ray             The world-space ray.
  * @param world           World matrix of the geometry.
+ * @param mirrored        Whether @p world has a negative determinant (the caller computes it once per walk).
  * @return The populated hit result (hit == true).
  */
 RayIntersectionResult makeTriangleHit(const Vec3d&             a,
@@ -207,15 +208,23 @@ RayIntersectionResult makeTriangleHit(const Vec3d&             a,
                                       double                   t,
                                       std::size_t              triangle_index,
                                       const vn::geom::spatial::Rayd& ray,
-                                      const Mat4d&             world)
+                                      const Mat4d&             world,
+                                      const bool               mirrored)
 {
     RayIntersectionResult   r;
     const vn::math::Point3d local_hit = local_ray.pointAt(t);
     const Vec3d             world_hit = toWorld(world, local_hit.x, local_hit.y, local_hit.z);
     r.hit                             = true;
     r.point                           = world_hit;
-    r.normal                          = faceNormal(toWorld(world, a.x, a.y, a.z), toWorld(world, b.x, b.y, b.z), toWorld(world, c.x, c.y, c.z));
-    r.distance                        = (world_hit - Vec3d(ray.origin.x, ray.origin.y, ray.origin.z)).length();
+    r.normal = faceNormal(toWorld(world, a.x, a.y, a.z), toWorld(world, b.x, b.y, b.z), toWorld(world, c.x, c.y, c.z));
+    // A REFLECTED PLACEMENT REVERSES THE WINDING, NOT THE AUTHORED SIDE: the world-space cross product is
+    // det(M) * M^-T * n_local, so a negative determinant turns the world normal inward. The renderer flips the
+    // front face for the same placement (DrawItem::reversesWinding); the picker must report the same authored
+    // side, or snapping and orientation read a normal the picture does not show.
+    if (mirrored) {
+        r.normal = -r.normal;
+    }
+    r.distance = (world_hit - Vec3d(ray.origin.x, ray.origin.y, ray.origin.z)).length();
     r.triangleIndex                 = triangle_index;
     return r;
 }
@@ -291,7 +300,8 @@ MeshWalk traverseMesh(const TriangleStream&                    stream,
 
     // The distance limit a hit must beat to be worth reporting. It stays infinite when every hit matters, which is
     // what keeps the AllHits answer identical to the linear walk's.
-    double limit = std::numeric_limits<double>::infinity();
+    double     limit    = std::numeric_limits<double>::infinity();
+    const bool mirrored = world.determinant() < 0.0;
 
     const auto test = [&](std::size_t triangle) {
         std::array<std::uint32_t, 3> corners{};
@@ -317,7 +327,7 @@ MeshWalk traverseMesh(const TriangleStream&                    stream,
             limit = local_hit.t;
         }
         walk.any = true;
-        on_hit(makeTriangleHit(a, b, c, local_ray, local_hit.t, triangle, ray, world));
+        on_hit(makeTriangleHit(a, b, c, local_ray, local_hit.t, triangle, ray, world, mirrored));
     };
 
     if (tree != nullptr) {

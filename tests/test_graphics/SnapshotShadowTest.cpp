@@ -239,6 +239,41 @@ TEST(SnapshotSourceTest, AnOlderSnapshotKeepsTheShapeAndProgramItWasPublishedWit
     EXPECT_EQ(old_again.front().program.get(), old_program.get());
 }
 
+TEST(SnapshotSourceTest, SelectingAnOlderSnapshotDoesNotDescribeLiveContent)
+{
+    auto leaf     = triangle();
+    auto material = MaterialPtr(new vn::graphics::Material());
+    material->setMetallic(0.0F);
+    leaf->setMaterial(material);
+    auto root = intrusive_ptr<Group>(new Group());
+    root->addChild(leaf);
+
+    Scene scene;
+    scene.setRoot(root);
+    const View view = clipBoxView();
+
+    const auto old_snapshot             = SceneRows::snapshot(scene);
+    const auto old_material_description = material->cachedDescription();
+    const auto old_geometry_description = leaf->cachedDescription();
+    ASSERT_NE(old_material_description, nullptr);
+    ASSERT_NE(old_geometry_description, nullptr);
+
+    // Move both live revisions past the values the snapshot carries.
+    material->setMetallic(0.75F);
+    leaf->bumpRevision();
+    ASSERT_EQ(material->cachedDescription(), nullptr);
+    ASSERT_EQ(leaf->cachedDescription(), nullptr);
+
+    const std::vector<vn::graphics::DrawItem> commands = selectSnapshot(*old_snapshot, view).commands;
+    ASSERT_EQ(commands.size(), 1U);
+    EXPECT_EQ(commands.front().material_description, old_material_description);
+    EXPECT_EQ(commands.front().description, old_geometry_description);
+    EXPECT_EQ(material->cachedDescription(), nullptr)
+        << "selection must read the published material value, not describe the live revision";
+    EXPECT_EQ(leaf->cachedDescription(), nullptr)
+        << "selection must read the published geometry value, not describe the live revision";
+}
+
 TEST(SnapshotSourceTest, ADifferentSnapshotIsReportedAsADifference)
 {
     // A gate that cannot fail is not a gate. Clearing the source's snapshot makes the two answers differ in size, and

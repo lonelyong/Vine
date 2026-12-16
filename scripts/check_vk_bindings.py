@@ -42,7 +42,7 @@ BUILTINS = "src/viz/graphics/src/BuiltinShaders.cpp"
 CONST_RE = re.compile(r"inline constexpr\s+std::uint32_t\s+(k\w+)\s*=\s*(\d+)U?;")
 PARAMS_BLOCK_RE = re.compile(r"layout\(set = (\d+), binding = (\d+), std140\)\s*uniform\s+(Vine\w+)")
 SAMPLER_RE = re.compile(r"layout\(set = (\d+), binding = (\d+)\)\s*uniform\s+sampler(?:2D|Cube)\s+(vn_\w+);")
-SLOT_ENUM_RE = re.compile(r"enum class TextureSlot\s*\{(.*?)\};", re.S)
+SLOT_ENUM_RE = re.compile(r"enum class TextureSlot(?:\s*:\s*[^{]+)?\s*\{(.*?)\};", re.S)
 SLOT_NAME_RE = re.compile(r"^\s*(\w+),", re.M)
 SHADOW_CALL_RE = re.compile(r"shadowBindings\(\s*(\d+)u\s*,\s*(\d+)u")
 

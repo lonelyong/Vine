@@ -98,6 +98,27 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
     void setOcclusion(float occlusion);
 
     /**
+     * @brief States a normal-map XY scale for this instance.
+     *
+     * @param scale Multiplier applied to the normal map's tangent-space xy before normalization.
+     */
+    void setNormalScale(float scale);
+
+    /**
+     * @brief States an occlusion-map strength for this instance.
+     *
+     * @param strength Occlusion strength: 0 leaves the map off, 1 applies it fully.
+     */
+    void setOcclusionStrength(float strength);
+
+    /**
+     * @brief States a two-sidedness for this instance (clearOverride(MaterialItem::DoubleSided) restores the asset).
+     *
+     * @param double_sided true for both sides, false to cull back faces.
+     */
+    void setDoubleSided(bool double_sided);
+
+    /**
      * @brief States an alpha mode for this instance.
      *
      * @param mode New alpha mode (the getter is `MaterialValues::alphaMode()`).

@@ -445,7 +445,7 @@ class VN_BACKEND_VK_API ContentCaches final {
         std::unordered_map<vn::graphics::ContentRef, GeometryEntry*> resolved_{};
         std::vector<ResidencyClaims::Claim>                          claimed_{};
         std::vector<std::unique_ptr<GeometryEntry>>                 copies_{};
-        std::vector<std::shared_ptr<const void>>                                     borrowed_{}; // The entries this frame named (see borrow).
+        std::vector<std::shared_ptr<const void>>                     borrowed_{}; // The entries this frame named (see borrow).
     };
 
     /**
@@ -755,6 +755,8 @@ class VN_BACKEND_VK_API ContentCaches final {
      *   are per call and stay in @p plan.
      *
      * @param material The material to resolve (its slots are read; null means "no material", everything absent).
+     *                 Each slot's kind and transfer function are checked against its slot identity (graphics-
+     *                 material.md §2.9); a mismatch clears that slot's presence bit and reports.
      * @param commands The frame's command buffer (uploads are recorded before any rendering instance begins).
      * @param head     The frame's head (its stand-in view/sampler and shadow sampler are (re)filled here).
      * @param plan     Receives the slots (cleared on entry).

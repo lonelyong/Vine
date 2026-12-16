@@ -128,6 +128,7 @@ layout(set = 0, binding = 0, std140) uniform VineMaterialBlock
     vec4 base_color;
     vec4 emissive;
     vec4 params;
+    vec4 params2;
     uvec4 flags;
 } vn_material;
 
@@ -165,6 +166,7 @@ layout(set = 0, binding = 0, std140) uniform VineMaterialBlock
     vec4  base_color;
     vec4  emissive;
     vec4  params;
+    vec4  params2;
     uvec4 flags;
 } vn_material;
 
@@ -212,6 +214,7 @@ layout(set = 0, binding = 0, std140) uniform VineMaterialBlock
     vec4 base_color;
     vec4 emissive;
     vec4 params;
+    vec4 params2;
     uvec4 flags;
 } vn_material;
 
@@ -226,6 +229,29 @@ layout(location = 0) out vec4 out_color;
 void main()
 {
     out_color = vec4(vn_material.base_color.rgb, vn_draw.params.x * vn_material.base_color.a);
+}
+)";
+
+/// @brief A cube-sampled BaseColor slot: writes its base colour unless the slot is present, in which case it
+/// samples the cube at +X.
+constexpr const char8_t* kCubeSlotFragment = u8R"(
+#version 450
+layout(set = 0, binding = 0, std140) uniform VineMaterialBlock
+{
+    vec4 base_color;
+    vec4 emissive;
+    vec4 params;
+    vec4 params2;
+    uvec4 flags;
+} vn_material;
+layout(set = 0, binding = 1) uniform samplerCube vn_baseColorMap;
+layout(location = 0) out vec4 out_color;
+
+void main()
+{
+    out_color = (vn_material.flags.x & 1u) != 0u
+        ? vec4(texture(vn_baseColorMap, vec3(1.0, 0.0, 0.0)).rgb, 1.0)
+        : vn_material.base_color;
 }
 )";
 
@@ -359,14 +385,14 @@ void main()
           { 255U, 255U, 255U, 255U }, // (1, 1) white
         }
     };
-    auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(2, 2, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(2, 2, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte> texels = image->mipData(0);
     for (std::size_t texel = 0; texel < colours.size(); ++texel) {
         for (std::size_t channel = 0; channel < 4U; ++channel) {
             texels[texel * 4U + channel] = static_cast<std::byte>(colours[texel][channel]);
         }
     }
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(2, 2, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto texture = intrusive_ptr<Texture2D>(new Texture2D(2, 2, vn::imaging::PixelFormat::Rgba8Srgb));
     texture->setImage(image);
     return texture;
 }
@@ -849,13 +875,13 @@ TEST(VkContentDrawTest, ABaseColorTextureIsUploadedAndSampled)
 
     const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     auto                          image    = intrusive_ptr<vn::imaging::Image>(
-        new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+        new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte> texel = image->mipData(0);
     texel[0]                         = std::byte{ 0U };
     texel[1]                         = std::byte{ 0U };
     texel[2]                         = std::byte{ 255U };
     texel[3]                         = std::byte{ 255U };
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     texture->setImage(image);
     material->setTexture(TextureSlot::BaseColor, texture);
 
@@ -881,6 +907,123 @@ TEST(VkContentDrawTest, ABaseColorTextureIsUploadedAndSampled)
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, AMaterialSlotWithWrongFormatOrKindIsReportedAndLeavesTheFlagClear)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    const intrusive_ptr<RenderTarget>  target   = makeTarget();
+    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kSlotFlagFragment);
+    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+
+    const auto drawWith = [&](const intrusive_ptr<Material>& material) -> std::array<int, 4> {
+        DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+        auto commands = std::make_shared<std::vector<DrawItem>>();
+        commands->push_back(std::move(command));
+        DrawPacket draw;
+        draw.kind        = DrawKind::Scene;
+        draw.view.camera = identityCamera();
+        draw.commands    = commands;
+        const PresentOutcome outcome = backend->executeFrame(drawingFrame(target.get(), std::move(draw)), nullptr);
+        EXPECT_EQ(outcome, PresentOutcome::Skipped);
+        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        EXPECT_TRUE(read.ok());
+        return read.ok() ? pixelAt(read.values, kTargetSize / 2, kTargetSize / 2) : std::array<int, 4>{};
+    };
+
+    // Wrong transfer function: a linear format in the sRGB BaseColor slot.
+    {
+        auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+        auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+        texture->setImage(image);
+        auto material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+        material->setTexture(TextureSlot::BaseColor, texture);
+        EXPECT_EQ(drawWith(material), (std::array<int, 4>{ 255, 0, 0, 255 }))
+            << "a wrong-format slot stays absent and the shader uses its constant fallback";
+    }
+
+    // Wrong kind: a cube map in a slot that is 2D-only (only BaseColor may be a cube map).
+    {
+        auto cube = intrusive_ptr<vn::graphics::CubeMap>(new vn::graphics::CubeMap(1, vn::imaging::PixelFormat::Rgba8Srgb));
+        for (int face = 0; face < cube->layerCount(); ++face) {
+            auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+            cube->setLayer(face, image);
+        }
+        auto material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+        material->setTexture(TextureSlot::Normal, cube);
+        EXPECT_EQ(drawWith(material), (std::array<int, 4>{ 255, 0, 0, 255 }))
+            << "a cube map in a 2D-only slot stays absent and is reported";
+    }
+
+    std::size_t slot_refusals = 0;
+    for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+        if (diagnostic.code == u8"vk.content.material_texture_skipped") {
+            ++slot_refusals;
+        }
+    }
+    EXPECT_GE(slot_refusals, 1U) << "a slot contract violation is reported through the existing slot code";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, ACubeBaseColorSlotThatCannotBindUsesTheCubeStandIn)
+{
+    // A Cube BaseColor selects the samplerCube variant even when its map is skipped (linear format in the sRGB
+    // slot). The clear slot must still bind a CUBE view, not the 2D white stand-in, or the shader's sampler type
+    // and the bound image view disagree.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const intrusive_ptr<RenderTarget>  target   = makeTarget();
+    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kCubeSlotFragment);
+    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const intrusive_ptr<vn::graphics::CubeMap> cube(
+        new vn::graphics::CubeMap(1, vn::imaging::PixelFormat::Rgba8Unorm));
+    for (int face = 0; face < cube->layerCount(); ++face) {
+        auto image = intrusive_ptr<vn::imaging::Image>(
+            new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+        cube->setLayer(face, image);
+    }
+
+    const intrusive_ptr<Material> material = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
+    material->setTexture(TextureSlot::BaseColor, cube);
+    DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+    command.program              = program;
+    command.program_description  = program->description();
+    command.material             = material;
+    command.material_description = material->description();
+
+    auto commands = std::make_shared<std::vector<DrawItem>>();
+    commands->push_back(std::move(command));
+    DrawPacket draw;
+    draw.kind        = DrawKind::Scene;
+    draw.view.camera = identityCamera();
+    draw.commands    = commands;
+    const PresentOutcome outcome = backend->executeFrame(drawingFrame(target.get(), std::move(draw)), nullptr);
+    EXPECT_EQ(outcome, PresentOutcome::Skipped);
+    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    EXPECT_TRUE(read.ok());
+    if (read.ok()) {
+        EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 255, 0, 255 }))
+            << "the skipped cube slot falls back to the material factor, not a broken binding";
+    }
+    EXPECT_GE(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 1U);
     backend->shutdown();
 }
 
@@ -934,16 +1077,16 @@ TEST(VkContentDrawTest, ATextureAboveTheDevicesCeilingIsRefusedAndItsSlotFlagSta
     };
 
     // THE CONTROL: a texture the device takes sets the flag bit, and the probe draws GREEN.
-    const auto small_image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
-    auto       small_texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    const auto small_image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto       small_texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     small_texture->setImage(small_image);
     EXPECT_EQ(drawWithTexture(small_texture), (std::array<int, 4>{ 0, 255, 0, 255 }))
         << "a texture the device takes must still set its slot flag";
 
     // THE REFUSAL: one row wider than the ceiling, so the CPU-side image stays small and nothing is created.
     const auto too_wide = static_cast<int>(ceiling + 1U);
-    const auto wide_image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(too_wide, 1, vn::imaging::PixelFormat::Rgba8Unorm));
-    auto       wide_texture = intrusive_ptr<Texture2D>(new Texture2D(too_wide, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    const auto wide_image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(too_wide, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto       wide_texture = intrusive_ptr<Texture2D>(new Texture2D(too_wide, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     wide_texture->setImage(wide_image);
     EXPECT_EQ(drawWithTexture(wide_texture), (std::array<int, 4>{ 255, 0, 0, 255 }))
         << "a failed slot must leave the presence bit clear (the shader falls back to the factor)";
@@ -984,7 +1127,7 @@ TEST(VkContentDrawTest, ASamplerReadsTheMipLevelItsLodClampNames)
     const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
     const intrusive_ptr<Geometry>      geometry = makeTriangle();
 
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(2, 2, vn::imaging::PixelFormat::Rgba8Unorm, 2));
+    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(2, 2, vn::imaging::PixelFormat::Rgba8Srgb, 2));
     const std::span<std::byte> base = image->mipData(0);
     for (std::size_t texel = 0; texel < base.size(); texel += 4U) {
         base[texel + 0U] = std::byte{ 255U };
@@ -998,7 +1141,7 @@ TEST(VkContentDrawTest, ASamplerReadsTheMipLevelItsLodClampNames)
     level_one[2]                          = std::byte{ 0U };
     level_one[3]                          = std::byte{ 255U };
 
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(2, 2, vn::imaging::PixelFormat::Rgba8Unorm, 2));
+    auto texture = intrusive_ptr<Texture2D>(new Texture2D(2, 2, vn::imaging::PixelFormat::Rgba8Srgb, 2));
     texture->setImage(image);
 
     const auto frameWith = [&](const vn::graphics::Sampler& sampler) {
@@ -1067,12 +1210,12 @@ TEST(VkContentDrawTest, ALodBiasAboveTheReportedCeilingIsClampedNotRefused)
     const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
     const intrusive_ptr<Geometry>      geometry = makeTriangle();
 
-    auto                       image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto                       image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte> texel = image->mipData(0);
     for (std::size_t channel = 0; channel < 4U; ++channel) {
         texel[channel] = std::byte{ 255U };
     }
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     texture->setImage(image);
 
     const auto frameWith = [&](const vn::graphics::Sampler& sampler) {
@@ -2021,7 +2164,7 @@ TEST(VkContentDrawTest, ACubeMapIsUploadedWithEveryFaceAndSampled)
     const intrusive_ptr<Geometry>     geometry = makeTriangle();
 
     constexpr int                             kFaceSize = 4;
-    const intrusive_ptr<vn::graphics::CubeMap> cube(new vn::graphics::CubeMap(kFaceSize, vn::imaging::PixelFormat::Rgba8Unorm));
+    const intrusive_ptr<vn::graphics::CubeMap> cube(new vn::graphics::CubeMap(kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::uint8_t                        face_colors[6][4]{
         { 255U, 0U, 0U, 255U },   // PosX: red
         { 0U, 255U, 0U, 255U },   // NegX: green
@@ -2031,7 +2174,7 @@ TEST(VkContentDrawTest, ACubeMapIsUploadedWithEveryFaceAndSampled)
         { 0U, 255U, 255U, 255U }, // NegZ: cyan
     };
     for (int face = 0; face < cube->layerCount(); ++face) {
-        auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(kFaceSize, kFaceSize, vn::imaging::PixelFormat::Rgba8Unorm));
+        auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(kFaceSize, kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb));
         const std::span<std::byte> pixels = image->mipData(0);
         for (std::size_t texel = 0; texel < pixels.size(); ++texel) {
             pixels[texel] = static_cast<std::byte>(face_colors[face][texel % 4U]);
@@ -2149,13 +2292,13 @@ TEST(VkContentDrawTest, TwoMaterialsReadingOneTextureThroughTwoSamplersAreTwoSet
     const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
     const intrusive_ptr<Geometry>      geometry = makeTriangle();
 
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte> texel = image->mipData(0);
     texel[0] = std::byte{ 255U };
     texel[1] = std::byte{ 255U };
     texel[2] = std::byte{ 255U };
     texel[3] = std::byte{ 255U };
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     texture->setImage(image);
 
     vn::graphics::Sampler nearest;

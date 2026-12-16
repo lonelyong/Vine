@@ -24,8 +24,8 @@ struct RecordingTally;
  * @details
  * - WHAT IT OWNS. A `VkImage`, the `MemorySlice` it is bound into and a `VkImageView` per texture REVISION (keyed by
  *   the texture's IDENTITY - `Texture::ref()`, its `(id, revision)` - with a LEASE of it so an entry can learn that the
- *   texture ended), a `VkSampler` per distinct `Sampler` value, and the 1x1 white image every absent material slot is
- *   bound to. The memory itself is the device pool's (see MemoryAllocator), not this cache's.
+ *   texture ended), a `VkSampler` per distinct `Sampler` value, and the 1x1 white 2D and cube images every absent
+ *   material slot is bound to. The memory itself is the device pool's (see MemoryAllocator), not this cache's.
  * - IT NAMES THE TEXTURE, IT DOES NOT HOLD IT (`N11` superseded). A share would keep the texture alive for as long as
  *   its image is cached, so the cache could never learn that the host let go - the exact silence the frame-end sweep
  *   exists to break. The lease answers "did it end" without owning; the KEY answers "which value is this" and is the
@@ -57,8 +57,9 @@ struct RecordingTally;
  *   view whose copy had not even been submitted. A competitor that wants the texture meanwhile copies it for itself,
  *   exactly as it does for a geometry (`ContentCaches::FrameBuilds`).
  * - WHAT "ABSENT" MEANS. A slot whose texture is null, empty or incomplete is not uploaded; the caller binds
- *   @ref fallbackView with @ref fallbackSampler and clears the material's slot bit, so the shader never reads a
- *   binding nobody wrote (the slot bits are the shading's own switch - see ShaderAbi.hpp).
+ *   @ref fallbackView (or @ref fallbackCubeView for a cube-sampled BaseColor slot) with @ref fallbackSampler and
+ *   clears the material's slot bit, so the shader never reads a binding nobody wrote (the slot bits are the
+ *   shading's own switch - see ShaderAbi.hpp).
  * - A texture that cannot be represented (a depth format, say) is reported once through @p why and treated as absent;
  *   the rest of the draw still happens.
  *
@@ -346,18 +347,26 @@ class VN_BACKEND_VK_API ContentImages final {
     [[nodiscard]] VkSampler samplerFor(const vn::graphics::Sampler& sampler, vn::String* why = nullptr);
 
     /**
-     * @brief Creates and uploads the 1x1 white fallback image on first use.
+     * @brief Creates and uploads the 1x1 white 2D and cube fallback images on first use.
+     *
+     * @details
+     * - The 2D stand-in serves every absent 2D slot; the cube stand-in serves a cube-sampled BaseColor
+     *   slot whose texture is absent or was skipped, because binding a 2D view to `samplerCube` is a
+     *   descriptor mismatch even when the slot's presence bit is clear.
      *
      * @param commands The command buffer the current frame is being recorded into.
      * @param batch    The driver recording the copy (see @ref BatchId).
-     * @param why      Receives the reason when the fallback cannot be built, or null to ignore.
+     * @param why      Receives the reason when the 2D stand-in cannot be built, or null to ignore.
      * @param tally    Receives the barriers the upload recorded (see `RecordingTally`), or null.
-     * @return The stand-in's view and its share (see `TextureView`); `view == VK_NULL_HANDLE` when it cannot be built.
+     * @return The 2D stand-in's view and its share (see `TextureView`); `view == VK_NULL_HANDLE` when it cannot be built.
+     *
+     * @note The cube stand-in is built as a paired side effect; a failure to build it leaves the 2D answer usable and
+     *       shows as a null @ref fallbackCubeView.
      */
     [[nodiscard]] TextureView ensureFallback(VkCommandBuffer commands, BatchId batch, vn::String* why, RecordingTally* tally = nullptr);
 
     /**
-     * @brief Gets the 1x1 white view every absent slot is bound to (null until @ref ensureFallback succeeded).
+     * @brief Gets the 1x1 white 2D view every absent 2D slot is bound to (null until @ref ensureFallback succeeded).
      *
      * @note
      * - THE STAND-IN IS A SHARED CONSTANT, NOT AN ASSET: it is the same one pixel for every pass of every driver, so a
@@ -366,6 +375,13 @@ class VN_BACKEND_VK_API ContentImages final {
      *   (see @ref batchAbandoned), which is what keeps a black stand-in from outliving the frame that failed to fill it.
      */
     [[nodiscard]] VkImageView fallbackView() const noexcept;
+
+    /**
+     * @brief Gets the 1x1x6 cube stand-in a cube-sampled BaseColor slot binds when its map is absent.
+     *
+     * @return The cube view, or `VK_NULL_HANDLE` before the fallback was built.
+     */
+    [[nodiscard]] VkImageView fallbackCubeView() const noexcept;
 
     /** @brief Gets the sampler the fallback and absent slots are read with. */
     [[nodiscard]] VkSampler fallbackSampler() const noexcept;

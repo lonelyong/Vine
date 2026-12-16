@@ -295,6 +295,9 @@ TEST(EmbeddedShadersTest, TheLightBlockDeclaresOneSlotPerLightTheCapacityAllows)
             const std::string declaration = "vec4 " + std::string(field) + slots;
             EXPECT_NE(source.find(declaration), std::string::npos) << name << " declares " << declaration << " (kMaxLights is " << kMaxLights << ")";
         }
+        const std::string loop = "vn_i < " + std::to_string(kMaxLights);
+        EXPECT_NE(source.find(loop), std::string::npos)
+            << name << " must iterate the same kMaxLights slots its arrays declare (" << loop << ")";
     }
 }
 
@@ -525,10 +528,11 @@ TEST(EmbeddedShadersTest, TheSkyboxProgramUsesTheEmbeddedSources)
     EXPECT_EQ(skybox_fs->type, ShaderStageType::Fragment);
     EXPECT_EQ(skybox_vs->source, vn::String(kBuiltinSkyboxVert));
     EXPECT_EQ(skybox_fs->source, vn::String(kBuiltinSkyboxFrag));
-    // Its sampler kind follows the texcoord width, which is the contract the backend's kind check keys
-    // on (see the header): both kinds and both branches have to be there, in the stages that declare
-    // them. The names must be in the PRAGMA too - a define a source does not ask for is dropped in
-    // silence - so a sky that never named the UV kind could not be built as a UV pair at all.
+    // Its sampler kind follows the material's BaseColor slot kind, which is the contract the backend's
+    // variant selection keys on (see the header): both kinds and both branches have to be there, in
+    // the stages that declare them. The names must be in the PRAGMA too - a define a source does not ask
+    // for is dropped in silence - so a sky that never named the UV kind could not be built as a UV pair
+    // at all.
     EXPECT_NE(skybox_vs->source.as_std_str().find("VN_TEXCOORD_CUBE"), std::string::npos)
         << "the vertex stage must name the define it branches on (a program that does not ask for it is "
            "never given it)";

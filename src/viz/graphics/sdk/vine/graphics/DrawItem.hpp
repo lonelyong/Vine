@@ -151,6 +151,18 @@ struct VN_GRAPHICS_API DrawItem {
         return model_matrix.determinant() < 0.0;
     }
 
+    /**
+     * @brief Applies the material's stated two-sidedness to the authored cull state when no StateNode stated one.
+     *
+     * @details
+     * - An explicit `authored_state.cullMode` wins (graphics-scene.md §2.13); otherwise a material with a
+     *   `double_sided` statement resolves into `CullMode::None` (true) or `CullMode::Back` (false). A material that
+     *   states nothing leaves the authored state untouched, so the engine default (no culling) answers.
+     * - Call this after assigning `material_description` and before resolving render state; the scene collector does
+     *   so per draw, and the constructor does so for a hand-built command.
+     */
+    void applyMaterialSides() noexcept;
+
     /** @brief Returns whether the object is transparent and therefore needs sorted rendering.
      *
      * @details

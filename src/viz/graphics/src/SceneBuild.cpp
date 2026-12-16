@@ -17,7 +17,6 @@
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/MatrixTransform.hpp>
-#include <vine/graphics/StateNode.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -118,19 +117,7 @@ struct Conversion {
                     }
                 }
             }
-            // WHICH SIDES THE SURFACE HAS IS THE ONE RENDER STATE THIS CONVERSION STATES (graphics-scene.md C5): a
-            // source that AUTHORED the fact (glTF's `material.doubleSided`, carried by models::Material) becomes the
-            // leaf's cull mode, wrapped in a StateNode because state lives on nodes. A source that stated NOTHING
-            // keeps the engine default - no culling - which is what a tessellated sheet or a trimmed B-rep face
-            // needs, and not a decision this conversion may fill in for it.
-            NodePtr drawable = leaf;
-            if (entry.material != nullptr && entry.material->hasDoubleSided()) {
-                auto sides = make_intrusive<StateNode>();
-                sides->setCullMode(entry.material->isDoubleSided() ? CullMode::None : CullMode::Back);
-                sides->addChild(leaf);
-                drawable = std::move(sides);
-            }
-            group->addChild(drawable);
+            group->addChild(leaf);
             ++scene.geometries;
         }
 
@@ -225,6 +212,12 @@ intrusive_ptr<Material> materialFrom(const vn::models::Material& material)
         break;
     }
     default: break;
+    }
+
+    // Two-sidedness is a MATERIAL fact (glTF `material.doubleSided`): the material carries the statement and the
+    // draw's authored state resolves it unless a StateNode explicitly states a cull mode.
+    if (material.hasDoubleSided()) {
+        converted->setDoubleSided(material.isDoubleSided());
     }
 
     return converted;

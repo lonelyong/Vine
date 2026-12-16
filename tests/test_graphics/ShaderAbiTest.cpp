@@ -132,12 +132,13 @@ TEST(ShaderAbiTest, TheMaterialBlockIsThePbrRowsAndEqualityCoversThem)
     // and one that falls behind it fails silently - the symptom is a material edit that never reaches the GPU.
     // Flipping one bit of every member byte and demanding that the comparison notices pins that coverage without
     // naming the members.
-    EXPECT_EQ(sizeof(VineMaterialBlock), 64u) << "two colour rows, the factor row and the flag row";
+    EXPECT_EQ(sizeof(VineMaterialBlock), 80u) << "two colour rows, the factor row, the map-scalar row and the flag row";
     EXPECT_EQ(alignof(VineMaterialBlock), 16u);
     EXPECT_EQ(offsetof(VineMaterialBlock, base_color), 0u);
     EXPECT_EQ(offsetof(VineMaterialBlock, emissive), 16u);
     EXPECT_EQ(offsetof(VineMaterialBlock, params), 32u);
-    EXPECT_EQ(offsetof(VineMaterialBlock, flags), 48u);
+    EXPECT_EQ(offsetof(VineMaterialBlock, params2), 48u);
+    EXPECT_EQ(offsetof(VineMaterialBlock, flags), 64u);
 
     VineMaterialBlock a;
     // Every field is non-zero: a bit flipped inside a zero float is a denormal, and this test must
@@ -145,6 +146,7 @@ TEST(ShaderAbiTest, TheMaterialBlockIsThePbrRowsAndEqualityCoversThem)
     a.base_color = { 0.1f, 0.2f, 0.3f, 1.0f };
     a.emissive   = { 0.4f, 0.5f, 0.6f, 2.0f };
     a.params     = { 0.7f, 0.8f, 0.9f, 1.0f };
+    a.params2    = { 0.4f, 0.6f, 0.0f, 0.0f };
     a.flags      = { 2u << kMaterialAlphaModeShift, 1u, 0u, 0u };
 
     VineMaterialBlock b = a;
@@ -167,6 +169,8 @@ TEST(ShaderAbiTest, TheMaterialBlockIsThePbrRowsAndEqualityCoversThem)
     EXPECT_EQ(defaults.params[1], 0.5f);
     EXPECT_EQ(defaults.params[2], 1.0f);
     EXPECT_EQ(defaults.params[3], 0.5f);
+    EXPECT_EQ(defaults.params2[0], 1.0f) << "normal scale defaults to 1";
+    EXPECT_EQ(defaults.params2[1], 1.0f) << "occlusion strength defaults to 1";
     EXPECT_EQ(defaults.flags[0], 0u) << "no texture slots, opaque";
 }
 
@@ -224,7 +228,7 @@ TEST(ShaderAbiTest, TheAlphaModeDecidesWhatTheMaterialsAlphaMeans)
     EXPECT_NE(gbuffer_fs.find("if (vnAlphaMode() == VN_ALPHA_MODE_BLEND)"), std::string::npos) << "Blend is not recorded";
     EXPECT_NE(gbuffer_fs.find("vnAlphaCoverage(vn_surface.alpha, vn_draw.params.x);"), std::string::npos)
         << "and Mask cuts the same holes the forward stage does - the same two inputs, not a copy of one";
-    EXPECT_NE(depth_fs.find("vnSurfaceCoverage(vn_draw.params.x, vn_uv);"), std::string::npos)
+    EXPECT_NE(depth_fs.find("vnSurfaceCoverage(vn_draw.params.x, vn_uv, vn_vertex_alpha);"), std::string::npos)
         << "the depth pass reproduces a cut-out, or an object's shadow is the shape of its quad";
     EXPECT_NE(depth_fs.find("uniform sampler2D vn_baseColorMap"), std::string::npos)
         << "and reads the slot the cut-out lives in: the base colour map, declared once for both kinds of stage";
@@ -235,8 +239,16 @@ TEST(ShaderAbiTest, TheAlphaModeDecidesWhatTheMaterialsAlphaMeans)
     EXPECT_NE(forward_fs.find("vn_surface.alpha      *= vn_texel.a;"), std::string::npos)
         << "and the base slot's own alpha multiplies it - the shape of a cut-out leaf lives there";
 
-    // A vertex colour's alpha is still not an opacity input (it means what the model says it means).
-    EXPECT_EQ(forward_fs.find("vn_color.a"), std::string::npos);
+    // A vertex colour's alpha multiplies the material's alpha before coverage (glTF COLOR_0 is RGBA), on all three
+    // stages; the drawable's opacity remains the draw block's magnitude.
+    for (const std::string* stage : { &forward_fs, &gbuffer_fs }) {
+        const std::size_t color = stage->find("vn_color.a");
+        const std::size_t cover = stage->find("vnAlphaCoverage(vn_surface.alpha, vn_draw.params.x);");
+        EXPECT_NE(color, std::string::npos);
+        EXPECT_NE(cover, std::string::npos);
+        EXPECT_LT(color, cover) << "vertex alpha must multiply the surface alpha before coverage";
+    }
+    EXPECT_NE(depth_fs.find("vn_color.a"), std::string::npos);
     EXPECT_EQ(forward_fs.find("alphaMask"), std::string::npos);
     EXPECT_EQ(gbuffer_fs.find("alphaMask"), std::string::npos);
 }

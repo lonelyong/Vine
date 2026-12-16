@@ -4797,3 +4797,17 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 27u -> 28u (`Camera`'s variant alternative changed and the nested
   type joins the frozen closure; baseline line appended).
 - **Tests**: `test_graphics` / `test_vk` green; all static gates green (`backend_abi` 28u).
+
+## 2026-12-15 - review 45 3D semantics/API fixes (F1, F3-F9; F2/T109 open)
+
+- **What landed**: material slot kind/format validation in `ContentCaches::resolveTextures` (Cube in non-BaseColor or wrong
+  sRGB/linear span clears the presence bit and reports `vk.content.material_texture_skipped`); `imaging::generateMipChain`
+  (box filter, linear-light sRGB average, odd footprints, float/half support); mirrored pick normal sign; vertex-colour alpha
+  through Mask/Blend/depth coverage; additive ambient packing (summed radiance + alpha 1); spot domain [0,90] with strict
+  cone setters, `kMaxSpotShadowConeDegrees` = 88, wide spots lit/unshadowed/reported; material `normal_scale` / `occlusion_strength`
+  (new `params2` block row), optional `double_sided` resolved by `DrawItem::applyMaterialSides()`; light loop bound pinned
+  to `kMaxLights` in `EmbeddedShadersTest`.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 28u -> 29u (`VineMaterialBlock` 64 -> 80 B, `MaterialParameters` grew; baseline
+  line appended).
+- **Tests**: `test_imaging` / `test_graphics` / `test_vk` green; `backend_abi`, `vk_bindings` (enum-with-underlying-type
+  parser fix), and the AI/design/API gates green.

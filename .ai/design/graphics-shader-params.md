@@ -11,7 +11,7 @@
 ### 1.1 Problem and background
 
 The parameter blocks carry all the data between the engine and the shaders, and their sizes are settled (`VineDrawBlock` 80 B,
-`VineMaterialBlock` 64 B, `VineShadowBlock` 80 B, `VineLightsBlock` 528 B: one ambient light + 8 typed light
+`VineMaterialBlock` 80 B (params2 carries normal scale and occlusion strength), `VineShadowBlock` 80 B, `VineLightsBlock` 528 B: one ambient light + 8 typed light
 slots, see [ADR](../decisions/ADR-2026-10-24-light-block-typed-lights.md); the view is the 128-byte `VinePushRange`,
 see 2.8), and the C++ offsets are pinned by `static_assert`.
 The question is not "is the layout right" but "how many owners does each declaration have":
@@ -235,7 +235,7 @@ The block structs (four in `ShaderAbi.hpp`, `VineLightsBlock` in `LightAbi.hpp`,
 | `ParameterSink::write / flush` | Backend-implemented; the framework does not interpret values |
 | `packLightBlock(lights, camera, out)` | Fills the lights one draw packet declared into `VineLightsBlock` by the one rule (view space); returns the number of lights the block represents (not counting the ambient fallback) |
 | `packedSlotOf(lights, id)` | The slot a light takes under the same rule (matched by `LightValue::id`); the shadow block's `params.w` names it with this, avoiding a second slot derivation |
-| `packMaterialBlock(values, present_slots, out)` | Fills resolved material values into `VineMaterialBlock` field by field; no clamping or rewriting, the slot mask is given by the caller (otherwise a slot that failed to upload would make the shader sample the stand-in) |
+| `packMaterialBlock(values, present_slots, out)` | Fills resolved material values into `VineMaterialBlock` field by field (including `params2` = normal scale and occlusion strength; two-sidedness is a render-state fact and is not in the block); no clamping or rewriting, the slot mask is given by the caller (otherwise a slot that failed to upload would make the shader sample the stand-in) |
 | `packDrawBlock(model, opacity, point_size, out)` | Fills the model matrix (column-major), the effective opacity and the point size into `VineDrawBlock`; the reserved words `params.z/w` are always written 0 |
 
 ### 4.4 How a user shader uses it

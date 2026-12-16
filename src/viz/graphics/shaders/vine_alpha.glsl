@@ -31,7 +31,7 @@
 
 #ifdef VN_TEXTURED
 // The base colour slot, at the content set's binding 1 (graphics-material.md §3.3): the ONE map a coverage can come
-// from. Its kind follows the vertex stage's texcoord width, and the variant is BINARY (one VN_TEXTURED bit for the
+// from. Its kind follows the material's BaseColor slot kind, and the variant is BINARY (one VN_TEXTURED bit for the
 // whole set, see §2.5), so the kind must be stated by exactly one of these names - a sampled slot whose kind is
 // unstated cannot be built at all.
 //
@@ -117,13 +117,14 @@ float vnAlphaCoverage(float surface_alpha, float opacity)
  *   pays no texture read per shadow-map texel. A cube map is sampled by direction, so the parameter is the geometry's
  *   three-scalar texcoord, exactly as the vertex stage interpolates it.
  *
- * @param opacity     The drawable's effective opacity.
- * @param vn_direction Unit direction the base slot is sampled along.
+ * @param opacity         The drawable's effective opacity.
+ * @param vn_direction    Unit direction the base slot is sampled along.
+ * @param vn_vertex_alpha The vertex colour's alpha, multiplied into the material's coverage.
  * @return The alpha the stage outputs (see vnAlphaCoverage).
  */
-float vnSurfaceCoverage(float opacity, vec3 vn_direction)
+float vnSurfaceCoverage(float opacity, vec3 vn_direction, float vn_vertex_alpha)
 {
-    float vn_alpha = vnAlphaFactor();
+    float vn_alpha = vnAlphaFactor() * vn_vertex_alpha;
     if (vnAlphaMode() != VN_ALPHA_MODE_OPAQUE && (vn_material.flags.x & VN_MATERIAL_FLAG_BASE_COLOR) != 0u)
     {
         vn_alpha *= texture(vn_baseColorMap, vn_direction).a;
@@ -138,16 +139,17 @@ float vnSurfaceCoverage(float opacity, vec3 vn_direction)
  * - A DEPTH STAGE'S FORM: it fetches the base slot only when the mode actually reads an alpha, so an opaque caster
  *   pays no texture read per shadow-map texel.
  *
- * @param opacity The drawable's effective opacity.
- * @param vn_uv   The UV pair the base slot is sampled with (one UV set, set 0 - graphics-material.md §2.4).
+ * @param opacity         The drawable's effective opacity.
+ * @param vn_uv           The UV pair the base slot is sampled with (one UV set, set 0 - graphics-material.md §2.4).
+ * @param vn_vertex_alpha The vertex colour's alpha, multiplied into the material's coverage.
  * @return The alpha the stage outputs (see vnAlphaCoverage).
  *
  * @warning The fetch sits in a branch on `vn_material.flags`, a UNIFORM block value: the branch is dynamically uniform
  *          per drawable, which is what makes implicit-LOD sampling in it well defined.
  */
-float vnSurfaceCoverage(float opacity, vec2 vn_uv)
+float vnSurfaceCoverage(float opacity, vec2 vn_uv, float vn_vertex_alpha)
 {
-    float vn_alpha = vnAlphaFactor();
+    float vn_alpha = vnAlphaFactor() * vn_vertex_alpha;
     if (vnAlphaMode() != VN_ALPHA_MODE_OPAQUE && (vn_material.flags.x & VN_MATERIAL_FLAG_BASE_COLOR) != 0u)
     {
         vn_alpha *= texture(vn_baseColorMap, vn_uv).a;

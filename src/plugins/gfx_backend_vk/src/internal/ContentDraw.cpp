@@ -1,6 +1,5 @@
 #include <vine/backend_vk/internal/ContentDraw.hpp>
 
-
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -23,6 +22,8 @@ VN_BACKEND_VK_NS_BEGIN
 namespace
 {
 
+using detail::kBaseColorSlot;
+using detail::kFullscreenSamplerBindings;
 using detail::kTextureSlots;
 
 /**
@@ -485,12 +486,36 @@ void ContentDraw::record(const DrawScope&                         scope,
         out.refuse(kind, code, std::move(text));
     };
 
+    // THE PACKET FACTS ARE RESOLVED ONCE FOR EVERY COMMAND IT RECORDS: the lights and the shadow belong to the draw
+    // packet, not to one command, so a per-command pack would invert the camera and scan the lights again for each
+    // command of the same packet. The layout is the table's SAMPLED ROW, taken once: every slot of every draw is in
+    // the same usage (see BarrierPlan).
+    const VkImageLayout sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
+    const VkImageView   shadow_view    = shadow.view != VK_NULL_HANDLE ? shadow.view : head.fallback_view;
+    const VkSampler     shadow_sampler = head.shadow_sampler != VK_NULL_HANDLE ? head.shadow_sampler : head.fallback_sampler;
+    // THE LIGHTS: the draw's announcement, packed in view space (see LightAbi.hpp's packLightBlock). No announcement
+    // and an empty one both mean the backend default, an ambient-lit scene. The counts travel out so a light the block
+    // leaves out is REPORTED by the device rather than dropped silently (kMaxLights' note).
+    vn::graphics::VineLightsBlock lights_block{};
+    const LightCounts             packed_lights = packLights(draw, lights_block);
+    // THE SHADOW: the map the pass samples becomes a block for every command of the packet (the caster's slot, its
+    // bias and the matrix that maps a fragment's view position into the producer's clip - see buildShadowBlock).
+    const vn::graphics::VineShadowBlock shadow_block = buildShadowBlock(shadow, draw);
+
     for (std::size_t command_index = 0; command_index < draw.commands->size(); ++command_index) {
         const vn::graphics::DrawItem& command = (*draw.commands)[command_index];
         const FrameHead::DrawPlan&         plan    = plans[command_index];
         // A COMMAND THE HEAD COULD NOT RESOLVE IS SKIPPED, AND THE HEAD ALREADY SAID WHY (see planCommand): the
         // draw packet's refusal carries that reason, and a later command still records.
         if (plan.pipeline == VK_NULL_HANDLE) {
+            continue;
+        }
+        // THE BASE COLOR SLOT IS THE ONLY ONE A CUBE BINDING CAN USE (see graphics-material.md §2.9): when its binding
+        // is the stand-in rather than an uploaded cube, the cube stand-in must exist.
+        if (plan.variant.cube_texcoord && !plan.slots[kBaseColorSlot].present && head.fallback_cube_view == VK_NULL_HANDLE) {
+            out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::StandInMissing),
+                       vn::String(u8"vk: the 1x1 cube stand-in a cube-sampled BaseColor slot binds could not be made"));
             continue;
         }
         const vn::graphics::ResolvedCommandState& resolved = plan.resolved;
@@ -500,9 +525,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         const vn::graphics::MaterialParameters* material_values = plan.material != nullptr ? &plan.material->values() : nullptr;
 
         // THE SLOTS: the frame head resolved each one (uploaded view or the stand-in), and the presence bits are the
-        // shading's own switch - a slot the cache could not serve stays absent rather than reading stale bytes. The
-        // layout is the table's SAMPLED ROW, taken once: every slot of every draw is in the same usage (see BarrierPlan).
-        const VkImageLayout                              sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
+        // shading's own switch - a slot the cache could not serve stays absent rather than reading stale bytes.
         std::array<VkDescriptorImageInfo, kTextureSlots> slots{};
         std::uint32_t                                    texture_flags = 0U;
         for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
@@ -515,18 +538,9 @@ void ContentDraw::record(const DrawScope&                         scope,
             }
         }
 
-        // THE LIGHTS: the draw's announcement, packed in view space (see LightAbi.hpp's packLightBlock). No
-        // announcement and an empty one both mean the backend default, an ambient-lit scene. The counts travel out so
-        // a light the block leaves out is REPORTED by the device rather than dropped silently (kMaxLights' note).
-        vn::graphics::VineLightsBlock lights_block{};
-        const LightCounts             packed_lights = packLights(draw, lights_block);
         if (lights != nullptr) {
             *lights = packed_lights;
         }
-
-        // THE SHADOW: the map the pass samples becomes a block for THIS call (the caster's slot, its bias and the
-        // matrix that maps a fragment's view position into the producer's clip - see buildShadowBlock).
-        const vn::graphics::VineShadowBlock shadow_block = buildShadowBlock(shadow, draw);
 
         // ONE SLICE OF THE FRAME'S RING, WRITTEN BY OFFSET (see UniformRing): no buffer is created for this draw, and
         // a frame that does not fit skips the draw and grows the ring before the next one.
@@ -547,10 +561,6 @@ void ContentDraw::record(const DrawScope&                         scope,
         (void)vn::graphics::packDrawBlock(command.model_matrix, command.opacity, resolved.state.pointSize, draw_block);
         writeSlice(slice, material_block, lights_block, draw_block, shadow_block);
 
-        const VkImageView shadow_view    = shadow.view != VK_NULL_HANDLE ? shadow.view : head.fallback_view;
-        const VkSampler   shadow_sampler = head.shadow_sampler != VK_NULL_HANDLE
-                                               ? head.shadow_sampler
-                                               : head.fallback_sampler;
         const VkDescriptorSet content_set = scratch.contentSetFor(slots, shadow_view, shadow_sampler);
         const VkDescriptorSet draw_set    = content_set != VK_NULL_HANDLE ? scratch.drawSetFor() : VK_NULL_HANDLE;
         if (content_set == VK_NULL_HANDLE || draw_set == VK_NULL_HANDLE) {
@@ -692,23 +702,24 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     // head into plan.imports). A binding past all three reads the fallback. The layout is the same SAMPLED ROW the
     // source's entry moves name, taken once (see BarrierPlan).
     const VkImageLayout sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
-    const std::uint32_t depth_slot     = static_cast<std::uint32_t>(source.views.size());
+    const std::uint32_t color_count    = static_cast<std::uint32_t>(source.views.size());
+    const std::uint32_t depth_slot     = color_count;
     const std::uint32_t first_import   = depth_slot + (source.depth_view != VK_NULL_HANDLE ? 1U : 0U);
     // THE DECLARATION THAT HAS NO BINDING IS REPORTED, not folded into the stand-in silently: the recorder is the party
     // that knows the source's picture set, so it is where "does this import fit" is answered.
-    if (first_import + plan.import_count > kTextureSlots) {
+    if (first_import + plan.import_count > kFullscreenSamplerBindings) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::FullscreenImportSkipped),
                    vn::String(u8"vk: a full-screen pass declared an imported texture its source's picture set leaves no "
                               u8"binding for; the binding samples the 1x1 stand-in"));
     }
-    std::array<VkDescriptorImageInfo, kTextureSlots> slots{};
-    for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
+    std::array<VkDescriptorImageInfo, kFullscreenSamplerBindings> slots{};
+    for (std::uint32_t slot_index = 0; slot_index < kFullscreenSamplerBindings; ++slot_index) {
         const FrameHead::SlotBinding* import = nullptr;
         if (slot_index >= first_import && slot_index - first_import < plan.import_count) {
             import = &plan.imports[slot_index - first_import];
         }
-        if (slot_index < source.views.size()) {
+        if (slot_index < color_count) {
             slots[slot_index].imageView = source.views[slot_index];
             slots[slot_index].sampler   = head.fallback_sampler;
         }

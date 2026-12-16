@@ -673,7 +673,6 @@ src/robotics/io/sdk/vine/robotics/io/XmlIOBase.hpp	param|ParseContext::ParseCont
 src/viz/graphics/sdk/vine/graphics/AxisGizmo.hpp	return|AxisGizmo::camera
 src/viz/graphics/sdk/vine/graphics/AxisGizmo.hpp	return|AxisGizmo::content
 src/viz/graphics/sdk/vine/graphics/AxisGizmo.hpp	return|AxisGizmo::sourceCamera
-src/viz/graphics/sdk/vine/graphics/Camera.hpp	return|Camera::viewMatrix
 src/viz/graphics/sdk/vine/graphics/CameraManipulator.hpp	return|CameraManipulator::camera
 src/viz/graphics/sdk/vine/graphics/FpsOverlay.hpp	return|FpsOverlay::camera
 src/viz/graphics/sdk/vine/graphics/FpsOverlay.hpp	return|FpsOverlay::content

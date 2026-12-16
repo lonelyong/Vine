@@ -4,10 +4,10 @@
  * WHAT THIS PINS, and why it is device-free. The engine's own stages branch on names they declare in a
  * `#pragma import_defines` line (`VN_TEXTURED`, `VN_VERTEX_COLOR`, `VN_TEXCOORD_UV`, `VN_TEXCOORD_CUBE`,
  * `VN_INSTANCED`). The RULES that pick those names from a drawable are the SDK's now (`variantOf` in
- * `vine/graphics/ProgramVariant.hpp`: a material with any texture slot is textured; the texcoord WIDTH is the kind;
- * a fed colour is an authored one; an instance stream is the command's), and this table pins them through that API -
- * before any device exists, exactly like the barrier and state tables. `compileStage` is glslang alone, so "the
- * names reach the text" is also device-free.
+ * `vine/graphics/ProgramVariant.hpp`: a material with any texture slot is textured; a Cube BaseColor slot selects
+ * the cube sampler kind; a fed colour is an authored one; an instance stream is the command's), and this table pins
+ * them through that API - before any device exists, exactly like the barrier and state tables. `compileStage` is
+ * glslang alone, so "the names reach the text" is also device-free.
  */
 
 #include <gtest/gtest.h>
@@ -32,6 +32,7 @@
 using vn::intrusive_ptr;
 using vn::backend_vk::compileStage;
 using vn::backend_vk::SpirvModule;
+using vn::graphics::CubeMap;
 using vn::graphics::Geometry;
 using vn::graphics::Material;
 using vn::graphics::ProgramVariant;
@@ -96,7 +97,7 @@ namespace
     auto material = intrusive_ptr<Material>(new Material());
     material->setBaseColor(vn::Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     if (with_texture) {
-        auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+        auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
         material->setTexture(TextureSlot::BaseColor, texture);
     }
     return material;
@@ -191,19 +192,28 @@ TEST(VkVariantTest, TheGeometrysColourChannelSelectsItsVariant)
         << "a geometry that feeds location 2 authors its colour";
 }
 
-TEST(VkVariantTest, TheTexcoordWidthIsTheKind)
+TEST(VkVariantTest, TheMaterialsBaseColorKindSelectsTheSamplerKind)
 {
-    const auto    material = makeMaterial(true);
-    const auto    uv       = makeGeometry(false, 2);
-    const auto    cube     = makeGeometry(false, 3);
-    const auto    no_slot  = makeGeometry(false, 0);
+    const auto d2_material   = makeMaterial(true);
+    const auto bare_material = makeMaterial(false);
+    auto       cube_material = intrusive_ptr<Material>(new Material());
+    cube_material->setBaseColor(vn::Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    auto cube_texture = intrusive_ptr<CubeMap>(new CubeMap(1, vn::imaging::PixelFormat::Rgba8Srgb));
+    cube_material->setTexture(TextureSlot::BaseColor, cube_texture);
 
-    EXPECT_FALSE(variantOf(*uv->description(), material->description().get(), false).cube_texcoord)
-        << "two scalars per vertex is a UV pair";
-    EXPECT_TRUE(variantOf(*cube->description(), material->description().get(), false).cube_texcoord)
-        << "three scalars per vertex is a direction";
-    EXPECT_FALSE(variantOf(*no_slot->description(), material->description().get(), false).cube_texcoord)
-        << "a geometry without the slot still names UV (the variant that samples nothing never reads it)";
+    const auto uv        = makeGeometry(false, 2);
+    const auto direction = makeGeometry(false, 3);
+    const auto no_slot   = makeGeometry(false, 0);
+
+    EXPECT_FALSE(variantOf(*uv->description(), d2_material->description().get(), false).cube_texcoord)
+        << "a D2 BaseColor slot asks for the UV sampler";
+    EXPECT_FALSE(variantOf(*direction->description(), d2_material->description().get(), false).cube_texcoord)
+        << "the material slot's kind owns the sampler, not the vertex stream";
+    EXPECT_TRUE(variantOf(*uv->description(), cube_material->description().get(), false).cube_texcoord)
+        << "a Cube BaseColor slot asks for samplerCube even over a two-scalar attribute";
+    EXPECT_TRUE(variantOf(*direction->description(), cube_material->description().get(), false).cube_texcoord);
+    EXPECT_FALSE(variantOf(*no_slot->description(), bare_material->description().get(), false).cube_texcoord)
+        << "a material with no BaseColor map names UV (the variant that samples nothing never reads it)";
 }
 
 TEST(VkVariantTest, TheInstanceSwitchIsTheCommands)

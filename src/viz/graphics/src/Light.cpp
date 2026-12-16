@@ -1,8 +1,54 @@
 ﻿#include <vine/graphics/Light.hpp>
 
-#include <algorithm>
+#include <cmath>
+#include <stdexcept>
 
 VN_GRAPHICS_NS_BEGIN
+
+namespace
+{
+
+/**
+ * @brief Enforces the spot cone's one domain rule: finite angles with `0 <= inner <= outer <= 90`.
+ *
+ * @details
+ * - ONE RULE FOR THE FACTORY AND BOTH SETTERS: a cone wider than a hemisphere is a point light with a direction, and a
+ *   pair outside the domain is refused rather than silently clamped (the Camera / Texture rule). Keeping the pair
+ *   valid in one place means neither setter has to remember the other's ceiling.
+ *
+ * @param inner Inner angle in degrees (full strength inside).
+ * @param outer Outer angle in degrees (zero strength at and beyond).
+ * @throws std::invalid_argument when either angle is non-finite or the pair violates `0 <= inner <= outer <= 90`.
+ */
+void requireSpotCone(const double inner, const double outer)
+{
+    if (!std::isfinite(inner) || !std::isfinite(outer) || inner < 0.0 || inner > outer || outer > kMaxSpotConeDegrees) {
+        throw std::invalid_argument("Light: the spot cone angles must be finite and satisfy 0 <= inner <= outer <= 90");
+    }
+}
+
+/**
+ * @brief Stores @p value in @p field and moves @p revision only when the value differs.
+ *
+ * @details
+ * - THE SAME RULE `Material` STATES for its shading values: a host that re-applies its light settings every frame
+ *   must not make `Scene::lightSet` rebuild an identical set (see Light::revision).
+ *
+ * @param field    The stored value.
+ * @param value    The value being stated.
+ * @param revision The light's revision counter.
+ */
+template <typename T>
+void assignIfChanged(T& field, const T& value, std::uint64_t& revision)
+{
+    if (field == value) {
+        return;
+    }
+    field = value;
+    ++revision;
+}
+
+} // namespace
 
 VN_OBJECT_META_IMPL(Light, vn::Object);
 
@@ -57,15 +103,14 @@ LightPtr Light::createPoint(const vn::math::Vec3d& position, float range)
 
 LightPtr Light::createSpot(const vn::math::Vec3d& position, const vn::math::Vec3d& direction, double inner_angle, double outer_angle, float range)
 {
-    auto light        = make_intrusive<Light>();
-    light->type_      = LightType::Spot;
-    light->position_  = position;
-    light->direction_ = direction;
-    light->range_     = range;
-    // OUTER first: the inner setter clamps against the outer one, so this order keeps the caller's intent
-    // when the two arrive the other way round (see setInnerConeAngle).
-    light->setOuterConeAngle(outer_angle);
-    light->setInnerConeAngle(inner_angle);
+    requireSpotCone(inner_angle, outer_angle);
+    auto light                 = make_intrusive<Light>();
+    light->type_               = LightType::Spot;
+    light->position_           = position;
+    light->direction_          = direction;
+    light->range_              = range;
+    light->inner_cone_degrees_ = inner_angle;
+    light->outer_cone_degrees_ = outer_angle;
     return light;
 }
 
@@ -81,8 +126,7 @@ bool Light::isEnabled() const
 
 void Light::setEnabled(bool enabled)
 {
-    enabled_ = enabled;
-    ++revision_;
+    assignIfChanged(enabled_, enabled, revision_);
 }
 
 Colorf Light::color() const
@@ -92,8 +136,7 @@ Colorf Light::color() const
 
 void Light::setColor(const Colorf& color)
 {
-    color_ = color;
-    ++revision_;
+    assignIfChanged(color_, color, revision_);
 }
 
 float Light::intensity() const
@@ -103,8 +146,7 @@ float Light::intensity() const
 
 void Light::setIntensity(float intensity)
 {
-    intensity_ = intensity;
-    ++revision_;
+    assignIfChanged(intensity_, intensity, revision_);
 }
 
 bool Light::hasDirection() const
@@ -121,8 +163,7 @@ vn::math::Vec3d Light::direction() const
 
 void Light::setDirection(const vn::math::Vec3d& direction)
 {
-    direction_ = direction;
-    ++revision_;
+    assignIfChanged(direction_, direction, revision_);
 }
 
 bool Light::hasPosition() const
@@ -137,8 +178,7 @@ vn::math::Vec3d Light::position() const
 
 void Light::setPosition(const vn::math::Vec3d& position)
 {
-    position_ = position;
-    ++revision_;
+    assignIfChanged(position_, position, revision_);
 }
 
 float Light::range() const
@@ -148,8 +188,7 @@ float Light::range() const
 
 void Light::setRange(float range)
 {
-    range_ = range;
-    ++revision_;
+    assignIfChanged(range_, range, revision_);
 }
 
 double Light::innerConeAngle() const
@@ -159,13 +198,8 @@ double Light::innerConeAngle() const
 
 void Light::setInnerConeAngle(double degrees)
 {
-    // Clamped against the OUTER angle, so the pair always describes a cone with a non-negative soft edge: a
-    // caller that states them in the other order still gets a usable light (see setOuterConeAngle).
-    inner_cone_degrees_ = std::clamp(degrees, 0.0, kMaxSpotConeDegrees);
-    if (inner_cone_degrees_ > outer_cone_degrees_) {
-        inner_cone_degrees_ = outer_cone_degrees_;
-    }
-    ++revision_;
+    requireSpotCone(degrees, outer_cone_degrees_);
+    assignIfChanged(inner_cone_degrees_, degrees, revision_);
 }
 
 double Light::outerConeAngle() const
@@ -175,13 +209,8 @@ double Light::outerConeAngle() const
 
 void Light::setOuterConeAngle(double degrees)
 {
-    // THE LIGHT'S CEILING IS THE SHADOW CAMERA'S (see kMaxSpotConeDegrees): one constant, so a cone that lights is a
-    // cone `spotShadowMatrix` covers.
-    outer_cone_degrees_ = std::clamp(degrees, 0.0, kMaxSpotConeDegrees);
-    if (outer_cone_degrees_ < inner_cone_degrees_) {
-        inner_cone_degrees_ = outer_cone_degrees_;
-    }
-    ++revision_;
+    requireSpotCone(inner_cone_degrees_, degrees);
+    assignIfChanged(outer_cone_degrees_, degrees, revision_);
 }
 
 bool Light::isCastingShadow() const
@@ -191,8 +220,7 @@ bool Light::isCastingShadow() const
 
 void Light::setCastShadow(bool cast)
 {
-    cast_shadow_ = cast;
-    ++revision_;
+    assignIfChanged(cast_shadow_, cast, revision_);
 }
 
 const ShadowSettings& Light::shadowSettings() const
@@ -202,26 +230,27 @@ const ShadowSettings& Light::shadowSettings() const
 
 void Light::setShadowSettings(const ShadowSettings& settings)
 {
+    if (shadow_settings_.resolution == settings.resolution && shadow_settings_.bias == settings.bias &&
+        shadow_settings_.strength == settings.strength) {
+        return;
+    }
     shadow_settings_ = settings;
     ++revision_;
 }
 
 void Light::setShadowResolution(uint32_t resolution)
 {
-    shadow_settings_.resolution = resolution;
-    ++revision_;
+    assignIfChanged(shadow_settings_.resolution, resolution, revision_);
 }
 
 void Light::setShadowBias(float bias)
 {
-    shadow_settings_.bias = bias;
-    ++revision_;
+    assignIfChanged(shadow_settings_.bias, bias, revision_);
 }
 
 void Light::setShadowStrength(float strength)
 {
-    shadow_settings_.strength = strength;
-    ++revision_;
+    assignIfChanged(shadow_settings_.strength, strength, revision_);
 }
 
 std::uint64_t Light::revision() const noexcept

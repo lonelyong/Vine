@@ -92,6 +92,35 @@ class VN_GRAPHICS_API Material : public MaterialValues {
      */
     void setOcclusion(float occlusion);
 
+    /** @brief Sets the normal map's tangent-space XY scale (glTF normalTexture.scale).
+     *
+     * @param scale Multiplier applied to the normal map's xy before normalization.
+     */
+    void setNormalScale(float scale);
+
+    /** @brief Sets the occlusion map's strength (glTF occlusionTexture.strength).
+     *
+     * @details
+     * - The map's red channel is blended toward 1 by this value: 0 means the map has no effect, 1 means it is
+     *   fully applied. The `occlusion` factor still scales the ambient term independently.
+     *
+     * @param strength Strength; 0 disables the map, 1 applies it fully.
+     */
+    void setOcclusionStrength(float strength);
+
+    /** @brief States that this material is drawn two-sided or single-sided.
+     *
+     * @details
+     * - A material's two-sidedness is a MATERIAL fact (glTF's `doubleSided`): an explicit StateNode cull mode still
+     *   overrides it, and an unstated material leaves the engine default (no culling) in force.
+     *
+     * @param double_sided true for both sides, false to cull back faces.
+     */
+    void setDoubleSided(bool double_sided);
+
+    /** @brief Removes the material's two-sided statement, returning culling to scene state and the engine default. */
+    void clearDoubleSided();
+
     /** @brief Sets how the material's alpha is interpreted.
      *
      * @param mode New alpha mode (the getter is `MaterialValues::alphaMode()`, which answers with the resolved value).
@@ -108,9 +137,9 @@ class VN_GRAPHICS_API Material : public MaterialValues {
      *
      * @details
      * - Passing a null @p texture clears the slot, exactly like clearTexture().
-     * - The texture itself is not validated here beyond its kind: a cube map in a slot other than BaseColor is
-     *   a contract violation the SHADING side answers with the slot's declared-kind fallback (graphics-material.md
-     *   C2), because the material does not own a diagnostic channel. The per-slot report is F11.
+     * - The slot contract (kind and colour space) is checked where the draw resolves (graphics-material.md
+     *   §2.9): a mismatched texture leaves the slot's presence bit clear, so the shader uses its constant fallback,
+     *   and reports once per episode through the existing material-texture-skipped code.
      *
      * @param slot    The slot to write.
      * @param texture The map, or null to clear the slot.
@@ -137,10 +166,11 @@ class VN_GRAPHICS_API Material : public MaterialValues {
      *   (`Geometry::setRevision()`), because their bytes sit in buffers a caller can refill behind the SDK's
      *   back - a material has no such hole: every one of its shading values travels through a setter, so the
      *   setter can report the change itself and nobody has to remember to.
-     * - WHAT MOVES IT: the base colour, emissive, metallic, roughness, occlusion, alpha mode, alpha cutoff and
-     *   every texture slot (its map and its sampler) - each only when the value actually DIFFERS (assigning what
-     *   a material already holds is not a change, so a host that re-applies its settings every frame costs
-     *   nothing). The NAME does not move it: a label is not shading.
+     * - WHAT MOVES IT: the base colour, emissive, metallic, roughness, occlusion, normal scale, occlusion
+     *   strength, alpha mode, alpha cutoff, two-sided statement and every texture slot (its map and its sampler) -
+     *   each only when the value actually DIFFERS (assigning what a material already holds is not a change, so a
+     *   host that re-applies its settings every frame costs nothing). The NAME does not move it: a label is not
+     *   shading.
      * - WHAT READS IT: a consumer that answers for this material caches on the number instead of reading the
      *   values back every frame (see the backend's ContentStore::updateMaterial).
      *

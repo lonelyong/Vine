@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <utility>
@@ -52,6 +53,9 @@ struct FrameScratch::Impl {
     };
     UniformRing ring;
 
+    /** @brief The larger of the two ABIs' sampler spans: the cache key holds either set's bindings (see keyOf). */
+    static constexpr std::size_t kSetSlots = std::max<std::size_t>(detail::kTextureSlots, detail::kFullscreenSamplerBindings);
+
     /**
      * @brief A cached descriptor set: what it BINDS, and when it was last used.
      *
@@ -69,11 +73,11 @@ struct FrameScratch::Impl {
      * - `fullscreen` is part of the key because the two layouts are different objects even when they name the same views.
      */
     struct SetKey {
-        bool                                            fullscreen{ false };
-        std::array<VkImageView, detail::kTextureSlots>  views{};
-        std::array<VkSampler, detail::kTextureSlots>    samplers{};
-        VkImageView                                    shadow{ VK_NULL_HANDLE };
-        VkSampler                                      shadow_sampler{ VK_NULL_HANDLE };
+        bool                                     fullscreen{ false };
+        std::array<VkImageView, kSetSlots>       views{};
+        std::array<VkSampler, kSetSlots>         samplers{};
+        VkImageView                              shadow{ VK_NULL_HANDLE };
+        VkSampler                                shadow_sampler{ VK_NULL_HANDLE };
 
         [[nodiscard]] bool operator<(const SetKey& other) const
         {
@@ -123,7 +127,7 @@ struct FrameScratch::Impl {
         return detail::alignedUp(drawOffset() + sizeof(vn::graphics::VineDrawBlock), uniform_alignment);
     }
 
-    /** @brief Size of one draw's uniform buffer: material, lights, draw and the (unused-for-now) shadow block. */
+    /** @brief Size of one draw's uniform buffer: material, lights, draw and the shadow block. */
     [[nodiscard]] VkDeviceSize uniformSize() const noexcept
     {
         return shadowOffset() + sizeof(vn::graphics::VineShadowBlock);
@@ -305,9 +309,9 @@ struct FrameScratch::Impl {
      * @param shadow_sampler The map's sampler.
      * @return The set, or `VK_NULL_HANDLE`.
      */
-    [[nodiscard]] VkDescriptorSet buildFullscreenSet(const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots,
-                                                     const VkImageView                                               shadow_view,
-                                                     const VkSampler                                                 shadow_sampler) const
+    [[nodiscard]] VkDescriptorSet buildFullscreenSet(const std::array<VkDescriptorImageInfo, detail::kFullscreenSamplerBindings>& slots,
+                                                     const VkImageView                                                         shadow_view,
+                                                     const VkSampler                                                           shadow_sampler) const
     {
         const VkDescriptorSet set = allocateSet(fullscreen_set_layout);
         if (set == VK_NULL_HANDLE) {
@@ -334,7 +338,7 @@ struct FrameScratch::Impl {
         writes[0].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[0].dstSet          = set;
         writes[0].dstBinding      = detail::kFullscreenSamplerBindingBase;
-        writes[0].descriptorCount = detail::kTextureSlots;
+        writes[0].descriptorCount = detail::kFullscreenSamplerBindings;
         writes[0].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         writes[0].pImageInfo      = slots.data();
         writes[1].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -460,14 +464,16 @@ struct FrameScratch::Impl {
     }
 
     /** @brief The key a set is cached under (see SetKey). */
-    [[nodiscard]] static SetKey keyOf(const bool                                                      fullscreen,
-                                      const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots,
-                                      const VkImageView                                               shadow,
-                                      const VkSampler                                                 shadow_sampler) noexcept
+    template <std::size_t N>
+    [[nodiscard]] static SetKey keyOf(const bool                                 fullscreen,
+                                      const std::array<VkDescriptorImageInfo, N>& slots,
+                                      const VkImageView                            shadow,
+                                      const VkSampler                              shadow_sampler) noexcept
     {
+        static_assert(N <= kSetSlots, "a cached set cannot hold more sampler bindings than SetKey");
         SetKey key;
         key.fullscreen = fullscreen;
-        for (std::size_t slot = 0; slot < detail::kTextureSlots; ++slot) {
+        for (std::size_t slot = 0; slot < N; ++slot) {
             key.views[slot]    = slots[slot].imageView;
             key.samplers[slot] = slots[slot].sampler;
         }
@@ -502,9 +508,9 @@ struct FrameScratch::Impl {
         return cachedSet(keyOf(false, slots, shadow_view, shadow_sampler), [&] { return buildContentSet(slots, shadow_view, shadow_sampler); });
     }
 
-    /** @brief The full-screen set for one call's source and map (see buildScreenSet). */
+    /** @brief The full-screen set for one call's source and map (see buildFullscreenSet). */
     [[nodiscard]] VkDescriptorSet
-    fullscreenSetFor(const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots, const VkImageView shadow_view, const VkSampler shadow_sampler)
+    fullscreenSetFor(const std::array<VkDescriptorImageInfo, detail::kFullscreenSamplerBindings>& slots, const VkImageView shadow_view, const VkSampler shadow_sampler)
     {
         return cachedSet(keyOf(true, slots, shadow_view, shadow_sampler), [&] { return buildFullscreenSet(slots, shadow_view, shadow_sampler); });
     }
@@ -562,8 +568,8 @@ bool FrameScratch::create(const VolkDeviceTable&      table,
     // per full-screen set - four is the worst case per cached set.
     pool_sizes[0].descriptorCount = detail::kMaxCachedSets * 4U;
     pool_sizes[1].type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    // five material slots + the shadow map per content set; five sampled inputs + the shadow map per full-screen set.
-    pool_sizes[1].descriptorCount = detail::kMaxCachedSets * 2U * (detail::kTextureSlots + 1U);
+    // the larger of the material and full-screen sampler spans + the shadow map, per cached set.
+    pool_sizes[1].descriptorCount = detail::kMaxCachedSets * 2U * static_cast<std::uint32_t>(Impl::kSetSlots + 1U);
 
     VkDescriptorPoolCreateInfo pool_info{};
     pool_info.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -675,9 +681,9 @@ VkDescriptorSet FrameScratch::contentSetFor(const std::array<VkDescriptorImageIn
     return impl->contentSetFor(slots, shadow_view, shadow_sampler);
 }
 
-VkDescriptorSet FrameScratch::fullscreenSetFor(const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots,
-                                               const VkImageView                                               shadow_view,
-                                               const VkSampler                                                 shadow_sampler)
+VkDescriptorSet FrameScratch::fullscreenSetFor(const std::array<VkDescriptorImageInfo, detail::kFullscreenSamplerBindings>& slots,
+                                               const VkImageView                                                         shadow_view,
+                                               const VkSampler                                                           shadow_sampler)
 {
     return impl->fullscreenSetFor(slots, shadow_view, shadow_sampler);
 }

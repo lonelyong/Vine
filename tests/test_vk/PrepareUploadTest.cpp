@@ -185,14 +185,14 @@ struct TexturedScene {
  */
 [[nodiscard]] intrusive_ptr<Texture2D> makeTexture()
 {
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte> texel = image->mipData(0);
     texel[0]                         = std::byte{ static_cast<std::uint8_t>(kTextureColour[0]) };
     texel[1]                         = std::byte{ static_cast<std::uint8_t>(kTextureColour[1]) };
     texel[2]                         = std::byte{ static_cast<std::uint8_t>(kTextureColour[2]) };
     texel[3]                         = std::byte{ static_cast<std::uint8_t>(kTextureColour[3]) };
 
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     texture->setImage(image);
     return texture;
 }

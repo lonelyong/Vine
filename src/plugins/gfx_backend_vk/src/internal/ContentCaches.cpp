@@ -26,6 +26,7 @@
 #include <vine/graphics/PassSelection.hpp>
 #include <vine/graphics/Primitive.hpp>
 #include <vine/graphics/ShaderAbi.hpp>
+#include <vine/imaging/PixelFormat.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -41,10 +42,45 @@ using detail::kMaterialBinding;
 using detail::kShadowBlockBinding;
 using detail::kShadowMapBinding;
 using detail::kTextureBindingBase;
+using detail::kBaseColorSlot;
 using detail::kTextureSlots;
 using detail::vertexFormatOf;
 using vn::graphics::ProgramVariant;
 using vn::graphics::variantOf;
+
+/**
+ * @brief What a material texture slot requires at the frame head: its report name, transfer function and sampler kind.
+ *
+ * @details
+ * - THE SLOT CONTRACT lives here because the frame head is where a mismatched descriptor would otherwise reach the
+ *   driver: only BaseColor may carry a cube map (`allows_cube`), colour slots want sRGB formats and the three data
+ *   slots linear. The head reports a violation through `vk.content.material_texture_skipped` and leaves the slot
+ *   absent.
+ */
+struct SlotContract {
+    const char* name{ "" };
+    bool        wants_srgb{ false };
+    bool        allows_cube{ false };
+};
+
+/**
+ * @brief Gets the contract of one texture slot.
+ *
+ * @param slot The slot to judge.
+ * @return Its report name, colour-space requirement and whether it may carry a cube map.
+ */
+[[nodiscard]] constexpr SlotContract slotContractOf(const vn::graphics::TextureSlot slot) noexcept
+{
+    using vn::graphics::TextureSlot;
+    switch (slot) {
+    case TextureSlot::BaseColor: return { "BaseColor", true, true };
+    case TextureSlot::MetallicRoughness: return { "MetallicRoughness", false, false };
+    case TextureSlot::Normal: return { "Normal", false, false };
+    case TextureSlot::Occlusion: return { "Occlusion", false, false };
+    case TextureSlot::Emissive: return { "Emissive", true, false };
+    }
+    return {};
+}
 
 /**
  * @brief Which usage one buffer kind is uploaded for: a `float` buffer is read as vertex/instance data, a
@@ -70,6 +106,72 @@ template <>
 struct StreamUsage<std::uint32_t> {
     static constexpr VkBufferUsageFlags value = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
 };
+
+/**
+ * @brief Uploads @p texture and publishes its view into @p binding, borrowing the entry for the frame.
+ *
+ * @details
+ * - THE ONE UPLOAD-TO-SLOT STEP both a material slot and an imported full-screen input take: a served view becomes
+ *   the binding's `view` and sets its presence bit, and the entry is borrowed for the frame's life so a release that
+ *   lands while the frame records parks the image instead of destroying what the command buffer samples.
+ *
+ * @param images   The image cache that serves the view.
+ * @param texture  The texture to upload or find resident.
+ * @param commands The frame's command buffer.
+ * @param batch    The driver recording the upload (see ContentImages::BatchId).
+ * @param binding  Receives the view and presence bit on success (untouched on failure).
+ * @param builds   This frame's book (the entry is borrowed for its life).
+ * @param tally    Receives the barriers the upload recorded, or null.
+ * @param why      Receives the reason when no view is served, or null to ignore.
+ * @return true when the view was assigned.
+ */
+[[nodiscard]] bool bindUploadedTexture(ContentImages&               images,
+                                       const vn::graphics::Texture& texture,
+                                       const VkCommandBuffer        commands,
+                                       const ContentImages::BatchId batch,
+                                       FrameHead::SlotBinding&      binding,
+                                       ContentCaches::FrameBuilds&  builds,
+                                       RecordingTally*              tally,
+                                       vn::String*                  why)
+{
+    const ContentImages::TextureView image = images.viewFor(texture, commands, batch, why, tally);
+    if (image.view == VK_NULL_HANDLE) {
+        return false;
+    }
+    binding.view    = image.view;
+    binding.present = true;
+    builds.borrow(image.owner);
+    return true;
+}
+
+/**
+ * @brief Resolves an authored @p sampler into @p binding, keeping the default sampler and reporting when it is refused.
+ *
+ * @details
+ * - A REFUSED SAMPLER REPLACES ONLY THE READ STATE: the slot keeps its view and presence bit, and the refusal carries
+ *   its own code (the slot is not skipped).
+ *
+ * @param images  The image cache that builds the sampler.
+ * @param sampler The authored read state.
+ * @param binding Receives the resolved sampler on success; otherwise keeps the default.
+ * @param refusal Receives the refusal when the sampler cannot be built.
+ */
+void applySlotSampler(ContentImages&               images,
+                      const vn::graphics::Sampler& sampler,
+                      FrameHead::SlotBinding&      binding,
+                      ContentRefusal&              refusal)
+{
+    vn::String      sampler_why;
+    const VkSampler authored = images.samplerFor(sampler, &sampler_why);
+    if (authored != VK_NULL_HANDLE) {
+        binding.sampler = authored;
+    }
+    else if (!sampler_why.empty()) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::SamplerSkipped),
+                       std::move(sampler_why));
+    }
+}
 
 } // namespace
 
@@ -1692,7 +1794,8 @@ struct ContentCaches::Impl {
                                       ContentRefusal&                              refusal,
                                       FrameBuilds&                                 builds)
     {
-        plan      = FrameHead::DrawPlan{}; // see planCommand(DrawItem): an empty plan is "this draw records nothing"
+        // AN EMPTY PLAN IS "THIS DRAW RECORDS NOTHING" - via clear(), not a fresh DrawPlan (see planCommand).
+        plan.clear();
         // THE PROGRAM'S TEXT: the ONE value the frame carries (there is no live program field).
         vn::graphics::ShaderProgramDescriptionPtr fragment_description = draw.program_description;
         if (fragment_description == nullptr) {
@@ -2006,37 +2109,44 @@ bool ContentCaches::create(const VolkDeviceTable&     table,
     impl->uniform_alignment = uniform_alignment != 0U ? uniform_alignment : kDefaultUniformAlignment;
 
     // THE CONTENT SET (set 0): material at 0, the five slots at 1-5, lights at 6 - the engine's arrangement, which is
-    // also the one vine_params.glsl declares.
-    VkDescriptorSetLayoutBinding content_bindings[9]{};
-    content_bindings[0].binding         = kMaterialBinding;
-    content_bindings[0].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    content_bindings[0].descriptorCount = 1U;
-    content_bindings[0].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    // also the one vine_params.glsl declares. The entries are filled in table order so a capacity constant's change
+    // moves the layout with it instead of leaving an index behind.
+    constexpr std::uint32_t       kContentBindingCount = 1U + kTextureSlots + 3U;
+    VkDescriptorSetLayoutBinding content_bindings[kContentBindingCount]{};
+    std::uint32_t                binding_index = 0U;
+    content_bindings[binding_index].binding         = kMaterialBinding;
+    content_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    content_bindings[binding_index].descriptorCount = 1U;
+    content_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    ++binding_index;
     for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
-        VkDescriptorSetLayoutBinding& binding = content_bindings[1U + slot];
+        VkDescriptorSetLayoutBinding& binding = content_bindings[binding_index++];
         binding.binding                       = kTextureBindingBase + slot;
         binding.descriptorType                = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         binding.descriptorCount               = 1U;
         binding.stageFlags                    = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    content_bindings[6].binding         = kLightsBinding;
-    content_bindings[6].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    content_bindings[6].descriptorCount = 1U;
-    content_bindings[6].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    content_bindings[binding_index].binding         = kLightsBinding;
+    content_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    content_bindings[binding_index].descriptorCount = 1U;
+    content_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    ++binding_index;
     // THE ENGINE'S SHADOW ABI (see kShadowMapBinding): a forward program declares both, so the layout offers both -
     // fragment stages only, which is where the engine's shading reads them.
-    content_bindings[7].binding         = kShadowMapBinding;
-    content_bindings[7].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    content_bindings[7].descriptorCount = 1U;
-    content_bindings[7].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
-    content_bindings[8].binding         = kShadowBlockBinding;
-    content_bindings[8].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    content_bindings[8].descriptorCount = 1U;
-    content_bindings[8].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+    content_bindings[binding_index].binding         = kShadowMapBinding;
+    content_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    content_bindings[binding_index].descriptorCount = 1U;
+    content_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+    ++binding_index;
+    content_bindings[binding_index].binding         = kShadowBlockBinding;
+    content_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    content_bindings[binding_index].descriptorCount = 1U;
+    content_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+    ++binding_index;
 
     VkDescriptorSetLayoutCreateInfo layout_info{};
     layout_info.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layout_info.bindingCount = 9U;
+    layout_info.bindingCount = binding_index;
     layout_info.pBindings    = content_bindings;
     if (impl->table->vkCreateDescriptorSetLayout(impl->device, &layout_info, nullptr, &impl->content_set_layout) != VK_SUCCESS) {
         impl->destroyAll();
@@ -2060,27 +2170,33 @@ bool ContentCaches::create(const VolkDeviceTable&     table,
     // picture at C (see ContentDraw::FullscreenSource), the lights at 6, and the SAME shadow pair the content set declares
     // at 7/8 - a full-screen pass whose fragment is the engine's forward shading states both, so the layout has to offer
     // them (see FrameScratch::buildFullscreenSet for what is bound there).
-    VkDescriptorSetLayoutBinding fullscreen_bindings[8]{};
+    constexpr std::uint32_t       kFullscreenBindingCount = detail::kFullscreenSamplerBindings + 3U;
+    VkDescriptorSetLayoutBinding fullscreen_bindings[kFullscreenBindingCount]{};
+    binding_index = 0U;
     for (std::uint32_t slot = 0; slot < detail::kFullscreenSamplerBindings; ++slot) {
-        fullscreen_bindings[slot].binding         = kFullscreenSamplerBindingBase + slot;
-        fullscreen_bindings[slot].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        fullscreen_bindings[slot].descriptorCount = 1U;
-        fullscreen_bindings[slot].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+        VkDescriptorSetLayoutBinding& binding = fullscreen_bindings[binding_index++];
+        binding.binding                       = kFullscreenSamplerBindingBase + slot;
+        binding.descriptorType                = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        binding.descriptorCount               = 1U;
+        binding.stageFlags                    = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    fullscreen_bindings[5].binding         = kLightsBinding;
-    fullscreen_bindings[5].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    fullscreen_bindings[5].descriptorCount = 1U;
-    fullscreen_bindings[5].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    fullscreen_bindings[6].binding         = kShadowMapBinding;
-    fullscreen_bindings[6].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    fullscreen_bindings[6].descriptorCount = 1U;
-    fullscreen_bindings[6].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
-    fullscreen_bindings[7].binding         = kShadowBlockBinding;
-    fullscreen_bindings[7].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    fullscreen_bindings[7].descriptorCount = 1U;
-    fullscreen_bindings[7].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
-    layout_info.bindingCount = 8U;
-    layout_info.pBindings                  = fullscreen_bindings;
+    fullscreen_bindings[binding_index].binding         = kLightsBinding;
+    fullscreen_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    fullscreen_bindings[binding_index].descriptorCount = 1U;
+    fullscreen_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    ++binding_index;
+    fullscreen_bindings[binding_index].binding         = kShadowMapBinding;
+    fullscreen_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    fullscreen_bindings[binding_index].descriptorCount = 1U;
+    fullscreen_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+    ++binding_index;
+    fullscreen_bindings[binding_index].binding         = kShadowBlockBinding;
+    fullscreen_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    fullscreen_bindings[binding_index].descriptorCount = 1U;
+    fullscreen_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+    ++binding_index;
+    layout_info.bindingCount = binding_index;
+    layout_info.pBindings    = fullscreen_bindings;
     if (impl->table->vkCreateDescriptorSetLayout(impl->device, &layout_info, nullptr, &impl->fullscreen_set_layout) != VK_SUCCESS) {
         impl->destroyAll();
         return false;
@@ -2465,8 +2581,14 @@ void ContentCaches::resolveTextures(const vn::graphics::MaterialDescription* con
         // driver drops and rebuilds the stand-in (see batchAbandoned), and this frame's plan names the view it resolved.
         builds.borrow(stand_in.owner);
     }
-    head.fallback_view    = impl->images.fallbackView();
-    head.fallback_sampler = impl->images.fallbackSampler();
+    head.fallback_view      = impl->images.fallbackView();
+    head.fallback_cube_view = impl->images.fallbackCubeView();
+    head.fallback_sampler   = impl->images.fallbackSampler();
+    const VkImageView base_fallback = plan.variant.cube_texcoord ? head.fallback_cube_view : head.fallback_view;
+    for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
+        plan.slots[slot].view    = slot == kBaseColorSlot ? base_fallback : head.fallback_view;
+        plan.slots[slot].sampler = head.fallback_sampler;
+    }
     vn::String shadow_why;
     head.shadow_sampler = impl->images.samplerFor(detail::kShadowSampler, &shadow_why);
     if (head.shadow_sampler == VK_NULL_HANDLE && !shadow_why.empty()) {
@@ -2476,44 +2598,50 @@ void ContentCaches::resolveTextures(const vn::graphics::MaterialDescription* con
         refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped, contentRefusalCode(ContentRefusalCause::SamplerSkipped), std::move(shadow_why));
     }
     if (material == nullptr) {
-        for (FrameHead::SlotBinding& binding : plan.slots) {
-            binding.view    = head.fallback_view;
-            binding.sampler = head.fallback_sampler;
-        }
         return;
     }
     const vn::graphics::MaterialParameters& values = material->values();
+    const auto refuse_slot = [&refusal](vn::String text) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::MaterialTextureSkipped),
+                       std::move(text));
+    };
     for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
         FrameHead::SlotBinding& binding = plan.slots[slot];
-        binding.view                    = head.fallback_view;
-        binding.sampler                 = head.fallback_sampler;
         const vn::graphics::TextureSlotBinding& named = values.textures[slot];
-        if (named.texture == nullptr || !named.texture->isComplete()) {
+        if (named.texture == nullptr) {
             continue;
         }
-        vn::String                       upload_why;
-        const ContentImages::TextureView image = impl->images.viewFor(*named.texture, commands, batch, &upload_why, tally);
-        if (image.view == VK_NULL_HANDLE) {
-            refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                           contentRefusalCode(ContentRefusalCause::MaterialTextureSkipped),
-                           upload_why.empty() ? vn::String(u8"vk: a material texture could not be uploaded") : std::move(upload_why));
+        // THE SLOT CONTRACT (graphics-material.md §2.9): the slot's identity owns the sampler kind and the transfer
+        // function. Only BaseColor may carry a cube map; the other four slots are 2D. BaseColor and Emissive are
+        // colour slots (sRGB formats, hardware-decoded); the three data slots are linear. A violation clears the
+        // presence bit (the shader's constant fallback) and reports once per episode through the existing
+        // MaterialTextureSkipped code, never binding a mismatched descriptor. The kind and format are fixed at
+        // texture construction, so they are checked before completeness: a texture still being filled already obeys
+        // or violates the slot contract.
+        const SlotContract contract = slotContractOf(static_cast<vn::graphics::TextureSlot>(slot));
+        if (!contract.allows_cube && named.texture->kind() != vn::graphics::Texture::Kind::D2) {
+            refuse_slot(vn::String::fromUtf8("vk: material slot " + std::string(contract.name) + " must be a 2D texture but names a "
+                                             + vn::graphics::Texture::kindName(named.texture->kind())
+                                             + " texture; the slot samples its constant fallback"));
             continue;
         }
-        binding.view    = image.view;
-        binding.present = true;
-        // THE ENTRY IS THE FRAME'S NOW (see borrow): a `releaseContent(Texture)` that lands while this frame records
-        // parks the image behind this share instead of destroying what the command buffer is about to sample.
-        builds.borrow(image.owner);
-        vn::String      sampler_why;
-        const VkSampler authored = impl->images.samplerFor(named.sampler, &sampler_why);
-        if (authored != VK_NULL_HANDLE) {
-            binding.sampler = authored;
+        if (vn::imaging::isSrgbFormat(named.texture->format()) != contract.wants_srgb) {
+            refuse_slot(vn::String::fromUtf8("vk: material slot " + std::string(contract.name) + " expects a "
+                                             + (contract.wants_srgb ? "sRGB" : "linear") + " pixel format but names "
+                                             + vn::imaging::formatName(named.texture->format())
+                                             + "; the slot samples its constant fallback"));
+            continue;
         }
-        else if (!sampler_why.empty()) {
-            // THE VIEW IS STILL THE AUTHORED ONE: a refused sampler replaces only the READ state, so this is a different
-            // fact from a skipped slot and carries its own code.
-            refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped, contentRefusalCode(ContentRefusalCause::SamplerSkipped), std::move(sampler_why));
+        if (!named.texture->isComplete()) {
+            continue; // absent until its faces are filled
         }
+        vn::String upload_why;
+        if (!bindUploadedTexture(impl->images, *named.texture, commands, batch, binding, builds, tally, &upload_why)) {
+            refuse_slot(upload_why.empty() ? vn::String(u8"vk: a material texture could not be uploaded") : std::move(upload_why));
+            continue;
+        }
+        applySlotSampler(impl->images, named.sampler, binding, refusal);
     }
 }
 
@@ -2549,32 +2677,17 @@ void ContentCaches::resolveImports(std::span<const vn::graphics::ImageSource> in
         // AN INCOMPLETE TEXTURE IS AN ABSENT SLOT (the material path's rule): not ready yet is not an error, and a
         // texture with no pixels has nothing to upload.
         if (input.texture->isComplete() && commands != VK_NULL_HANDLE) {
-            vn::String                       upload_why;
-            const ContentImages::TextureView image = impl->images.viewFor(*input.texture, commands, batch, &upload_why, tally);
-            if (image.view == VK_NULL_HANDLE) {
+            vn::String upload_why;
+            if (bindUploadedTexture(impl->images, *input.texture, commands, batch, binding, builds, tally, &upload_why)) {
+                if (input.sampler.has_value()) {
+                    applySlotSampler(impl->images, *input.sampler, binding, refusal);
+                }
+            }
+            else {
                 refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                                contentRefusalCode(ContentRefusalCause::FullscreenImportSkipped),
                                upload_why.empty() ? vn::String(u8"vk: an imported texture of a full-screen pass could not be uploaded")
                                                   : std::move(upload_why));
-            }
-            else {
-                binding.view    = image.view;
-                binding.present = true;
-                // THE ENTRY IS THE FRAME'S NOW (see borrow): a release announced while this frame records parks the
-                // image behind this share instead of destroying what the command buffer is about to sample.
-                builds.borrow(image.owner);
-                if (input.sampler.has_value()) {
-                    vn::String      sampler_why;
-                    const VkSampler authored = impl->images.samplerFor(*input.sampler, &sampler_why);
-                    if (authored != VK_NULL_HANDLE) {
-                        binding.sampler = authored;
-                    }
-                    else if (!sampler_why.empty()) {
-                        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                                       contentRefusalCode(ContentRefusalCause::SamplerSkipped),
-                                       std::move(sampler_why));
-                    }
-                }
             }
         }
         ++plan.import_count;

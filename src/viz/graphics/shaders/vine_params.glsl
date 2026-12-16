@@ -27,7 +27,7 @@
 // declares it where its own arrangement puts it.
 
 #ifdef VN_PARAM_MATERIAL
-// The material the host assigned (Material -> VineMaterialBlock): the four 16-byte rows of graphics-material.md
+// The material the host assigned (Material -> VineMaterialBlock): the five 16-byte rows of graphics-material.md
 // §3.4. `base_color` is the linear albedo and its alpha is the MATERIAL's own alpha; the effective alpha is
 // that times the drawable's opacity (vn_draw.params.x), because a material is shared by every drawable that uses
 // it - and `flags`'s bits 8-9 say how the alpha is meant to be used (0 opaque, 1 mask, 2 blend).
@@ -40,6 +40,7 @@ layout(set = 0, binding = 0, std140) uniform VineMaterialBlock
     vec4  base_color;   // rgb = linear albedo, a = material alpha
     vec4  emissive;     // rgb = linear emission, a = strength
     vec4  params;       // x metallic, y roughness, z occlusion, w alpha cutoff
+    vec4  params2;      // x normal scale, y occlusion strength, z/w reserved
     uvec4 flags;        // bit0-4 = texture slots, bit8-9 = alpha mode (0 opaque, 1 mask, 2 blend)
 } vn_material;
 
@@ -96,7 +97,7 @@ layout(set = 1, binding = 0, std140) uniform VineDrawBlock
 // parameterised: one binding, one declaration.
 layout(set = 0, binding = 6, std140) uniform VineLightsBlock
 {
-    vec4 ambient;               // rgb + intensity
+    vec4 ambient;               // rgb = summed ambient radiance, a = 1
     vec4 position_kind[8];      // xyz = view-space position, w = kind
     vec4 direction_range[8];    // xyz = view-space direction, w = range
     vec4 color_intensity[8];    // rgb + intensity

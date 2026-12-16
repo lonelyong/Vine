@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include <vine/Colorf.hpp>
 #include <vine/Object.hpp>
@@ -23,8 +24,9 @@ VN_GRAPHICS_NS_BEGIN
  *
  * @details
  * - The MODE is a material fact while the MAGNITUDE is a per-drawable one (`VineDrawBlock::params.x`); the
- *   effective alpha is the product of the two times the base-colour texture's own alpha (graphics-material.md §2.7),
- *   so the sort and the shading read the same inputs instead of two different notions of "translucent".
+ *   effective alpha is the product of the two times the base-colour texture's own alpha and the vertex colour's alpha
+ *   where the geometry feeds one (graphics-material.md §2.7), so the sort and the shading read the same inputs
+ *   instead of two different notions of "translucent".
  * - `Opaque` keeps the drawable in the opaque queue and ignores alpha; `Mask` cuts out fragments below
  *   `MaterialParameters::alpha_cutoff` but is still opaque to the sort (a cut-out leaf must occlude itself);
  *   `Blend` is the only mode the transparent queue accepts, and it is drawn by the forward overlay - the
@@ -62,9 +64,9 @@ enum class AlphaMode : std::uint8_t
  *   formats). A texture that does not fit its slot is reported, never silently interpreted as another colour
  *   space (graphics-material.md §2.9).
  * - `metallic_roughness` is glTF's packing: G = roughness, B = metallic; `occlusion` is read from R.
- * - Only `BaseColor` may be a cube map (the sampler kind follows the geometry's texcoord width, which is a fact
- *   about the geometry); the other four are 2D only. The UV set is always 0 - a second one would be a geometry
- *   format change, not a material one.
+ * - Only `BaseColor` may be a cube map; its kind selects the sampler (`Cube` -> `samplerCube` reading the
+ *   geometry's three-scalar texcoord as direction, `D2` -> `sampler2D` reading the UV pair). The other four are
+ *   2D only. The UV set is always 0 - a second one would be a geometry format change, not a material one.
  */
 enum class TextureSlot : std::uint8_t
 {
@@ -111,8 +113,11 @@ struct VN_GRAPHICS_API MaterialParameters {
     float                                             metallic{ 0.0f };                     // 0 = dielectric, 1 = metal.
     float                                             roughness{ 0.5f };                    // Perceptual roughness, 0 = mirror, 1 = diffuse.
     float                                             occlusion{ 1.0f };                    // Ambient-occlusion factor (scales ambient only).
+    float                                             normal_scale{ 1.0f };                 // Multiplier on the normal map's tangent-space XY.
+    float                                             occlusion_strength{ 1.0f };           // Occlusion map strength: 0 = map off, 1 = full map.
     AlphaMode                                         alpha_mode{ AlphaMode::Opaque };      // How alpha is used where the surface is shaded.
     float                                             alpha_cutoff{ 0.5f };                 // Mask threshold (ignored by the other modes).
+    std::optional<bool>                               double_sided{};                       // Unset = material says nothing; true = both sides, false = cull back.
     std::array<TextureSlotBinding, kTextureSlotCount> textures{};                           // One entry per TextureSlot, in that order.
 };
 
@@ -193,6 +198,9 @@ enum class MaterialItem : std::uint32_t
     NormalTexture            = 1U << 9,  // `textures[TextureSlot::Normal]`.
     OcclusionTexture         = 1U << 10, // `textures[TextureSlot::Occlusion]`.
     EmissiveTexture          = 1U << 11, // `textures[TextureSlot::Emissive]`.
+    NormalScale              = 1U << 12, // `normal_scale`.
+    OcclusionStrength        = 1U << 13, // `occlusion_strength`.
+    DoubleSided              = 1U << 14, // `double_sided`.
 };
 
 /** @brief Gets the bit of one item (the value `overrideMask()` reports). */
@@ -365,6 +373,20 @@ class VN_GRAPHICS_API MaterialValues : public Object, public RefCounted<Material
      * @return Occlusion in [0, 1] (1 = not occluded).
      */
     [[nodiscard]] float occlusion() const noexcept;
+
+    /** @brief Gets the resolved normal-map scale. */
+    [[nodiscard]] float normalScale() const noexcept;
+
+    /** @brief Gets the resolved occlusion-map strength. */
+    [[nodiscard]] float occlusionStrength() const noexcept;
+
+    /**
+     * @brief Gets the material's two-sided statement, if it has one.
+     *
+     * @return true for both sides, false for back-face culling, or no value when the material leaves culling to
+     *         scene state (the engine default is then no culling).
+     */
+    [[nodiscard]] std::optional<bool> doubleSided() const noexcept;
 
     /**
      * @brief Gets the resolved Mask threshold.

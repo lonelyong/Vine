@@ -1,5 +1,6 @@
 #include <vine/graphics/ProgramVariant.hpp>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -30,15 +31,15 @@ std::vector<std::string> ProgramVariant::defines() const
 
 std::string ProgramVariant::describe() const
 {
-    std::string text = cube_texcoord ? "VN_TEXCOORD_CUBE" : "VN_TEXCOORD_UV";
-    if (textured) {
-        text += ", VN_TEXTURED";
-    }
-    if (vertex_color) {
-        text += ", VN_VERTEX_COLOR";
-    }
-    if (instanced) {
-        text += ", VN_INSTANCED";
+    // THE DEFINITION LIST IS THE ONE SOURCE: describing a variant through a second copy of these switches is how the
+    // compiled defines and the reported description would come to disagree.
+    const std::vector<std::string> names = defines();
+    std::string                    text;
+    for (const std::string& name : names) {
+        if (!text.empty()) {
+            text += ", ";
+        }
+        text += name;
     }
     return text;
 }
@@ -64,20 +65,22 @@ ProgramVariant variantOf(const GeometryDescription& geometry, const MaterialDesc
     // ANY present slot asks for the textured variant: the switch is "has a texture set", not "which slots" (see the
     // struct note on why per-slot bits would multiply the cache).
     if (material != nullptr) {
-        for (const TextureSlotBinding& slot : material->values().textures) {
-            variant.textured = variant.textured || slot.texture != nullptr;
-        }
+        const MaterialParameters& values = material->values();
+        variant.textured = std::any_of(values.textures.begin(), values.textures.end(),
+                                       [](const TextureSlotBinding& slot) { return slot.texture != nullptr; });
+        // THE MATERIAL SLOT OWNS THE SAMPLER KIND: only BaseColor may be Cube, and a Cube slot is
+        // sampled by direction while every D2 slot is sampled by the UV pair. Deriving this from the
+        // geometry's texcoord width would pair a sampler2D with a cube view (or the reverse) when the
+        // two disagree - an unbindable descriptor the backend could only refuse after compilation.
+        const TextureSlotBinding& base_color = values.textures[static_cast<std::size_t>(TextureSlot::BaseColor)];
+        variant.cube_texcoord = base_color.texture != nullptr && base_color.texture->kind() == Texture::Kind::Cube;
     }
 
     for (const GeometryChannel& channel : geometry.channels()) {
         if (channel.channel.empty()) {
             continue;
         }
-        if (channel.location == attributeLocation(VertexAttribute::TexCoord0)) {
-            // The WIDTH is the kind: three scalars per vertex is a direction (a cube sampler), two is a UV pair.
-            variant.cube_texcoord = channel.channel.components == 3U;
-        }
-        else if (channel.location == attributeLocation(VertexAttribute::Color)) {
+        if (channel.location == attributeLocation(VertexAttribute::Color)) {
             variant.vertex_color = true; // no backend derives a channel of its own, so a fed colour is an authored one
         }
     }

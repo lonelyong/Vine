@@ -24,7 +24,10 @@
 // same per-drawable position expression and the same variant defines as the colour passes, so a triangle's depth here
 // and its colour pass land in the same place by construction rather than by a second copy of the transform - and the
 // texcoord this stage reads is the one that vertex stage interpolated for the same material.
-#pragma import_defines (VN_TEXTURED, VN_TEXCOORD_UV, VN_TEXCOORD_CUBE)
+#pragma import_defines (VN_VERTEX_COLOR, VN_TEXTURED, VN_TEXCOORD_UV, VN_TEXCOORD_CUBE)
+#ifdef VN_VERTEX_COLOR
+layout(location = 2) in vec4 vn_color;
+#endif
 #ifdef VN_TEXTURED
 #if defined(VN_TEXCOORD_CUBE)
 layout(location = 3) in vec3 vn_uv;
@@ -46,9 +49,14 @@ void main()
 {
     // Discards the fragment when the material's alpha mode cuts it away; the returned alpha has no attachment to go
     // to here, which is the whole point of a depth-only pass.
-#ifdef VN_TEXTURED
-    vnSurfaceCoverage(vn_draw.params.x, vn_uv);
+#ifdef VN_VERTEX_COLOR
+    const float vn_vertex_alpha = vn_color.a;
 #else
-    vnAlphaCoverage(vnAlphaFactor(), vn_draw.params.x);
+    const float vn_vertex_alpha = 1.0;
+#endif
+#ifdef VN_TEXTURED
+    vnSurfaceCoverage(vn_draw.params.x, vn_uv, vn_vertex_alpha);
+#else
+    vnAlphaCoverage(vnAlphaFactor() * vn_vertex_alpha, vn_draw.params.x);
 #endif
 }

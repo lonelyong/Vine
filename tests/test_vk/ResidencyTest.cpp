@@ -109,6 +109,7 @@ layout(set = 0, binding = 0, std140) uniform VineMaterialBlock
     vec4 base_color;
     vec4 emissive;
     vec4 params;
+    vec4 params2;
     uvec4 flags;
 } vn_material;
 
@@ -584,13 +585,13 @@ TEST(VkResidencyTest, ReleasingATextureLowersTheImageResidency)
     Content sampled = makeContent();
     sampled.program = makeProgramWith(kTextureFragment);
     const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte> texel = image->mipData(0);
     texel[0] = std::byte{ 0U };
     texel[1] = std::byte{ 0U };
     texel[2] = std::byte{ 255U };
     texel[3] = std::byte{ 255U };
-    const auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    const auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     texture->setImage(image);
     material->setTexture(TextureSlot::BaseColor, texture);
 
@@ -647,7 +648,7 @@ TEST(VkResidencyTest, ARecycledTextureAddressDoesNotServeThePreviousPixels)
     const intrusive_ptr<RenderTarget>           target   = makeTarget();
 
     const auto imageIn = [](const std::uint8_t red, const std::uint8_t green, const std::uint8_t blue) {
-        auto                       image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+        auto                       image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
         const std::span<std::byte> texel = image->mipData(0);
         texel[0]                         = static_cast<std::byte>(red);
         texel[1]                         = static_cast<std::byte>(green);
@@ -656,7 +657,7 @@ TEST(VkResidencyTest, ARecycledTextureAddressDoesNotServeThePreviousPixels)
         return image;
     };
 
-    intrusive_ptr<Texture2D> first = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    intrusive_ptr<Texture2D> first = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     first->setImage(imageIn(0U, 0U, 255U));
     material->setTexture(TextureSlot::BaseColor, first);
 
@@ -678,7 +679,7 @@ TEST(VkResidencyTest, ARecycledTextureAddressDoesNotServeThePreviousPixels)
     intrusive_ptr<Texture2D>              second;
     std::vector<intrusive_ptr<Texture2D>> candidates;
     for (int ask = 0; ask < 64 && second == nullptr; ++ask) {
-        candidates.push_back(intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm)));
+        candidates.push_back(intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb)));
         if (candidates.back().get() == first_address) {
             second = candidates.back();
         }
@@ -726,7 +727,7 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
     Content content = makeContent();
     content.program = makeProgramWith(kTextureFragment);
     const intrusive_ptr<vn::graphics::Material> textured = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(kTexels, kTexels, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(kTexels, kTexels, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte> texels = image->mipData(0);
     for (std::size_t texel = 0; texel < texels.size(); texel += 4U) {
         texels[texel + 0U] = std::byte{ 0U };
@@ -734,7 +735,7 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
         texels[texel + 2U] = std::byte{ 255U };
         texels[texel + 3U] = std::byte{ 255U };
     }
-    const auto texture = intrusive_ptr<Texture2D>(new Texture2D(kTexels, kTexels, vn::imaging::PixelFormat::Rgba8Unorm));
+    const auto texture = intrusive_ptr<Texture2D>(new Texture2D(kTexels, kTexels, vn::imaging::PixelFormat::Rgba8Srgb));
     texture->setImage(image);
     textured->setTexture(TextureSlot::BaseColor, texture);
 
@@ -1047,13 +1048,13 @@ TEST(VkResidencyTest, ContentTheHostNoLongerHoldsLeavesResidencyBehind)
     Content first            = makeContent();
     first.program            = makeProgramWith(kTextureFragment);
     intrusive_ptr<vn::graphics::Material> first_material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    auto                                  image          = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto                                  image          = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     const std::span<std::byte>            texel          = image->mipData(0);
     texel[0] = std::byte{ 200U };
     texel[1] = std::byte{ 0U };
     texel[2] = std::byte{ 0U };
     texel[3] = std::byte{ 255U };
-    auto first_texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto first_texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
     first_texture->setImage(image);
     first_material->setTexture(TextureSlot::BaseColor, first_texture);
 

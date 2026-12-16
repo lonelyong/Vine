@@ -573,10 +573,10 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @details
      * - The same slot as setTexcoords2() with the other width. This is the vec3 a cube map is sampled by
-     *   direction with, and the ENGINE's shading preset reads it that way: it compiles the samplerCube
-     *   variant for a three-scalar texcoord channel and requires the material's texture to be a cube map,
-     *   reporting a mismatch instead of sampling it. A program of your own may read the same three numbers
-     *   as a volume coordinate instead.
+     *   direction with: the ENGINE's shading preset reads it that way when the material's BaseColor slot is a
+     *   Cube texture (the slot's kind selects the samplerCube variant; a Cube slot without this channel has no
+     *   direction to sample with). A program of your own may read the same three numbers as a volume coordinate
+     *   instead.
      * - The defaults state the WHOLE buffer; stating a vertex range states an arena's segment (see
      *   setPositions for the units).
      *

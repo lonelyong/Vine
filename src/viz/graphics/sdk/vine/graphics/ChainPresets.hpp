@@ -79,6 +79,17 @@ class ShaderProgram;
  */
 [[nodiscard]] VN_GRAPHICS_API vn::math::Mat4d directionalShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bounds, Camera& camera);
 
+/**
+ * @brief The widest outer cone angle a single perspective shadow map covers (degrees).
+ *
+ * @details
+ * - `spotShadowMatrix` widens the cone by a 2% margin and maps it with a perspective field of view of
+ *   `2 * outer * 1.02`, which must stay below 180 degrees; 88 degrees gives 179.52. A wider spot is a valid
+ *   light (the light domain reaches 90 degrees) and simply has no perspective shadow map: the built-in
+ *   pipeline leaves it unshadowed and reports that instead of narrowing the light.
+ */
+inline constexpr double kMaxSpotShadowConeDegrees = 88.0;
+
 /** @brief The light camera a SPOT shadow is rendered with.
  *
  * @details
@@ -94,6 +105,8 @@ class ShaderProgram;
  * @param bounds Content bounds the map must cover.
  * @param camera Receives the light camera (also usable as the shadow pass' camera).
  * @return The light camera's projection * view matrix.
+ * @throws std::invalid_argument when the spot's outer cone exceeds `kMaxSpotShadowConeDegrees` (the built-in pipeline
+ *         leaves such a spot lit without a shadow map and reports it).
  */
 [[nodiscard]] VN_GRAPHICS_API vn::math::Mat4d spotShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bounds, Camera& camera);
 

@@ -891,6 +891,20 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   pointer, block on first `watch` - after a separate `Watchable` base was priced and set aside (`D8`). Its §5.2 records
   the fourth: the capability is the framework's own `Lease` (`base/core/sdk/vine/Lease.hpp`), the atomic cell is
   implemented, `D8` is reversed and `D15`/`D16` price the observer list and the owner-side mixin.
+- `graphics-2026-12-15-review-45-3d-semantics-and-api.md` — the forty-fifth pass, the 3D review at
+  the current tree: what conventions held since review 11 (world Z-up, SDK clip fold, inverse
+  transpose normals, glTF metallic-roughness), then nine findings at the asset and material
+  boundary: the texture-slot kind/colour-space contract is documented but unchecked anywhere (F1);
+  the model/material import schema cannot carry textures, alpha mode, occlusion, lights or cameras
+  (F2); no mip-chain generator exists while the default sampler asks for mips (F3); a mirrored
+  placement makes the pick normal point inward (F4); vertex-colour alpha is dropped before coverage
+  (F5); a second ambient light silently replaces the first (F6); the spot-cone ceiling is set by the
+  shadow camera and clamps silently at 85° (F7); glTF map scalars and two-sided ownership are
+  missing from the material model (F8); and the light loops hardcode 8 while `kMaxLights` is stated
+  as the one capacity number (F9). Also records architecture observations (frame compiler vs render
+  graph, shadow metadata on `RenderTarget`, `SceneView` as facade, missing render-to-texture bridge,
+  asymmetric perspective frustum, push-range-only host shader contract) and adds backlog
+  `T108`–`T116` (`T108` and `T110`–`T116` fixed in the 2026-12-15 batch; `T109` remains open).
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

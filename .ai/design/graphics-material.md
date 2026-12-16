@@ -54,12 +54,14 @@ is cached in the instance, keyed by (parent revision, own revision). Resolve onc
 
 2.4 **The texture set is five semantic slots** (`G1` `G9`): base_color / metallic_roughness / normal / occlusion / emissive,
 each slot = (`Texture` + `Sampler` + present or not). The slot's identity decides binding and colour space; the host may not invent names. Only
-base_color may be Cube (following "the sampler kind follows the geometry texcoord width"); the other four take D2 only. The UV set is fixed at 0,
-a second UV is a geometry-format change, not a material change.
+base_color may be Cube; its kind selects the sampler variant (`Cube` -> `samplerCube` reading the geometry's three-scalar texcoord as direction, `D2` -> `sampler2D` reading the UV pair), and the other four take D2 only. The UV set is fixed at 0,
+a second UV is a geometry-format change, not a material change. The slot contract is enforced where a draw resolves its material
+(`ContentCaches::resolveTextures`, on the backend side of the seam): a Cube in a 2D-only slot or a transfer function that disagrees with the
+slot clears that slot's presence bit (the shader uses its constant fallback) and reports through `vk.content.material_texture_skipped`.
 
 2.5 **The variant is "is there a texture set", not "which slots are there"** (`G10`): one boolean bit `VN_TEXTURED`. With any slot present the program
 declares all five samplers, **whether a slot exists is short-circuited per slot by the flags in the block**: a missing slot is not sampled, a constant is used per slot (base / MR / AO multiply 1,
-normal flat, emissive black). The bound stand-in exists only for "the descriptor is legal + the kind is right"; its **value** takes no part in the picture. A per-slot bit would give
+normal flat, emissive black). The bound stand-in (2D or cube, matching the sampler) exists only for "the descriptor is legal + the kind is right"; its **value** takes no part in the picture. A per-slot bit would give
 2^5 combinations × two paths × shadow variants, blowing up the pipeline cache and `vn_shader_check.sh`'s combination gate; the binary bit keeps "textureless content has zero samplers".
 
 2.6 **One BRDF, two paths** (`G1` `G5`): `shaders/vine_brdf.glsl` is the only implementation of GGX / Smith / Schlick:
@@ -69,7 +71,8 @@ and both surface-writing stages (forward / G-buffer) include it. The COVERAGE ha
 `vine_alpha.glsl` (2.7), which `vine_material.glsl` includes: a stage that needs a silhouette but no surface (a depth pass) takes the module alone.
 
 2.7 **Transparency: the mode on the material, the magnitude on the drawable** (`G1` `G4`): `AlphaMode::Opaque | Mask | Blend`; effective alpha =
-`vn_draw.params.x` (drawable opacity) × `vn_material.base_color.a` × the optional base texture alpha.
+`vn_draw.params.x` (drawable opacity) × `vn_material.base_color.a` × the optional base texture alpha × the
+optional vertex colour alpha (`vn_color.a`, glTF `COLOR_0` alpha; 1 when the geometry feeds no colour).
 `DrawItem::isTransparent()` becomes "opacity < 1 **or** the material is Blend"; Mask discards by cutoff in the shading stage,
 takes no part in sorting and stays in the opaque pass. This replaces the old "materials contribute no alpha" rule, so sorting and shading read the same pair of inputs (see N5).
 The classification also OPENS THE BLEND: a draw in the transparent queue that authored no blend of its own resolves to the
@@ -94,14 +97,15 @@ The single home of the packing contract is `shaders/vine_gbuffer.glsl` (the writ
 because emissive is HDR. Ambient is scaled only by occlusion (direct light is not), emissive is added once after the lights and is not shadowed.
 
 2.9 **Colour space on the slot** (`G4`): base_color / emissive must be sRGB formats (hardware decode),
-metallic_roughness / normal / occlusion must be linear formats; a slot with the wrong format is reported once per episode, no implicit gamma.
-This follows `Colorf`'s global linear-light convention.
+metallic_roughness / normal / occlusion must be linear formats; a slot with the wrong format or kind is reported once per episode through the
+slot-resolution diagnostic (the presence bit stays clear and the shader uses its constant fallback), never silently reinterpreted or bound
+as another colour space. This follows `Colorf`'s global linear-light convention.
 
 2.10 **A material carries no program** (`G5`): program resolution stays as it is; a material only provides parameters and a texture set. A user program reads the same
 `VineMaterialBlock`, no second material interface is introduced.
 
 2.11 **Upload by identity + composite revision** (`G10`): a material keeps no GPU entry - its values are packed into each draw's constant block (still
-64 B, see F4) and die with the frame; an instance's revision = the parent revision combined with its own revision, so a parent asset change re-resolves every instance once.
+80 B, see F4) and die with the frame; an instance's revision = the parent revision combined with its own revision, so a parent asset change re-resolves every instance once.
 An instance copies neither textures nor bytes beyond the block.
 
 2.12 **A normal turns by the inverse transpose, once for both paths** (`G1` `G4` `G10`; review 11 `V2`, review 18 `Y8`): the
@@ -116,6 +120,15 @@ block - cannot serve an instanced draw, whose matrix never reaches the per-draw 
 the cost is one 3x3 inverse per vertex of those two stages (stated, not hidden). `VineDrawBlock::model` stays the world model a
 host stage may read; no built-in stage reads it (`Y8`).
 
+2.13 **Map scalars and two-sidedness are material facts** (`G1` `G4` `G13`): `normal_scale` is glTF's
+`normalTexture.scale` (it scales the tangent-space XY before normalization); `occlusion_strength` is glTF's
+`occlusionTexture.strength` (it blends the occlusion map's red channel toward 1: 0 leaves the map off, 1 applies it fully; the independent
+`occlusion` factor still scales ambient). `double_sided` is `std::optional<bool>` on `MaterialParameters`: unset says nothing and leaves the
+engine default (no culling); true/false resolves into the draw's authored cull state (`CullMode::None` / `Back`) through
+`DrawItem::applyMaterialSides()` unless a `StateNode` explicitly states a cull mode, so a material swap changes culling with the material. The
+import conversion sets it on the `Material` rather than wrapping the leaf in a `StateNode`. The two map scalars are in the material ABI's fifth
+row (`params2`); two-sidedness is a render-state fact and is not packed into the block.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -125,21 +138,22 @@ host stage may read; no built-in stage reads it (`Y8`).
 | F1 | `Material` asset | PBR factors + texture set + alpha mode; setters only move the revision | done |
 | F2 | `MaterialInstance` | References one asset, sparsely overrides factors / textures / alpha | done |
 | F3 | Texture set | Five semantic slots + a `Sampler` per slot; a slot that cannot be bound stays absent (its flag bit clear) | done (the absence is the only refusal, F11) |
-| F4 | Material block v2 | Still 64 B: base_color / emissive / params / flags | done |
+| F4 | Material block v2 | 80 B: base_color / emissive / params / params2 (normal scale, occlusion strength) / flags | done |
 | F5 | forward PBR | GGX direct light + ambient, including normal/ORM/emissive slots | done |
 | F6 | deferred PBR | G-buffer reconstruction + the same BRDF + emissive/occlusion | done |
 | F7 | alpha modes | Sorting, discard and output alpha for Opaque / Mask / Blend | done |
 | F8 | import conversion | asset `Color/Phong/Pbr` → engine PBR, approximations removed | done |
-| F9 | variant | `VN_TEXTURED` binary bit + constant fallbacks | done |
+| F9 | variant | `VN_TEXTURED` binary bit, sampler kind from the BaseColor slot + constant fallbacks | done |
 | F10 | upload dedup | composite instance revision; changing the asset rewrites instances | done |
-| F11 | diagnostics | a material texture that cannot be made resident leaves its slot absent and reports `vk.content.material_texture_skipped` once per episode | done (the block's slot bits say which maps are bound; there is no host-side kind/format validator) |
+| F11 | diagnostics | a material texture that cannot be made resident leaves its slot absent and reports `vk.content.material_texture_skipped` once per episode | done (slot resolution enforces kind and colour space and the block's slot bits say which maps are bound; there is no host-side validator) |
 | F12 | normal transform | the authored normal reaches both shading paths through the inverse transpose of the placement (instance matrix included) | done |
 
 ### 3.2 F1–F2 asset and instance
 
 - **Behaviour**: `Material`'s fields = base_color (linear RGBA), emissive (RGB + intensity), metallic, roughness,
-  occlusion, alpha_mode, alpha_cutoff, five texture slots; `MaterialInstance` = one `Material` parent + optional versions of the same fields
-  (`MaterialItem` one bit per item, one bit per texture slot). Both answer through `MaterialValues::resolved()`.
+  occlusion, normal_scale, occlusion_strength, alpha_mode, alpha_cutoff, optional double_sided, five texture slots;
+  `MaterialInstance` = one `Material` parent + optional versions of the same fields (`MaterialItem` one bit per item, one
+  bit per texture slot). Both answer through `MaterialValues::resolved()`.
 - **Constraint** (C1): an instance has one parent, and the parent cannot be an instance (the parent's type is `Material`); `G1` one definition.
 - **Requirement** (R1): the resolution result = the parent's values replaced item by item, giving one `MaterialParameters`; the resolution cache is keyed by
   (parent revision, own revision), a hit compares two numbers only.
@@ -152,23 +166,23 @@ host stage may read; no built-in stage reads it (`Y8`).
 - **Behaviour**: `enum class TextureSlot` (five slots) + `TextureSlotBinding { TexturePtr texture; Sampler sampler{}; }`; bindings fixed
   (content set 0: material 0, five slots 1–5, lights 6, shadow 7/8); `metallic_roughness` packed per glTF (G = roughness,
   B = metallic), `occlusion` takes R.
-- **Constraint** (C2): a slot the backend cannot bind stays **absent** (its flag bit clear) and reports F11's code; the shader uses the slot's constant fallback and **no**
-  other image is substituted (the fallback is only for "the slot is absent", never for "the slot is wrong").
+- **Constraint** (C2): a slot the backend cannot bind stays **absent** (its flag bit clear) and reports F11's code; the shader uses the slot's constant fallback, and the bound stand-in matches the sampler kind (2D or cube) without its value being read.
 - **Requirement** (R2): each slot's `Sampler` becomes one device sampler through `ContentImages::samplerFor`'s by-value cache, equal state shares the
   sampler object; a `Sampler` containing NaN misses every frame (materials do no numeric cleaning, `Sampler.hpp`).
 
 ### 3.4 F4–F6 block and the two paths
 
-- **Behaviour**: the block is still 64 B, pinned by `static_assert` on offsets:
+- **Behaviour**: the block is 80 B, pinned by `static_assert` on offsets:
 
   | Offset | Member | Contents |
   |---|---|---|
   | 0 | `base_color` | rgb linear + a = material alpha |
   | 16 | `emissive` | rgb + a = intensity |
   | 32 | `params` | x metallic, y roughness, z occlusion, w alpha_cutoff |
-  | 48 | `flags` | `uvec4`: bit0–4 = slot present; bit8–9 = alpha mode |
+  | 48 | `params2` | x normal_scale, y occlusion_strength, z/w reserved |
+  | 64 | `flags` | `uvec4`: bit0–4 = slot present; bit8–9 = alpha mode |
 
-- **Constraint** (C3): the block is packed by `blockOfMaterial` in one place; an instance resolves before packing (R1).
+- **Constraint** (C3): the block is packed by `packMaterialBlock` in one place; an instance resolves before packing (R1).
 - **Requirement** (R3): forward and deferred get the same picture from the same block; there is one GLSL each for the BRDF and for light evaluation.
 - **Acceptance** (T3): with the same material, lights and camera, forward and deferred differ by ≤ quantisation error at the same pixel (read-back comparison).
 - **Behaviour** (F5/F6): the diffuse term carries no 1/π — light intensity is the engine's own unit, and swapping the BRDF should not darken existing scenes by a factor of π (`G6`).
@@ -179,7 +193,8 @@ host stage may read; no built-in stage reads it (`Y8`).
 ### 3.5 F7 alpha modes
 
 - **Behaviour**: Opaque ignores alpha; Mask `discard`s after the base sample; Blend outputs a and enters the transparent queue. The sort key
-  = opacity < 1 or the mode is Blend (§2.7).
+  = opacity < 1 or the mode is Blend (§2.7). Vertex colour alpha multiplies the material's own alpha before coverage, on the forward,
+  G-buffer and depth stages alike.
 - **Constraint** (C4): Mask cannot enter the transparent queue (otherwise sorting writes into the overlay what should be opaque, losing self-occlusion).
 - **Requirement** (R4): `vn_draw.params.x` is still the only per-drawable magnitude; the material does not copy it.
 - **Acceptance** (T4): a Mask leaf discards correctly on both sides of the cutoff; a Blend leaf blends by opacity × material alpha.
@@ -241,8 +256,10 @@ host stage may read; no built-in stage reads it (`Y8`).
 | Interface | Contract |
 |---|---|
 | `Material::setBaseColor` / `setEmissive` / `setMetallic` / `setRoughness` / `setOcclusion` | Writes and moves the revision; equal values do not move it |
+| `Material::setNormalScale` / `setOcclusionStrength` / `setDoubleSided` / `clearDoubleSided` | Map scalars and the optional two-sided statement; each moves the revision |
 | `Material::setAlphaMode` / `setAlphaCutoff` | Mode and cutoff; affects Mask/Blend only |
 | `Material::setTexture(slot, texture, sampler)` / `clearTexture(slot)` / `texture(slot)` | Texture set |
+| `MaterialInstance::setNormalScale` / `setOcclusionStrength` / `setDoubleSided` | Sparse overrides of the same items (`MaterialItem::NormalScale` / `OcclusionStrength` / `DoubleSided`) |
 | `MaterialInstance::parent()` / `overrideMask()` / `clearOverride(item)` | Sparse override |
 | `MaterialValues::revision()` / `name()` / `resolved()` | The asset's own revision; an instance's composite revision and resolved values |
 | `MaterialValuesPtr` | The unified type held by `DrawItem` / `Geometry` / `Primitive` / `StateNode` |
@@ -251,8 +268,8 @@ host stage may read; no built-in stage reads it (`Y8`).
 
 | Interface | Contract |
 |---|---|
-| `VineMaterialBlock` (64 B) | See F4's offset table; `operator==` stays default |
-| `vine_alpha.glsl` | The base colour slot (declared once for both kinds of stage) and the mode's rule: `vnAlphaMode()` / `vnAlphaFactor()` / `vnAlphaCoverage(surface_alpha, opacity)` (discards on Mask) / `vnSurfaceCoverage(opacity, uv or direction)` for a stage with no surface |
+| `VineMaterialBlock` (80 B) | See F4's offset table; `operator==` stays default |
+| `vine_alpha.glsl` | The base colour slot (declared once for both kinds of stage) and the mode's rule: `vnAlphaMode()` / `vnAlphaFactor()` / `vnAlphaCoverage(surface_alpha, opacity)` (discards on Mask) / `vnSurfaceCoverage(opacity, uv or direction, vertex_alpha)` for a stage with no surface |
 | `vine_material.glsl` | `VineSurface vnSampleMaterial(vn_n, vn_position, vn_uv)`: the four data slots → surface; a missing slot short-circuits by flags; includes `vine_alpha.glsl` for the base slot and the coverage |
 | `vine_brdf.glsl` | `vnEvaluateBRDF(vn_base_color, vn_metallic, vn_roughness, vn_n, vn_v, vn_l)`: no radiance and no cosine (the caller multiplies) |
 | `vine_gbuffer.glsl` | `vnOctahedralEncode` / `vnOctahedralDecode` and the four attachments' packing comments; `VN_TEXTURED` declares the five slot samplers |
@@ -264,8 +281,8 @@ host stage may read; no built-in stage reads it (`Y8`).
 | # | Constraint |
 |---|---|
 | C1 | An instance has one parent and the parent cannot be an instance; resolution is one `MaterialParameters`. |
-| C2 | The texture slot's kind / format contract (§2.9) is checked by the material, an error does not fall back to a fallback image. |
-| C3 | The block is packed only by `blockOfMaterial`, an instance resolves first. |
+| C2 | The texture slot's kind / format contract (§2.9) is checked where the draw resolves (backend slot resolution); a violation clears the slot's presence bit, reports once per episode, never binds the rejected texture, and keeps a stand-in matching the sampler kind bound with its value unread. |
+| C3 | The block is packed only by `packMaterialBlock`, an instance resolves first. |
 | C4 | Mask does not enter the transparent queue; Blend goes through forward only. |
 | C5 | The import conversion happens in one place, `SceneBuild.cpp`. |
 | C6 | The variant count does not grow with the texture-slot count. |
@@ -290,7 +307,7 @@ host stage may read; no built-in stage reads it (`Y8`).
 | N3 | The G-buffer's colour attachments are HDR; 8-bit would clip emissive. |
 | N4 | deferred takes Opaque / Mask only; Blend can appear only in the forward overlay. |
 | N5 | The split between material alpha and drawable opacity is "mode / magnitude", do not substitute one for the other. |
-| N6 | base_color may be Cube, the other four slots may be D2 only; this is a kind contract, not an option. |
+| N6 | base_color may be Cube, the other four slots may be D2 only; this is a kind contract, not an option, and a mismatched kind or transfer function is reported at slot resolution. |
 | N7 | A zero scale on an axis collapses the placement's geometry, and the normal along that axis has no inverse transpose; the draw's picture is undefined there (the transform states the collapse). |
 
 ## 6. Caveats and Traps
@@ -322,23 +339,27 @@ host stage may read; no built-in stage reads it (`Y8`).
 | T4 | Mask discard and Blend sorting | `ShaderAbiTest.TheAlphaModeDecidesWhatTheMaterialsAlphaMeans` (the ABI) + `VkContentDrawTest.ABlendedDrawFollowsTheEngineOrder` (blend, pixel-checked) |
 | T5 | Import matches field by field | `SceneBuildTest.TheThreeSourceMaterialsBecomePbrFactorsAndPbrOpacityBecomesLeafOpacity` |
 | T6 | Variant matrix and binding counts in step | `EmbeddedShadersTest` / `ShaderAbiTest` |
-| T7 | The reporting rhythm | `ReportOnceTest.OnlyTheFirstCallOfAnEpisodeReports`; the per-slot refusal's code is registered in `scripts/diagnostic_codes.txt` (`vk.content.material_texture_skipped`) but has **no case yet** - backlog `T75` |
+| T7 | The reporting rhythm | `ReportOnceTest.OnlyTheFirstCallOfAnEpisodeReports`; the per-slot refusal's code is registered in `scripts/diagnostic_codes.txt` (`vk.content.material_texture_skipped`) and covered by `VkContentDrawTest.AMaterialSlotWithWrongFormatOrKindIsReportedAndLeavesTheFlagClear` |
 | T8 | The normal transform is the inverse transpose, on both content stages | `VkContentDrawTest.ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose` (pixels: y-stretch / turned stretch / rigid) + `EmbeddedShadersTest.TheContentVertexStagesTransformNormalsThroughTheOneFragment` (both stages carry the one rule) |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-**M1–M4 have all landed** (M4 = instances + alpha modes), only F11's per-material diagnostics are left: `Material` /`MaterialInstance`
-share `MaterialValues` and `MaterialParameters`, every holder uses `MaterialValuesPtr`; the block and the content-set bindings are unchanged since M1–M3 (material 0 /
-slots 1–5 / lights 6 / shadow 7–8, `VN_TEXTURED` one bit), shading is GGX / Smith / Schlick (`vine_brdf.glsl`),
-forward and deferred reconstruct the same set of surfaces from their own inputs and then call the same function. All three alpha branches are in the shading: Opaque ignores material alpha, Mask clips by
-`opacity × material α × texture α` and is then treated as opaque, Blend uses that product as output alpha, and sorting and the blend switch read the same classification result.
+**All features F1–F12 have landed**: `Material` / `MaterialInstance` share `MaterialValues` and `MaterialParameters`, every holder uses
+`MaterialValuesPtr`; the material block is 80 B (five rows: `base_color`, `emissive`, `params`, `params2`, `flags`) and the
+content-set bindings are unchanged (material 0 / slots 1–5 / lights 6 / shadow 7–8, `VN_TEXTURED` one bit), shading is
+GGX / Smith / Schlick (`vine_brdf.glsl`), and forward and deferred reconstruct the same set of surfaces from their own inputs
+and then call the same function. All three alpha branches are in the shading: Opaque ignores material alpha, Mask clips by
+`opacity × material α × texture α × vertex α` (vertex alpha when the geometry feeds a colour) and is then treated as opaque,
+Blend uses that product as output alpha, and sorting and the blend switch read the same classification result. Slot
+kind/format violations clear the presence bit and report `vk.content.material_texture_skipped` at slot resolution (F11); the
+two-sided statement resolves into the draw's cull state unless a StateNode states one (§2.13).
 
 ### 9.2 Known gaps / backlog
 
-- The landing took four steps: M1–M4 have all landed (F1/F3–F10); F11's shipped diagnostic is the per-slot refusal (`vk.content.material_texture_skipped`,
-  one record per episode through `ReportOnce`, re-armed after a change), and it has no case yet (backlog `T75`).
+- The asset-import bridge (review 45 finding F2 / backlog `T109`) remains open: `models::Model` still has no lights/cameras
+  and `models::PbrMaterial` carries no texture references, alpha mode/cutoff or occlusion.
 - The derivative tangent basis under mirrored UVs is a known approximation, not a bug; introduce a tangent channel when needed.
 - IBL, SSAO and transmission (KHR_materials_transmission) are outside this design.
 
@@ -355,7 +376,7 @@ forward and deferred reconstruct the same set of surfaces from their own inputs 
 - `src/viz/graphics/sdk/vine/graphics/MaterialValues.hpp` · `Material.hpp` · `MaterialInstance.hpp` · `ShaderAbi.hpp`
 - `shaders/vine_params.glsl` · `vine_alpha.glsl` · `vine_material.glsl` · `vine_brdf.glsl` · `vine_gbuffer.glsl`
 - `shaders/builtin_forward.frag` · `builtin_gbuffer.frag` · `builtin_deferred_lighting.frag` · `builtin_depth.frag`
-- `MaterialAbi.hpp` (`blockOfMaterial` and the block's offsets) · `ContentImages.hpp` (F11's slot decision) · `ProgramVariant.hpp` (the SDK's variant rule) · `SceneBuild.cpp` (`materialFrom`)
+- `MaterialAbi.hpp` (`packMaterialBlock` and the block's offsets) · `ContentCaches.cpp` (slot resolution) · `ContentImages.hpp` (the 2D/cube stand-ins) · `ProgramVariant.hpp` (the SDK's variant rule) · `SceneBuild.cpp` (`materialFrom`)
 
 ### 10.2 Documents, ADRs and external sources
 

@@ -143,6 +143,12 @@ every refusal); `ReadbackOutcome`, every `bool` + out-parameter overload and the
 | T95 | A double click is not in the event vocabulary | `MouseEvent` carries no click count, so a tool that wants "double-click = ..." must time it itself and pick its own threshold, while the platform already knows (Qt reports it); extending `MouseEvent` is a `base/windowing` change every host converts | the first tool whose gesture is a double click (a transform tool's "type a value", entering an edit mode) | `../design/graphics-interaction.md` §2.3 / 2.8, `src/base/windowing/sdk/vine/windowing/InputEvent.hpp` |
 | T96 | Hover has no "pointer left" terminal | `onMove` is the only hover signal and `cancelGesture` speaks only to a running gesture, so a tool that paints on hover (a highlight, a handle under the cursor) cannot be told the pointer left the view and keeps its preview until the next move inside it | the first tool that paints on hover | `../design/graphics-interaction.md` §2.2 / 2.3, `src/viz/graphics/sdk/vine/graphics/Tool.hpp` |
 
+### 2.11 Review 45 - 3D semantics and the asset boundary
+
+| # | Item | What | Trigger | Source |
+|---|---|---|---|---|
+| T109 | The import bridge cannot carry the engine's material, light or camera vocabulary | `models::Model` has no lights or cameras, `models::PbrMaterial` has no textures, alpha mode/cutoff or occlusion, `MeshLoader.cpp` reads no textures, and `SceneBuild.cpp` copies base colour, metallic, roughness and emissive only; an opened glTF/FBX loses textures, cutouts, lights and cameras although `Material` has five slots and alpha modes | a textured, cutout or lit glTF or FBX asset is opened in MeshStudio (or any host) and differs from its source | `../research/graphics-2026-12-15-review-45-3d-semantics-and-api.md` §3.2 |
+
 ## 3. The first command of the next session
 
 `git log --oneline -1` to confirm you are on `dev`; take one item from §1 (no trigger), or one §2 item whose trigger is hit. If nothing in §1 applies and no §2 trigger is hit, do nothing.

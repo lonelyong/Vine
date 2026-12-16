@@ -25,16 +25,18 @@ class MaterialDescription;
  * - WHY THE SDK OWNS THE RULE (`G1` / `G12`: one concept, one owner). Both halves of it are the SDK's: the INPUTS are
  *   SDK values (`GeometryDescription`'s channels, `MaterialDescription`'s slots) and the OUTPUT names are the SDK's
  *   own stage text. A backend owns only how a set of names reaches its compiler - so two backends cannot disagree
- *   about which variant a drawable needs, and neither has to re-derive "three scalars is a cube" for itself.
+ *   about which variant a drawable needs, and neither has to re-derive which sampler kind a slot asks for.
  * - THE FOUR SWITCHES AND THE RULE THAT SETS THEM (see @ref variantOf):
  *   - `textured` - the material carries at least one texture slot. Binary on purpose: the variant then declares all
  *     the sampler slots and the stage short-circuits absent ones on the material block's flags, so per-slot bits
  *     would multiply the pipeline cache for no picture at all.
  *   - `vertex_color` - the geometry FEEDS the colour attribute (location 2). A backend derives no channel of its own,
  *     so every channel it sees is authored.
- *   - `cube_texcoord` - the texcoord channel's WIDTH is three scalars, i.e. a direction; two is a UV pair. The kind
- *     is not optional: a textured variant that does not name it is refused by the engine's stages, so a geometry
- *     with no texcoord channel still names the UV kind (a variant that samples nothing never reads the attribute).
+ *   - `cube_texcoord` - the material's BaseColor slot is a Cube texture. Only that slot may be a cube map, and
+ *     its KIND owns the sampler: a Cube slot asks for `samplerCube` and reads the geometry's three-scalar texcoord
+ *     as a direction, while every other material asks for `sampler2D` and the UV pair. The geometry's texcoord
+ *     width cannot choose the sampler kind without pairing a sampler with an image view of the other dimension;
+ *     the stage still declares the coordinate it uses from this switch.
  *   - `instanced` - the draw packet reads an instance stream (locations 12-15), which is a fact of the COMMAND.
  * - WHERE THE VALUE IS USED. In the program cache's key (a variant is one compile of the text), in the pipeline key
  *   (@ref bits is exactly the number `PipelineKey::variant` carries), and in the draw packet's resolution - which is
@@ -108,8 +110,9 @@ struct VN_GRAPHICS_API ProgramVariant {
  *   so what a cache compiled and what a draw needs cannot drift apart.
  * - The rule reads only SDK values, so it is answered without a device, a compiler or a backend.
  *
- * @param geometry  The geometry being drawn: its channel list states the colour and texcoord switches.
- * @param material  The material the drawable is shaded with, or null for the block's defaults (no texture slot).
+ * @param geometry  The geometry being drawn: its channel list states the colour switch.
+ * @param material  The material the drawable is shaded with, or null for the block's defaults (no texture slot);
+ *                  its BaseColor texture kind selects the sampler kind.
  * @param instanced Whether the draw reads an instance stream (`DrawItem::instance_count != 0`).
  * @return The variant.
  */
