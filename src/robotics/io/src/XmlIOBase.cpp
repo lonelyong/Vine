@@ -343,7 +343,14 @@ void XmlIOBase::parsePose(ParseContext& ctx, math::Isometry3d& pose, const tinyx
         double             x = 0.0, y = 0.0, z = 0.0, w = 1.0;
         std::istringstream stream(quat_str.as_std_str());
         if (stream >> x >> y >> z >> w) {
-            pose.rotation = math::Quatd(x, y, z, w);
+            math::Quatd q(x, y, z, w);
+            // A stored quaternion is a rotation: normalize a slightly-off unit quaternion once at the file
+            // boundary so downstream MDH extraction (which checks |q|² ≈ 1) does not reject valid content.
+            const double len2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+            if (len2 > 1e-24) {
+                q = q.normalized();
+            }
+            pose.rotation = q;
         }
     }
 }
@@ -679,6 +686,9 @@ XmlIOBase::parseJoint(ParseContext& ctx, tinyxml2::XMLElement* xe, const std::ma
         const String axis_str = attr(xe_dof, "axis");
         if (!axis_str.empty()) {
             detail::strToVec3(axis_str, dof.axis);
+            if (dof.axis.length2() > 0.0) {
+                dof.axis = dof.axis.normalized();
+            }
         }
         const bool has_lower = getAttrDouble(xe_dof, "lower", dof.lower);
         const bool has_upper = getAttrDouble(xe_dof, "upper", dof.upper);

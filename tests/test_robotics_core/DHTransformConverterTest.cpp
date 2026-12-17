@@ -353,3 +353,26 @@ TEST(EdgeCaseTest, AlphaNearMinusHalfPi)
         alpha_err = math::PI_TWO - alpha_err;
     EXPECT_LT(alpha_err, kTol);
 }
+
+/* ========================================================================= */
+/*  Translation must also lie in the DH parameterization                    */
+/* ========================================================================= */
+
+TEST(UnrepresentableTest, MdhRejectsTranslationOffTheDPlane)
+{
+    // Identity rotation is MDH-representable (α = θ = 0), so the x/z parameterization would accept it, but the y
+    // component cannot be produced by any (a, d) pair: MDH translates along x and along (−sinα, cosα).
+    Isometry3d T(Point3d(10.0, 5.0, 3.0), Quatd{});
+
+    EXPECT_FALSE(isMdhRepresentable(T, kTol));
+    EXPECT_EQ(tryMdhFromTransform(T, kTol), std::nullopt);
+}
+
+TEST(UnrepresentableTest, SdhRejectsTranslationOffTheAPlane)
+{
+    // Identity rotation is SDH-representable (θ = α = 0), but SDH translates along (cosθ, sinθ) in xy plus z.
+    Isometry3d T(Point3d(1.0, 2.0, 3.0), Quatd{});
+
+    EXPECT_FALSE(isSdhRepresentable(T, kTol));
+    EXPECT_EQ(trySdhFromTransform(T, kTol), std::nullopt);
+}

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include <vine/logging/Log.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/Primitive.hpp>
@@ -392,6 +393,31 @@ TEST(DeviceIOTest, LoadXmlFromFolder)
     EXPECT_EQ(body.collisions()[0].shape()->shapeType(), vn::models::ShapeType::Sphere);
 }
 
+TEST(DeviceIOTest, ANonFatalLoadProblemReachesTheFrameworkLog)
+{
+    const TempDir temp;
+    const auto    file = temp.path() / "robot.vdev";
+    writeText(file, kRobotVdev);
+
+    // kRobotVdev records the Pieper solver on a two-joint chain: the loader falls back to the iterative solver. A
+    // warning that only lands in the dying parse context is indistinguishable from no warning, so the call must emit
+    // it through the log channel an application already has a sink on.
+    std::string logged;
+    struct RestoreDefaultLog {
+        ~RestoreDefaultLog()
+        {
+            vn::logging::initDefault();
+        }
+    } restore;
+    auto sink = vn::logging::LogSink::function([&logged](vn::logging::LogLevel, const std::string& line) { logged += line; logged += '\n'; });
+    vn::logging::initDefault(vn::logging::LogConfig{ .level = vn::logging::LogLevel::Warn, .pattern = "%v", .sinks = { sink } });
+
+    DeviceIO   io;
+    const auto loaded = parseLooseDevice(io, file);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_NE(logged.find("iterative solver"), std::string::npos) << logged;
+}
+
 TEST(DeviceIOTest, LoadXmlFromFolderWithMesh)
 {
     const TempDir temp;
@@ -548,6 +574,16 @@ TEST(DeviceIOTest, LoadsCommittedPackage)
     const auto dev = io.loadPkg(assetPath("robots/irb_1600_10_145.rsdev"));
     ASSERT_NE(dev, nullptr);
     EXPECT_EQ(dev->name(), u8"机械臂1");
+
+    // The fixture records `iksolver="Pieper"` with URDF-style axes and translations (no MDH-form joint origin):
+    // the physical axes convert to an equivalent MDH chain, so the recorded analytic solver is actually in use
+    // rather than silently falling back to the iterative one.
+    auto* const motion = dynamic_cast<MotionDevice*>(dev.get());
+    ASSERT_NE(motion, nullptr);
+    ASSERT_NE(motion->kinematics(), nullptr);
+    EXPECT_EQ(motion->kinematics()->ikSolverType(), IKSolverType::Pieper);
+    ASSERT_NE(motion->kinematics()->ikSolver(), nullptr);
+    EXPECT_TRUE(motion->kinematics()->ikSolver()->isValid());
 
     std::size_t meshes    = 0;
     std::size_t vertices  = 0;

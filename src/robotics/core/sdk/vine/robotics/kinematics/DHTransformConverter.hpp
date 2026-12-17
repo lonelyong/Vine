@@ -36,20 +36,22 @@ VN_ROBOTICS_CORE_API math::Isometry3d sdhToTransform(const DHParameter& sdh, dou
 /* ========================================================================= */
 
 /*
- * Check whether the rotation satisfies the MDH structural constraint:
+ * Check whether the transform satisfies the MDH structural constraint:
  *
- *   R = Rot_x(α) · Rot_z(θ)  ⇔  R(0,2) = 0
+ *   R = Rot_x(α) · Rot_z(θ),  t = [a, −d·sinα, d·cosα]ᵀ
  *
- * (element at row 0, column 2 of the 3×3 rotation matrix).
+ * That is R(0,2) = 0 (element at row 0, column 2 of the 3×3 rotation matrix) and the yz part of the translation
+ * has no component perpendicular to (−sinα, cosα) — the direction the d term can move along.
  */
 VN_ROBOTICS_CORE_API bool isMdhRepresentable(const math::Isometry3d& tf, double tolerance = 1e-10);
 
 /*
- * Check whether the rotation matrix satisfies the SDH structural constraint:
+ * Check whether the transform satisfies the SDH structural constraint:
  *
- *   R = Rot_z(θ) · Rot_x(α)  ⇔  R(2,0) = 0
+ *   R = Rot_z(θ) · Rot_x(α),  t = [a·cosθ, a·sinθ, d]ᵀ
  *
- * (element at row 2, column 0 of the 3×3 rotation matrix).
+ * That is R(2,0) = 0 (element at row 2, column 0 of the 3×3 rotation matrix) and the xy part of the translation
+ * lies along (cosθ, sinθ) — the direction the a term can move along.
  */
 VN_ROBOTICS_CORE_API bool isSdhRepresentable(const math::Isometry3d& tf, double tolerance = 1e-10);
 

@@ -10,6 +10,8 @@
 #include <vine/math/Quaternion.hpp>
 #include <vine/math/Vector3.hpp>
 
+#include "JointLimitUtils.hpp"
+
 VN_ROBOTICS_KINEMATICS_NS_BEGIN
 
 namespace
@@ -22,7 +24,7 @@ constexpr double kInitLambda     = 0.1;    // initial DLS damping
 constexpr double kMaxAngularStep = 0.5;    // max revolute step per iteration  (rad)
 constexpr double kMaxLinearStep  = 100.0;  // max prismatic step per iteration  (mm - the in-memory length unit)
 constexpr double kMaxLambda      = 10.0;   // damping ceiling
-constexpr double kJointLimitTol  = 1e-6;   // joint-bound check tolerance (rad / mm)
+constexpr double kJointLimitTol  = detail::kJointLimitTolerance; // joint-bound check tolerance (rad / mm)
 
 /*
  * Orientation error — exact SO(3) logarithmic map.
@@ -91,18 +93,6 @@ bool solve6x6(double A[6][6], double b[6], double x[6])
         double s = b[i];
         for (int j = i + 1; j < N; ++j) s -= A[i][j] * x[j];
         x[i] = s / A[i][i];
-    }
-    return true;
-}
-
-/* True when every bounded joint lies inside its bounds. */
-bool withinBounds(std::span<const DofInfo> dofs, std::span<const double> q)
-{
-    for (size_t i = 0; i < dofs.size(); ++i) {
-        if (!dofs[i].isBounded())
-            continue;
-        if (q[i] < dofs[i].lower - kJointLimitTol || q[i] > dofs[i].upper + kJointLimitTol)
-            return false;
     }
     return true;
 }
@@ -211,14 +201,22 @@ bool solveFromSeed(std::span<const DofInfo>    dofs,
         }
 
         if (converged) {
-            // A seed that reaches the target outside the bounds is not a solution.
-            if (!settings.isCheckingJointLimits() || withinBounds(dofs, q)) {
-                Q sol;
-                for (size_t i = 0; i < n; ++i) sol.push_back(q[i]);
-                solutions.push_back(std::move(sol));
-                return true;
+            // A seed that reaches the target outside the bounds is not a solution. A value within the round-off
+            // tolerance of a bound is snapped to the bound itself, so the returned q always satisfies the stated
+            // contract (validators compare against the exact bounds).
+            if (settings.isCheckingJointLimits()) {
+                for (size_t i = 0; i < n; ++i) {
+                    if (!dofs[i].isBounded())
+                        continue;
+                    if (q[i] < dofs[i].lower - kJointLimitTol || q[i] > dofs[i].upper + kJointLimitTol)
+                        return false;
+                    q[i] = std::clamp(q[i], dofs[i].lower, dofs[i].upper);
+                }
             }
-            return false;
+            Q sol;
+            for (size_t i = 0; i < n; ++i) sol.push_back(q[i]);
+            solutions.push_back(std::move(sol));
+            return true;
         }
 
         // ---- Jacobian columns (weighted, computed once per iteration) ----
@@ -285,7 +283,7 @@ bool solveFromSeed(std::span<const DofInfo>    dofs,
         for (size_t i = 0; i < n; ++i) {
             q[i] += step * dq[i];
             if (settings.isClampToBounds() && dofs[i].isBounded())
-                q[i] = std::clamp(q[i], dofs[i].lower, dofs[i].upper);
+                q[i] = detail::clampIntoRange(q[i], dofs[i], kJointLimitTol);
         }
 
         // ---- adaptive damping (heuristic, not true LM) ----
@@ -320,6 +318,8 @@ bool JacobianIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& sol
 
 bool JacobianIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& solutions, const Q& seed) const
 {
+    solutions.clear();
+
     const size_t n = dofs_.size();
     if (n == 0 || maxSeeds() <= 0)
         return false;
@@ -347,9 +347,15 @@ bool JacobianIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& sol
     // -------- Seeds 1..maxSeeds()-1: uniform random within limits --------
     for (int seed_index = 1; seed_index < maxSeeds(); ++seed_index) {
         for (size_t i = 0; i < n; ++i) {
-            const double lo = dofs_[i].lower, hi = dofs_[i].upper;
             if (dofs_[i].isBounded()) {
+                const double lo = dofs_[i].lower, hi = dofs_[i].upper;
                 std::uniform_real_distribution<double> jdist(lo, hi);
+                q[i] = jdist(rng);
+            }
+            else if (dofs_[i].type == DofType::PrismaticJoint) {
+                // A prismatic variable is a length in the in-memory unit (mm), not an angle: draw a seed in the
+                // range the solver can actually traverse rather than [-π, π] (which is ±3 mm in millimetres).
+                std::uniform_real_distribution<double> jdist(-kMaxLinearStep, kMaxLinearStep);
                 q[i] = jdist(rng);
             }
             else {

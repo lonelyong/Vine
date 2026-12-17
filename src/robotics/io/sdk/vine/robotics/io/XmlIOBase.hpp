@@ -70,7 +70,7 @@ class VN_ROBOTICS_IO_API XmlIOBase {
         vn::io::Vfs* vfs{ nullptr };
         /// Directory of the exported document inside the VFS ("" = root).
         std::filesystem::path vfs_dir;
-        /// Collected non-fatal warnings.
+        /// Collected non-fatal warnings; the public operation flushes them to the framework log before returning.
         std::string msgs;
         /// Sequence number used to generate unique geoms bin names.
         std::size_t geom_seq{ 0 };
@@ -103,7 +103,7 @@ class VN_ROBOTICS_IO_API XmlIOBase {
         vn::io::Vfs* vfs{ nullptr };
         /// Directory of the parsed document inside the VFS ("" = root).
         std::filesystem::path vfs_dir;
-        /// Collected non-fatal warnings.
+        /// Collected non-fatal warnings; the public operation flushes them to the framework log before returning.
         std::string msgs;
         /// Device material library by name, for resolving visual references.
         std::map<String, vn::intrusive_ptr<vn::models::Material>> materials_by_name;

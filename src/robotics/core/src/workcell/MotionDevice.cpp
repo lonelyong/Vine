@@ -19,16 +19,18 @@ std::unique_ptr<DeviceData> MotionDeviceData::clone() const
 
 std::unique_ptr<MotionDeviceData> MotionDevice::asMotionData(std::unique_ptr<DeviceData> data)
 {
-    // Down-cast the definition data to MotionDeviceData; a plain DeviceData is wrapped to fill in the motion fields.
-    auto* const                       raw = data.release();
-    std::unique_ptr<MotionDeviceData> motion_data(dynamic_cast<MotionDeviceData*>(raw));
-    if (!motion_data) {
-        motion_data = std::make_unique<MotionDeviceData>();
-        if (raw) {
-            motion_data->takeBaseFrom(std::move(*raw));
-            delete raw;
-        }
+    // A null definition means "leave the device uninitialized" (Device::init's contract); it must reach initDevice()
+    // as null instead of being wrapped into an empty definition that initDevice() would reject as having no base link.
+    if (!data) {
+        return nullptr;
     }
+    // Down-cast the definition data to MotionDeviceData; a plain DeviceData is wrapped to fill in the motion fields.
+    if (auto* const motion = dynamic_cast<MotionDeviceData*>(data.get())) {
+        data.release();
+        return std::unique_ptr<MotionDeviceData>(motion);
+    }
+    auto motion_data = std::make_unique<MotionDeviceData>();
+    motion_data->takeBaseFrom(std::move(*data));
     return motion_data;
 }
 
@@ -45,11 +47,7 @@ void MotionDevice::initMotion(std::unique_ptr<MotionDeviceData> data)
     // A failed base construction (no joints, or no end) clears the motion cache, so an empty device still reads consistently.
     if (!isValid() || !getEnd(0)) {
         kinematics_.reset();
-        home_q_              = kinematics::Q{};
-        lower_bounds_        = kinematics::Q{};
-        upper_bounds_        = kinematics::Q{};
-        velocity_limits_     = kinematics::Q{};
-        acceleration_limits_ = kinematics::Q{};
+        home_q_ = kinematics::Q{};
         return;
     }
 
@@ -70,18 +68,14 @@ void MotionDevice::initMotion(std::unique_ptr<MotionDeviceData> data)
         }
     }
 
-    // Derive the motion range and the speed / acceleration limits (per degree of freedom) from the kinematics.
-    lower_bounds_        = kinematics_->lowerBounds();
-    upper_bounds_        = kinematics_->upperBounds();
-    velocity_limits_     = kinematics_->maxVelocityLimits();
-    acceleration_limits_ = kinematics_->maxAccelerationLimits();
-
     // Default home pose: the joint state closest to 0 that is inside the motion range; an unbounded joint (lower >= upper) homes at 0.
+    const kinematics::Q& lower = kinematics_->lowerBounds();
+    const kinematics::Q& upper = kinematics_->upperBounds();
     home_q_ = kinematics::Q{};
-    for (std::size_t i = 0; i < lower_bounds_.size(); ++i) {
+    for (std::size_t i = 0; i < lower.size(); ++i) {
         double value = 0.0;
-        if (lower_bounds_[i] < upper_bounds_[i] && (value < lower_bounds_[i] || value > upper_bounds_[i])) {
-            value = (lower_bounds_[i] + upper_bounds_[i]) * 0.5;
+        if (lower[i] < upper[i] && (value < lower[i] || value > upper[i])) {
+            value = (lower[i] + upper[i]) * 0.5;
         }
         home_q_.append(value);
     }

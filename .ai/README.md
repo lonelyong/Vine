@@ -103,6 +103,7 @@ related documents**.
 - `math-base-layer.md` — `math` is the base layer and holds mathematical vocabulary only: value types / constants / concepts / 3×3 eigendecomposition, 18 headers with no subdirectories and no procedures; root finding, integration, Bernstein evaluation and the spline representation conventions live in `geom` (the two split criteria plus the cost and the reversal path).
 - `meshio-brepio-design.md` — meshio / brepio's public face (draft: format enums, `Result`/`IoError`, no singletons).
 - `robotics-io-design.md` — Robotics IO (XML, VFS packaging, material libraries).
+- `robotics-kinematics-design.md` — Robotics kinematics: the frame tree and state, the axis/origin joint contract, the serial-chain model, the MDH conversion and the analytic Pieper / iterative Jacobian IK solvers.
 - `robotics-proximity-design.md` — Robotics proximity (interfaces, the VMR comparison, the FCL integration point).
 - `windowing-design.md` — the windowing module's platform-neutral event vocabulary (`KeyCode` / `MouseButton` / the event values) and the window contract (`Window`, `WindowOptions`, `WindowCreateResult`, `NativeWindowHandle`, `createWindow()`): one platform file per OS compiled into the module (X11 and Win32 create, Cocoa refuses with a sentence; no plugin, no registry), the handle carrying its native API, and the runtime source of a resize. The module is named for the concern (2.8); the read-only `WindowContext` was removed for want of a consumer; the one window the framework creates is a `Probe` device's, and presenting through it is built (2.6, `T8`).
 
@@ -1105,5 +1106,16 @@ its history marker, an unfixed one states its status.
 - `robotics-io-prismatic-limit-unit.md`
 - `robotics-workcell-device-setq-partial-write.md`
 - `robotics-io-unnamed-mount-frame-export.md`
+- `robotics-workcell-init-null-rejected.md` — `MotionDevice::init(nullptr)` / `Scanner::init(nullptr)` threw instead
+  of clearing the device because the derived data wrap turned null into an empty definition.
+- `robotics-kinematics-getq-subtree-shift.md` — `getQ` advanced by the values read instead of the joint's dof count,
+  so a state registering only a subtree shifted later joints into earlier slots.
+- `robotics-io-unnamed-object-export.md` — `WorkcellIO` wrote `<obj name="">`, a package its own parser rejects.
+- `robotics-io-warnings-never-surfaced.md` — the `ctx.msgs` warning buffer died with the call; warnings now go to
+  the framework log.
+- `robotics-workcell-joint-type-dof-default.md` — `Joint(FrameType)` seeded revolute zero-axis dofs for prismatic
+  and planar frame types.
+- `robotics-workcell-reinit-keeps-previous-kind.md` — a re-init with an unkinded definition kept the previous
+  definition's `DeviceKind` instead of restoring the subclass default.
 
 Note: `memory/` stays terse and fact-shaped; detailed design goes to `design/`; one file per bug.

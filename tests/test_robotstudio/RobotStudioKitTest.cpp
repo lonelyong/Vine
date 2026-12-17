@@ -193,7 +193,9 @@ vn::robotics::kinematics::DofInfo mdhDof(double alpha, double a, double d)
     dof.type                    = vn::robotics::kinematics::DofType::RevoluteJoint;
     const double sin_alpha      = std::sin(alpha);
     const double cos_alpha      = std::cos(alpha);
-    dof.axis                    = vn::math::Vec3d(0.0, -sin_alpha, cos_alpha);
+    // The joint axis is z in the dof's own input frame (the motion is origin * Rot_z(q)), which is what
+    // mdhToTransform() and Joint::transform() apply.
+    dof.axis                    = vn::math::Vec3d(0.0, 0.0, 1.0);
     dof.origin                  = vn::math::Isometry3d(
       vn::math::Point3d(a, -d * sin_alpha, d * cos_alpha),
       vn::math::Quatd(std::sin(alpha * 0.5), 0.0, 0.0, std::cos(alpha * 0.5)));

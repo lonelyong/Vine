@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include <vine/math/Vector3.hpp>
 #include <vine/raw_ptr.hpp>
 #include <vine/robotics/kinematics/DofInfo.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
@@ -48,7 +49,26 @@ class VN_ROBOTICS_CORE_API Joint : public kinematics::Frame {
     explicit Joint(kinematics::FrameType type)
       : Frame(type)
       , dof_infos_(dof())
-    {}
+    {
+        // Seed each dof with the motion type and axis its FrameType names (DofInfo's own default is a revolute dof, so
+        // a prismatic or planar joint built through this constructor would otherwise carry revolute degrees of freedom
+        // that disagree with its frame type): Prismatic = [x], Revolute = [theta], Planar = [x, y, theta].
+        if (!dof_infos_.empty() && type == kinematics::FrameType::PrismaticJoint) {
+            dof_infos_[0].type = kinematics::DofType::PrismaticJoint;
+            dof_infos_[0].axis = math::Vec3d(1.0, 0.0, 0.0);
+        }
+        else if (type == kinematics::FrameType::PlanarJoint) {
+            dof_infos_[0].type = kinematics::DofType::PrismaticJoint;
+            dof_infos_[0].axis = math::Vec3d(1.0, 0.0, 0.0);
+            dof_infos_[1].type = kinematics::DofType::PrismaticJoint;
+            dof_infos_[1].axis = math::Vec3d(0.0, 1.0, 0.0);
+            dof_infos_[2].type = kinematics::DofType::RevoluteJoint;
+            dof_infos_[2].axis = math::Vec3d(0.0, 0.0, 1.0);
+        }
+        else if (!dof_infos_.empty()) {
+            dof_infos_[0].axis = math::Vec3d(0.0, 0.0, 1.0);
+        }
+    }
 
     /**
      * @brief Destroys the joint.

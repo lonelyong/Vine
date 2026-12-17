@@ -1096,9 +1096,8 @@ TEST(RobotStudioTest, TheDeviceInformationPanelEditsTheDefinitionThroughTheDocum
     // A field the page does not show survives the edit: the fixture's serial number is untouched.
     EXPECT_TRUE(document->device()->metadata().sn == vn::String(u8"113246"));
 
-    // The recorded solver reaches the installed device's kinematics. The fixture's chain does not satisfy the analytic
-    // solver's structural preconditions, so the recorded preference falls back to the iterative solver - the same
-    // rule the loader applies, now applied by the install itself (2.45).
+    // The recorded solver reaches the installed device's kinematics. The IRB chain converts to an MDH robot that
+    // satisfies the analytic preconditions, so selecting the analytic solver installs it instead of falling back.
     panel.selectIkType(2);
     EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Iterative, motion->metadata().ik_solver_type);
     ASSERT_NE(nullptr, motion->kinematics());
@@ -1107,8 +1106,8 @@ TEST(RobotStudioTest, TheDeviceInformationPanelEditsTheDefinitionThroughTheDocum
     EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Pieper, motion->metadata().ik_solver_type)
       << "the definition stores what the page states";
     ASSERT_NE(nullptr, motion->kinematics());
-    EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Iterative, motion->kinematics()->ikSolverType())
-      << "an analytic preference this chain cannot use falls back instead of leaving no IK";
+    EXPECT_EQ(vn::robotics::kinematics::IKSolverType::Pieper, motion->kinematics()->ikSolverType())
+      << "the IRB fixture's axis/translation chain is a valid analytic robot";
 
     // The misc parameters are one map the page edits row by row.
     panel.addParameterRow();

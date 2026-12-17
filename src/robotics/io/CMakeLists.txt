@@ -21,4 +21,4 @@ vn_add_library(ROBOTICSIO_TARGET_NAME RoboticsIO)
 # endif()
 
 target_link_libraries(${ROBOTICSIO_TARGET_NAME} PUBLIC vn::RoboticsCore vn::Geom vn::Models vn::IOBase)
-target_link_libraries(${ROBOTICSIO_TARGET_NAME} PRIVATE tp::tinyxml2)
+target_link_libraries(${ROBOTICSIO_TARGET_NAME} PRIVATE vn::Logging tp::tinyxml2)

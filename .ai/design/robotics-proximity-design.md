@@ -1,7 +1,7 @@
 # the Robotics Proximity module: the interface layer
 
 > **Status**: current
-> **Last verified**: 2026-10-23
+> **Last verified**: 2026-12-17
 > **Scope**: the interface layer of collision geometry / collision object / collision matrix / detector / geometry manager; the FCL implementation is out of scope.
 > **Sources**: `src/robotics/core/sdk/vine/robotics/proximity/**`, `tests/test_proximity`.
 > **Backlog**: `../backlog/`
@@ -75,8 +75,8 @@ FCL joins only through pure-virtual hooks, and no FCL type appears in the core m
 
 ### 3.1.1 F1 collision geometry
 
-- **Behaviour**: `CollisionGeometry` holds an `intrusive_ptr<const models::Shape>`; `buildFromShape` lets the backend turn the shape into
-  an FCL geometry, `isValid` reports whether it is usable.
+- **Behaviour**: `CollisionGeometry` is built from a `Shape` by `buildFromShape` and carries no pose and no shape pointer
+  of its own; `isValid` reports whether it is usable.
 - **Constraints** (C1): no FCL type appears in the core module; the `Shape` lifetime is the caller's guarantee.
 - **Requirements** (R1): geometry uses `RefCounted` + `intrusive_ptr` and can be deleted polymorphically.
 - **Acceptance** (T1): `MockGeometry` in `tests/test_proximity` compiles / derives.

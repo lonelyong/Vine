@@ -2,7 +2,7 @@ set(TEST_NAME test_robotics_io)
 file(GLOB SRC_FILE_LIST CONFIGURE_DEPENDS *.cpp)
 add_executable(${TEST_NAME} ${SRC_FILE_LIST})
 set_target_properties(${TEST_NAME} PROPERTIES FOLDER test)
-target_link_libraries(${TEST_NAME} vn::RoboticsIO vn::RoboticsCore tinyxml2)
+target_link_libraries(${TEST_NAME} vn::RoboticsIO vn::RoboticsCore vn::Logging tinyxml2)
 
 # IoUtils.hpp is the module's internal header (the diagnostics formatter); the test includes the source copy to exercise
 # appendWarning() directly instead of inferring its buffer use from a warning-producing parse.

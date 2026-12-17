@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
+#include <vine/logging/Log.hpp>
 #include <vine/models/Array.hpp>
 #include <vine/io/Vfs.hpp>
 #include <vine/math/Vector3.hpp>
@@ -164,6 +165,37 @@ inline void appendWarning(std::string& msgs, const char* fmt, ...)
         msgs += buffer;
     }
     va_end(args);
+}
+
+/**
+ * @brief Emits the collected warnings of one IO operation to the framework log.
+ *
+ * @details
+ * - The parse / export context collects the non-fatal problems so one operation's messages stay together, but the
+ *   context dies with the call: a caller cannot reach the buffer, and a warning nobody sees is the same as no warning.
+ *   The log is the channel an application already installs a sink on, so a skipped geometry, material or solver
+ *   fallback is observable without making the load fail (G4: the failure mode is stated, not silent).
+ * - Each warning line becomes one record.
+ *
+ * @param msgs The warning lines, newline-separated (as appendWarning() builds them).
+ */
+inline void flushWarnings(const std::string& msgs)
+{
+    if (msgs.empty()) {
+        return;
+    }
+    std::size_t begin = 0;
+    while (begin <= msgs.size()) {
+        const std::size_t end  = msgs.find('\n', begin);
+        const std::size_t stop = end == std::string::npos ? msgs.size() : end;
+        if (stop > begin) {
+            VN_LOGW("{}", std::string_view(msgs).substr(begin, stop - begin));
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        begin = end + 1;
+    }
 }
 
 /**

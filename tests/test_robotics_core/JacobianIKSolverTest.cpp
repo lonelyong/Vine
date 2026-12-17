@@ -287,8 +287,8 @@ TEST(JacobianZeroTest, SolverIsNotValid)
 static DofInfo makeRevoluteDof(double alpha, double a, double d)
 {
     DofInfo dof;
-    double  ca = std::cos(alpha), sa = std::sin(alpha);
-    dof.axis   = Vec3d(0.0, -sa, ca);
+    const double ca = std::cos(alpha), sa = std::sin(alpha);
+    dof.axis   = Vec3d(0.0, 0.0, 1.0); // z in the dof's own input frame
     dof.origin = Isometry3d(Point3d(a, -d * sa, d * ca), Quatd(std::sin(alpha * 0.5), 0.0, 0.0, std::cos(alpha * 0.5)));
     return dof;
 }
@@ -678,5 +678,35 @@ TEST(JacobianSeededTest, NoSeedsMeansNoAttempt)
     solver.setMaxSeeds(-3);
     EXPECT_EQ(solver.maxSeeds(), 0);
     EXPECT_FALSE(solver.solve(target, solutions, Q{ 0.3, 0.6 }));
+    EXPECT_TRUE(solutions.empty());
+}
+
+TEST(JacobianFullTurnTest, CrossingAFullTurnBoundaryContinuesThroughTheEquivalentAngle)
+{
+    DofInfo hinge;
+    hinge.type  = DofType::RevoluteJoint;
+    hinge.axis  = Vec3d(0, 0, 1);
+    hinge.lower = -PI;
+    hinge.upper = PI;
+
+    JacobianIKSolver solver({ hinge });
+    solver.setMaxSeeds(1);
+
+    // At q = -2.9 the shortest path to 3.0 rad passes through q = -π, which is the SAME configuration as q = π.
+    // Clamping at -π leaves the error stuck; wrapping the equivalent angle crosses to the other side of the range.
+    const Isometry3d target(Point3d(0, 0, 0), Quatd(3.0, Vec3d(0, 0, 1)));
+    std::vector<Q>   solutions;
+    ASSERT_TRUE(solver.solve(target, solutions, Q{ -2.9 }));
+    ASSERT_EQ(solutions.size(), 1u);
+    EXPECT_NEAR(solutions[0][0], 3.0, 1e-4);
+    EXPECT_GE(solutions[0][0], -PI);
+    EXPECT_LE(solutions[0][0], PI);
+}
+
+TEST(JacobianZeroTest, FailedSolveClearsTheCallerVector)
+{
+    JacobianIKSolver solver({});
+    std::vector<Q>   solutions{ Q{ 1.0 } };
+    EXPECT_FALSE(solver.solve(Isometry3d(), solutions));
     EXPECT_TRUE(solutions.empty());
 }

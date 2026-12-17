@@ -259,14 +259,21 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
      *
      * @param q The joint values; must match the dof count and bounds.
      * @param state The scene state to write into.
+     * @throws std::runtime_error when q.size() differs from dof().
+     * @throws std::invalid_argument when q is out of bounds or the state did not register a joint of this chain.
      */
     void setQ(const Q& q, State& state) const;
 
     /**
      * @brief Reads the joint values of this chain from a scene state.
      *
+     * @details
+     * - The result always has dof() entries, in chain order. A joint whose frame the state did not register (a tree
+     *   never set up, or a middle-frame setup that registers only that subtree) reads zero in its own slots, so the
+     *   values of the remaining joints never shift.
+     *
      * @param state The scene state.
-     * @return The joint values.
+     * @return The joint values, one per dof.
      */
     Q getQ(const State& state) const;
 
@@ -278,6 +285,8 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
     Q                           acceleration_limits_;
     Q                           resolutions_;
     raw_ptr<Frame>              common_base_{ nullptr };
+    /// The chain's own end frame, whose pose the virtual solveIK() overload targets.
+    raw_ptr<Frame>              chain_end_{ nullptr };
     std::vector<raw_ptr<Frame>> joints_;
     IKSolverType                default_ik_solver_type_{ IKSolverType::Iterative };
     std::unique_ptr<IKSolver>   ik_solver_;

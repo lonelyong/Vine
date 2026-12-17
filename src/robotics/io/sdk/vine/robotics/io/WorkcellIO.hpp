@@ -33,7 +33,8 @@ VN_ROBOTICS_IO_NS_BEGIN
  * filled, the active VFS and the document directory) lives in the
  * parse/export context, so a WorkcellIO object is reentrant and safe to
  * reuse, including from multiple threads (each operation carries its own
- * context).
+ * context). A non-fatal problem is emitted to the framework log before the
+ * call returns; a load failure throws.
  */
 class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
   public:

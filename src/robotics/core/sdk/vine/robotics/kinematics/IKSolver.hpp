@@ -18,7 +18,15 @@ class VN_ROBOTICS_CORE_API IKSolver {
     IKSolver(const std::vector<DofInfo>& dofs)
       : dofs_(dofs)
       , is_valid_(!dofs_.empty())
-    {}
+    {
+        // Every solver consumes dof.axis as a unit direction (the geometric Jacobian copies it into a column and
+        // the rotation is built by Quatd(angle, axis)); normalizing once here keeps all subclasses agreeing.
+        for (DofInfo& dof : dofs_) {
+            if (dof.axis.length2() > 0.0) {
+                dof.axis = dof.axis.normalized();
+            }
+        }
+    }
 
 
   public:
@@ -62,6 +70,26 @@ class VN_ROBOTICS_CORE_API IKSolver {
     {
         return is_valid_;
     };
+
+    /**
+     * @brief Updates one joint's lower and upper bounds as the solver enforces them.
+     *
+     * @details
+     * - KinematicsBase calls this from its bound setters, so the bounds a chain reports and the bounds its solver
+     *   applies cannot drift apart.
+     * - A pair with lower >= upper is the unbounded sentinel.
+     *
+     * @param index The joint index.
+     * @param lower The new lower bound, in the joint variable's own unit.
+     * @param upper The new upper bound, in the joint variable's own unit.
+     * @throws std::out_of_range when index is not a joint index.
+     */
+    void setDofBounds(std::size_t index, double lower, double upper)
+    {
+        DofInfo& dof = dofs_.at(index);
+        dof.lower    = lower;
+        dof.upper    = upper;
+    }
 
     /**
      * @brief Enables or disables joint-limit checking.

@@ -178,7 +178,10 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
 
     owned_data_ = std::move(data);
 
-    // The definition may name the device kind (a loaded Manipulator/ExternalAxis); when it does not, the subclass default stands.
+    // The definition may name the device kind (a loaded Manipulator/ExternalAxis); when it does not, the subclass
+    // default stands. Reset to that default first, so a re-init with a silent definition cannot keep the kind a
+    // previous definition named.
+    device_kind_ = default_device_kind_;
     if (owned_data_ && owned_data_->kind != DeviceKind::Other) {
         device_kind_ = owned_data_->kind;
     }
@@ -206,7 +209,21 @@ kinematics::Q Device::getQ(const kinematics::State& state) const
 {
     kinematics::Q q;
     for (const auto* const joint : joints_) {
-        q.append(state.qstate(owned_base_frame_.get()).getQ(joint));
+        const std::size_t jdof = joint->dofInfos().size();
+        if (jdof == 0) {
+            // A fixed joint owns no slot in the joint vector (setQ skips it for the same reason).
+            continue;
+        }
+        const kinematics::Q jq = state.qstate(owned_base_frame_.get()).getQ(joint);
+        if (jq.size() == jdof) {
+            q.append(jq);
+        }
+        else {
+            // A joint absent from the state keeps its slot and reads zero, so the following joints do not shift.
+            for (std::size_t i = 0; i < jdof; ++i) {
+                q.append(0.0);
+            }
+        }
     }
     return q;
 }

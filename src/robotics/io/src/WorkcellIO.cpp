@@ -96,6 +96,7 @@ std::unique_ptr<workcell::Workcell> WorkcellIO::loadVfs(vn::io::Vfs& vfs, const 
     for (auto* xe_obj = xe_cell->FirstChildElement("obj"); xe_obj; xe_obj = xe_obj->NextSiblingElement("obj")) {
         parseObject(ctx, nullptr, xe_obj);
     }
+    detail::flushWarnings(ctx.msgs);
     return cell;
 }
 
@@ -127,6 +128,7 @@ void WorkcellIO::exportToVfs(const workcell::Workcell& cell, vn::io::Vfs& vfs, c
     if (detail::writeText(vfs, vfs_path, xml) != vn::io::IoError::Ok) {
         throw std::runtime_error("WorkcellIO::savePkg, failed to write vfs file: " + vfs_path.generic_string());
     }
+    detail::flushWarnings(ctx.msgs);
 }
 
 void WorkcellIO::savePkg(const workcell::Workcell& cell, vn::io::Vfs& vfs, const SaveOptions& options)
@@ -161,6 +163,12 @@ void WorkcellIO::savePkg(const workcell::Workcell& cell, const std::filesystem::
 
 void WorkcellIO::exportObject(ExportContext& ctx, const workcell::SceneObject& obj, tinyxml2::XMLElement* xe_parent)
 {
+    // Every <obj> is referenced by its name, and the parser refuses an empty one: writing the object would produce a
+    // package that cannot be loaded back. The workcell accepts unnamed objects, so the refusal is the writer's.
+    if (obj.name().empty()) {
+        throw std::runtime_error("WorkcellIO::exportObject, an unnamed object cannot be written: the workcell format "
+                                 "requires every object to have a name.");
+    }
     auto xe_obj = xe_parent->GetDocument()->NewElement("obj");
     xe_obj->SetAttribute("name", toCStr(obj.name()));
 
@@ -373,7 +381,8 @@ std::unique_ptr<workcell::SceneObject> WorkcellIO::parseDevice(ParseContext& ctx
         dev = device_io.parseDeviceXml(*ctx.vfs, dev_path);
     }
 
-    if (auto* const motion = dynamic_cast<workcell::MotionDevice*>(dev.get())) {        const String home = attr(xe, "home");
+    if (auto* const motion = dynamic_cast<workcell::MotionDevice*>(dev.get())) {
+        const String home = attr(xe, "home");
         if (!home.empty()) {
             kinematics::Q q;
             if (detail::strToQ(home, q)) {

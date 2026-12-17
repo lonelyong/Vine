@@ -142,7 +142,9 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceXml(vn::io::Vfs& vfs, con
     if (!xml) {
         throw std::runtime_error("DeviceIO::parseDeviceXml, failed to read vfs file: " + vfs_path.generic_string());
     }
-    return parseDoc(xml.value(), ctx);
+    auto device = parseDoc(xml.value(), ctx);
+    detail::flushWarnings(ctx.msgs);
+    return device;
 }
 
 std::unique_ptr<workcell::Device> DeviceIO::parseDoc(const String& xml_str, ParseContext& ctx)
@@ -337,6 +339,7 @@ void DeviceIO::savePkg(const workcell::Device& dev, vn::io::Vfs& vfs, const Save
     if (detail::writeText(vfs, std::filesystem::path(u8"device.xml"), xml) != vn::io::IoError::Ok) {
         throw std::runtime_error("DeviceIO::savePkg, failed to write device.xml into the vfs.");
     }
+    detail::flushWarnings(ctx.msgs);
 }
 
 void DeviceIO::exportDeviceInternal(ExportContext& ctx, const workcell::Device& dev, tinyxml2::XMLElement* xe_device)

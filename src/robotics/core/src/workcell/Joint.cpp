@@ -1,5 +1,7 @@
 ﻿#include <vine/robotics/workcell/Joint.hpp>
 
+#include <stdexcept>
+
 #include <vine/robotics/kinematics/State.hpp>
 
 VN_ROBOTICS_WORKCELL_NS_BEGIN
@@ -21,8 +23,8 @@ math::Isometry3d Joint::transform(const kinematics::State& state) const
 
 math::Isometry3d Joint::transform(const kinematics::Q& q) const
 {
-    if (q.size() < dof_infos_.size()) {
-        return fixedTransform();
+    if (q.size() != dof_infos_.size()) {
+        throw std::invalid_argument("Joint::transform, q.size() does not match the joint dof");
     }
 
     math::Isometry3d tf = fixedTransform();
@@ -35,8 +37,11 @@ math::Isometry3d Joint::transform(const kinematics::Q& q) const
             motion = motion * rot;
         }
         else if (dof.type == kinematics::DofType::PrismaticJoint) {
-            math::Isometry3d trans;
-            trans.postTranslate(dof.axis * q[i]);
+            // The axis is a unit direction; normalize defensively so a non-unit stored axis cannot change the
+            // travelled length (the revolute branch already normalizes inside Quatd).
+            const math::Vec3d axis = dof.axis.length2() > 0.0 ? dof.axis.normalized() : dof.axis;
+            math::Isometry3d  trans;
+            trans.postTranslate(axis * q[i]);
             motion = motion * trans;
         }
         tf = tf * motion;

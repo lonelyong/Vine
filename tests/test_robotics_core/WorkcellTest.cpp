@@ -486,6 +486,99 @@ TEST(WorkcellTest, JointDofInfosFromType)
     EXPECT_EQ(prismatic.dofInfos().size(), 1u);
     EXPECT_EQ(planar.dofInfos().size(), 3u);
     EXPECT_EQ(fixed.dofInfos().size(), 0u);
+
+    // Each seeded dof states the motion type and axis its FrameType names, so the two descriptions cannot disagree.
+    EXPECT_EQ(revolute.dofInfos()[0].type, DofType::RevoluteJoint);
+    EXPECT_DOUBLE_EQ(revolute.dofInfos()[0].axis.z, 1.0);
+    EXPECT_EQ(prismatic.dofInfos()[0].type, DofType::PrismaticJoint);
+    EXPECT_DOUBLE_EQ(prismatic.dofInfos()[0].axis.x, 1.0);
+    EXPECT_EQ(planar.dofInfos()[0].type, DofType::PrismaticJoint);
+    EXPECT_EQ(planar.dofInfos()[1].type, DofType::PrismaticJoint);
+    EXPECT_EQ(planar.dofInfos()[2].type, DofType::RevoluteJoint);
+    EXPECT_DOUBLE_EQ(planar.dofInfos()[1].axis.y, 1.0);
+    EXPECT_DOUBLE_EQ(planar.dofInfos()[2].axis.z, 1.0);
+}
+
+TEST(WorkcellTest, InitWithANullDefinitionClearsTheDevice)
+{
+    MotionDevice robot(u8"robot");
+    robot.init(makeRobotData());
+    ASSERT_TRUE(robot.isValid());
+    ASSERT_NE(robot.kinematics(), nullptr);
+
+    // Device::init's contract says a null definition leaves the device uninitialized; a derived device must not wrap
+    // that null into an empty definition initDevice() would reject as having no base link.
+    EXPECT_NO_THROW(robot.init(nullptr));
+    EXPECT_FALSE(robot.isValid());
+    EXPECT_EQ(robot.kinematics(), nullptr);
+    EXPECT_TRUE(robot.links().empty());
+    EXPECT_TRUE(robot.joints().empty());
+    EXPECT_EQ(robot.getNumEnds(), 0u);
+    EXPECT_TRUE(robot.homeQ().empty());
+
+    // A cleared device can still be initialized again.
+    robot.init(makeRobotData());
+    EXPECT_TRUE(robot.isValid());
+    ASSERT_NE(robot.kinematics(), nullptr);
+    EXPECT_EQ(robot.kinematics()->dof(), 2u);
+
+    Scanner scanner(u8"scanner");
+    auto   sdata = std::make_unique<ScannerData>();
+    sdata->links.push_back(std::make_unique<Link>(u8"base_link"));
+    auto camera = std::make_unique<Scanner::Camera>();
+    camera->frame_name = u8"camera0";
+    sdata->cameras.push_back(std::move(camera));
+    scanner.init(std::move(sdata));
+    ASSERT_TRUE(scanner.isValid());
+    ASSERT_EQ(scanner.cameras().size(), 1u);
+
+    EXPECT_NO_THROW(scanner.init(nullptr));
+    EXPECT_FALSE(scanner.isValid());
+    EXPECT_TRUE(scanner.cameras().empty());
+    EXPECT_TRUE(scanner.projectors().empty());
+}
+
+TEST(WorkcellTest, ReinitRestoresTheSubclassDefaultKind)
+{
+    auto data  = makeRobotData();
+    data->kind = DeviceKind::Manipulator;
+
+    MotionDevice robot(u8"robot");
+    robot.init(std::move(data));
+    ASSERT_EQ(robot.deviceKind(), DeviceKind::Manipulator);
+
+    // A definition that names no kind leaves the subclass default in force (Other for a MotionDevice), not the kind
+    // the previous definition named.
+    robot.init(makeRobotData());
+    EXPECT_EQ(robot.deviceKind(), DeviceKind::Other);
+
+    // A Scanner keeps its own default kind through a silent definition.
+    Scanner scanner(u8"scanner");
+    auto    sdata = std::make_unique<ScannerData>();
+    sdata->links.push_back(std::make_unique<Link>(u8"base_link"));
+    scanner.init(std::move(sdata));
+    EXPECT_EQ(scanner.deviceKind(), DeviceKind::Scanner);
+}
+
+TEST(WorkcellTest, GetQKeepsOneSlotPerDofWhenAJointIsAbsentFromTheState)
+{
+    Workcell cell;
+    auto     robot = std::make_unique<MotionDevice>(u8"robot");
+    robot->init(makeRobotData());
+    MotionDevice* const robot_ptr = static_cast<MotionDevice*>(cell.addObject(std::move(robot)));
+    ASSERT_NE(robot_ptr, nullptr);
+    ASSERT_EQ(robot_ptr->joints().size(), 2u);
+
+    // A state that was never set up reads zero for every joint of the device, one slot per dof.
+    kinematics::State unset_state;
+    EXPECT_EQ(robot_ptr->getQ(unset_state), (kinematics::Q{ 0.0, 0.0 }));
+
+    // A state set up on a middle frame registers only that subtree: the first joint is absent and must not shift the
+    // second joint's value into its slot.
+    kinematics::State partial_state;
+    partial_state.setup(robot_ptr->joints()[1]);
+    partial_state.qstate(robot_ptr->joints()[1]).setQ(robot_ptr->joints()[1], kinematics::Q{ 0.5 });
+    EXPECT_EQ(robot_ptr->getQ(partial_state), (kinematics::Q{ 0.0, 0.5 }));
 }
 
 TEST(WorkcellTest, ScannerPartsBindToFramesAndTheMeasurementVolumeIsOne)
@@ -652,6 +745,9 @@ TEST(FrameTest, JointTransformUsesState)
 
     // The explicit-q overload matches the state-based transform.
     expectNear(j1.transform(Q{ 3.141592653589793 / 2.0 }), j1_in_world);
+
+    // A joint value vector with the wrong size is rejected instead of silently returning the fixed transform.
+    EXPECT_THROW(j1.transform(Q{}), std::invalid_argument);
 
     // The identity joint value leaves the frame unchanged.
     state.qstate(&world).setQ(&j1, Q{ 0.0 });

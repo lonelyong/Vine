@@ -10,6 +10,9 @@
 #include <vine/robotics/kinematics/DHParameter.hpp>
 #include <vine/robotics/kinematics/DHTransformConverter.hpp>
 
+#include "JointLimitUtils.hpp"
+#include "MdhChainConverter.hpp"
+
 VN_ROBOTICS_KINEMATICS_NS_BEGIN
 
 namespace
@@ -32,43 +35,44 @@ PieperIKSolver::PieperIKSolver(const std::vector<DofInfo>& dofs)
     // Assume "unsupported" until every structural precondition below has passed.
     is_valid_ = false;
 
-    if (dofs.size() != 6)
+    // Convert the chain from axis/origin form into an equivalent MDH parameterization; the physical joint axes
+    // alone decide whether a real device definition (translations plus x/y axes) is a spherical-wrist Pieper robot.
+    const auto model = detail::mdhChainFromDofs(std::span<const DofInfo>(dofs_));
+    if (!model)
         return;
 
+    mdh_base_ = model->base;
+    mdh_end_  = model->end;
     for (int i = 0; i < 6; ++i) {
-        // The joint variable of every dof is fed to mdhToTransform() as a rotation angle; a prismatic dof would be
-        // silently translated as if it were a revolute one and the returned solutions would miss the target.
-        if (dofs[i].type != DofType::RevoluteJoint)
-            return;
-        auto mdh_opt = tryMdhFromTransform(dofs[i].origin);
-        if (!mdh_opt)
-            return;
-        mdh_[i] = *mdh_opt;
+        // Solve in the total angle wᵢ = θᵢ + qᵢ: the nominal θ of a converted MDH row commutes with Tz and can be
+        // folded into the joint variable, so the solver stores θ = 0 and converts q at the boundary.
+        theta_offset_[i] = model->mdh[i].theta;
+        mdh_[i]          = model->mdh[i];
+        mdh_[i].theta    = 0.0;
     }
 
     // ---- Pieper structural preconditions (MDH convention) ----
 
-    // Spherical wrist: axes 4, 5 and 6 meet at a single point ⇔ a₃ = a₄ = a₅ = 0 and d₅ = 0.
-    // d₅ (mdh_[4].d) is what makes the origins of frames 4 and 5 coincide, i.e. the very point
-    // solve() reconstructs as (tool position − d₆·z).
-    if (std::abs(mdh_[3].a) > kEpsGeom || std::abs(mdh_[4].a) > kEpsGeom || std::abs(mdh_[5].a) > kEpsGeom || std::abs(mdh_[4].d) > kEpsGeom)
+    // Spherical wrist: the three wrist axes meet at one point ⇔ mdh_[4].a = mdh_[5].a = 0 and mdh_[4].d = 0
+    // (mdh_[3].a only shifts that point along the arm's x axis and is carried by the arm derivation as wc_x).
+    if (std::abs(mdh_[4].a) > kEpsGeom || std::abs(mdh_[5].a) > kEpsGeom || std::abs(mdh_[4].d) > kEpsGeom)
         return;
 
     // Arm geometry (required by solveArm):
-    //   α₁ ≈ ±90°   – joint 1 perpendicular to joint 2
-    //   α₂ ≈ 0, π   – joint 2 parallel to joint 3
-    //   a₂ ≠ 0      – non-zero link length
-    //   α₃ ≉ 0, π   – joint 3 parallel to joint 4 would make θ₃ redundant
-    //   d₄ ≠ 0      – without it joint 3 cannot move the wrist centre
-    if (std::abs(std::abs(std::sin(mdh_[1].alpha)) - 1.0) > kEpsSin) // |sin α₁| ≠ 1
+    //   |sin(mdh_[1].alpha)| = 1   – joint 2 axis perpendicular to joint 1
+    //   sin(mdh_[2].alpha) = 0     – joint 3 axis parallel to joint 2 (α = 0 or π)
+    //   mdh_[2].a ≠ 0              – non-zero elbow link length
+    //   sin(mdh_[3].alpha) ≠ 0     – joint 4 not parallel to joint 3
+    //   mdh_[3].d ≠ 0              – joint 3 must observably move the wrist centre
+    if (std::abs(std::abs(std::sin(mdh_[1].alpha)) - 1.0) > kEpsSin) // |sin(mdh_[1].alpha)| ≠ 1
         return;
-    if (std::abs(std::sin(mdh_[2].alpha)) > kEpsSin) // sin α₂ ≠ 0
+    if (std::abs(std::sin(mdh_[2].alpha)) > kEpsSin) // sin(mdh_[2].alpha) ≠ 0
         return;
-    if (std::abs(mdh_[2].a) <= kEpsGeom) // a₂ ≈ 0
+    if (std::abs(mdh_[2].a) <= kEpsGeom) // mdh_[2].a ≈ 0
         return;
-    if (std::abs(std::sin(mdh_[3].alpha)) <= kEpsSin) // sin α₃ ≈ 0
+    if (std::abs(std::sin(mdh_[3].alpha)) <= kEpsSin) // sin(mdh_[3].alpha) ≈ 0
         return;
-    if (std::abs(mdh_[3].d) <= kEpsGeom) // d₄ ≈ 0
+    if (std::abs(mdh_[3].d) <= kEpsGeom) // mdh_[3].d ≈ 0
         return;
 
     // Wrist twists: parallel or anti-parallel consecutive wrist axes (sin α = 0) leave the
@@ -93,52 +97,6 @@ inline double angleDiff(double a, double b)
 {
     double d = std::abs(wrapAngle(a) - wrapAngle(b));
     return (d > math::PI) ? math::PI_TWO - d : d;
-}
-
-/*
- * Joint limit handling (with 2π-wrap equivalence).
- *
- * Analytic IK normalizes angles to (-π, π], but a range spanning more than one turn has a legal representative many
- * turns away from q_raw. The k range is derived from the bounds instead of assuming -1..1, and the limit check and the
- * snap share this one function so they cannot disagree about which representative is legal.
- */
-inline bool equivalentInRange(double q_raw, const DofInfo& dof, double& out)
-{
-    if (!dof.isBounded()) {
-        out = q_raw;
-        return true;
-    }
-    if (q_raw >= dof.lower - kJointTol && q_raw <= dof.upper + kJointTol) {
-        out = q_raw;
-        return true;
-    }
-    const long long k_min = static_cast<long long>(std::ceil((dof.lower - kJointTol - q_raw) / math::PI_TWO));
-    const long long k_max = static_cast<long long>(std::floor((dof.upper + kJointTol - q_raw) / math::PI_TWO));
-    if (k_min > k_max) {
-        return false;
-    }
-    // Prefer the representative nearest q_raw: k = 0 whenever the range straddles it, otherwise the nearer end of the
-    // legal k interval.
-    const long long k = (k_min <= 0 && 0 <= k_max) ? 0 : (k_min > 0 ? k_min : k_max);
-    out               = q_raw + static_cast<double>(k) * math::PI_TWO;
-    return true;
-}
-
-inline double snapToLimits(double q_raw, const DofInfo& dof)
-{
-    double snapped = q_raw;
-    (void)equivalentInRange(q_raw, dof, snapped);
-    return snapped;
-}
-
-inline bool checkJointLimits(const std::array<double, 6>& q_raw, std::span<const DofInfo> dofs)
-{
-    for (int i = 0; i < 6; ++i) {
-        double ignored = 0.0;
-        if (!equivalentInRange(q_raw[i], dofs[i], ignored))
-            return false;
-    }
-    return true;
 }
 
 /* Pose error */
@@ -184,33 +142,38 @@ int solveTrig(double A, double B, double C, double sol[2])
     return (angleDiff(sol[0], sol[1]) < kAngleTol) ? 1 : 2;
 }
 
-// addSolution – limit check → snap → FK verify → dedup → store
+// addSolution – limit check → FK verify → convert total angle to q → dedup → store
 void addSolution(std::span<const DHParameter> mdh,
                  const math::Isometry3d&      target,
-                 const std::array<double, 6>& q_raw,
-                 std::span<const DofInfo>     dofs,
+                 const std::array<double, 6>& q_total_raw,
+                 std::span<const DofInfo>     internal_dofs,
+                 const std::array<double, 6>& theta_offset,
                  bool                         check_limits,
                  std::vector<Q>&              solutions)
 {
     using namespace math;
 
-    if (check_limits && !dofs.empty() && !checkJointLimits(q_raw, dofs))
-        return;
-
-    std::array<double, 6> q;
-    for (int i = 0; i < 6; ++i) {
-        q[i] = (check_limits && !dofs.empty()) ? snapToLimits(q_raw[i], dofs[i]) : q_raw[i];
+    std::array<double, 6> q_total = q_total_raw;
+    if (check_limits && !internal_dofs.empty()) {
+        for (int i = 0; i < 6; ++i) {
+            if (!detail::equivalentInRange(q_total_raw[i], internal_dofs[i], q_total[i]))
+                return;
+        }
     }
 
-    const Isometry3d T06          = fkMdh(mdh, q);
+    const Isometry3d T06          = fkMdh(mdh, q_total);
     const auto [pos_err, rot_err] = computePoseError(T06, target);
     if (pos_err > kPosTol || rot_err > kRotTol)
         return;
 
+    // The solver's total angle wᵢ is θ₀ᵢ + qᵢ (the converted MDH table rotates about the aligned local +z axis).
+    std::array<double, 6> q_real{};
+    for (int i = 0; i < 6; ++i) q_real[i] = q_total[i] - theta_offset[i];
+
     for (const auto& existing : solutions) {
         bool same = true;
         for (int i = 0; i < 6; ++i)
-            if (angleDiff(existing[i], q[i]) > kJointTol) {
+            if (angleDiff(existing[i], q_real[i]) > kJointTol) {
                 same = false;
                 break;
             }
@@ -219,7 +182,7 @@ void addSolution(std::span<const DHParameter> mdh,
     }
 
     Q sol;
-    for (int i = 0; i < 6; ++i) sol.push_back(q[i]);
+    for (int i = 0; i < 6; ++i) sol.push_back(q_real[i]);
     solutions.push_back(std::move(sol));
 }
 
@@ -232,8 +195,10 @@ struct WristContext {
     std::span<const DofInfo>     dofs;
     bool                         check_limits;
     std::array<double, 6>        seed;
-    math::Mat3d                  R; // rotation matrix of R_wrist
+    math::Mat3d                  R;        // rotation matrix of R_wrist
+    math::Quatd                  rotation; // R_wrist as a quaternion (used by the singular path)
     double                       ca4, sa4, ca5, sa5;
+    const std::array<double, 6>& theta_offset;
 };
 
 /* Path A.1: regular non-singular */
@@ -267,35 +232,84 @@ void solveWristRegular(WristContext& ctx, double theta5, std::vector<Q>& solutio
     const double s6     = A01 * R(0, 0) + A11 * R(1, 0) + M21 * R(2, 0);
     const double theta6 = std::atan2(s6, c6);
 
-    addSolution(ctx.mdh, ctx.target, { ctx.arm_q[0], ctx.arm_q[1], ctx.arm_q[2], theta4, theta5, theta6 }, ctx.dofs, ctx.check_limits, solutions);
+    addSolution(ctx.mdh, ctx.target, { ctx.arm_q[0], ctx.arm_q[1], ctx.arm_q[2], theta4, theta5, theta6 }, ctx.dofs, ctx.theta_offset, ctx.check_limits, solutions);
 }
 
-/* Path A.2: θ₅ singular (s₅ ≈ 0) */
+/* Path A.2: θ₅ singular (s₅ ≈ 0) — wrist folded */
 void solveWristSingular(WristContext& ctx, double theta5, std::vector<Q>& solutions)
 {
-    const auto&  R      = ctx.R;
-    const double theta4 = ctx.seed[3];
-    const double c5     = std::cos(theta5);
-    const double c4 = std::cos(theta4), s4 = std::sin(theta4);
+    using namespace math;
 
-    // Rz(−θ₄)·R_wrist
-    const double Rw11 = c4 * R(0, 0) + s4 * R(1, 0);
-    const double Rw21 = -s4 * R(0, 0) + c4 * R(1, 0);
+    // R_wrist = Rz(w₄)·N·Rz(w₆), with N = Rx(α₄)·Rz(w₅)·Rx(α₅).
+    const Quatd q_N = Quatd(ctx.mdh[4].alpha, Vec3d(1.0, 0.0, 0.0)) * Quatd(theta5, Vec3d(0.0, 0.0, 1.0))
+                     * Quatd(ctx.mdh[5].alpha, Vec3d(1.0, 0.0, 0.0));
 
-    const double M00 = c5;
-    const double M11 = ctx.ca4 * c5 * ctx.ca5 - ctx.sa4 * ctx.sa5;
-    double       c6, s6;
-    if (std::abs(M00) > kEpsGeom && std::abs(M11) > kEpsGeom) {
-        c6 = Rw11 / M00;
-        s6 = Rw21 / M11;
+    auto theta6_for = [&](double w4) {
+        // N⁻¹·Rz(−w₄)·R_wrist = Rz(w₆) holds for every representable target; read the angle off the rotated x axis.
+        const Quatd q_rest = q_N.conj() * Quatd(-w4, Vec3d(0.0, 0.0, 1.0)) * ctx.rotation;
+        const Vec3d xr     = q_rest * Vec3d(1.0, 0.0, 0.0);
+        return std::atan2(xr.y, xr.x);
+    };
+
+    auto add_with_bounds = [&](double w4_raw) -> bool {
+        double w4 = w4_raw;
+        if (ctx.check_limits && ctx.dofs.size() >= 6 && !detail::equivalentInRange(w4_raw, ctx.dofs[3], w4))
+            return false;
+        double w6 = theta6_for(w4);
+        if (ctx.check_limits && ctx.dofs.size() >= 6 && !detail::equivalentInRange(w6, ctx.dofs[5], w6))
+            return false;
+        addSolution(ctx.mdh, ctx.target, { ctx.arm_q[0], ctx.arm_q[1], ctx.arm_q[2], w4, theta5, w6 }, ctx.dofs, ctx.theta_offset, ctx.check_limits, solutions);
+        return true;
+    };
+
+    // The third column of Rz(w₄)·N·Rz(w₆) is Rz(w₄)·N·z (Rz(w₆) leaves z fixed). When that vector has an xy
+    // component, w₄ is recovered from the target; when N·z is parallel to z the wrist is genuinely folded (w₄ and w₆
+    // trade off along a one-parameter family) and no single value of w₄ is observable.
+    const Vec3d  w     = ctx.rotation * Vec3d(0.0, 0.0, 1.0);
+    const Vec3d  v     = q_N * Vec3d(0.0, 0.0, 1.0);
+    const double v_xy2 = v.x * v.x + v.y * v.y;
+    const double w_xy2 = w.x * w.x + w.y * w.y;
+
+    if (v_xy2 > kEpsGeom && w_xy2 > kEpsGeom) {
+        const double theta4 = wrapAngle(std::atan2(w.y, w.x) - std::atan2(v.y, v.x));
+        add_with_bounds(theta4);
+        return;
     }
-    else {
-        s6 = Rw21;
-        c6 = Rw11;
+    if (v_xy2 > kEpsGeom || w_xy2 > kEpsGeom) {
+        // N·z and R_wrist·z disagree: the target does not have the folded-wrist form.
+        return;
     }
-    const double theta6 = std::atan2(s6, c6);
 
-    addSolution(ctx.mdh, ctx.target, { ctx.arm_q[0], ctx.arm_q[1], ctx.arm_q[2], theta4, theta5, theta6 }, ctx.dofs, ctx.check_limits, solutions);
+    // Folded wrist: pick the seed (clamped into the bounds) first; if its partner w₆ falls outside the limits, move
+    // along the family (w₆ = ±w₄ + c) to where both joints fit, because the individual seed value is arbitrary.
+    if (add_with_bounds(ctx.seed[3]))
+        return;
+
+    if (!ctx.check_limits || ctx.dofs.size() < 6)
+        return;
+
+    const double t6_0   = theta6_for(0.0);
+    const double t6_1   = theta6_for(1.0);
+    const double slope  = (normalizeAngle(t6_1 - t6_0) >= 0.0) ? 1.0 : -1.0;
+    const auto&  dof4   = ctx.dofs[3];
+    const auto&  dof6   = ctx.dofs[5];
+
+    auto try_for_theta6 = [&](double target6) -> bool {
+        double theta4 = slope * (target6 - t6_0);
+        if (dof4.isBounded()) {
+            theta4 = std::clamp(theta4, dof4.lower, dof4.upper);
+        }
+        return add_with_bounds(theta4);
+    };
+
+    if (dof6.isBounded()) {
+        if (try_for_theta6(dof6.lower) || try_for_theta6(dof6.upper))
+            return;
+    }
+    if (dof4.isBounded()) {
+        if (add_with_bounds(dof4.lower) || add_with_bounds(dof4.upper))
+            return;
+    }
 }
 
 // solveWrist – dispatch
@@ -305,6 +319,7 @@ void solveWrist(const DHParameter*           mdh,
                 const math::Quatd&           q_03,
                 std::span<const DofInfo>     dofs,
                 const std::array<double, 6>& seed,
+                const std::array<double, 6>& theta_offset,
                 bool                         check_limits,
                 std::vector<Q>&              solutions)
 {
@@ -323,10 +338,12 @@ void solveWrist(const DHParameter*           mdh,
         .check_limits = check_limits,
         .seed         = seed,
         .R            = rotate3x3(q_wrist),
+        .rotation     = q_wrist,
         .ca4          = std::cos(mdh[4].alpha),
         .sa4          = std::sin(mdh[4].alpha),
         .ca5          = std::cos(mdh[5].alpha),
         .sa5          = std::sin(mdh[5].alpha),
+        .theta_offset = theta_offset,
     };
 
     // sin α₄ and sin α₅ are non-zero for every robot accepted by the constructor, so cos θ₅
@@ -345,7 +362,6 @@ void solveWrist(const DHParameter*           mdh,
             solveWristSingular(ctx, t5_vals[wb], solutions);
     }
 }
-
 // solveArm – position IK: θ₁, θ₂, θ₃
 void solveArm(const DHParameter*           mdh,
               const math::Isometry3d&      t0_inv,
@@ -354,6 +370,7 @@ void solveArm(const DHParameter*           mdh,
               const math::Isometry3d&      target,
               std::span<const DofInfo>     dofs,
               const std::array<double, 6>& seed,
+              const std::array<double, 6>& theta_offset,
               bool                         check_limits,
               std::vector<Q>&              solutions)
 {
@@ -423,7 +440,7 @@ void solveArm(const DHParameter*           mdh,
                 const Vec3d      pw_test(pw_pt.x, pw_pt.y, pw_pt.z);
                 if ((pw_test - p_w_des).length2() > kPosTol * kPosTol)
                     continue;
-                solveWrist(mdh, target, { theta1, theta2, theta3 }, T03.rotation, dofs, seed, check_limits, solutions);
+                solveWrist(mdh, target, { theta1, theta2, theta3 }, T03.rotation, dofs, seed, theta_offset, check_limits, solutions);
             }
         }
     }
@@ -462,7 +479,7 @@ void solveArm(const DHParameter*           mdh,
                 const Vec3d      pw_test(pw_pt.x, pw_pt.y, pw_pt.z);
                 if ((pw_test - p_w_des).length2() > kPosTol * kPosTol)
                     continue;
-                solveWrist(mdh, target, { theta1, theta2, theta3 }, T03.rotation, dofs, seed, check_limits, solutions);
+                solveWrist(mdh, target, { theta1, theta2, theta3 }, T03.rotation, dofs, seed, theta_offset, check_limits, solutions);
             }
         }
     }
@@ -481,20 +498,50 @@ bool PieperIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& solut
 {
     using namespace math;
 
+    solutions.clear();
+
     // is_valid_ already covers the DOF count; the size check also guards the
     // fixed 6-element indexing done below in case a future edit breaks that link.
     if (!is_valid_ || dofs().size() != 6)
         return false;
 
+    // The MDH model has its own base frame and a fixed post-transform after the last joint: express the requested
+    // chain pose in the model's base frame before the derivation sees it.
+    const Isometry3d mdh_target = mdh_base_.inverted() * target * mdh_end_.inverted();
+
     const auto&        dof_list = dofs();
     const DHParameter* mdh      = mdh_.data();
+
+    // The solver works in the total angle wᵢ = θ₀ᵢ + qᵢ while the caller owns qᵢ. Shift the bounds and the seed
+    // into that coordinate once here; addSolution() converts each solution back to qᵢ.
+    std::array<DofInfo, 6> internal_dofs;
+    for (int i = 0; i < 6; ++i) {
+        internal_dofs[i] = dof_list[i];
+        if (dof_list[i].isBounded()) {
+            internal_dofs[i].lower = theta_offset_[i] + dof_list[i].lower;
+            internal_dofs[i].upper = theta_offset_[i] + dof_list[i].upper;
+        }
+        else {
+            internal_dofs[i].lower = 0.0;
+            internal_dofs[i].upper = 0.0;
+        }
+    }
+
+    std::array<double, 6> seed_internal{};
+    std::array<double, 6> seed_real{};
+    const bool            seed_usable = seed.size() == 6;
+    for (int i = 0; i < 6; ++i) {
+        const double value = seed_usable ? seed[i] : 0.0;
+        seed_real[i]       = value;
+        seed_internal[i]   = theta_offset_[i] + value;
+    }
 
     const double d4 = mdh[3].d, d6 = mdh[5].d;
     const double ca3 = std::cos(mdh[3].alpha), sa3 = std::sin(mdh[3].alpha);
     const Vec3d  p_w4(mdh[3].a, -d4 * sa3, d4 * ca3);
 
-    const Vec3d p_target(target.translation.x, target.translation.y, target.translation.z);
-    const Vec3d z_target  = target.axisZ();
+    const Vec3d p_target(mdh_target.translation.x, mdh_target.translation.y, mdh_target.translation.z);
+    const Vec3d z_target  = mdh_target.axisZ();
     const Vec3d p_w_world = p_target - z_target * d6;
 
     const Isometry3d T0_fixed = mdhToTransform(mdh[0], 0.0, 0.0);
@@ -502,18 +549,22 @@ bool PieperIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& solut
     const Point3d    pw_base  = T0_inv * Point3d(p_w_world.x, p_w_world.y, p_w_world.z);
     const Vec3d      p_w_des(pw_base.x, pw_base.y, pw_base.z);
 
-    std::array<double, 6> seed_arr{};
-    for (size_t i = 0; i < seed.size() && i < 6; ++i) seed_arr[i] = seed[i];
+    solveArm(mdh, T0_inv, p_w_des, p_w4, mdh_target, std::span<const DofInfo>(internal_dofs), seed_internal, theta_offset_, isCheckingJointLimits(), solutions);
 
-    solutions.clear();
-    solveArm(mdh, T0_inv, p_w_des, p_w4, target, dof_list, seed_arr, isCheckingJointLimits(), solutions);
+    // A solved angle has whole-turn equivalents; report the representative nearest the seed, so a joint whose
+    // range spans more than one turn (or an unbounded one) comes back as the value nearest the caller's seed.
+    for (Q& sol : solutions) {
+        for (int i = 0; i < 6; ++i) {
+            sol[i] = detail::closestEquivalentInRange(sol[i], seed_real[i], dof_list[i]);
+        }
+    }
 
     // Sort by angular distance from seed
-    std::sort(solutions.begin(), solutions.end(), [&seed_arr](const Q& a, const Q& b) {
+    std::sort(solutions.begin(), solutions.end(), [&seed_real](const Q& a, const Q& b) {
         double da = 0.0, db = 0.0;
         for (size_t i = 0; i < a.size(); ++i) {
-            da += angleDiff(a[i], seed_arr[i]) * angleDiff(a[i], seed_arr[i]);
-            db += angleDiff(b[i], seed_arr[i]) * angleDiff(b[i], seed_arr[i]);
+            da += angleDiff(a[i], seed_real[i]) * angleDiff(a[i], seed_real[i]);
+            db += angleDiff(b[i], seed_real[i]) * angleDiff(b[i], seed_real[i]);
         }
         return da < db;
     });

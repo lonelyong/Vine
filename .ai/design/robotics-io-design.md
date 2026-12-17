@@ -1,7 +1,7 @@
 # the Robotics IO module: XML serialization
 
 > **Status**: current
-> **Last verified**: 2026-10-23
+> **Last verified**: 2026-12-17
 > **Scope**: the XML serialization of devices and workcells, VFS packaging, and what scene serialization relies on.
 > **Sources**: `src/robotics/io/**`, `tests/test_robotics_io`.
 > **Backlog**: `../backlog/`
@@ -40,7 +40,10 @@ a location is `Vfs + path`, a package is a zip, a mesh is a native bin, a device
 - `XmlIOBase` / `DeviceIO` / `WorkcellIO` have no class-level mutable state; a per-operation `ParseContext`/`ExportContext`
   carries the unit scale, the active `Vfs`, `vfs_dir`, the workcell pointer and the warning buffer.
 - An instance is re-entrant and safe to reuse (threads included, since each operation brings its own context).
-- A load failure throws `std::runtime_error`; a non-fatal problem goes into `ctx.msgs`.
+- A load failure throws `std::runtime_error`; a non-fatal problem is collected in `ctx.msgs` and, before the operation
+  returns, emitted line by line through the framework log (`VN_LOGW`). The log is the channel an application already
+  installs a sink on, so a warning is observable without making the load fail; a buffer that dies with the call is
+  not (`G4`).
 
 ### 2.2 The XML format
 
@@ -112,7 +115,9 @@ the writer's branch for that kind adds no element. Every other type is described
   The name is resolved against the enclosing object's frames first, then against every frame of the workcell (world
   included); a name that resolves to no frame is a load failure, never a silent mount on the world frame. Because the
   format references a mount frame by name, an object mounted on an unnamed frame refuses the export instead of
-  reloading on the parent's base frame (a silent pose change). The `<obj type>` is written from the object's own
+  reloading on the parent's base frame (a silent pose change). An unnamed object refuses the export the same way:
+  the format names every `<obj>` and the parser requires a non-empty name, so writing one would produce a package
+  that cannot be loaded back. The `<obj type>` is written from the object's own
   `SceneObjectKind` and each branch casts to the class that kind names, so a kind the writer does not know cannot be
   written with another kind's body; a `coordinate` carries no body element at all.
 - **Constraints** (C2): a device reference `file` may be a loose `.vdev` XML or a `.rsdev` package; one `file` may have several instances while the definition is written once.
@@ -241,7 +246,7 @@ the writer's branch for that kind adds no element. Every other type is described
 | N1 | `XmlIOBase`/`DeviceIO`/`WorkcellIO` have no class-level mutable state and are re-entrant. |
 | N2 | a location is `Vfs + a virtual path`, not a bare path. |
 | N3 | a device definition is written once; instance differences live in `<obj>` attributes. |
-| N4 | a load failure throws `runtime_error`; a non-fatal problem goes into `msgs`. |
+| N4 | a load failure throws `runtime_error`; a non-fatal problem is collected in `msgs` and emitted to the framework log (`VN_LOGW`) before the call returns. |
 | N5 | a scanner element written before the part tree still loads: resolution and clip planes are read from the intrinsics element when the part element does not state them, and `focus_x`/`focus_y` are read as the focal lengths. An old projector's field-of-view and depth numbers are not read - they described the measurement volume that `<measurement_parameters>` now carries, and the old block has none. |
 
 ## 6. Caveats and Traps
@@ -286,7 +291,7 @@ the writer's branch for that kind adds no element. Every other type is described
 | # | Criterion | Test case / command |
 | --- | --- | --- |
 | T1 | a device XML round trip | `tests/test_robotics_io` |
-| T2 | a workcell / nested obj | same |
+| T2 | a workcell / nested obj / unnamed object refused | `WorkcellIOTest.AnUnnamedObjectIsRefusedInsteadOfLost` |
 | T3 | field mapping / quaternion | same |
 | T4 | a package / a package inside a package / a mesh | `PkgIOTest` (8 cases) |
 | T5 | shared-mesh de-duplication | same |
@@ -294,6 +299,7 @@ the writer's branch for that kind adds no element. Every other type is described
 | T7 | the triangle-tree cache: a package with a cache round-trips with the tree; no tree writes no cache; a truncated, malformed, wrong-count or non-permutation order is ignored | `PkgIOTest`, `DeviceIOTest.ADamagedTreeCacheIsIgnoredAndAValidOneIsRestored` |
 | T8 | a scanner's parts and measurement volume round-trip; an element written before the part tree still loads | `PkgIOTest.WorkcellPkgRoundTrip`, `WorkcellIOTest.AScannerWrittenBeforeThePartTreeStillLoads` |
 | T9 | a device's misc parameters travel with its definition through a clone, a loose file and a package | `WorkcellTest.AdditionalParametersBelongToTheDefinition`, `WorkcellIOTest.LoadXmlFromFolder`, `PkgIOTest.WorkcellPkgRoundTrip` |
+| T10 | a non-fatal load problem reaches the framework log | `DeviceIOTest.ANonFatalLoadProblemReachesTheFrameworkLog` |
 
 ## 9. Status and Evolution
 

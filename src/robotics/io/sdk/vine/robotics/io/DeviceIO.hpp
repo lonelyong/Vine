@@ -27,7 +27,9 @@ VN_ROBOTICS_IO_NS_BEGIN
  *
  * Instances are stateless: all per-operation state lives in the parse/export
  * context, so a DeviceIO object is reentrant and safe to reuse, including
- * from multiple threads (each operation carries its own context).
+ * from multiple threads (each operation carries its own context). A non-fatal
+ * problem (a skipped geometry, material or solver fallback) is emitted to the
+ * framework log before the call returns; a load failure throws.
  */
 class VN_ROBOTICS_IO_API DeviceIO : public XmlIOBase {
   public:

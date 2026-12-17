@@ -25,6 +25,7 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
     }
 
     common_base_ = base;
+    chain_end_   = end;
     end_tf_      = math::Isometry3d{};
 
     if (end == base) {
@@ -80,10 +81,17 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
         // A moving frame's own zero offset is part of its transform: `Joint::transform()` composes `fixedTransform()`
         // before the dof origin, so the solver's origin must carry it too - otherwise the solver's chain is a different
         // robot from the one the frames pose (`G1`; a fixture that stores its offsets in `<origin>` solved nothing).
-        fixed_accum = fixed_accum * frame->fixedTransform();
+        // Within a multi-dof frame (a planar joint) the accumulated transform belongs to the FIRST dof's origin only:
+        // Joint::transform() composes fixed * (o0 m0) * (o1 m1) * ..., and the solver's per-dof chain composes the same
+        // way, so a second dof's origin is already relative to the first dof's output frame.
+        fixed_accum    = fixed_accum * frame->fixedTransform();
+        bool first_dof = true;
         for (const auto& dof : frame->dofInfos()) {
             DofInfo effective = dof;
-            effective.origin  = fixed_accum * effective.origin;
+            if (first_dof) {
+                effective.origin = fixed_accum * effective.origin;
+                first_dof        = false;
+            }
             dofs_.push_back(effective.type);
             lower_bounds_.append(effective.lower);
             upper_bounds_.append(effective.upper);
@@ -111,6 +119,13 @@ void SerialKinematics::setIKSolverType(IKSolverType type)
 {
     // Set the base class's default solver type first, then rebuild the underlying solver from it.
     KinematicsBase::setIKSolverType(type);
+    // ik_dofs_ is the chain model the solver is built from; its bounds are the chain's bounds, which the base's bound
+    // setters may have changed while no solver existed (a type switch resets the solver), so bring the model in step
+    // once here. The solver then sees one range, not the build-time copy the chain has already replaced.
+    for (std::size_t i = 0; i < ik_dofs_.size() && i < lower_bounds_.size(); ++i) {
+        ik_dofs_[i].lower = lower_bounds_[i];
+        ik_dofs_[i].upper = upper_bounds_[i];
+    }
     switch (default_ik_solver_type_) {
     case IKSolverType::None: ik_solver_.reset(); break;
     case IKSolverType::Pieper: ik_solver_ = std::make_unique<PieperIKSolver>(ik_dofs_); break;

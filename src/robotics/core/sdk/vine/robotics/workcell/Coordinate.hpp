@@ -29,8 +29,9 @@ class VN_ROBOTICS_CORE_API Coordinate final : public SceneObject {
      * @brief Constructs a coordinate with the given name.
      *
      * @details
-     * - The name is the ONLY identity a coordinate has, so the owner refuses an empty one; `Workcell::addObject()`
-     *   keeps the uniqueness rule.
+     * - The name is the ONLY identity a coordinate has: the scene-edit product layer refuses an empty name, and
+     *   `WorkcellIO` refuses to export an unnamed object (the format references every object by name).
+     *   `Workcell::addObject()` keeps the uniqueness rule for the names it is given.
      *
      * @param name The coordinate's name.
      */

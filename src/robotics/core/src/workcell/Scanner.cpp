@@ -54,16 +54,18 @@ std::unique_ptr<DeviceData> ScannerData::clone() const
 
 std::unique_ptr<ScannerData> Scanner::asScannerData(std::unique_ptr<DeviceData> data)
 {
-    // Down-cast the definition data to ScannerData; a plain DeviceData is wrapped to fill in the scanner fields.
-    auto* const                  raw = data.release();
-    std::unique_ptr<ScannerData> sdata(dynamic_cast<ScannerData*>(raw));
-    if (!sdata) {
-        sdata = std::make_unique<ScannerData>();
-        if (raw) {
-            sdata->takeBaseFrom(std::move(*raw));
-            delete raw;
-        }
+    // A null definition means "leave the device uninitialized" (Device::init's contract); it must reach initDevice()
+    // as null instead of being wrapped into an empty definition that initDevice() would reject as having no base link.
+    if (!data) {
+        return nullptr;
     }
+    // Down-cast the definition data to ScannerData; a plain DeviceData is wrapped to fill in the scanner fields.
+    if (auto* const scanner = dynamic_cast<ScannerData*>(data.get())) {
+        data.release();
+        return std::unique_ptr<ScannerData>(scanner);
+    }
+    auto sdata = std::make_unique<ScannerData>();
+    sdata->takeBaseFrom(std::move(*data));
     return sdata;
 }
 

@@ -505,6 +505,20 @@ TEST(WorkcellIOTest, TwoDifferentDefinitionsWriteTwoPackages)
     ASSERT_TRUE(package.isFile(std::filesystem::path(u8"devices/robot2.rsdev")));
 }
 
+TEST(WorkcellIOTest, AnUnnamedObjectIsRefusedInsteadOfLost)
+{
+    Workcell cell;
+
+    // The workcell model accepts an unnamed object; the workcell format names every <obj>, and its parser refuses an
+    // empty name. Writing the object would therefore produce a package that cannot be loaded back.
+    auto* const added = cell.addObject(std::make_unique<RigidObject>(vn::String()));
+    ASSERT_NE(added, nullptr);
+
+    vn::io::ZipArchive package;
+    WorkcellIO          io;
+    EXPECT_THROW(io.savePkg(cell, package), std::runtime_error);
+}
+
 TEST(WorkcellIOTest, AnUnnamedMountFrameIsRefusedInsteadOfLost)
 {
     Workcell cell;

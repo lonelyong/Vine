@@ -12,8 +12,9 @@ VN_ROBOTICS_KINEMATICS_NS_BEGIN
  * Walks the frame tree from the end frame up to the base frame, collecting
  * every frame with degrees of freedom (the joints) and deriving the per-dof
  * motion data (types, bounds, velocity/acceleration limits) from the joint
- * DofInfos. Picks an IK solver at construction: Pieper when the chain is a
- * supported 6-DOF spherical-wrist robot, Jacobian (iterative) otherwise.
+ * DofInfos. Starts with the iterative (Jacobian) solver; setIKSolverType()
+ * selects the analytic Pieper solver for a supported 6-DOF spherical-wrist
+ * chain (MotionDevice::init() applies a definition's recorded preference).
  */
 class VN_ROBOTICS_CORE_API SerialKinematics : public KinematicsBase {
   public:

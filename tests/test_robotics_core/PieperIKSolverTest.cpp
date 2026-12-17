@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <random>
 #include <string>
 
@@ -28,8 +29,9 @@ static DofInfo makeRevoluteDof(double alpha, double a, double d)
     const double ca = std::cos(alpha);
     const double sa = std::sin(alpha);
 
-    // Joint axis (z-axis of the MDH frame) in local coordinates
-    dof.axis = Vec3d(0.0, -sa, ca);
+    // Joint axis is z in the dof's OWN input frame (DofInfo::axis / Joint::transform): the motion is
+    // origin * Rot_z(q), which is Rx(α)·Tx(a)·Rz(q)·Tz(d) — the local z, not the parent-frame z after Rx(α).
+    dof.axis = Vec3d(0.0, 0.0, 1.0);
 
     // Origin at θ = 0:  Rot_x(α) * Trans_x(a) * Trans_z(d)
     //   translation = [a,  -d·sinα,  d·cosα]
@@ -88,6 +90,19 @@ static Isometry3d forwardKinematics(const std::vector<DofInfo>& dofs, const doub
             return Isometry3d{};
         DHParameter dh = *dh_opt;
         T              = T * mdhToTransform(dh, /*dd=*/0.0, /*dtheta=*/q[i]);
+    }
+    return T;
+}
+
+// -----------------------------------------------------------------------------
+// Physical forward kinematics for an axis/origin chain: T = ∏ origin_i · Rot(axis_i, q_i),
+// the chain Joint::transform() and SerialKinematics build.
+// -----------------------------------------------------------------------------
+static Isometry3d forwardKinematicsAxes(const std::vector<DofInfo>& dofs, const double* q)
+{
+    Isometry3d T;
+    for (std::size_t i = 0; i < dofs.size(); ++i) {
+        T = T * dofs[i].origin * Isometry3d(Point3d(0.0, 0.0, 0.0), Quatd(q[i], dofs[i].axis));
     }
     return T;
 }
@@ -218,6 +233,33 @@ std::vector<DofInfo> makeRobot(const RobotTable& params)
 {
     std::vector<DofInfo> dofs;
     for (int i = 0; i < 6; ++i) dofs.push_back(makeRevoluteDof(params[i][0], params[i][1], params[i][2]));
+    return dofs;
+}
+
+/* The committed IRB fixture's chain (axis/origin form): plain link translations and non-z joint axes. */
+std::vector<DofInfo> makeIrbChain()
+{
+    struct LinkDef {
+        double x, y, z;
+        Vec3d  axis;
+    };
+    const LinkDef links[6] = {
+        { 0.0,   0.0, 0.0, Vec3d(0.0, 0.0, 1.0) },
+        { 150.0, 0.0, 486.0, Vec3d(0.0, 1.0, 0.0) },
+        { 0.0,   0.0, 700.0, Vec3d(0.0, 1.0, 0.0) },
+        { 0.0,   0.0, 0.0, Vec3d(1.0, 0.0, 0.0)   },
+        { 600.0, 0.0, 0.0, Vec3d(0.0, 1.0, 0.0)   },
+        { 65.0,  0.0, 0.0, Vec3d(1.0, 0.0, 0.0)   },
+    };
+
+    std::vector<DofInfo> dofs;
+    for (const LinkDef& link : links) {
+        DofInfo dof;
+        dof.type               = DofType::RevoluteJoint;
+        dof.axis               = link.axis;
+        dof.origin.translation = Point3d(link.x, link.y, link.z);
+        dofs.push_back(dof);
+    }
     return dofs;
 }
 
@@ -354,12 +396,6 @@ TEST(PieperRobotClass, UnsupportedRobotsAreRejected)
     // A solver is only valid if the robot satisfies every documented precondition;
     // otherwise isValid() must report false (and not merely produce no solutions).
     const std::vector<RobotTable> unsupported = {
-        // a₃ ≠ 0 → not a spherical wrist
-        [] {
-            RobotTable p = baseRobot();
-            p[3][1]      = 0.1;
-            return p;
-        }(),
         // d₅ ≠ 0 → the wrist axes do not meet at a single point
         [] {
             RobotTable p = baseRobot();
@@ -453,14 +489,38 @@ TEST(PieperRobotClass, TooFewDofsIsRejectedAndSafeToSolve)
     EXPECT_TRUE(solutions.empty());
 }
 
-TEST(PieperRobotClass, NonMdhOriginIsRejected)
+TEST(PieperRobotClass, CoaxialConsecutiveJointsAreRejected)
 {
-    std::vector<DofInfo> dofs;
-    for (int i = 0; i < 6; ++i) dofs.push_back(makeRevoluteDof(0.0, 0.0, 0.0));
-    dofs[2].origin = Isometry3d(Point3d(0.3, 0.4, 0.5), Quatd(0.3, 0.2, 0.1, 0.9).normalized());
+    // Two consecutive joints on the same axis leave only five effective degrees of freedom: no MDH model exists,
+    // so the analytic solver reports itself invalid instead of solving a different robot.
+    std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    dofs[2].origin            = Isometry3d{};
 
     const PieperIKSolver solver(dofs);
     EXPECT_FALSE(solver.isValid());
+
+    const double    q[6] = { 0.1, -0.2, 0.3, 0.4, -0.5, 0.6 };
+    std::vector<Q> solutions;
+    EXPECT_FALSE(solver.solve(forwardKinematicsAxes(dofs, q), solutions));
+    EXPECT_TRUE(solutions.empty());
+}
+
+TEST(PieperRobotClass, NonFiniteChainDataIsRejected)
+{
+    std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    dofs[2].axis             = Vec3d(std::numeric_limits<double>::quiet_NaN(), 0.0, 1.0);
+
+    const PieperIKSolver solver(dofs);
+    EXPECT_FALSE(solver.isValid());
+    std::vector<Q> solutions;
+    EXPECT_FALSE(solver.solve(Isometry3d{}, solutions));
+    EXPECT_TRUE(solutions.empty());
+
+    dofs           = makeRobot(baseRobot());
+    dofs[3].origin = Isometry3d(Point3d(std::numeric_limits<double>::infinity(), 0.0, 0.0), Quatd{});
+
+    const PieperIKSolver originWithInfinity(dofs);
+    EXPECT_FALSE(originWithInfinity.isValid());
 }
 
 TEST(PieperRobotClass, SolutionsRespectJointLimits)
@@ -488,8 +548,8 @@ TEST(PieperRobotClass, SolutionsRespectJointLimits)
         ASSERT_TRUE(solver.solve(target, solutions)) << "sample " << s;
 
         for (const Q& sol : solutions) {
-            for (int i = 0; i < 6; ++i) EXPECT_GE(sol[i], -1.0 - 1e-6) << "sample " << s;
-            for (int i = 0; i < 6; ++i) EXPECT_LE(sol[i], 1.0 + 1e-6) << "sample " << s;
+            for (int i = 0; i < 6; ++i) EXPECT_GE(sol[i], -1.0) << "sample " << s;
+            for (int i = 0; i < 6; ++i) EXPECT_LE(sol[i], 1.0) << "sample " << s;
         }
     }
 }
@@ -578,8 +638,8 @@ TEST(PieperRobotClass, JointLimitCheckingCanBeDisabled)
     solver.solve(target, solutions);
     for (const Q& sol : solutions)
         for (int i = 0; i < 6; ++i) {
-            EXPECT_GE(sol[i], -1.0 - 1e-6);
-            EXPECT_LE(sol[i], 1.0 + 1e-6);
+            EXPECT_GE(sol[i], -1.0);
+            EXPECT_LE(sol[i], 1.0);
         }
     EXPECT_FALSE(containsConfiguration(solutions, q_out));
 
@@ -589,6 +649,30 @@ TEST(PieperRobotClass, JointLimitCheckingCanBeDisabled)
     solutions.clear();
     ASSERT_TRUE(solver.solve(target, solutions));
     EXPECT_TRUE(containsConfiguration(solutions, q_out));
+}
+
+TEST(PieperSeed, WrongSizeSeedIsIgnored)
+{
+    // The solver contract is that a seed whose size differs from dof() is ignored (the default zero seed is
+    // used), the same rule the iterative solver applies; a partial vector must not seed only its first entries.
+    const std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    PieperIKSolver             solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double     q_known[6] = { 0.3, -0.5, 1.2, 0.7, -0.4, 0.6 };
+    const Isometry3d target     = forwardKinematics(dofs, q_known);
+
+    std::vector<Q> zero_seeded;
+    ASSERT_TRUE(solver.solve(target, zero_seeded));
+    std::vector<Q> partial_seed;
+    ASSERT_TRUE(solver.solve(target, partial_seed, Q{ 1.0, 2.0 }));
+
+    ASSERT_EQ(zero_seeded.size(), partial_seed.size());
+    for (std::size_t s = 0; s < zero_seeded.size(); ++s) {
+        for (int i = 0; i < 6; ++i) {
+            EXPECT_NEAR(zero_seeded[s][i], partial_seed[s][i], 1e-9) << "solution " << s << " joint " << i;
+        }
+    }
 }
 
 TEST(PieperSeed, SolutionsSortedByDistanceFromSeed)
@@ -747,6 +831,7 @@ TEST(PieperCompliantConfigurations, LinkParameterVariations)
         { "alpha0=180", 0, 0, PI      },
         { "a1=0",       1, 1, 0.0     },
         { "a2=-1.0",    2, 1, -1.0    },
+        { "a3=0.2",     3, 1, 0.2     },
         { "d2=0.15",    1, 2, 0.15    },
         { "d3=0.2",     2, 2, 0.2     },
         { "d4=0.1",     3, 2, 0.1     },
@@ -883,4 +968,241 @@ TEST(PieperSingularConfigurations, SpecialJointConfigurations)
                         checkTarget(dofs, solver, qv, !singular, context);
                     }
     }
+}
+
+TEST(PieperRobotClass, NominalThetaOffsetIsRemovedFromTheReturnedQ)
+{
+    for (int joint = 0; joint < 6; ++joint) {
+        std::vector<DofInfo> dofs = makeRobot(baseRobot());
+        auto                 dh   = *tryMdhFromTransform(dofs[joint].origin);
+        dh.theta                  = 0.3 * static_cast<double>(joint + 1);
+        dofs[joint].origin        = mdhToTransform(dh, 0.0, 0.0);
+
+        PieperIKSolver solver(dofs);
+        ASSERT_TRUE(solver.isValid()) << "joint " << joint;
+
+        std::mt19937_64                        rng(7300u + static_cast<unsigned>(joint));
+        std::uniform_real_distribution<double> angle(-PI, PI);
+        for (int s = 0; s < 40; ++s) {
+            double q[6];
+            for (int i = 0; i < 6; ++i) q[i] = angle(rng);
+            checkTarget(dofs, solver, q, true, "theta offset joint " + std::to_string(joint) + " sample " + std::to_string(s));
+        }
+    }
+}
+
+TEST(PieperRobotClass, JointAxisIsReadInTheJointsOwnFrame)
+{
+    // Rotating joint 2's frame about x and compensating the next origin leaves the physical robot unchanged, but
+    // the stored axis becomes y; the chain is still a Pieper robot and must be accepted.
+    std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    const Quatd          g(PI_HALF, Vec3d(1.0, 0.0, 0.0));
+    dofs[2].origin = dofs[2].origin * Isometry3d(Point3d(0.0, 0.0, 0.0), g);
+    dofs[2].axis   = g.conj() * Vec3d(0.0, 0.0, 1.0);
+    dofs[3].origin = Isometry3d(Point3d(0.0, 0.0, 0.0), g.conj()) * dofs[3].origin;
+
+    PieperIKSolver solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+    EXPECT_NEAR(dofs[2].axis.x, 0.0, 1e-12);
+    EXPECT_NEAR(dofs[2].axis.y, 1.0, 1e-12);
+
+    const double     q[6]   = { 0.3, -0.5, 1.2, 0.7, -0.4, 0.6 };
+    const Isometry3d target = forwardKinematicsAxes(dofs, q);
+    std::vector<Q>   solutions;
+    ASSERT_TRUE(solver.solve(target, solutions));
+    EXPECT_TRUE(containsConfiguration(solutions, q, 1e-4));
+}
+
+TEST(PieperRobotClass, NegativeZAxisSolvesTheSameCommandedConfiguration)
+{
+    std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    dofs[4].axis              = Vec3d(0.0, 0.0, -1.0);
+    PieperIKSolver solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double q[6] = { 0.3, -0.5, 1.2, 0.7, -0.4, 0.6 };
+    Isometry3d   target;
+    for (int i = 0; i < 6; ++i) {
+        target = target * dofs[i].origin * Isometry3d(Point3d(0, 0, 0), Quatd(q[i], dofs[i].axis));
+    }
+
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions));
+    EXPECT_TRUE(containsConfiguration(solutions, q, 1e-4));
+    for (const Q& sol : solutions) {
+        double q_sol[6];
+        for (int i = 0; i < 6; ++i) q_sol[i] = sol[i];
+        Isometry3d T;
+        for (int i = 0; i < 6; ++i) {
+            T = T * dofs[i].origin * Isometry3d(Point3d(0, 0, 0), Quatd(q_sol[i], dofs[i].axis));
+        }
+        EXPECT_LT((T.translation.asVector() - target.translation.asVector()).length(), 1e-4);
+        const Quatd q_diff = (T.rotation * target.rotation.conj()).normalized();
+        EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4);
+    }
+}
+
+TEST(PieperRobotClass, FoldedWristClampsSeedAndStillReproducesTheTarget)
+{
+    std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    for (DofInfo& d : dofs) {
+        d.lower = -1.0;
+        d.upper = 1.0;
+    }
+    PieperIKSolver solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double     q[6]   = { 0.4, -0.6, 0.8, 0.5, 0.0, 0.7 };
+    const Isometry3d target = forwardKinematics(dofs, q);
+    // θ₄ is unobservable at the folded wrist, and the seed leaves its bounds: the solver must clamp the seed and
+    // still find a (θ₄, θ₆) pair that reproduces the target.
+    const Q          seed{ 0.0, 0.0, 0.0, 2.5, 0.0, 0.0 };
+
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions, seed));
+    ASSERT_FALSE(solutions.empty());
+    for (const Q& sol : solutions) {
+        for (int i = 0; i < 6; ++i) {
+            EXPECT_GE(sol[i], -1.0);
+            EXPECT_LE(sol[i], 1.0);
+        }
+        double q_sol[6];
+        for (int i = 0; i < 6; ++i) q_sol[i] = sol[i];
+        const Isometry3d T = forwardKinematics(dofs, q_sol);
+        EXPECT_LT((T.translation.asVector() - target.translation.asVector()).length(), 1e-4);
+        const Quatd q_diff = (T.rotation * target.rotation.conj()).normalized();
+        EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4);
+    }
+}
+
+TEST(PieperRobotClass, ReturnedSolutionIsWithinTheStatedLimitAtTheBoundary)
+{
+    std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    dofs[2].lower             = -3.0;
+    dofs[2].upper             = PI - 5e-7;
+    PieperIKSolver solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double     q[6]   = { 0.3, -0.5, PI, 0.7, -0.4, 0.6 };
+    const Isometry3d target = forwardKinematics(dofs, q);
+
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions));
+    ASSERT_FALSE(solutions.empty());
+    for (const Q& sol : solutions) {
+        EXPECT_GE(sol[2], dofs[2].lower);
+        EXPECT_LE(sol[2], dofs[2].upper);
+    }
+}
+
+TEST(PieperRobotClass, AxisAndTranslationChainIsConvertedToMdh)
+{
+    // The committed IRB fixture's chain: six revolute axes (z, y, y, x, y, x) with plain link translations and no
+    // MDH-form origin per joint. The converted MDH chain must be solvable and recover the generating configuration.
+    const std::vector<DofInfo> dofs = makeIrbChain();
+
+    PieperIKSolver solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    std::mt19937_64                        rng(1024u);
+    std::uniform_real_distribution<double> angle(-PI, PI);
+    for (int s = 0; s < 80; ++s) {
+        double q[6];
+        for (double& value : q) value = angle(rng);
+        const Isometry3d target = forwardKinematicsAxes(dofs, q);
+
+        std::vector<Q> solutions;
+        ASSERT_TRUE(solver.solve(target, solutions)) << "sample " << s;
+        ASSERT_LE(solutions.size(), 8u);
+        for (const Q& sol : solutions) {
+            double q_sol[6];
+            for (int i = 0; i < 6; ++i) q_sol[i] = sol[i];
+            const Isometry3d T = forwardKinematicsAxes(dofs, q_sol);
+            EXPECT_LT((T.translation.asVector() - target.translation.asVector()).length(), 1e-4) << "sample " << s;
+            const Quatd q_diff = (T.rotation * target.rotation.conj()).normalized();
+            EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4) << "sample " << s;
+        }
+        EXPECT_TRUE(containsConfiguration(solutions, q, 1e-4)) << "generating configuration missing: " << s;
+    }
+}
+
+TEST(PieperRobotClass, ReorientedJointFramesDescribeTheSameRobot)
+{
+    // Change every joint's input frame by a fixed rotation: Oᵢ' = Gᵢ₋₁⁻¹·Oᵢ·Gᵢ and axisᵢ' = Gᵢ⁻¹·z (G₋₁ = G₅ = I).
+    // The physical chain is unchanged, so the solver must accept the re-expressed axes and solve the same poses.
+    const std::vector<DofInfo> original = makeRobot(baseRobot());
+    const std::array<Quatd, 6> frame    = {
+        Quatd(0.3, Vec3d(1.0, 2.0, 3.0).normalized()),
+        Quatd(PI_HALF, Vec3d(1.0, 0.0, 0.0)),
+        Quatd(-PI_HALF, Vec3d(0.0, 0.0, 1.0)),
+        Quatd(0.7, Vec3d(0.0, 1.0, 0.0)),
+        Quatd(PI_HALF, Vec3d(1.0, 0.0, 0.0)),
+        Quatd{},
+    };
+
+    std::vector<DofInfo> rotated = original;
+    for (std::size_t i = 0; i < 6; ++i) {
+        const Quatd prev  = (i == 0) ? Quatd{} : frame[i - 1];
+        rotated[i].origin = Isometry3d(Point3d(0.0, 0.0, 0.0), prev.conj()) * original[i].origin
+                            * Isometry3d(Point3d(0.0, 0.0, 0.0), frame[i]);
+        rotated[i].axis = frame[i].conj() * Vec3d(0.0, 0.0, 1.0);
+    }
+
+    PieperIKSolver solver(rotated);
+    ASSERT_TRUE(solver.isValid());
+    ASSERT_GT(std::abs(rotated[1].axis.y), 0.9) << "the re-expressed chain must really carry non-z axes";
+
+    std::mt19937_64                        rng(2048u);
+    std::uniform_real_distribution<double> angle(-PI, PI);
+    for (int s = 0; s < 80; ++s) {
+        double q[6];
+        for (double& value : q) value = angle(rng);
+        const Isometry3d target = forwardKinematicsAxes(rotated, q);
+
+        std::vector<Q> solutions;
+        ASSERT_TRUE(solver.solve(target, solutions)) << "sample " << s;
+        for (const Q& sol : solutions) {
+            double q_sol[6];
+            for (int i = 0; i < 6; ++i) q_sol[i] = sol[i];
+            const Isometry3d T = forwardKinematicsAxes(rotated, q_sol);
+            EXPECT_LT((T.translation.asVector() - target.translation.asVector()).length(), 1e-4) << "sample " << s;
+            const Quatd q_diff = (T.rotation * target.rotation.conj()).normalized();
+            EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4) << "sample " << s;
+        }
+        EXPECT_TRUE(containsConfiguration(solutions, q, 1e-4)) << "generating configuration missing: " << s;
+    }
+}
+
+TEST(PieperRobotClass, SolutionValuesAreTheRepresentativesNearestTheSeed)
+{
+    // The converted MDH table has ±π angle offsets on some rows; a solved value must still come back as the
+    // whole-turn representative nearest the seed instead of one full turn away.
+    const std::vector<DofInfo> dofs = makeIrbChain();
+    PieperIKSolver             solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double     q[6]   = { 0.05, -0.03, 0.02, -0.02, 0.04, 0.06 };
+    const Isometry3d target = forwardKinematicsAxes(dofs, q);
+
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions, Q{ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }));
+    ASSERT_FALSE(solutions.empty());
+
+    bool found = false;
+    for (const Q& sol : solutions) {
+        bool same = true;
+        for (int i = 0; i < 6; ++i) {
+            if (std::abs(normalizeAngle(sol[i] - q[i])) > 1e-4) {
+                same = false;
+                break;
+            }
+        }
+        if (same) {
+            found = true;
+            for (int i = 0; i < 6; ++i) {
+                EXPECT_NEAR(sol[i], q[i], 1e-4) << "joint " << i;
+            }
+        }
+    }
+    EXPECT_TRUE(found) << "the generating configuration was not returned";
 }

@@ -18,7 +18,8 @@ struct DofInfo {
     DofType type = DofType::RevoluteJoint;
     /// Fixed transform from the parent frame to this dof's input frame.
     math::Isometry3d origin;
-    /// Motion axis in the dof's input frame.
+    /// Motion axis in the dof's input frame; a unit vector (the IK solvers normalize defensively, Joint::transform
+    /// relies on it for prismatic translation too).
     math::Vec3d axis;
     /// Lower bound in the variable's own unit (radians for a revolute dof, the in-memory length unit - millimetres - for
     /// a prismatic one), with isBounded(); the default pair (0, 0) means the joint is unbounded.

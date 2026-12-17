@@ -421,9 +421,13 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
     /**
      * @brief Returns the device's joint values from a scene state.
      *
+     * @details
+     * - One value per degree of freedom (a fixed joint owns no slot). A joint whose frame the state did not register
+     *   (for example a state never set up for this tree, or one set up on a middle frame that registers only its
+     *   subtree) keeps its slot and reads zero, so a missing joint never shifts the ones after it.
+     *
      * @param state The scene state.
-     * @return The joint values, empty when the device is not registered in
-     *         the state.
+     * @return The joint values, one per dof; empty when the device has no degree of freedom.
      */
     kinematics::Q getQ(const kinematics::State& state) const;
 
@@ -437,8 +441,8 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
      * @param q The joint values; its size must match the device dof.
      * @param state The scene state to write into.
      * @throws std::logic_error when the device is not initialized (it has no joint to write).
-     * @throws std::invalid_argument when q.size() differs from the device
-     *         dof.
+     * @throws std::invalid_argument when q.size() differs from the device dof, or the state did not register one of
+     *         the device's joints.
      */
     void setQ(const kinematics::Q& q, kinematics::State& state);
 
@@ -457,13 +461,18 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
     void initDevice(std::unique_ptr<DeviceData> data);
 
     /**
-     * @brief Sets the device kind.
+     * @brief Sets the kind a subclass identity names.
      *
-     * @param kind The new kind.
+     * @details
+     * - This is the kind that stands when a definition names none (`DeviceData::kind == Other`), including after
+     *   re-initializing with such a definition; a definition that names a kind overrides it for that init.
+     *
+     * @param kind The kind.
      */
     void setDeviceKind(DeviceKind kind)
     {
-        device_kind_ = kind;
+        default_device_kind_ = kind;
+        device_kind_         = kind;
     }
 
     /**
@@ -484,6 +493,8 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
     }
 
   private:
+    /// The kind the subclass names (Other unless setDeviceKind() set it); a definition without a kind keeps it.
+    DeviceKind                              default_device_kind_{ DeviceKind::Other };
     DeviceKind                              device_kind_{ DeviceKind::Other };
     std::filesystem::path                   file_path_;
     std::unique_ptr<DeviceData>             owned_data_;
