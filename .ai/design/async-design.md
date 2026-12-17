@@ -181,8 +181,9 @@ answer is a private allocation-free path inside `ThreadPoolScheduler`, not a sec
   became `false`, indistinguishable from an empty queue.
 - Returning the value instead of assigning into a caller-provided sink narrows the requirement to what `pop()` already needs - `T`
   move-constructible - and drops the move-assignment and default-construction the out-parameter form implied.
-- A throwing move still propagates; the item has left the queue by then, and `pop()` reports the same thing as the task's error. Nothing
-  can make a throwing move safe, so the rule is only that the failure is never disguised as “there was nothing there”.
+- A throwing move still propagates, and `pop()` reports the same failure as the task's error; whether the element is left in the queue
+  (partially moved from) or destroyed with the returned optional depends on where the throw happens (§6.7). Nothing can make a throwing
+  move safe, so the rule is only that the failure is never disguised as “there was nothing there”.
 
 Serves G4 (return value, requirement and failure mode agree) and G6 (the `try*` form of a suspending operation means the same thing on
 both sides of the queue).
@@ -274,7 +275,7 @@ The 2026-12-16 structural pass removed duplicated implementations of the module'
 
 - **One intrusive waiter queue.** `detail::WaiterQueue<Node>` / `detail::WaiterLink<Node>` (`detail/WaiterQueue.hpp`) is the doubly-linked FIFO queue shared by `AsyncManualResetEvent`, `AsyncConditionVariable`, `AsyncMutex`, `AsyncSemaphore` and both waiter lists of `AsyncReaderWriterLock`; the 2026-12-17 pass moved `SharedTask`, `TaskCompletionSource` and `AsyncQueue` onto it as well, so every waiter list in the module is intrusive (`2.14`). The link rule (detaching the old head from its successor so a later unlink cannot write through a freed frame) lives in one `unlink`, and a node is by contract queued when unlinked (an assert, not a silent "not in the queue" return). tokio's sync primitives share one intrusive list the same way. `QueuePushAwaiter::await_suspend` drops the unreachable `capacity == 0` arm because `await_ready()` already returned true for an unbounded queue.
 - **One admission predicate per primitive.** `AsyncMutex::tryAcquireLocked`, `AsyncSemaphore::tryAcquireLocked` and `AsyncReaderWriterLock::tryAcquireReaderLocked` / `tryAcquireWriterLocked` hold the condition used by both the non-suspending `try*` call and `await_suspend`, so a permitted waiter cannot diverge between the two paths.
-- **One finalizer hand-off and one finish phase.** `detail::leaveFinalSuspend` holds the final_suspend protocol (clear the debug flag, release-decrement `finalizing`, last finalizer hands the driver back) for both child types; `detail::finishComposition` holds the StopAndWait wait, the finalizer drain and the cancellation throw for all four drivers. `dequeueReader` returns a `WakeBatch` instead of a bool plus an out-parameter: an empty batch is the no-wake answer `resume()` already ignores. The shared finish coroutine costs one frame per composition (G10): a `Destroy` composition pays one it did not pay before, `StopAndWait` pays the frame `waitForChildren` already cost.
+- **One finalizer hand-off and one finish phase.** `detail::leaveFinalSuspend` holds the final_suspend protocol (clear the debug flag, release-decrement `finalizing`, last finalizer hands the driver back) for both child types; `detail::finishComposition` holds the StopAndWait wait, the finalizer drain and the outcome report (cancellation first, then the first child failure) for all four drivers (2.16). `dequeueReader` returns a `WakeBatch` instead of a bool plus an out-parameter: an empty batch is the no-wake answer `resume()` already ignores. The shared finish coroutine costs one frame per composition (G10): a `Destroy` composition pays one it did not pay before, `StopAndWait` pays the frame `waitForChildren` already cost.
 - **One blocking drive.** `detail::driveBlocking(task, wait)` is the body of both `Task::result()` and `runToCompletion()`; only the wait callback differs (block on the `WaitEvent`, or pump between slices).
 - **One completion surface per source.** `detail::TaskCompletionSourceBase<T>` holds the state, the exception setters and `task()`; `TaskCompletionSource<T>` and `TaskCompletionSource<void>` add only `setResult()` / `trySetResult()`, and the throwing setter delegates to the try one - the same split as .NET `TaskCompletionSource<T>.SetResult`, which throws `InvalidOperationException` only when `TrySetResult` returned false.
 - **A token wrapper is not a coroutine.** `withStopToken()` writes the task's environment and returns the task itself; a lazy task is still un-started, so no forwarding frame is needed (the same rule `whenAll(std::vector<AnyTask>)` states).
@@ -355,6 +356,42 @@ The follow-up 2026-12-17 pass closes the naming rows the earlier passes left ope
 Serves G1 (one fact, one field; one awaiter vocabulary), G4 (names state what the member records), G6 (all four
 explicit-options forms prepend the options) and G12 (shared machinery names its owner). No recurring cost; the only
 breaking change is the options overload's parameter order (§9.3).
+
+### 2.16 One truth per fact: stale notes, missing checks and an outcome in one place
+
+The third 2026-12-17 pass closes the places where a header, a comment or an invariant disagreed with the code:
+
+- **The timer wait is over when `await_resume` runs.** `SleepAwaiter::await_resume()` clears `scheduled_` before it
+  returns or throws: the timer already claimed the node (or `schedule()` never armed it), so `~SleepAwaiter` no longer
+  calls `TimerService::abandon()` on a settled node and a completed sleep stops taking the process-wide timer mutex on
+  destruction. The flag's note states that meaning now.
+- **The lifetime invariants are checked where the violation becomes observable.** `AsyncSemaphore` and
+  `AsyncReaderWriterLock` assert their destruction precondition in debug builds exactly as `AsyncMutex` and
+  `AsyncManualResetEvent` do (destroying a primitive with waiters queued is a lifetime violation), and
+  `AsyncSemaphore`'s constructor asserts the non-negative initial count `std::counting_semaphore` requires (a negative
+  count would park every acquirer until enough permits had paid off the debt).
+- **A waiter's destructor takes its lock only when it has something to withdraw.** `AsyncManualResetEvent::Awaiter` and
+  `ConditionVariableAwaiter` now check `queued_` before locking, like the lock, shared-task, completion-source and queue
+  awaiters; the inline (already-set / already-notified) path drops a mutex acquisition per await.
+- **`finishComposition` is the one place a composition reports its outcome.** It rethrows `first_exception` after the
+  cancellation throw, so all four drivers stop carrying their own three-line copy of the rethrow and the precedence
+  (cancellation, then the first child failure) is stated once. The vector `whenAll` driver also asserts its result slots
+  are filled before moving out, matching the tuple driver.
+- **Stale notes and doc contradictions corrected.** `AsyncReaderWriterLock`'s invariant list named removed link fields
+  (`writers_head_`, `readers_head_`, ...) and `AsyncSemaphore::release`'s note named `head_ == nullptr`; both now name the
+  current fields (`writer_waiters_`, `waiting_readers_`, `granted_`, `tryAcquireLocked`). `AsyncQueue::tryPop` no longer
+  claims the element "has left the queue" on a throwing move (it may still be there, moved from - §6.7 was already
+  right); `Scope::join`'s note no longer claims cancellation "never leaves the internal event armed" (a deferred wake can
+  arm it; the next `join()` re-arms before parking); `SharedTask::isReady()`'s note no longer mentions `result()` for a
+  void task, which has none.
+- **`resumeOn()` carries `[[nodiscard]]` like `schedule()`**, because discarding the returned awaitable skips the hop.
+  `Task::result()` and `runToCompletion()` deliberately do not: their result is a blocking wait's value, and the suite's
+  `EXPECT_THROW(task.result(), ...)` cases (or a caller that only waits) discard it legitimately - the `[[nodiscard]]`
+  rule asks for a fact the caller must handle, not for a pointless-value marker (§7 D15).
+
+Serves G1 (one place decides the outcome), G4 (the signatures and notes state the real contract), G6 (every primitive
+checks its lifetime the same way) and G11 (a violated invariant fails where it becomes observable). No recurring cost:
+the two new checks are debug-only asserts and the destructor guard removes a lock from the inline path.
 
 ## 3. Features
 
@@ -587,6 +624,7 @@ breaking change is the options overload's parameter order (§9.3).
 | D11 | rejecting `co_await` on an rvalue `SharedTask` (`operator co_await() const&& = delete`) | it would forbid the safe forms (`auto v = co_await sharedTask(t);` copies the value) to prevent the unsafe one (`const T& v = co_await sharedTask(t);`). G8: a lifetime requirement (R8) is the narrower cost. | — |
 | D12 | a `bool tryEnqueue` sibling next to `enqueue` | G1: it gave “refused” a second spelling, and its only consumer (`ThreadPoolScheduler::await_suspend`) turned it straight back into `std::logic_error` - so the pair read as throw/nothrow while neither was true. The per-hop cost the single entry point pays instead is stated in §2.7. | — || D13 | a wake pool that keeps user code off the timer thread | `G8`: it would add a second pool and re-establish the single-thread ordering `wakeAll` relies on, for two callers whose continuations are a short loop. The rule is stated on `sleepFor` instead (2.10's neighbour). | — |
 | D14 | letting `Destroy` free a child the way tokio drops a future | `G10`: a dropped future is one nothing else polls, while here another thread may be executing the frame and freeing it is undefined. 2.10 frees what is suspended and lets the rest finish. | — |
+| D15 | `[[nodiscard]]` on `Task::result()` / `runToCompletion()` | `G4`: discarding a blocking wait's value is pointless code a reviewer sees, not an unhandled fact (the suite's `EXPECT_THROW(task.result(), ...)` cases discard it legitimately); `resumeOn()` keeps the marker because a discarded awaitable means the hop never happened. | — |
 ## 8. Tests and Acceptance
 
 | # | Criterion | Test case / command |
@@ -627,7 +665,7 @@ Tasks, combinators, primitives and schedulers are in place; the cancellation pol
 - `Generator` yields `const T&` only, so a generator of move-only values cannot hand ownership out (`std::generator`
   yields `T&&` for such a `T`). It waits for a consumer.
 - The composition wake-up frame-access rule (§2.6, §6.4) and the granted-reader hand-off (§6.5) are covered by T12 and the
-  `WhenLifetimeTest` cases; both were fixed in the 2026-12-16 pass. The naming and layout passes of 2026-12-17 are 2.14 and 2.15.
+  `WhenLifetimeTest` cases; both were fixed in the 2026-12-16 pass. The naming and layout passes of 2026-12-17 are 2.14, 2.15 and 2.16.
 
 ### 9.3 Compatibility and Migration
 

@@ -294,9 +294,10 @@ struct CompositionState {
 };
 
 /**
- * @brief State of a whenAll/whenAny over void or erased tasks.
+ * @brief Composition state of the void drivers and the slot-based whenAll drivers.
  *
- * Adds the completion mode and the erased-task completion flags to the shared base.
+ * Adds the completion mode and the per-outcome flags (first exception recorded, first child finished) to the
+ * shared base; a typed result lives in the driver's slot, not here.
  */
 struct WhenState : CompositionState {
     std::atomic<bool> exception_recorded{ false };
@@ -305,7 +306,7 @@ struct WhenState : CompositionState {
 };
 
 /**
- * @brief Waits for the children a composition is done with, drains their finalizers and reports cancellation.
+ * @brief Waits for the children a composition is done with, drains their finalizers and reports the outcome.
  *
  * @details
  * - Under StopAndWait the survivors are asked to stop and this waits until every child has
@@ -313,10 +314,12 @@ struct WhenState : CompositionState {
  * - The driver may destroy its children only while they are suspended. A child that reached
  *   final_suspend and is still inside await_suspend is not suspended yet, so this waits for
  *   `finalizing` to reach zero after publishing `waiting_for_finalizers` (see CompositionState).
- * - Throws TaskCancelledException when the composition's cancellation token stopped the wait.
+ * - Reports the outcome in one order for all four drivers: cancellation first (TaskCancelledException),
+ *   then the first child failure recorded in `first_exception`; returning normally means every child
+ *   succeeded. That is why the drivers do not rethrow the exception themselves.
  *
  * @param state Composition state to settle.
- * @return A task completing once the children may be destroyed and cancellation is reported.
+ * @return A task completing once the children may be destroyed and the outcome has been reported.
  */
 template <typename State>
 Task<void> finishComposition(std::shared_ptr<State> state)
@@ -340,6 +343,9 @@ Task<void> finishComposition(std::shared_ptr<State> state)
 
     if (state->cancelled) {
         throw TaskCancelledException{};
+    }
+    if (state->first_exception) {
+        std::rethrow_exception(state->first_exception);
     }
 }
 
@@ -599,10 +605,6 @@ inline Task<void> whenDriver(WhenMode mode, std::vector<AnyTask> tasks, Cancella
 
     co_await ParkAwaiter<WhenState>{ state };
     co_await finishComposition(state);
-
-    if (state->first_exception) {
-        std::rethrow_exception(state->first_exception);
-    }
 }
 
 /**
@@ -713,10 +715,6 @@ Task<std::tuple<Ts...>> whenAllDriver(CancellationToken token, CancelPolicy poli
 
     co_await ParkAwaiter<WhenState>{ state };
     co_await finishComposition(state);
-
-    if (state->first_exception) {
-        std::rethrow_exception(state->first_exception);
-    }
 
     assert(std::apply([](const auto&... slot) { return (... && slot.has_value()); }, results));
     co_return std::apply([](auto&... slot) { return std::tuple<Ts...>{ std::move(*slot)... }; }, results);
@@ -962,13 +960,11 @@ Task<std::vector<T>> whenAllVectorDriver(CancellationToken token, CancelPolicy p
     co_await ParkAwaiter<WhenState>{ state };
     co_await finishComposition(state);
 
-    if (state->first_exception) {
-        std::rethrow_exception(state->first_exception);
-    }
-
     std::vector<T> out;
     out.reserve(count);
     for (auto& slot : results) {
+        // The slot-filled invariant finishComposition's return guarantees; the tuple driver asserts it above its fold.
+        assert(slot.has_value());
         out.push_back(std::move(*slot));
     }
     co_return out;
@@ -1012,10 +1008,6 @@ Task<T> whenAnyVectorDriver(CancellationToken token, CancelPolicy policy, std::v
 
     co_await ParkAwaiter<WhenAnyState<T>>{ state };
     co_await finishComposition(state);
-
-    if (state->first_exception) {
-        std::rethrow_exception(state->first_exception);
-    }
 
     co_return std::move(state->result).value();
 }

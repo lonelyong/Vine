@@ -2,6 +2,7 @@
 
 #include "async_global.hpp"
 
+#include <cassert>
 #include <coroutine>
 #include <cstddef>
 #include <mutex>
@@ -28,12 +29,21 @@ class AsyncSemaphore {
   public:
     explicit AsyncSemaphore(std::ptrdiff_t count = 0) noexcept
       : count_(count)
-    {}
+    {
+        // std::counting_semaphore's precondition: a negative initial count would leave the
+        // semaphore in debt and park every acquirer until enough permits had been released.
+        assert(count >= 0);
+    }
 
     AsyncSemaphore(const AsyncSemaphore&)            = delete;
     AsyncSemaphore& operator=(const AsyncSemaphore&) = delete;
 
-    ~AsyncSemaphore() = default;
+    ~AsyncSemaphore()
+    {
+        // Debug check: destroying a semaphore with waiters queued is a lifetime violation -
+        // their ~AcquireAwaiter would later lock a destroyed mutex_.
+        assert(waiters_.empty());
+    }
 
     /**
      * @brief Consumes a permit without suspending.
@@ -160,9 +170,10 @@ inline void AsyncSemaphore::release(std::ptrdiff_t n) noexcept
     // under the lock, so a resumed waiter whose completion destroys a still-
     // suspended sibling (e.g. a whenAny winner) never leaves a stale handle:
     // the destroyed sibling unregisters itself and is simply not popped. New
-    // acquirers queue while a waiter is parked (try_acquire and await_suspend
-    // check head_ == nullptr), so a released permit reaches the queue before a
-    // fast path can take it; permits left after the queue drains stay in count_.
+    // acquirers queue while a waiter is parked (tryAcquireLocked refuses to consume a permit
+    // while waiters_ is non-empty, and both try_acquire() and await_suspend() use it), so a
+    // released permit reaches the queue before a fast path can take it; permits left after the
+    // queue drains stay in count_.
     for (;;) {
         std::coroutine_handle<> h;
         {

@@ -2863,7 +2863,7 @@ TEST(SharedTaskTest, ResultAfterCompletion)
 {
     auto st = async::sharedTask(answer());
     EXPECT_FALSE(st.isReady());
-    sharedAwaitInt(st).result();
+    EXPECT_EQ(sharedAwaitInt(st).result(), 42);
     EXPECT_TRUE(st.isReady());
     EXPECT_EQ(st.result(), 42);
 }

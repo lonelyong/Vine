@@ -710,9 +710,11 @@ class AsyncQueue {
      *   A closed queue is not reported as an error here - tryPush refuses the same way.
      * - The item is returned rather than assigned into a caller-provided sink, so only T's move
      *   constructor is required, exactly as pop() does.
-     * - A throwing move propagates. The item has left the queue by then, which is how pop() reports
-     *   it too; the difference from a bool/out-parameter form is that the failure can never be
-     *   mistaken for "there was nothing to take".
+     * - A throwing move propagates, and the failure is never reported as nullopt: a throw from the
+     *   move out of the deque leaves the (partially moved-from) element in the queue, and a throw
+     *   on the way out destroys it with the returned optional - the same two cases pop() reports
+     *   as the task's error (design 6.7). The difference from a bool/out-parameter form is that
+     *   the failure can never be mistaken for "there was nothing to take".
      *
      * @return The item, or std::nullopt when none was available.
      */

@@ -242,8 +242,10 @@ inline bool AsyncManualResetEvent::Awaiter::await_suspend(std::coroutine_handle<
 
 inline AsyncManualResetEvent::Awaiter::~Awaiter() noexcept
 {
-    std::lock_guard lock(event_.mutex_);
+    // Only a queued waiter has a registration to withdraw; the unlocked check is the same one the
+    // lock awaiters make (the framework contract excludes a concurrent set() on a destroyed waiter).
     if (queued_) {
+        std::lock_guard lock(event_.mutex_);
         event_.waiters_.unlink(*this);
         queued_ = false;
     }

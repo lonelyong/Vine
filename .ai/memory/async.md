@@ -50,6 +50,13 @@
   `AndThen.hpp` drops `AndThenResult` for two overloads whose return type names
   `std::invoke_result_t<F, T>::value_type` (mirrors `Transform.hpp`); `TimerNode::scheduled` removed (`in_timers` is
   the one fact), `detail::deferWake` -> `detail::deferScopeWake` in `Scope.hpp` (pair of `detail::deferCompositionWake`).
+- **Review pass (2026-12-17, design 2.16)**: `SleepAwaiter::await_resume` clears `scheduled_` (no
+  `abandon()` on a settled node); `~AsyncSemaphore`/`~AsyncReaderWriterLock` assert their lifetime
+  invariant and `AsyncSemaphore(count)` asserts `count >= 0`; event/CV awaiter destructors check
+  `queued_` before locking; `finishComposition` rethrows `first_exception` (the four drivers no
+  longer do); stale `AsyncReaderWriterLock` invariant list and `AsyncSemaphore::release` note
+  corrected; `tryPop` throwing-move and `Scope::join` event-arming notes corrected; `resumeOn` is
+  `[[nodiscard]]` (`Task::result`/`runToCompletion` deliberately are not, design D15).
 
 ## The three iron rules
 

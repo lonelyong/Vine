@@ -22,6 +22,7 @@ VN_ASYNC_NS_BEGIN
  * @return An awaitable that suspends and resumes via the scheduler.
  */
 template <Scheduler S>
+[[nodiscard]]
 auto resumeOn(S& s) -> decltype(s.schedule())
 {
     return s.schedule();

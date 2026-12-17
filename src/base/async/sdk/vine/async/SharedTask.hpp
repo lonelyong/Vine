@@ -291,7 +291,8 @@ class SharedTask {
     /**
      * @brief Returns whether the source has completed.
      *
-     * @return true once result() may be called; false for an empty task.
+     * @return true once the cached outcome is available to result() (and to co_await); false
+     *         before completion and for an empty task.
      */
     [[nodiscard]]
     bool isReady() const noexcept

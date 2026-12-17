@@ -302,7 +302,9 @@ class Scope {
      * Rethrows the first exception recorded by any child. If the token is
      * cancelled while waiting, TaskCancelledException is thrown and the
      * children keep running to completion independently; a later join() waits
-     * for them normally (cancellation never leaves the internal event armed).
+     * for them normally (the next join() re-arms the event before it parks, so
+     * a deferred wake that arrived after the abandoned wait is not mistaken
+     * for completion).
      * CancelPolicy::StopAndWait replaces that abandoned wait with the scope's own stop request:
      * the children are asked to stop (they hold the scope's token) and join() stays parked until
      * the last of them has finished, then throws TaskCancelledException. An already-cancelled

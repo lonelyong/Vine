@@ -32,11 +32,12 @@ class AsyncReaderWriterLock;
  * releases on destruction.
  *
  * Internal invariants (guarded by mutex_):
- *   writer_                 => readers_ == 0
- *   readers_ > 0            => !writer_
- *   writers_head_           => new readers cannot acquire
- *   readers_head_ == nullptr => readers_tail_ == nullptr
- *   writers_head_ == nullptr => writers_tail_ == nullptr
+ *   writer_                   => readers_ == 0
+ *   readers_ > 0              => !writer_
+ *   !writer_waiters_.empty()  => new readers cannot acquire
+ *   readers_ == live holders + granted readers still queued (ReaderAwaiter::granted_)
+ *   waiting_readers_ == queued readers with granted_ == false; every such reader sits behind
+ *                       every granted reader, which stays at the front until resumed
  * Never resume a waiter while holding mutex_: the resumed coroutine may
  * immediately acquire or release this lock. Granted readers are resumed one
  * at a time (never holding a waiter pointer across a resume), so a resumed
@@ -56,6 +57,12 @@ class AsyncReaderWriterLock {
 
     AsyncReaderWriterLock(const AsyncReaderWriterLock&)            = delete;
     AsyncReaderWriterLock& operator=(const AsyncReaderWriterLock&) = delete;
+
+    ~AsyncReaderWriterLock()
+    {
+        // Debug check: destroying a lock that is held or has waiters is a lifetime violation.
+        assert(readers_ == 0 && !writer_ && reader_waiters_.empty() && writer_waiters_.empty() && waiting_readers_ == 0);
+    }
 
     /**
      * @brief Awaiter that acquires a read lock and yields an AsyncReaderGuard.

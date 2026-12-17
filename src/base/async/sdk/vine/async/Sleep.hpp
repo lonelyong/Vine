@@ -99,10 +99,13 @@ class SleepAwaiter {
     }
 
     /**
-     * @brief Throws when the sleep was cut short by cancellation.
+     * @brief Ends the wait and throws when it was cut short by cancellation.
      */
     void await_resume()
     {
+        // The wait is over - the timer claimed the node, or the wait was never armed - so the
+        // destructor has nothing left to abandon.
+        scheduled_ = false;
         if (token_.stop_requested()) {
             throw TaskCancelledException{};
         }
@@ -130,7 +133,7 @@ class SleepAwaiter {
     /// Token registration; declared after node_ so it dies before it.
     std::optional<std::stop_callback<StopRequest>> stop_callback_;
 
-    /// true once the node is in the deadline queue, i.e. only then is abandon() needed.
+    /// true while the node sits in the deadline queue: set before schedule(), cleared when schedule() refuses or await_resume() ends the wait; only then does the destructor abandon().
     bool scheduled_{ false };
 };
 

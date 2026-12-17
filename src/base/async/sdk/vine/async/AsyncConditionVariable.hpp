@@ -123,8 +123,10 @@ inline bool ConditionVariableAwaiter::await_suspend(std::coroutine_handle<> h) n
 
 inline ConditionVariableAwaiter::~ConditionVariableAwaiter() noexcept
 {
-    std::lock_guard<std::mutex> lock(state_->mutex);
+    // Only a queued waiter has a registration to withdraw; checking first keeps the inline
+    // (already notified) path from taking the state mutex.
     if (queued_) {
+        std::lock_guard<std::mutex> lock(state_->mutex);
         state_->waiters.unlink(*this);
         queued_ = false;
     }
