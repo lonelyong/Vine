@@ -1663,9 +1663,9 @@ raw_ptr<Plugin> PluginManager::load(const String& name_or_path)
         // Each hook runs inside this boot's environment: the hook reads the same stop token with
         // `co_await async::currentStopToken()`, so the framework neither passes it as a parameter nor makes the hook
         // reach for the process-wide reporting door.
-        static_cast<void>(MainThreadDispatcher::runToCompletion(async::withStopToken(context.stopToken(), plugin->preLoad(&context))));
-        static_cast<void>(MainThreadDispatcher::runToCompletion(async::withStopToken(context.stopToken(), plugin->load(&context))));
-        static_cast<void>(MainThreadDispatcher::runToCompletion(async::withStopToken(context.stopToken(), plugin->postLoad(&context))));
+        static_cast<void>(MainThreadDispatcher::runToCompletion(async::withEnvironmentToken(context.stopToken(), plugin->preLoad(&context))));
+        static_cast<void>(MainThreadDispatcher::runToCompletion(async::withEnvironmentToken(context.stopToken(), plugin->load(&context))));
+        static_cast<void>(MainThreadDispatcher::runToCompletion(async::withEnvironmentToken(context.stopToken(), plugin->postLoad(&context))));
     }
     catch (const std::exception& e) {
         VN_LOGE("Plugin '{}' threw while loading: {}", toUtf8(info->name), e.what());
@@ -2225,7 +2225,7 @@ vn::async::Task<bool> runLifecycle(const std::vector<LoadedPlugin>& created, Sta
         PluginLoadContext context(Application::current(), lp.name);
         // Each hook runs inside this boot's token (see the three phases below): `co_await currentStopToken()` reads the
         // same token as `context.stopToken()`.
-        co_await async::withStopToken(context.stopToken(), lp.plugin->preLoad(&context));
+        co_await async::withEnvironmentToken(context.stopToken(), lp.plugin->preLoad(&context));
     }
 
     std::size_t loaded_units = 0; // plugins whose load() has returned: one unit of the progress each
@@ -2238,7 +2238,7 @@ vn::async::Task<bool> runLifecycle(const std::vector<LoadedPlugin>& created, Sta
             VN_LOGI("the plugin load was cancelled; '{}' and the plugins after it are not loaded", toUtf8(lp.name));
             co_return false;
         }
-        co_await async::withStopToken(context.stopToken(), lp.plugin->load(&context));
+        co_await async::withEnvironmentToken(context.stopToken(), lp.plugin->load(&context));
         if (startup != nullptr) {
             ++loaded_units;
             startup->setDone(static_cast<double>(loaded_units));
@@ -2250,7 +2250,7 @@ vn::async::Task<bool> runLifecycle(const std::vector<LoadedPlugin>& created, Sta
         if (startup != nullptr) {
             startup->setLabel(formatQt(translate("appfw", "Finishing plugin %1"), lp.name));
         }
-        co_await async::withStopToken(context.stopToken(), lp.plugin->postLoad(&context));
+        co_await async::withEnvironmentToken(context.stopToken(), lp.plugin->postLoad(&context));
     }
     co_return true;
 }
@@ -2370,7 +2370,7 @@ vn::async::Task<bool> PluginManager::loadAllAsync()
         }
     }
     catch (const Exception& e) {
-        // The hooks run inside the boot's token (async::withStopToken()), so a plugin that awaits something
+        // The hooks run inside the boot's token (async::withEnvironmentToken()), so a plugin that awaits something
         // token-aware throws TaskCancelledException - the async library's spelling of "the user asked to stop". That
         // is a cancelled load, not a failed one: the batch is released the same way, but the log does not blame the
         // plugins for a shutdown.

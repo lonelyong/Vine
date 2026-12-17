@@ -59,6 +59,24 @@ struct AsyncQueueState {
     bool                             closed{ false };
 
     /**
+     * @brief Pops the first waiter of one list and clears its registration; caller must hold mutex.
+     *
+     * @tparam Awaiter Waiter node type of the list.
+     * @param queue List to pop from.
+     * @return The waiter's coroutine, or an empty handle when the list is empty.
+     */
+    template <typename Awaiter>
+    static std::coroutine_handle<> takeFrom(WaiterQueue<Awaiter>& queue) noexcept
+    {
+        if (queue.empty()) {
+            return {};
+        }
+        auto* awaiter    = queue.popFront();
+        awaiter->queued_ = false;
+        return awaiter->handle_;
+    }
+
+    /**
      * @brief Pops the first waiter of the named list and clears its registration; caller must hold mutex.
      *
      * @param kind Which waiter list to take from.
@@ -246,6 +264,15 @@ void enqueueLocked(AsyncQueueState<T>& state, T&& value)
 }
 
 /**
+ * @brief Throws the one exception a closed queue reports to both suspending operations.
+ */
+[[noreturn]]
+inline void throwQueueClosed()
+{
+    throw std::runtime_error("async::AsyncQueue: closed");
+}
+
+/**
  * @brief Awaiter for AsyncQueue::pop(); unregisters on destruction.
  */
 template <typename T>
@@ -339,7 +366,7 @@ class QueuePopAwaiter : public WaiterLink<QueuePopAwaiter<T>> {
             return value;
         }
         if (closed) {
-            throw std::runtime_error("async::AsyncQueue: closed");
+            throwQueueClosed();
         }
         return std::nullopt;
     }
@@ -478,7 +505,7 @@ class QueuePushAwaiter : public WaiterLink<QueuePushAwaiter<T>> {
             {
                 std::lock_guard<std::mutex> lock(state_->mutex);
                 if (state_->closed) {
-                    throw std::runtime_error("async::AsyncQueue: push on closed queue");
+                    throwQueueClosed();
                 }
                 detail::enqueueLocked(*state_, std::move(value_));
                 enqueued_     = true;
@@ -492,7 +519,7 @@ class QueuePushAwaiter : public WaiterLink<QueuePushAwaiter<T>> {
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
             if (state_->closed) {
-                throw std::runtime_error("async::AsyncQueue: push on closed queue");
+                throwQueueClosed();
             }
         }
         return false;
@@ -529,20 +556,7 @@ class QueuePushAwaiter : public WaiterLink<QueuePushAwaiter<T>> {
 template <typename T>
 std::coroutine_handle<> AsyncQueueState<T>::takeWaiterLocked(PeerKind kind) noexcept
 {
-    if (kind == PeerKind::Poppers) {
-        if (poppers.empty()) {
-            return {};
-        }
-        auto* awaiter    = poppers.popFront();
-        awaiter->queued_ = false;
-        return awaiter->handle_;
-    }
-    if (pushers.empty()) {
-        return {};
-    }
-    auto* awaiter    = pushers.popFront();
-    awaiter->queued_ = false;
-    return awaiter->handle_;
+    return kind == PeerKind::Poppers ? takeFrom(poppers) : takeFrom(pushers);
 }
 
 /**
@@ -656,7 +670,8 @@ class AsyncQueue {
      * @brief Enqueues a value, suspending when a bounded queue is full.
      *
      * @param value Value to enqueue; moved into the queue.
-     * @return A task completing once the value is enqueued; throws std::runtime_error on a closed queue.
+     * @return A task completing once the value is enqueued.
+     * @throws std::runtime_error when the queue is closed.
      */
     [[nodiscard]]
     Task<void> push(T value)
@@ -694,7 +709,8 @@ class AsyncQueue {
     /**
      * @brief Removes and returns the next value, suspending if empty.
      *
-     * @return A task yielding the next value; throws std::runtime_error if closed and empty.
+     * @return A task yielding the next value.
+     * @throws std::runtime_error when the queue is closed and empty.
      */
     [[nodiscard]]
     Task<T> pop()

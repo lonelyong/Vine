@@ -41,15 +41,17 @@ class TaskCancelledException : public vn::Exception {
  *   is freed; a child running its own code on another thread is not, and freeing it there is
  *   undefined. `runOn` / `run` keep a callable's child parked while the work runs on a worker;
  *   a coroutine that hopped with `scheduleOn` and then kept working is the caller's to guard
- *   (`../design/async-design.md` 2.10). In `Scope::join`, `Destroy` names the default wait
- *   abandonment instead: the join task returns without waiting and the self-owned children keep
- *   running (`Scope.hpp`).
+ *   (`../design/async-design.md` 2.10).
  * - StopAndWait: the children are asked to stop through the environment token they were handed,
  *   and the composition stays parked until every one of them has finished. This is what Trio
  *   nurseries, Kotlin's coroutineScope and P2300/asio request_stop do, and it is what C#'s
  *   Task.WhenAll amounts to when the caller hands its token down to the tasks. The child must
  *   observe that token: one that ignores it parks the composition until it is done, which is the
  *   price this policy knowingly pays.
+ *
+ * @note
+ * - Scope::join() uses JoinPolicy (Scope.hpp), not this type: a scope's children are self-owned, so
+ *   its policy names what happens to the wait rather than what happens to the children.
  */
 enum class CancelPolicy : std::uint8_t
 {
@@ -89,7 +91,7 @@ inline void throwIfCancelled(const CancellationToken& token)
  * @param task Task to run; must be non-empty and is handed over, so it must not be awaited
  *        anywhere else.
  * @return A task that completes as task does, or throws TaskCancelledException.
- * @note withStopToken() is the same injection without the already-cancelled pre-check.
+ * @note withEnvironmentToken() (StopToken.hpp) is the same injection without the already-cancelled pre-check.
  */
 template <typename T>
 [[nodiscard]]
@@ -98,7 +100,7 @@ Task<T> withCancellation(CancellationToken token, Task<T> task)
     throwIfCancelled(token);
 
     // Before the body starts: a lazy Task has not run a line yet, which is the last moment at
-    // which its environment can still be set (the same injection withStopToken() and the
+    // which its environment can still be set (the same injection withEnvironmentToken() and the
     // compositions use).
     detail::TaskEnvironment::setToken(task, token);
 

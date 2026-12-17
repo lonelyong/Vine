@@ -6,9 +6,10 @@
 #include <coroutine>
 #include <exception>
 #include <stdexcept>
-#include <stop_token>
 #include <type_traits>
 #include <utility>
+
+#include <vine/CancellationToken.hpp>
 
 #include "Concepts.hpp"
 #include "detail/BlockingDrive.hpp"
@@ -159,7 +160,7 @@ class [[nodiscard]] Task {
 
         /// Environment of this coroutine: the stop token a caller handed over (empty unless
         /// someone did). Read through co_await currentStopToken(); see StopToken.hpp.
-        std::stop_token token{};
+        CancellationToken token{};
 
         /**
          * @brief Answers the environment request, and passes every other co_await through.
@@ -170,9 +171,9 @@ class [[nodiscard]] Task {
          * @return The environment token, in an awaiter that never suspends.
          */
         [[nodiscard]]
-        detail::ValueAwaiter<std::stop_token> await_transform(detail::StopTokenRequest) noexcept
+        detail::ValueAwaiter<CancellationToken> await_transform(detail::StopTokenRequest) noexcept
         {
-            return detail::ValueAwaiter<std::stop_token>{ token };
+            return detail::ValueAwaiter<CancellationToken>{ token };
         }
 
         /**
@@ -250,7 +251,7 @@ class [[nodiscard]] Task {
      * and runs up to its first suspension, and work handed to another thread (the pool, a device) is
      * waited for correctly - only work that needs this thread back does not arrive.
      *
-     * @note Unlike SharedTask::result(), this starts and consumes the task and blocks; SharedTask::result()
+     * @note Unlike SharedTask::value(), this starts and consumes the task and blocks; SharedTask::value()
      *       only reads a cached result and never starts the source.
      *
      * @return The task's result; the task is empty afterwards.
@@ -435,7 +436,7 @@ namespace detail
 {
 
 template <StorableValue T>
-void TaskEnvironment::setToken(Task<T>& task, std::stop_token token) noexcept
+void TaskEnvironment::setToken(Task<T>& task, CancellationToken token) noexcept
 {
     assert(task.handle_);
     task.handle_.promise().token = std::move(token);

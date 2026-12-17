@@ -5,9 +5,9 @@
 #include <coroutine>
 #include <exception>
 #include <optional>
-#include <stop_token>
 #include <utility>
 
+#include <vine/CancellationToken.hpp>
 #include <vine/async/Concepts.hpp>
 
 VN_ASYNC_NS_BEGIN
@@ -105,13 +105,13 @@ class ValueAwaiter {
 struct StopTokenRequest {};
 
 /**
- * @brief Writes the environment of a task that has not started yet; see withStopToken().
+ * @brief Writes the environment of a task that has not started yet; see withEnvironmentToken().
  */
 struct TaskEnvironment {
     /**
      * @brief Stores a stop token in a task's promise, before its body runs.
      *
-     * A Task is lazy, so a task handed to withStopToken() has not executed a line yet: its
+     * A Task is lazy, so a task handed to withEnvironmentToken() has not executed a line yet: its
      * environment is still open, and the body will read the token on its first resume.
      *
      * @tparam T Result type of the task.
@@ -119,7 +119,7 @@ struct TaskEnvironment {
      * @param token Token its body should see as its environment.
      */
     template <StorableValue T>
-    static void setToken(Task<T>& task, std::stop_token token) noexcept;
+    static void setToken(Task<T>& task, CancellationToken token) noexcept;
 };
 
 /**

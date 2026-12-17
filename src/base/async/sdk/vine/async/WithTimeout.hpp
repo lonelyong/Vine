@@ -5,7 +5,6 @@
 #include <chrono>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 #include <vine/Exception.hpp>
 #include <vine/String.hpp>
@@ -94,10 +93,7 @@ requires(!std::is_void_v<T>)
 [[nodiscard]]
 Task<T> withTimeout(CompositionOptions options, Task<T> task, std::chrono::milliseconds timeout)
 {
-    std::vector<Task<T>> race;
-    race.push_back(std::move(task));
-    race.push_back(detail::timeoutTask<T>(timeout));
-    return whenAny(std::move(options), std::move(race));
+    return whenAny(std::move(options), std::move(task), detail::timeoutTask<T>(timeout));
 }
 
 /**
@@ -113,16 +109,13 @@ Task<T> withTimeout(CompositionOptions options, Task<T> task, std::chrono::milli
 [[nodiscard]]
 inline Task<void> withTimeout(CompositionOptions options, Task<void> task, std::chrono::milliseconds timeout)
 {
-    // Races the task against timeoutTask<void>, which throws TimeoutException
-    // when the timer fires. If the task finishes first, whenAny destroys the
-    // still-running timer (or asks it to stop under StopAndWait); if the timer
-    // wins, its exception propagates through whenAny. No coroutine lambda is
-    // used here so the timer task is unaffected by compiler coroutine-lambda
-    // capture bugs.
-    std::vector<AnyTask> race;
-    race.push_back(std::move(task));
-    race.push_back(detail::timeoutTask<void>(timeout));
-    return whenAny(std::move(options), std::move(race));
+    // Races the task against timeoutTask<void>, which throws TimeoutException when the timer
+    // fires. If the task finishes first, whenAny destroys the still-running timer (or asks it to
+    // stop under StopAndWait); if the timer wins, its exception propagates through whenAny. The
+    // timer is a named coroutine (detail::timeoutTask), not a coroutine lambda: a coroutine
+    // lambda's captures live in the closure temporary, which the frame only references (see
+    // async_global.hpp's coroutine-lambda caveat).
+    return whenAny(std::move(options), std::move(task), detail::timeoutTask<void>(timeout));
 }
 
 /**

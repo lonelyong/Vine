@@ -139,14 +139,56 @@ class WhenBaton {
 };
 
 /**
+ * @brief Completion state every whenAll/whenAny composition carries.
+ *
+ * Lives in the composition's coroutine frame; the children are owned by the
+ * composition too, so the state can never be accessed after the frame dies
+ * (structured concurrency).
+ *
+ * Synchronization: the non-atomic payloads (first_exception, and the typed
+ * results) are published before the child ticks the seq_cst counters below.
+ * The final decrement synchronizes-with every earlier one, and `baton.wake()`
+ * hands the parked composition back to the child that finished, which resumes it
+ * on its own thread by symmetric transfer - see WhenBaton for why it is handed
+ * back rather than resumed.
+ * Cancellation is the one path that does not: its wake-up is posted to the timer thread, so
+ * the composition never unwinds inside the cancelling thread's stop_callback (see
+ * detail::deferCompositionWake).
+ * The cancellation path never reads those payloads (it throws first), so no
+ * data race exists.
+ *
+ * policy and source are what a completed composition does about its children: source is the
+ * environment every child is handed (the same mechanism Scope::spawn uses, see TaskEnvironment), and
+ * policy decides whether being done means "ask them to stop and wait" or "destroy them now". A
+ * Destroy composition never calls source.request_stop(), so the token its children see stays inert.
+ */
+struct CompositionState {
+    std::atomic<std::size_t> remaining{ 0 };
+    std::atomic<bool>        cancelled{ false };
+    CancelPolicy             policy{ CancelPolicy::Destroy };
+    std::exception_ptr       first_exception{};
+    std::stop_source         source{};
+    /// Children currently inside their final `await_suspend`; the last one out may hand the driver back.
+    std::atomic<std::size_t> finalizing{ 0 };
+    /// Set by a child that needs the driver woken once the last finalizer has left.
+    std::atomic<bool>        wake_pending{ false };
+    /// true while the driver is parked waiting for finalizers to drain.
+    ///
+    /// Together with `finalizing` this is a two-variable handshake: the driver publishes this
+    /// request before loading the count, the last finalizer decrements the count before reading
+    /// the request, and both sides use seq_cst. release/acquire on two different atomics could
+    /// let both sides read the old values (store buffering) and lose the wake-up.
+    std::atomic<bool>        waiting_for_finalizers{ false };
+    /// The driver's park slot; see WhenBaton.
+    WhenBaton baton;
+};
+
+/**
  * @brief Awaits a composition's baton: suspends until a child reports.
  *
- * The awaiting half of WhenBaton, spelled as an awaiter so a driver reads
- * `co_await ParkAwaiter<State>{ state }` where it used to await an event.
- *
- * @tparam State Composition state type holding a `baton` member.
+ * The awaiting half of WhenBaton; every composition state derives from CompositionState, so the
+ * awaiter names the shared state rather than a per-driver type.
  */
-template <typename State>
 class ParkAwaiter {
   public:
     /**
@@ -154,7 +196,7 @@ class ParkAwaiter {
      *
      * @param state State to park on; kept alive for the duration of the await.
      */
-    explicit ParkAwaiter(std::shared_ptr<State> state) noexcept
+    explicit ParkAwaiter(std::shared_ptr<CompositionState> state) noexcept
       : state_(std::move(state))
     {}
 
@@ -203,7 +245,7 @@ class ParkAwaiter {
     }
 
   private:
-    std::shared_ptr<State>  state_;
+    std::shared_ptr<CompositionState> state_;
     /// The driver parked in `state_->baton`, non-null only while the await is suspended.
     std::coroutine_handle<> driver_{};
 };
@@ -216,14 +258,12 @@ class ParkAwaiter {
  * thread), so the wake-up is queued and the timer thread runs it - the same rule Scope's
  * detail::deferScopeWake follows for its event, with the composition's own baton instead of the event.
  *
- * @tparam State Composition state type holding a `baton` member.
  * @param state State to wake; kept alive until the wake-up has run.
  */
-template <typename State>
-void deferCompositionWake(const std::shared_ptr<State>& state) noexcept
+inline void deferCompositionWake(const std::shared_ptr<CompositionState>& state) noexcept
 {
     // wake() hands back either the parked driver or noop_coroutine(); resuming noop is a no-op.
-    TimerService::instance().postWake(state, [](void* p) noexcept { static_cast<State*>(p)->baton.wake().resume(); });
+    TimerService::instance().postWake(state, [](void* p) noexcept { static_cast<CompositionState*>(p)->baton.wake().resume(); });
 }
 
 /**
@@ -235,62 +275,15 @@ void deferCompositionWake(const std::shared_ptr<State>& state) noexcept
  *   inline would unwind and destroy this very callback while its own body is still on the stack -
  *   the same-thread destruction the standard leaves undefined.
  *
- * @tparam State Composition state type.
  */
-template <typename State>
 struct WhenCancelCallback {
-    std::shared_ptr<State> state;
+    std::shared_ptr<CompositionState> state;
 
     void operator()() const noexcept
     {
         state->cancelled = true;
         deferCompositionWake(state);
     }
-};
-
-/**
- * @brief Completion state every whenAll/whenAny composition carries.
- *
- * Lives in the composition's coroutine frame; the children are owned by the
- * composition too, so the state can never be accessed after the frame dies
- * (structured concurrency).
- *
- * Synchronization: the non-atomic payloads (first_exception, and the typed
- * results) are published before the child ticks the seq_cst counters below.
- * The final decrement synchronizes-with every earlier one, and `baton.wake()`
- * hands the parked composition back to the child that finished, which resumes it
- * on its own thread by symmetric transfer - see WhenBaton for why it is handed
- * back rather than resumed.
- * Cancellation is the one path that does not: its wake-up is posted to the timer thread, so
- * the composition never unwinds inside the cancelling thread's stop_callback (see
- * detail::deferCompositionWake).
- * The cancellation path never reads those payloads (it throws first), so no
- * data race exists.
- *
- * policy and source are what a completed composition does about its children: source is the
- * environment every child is handed (the same mechanism Scope::spawn uses, see TaskEnvironment), and
- * policy decides whether being done means "ask them to stop and wait" or "destroy them now". A
- * Destroy composition never calls source.request_stop(), so the token its children see stays inert.
- */
-struct CompositionState {
-    std::atomic<std::size_t> remaining{ 0 };
-    std::atomic<bool>        cancelled{ false };
-    CancelPolicy             policy{ CancelPolicy::Destroy };
-    std::exception_ptr       first_exception{};
-    std::stop_source         source{};
-    /// Children currently inside their final `await_suspend`; the last one out may hand the driver back.
-    std::atomic<std::size_t> finalizing{ 0 };
-    /// Set by a child that needs the driver woken once the last finalizer has left.
-    std::atomic<bool>        wake_pending{ false };
-    /// true while the driver is parked waiting for finalizers to drain.
-    ///
-    /// Together with `finalizing` this is a two-variable handshake: the driver publishes this
-    /// request before loading the count, the last finalizer decrements the count before reading
-    /// the request, and both sides use seq_cst. release/acquire on two different atomics could
-    /// let both sides read the old values (store buffering) and lose the wake-up.
-    std::atomic<bool>        waiting_for_finalizers{ false };
-    /// The driver's park slot; see WhenBaton.
-    WhenBaton baton;
 };
 
 /**
@@ -321,13 +314,12 @@ struct WhenState : CompositionState {
  * @param state Composition state to settle.
  * @return A task completing once the children may be destroyed and the outcome has been reported.
  */
-template <typename State>
-Task<void> finishComposition(std::shared_ptr<State> state)
+inline Task<void> finishComposition(std::shared_ptr<CompositionState> state)
 {
     if (state->policy == CancelPolicy::StopAndWait) {
         state->source.request_stop();
         while (state->remaining.load() != 0) {
-            co_await ParkAwaiter<State>{ state };
+            co_await ParkAwaiter{ state };
         }
     }
 
@@ -337,7 +329,7 @@ Task<void> finishComposition(std::shared_ptr<State> state)
     // CompositionState).
     state->waiting_for_finalizers.store(true, std::memory_order_seq_cst);
     while (state->finalizing.load(std::memory_order_seq_cst) != 0) {
-        co_await ParkAwaiter<State>{ state };
+        co_await ParkAwaiter{ state };
     }
     state->waiting_for_finalizers.store(false, std::memory_order_seq_cst);
 
@@ -364,14 +356,12 @@ Task<void> finishComposition(std::shared_ptr<State> state)
  *   seq_cst: release/acquire on two different atomics is the store-buffering pattern and can
  *   lose the wake-up (design 2.6 / 6.4).
  *
- * @tparam State Composition state type.
  * @param state Composition state the child reported to.
  * @param in_await_suspend The child promise's debug flag, cleared before the publication.
  * @param finish Whether this child's completion is what the driver is waiting for.
  * @return The driver's handle to transfer to, or std::noop_coroutine() to stay suspended.
  */
-template <typename State>
-std::coroutine_handle<> leaveFinalSuspend(State& state, std::atomic<bool>& in_await_suspend, bool finish) noexcept
+inline std::coroutine_handle<> leaveFinalSuspend(CompositionState& state, std::atomic<bool>& in_await_suspend, bool finish) noexcept
 {
     if (finish) {
         state.wake_pending.store(true, std::memory_order_release);
@@ -546,7 +536,7 @@ class WhenChild {
  * @param token Environment token handed to the task.
  * @return The child to start.
  */
-inline WhenChild composeChild(AnyTask task, std::stop_token token)
+inline WhenChild composeVoidChild(AnyTask task, CancellationToken token)
 {
     TaskEnvironment::setToken(task, token);
     co_await std::move(task);
@@ -567,7 +557,7 @@ inline WhenChild composeChild(AnyTask task, std::stop_token token)
  * @return A task completing per mode, rethrowing the first child failure.
  */
 [[nodiscard]]
-inline Task<void> whenDriver(WhenMode mode, std::vector<AnyTask> tasks, CancellationToken token, CancelPolicy policy)
+inline Task<void> whenVoidDriver(WhenMode mode, std::vector<AnyTask> tasks, CancellationToken token, CancelPolicy policy)
 {
     throwIfCancelled(token);
 
@@ -591,19 +581,19 @@ inline Task<void> whenDriver(WhenMode mode, std::vector<AnyTask> tasks, Cancella
     state->policy    = policy;
     state->remaining = count;
 
-    std::stop_callback cancellation{ token, detail::WhenCancelCallback<WhenState>{ state } };
+    std::stop_callback cancellation{ token, WhenCancelCallback{ state } };
 
     std::vector<WhenChild> children;
     children.reserve(count);
-    const std::stop_token environment = state->source.get_token();
+    const CancellationToken environment = state->source.get_token();
     for (auto& task : tasks) {
-        children.push_back(composeChild(std::move(task), environment));
+        children.push_back(composeVoidChild(std::move(task), environment));
     }
     for (auto& child : children) {
         child.start(state);
     }
 
-    co_await ParkAwaiter<WhenState>{ state };
+    co_await ParkAwaiter{ state };
     co_await finishComposition(state);
 }
 
@@ -669,18 +659,12 @@ using TupleResults = std::tuple<typename TupleResult<Ts>::type...>;
  * @param token Environment token handed to the task before it starts.
  */
 template <typename T>
-WhenChild composeChildResult(Task<T> task, std::optional<T>* slot, std::stop_token token)
+requires(!std::is_void_v<T>)
+WhenChild composeResultChild(Task<T> task, std::optional<T>* slot, CancellationToken token)
 {
     TaskEnvironment::setToken(task, token);
-
-    if constexpr (std::is_void_v<T>) {
-        co_await std::move(task);
-        co_return;
-    }
-    else {
-        slot->emplace(co_await std::move(task));
-        co_return;
-    }
+    slot->emplace(co_await std::move(task));
+    co_return;
 }
 
 /**
@@ -694,7 +678,7 @@ WhenChild composeChildResult(Task<T> task, std::optional<T>* slot, std::stop_tok
  */
 template <typename... Ts>
 [[nodiscard]]
-Task<std::tuple<Ts...>> whenAllDriver(CancellationToken token, CancelPolicy policy, Task<Ts>... tasks)
+Task<std::tuple<Ts...>> whenAllTupleDriver(CancellationToken token, CancelPolicy policy, Task<Ts>... tasks)
 {
     throwIfCancelled(token);
 
@@ -703,17 +687,17 @@ Task<std::tuple<Ts...>> whenAllDriver(CancellationToken token, CancelPolicy poli
     state->policy    = policy;
     state->remaining = sizeof...(Ts);
 
-    std::stop_callback cancellation{ token, WhenCancelCallback<WhenState>{ state } };
+    std::stop_callback cancellation{ token, WhenCancelCallback{ state } };
 
     std::tuple<std::optional<Ts>...> results;
-    const std::stop_token            environment = state->source.get_token();
+    const CancellationToken          environment = state->source.get_token();
     auto                             children =
-        std::apply([&tasks..., environment](auto&... slot) { return std::make_tuple(composeChildResult(std::move(tasks), &slot, environment)...); },
+        std::apply([&tasks..., environment](auto&... slot) { return std::make_tuple(composeResultChild(std::move(tasks), &slot, environment)...); },
                    results);
 
     std::apply([&state](auto&... child) { (child.start(state), ...); }, children);
 
-    co_await ParkAwaiter<WhenState>{ state };
+    co_await ParkAwaiter{ state };
     co_await finishComposition(state);
 
     assert(std::apply([](const auto&... slot) { return (... && slot.has_value()); }, results));
@@ -729,7 +713,7 @@ Task<std::tuple<Ts...>> whenAllDriver(CancellationToken token, CancelPolicy poli
  */
 template <typename T>
 struct WhenAnyState : CompositionState {
-    std::atomic<bool> first_done{ false };
+    std::atomic<bool> any_finished{ false };
     std::optional<T>  result{};
 };
 
@@ -778,7 +762,7 @@ class WhenAnyChild {
                 p.in_await_suspend.store(true, std::memory_order_relaxed);
 
                 // Only the first child to finish publishes its outcome.
-                const bool first = !shared_state->first_done.exchange(true);
+                const bool first = !shared_state->any_finished.exchange(true);
                 if (first) {
                     if (p.exception) {
                         shared_state->first_exception = std::move(p.exception);
@@ -893,7 +877,7 @@ class WhenAnyChild {
  * @return The child to start.
  */
 template <typename T>
-WhenAnyChild<T> composeAnyChild(Task<T> task, std::stop_token token)
+WhenAnyChild<T> composeAnyChild(Task<T> task, CancellationToken token)
 {
     TaskEnvironment::setToken(task, token);
     co_return co_await std::move(task);
@@ -944,20 +928,20 @@ Task<std::vector<T>> whenAllVectorDriver(CancellationToken token, CancelPolicy p
     state->policy    = policy;
     state->remaining = count;
 
-    std::stop_callback cancellation{ token, WhenCancelCallback<WhenState>{ state } };
+    std::stop_callback cancellation{ token, WhenCancelCallback{ state } };
 
     std::vector<std::optional<T>> results(count);
     std::vector<WhenChild>        children;
     children.reserve(count);
-    const std::stop_token environment = state->source.get_token();
+    const CancellationToken environment = state->source.get_token();
     for (std::size_t i = 0; i < count; ++i) {
-        children.push_back(composeChildResult(std::move(tasks[i]), &results[i], environment));
+        children.push_back(composeResultChild(std::move(tasks[i]), &results[i], environment));
     }
     for (auto& child : children) {
         child.start(state);
     }
 
-    co_await ParkAwaiter<WhenState>{ state };
+    co_await ParkAwaiter{ state };
     co_await finishComposition(state);
 
     std::vector<T> out;
@@ -994,11 +978,11 @@ Task<T> whenAnyVectorDriver(CancellationToken token, CancelPolicy policy, std::v
     state->policy    = policy;
     state->remaining = count;
 
-    std::stop_callback cancellation{ token, WhenCancelCallback<WhenAnyState<T>>{ state } };
+    std::stop_callback cancellation{ token, WhenCancelCallback{ state } };
 
     std::vector<WhenAnyChild<T>> children;
     children.reserve(count);
-    const std::stop_token environment = state->source.get_token();
+    const CancellationToken environment = state->source.get_token();
     for (auto& task : tasks) {
         children.push_back(composeAnyChild(std::move(task), environment));
     }
@@ -1006,7 +990,7 @@ Task<T> whenAnyVectorDriver(CancellationToken token, CancelPolicy policy, std::v
         child.start(state);
     }
 
-    co_await ParkAwaiter<WhenAnyState<T>>{ state };
+    co_await ParkAwaiter{ state };
     co_await finishComposition(state);
 
     co_return std::move(state->result).value();

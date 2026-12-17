@@ -60,7 +60,7 @@ struct WaitEvent {
 };
 
 /**
- * @brief Helper coroutine that awaits a task and notifies a waiter on completion.
+ * @brief Coroutine handle type of the blocking drive: awaits a task and signals the WaitEvent.
  */
 template <typename T>
 class WaitTask {
@@ -135,14 +135,16 @@ class WaitTask {
 };
 
 /**
- * @brief Helper coroutine that awaits a task and notifies the waiter.
+ * @brief Coroutine body that awaits a task and notifies the waiter.
  *
  * The blocking drive resumes this coroutine on the calling thread; when the wrapped task has
- * produced its result, this coroutine's final awaiter signals the WaitEvent so the waiter
- * unblocks and returns the value.
+ * produced its result, its final awaiter signals the WaitEvent so the waiter unblocks and
+ * returns the value. The task is taken by value because a coroutine copies only by-value
+ * parameters into its frame; an rvalue-reference parameter would store a reference to the
+ * caller's Task object instead.
  */
 template <typename T>
-WaitTask<T> makeWaitTask(Task<T>&& task)
+WaitTask<T> makeWaitTask(Task<T> task)
 {
     if constexpr (std::is_void_v<T>) {
         co_await std::move(task);

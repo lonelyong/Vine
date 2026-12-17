@@ -26,8 +26,8 @@ namespace detail
  * can never outlive the frame waiting on it. Every flag and `id` is guarded by
  * the service mutex: `in_timers` publishes the node into the deadline queue, `stop_requested`
  * records a token stop that arrived while arming, `settled` is the claim deciding who may
- * resume the continuation, and `id` locates the node's map entry so `abandon()` can erase it
- * immediately.
+ * resume the continuation, `early_queued` marks a node in the early-wake queue, and `id` locates
+ * the node's map entry so `abandon()` can erase it immediately.
  */
 struct TimerNode {
     std::chrono::steady_clock::time_point deadline{};
@@ -40,7 +40,7 @@ struct TimerNode {
     bool stop_requested{ false };
 
     /// true while the node sits in the service's early-wake queue.
-    bool queued{ false };
+    bool early_queued{ false };
 
     /// Key under which the node sits in the service's deadline map while `in_timers` is true.
     std::uint64_t id{ 0 };
@@ -205,7 +205,7 @@ inline void TimerService::requestStop(const std::shared_ptr<TimerNode>& node) no
 {
     {
         std::lock_guard lock(mutex_);
-        if (node->settled || node->queued) {
+        if (node->settled || node->early_queued) {
             return;
         }
         node->stop_requested = true;
@@ -213,7 +213,7 @@ inline void TimerService::requestStop(const std::shared_ptr<TimerNode>& node) no
             // schedule() sees `stop_requested` and refuses to suspend; nothing to resume.
             return;
         }
-        node->queued = true;
+        node->early_queued = true;
         early_.push_back(node);
     }
     // Wake the worker: it may be waiting for a deadline far beyond this one.

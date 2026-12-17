@@ -4,6 +4,7 @@
 
 #include <coroutine>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -19,6 +20,25 @@
 #include "detail/TimerService.hpp"
 
 VN_ASYNC_NS_BEGIN
+
+/**
+ * @brief What Scope::join() does when its cancellation token is requested.
+ *
+ * @details
+ * - A Scope's children are self-owned by design - spawn() starts them eagerly and they run to
+ *   completion on their own - so a cancelled join() cannot free them the way a composition frees
+ *   the children it owns. The policy therefore names the fate of the wait, not of the children.
+ * - Abandon ends the wait with TaskCancelledException and leaves the children running; it is the
+ *   default because it is what makes a cancelled join() always return.
+ * - StopAndWait requests a stop through the scope's own stop source (the token every spawned
+ *   child was handed) and stays parked until the last child has finished, then throws
+ *   TaskCancelledException.
+ */
+enum class JoinPolicy : std::uint8_t
+{
+    Abandon,     // Throw TaskCancelledException and leave the children running.
+    StopAndWait  // Ask the children to stop, wait for them, then throw TaskCancelledException.
+};
 
 namespace detail
 {
@@ -101,12 +121,12 @@ DetachedTask runScopeChild(std::shared_ptr<ScopeState> state, Task<T> task)
  * @param state Shared scope state.
  * @param source Stop source of the current batch; a copy shares its stop state.
  * @param token Cancellation token for the wait.
- * @param policy What to do about the children when the token is cancelled.
+ * @param policy What join() does about the children when the token is cancelled.
  * @return A task completing when the children have finished.
  */
-inline Task<void> joinScope(std::shared_ptr<ScopeState> state, std::stop_source source, CancellationToken token, CancelPolicy policy)
+inline Task<void> joinScope(std::shared_ptr<ScopeState> state, std::stop_source source, CancellationToken token, JoinPolicy policy)
 {
-    if (policy == CancelPolicy::Destroy) {
+    if (policy == JoinPolicy::Abandon) {
         throwIfCancelled(token);
     }
 
@@ -124,7 +144,7 @@ inline Task<void> joinScope(std::shared_ptr<ScopeState> state, std::stop_source 
         }
 
         if (token.stop_requested()) {
-            if (policy == CancelPolicy::Destroy) {
+            if (policy == JoinPolicy::Abandon) {
                 throw TaskCancelledException{};
             }
             // StopAndWait: ask the children to wind down and keep waiting for them; the
@@ -134,7 +154,7 @@ inline Task<void> joinScope(std::shared_ptr<ScopeState> state, std::stop_source 
 
         co_await state->done;
 
-        if (token.stop_requested() && policy == CancelPolicy::Destroy) {
+        if (token.stop_requested() && policy == JoinPolicy::Abandon) {
             throw TaskCancelledException{};
         }
     }
@@ -144,7 +164,7 @@ inline Task<void> joinScope(std::shared_ptr<ScopeState> state, std::stop_source 
         std::lock_guard<std::mutex> lock(state->mutex);
         ex = state->first_exception;
     }
-    if (token.stop_requested() && policy == CancelPolicy::StopAndWait) {
+    if (token.stop_requested() && policy == JoinPolicy::StopAndWait) {
         throw TaskCancelledException{};
     }
     if (ex) {
@@ -299,28 +319,27 @@ class Scope {
     /**
      * @brief Waits until every spawned child completes.
      *
-     * Rethrows the first exception recorded by any child. If the token is
-     * cancelled while waiting, TaskCancelledException is thrown and the
-     * children keep running to completion independently; a later join() waits
-     * for them normally (the next join() re-arms the event before it parks, so
-     * a deferred wake that arrived after the abandoned wait is not mistaken
-     * for completion).
-     * CancelPolicy::StopAndWait replaces that abandoned wait with the scope's own stop request:
+     * Rethrows the first exception recorded by any child. If the token is cancelled while
+     * waiting, JoinPolicy::Abandon (the default) throws TaskCancelledException and the children
+     * keep running to completion independently; a later join() waits for them normally (the next
+     * join() re-arms the event before it parks, so a deferred wake that arrived after the
+     * abandoned wait is not mistaken for completion).
+     * JoinPolicy::StopAndWait replaces that abandoned wait with the scope's own stop request:
      * the children are asked to stop (they hold the scope's token) and join() stays parked until
      * the last of them has finished, then throws TaskCancelledException. An already-cancelled
      * token follows the same policy: StopAndWait asks the running children to stop and waits for
-     * them, while Destroy throws without waiting.
+     * them, while Abandon throws without waiting.
      *
      * The returned task keeps the scope's shared state and stop source alive, so the Scope object
      * may be destroyed before the task is awaited.
      *
      * @param token Optional cancellation token.
-     * @param policy What to do about the children when the token is cancelled; defaults to
-     *        leaving them alone, which is what makes a cancelled join() always return.
+     * @param policy What join() does about the children when the token is cancelled; defaults to
+     *        Abandon, which is what makes a cancelled join() always return.
      * @return A task that completes when all children have completed.
      */
     [[nodiscard]]
-    Task<void> join(CancellationToken token = {}, CancelPolicy policy = CancelPolicy::Destroy)
+    Task<void> join(CancellationToken token = {}, JoinPolicy policy = JoinPolicy::Abandon)
     {
         return detail::joinScope(state_, source_, std::move(token), policy);
     }

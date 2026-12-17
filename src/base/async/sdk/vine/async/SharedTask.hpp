@@ -261,7 +261,7 @@ class SharedTaskAwaiter : public WaiterLink<SharedTaskAwaiter<T>> {
  * A SharedTask wraps a source Task that runs exactly once, on the first
  * co_await; every awaiter receives the same cached result (or rethrows the
  * same exception). It is copyable, so multiple places can hold and await the
- * same computation, and after completion result()/isReady() give non-coroutine
+ * same computation, and after completion value()/isCompleted() give non-coroutine
  * access. The value type only needs to be movable: the cached value is exposed
  * as a const reference and is never copied by the library.
  *
@@ -289,13 +289,13 @@ class SharedTask {
     SharedTask& operator=(const SharedTask&) = default;
 
     /**
-     * @brief Returns whether the source has completed.
+     * @brief Returns whether the source has completed and value() may be read.
      *
-     * @return true once the cached outcome is available to result() (and to co_await); false
+     * @return true once the cached outcome is available to value() (and to co_await); false
      *         before completion and for an empty task.
      */
     [[nodiscard]]
-    bool isReady() const noexcept
+    bool isCompleted() const noexcept
     {
         if (!state_) {
             return false;
@@ -316,12 +316,13 @@ class SharedTask {
     }
 
     /**
-     * @brief Returns the cached result of a completed task; throws before completion.
+     * @brief Returns the cached value of a completed task; throws before completion.
      *
      * @details
-     * - The source runs on its first co_await, so a task that has never been awaited has no
+     * - The name follows std::optional::value(): a read that throws when no value exists yet.
+     *   The source runs on its first co_await, so a task that has never been awaited has no
      *   cached value: this reports that as std::logic_error instead of reading an empty slot.
-     * - isReady() is the cheap question ("may I call this now"); calling it first keeps the
+     * - isCompleted() is the cheap question ("may I call this now"); calling it first keeps the
      *   normal path from paying for the exception.
      * - The reference points into the cached state and is valid while this SharedTask is alive;
      *   a copy of the result has to be made before the last SharedTask handle goes away.
@@ -332,14 +333,14 @@ class SharedTask {
      *         computation is alive.
      */
     [[nodiscard]]
-    decltype(auto) result() const requires(!std::is_void_v<T>)
+    decltype(auto) value() const requires(!std::is_void_v<T>)
     {
         if (!state_) {
             throw std::logic_error("async::SharedTask: accessing an empty task");
         }
         std::lock_guard<std::mutex> lock(state_->mutex);
         if (!state_->completed) {
-            throw std::logic_error("async::SharedTask: result() before completion");
+            throw std::logic_error("async::SharedTask: value() before completion");
         }
         if (state_->exception) {
             std::rethrow_exception(state_->exception);

@@ -2,8 +2,9 @@
 
 #include "async_global.hpp"
 
-#include <stop_token>
 #include <utility>
+
+#include <vine/CancellationToken.hpp>
 
 #include "Concepts.hpp"
 #include "Task.hpp"
@@ -13,8 +14,8 @@ VN_ASYNC_NS_BEGIN
 /**
  * @brief Asks the current coroutine for its environment stop token.
  *
- * Spell it as `const std::stop_token token = co_await currentStopToken();` inside a Task body.
- * The token is the one a caller handed to withStopToken(); when nobody handed one over it is a
+ * Spell it as `const CancellationToken token = co_await currentStopToken();` inside a Task body.
+ * The token is the one a caller handed to withEnvironmentToken(); when nobody handed one over it is a
  * default-constructed token, so `stop_possible()` is how a body tells "I was given an
  * environment" from "I was not".
  *
@@ -37,24 +38,21 @@ inline detail::StopTokenRequest currentStopToken() noexcept
 /**
  * @brief Runs a task in the given environment: its body sees token as its own.
  *
- * The token is stored in the task's promise before the task starts, which a lazy Task allows:
- * calling the coroutine has not executed a line yet, so its environment is still open. Inside,
- * `co_await currentStopToken()` returns it - and that is the only way to reach it: a free
- * operation such as sleepFor() cannot look up its caller's environment, so the body reads the
- * token and passes it on (`co_await sleepFor(d, co_await currentStopToken())`).
- *
- * Nothing is inherited automatically: a task created inside another task starts with an empty
- * environment unless its creator hands one over. That is deliberate for this step - no existing
- * call site changes behaviour - and it is the point to revisit if compositions should propagate
- * their token into children by default (see .ai/backlog/async.md).
- *
- * @note Unlike withCancellation(), this does not check the token: a task handed to it still runs
- *       until it reads the token itself.
- *
  * @details
- * - Returns the task itself after writing its environment: a Task is lazy, so the promise is still
+ * - The token is stored in the task's promise before the task starts, which a lazy Task allows:
+ *   calling the coroutine has not executed a line yet, so its environment is still open.
+ * - Inside, `co_await currentStopToken()` returns it - and that is the only way to reach it: a free
+ *   operation such as sleepFor() cannot look up its caller's environment, so the body reads the
+ *   token and passes it on (`co_await sleepFor(d, co_await currentStopToken())`).
+ * - The task is returned as-is after writing its environment: a Task is lazy, so the promise is still
  *   open at call time and no forwarding coroutine frame is needed (the same rule the compositional
  *   forwarders follow, e.g. whenAll(std::vector<AnyTask>)).
+ *
+ * @note
+ * - Nothing is inherited automatically: a task created inside another task starts with an empty
+ *   environment unless its creator hands one over (see .ai/backlog/async.md).
+ * - Unlike withCancellation(), this does not check the token: a task handed to it still runs
+ *   until it reads the token itself.
  *
  * @tparam T Result type of the task.
  * @param token Environment the body should run in; a default token means "no environment".
@@ -64,7 +62,7 @@ inline detail::StopTokenRequest currentStopToken() noexcept
  */
 template <StorableValue T>
 [[nodiscard]]
-Task<T> withStopToken(std::stop_token token, Task<T> task)
+Task<T> withEnvironmentToken(CancellationToken token, Task<T> task)
 {
     detail::TaskEnvironment::setToken(task, std::move(token));
     return task;

@@ -100,10 +100,11 @@ async::Task<int> delayed(int value, std::chrono::milliseconds delay)
 
 // ---------------------------------------------------------------------------
 // The helpers below are plain coroutine functions (NOT coroutine lambdas).
-// They are needed because both clang 22 and gcc 16 (experimental) miscompile
-// coroutine lambdas that capture variables (loop induction variables, or
-// references stored in the enclosing closure), which otherwise crashes or
-// misbehaves in these tests. Plain lambdas (no co_await/co_return) are fine.
+// A coroutine lambda's captures live in the closure object, which for an
+// immediately invoked lambda is a temporary; the coroutine frame stores only a
+// pointer to that closure, so resuming later reads a destroyed object
+// (async_global.hpp's coroutine-lambda caveat). Named coroutine functions copy
+// their parameters into the frame and are safe.
 // ---------------------------------------------------------------------------
 
 async::Task<void> never()
@@ -2265,14 +2266,14 @@ TEST(WhenLifetimeTest, ADestroyedParkWithdrawsItsHandle)
     ParkProbe probe = parkedProbe();
     auto      state = std::make_shared<async::detail::WhenState>();
 
-    async::detail::ParkAwaiter<async::detail::WhenState> parked{ state };
+    async::detail::ParkAwaiter parked{ state };
     ASSERT_TRUE(parked.await_suspend(probe.handle));
     std::coroutine_handle<> registered = state->baton.wake();
     EXPECT_TRUE(registered == probe.handle) << "the park did not register its driver";
 
     // The abandoned path: the awaiter dies while the driver is still in the slot.
     {
-        async::detail::ParkAwaiter<async::detail::WhenState> abandoned{ state };
+        async::detail::ParkAwaiter abandoned{ state };
         ASSERT_TRUE(abandoned.await_suspend(probe.handle));
     }
     std::coroutine_handle<> withdrawn = state->baton.wake();
@@ -2859,13 +2860,13 @@ TEST(SharedTaskTest, MultipleAwaitSameResult)
     EXPECT_EQ(runs, 1);
 }
 
-TEST(SharedTaskTest, ResultAfterCompletion)
+TEST(SharedTaskTest, ValueAfterCompletion)
 {
     auto st = async::sharedTask(answer());
-    EXPECT_FALSE(st.isReady());
+    EXPECT_FALSE(st.isCompleted());
     EXPECT_EQ(sharedAwaitInt(st).result(), 42);
-    EXPECT_TRUE(st.isReady());
-    EXPECT_EQ(st.result(), 42);
+    EXPECT_TRUE(st.isCompleted());
+    EXPECT_EQ(st.value(), 42);
 }
 
 TEST(SharedTaskTest, ExceptionPropagatesToAll)
@@ -2915,26 +2916,26 @@ TEST(SharedTaskTest, EmptySharedTask)
 {
     async::SharedTask<int> st;
     EXPECT_FALSE(static_cast<bool>(st));
-    EXPECT_FALSE(st.isReady());
+    EXPECT_FALSE(st.isCompleted());
     EXPECT_THROW(sharedAwaitInt(st).result(), std::logic_error);
-    EXPECT_THROW([&st]() { return st.result(); }(), std::logic_error);
+    EXPECT_THROW([&st]() { return st.value(); }(), std::logic_error);
 }
 
-TEST(SharedTaskTest, ResultBeforeCompletionThrowsInsteadOfReadingAnEmptySlot)
+TEST(SharedTaskTest, ValueBeforeCompletionThrowsInsteadOfReadingAnEmptySlot)
 {
     int  runs = 0;
     auto st   = async::sharedTask(sharedSource(runs));
 
     // The source is lazy: nothing has run, so there is no cached value yet. Reading the
-    // optional behind result() would be undefined behaviour; the contract is reported as
+    // optional behind value() would be undefined behaviour; the contract is reported as
     // std::logic_error instead, the same way an empty task is.
-    EXPECT_FALSE(st.isReady());
-    EXPECT_THROW([&st]() { return st.result(); }(), std::logic_error);
-    EXPECT_EQ(runs, 0) << "asking for the result must not start the computation";
+    EXPECT_FALSE(st.isCompleted());
+    EXPECT_THROW([&st]() { return st.value(); }(), std::logic_error);
+    EXPECT_EQ(runs, 0) << "asking for the value must not start the computation";
 
     EXPECT_EQ(sharedAwaitInt(st).result(), 42);
-    EXPECT_TRUE(st.isReady());
-    EXPECT_EQ(st.result(), 42);
+    EXPECT_TRUE(st.isCompleted());
+    EXPECT_EQ(st.value(), 42);
 }
 
 TEST(SharedTaskTest, LazyDoesNotRunUntilFirstAwait)
@@ -3465,7 +3466,7 @@ TEST(AsyncDefectRegressionTest, SharedTaskResumesWaitersOneAtATime)
     // enough for that to happen, or process exit would hide the fault.
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
-    EXPECT_TRUE(st.isReady());
+    EXPECT_TRUE(st.isCompleted());
     EXPECT_EQ(runs.load(), 1);                 // The source still ran exactly once.
     EXPECT_EQ(resumed.load(), 1);              // Only the winner ran; the loser was destroyed.
     EXPECT_EQ(sharedAwaitInt(st).result(), 7); // Completion stayed usable.
@@ -4118,27 +4119,27 @@ TEST(StopTokenTest, ATaskNobodyHandedATokenToSeesAnEmptyEnvironment)
     EXPECT_FALSE(seen->stop_possible()) << "no environment must not look like a cancellable one";
 }
 
-TEST(StopTokenTest, WithStopTokenBecomesTheTasksOwnEnvironment)
+TEST(StopTokenTest, WithEnvironmentTokenBecomesTheTasksOwnEnvironment)
 {
     vn::CancellationSource         source;
     std::optional<std::stop_token> seen;
 
-    std::move(async::withStopToken(source.get_token(), readEnvironment(seen))).result();
+    std::move(async::withEnvironmentToken(source.get_token(), readEnvironment(seen))).result();
 
     ASSERT_TRUE(seen.has_value());
     EXPECT_TRUE(seen->stop_possible());
     EXPECT_FALSE(seen->stop_requested());
 }
 
-TEST(StopTokenTest, WithStopTokenDoesNotPreCheckTheToken)
+TEST(StopTokenTest, WithEnvironmentTokenDoesNotPreCheckTheToken)
 {
-    // withStopToken only writes the environment; an already-stopped token must still run the body
-    // until the body itself reads the token (unlike withCancellation, which pre-checks).
+    // withEnvironmentToken only writes the environment; an already-stopped token must still run
+    // the body until the body itself reads the token (unlike withCancellation, which pre-checks).
     vn::CancellationSource         source;
     source.request_stop();
     std::optional<std::stop_token> seen;
 
-    std::move(async::withStopToken(source.get_token(), readEnvironment(seen))).result();
+    std::move(async::withEnvironmentToken(source.get_token(), readEnvironment(seen))).result();
 
     ASSERT_TRUE(seen.has_value());
     EXPECT_TRUE(seen->stop_requested());
@@ -4155,7 +4156,7 @@ TEST(StopTokenTest, AHandedOverTokenReachesWorkDeepInsideTheBody)
     std::atomic<bool>      finished{ false };
 
     std::thread driver(
-        [&] { std::move(async::withStopToken(source.get_token(), sleepInEnvironment(std::chrono::milliseconds(2000), cancelled, finished))).result(); });
+        [&] { std::move(async::withEnvironmentToken(source.get_token(), sleepInEnvironment(std::chrono::milliseconds(2000), cancelled, finished))).result(); });
 
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     const auto requested = std::chrono::steady_clock::now();
@@ -4204,7 +4205,7 @@ TEST(ScopeTest, JoinStopAndWaitAsksTheChildrenToStopAndWaitsForThem)
     });
 
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_THROW(scope.join(source.get_token(), async::CancelPolicy::StopAndWait).result(), async::TaskCancelledException);
+    EXPECT_THROW(scope.join(source.get_token(), async::JoinPolicy::StopAndWait).result(), async::TaskCancelledException);
     const auto elapsed = std::chrono::steady_clock::now() - start;
     canceller.join();
 
@@ -4734,7 +4735,7 @@ TEST(ScopeTest, JoinStopAndWaitWithAlreadyStoppedTokenAsksChildrenToStopAndWaits
     source.request_stop(); // already cancelled when join() is called
 
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_THROW(scope.join(source.get_token(), async::CancelPolicy::StopAndWait).result(), async::TaskCancelledException);
+    EXPECT_THROW(scope.join(source.get_token(), async::JoinPolicy::StopAndWait).result(), async::TaskCancelledException);
     const auto elapsed = std::chrono::steady_clock::now() - start;
 
     EXPECT_TRUE(cancelled.load()) << "the child never saw the scope stop request";

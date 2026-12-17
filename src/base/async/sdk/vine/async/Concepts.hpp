@@ -106,7 +106,7 @@ concept Awaiter = requires(A& a, std::coroutine_handle<> h) {
  *
  * One deliberate narrowing: await_suspend is probed with a type-erased
  * coroutine_handle<>, so an awaiter that names the awaiting coroutine's promise
- * type in its signature - the shape of a final_suspend awaiter, e.g. When.hpp's -
+ * type in its signature - the shape of a final_suspend awaiter, e.g. detail/Composition.hpp's -
  * is NOT accepted here, even though the language allows it for a coroutine with
  * that promise. The concept exists for awaiters handed to generic code, which can
  * only ever see the type-erased handle, and "some coroutine_handle<P>" cannot be

@@ -30,7 +30,7 @@
   child types end in `detail::leaveFinalSuspend` and all four drivers in `detail::finishComposition` (one extra
   frame for a Destroy composition, the same frame StopAndWait already paid as `waitForChildren`); `Task::result`
   and `runToCompletion` share `detail::driveBlocking`; `TaskCompletionSource`'s shared surface is
-  `detail::TaskCompletionSourceBase<T>` with `set*` delegating to `trySet*` (.NET's split); `withStopToken`
+  `detail::TaskCompletionSourceBase<T>` with `set*` delegating to `trySet*` (.NET's split); `withEnvironmentToken`
   returns the task directly (no forwarding frame).
 - **Contract-first removals (same pass)**: no branch for states the contract excludes - `TaskEnvironment::setToken`
   asserts a non-empty task, `TimerService::postWake` takes a non-null action, `WaitTask` asserts its event,
@@ -57,6 +57,16 @@
   longer do); stale `AsyncReaderWriterLock` invariant list and `AsyncSemaphore::release` note
   corrected; `tryPop` throwing-move and `Scope::join` event-arming notes corrected; `resumeOn` is
   `[[nodiscard]]` (`Task::result`/`runToCompletion` deliberately are not, design D15).
+- **Naming/structure pass (2026-12-17, design 2.17)**: `SharedTask::result()`/`isReady()` ->
+  `value()`/`isCompleted()` (no longer collides with `Task::result()`); `withStopToken()` ->
+  `withEnvironmentToken()`; the module spells the token `CancellationToken` throughout;
+  `Scope::join` takes `JoinPolicy::Abandon`/`StopAndWait` instead of borrowing `CancelPolicy`;
+  composition detail names: `whenVoidDriver`, `whenAllTupleDriver`, `composeVoidChild`,
+  `composeResultChild`, `any_finished`; `ParkAwaiter` and the wake/finish helpers name
+  `CompositionState` (no per-state templates); `makeWaitTask` takes `Task<T>` by value (coroutine
+  frame copies by value only); `withTimeout` races via variadic `whenAny`; default `whenAll`/`whenAny`
+  overloads delegate to the `CompositionOptions{}` overload; `AsyncQueue` has one charged closed
+  message (`throwQueueClosed`), `TimerNode::early_queued`.
 
 ## The three iron rules
 
@@ -120,8 +130,9 @@ never retries `TaskCancelledException`, and forwards the token to its delay.
 - **Composition options are `CompositionOptions{token, policy}` (2026-12-16 redesign; renamed 2026-12-17)** for
   `whenAll` / `whenAny` / `withTimeout`. `policy` is `std::optional<CancelPolicy>`: nullopt means the combinator's default
   (`StopAndWait` for `whenAll`, `Destroy` for `whenAny` / `withTimeout`). Default no-option overloads remain
-  (`whenAll(tasks...)`, `whenAll(vector)`), and explicit options are always first:
+  (`whenAll(tasks...)`, `whenAll(vector)`) and delegate to the options overload, and explicit options are always first:
   `whenAll(CompositionOptions{...}, tasks...)` / `whenAll(CompositionOptions{...}, vector)`. `whenAny` / `withTimeout` follow the same pattern.
+  `Scope::join` has its own `JoinPolicy` (`Abandon` default, `StopAndWait`), because a scope's children are self-owned.
 - Std-mirroring members keep the std spelling (snake_case) and are a **deliberate exception** to the repository's
   camelCase rule (D6): guard `owns_lock`, `AsyncMutex::try_lock` / `lock` / `unlock`, `AsyncSemaphore::try_acquire` / `release`,
   `AsyncConditionVariable::notify_one` / `notify_all`, and `AsyncLatch::count_down`.
