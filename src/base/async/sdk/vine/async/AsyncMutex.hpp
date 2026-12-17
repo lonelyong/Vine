@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "detail/LockGuard.hpp"
+#include "detail/WaiterQueue.hpp"
 
 VN_ASYNC_NS_BEGIN
 
@@ -44,7 +45,7 @@ class AsyncMutex {
     {
         // Debug check: destroying a mutex that is locked or has waiters is a
         // lifetime violation.
-        assert(!locked_ && head_ == nullptr && tail_ == nullptr);
+        assert(!locked_ && waiters_.empty());
     }
 
     /**
@@ -58,7 +59,7 @@ class AsyncMutex {
     /**
      * @brief Awaiter that acquires the mutex, suspending if it is held.
      */
-    class LockAwaiter {
+    class LockAwaiter : public detail::WaiterLink<LockAwaiter> {
       public:
         explicit LockAwaiter(AsyncMutex& mutex) noexcept
           : mutex_(mutex)
@@ -87,9 +88,6 @@ class AsyncMutex {
 
         /// The queued coroutine; non-null while waiting or being resumed.
         std::coroutine_handle<> waiter_{};
-        /// Non-null while this awaiter is in the FIFO queue.
-        LockAwaiter* next_{ nullptr };
-        LockAwaiter* prev_{ nullptr };
     };
 
     /**
@@ -128,20 +126,17 @@ class AsyncMutex {
     void unlock() noexcept;
 
   private:
-    void enqueue(LockAwaiter& a) noexcept;
-    void dequeue(LockAwaiter& a) noexcept;
-
     /**
      * @brief Acquires if free; caller must hold mutex_.
      */
     bool tryAcquireLocked() noexcept;
 
-    std::mutex mutex_{};
+    std::mutex                         mutex_{};
 
     /// true while a coroutine owns the mutex; stays true during waiter hand-off.
-    bool         locked_{ false };
-    LockAwaiter* head_{ nullptr };
-    LockAwaiter* tail_{ nullptr };
+    bool                               locked_{ false };
+    /// Waiters in FIFO order.
+    detail::WaiterQueue<LockAwaiter>   waiters_{};
 };
 
 /**
@@ -225,7 +220,7 @@ inline bool AsyncMutex::LockAwaiter::await_suspend(std::coroutine_handle<> h) no
         waiter_ = {};
         return false; // do not suspend
     }
-    mutex_.enqueue(*this);
+    mutex_.waiters_.pushBack(*this);
     return true;
 }
 
@@ -233,7 +228,7 @@ inline AsyncMutex::LockAwaiter::~LockAwaiter() noexcept
 {
     if (waiter_) {
         std::lock_guard lock(mutex_.mutex_);
-        mutex_.dequeue(*this);
+        mutex_.waiters_.unlink(*this);
     }
 }
 
@@ -243,65 +238,16 @@ inline void AsyncMutex::unlock() noexcept
     {
         std::lock_guard lock(mutex_);
         assert(locked_);
-        if (head_) {
-            popped = head_;
-            head_  = head_->next_;
-            if (!head_) {
-                tail_ = nullptr;
-            }
-            else {
-                // Detach the old head from its successor so a later dequeue of
-                // the successor cannot write through the old head's freed frame.
-                head_->prev_ = nullptr;
-            }
-            popped->next_ = nullptr;
-            popped->prev_ = nullptr;
-        }
-        else {
+        popped = waiters_.popFront();
+        if (!popped) {
             locked_ = false;
         }
     }
     if (popped) {
-        auto h         = popped->waiter_;
+        auto h          = popped->waiter_;
         popped->waiter_ = {}; // ownership transfers to the waiter
         h.resume();
     }
-}
-
-inline void AsyncMutex::enqueue(LockAwaiter& a) noexcept
-{
-    a.prev_ = tail_;
-    a.next_ = nullptr;
-    if (tail_) {
-        tail_->next_ = &a;
-    }
-    else {
-        head_ = &a;
-    }
-    tail_ = &a;
-}
-
-inline void AsyncMutex::dequeue(LockAwaiter& a) noexcept
-{
-    if (a.prev_) {
-        a.prev_->next_ = a.next_;
-    }
-    else if (head_ == &a) {
-        head_ = a.next_;
-    }
-    else {
-        return; // not in the queue
-    }
-
-    if (a.next_) {
-        a.next_->prev_ = a.prev_;
-    }
-    else if (tail_ == &a) {
-        tail_ = a.prev_;
-    }
-
-    a.prev_ = nullptr;
-    a.next_ = nullptr;
 }
 
 VN_ASYNC_NS_END

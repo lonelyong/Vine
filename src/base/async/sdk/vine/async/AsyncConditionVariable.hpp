@@ -11,6 +11,7 @@
 
 #include "AsyncMutex.hpp"
 #include "Task.hpp"
+#include "detail/WaiterQueue.hpp"
 
 VN_ASYNC_NS_BEGIN
 
@@ -19,7 +20,7 @@ class AsyncConditionVariable;
 namespace detail
 {
 
-class CvWaiter;
+class ConditionVariableAwaiter;
 
 /**
  * @brief Shared state of an AsyncConditionVariable.
@@ -32,13 +33,12 @@ class CvWaiter;
  * stamped with the value current when it queued is released by a later notify_all, never by the
  * one that is running while it registers.
  */
-struct CvState {
-    std::mutex    mutex;
-    CvWaiter*     head{ nullptr };
-    CvWaiter*     tail{ nullptr };
-    bool          notified{ false };
+struct ConditionVariableState {
+    std::mutex                            mutex;
+    WaiterQueue<ConditionVariableAwaiter> waiters;
+    bool                                  notified{ false };
     /// Incremented by every notify_all() that finds a waiter; see notify_all().
-    std::uint64_t notify_epoch{ 0 };
+    std::uint64_t                         notify_epoch{ 0 };
 };
 
 /**
@@ -55,18 +55,18 @@ struct CvState {
  * stamped before its own, so a predicate loop that registers again while the call is still
  * resuming waiters is left for the next notification.
  */
-class CvWaiter {
+class ConditionVariableAwaiter : public WaiterLink<ConditionVariableAwaiter> {
   public:
-    explicit CvWaiter(std::shared_ptr<CvState> state) noexcept
+    explicit ConditionVariableAwaiter(std::shared_ptr<ConditionVariableState> state) noexcept
       : state_(std::move(state))
     {}
 
-    CvWaiter(const CvWaiter&)            = delete;
-    CvWaiter& operator=(const CvWaiter&) = delete;
-    CvWaiter(CvWaiter&&)                 = delete;
-    CvWaiter& operator=(CvWaiter&&)      = delete;
+    ConditionVariableAwaiter(const ConditionVariableAwaiter&)            = delete;
+    ConditionVariableAwaiter& operator=(const ConditionVariableAwaiter&) = delete;
+    ConditionVariableAwaiter(ConditionVariableAwaiter&&)                 = delete;
+    ConditionVariableAwaiter& operator=(ConditionVariableAwaiter&&)      = delete;
 
-    ~CvWaiter() noexcept;
+    ~ConditionVariableAwaiter() noexcept;
 
     /**
      * @brief Always defers to await_suspend for a single locked decision.
@@ -92,10 +92,9 @@ class CvWaiter {
     {}
 
   private:
-    friend struct CvState;
     friend class vn::async::AsyncConditionVariable;
 
-    std::shared_ptr<CvState> state_;
+    std::shared_ptr<ConditionVariableState> state_;
 
     /// The awaiting coroutine; non-null while waiting or being resumed.
     std::coroutine_handle<> handle_{};
@@ -105,13 +104,9 @@ class CvWaiter {
 
     /// The notify generation this wait belongs to; see notify_all().
     std::uint64_t epoch_{ 0 };
-
-    /// List links; non-null while queued.
-    CvWaiter* next_{ nullptr };
-    CvWaiter* prev_{ nullptr };
 };
 
-inline bool CvWaiter::await_suspend(std::coroutine_handle<> h) noexcept
+inline bool ConditionVariableAwaiter::await_suspend(std::coroutine_handle<> h) noexcept
 {
     assert(h);
     handle_ = h;
@@ -122,39 +117,16 @@ inline bool CvWaiter::await_suspend(std::coroutine_handle<> h) noexcept
     }
     epoch_  = state_->notify_epoch;
     queued_ = true;
-    prev_   = state_->tail;
-    next_   = nullptr;
-    if (state_->tail) {
-        state_->tail->next_ = this;
-    }
-    else {
-        state_->head = this;
-    }
-    state_->tail = this;
+    state_->waiters.pushBack(*this);
     return true;
 }
 
-inline CvWaiter::~CvWaiter() noexcept
+inline ConditionVariableAwaiter::~ConditionVariableAwaiter() noexcept
 {
     std::lock_guard<std::mutex> lock(state_->mutex);
     if (queued_) {
-        if (prev_) {
-            prev_->next_ = next_;
-        }
-        else {
-            assert(state_->head == this);
-            state_->head = next_;
-        }
-        if (next_) {
-            next_->prev_ = prev_;
-        }
-        else {
-            assert(state_->tail == this);
-            state_->tail = prev_;
-        }
+        state_->waiters.unlink(*this);
         queued_ = false;
-        prev_   = nullptr;
-        next_   = nullptr;
     }
 }
 
@@ -165,10 +137,10 @@ inline CvWaiter::~CvWaiter() noexcept
  * @param mutex Mutex the caller holds; re-acquired before the task returns.
  * @return A task completing when notified and the mutex is re-held.
  */
-inline Task<void> waitOnCondition(std::shared_ptr<CvState> state, AsyncMutex& mutex)
+inline Task<void> waitOnCondition(std::shared_ptr<ConditionVariableState> state, AsyncMutex& mutex)
 {
     mutex.unlock();
-    co_await CvWaiter{ std::move(state) };
+    co_await ConditionVariableAwaiter{ std::move(state) };
     co_await mutex.lock();
 }
 
@@ -179,12 +151,12 @@ inline Task<void> waitOnCondition(std::shared_ptr<CvState> state, AsyncMutex& mu
  * @param guard Guard holding the mutex this wait releases and re-acquires.
  * @return A task completing when notified and the mutex is re-held by the guard.
  */
-inline Task<void> waitOnCondition(std::shared_ptr<CvState> state, AsyncLockGuard& guard)
+inline Task<void> waitOnCondition(std::shared_ptr<ConditionVariableState> state, AsyncLockGuard& guard)
 {
     AsyncMutex* mutex = guard.mutex();
     assert(mutex); // The caller must hold the lock through this guard.
     guard.unlock();
-    co_await CvWaiter{ std::move(state) };
+    co_await ConditionVariableAwaiter{ std::move(state) };
     guard = co_await mutex->scopedLock();
 }
 
@@ -290,21 +262,12 @@ class AsyncConditionVariable {
         // variable, and the state has to outlive the wake-up it is doing.
         auto state = state_;
 
-        detail::CvWaiter* w = nullptr;
+        detail::ConditionVariableAwaiter* w = nullptr;
         {
             std::lock_guard<std::mutex> lock(state->mutex);
-            if (state->head) {
-                w            = state->head;
-                state->head = w->next_;
-                if (!state->head) {
-                    state->tail = nullptr;
-                }
-                else {
-                    state->head->prev_ = nullptr;
-                }
-                w->next_   = nullptr;
-                w->prev_   = nullptr;
-                w->queued_ = false;
+            if (!state->waiters.empty()) {
+                w           = state->waiters.popFront();
+                w->queued_  = false;
             }
             else {
                 state->notified = true; // Preserve the notification.
@@ -333,7 +296,7 @@ class AsyncConditionVariable {
      *   releases exactly the waiters that were queued when it started. A resumed waiter whose
      *   predicate is still false registers again inside this call, and it belongs to the next
      *   generation - releasing it here would hand the same waiter back to this loop forever, so a
-     *   predicate loop would make notify_all() never return. AsyncEvent::set() bounds itself the
+     *   predicate loop would make notify_all() never return. AsyncManualResetEvent::set() bounds itself the
      *   same way.
      *
      * The sticky flag is armed in the SAME critical section as the emptiness
@@ -352,27 +315,18 @@ class AsyncConditionVariable {
         std::uint64_t boundary = 0;
         {
             std::lock_guard<std::mutex> lock(state->mutex);
-            if (!state->head) {
+            if (state->waiters.empty()) {
                 state->notified = true; // Preserve the notification.
                 return;
             }
             boundary = ++state->notify_epoch;
         }
         for (;;) {
-            detail::CvWaiter* w = nullptr;
+            detail::ConditionVariableAwaiter* w = nullptr;
             {
                 std::lock_guard<std::mutex> lock(state->mutex);
-                if (state->head && state->head->epoch_ < boundary) {
-                    w            = state->head;
-                    state->head = w->next_;
-                    if (!state->head) {
-                        state->tail = nullptr;
-                    }
-                    else {
-                        state->head->prev_ = nullptr;
-                    }
-                    w->next_   = nullptr;
-                    w->prev_   = nullptr;
+                if (!state->waiters.empty() && state->waiters.front()->epoch_ < boundary) {
+                    w          = state->waiters.popFront();
                     w->queued_ = false;
                 }
             }
@@ -385,7 +339,7 @@ class AsyncConditionVariable {
     }
 
   private:
-    std::shared_ptr<detail::CvState> state_{ std::make_shared<detail::CvState>() };
+    std::shared_ptr<detail::ConditionVariableState> state_{ std::make_shared<detail::ConditionVariableState>() };
 };
 
 VN_ASYNC_NS_END

@@ -17,6 +17,7 @@
 #include "Concepts.hpp"
 #include "Task.hpp"
 #include "TaskCompletionSource.hpp"
+#include "detail/ResumeClaim.hpp"
 
 VN_ASYNC_NS_BEGIN
 
@@ -73,9 +74,7 @@ class ThreadPoolScheduler {
         ~ScheduleAwaiter()
         {
             if (claim_) {
-                std::lock_guard<std::mutex> lock(claim_->mutex);
-                claim_->abandoned = true;
-                claim_->waiter    = {};
+                claim_->withdraw();
             }
         }
 
@@ -93,8 +92,8 @@ class ThreadPoolScheduler {
          */
         void await_suspend(std::coroutine_handle<> h)
         {
-            auto claim    = std::make_shared<Claim>();
-            claim->waiter = h;
+            auto claim = std::make_shared<detail::ResumeClaim>();
+            claim->arm(h);
             // Publish the claim before enqueue: a worker may take the claim and resume this
             // coroutine before await_suspend returns, and the resume path clears the member.
             claim_ = claim;
@@ -102,14 +101,7 @@ class ThreadPoolScheduler {
                 // The refusal is the pool's to report (ThreadPool::enqueue throws std::logic_error) and it propagates here:
                 // the awaiter's promise is the thread it lands on, so resuming elsewhere or never resuming are both worse.
                 (void)pool_.enqueue([claim]() {
-                    std::coroutine_handle<> resume{};
-                    {
-                        std::lock_guard<std::mutex> lock(claim->mutex);
-                        if (!claim->abandoned) {
-                            resume = std::exchange(claim->waiter, {});
-                        }
-                    }
-                    if (resume) {
+                    if (auto resume = claim->take()) {
                         resume.resume(); // Never hold the claim's lock across the resume.
                     }
                 });
@@ -129,19 +121,10 @@ class ThreadPoolScheduler {
         }
 
       private:
-        /**
-         * @brief One queued resume: who to resume, and whether the awaiter took it back.
-         */
-        struct Claim {
-            std::mutex              mutex;
-            std::coroutine_handle<> waiter{};
-            bool                    abandoned{ false };
-        };
-
         vn::ThreadPool& pool_;
 
         /// The claim of the hop in flight; empty before `await_suspend` and after the resume.
-        std::shared_ptr<Claim> claim_;
+        std::shared_ptr<detail::ResumeClaim> claim_;
     };
 
     /**

@@ -10,14 +10,28 @@
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 #include "Task.hpp"
+#include "detail/WaiterQueue.hpp"
 
 VN_ASYNC_NS_BEGIN
 
 namespace detail
 {
+
+template <typename T>
+class TaskCompletionSourceAwaiter;
+
+/**
+ * @brief Value slot of a TaskCompletionSource state; empty for a void source.
+ */
+template <typename T>
+struct TaskCompletionSourceValue {
+    std::optional<T> value{};
+};
+
+template <>
+struct TaskCompletionSourceValue<void> {};
 
 /**
  * @brief Shared completion state of a TaskCompletionSource.
@@ -29,34 +43,25 @@ namespace detail
  * consumer (see TaskCompletionSource for the contract).
  */
 template <typename T>
-struct TaskCompletionSourceState {
-    std::mutex                           mutex;
-    bool                                 completed{ false };
-    std::optional<T>                     value{};
-    std::exception_ptr                   exception{};
-    std::vector<std::coroutine_handle<>> waiters;
+struct TaskCompletionSourceState : TaskCompletionSourceValue<T> {
+    std::mutex                                  mutex;
+    bool                                        completed{ false };
+    std::exception_ptr                          exception{};
+    WaiterQueue<TaskCompletionSourceAwaiter<T>> waiters;
 };
 
-/**
- * @brief Shared completion state of a void TaskCompletionSource.
- */
-template <>
-struct TaskCompletionSourceState<void> {
-    std::mutex                           mutex;
-    bool                                 completed{ false };
-    std::exception_ptr                   exception{};
-    std::vector<std::coroutine_handle<>> waiters;
-};
+template <typename T>
+void resumeWaitersOneByOne(std::shared_ptr<TaskCompletionSourceState<T>> state) noexcept;
 
 /**
  * @brief Awaiter that suspends until the TaskCompletionSource completes.
  *
  * Registers itself in the shared waiter list on suspension and unregisters on
  * destruction, so a completed-but-abandoned await never resumes a destroyed
- * coroutine (mirrors AsyncEvent's safety).
+ * coroutine (mirrors AsyncManualResetEvent's safety).
  */
 template <typename T>
-class TaskCompletionSourceAwaiter {
+class TaskCompletionSourceAwaiter : public WaiterLink<TaskCompletionSourceAwaiter<T>> {
   public:
     /**
      * @brief Binds the awaiter to the source's shared state.
@@ -72,9 +77,10 @@ class TaskCompletionSourceAwaiter {
 
     ~TaskCompletionSourceAwaiter() noexcept
     {
-        if (handle_) {
+        if (queued_) {
             std::lock_guard<std::mutex> lock(state_->mutex);
-            std::erase(state_->waiters, handle_);
+            state_->waiters.unlink(*this);
+            queued_ = false;
         }
     }
 
@@ -94,15 +100,12 @@ class TaskCompletionSourceAwaiter {
      * @brief Parks the coroutine until the source completes.
      *
      * @details
-     * - Registering a waiter allocates, and that failure is not hidden here: it escapes and the language catches it,
-     *   resumes this coroutine and rethrows at the `co_await`, so it becomes the awaiting task's error exactly as a
-     *   failure one step earlier would (no waiter is left behind, because the coroutine was never suspended).
+     * - Registration is intrusive and allocates nothing, so the await has no failure mode.
      *
      * @param h Coroutine to park.
      * @return false to resume inline when the source completed concurrently.
-     * @throws std::bad_alloc when the waiter list cannot grow.
      */
-    bool await_suspend(std::coroutine_handle<> h)
+    bool await_suspend(std::coroutine_handle<> h) noexcept
     {
         handle_ = h;
         std::lock_guard<std::mutex> lock(state_->mutex);
@@ -110,7 +113,8 @@ class TaskCompletionSourceAwaiter {
             handle_ = {};
             return false; // Already completed; do not suspend.
         }
-        state_->waiters.push_back(h);
+        queued_ = true;
+        state_->waiters.pushBack(*this);
         return true;
     }
 
@@ -127,6 +131,11 @@ class TaskCompletionSourceAwaiter {
      */
     T await_resume()
     {
+        // The wait has ended (the completing thread popped the registration before resuming),
+        // so the destructor has nothing left to withdraw.
+        handle_ = {};
+        queued_ = false;
+
         if (state_->exception) {
             std::rethrow_exception(state_->exception);
         }
@@ -141,25 +150,32 @@ class TaskCompletionSourceAwaiter {
     }
 
   private:
+    friend void resumeWaitersOneByOne<T>(std::shared_ptr<TaskCompletionSourceState<T>> state) noexcept;
+
     std::shared_ptr<TaskCompletionSourceState<T>> state_;
     std::coroutine_handle<>                       handle_{};
+
+    /// true while this awaiter is linked into the state's waiter queue.
+    bool queued_{ false };
 };
 
 /**
  * @brief Resumes every registered waiter, popping one per lock.
  *
  * @details
- * - Waiters are popped from the shared list and resumed one at a time, never holding a handle across a resume: a
- *   resumed waiter whose completion destroys a still-suspended sibling (e.g. a whenAny winner) unregisters it from the
- *   shared list, so the next iteration simply does not find it.
- * - The state is taken **by value**, not by reference into the caller: the resumed waiter may well be the object that
- *   destroys the source, and the loop needs the mutex after the resume returns. The caller passes its member, one
- *   reference count covers the whole loop, and the source is then free to die inside it.
+ * - Waiters are popped from the shared queue and resumed one at a time, never holding a handle
+ *   across a resume: a resumed waiter whose completion destroys a still-suspended sibling (e.g.
+ *   a whenAny winner) unregisters it from the shared queue, so the next iteration simply does not
+ *   find it.
+ * - The state is taken **by value**, not by reference into the caller: the resumed waiter may well
+ *   be the object that destroys the source, and the loop needs the mutex after the resume returns.
+ *   The caller passes its member, one reference count covers the whole loop, and the source is then
+ *   free to die inside it.
  *
  * @param state State to drain; the caller's reference may go away during the loop.
  */
 template <typename T>
-inline void resumeWaitersOneByOne(std::shared_ptr<TaskCompletionSourceState<T>> state) noexcept
+void resumeWaitersOneByOne(std::shared_ptr<TaskCompletionSourceState<T>> state) noexcept
 {
     for (;;) {
         std::coroutine_handle<> h;
@@ -168,11 +184,83 @@ inline void resumeWaitersOneByOne(std::shared_ptr<TaskCompletionSourceState<T>> 
             if (state->waiters.empty()) {
                 break;
             }
-            h = state->waiters.back();
-            state->waiters.pop_back();
+            auto* awaiter    = state->waiters.popFront();
+            awaiter->queued_ = false;
+            h                = awaiter->handle_;
         }
         h.resume(); // Resume outside the lock.
     }
+}
+
+/**
+ * @brief Publishes a value and resumes waiters; false when the source was already completed.
+ *
+ * @tparam T Result type of the source.
+ * @param state Shared state to complete.
+ * @param value Value delivered to every awaiting task.
+ * @return true when this call completed the source.
+ */
+template <typename T>
+[[nodiscard]] bool completeWithValue(const std::shared_ptr<TaskCompletionSourceState<T>>& state, T value)
+{
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->completed) {
+            return false;
+        }
+        state->value.emplace(std::move(value));
+        state->completed = true;
+    }
+    resumeWaitersOneByOne(state);
+    return true;
+}
+
+/**
+ * @brief Publishes an exception and resumes waiters; false when the source was already completed.
+ *
+ * @tparam T Result type of the source.
+ * @param state Shared state to complete.
+ * @param exception Exception to rethrow from every awaiting task; must not be null.
+ * @return true when this call completed the source.
+ * @throws std::invalid_argument when exception is null.
+ */
+template <typename T>
+[[nodiscard]] bool completeWithException(const std::shared_ptr<TaskCompletionSourceState<T>>& state, std::exception_ptr exception)
+{
+    if (!exception) {
+        throw std::invalid_argument("async::TaskCompletionSource: null exception");
+    }
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->completed) {
+            return false;
+        }
+        state->exception = std::move(exception);
+        state->completed = true;
+    }
+    resumeWaitersOneByOne(state);
+    return true;
+}
+
+/**
+ * @brief Publishes completion without a value (void source); false when already completed.
+ *
+ * @tparam T Result type of the source state.
+ * @param state Shared state to complete.
+ * @return true when this call completed the source.
+ */
+template <typename T>
+[[nodiscard]] bool completeWithoutValue(const std::shared_ptr<TaskCompletionSourceState<T>>& state)
+{
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->completed) {
+            return false;
+        }
+        state->completed = true;
+    }
+    resumeWaitersOneByOne(state);
+    return true;
 }
 
 /**
@@ -196,6 +284,109 @@ inline Task<T> taskOnState(std::shared_ptr<TaskCompletionSourceState<T>> state)
         co_return co_await TaskCompletionSourceAwaiter<T>{ std::move(state) };
     }
 }
+
+/**
+ * @brief Completion surface every TaskCompletionSource carries, independent of its result type.
+ *
+ * @details
+ * - The void and non-void facades only add the value-specific setResult()/trySetResult(); the
+ *   state, the exception setters and task() live here once.
+ *
+ * @tparam T Result type; void for a result-less source.
+ */
+template <typename T>
+class TaskCompletionSourceBase {
+  public:
+    /**
+     * @brief Returns whether the source has been completed.
+     *
+     * @return true if a result or exception was set.
+     */
+    [[nodiscard]]
+    bool isCompleted() const
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        return impl_->completed;
+    }
+
+    /**
+     * @brief Completes the source with a failure.
+     *
+     * @param exception Exception to rethrow from every awaiting task.
+     */
+    void setException(std::exception_ptr exception)
+    {
+        if (!completeWithException(impl_, std::move(exception))) {
+            throw std::logic_error("async::TaskCompletionSource: already completed");
+        }
+    }
+
+    /**
+     * @brief Completes the source with a failure.
+     *
+     * @tparam E Exception type.
+     * @param exception Exception object to copy into the source.
+     */
+    template <typename E>
+    void setException(const E& exception)
+    {
+        setException(std::make_exception_ptr(exception));
+    }
+
+    /**
+     * @brief Completes the source with a failure unless already completed.
+     *
+     * @details
+     * - false means only that the source was already completed; a null exception is rejected
+     *   with std::invalid_argument exactly like setException(), not reported as "already done".
+     *
+     * @param exception Exception to rethrow from every awaiting task.
+     * @return true if this call completed the source; false if it already was.
+     * @throws std::invalid_argument when exception is null.
+     */
+    [[nodiscard]]
+    bool trySetException(std::exception_ptr exception)
+    {
+        return completeWithException(impl_, std::move(exception));
+    }
+
+    /**
+     * @brief Completes the source with a failure unless already completed.
+     *
+     * @tparam E Exception type.
+     * @param exception Exception object to copy into the source.
+     * @return true if this call completed the source.
+     */
+    template <typename E>
+    [[nodiscard]]
+    bool trySetException(const E& exception)
+    {
+        return trySetException(std::make_exception_ptr(exception));
+    }
+
+    /**
+     * @brief Returns a task that completes when the source completes.
+     *
+     * Multiple calls return independent tasks; all of them complete when the
+     * source is completed, and each copy-constructible value is delivered as its
+     * own copy. A move-only value can be consumed by one task only. The returned task keeps
+     * the shared state alive, so the source may be destroyed before the task is awaited.
+     *
+     * @return A task yielding the source's value or rethrowing its exception.
+     */
+    [[nodiscard]]
+    Task<T> task()
+    {
+        return taskOnState<T>(impl_);
+    }
+
+  protected:
+    TaskCompletionSourceBase()
+      : impl_(std::make_shared<TaskCompletionSourceState<T>>())
+    {}
+
+    std::shared_ptr<TaskCompletionSourceState<T>> impl_;
+};
 
 } // namespace detail
 
@@ -229,24 +420,12 @@ inline Task<T> taskOnState(std::shared_ptr<TaskCompletionSourceState<T>> state)
  * than merely forbidden (`resumeWaitersOneByOne` takes the state by value).
  */
 template <typename T>
-class TaskCompletionSource {
+class TaskCompletionSource : public detail::TaskCompletionSourceBase<T> {
   public:
     TaskCompletionSource() = default;
 
     TaskCompletionSource(const TaskCompletionSource&)            = delete;
     TaskCompletionSource& operator=(const TaskCompletionSource&) = delete;
-
-    /**
-     * @brief Returns whether the source has been completed.
-     *
-     * @return true if a result or exception was set.
-     */
-    [[nodiscard]]
-    bool isCompleted() const
-    {
-        std::lock_guard<std::mutex> lock(impl_->mutex);
-        return impl_->completed;
-    }
 
     /**
      * @brief Completes the source with a value.
@@ -255,15 +434,9 @@ class TaskCompletionSource {
      */
     void setResult(T value)
     {
-        {
-            std::lock_guard<std::mutex> lock(impl_->mutex);
-            if (impl_->completed) {
-                throw std::logic_error("async::TaskCompletionSource: already completed");
-            }
-            impl_->value.emplace(std::move(value));
-            impl_->completed = true;
+        if (!detail::completeWithValue(this->impl_, std::move(value))) {
+            throw std::logic_error("async::TaskCompletionSource: already completed");
         }
-        detail::resumeWaitersOneByOne(impl_);
     }
 
     /**
@@ -275,119 +448,15 @@ class TaskCompletionSource {
     [[nodiscard]]
     bool trySetResult(T value)
     {
-        {
-            std::lock_guard<std::mutex> lock(impl_->mutex);
-            if (impl_->completed) {
-                return false;
-            }
-            impl_->value.emplace(std::move(value));
-            impl_->completed = true;
-        }
-        detail::resumeWaitersOneByOne(impl_);
-        return true;
+        return detail::completeWithValue(this->impl_, std::move(value));
     }
-
-    /**
-     * @brief Completes the source with a failure.
-     *
-     * @param exception Exception to rethrow from every awaiting task.
-     */
-    void setException(std::exception_ptr exception)
-    {
-        if (!exception) {
-            throw std::invalid_argument("async::TaskCompletionSource: null exception");
-        }
-        {
-            std::lock_guard<std::mutex> lock(impl_->mutex);
-            if (impl_->completed) {
-                throw std::logic_error("async::TaskCompletionSource: already completed");
-            }
-            impl_->exception = std::move(exception);
-            impl_->completed = true;
-        }
-        detail::resumeWaitersOneByOne(impl_);
-    }
-
-    /**
-     * @brief Completes the source with a failure.
-     *
-     * @tparam E Exception type.
-     * @param exception Exception object to copy into the source.
-     */
-    template <typename E>
-    void setException(const E& exception)
-    {
-        setException(std::make_exception_ptr(exception));
-    }
-
-    /**
-     * @brief Completes the source with a failure unless already completed.
-     *
-     * @details
-     * - false means only that the source was already completed; a null exception is rejected
-     *   with std::invalid_argument exactly like setException(), not reported as "already done".
-     *
-     * @param exception Exception to rethrow from every awaiting task.
-     * @return true if this call completed the source; false if it already was.
-     * @throws std::invalid_argument when exception is null.
-     */
-    [[nodiscard]]
-    bool trySetException(std::exception_ptr exception)
-    {
-        if (!exception) {
-            throw std::invalid_argument("async::TaskCompletionSource: null exception");
-        }
-        {
-            std::lock_guard<std::mutex> lock(impl_->mutex);
-            if (impl_->completed) {
-                return false;
-            }
-            impl_->exception = std::move(exception);
-            impl_->completed = true;
-        }
-        detail::resumeWaitersOneByOne(impl_);
-        return true;
-    }
-
-    /**
-     * @brief Completes the source with a failure unless already completed.
-     *
-     * @tparam E Exception type.
-     * @param exception Exception object to copy into the source.
-     * @return true if this call completed the source.
-     */
-    template <typename E>
-    [[nodiscard]]
-    bool trySetException(const E& exception)
-    {
-        return trySetException(std::make_exception_ptr(exception));
-    }
-
-    /**
-     * @brief Returns a task that completes when the source completes.
-     *
-     * Multiple calls return independent tasks; all of them complete when the
-     * source is completed, and each copy-constructible value is delivered as its
-     * own copy. A move-only value can be consumed by one task only. The returned task keeps
-     * the shared state alive, so the source may be destroyed before the task is awaited.
-     *
-     * @return A task yielding the source's value or rethrowing its exception.
-     */
-    [[nodiscard]]
-    Task<T> task()
-    {
-        return detail::taskOnState<T>(impl_);
-    }
-
-  private:
-    std::shared_ptr<detail::TaskCompletionSourceState<T>> impl_{ std::make_shared<detail::TaskCompletionSourceState<T>>() };
 };
 
 /**
  * @brief TaskCompletionSource specialization for void results.
  */
 template <>
-class TaskCompletionSource<void> {
+class TaskCompletionSource<void> : public detail::TaskCompletionSourceBase<void> {
   public:
     TaskCompletionSource() = default;
 
@@ -395,30 +464,13 @@ class TaskCompletionSource<void> {
     TaskCompletionSource& operator=(const TaskCompletionSource&) = delete;
 
     /**
-     * @brief Returns whether the source has been completed.
-     *
-     * @return true if a result or exception was set.
-     */
-    [[nodiscard]]
-    bool isCompleted() const
-    {
-        std::lock_guard<std::mutex> lock(impl_->mutex);
-        return impl_->completed;
-    }
-
-    /**
      * @brief Completes the source.
      */
     void setResult()
     {
-        {
-            std::lock_guard<std::mutex> lock(impl_->mutex);
-            if (impl_->completed) {
-                throw std::logic_error("async::TaskCompletionSource: already completed");
-            }
-            impl_->completed = true;
+        if (!detail::completeWithoutValue(this->impl_)) {
+            throw std::logic_error("async::TaskCompletionSource: already completed");
         }
-        detail::resumeWaitersOneByOne(impl_);
     }
 
     /**
@@ -429,109 +481,8 @@ class TaskCompletionSource<void> {
     [[nodiscard]]
     bool trySetResult()
     {
-        {
-            std::lock_guard<std::mutex> lock(impl_->mutex);
-            if (impl_->completed) {
-                return false;
-            }
-            impl_->completed = true;
-        }
-        detail::resumeWaitersOneByOne(impl_);
-        return true;
+        return detail::completeWithoutValue(this->impl_);
     }
-
-    /**
-     * @brief Completes the source with a failure.
-     *
-     * @param exception Exception to rethrow from every awaiting task.
-     */
-    void setException(std::exception_ptr exception)
-    {
-        if (!exception) {
-            throw std::invalid_argument("async::TaskCompletionSource: null exception");
-        }
-        {
-            std::lock_guard<std::mutex> lock(impl_->mutex);
-            if (impl_->completed) {
-                throw std::logic_error("async::TaskCompletionSource: already completed");
-            }
-            impl_->exception = std::move(exception);
-            impl_->completed = true;
-        }
-        detail::resumeWaitersOneByOne(impl_);
-    }
-
-    /**
-     * @brief Completes the source with a failure.
-     *
-     * @tparam E Exception type.
-     * @param exception Exception object to copy into the source.
-     */
-    template <typename E>
-    void setException(const E& exception)
-    {
-        setException(std::make_exception_ptr(exception));
-    }
-
-    /**
-     * @brief Completes the source with a failure unless already completed.
-     *
-     * @details
-     * - false means only that the source was already completed; a null exception is rejected
-     *   with std::invalid_argument exactly like setException(), not reported as "already done".
-     *
-     * @param exception Exception to rethrow from every awaiting task.
-     * @return true if this call completed the source; false if it already was.
-     * @throws std::invalid_argument when exception is null.
-     */
-    [[nodiscard]]
-    bool trySetException(std::exception_ptr exception)
-    {
-        if (!exception) {
-            throw std::invalid_argument("async::TaskCompletionSource: null exception");
-        }
-        {
-            std::lock_guard<std::mutex> lock(impl_->mutex);
-            if (impl_->completed) {
-                return false;
-            }
-            impl_->exception = std::move(exception);
-            impl_->completed = true;
-        }
-        detail::resumeWaitersOneByOne(impl_);
-        return true;
-    }
-
-    /**
-     * @brief Completes the source with a failure unless already completed.
-     *
-     * @tparam E Exception type.
-     * @param exception Exception object to copy into the source.
-     * @return true if this call completed the source.
-     */
-    template <typename E>
-    [[nodiscard]]
-    bool trySetException(const E& exception)
-    {
-        return trySetException(std::make_exception_ptr(exception));
-    }
-
-    /**
-     * @brief Returns a task that completes when the source completes.
-     *
-     * The returned task keeps the shared state alive, so the source may be destroyed before the
-     * task is awaited.
-     *
-     * @return A task that completes when setResult() or setException() is called.
-     */
-    [[nodiscard]]
-    Task<void> task()
-    {
-        return detail::taskOnState<void>(impl_);
-    }
-
-  private:
-    std::shared_ptr<detail::TaskCompletionSourceState<void>> impl_{ std::make_shared<detail::TaskCompletionSourceState<void>>() };
 };
 
 VN_ASYNC_NS_END

@@ -8,7 +8,7 @@
 
 #include <vine/appfw/ConsoleProgressReporter.hpp>
 #include <vine/appfw/UserIO.hpp>
-#include <vine/async/AsyncEvent.hpp>
+#include <vine/async/AsyncManualResetEvent.hpp>
 
 VN_APPFW_NS_BEGIN
 

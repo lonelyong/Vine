@@ -21,7 +21,7 @@ VN_ASYNC_NS_BEGIN
  * @param s Scheduler deciding the resume context.
  * @return An awaitable that suspends and resumes via the scheduler.
  */
-template <Schedulable S>
+template <Scheduler S>
 auto resumeOn(S& s) -> decltype(s.schedule())
 {
     return s.schedule();
@@ -38,7 +38,7 @@ auto resumeOn(S& s) -> decltype(s.schedule())
  * @param task Task to run.
  * @return A task that runs task after scheduling onto s.
  */
-template <Schedulable S, typename T>
+template <Scheduler S, typename T>
 [[nodiscard]]
 Task<T> scheduleOn(S& s, Task<T> task)
 {

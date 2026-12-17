@@ -19,7 +19,7 @@ namespace detail
  * co_await, and finally the expression itself when it already is an awaiter.
  * Mirroring that lookup (as cppcoro's get_awaiter does) is what lets the
  * Awaitable concept accept the module's own awaitables: Task, SharedTask and
- * AsyncEvent are awaitable through operator co_await, not through await_ready.
+ * AsyncManualResetEvent are awaitable through operator co_await, not through await_ready.
  *
  * @tparam T Deduced type of the expression being awaited.
  * @param value Expression to resolve; not consumed.
@@ -99,7 +99,7 @@ concept Awaiter = requires(A& a, std::coroutine_handle<> h) {
  *
  * A type satisfies this concept when co_await would accept it: either it is an
  * awaiter itself, or it exposes operator co_await (member or non-member) whose
- * result is one. Task, SharedTask, AsyncEvent, every awaiter in this module and
+ * result is one. Task, SharedTask, AsyncManualResetEvent, every awaiter in this module and
  * plain types with an operator co_await therefore all satisfy it, while a
  * non-awaitable type and an awaiter with an illegal await_suspend return type
  * do not.
@@ -148,13 +148,13 @@ concept ProducedValue = StorableValue<T> && !std::is_void_v<T>;
 /**
  * @brief Constrains a type that can decide where a coroutine resumes.
  *
- * A Schedulable type exposes a callable schedule() returning an awaitable
+ * A Scheduler exposes a callable schedule() returning an awaitable
  * object: a bare awaiter, or anything awaitable such as a Task. Awaiting that
  * object suspends the coroutine and later resumes it in the execution context
  * chosen by the type.
  */
 template <typename T>
-concept Schedulable = requires(T& s) {
+concept Scheduler = requires(T& s) {
     { s.schedule() } -> Awaitable;
 };
 

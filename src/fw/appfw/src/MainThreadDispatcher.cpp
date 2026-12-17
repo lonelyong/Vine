@@ -10,7 +10,7 @@
 #include <QMetaObject>
 #include <QThread>
 
-#include <vine/async/Finally.hpp>
+#include <vine/async/ScopeExit.hpp>
 
 #include <vine/appfw/Application.hpp>
 #include <vine/logging/Log.hpp>
@@ -50,7 +50,7 @@ bool MainThreadDispatcher::invokeOnMainThread(std::function<void()> task, std::c
     const bool queued = postToMainThread([handoff, task = std::move(task)] {
         // The flag is raised by a guard: a task that throws must not leave the caller waiting out the whole bound
         // (the exception itself is the queued call's business, exactly as it is for postToMainThread()).
-        const auto raise = vn::async::makeFinally([handoff] {
+        const auto raise = vn::async::makeScopeExit([handoff] {
             {
                 std::lock_guard lock(handoff->mutex);
                 handoff->ran = true;

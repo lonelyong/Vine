@@ -7,7 +7,7 @@
 #include <memory>
 #include <mutex>
 
-#include "AsyncEvent.hpp"
+#include "AsyncManualResetEvent.hpp"
 #include "Task.hpp"
 
 VN_ASYNC_NS_BEGIN
@@ -19,9 +19,9 @@ namespace detail
  * @brief Shared state of an AsyncLatch.
  */
 struct LatchState {
-    std::mutex  mutex;
-    std::size_t count{ 0 };
-    AsyncEvent  done;
+    std::mutex            mutex;
+    std::size_t           count{ 0 };
+    AsyncManualResetEvent done;
 };
 
 /**
@@ -43,13 +43,13 @@ inline Task<void> waitOnLatch(std::shared_ptr<LatchState> state)
 /**
  * @brief Count-down latch for one-time synchronization.
  *
- * wait() suspends until the initial count reaches zero via countDown(); once
+ * wait() suspends until the initial count reaches zero via count_down(); once
  * released it returns immediately forever (manual-reset semantics). A latch
  * constructed with a count of zero is already released: wait() completes
  * without suspending and isReady() reports true from the start. Thread-safe.
  *
- * Threading: countDown() may be called from any thread, and the waiters it releases are
- * resumed on the thread that called it. A destroyed waiter unregisters itself (see AsyncEvent),
+ * Threading: count_down() may be called from any thread, and the waiters it releases are
+ * resumed on the thread that called it. A destroyed waiter unregisters itself (see AsyncManualResetEvent),
  * and the latch object itself may be destroyed by a waiter released inside that resume, because
  * the call holds the shared state for its duration.
  */
@@ -58,7 +58,7 @@ class AsyncLatch {
     /**
      * @brief Constructs a latch.
      *
-     * @param count Number of countDown() calls required to release waiters.
+     * @param count Number of count_down() calls required to release waiters.
      */
     explicit AsyncLatch(std::size_t count)
       : state_(std::make_shared<detail::LatchState>())
@@ -67,7 +67,7 @@ class AsyncLatch {
         if (count == 0) {
             // A latch that starts at zero is already released: wait() must not
             // suspend, otherwise it would hang forever (isReady() already
-            // reports true for it, and no countDown() is pending).
+            // reports true for it, and no count_down() is pending).
             state_->done.set();
         }
     }
@@ -80,7 +80,7 @@ class AsyncLatch {
      *
      * @param n Amount to decrement (clamped at the current count).
      */
-    void countDown(std::size_t n = 1)
+    void count_down(std::size_t n = 1)
     {
         // Hold the state from entry: the last waiter released inside set() may destroy the latch
         // object before this call returns, and the state must stay alive for the whole call.

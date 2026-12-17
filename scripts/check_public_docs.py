@@ -141,13 +141,16 @@ def doc_block_above(raw: list[str], line_no: int, ignored: set[int]) -> list[str
 
 
 def ignorable_lines(lines: list[str]) -> set[int]:
-    """Template headers (`template <...>`, possibly multi-line) and `#define` continuations.
+    """Template headers (`template <...>`, possibly multi-line), trailing requires-clauses and
+    `#define` continuations.
 
-    Both sit between a doc block and the declaration it documents; without this the walk above ends
-    early and a documented function reads as undocumented (`make_intrusive`, `Char.hpp`'s helpers).
+    All sit between a doc block and the declaration it documents; without this the walk above ends
+    early and a documented function reads as undocumented (`make_intrusive`, `Char.hpp`'s helpers,
+    a constrained template such as `andThen`).
     """
     skipped: set[int] = set()
     angle, in_template = 0, False
+    requires_parens = 0
     in_macro = False
     for index, text in enumerate(lines):
         stripped = text.strip()
@@ -158,6 +161,16 @@ def ignorable_lines(lines: list[str]) -> set[int]:
         if stripped.startswith("#define") and stripped.endswith("\\"):
             skipped.add(index)
             in_macro = True
+            continue
+        if requires_parens > 0:
+            skipped.add(index)
+            requires_parens = max(0, requires_parens + stripped.count("(") - stripped.count(")"))
+            continue
+        if stripped.startswith("requires") and (
+            len(stripped) == len("requires") or not (stripped[len("requires")].isalnum() or stripped[len("requires")] == "_")
+        ):
+            skipped.add(index)
+            requires_parens = max(0, stripped.count("(") - stripped.count(")"))
             continue
         if stripped.startswith("template"):
             in_template = True

@@ -22,22 +22,22 @@ VN_ASYNC_NS_BEGIN
  * @tparam F Callback type invoked on destruction.
  */
 template <typename F>
-class Finally {
+class ScopeExit {
   public:
-    explicit Finally(F f) noexcept(std::is_nothrow_move_constructible_v<F>)
+    explicit ScopeExit(F f) noexcept(std::is_nothrow_move_constructible_v<F>)
       : f_(std::move(f))
     {}
 
-    Finally(Finally&& other) noexcept(std::is_nothrow_move_constructible_v<F>)
+    ScopeExit(ScopeExit&& other) noexcept(std::is_nothrow_move_constructible_v<F>)
       : active_(std::exchange(other.active_, false))
       , f_(std::move(other.f_))
     {}
 
-    Finally(const Finally&)            = delete;
-    Finally& operator=(const Finally&) = delete;
-    Finally& operator=(Finally&&)      = delete;
+    ScopeExit(const ScopeExit&)            = delete;
+    ScopeExit& operator=(const ScopeExit&) = delete;
+    ScopeExit& operator=(ScopeExit&&)      = delete;
 
-    ~Finally()
+    ~ScopeExit()
     {
         if (active_) {
             f_();
@@ -61,9 +61,9 @@ class Finally {
 };
 
 /**
- * @brief Creates a Finally guard running f when it goes out of scope.
+ * @brief Creates a ScopeExit guard running f when it goes out of scope.
  *
- * The guard is [[nodiscard]]: it does its work in its destructor, so writing `makeFinally(f);` as
+ * The guard is [[nodiscard]]: it does its work in its destructor, so writing `makeScopeExit(f);` as
  * a statement would run f at the end of that statement - the one moment a cleanup guard is not
  * meant to fire.
  *
@@ -73,9 +73,9 @@ class Finally {
  */
 template <typename F>
 [[nodiscard]]
-Finally<std::decay_t<F>> makeFinally(F&& f)
+ScopeExit<std::decay_t<F>> makeScopeExit(F&& f)
 {
-    return Finally<std::decay_t<F>>{ std::forward<F>(f) };
+    return ScopeExit<std::decay_t<F>>{ std::forward<F>(f) };
 }
 
 VN_ASYNC_NS_END

@@ -1,6 +1,7 @@
+#include <vine/async/AndThen.hpp>
 #include <vine/async/AsyncConditionVariable.hpp>
-#include <vine/async/AsyncEvent.hpp>
 #include <vine/async/AsyncLatch.hpp>
+#include <vine/async/AsyncManualResetEvent.hpp>
 #include <vine/async/AsyncMutex.hpp>
 #include <vine/async/AsyncQueue.hpp>
 #include <vine/async/AsyncReaderWriterLock.hpp>
@@ -8,22 +9,24 @@
 #include <vine/async/Cancellation.hpp>
 #include <vine/async/Concepts.hpp>
 #include <vine/async/DetachedTask.hpp>
-#include <vine/async/Finally.hpp>
 #include <vine/async/Generator.hpp>
 #include <vine/async/Retry.hpp>
 #include <vine/async/RunToCompletion.hpp>
 #include <vine/async/Scheduler.hpp>
 #include <vine/async/Scope.hpp>
+#include <vine/async/ScopeExit.hpp>
 #include <vine/async/SharedTask.hpp>
 #include <vine/async/Sleep.hpp>
 #include <vine/async/StopToken.hpp>
 #include <vine/async/Task.hpp>
-#include <vine/async/TaskCombinators.hpp>
 #include <vine/async/TaskCompletionSource.hpp>
 #include <vine/async/ThreadPoolScheduler.hpp>
+#include <vine/async/Transform.hpp>
 #include <vine/async/When.hpp>
 #include <vine/async/WithTimeout.hpp>
 #include <vine/async/Yield.hpp>
+#include <vine/async/detail/ResumeClaim.hpp>
+#include <vine/async/detail/WaiterQueue.hpp>
 
 #include <vine/CancellationToken.hpp>
 #include <vine/ThreadPool.hpp>
@@ -164,25 +167,25 @@ async::Generator<int> genThrow()
     co_yield 2;
 }
 
-async::DetachedTask setEvent(async::AsyncEvent& event)
+async::DetachedTask setEvent(async::AsyncManualResetEvent& event)
 {
     event.set();
     co_return;
 }
 
-async::Task<int> awaitEventInt(async::AsyncEvent& event, int value)
+async::Task<int> awaitEventInt(async::AsyncManualResetEvent& event, int value)
 {
     co_await event;
     co_return value;
 }
 
-async::Task<void> awaitEvent(async::AsyncEvent& event)
+async::Task<void> awaitEvent(async::AsyncManualResetEvent& event)
 {
     co_await event;
     co_return;
 }
 
-async::Task<void> awaitEventFlag(async::AsyncEvent& event, bool& ran)
+async::Task<void> awaitEventFlag(async::AsyncManualResetEvent& event, bool& ran)
 {
     co_await event;
     ran = true;
@@ -236,14 +239,14 @@ bool waitForValue(const std::atomic<int>& value, int expected, std::chrono::mill
     return value.load(std::memory_order_acquire) == expected;
 }
 
-async::Task<void> eventWaitCount(async::AsyncEvent& event, std::atomic<int>& registered, std::atomic<int>& woken)
+async::Task<void> eventWaitCount(async::AsyncManualResetEvent& event, std::atomic<int>& registered, std::atomic<int>& woken)
 {
     ++registered;
     co_await event;
     ++woken;
 }
 
-async::Task<void> awaitEventTwice(async::AsyncEvent& event, int& resumes)
+async::Task<void> awaitEventTwice(async::AsyncManualResetEvent& event, int& resumes)
 {
     co_await event;
     ++resumes;
@@ -252,7 +255,7 @@ async::Task<void> awaitEventTwice(async::AsyncEvent& event, int& resumes)
     co_return;
 }
 
-async::Task<void> eventReArmOnce(async::AsyncEvent& event, std::atomic<bool>& registered, std::atomic<int>& woken, std::atomic<bool>& rearmed)
+async::Task<void> eventReArmOnce(async::AsyncManualResetEvent& event, std::atomic<bool>& registered, std::atomic<int>& woken, std::atomic<bool>& rearmed)
 {
     registered.store(true); // About to register the gen-1 waiter.
     co_await event;         // Generation 1.
@@ -275,7 +278,7 @@ async::Task<void> markDone(int& done)
     co_return;
 }
 
-async::Task<void> reportIfReleased(async::AsyncEvent& release, std::atomic<bool>& reported)
+async::Task<void> reportIfReleased(async::AsyncManualResetEvent& release, std::atomic<bool>& reported)
 {
     co_await release;
     reported.store(true);
@@ -319,7 +322,7 @@ async::Task<void> mutexIncrement(async::AsyncMutex& mutex, int& counter)
     mutex.unlock();
 }
 
-async::DetachedTask mutexHolder(async::AsyncMutex& mutex, async::AsyncEvent& held, async::AsyncEvent& release, std::atomic<bool>& done)
+async::DetachedTask mutexHolder(async::AsyncMutex& mutex, async::AsyncManualResetEvent& held, async::AsyncManualResetEvent& release, std::atomic<bool>& done)
 {
     co_await mutex.lock();
     held.set();
@@ -362,8 +365,8 @@ async::Task<void> resumeOnPoolTask(async::ThreadPoolScheduler& scheduler, bool& 
 static_assert(async::Awaitable<async::YieldAwaiter>);
 static_assert(async::Awaitable<async::Task<int>>);
 static_assert(async::Awaitable<async::SharedTask<int>>);
-static_assert(async::Awaitable<async::AsyncEvent>);
-static_assert(async::Awaitable<async::AsyncEvent::Awaiter>);
+static_assert(async::Awaitable<async::AsyncManualResetEvent>);
+static_assert(async::Awaitable<async::AsyncManualResetEvent::Awaiter>);
 static_assert(!async::Awaitable<int>);
 static_assert(!async::Awaitable<async::Task<int>&>); // Task is rvalue-awaitable only.
 
@@ -430,9 +433,9 @@ struct TaskReturningScheduler {
     }
 };
 
-static_assert(async::Schedulable<async::InlineScheduler>);
-static_assert(async::Schedulable<async::ThreadPoolScheduler>);
-static_assert(async::Schedulable<TaskReturningScheduler>);
+static_assert(async::Scheduler<async::InlineScheduler>);
+static_assert(async::Scheduler<async::ThreadPoolScheduler>);
+static_assert(async::Scheduler<TaskReturningScheduler>);
 
 // StorableValue keeps unrepresentable results out of Task/SharedTask/Generator:
 // a reference result is rejected at the template boundary instead of failing
@@ -471,6 +474,28 @@ static_assert(GeneratorAcceptsResult<int>);
 // Generator<void> must be rejected at the template boundary, not inside std::optional<void>.
 static_assert(!GeneratorAcceptsResult<void>);
 
+// andThen reads its result type from the task the continuation returns, so a
+// continuation that returns a plain value is rejected at the call site.
+struct PlainValueContinuation {
+    int operator()(int x) const
+    {
+        return x;
+    }
+};
+
+struct TaskContinuation {
+    async::Task<int> operator()(int x) const
+    {
+        return addOne(x);
+    }
+};
+
+template <typename F>
+concept AndThenAccepts = requires(async::Task<int> task, F f) { async::andThen(std::move(task), f); };
+
+static_assert(AndThenAccepts<TaskContinuation>);
+static_assert(!AndThenAccepts<PlainValueContinuation>);
+
 // The guard is exactly as movable as its callback: advertising noexcept over a throwing move
 // would turn the caller's exception into std::terminate.
 struct NotThrowOnMove {
@@ -488,8 +513,8 @@ struct ThrowOnMove {
     {}
 };
 
-static_assert(std::is_nothrow_move_constructible_v<async::Finally<NotThrowOnMove>>);
-static_assert(!std::is_nothrow_move_constructible_v<async::Finally<ThrowOnMove>>);
+static_assert(std::is_nothrow_move_constructible_v<async::ScopeExit<NotThrowOnMove>>);
+static_assert(!std::is_nothrow_move_constructible_v<async::ScopeExit<ThrowOnMove>>);
 static_assert(!TaskAcceptsResult<int[3]>);
 
 async::Task<int> scheduleViaTaskReturningScheduler(TaskReturningScheduler& scheduler)
@@ -504,7 +529,7 @@ async::Task<void> scopeFlag(bool& flag)
     co_return;
 }
 
-async::Task<void> scopeAwaitEvent(async::AsyncEvent& event)
+async::Task<void> scopeAwaitEvent(async::AsyncManualResetEvent& event)
 {
     co_await event;
     co_return;
@@ -564,7 +589,7 @@ async::Task<void> rwReaderConcurrent(async::AsyncReaderWriterLock& lock, std::at
     --active;
 }
 
-async::DetachedTask rwReaderHold(async::AsyncReaderWriterLock& lock, async::AsyncEvent& r1_held, async::AsyncEvent& w1_done)
+async::DetachedTask rwReaderHold(async::AsyncReaderWriterLock& lock, async::AsyncManualResetEvent& r1_held, async::AsyncManualResetEvent& w1_done)
 {
     auto guard = co_await lock.readLock();
     (void)guard;
@@ -572,7 +597,7 @@ async::DetachedTask rwReaderHold(async::AsyncReaderWriterLock& lock, async::Asyn
     co_await w1_done;
 }
 
-async::DetachedTask rwWriterThen(async::AsyncReaderWriterLock& lock, async::AsyncEvent& w1_done, std::atomic<bool>& ran)
+async::DetachedTask rwWriterThen(async::AsyncReaderWriterLock& lock, async::AsyncManualResetEvent& w1_done, std::atomic<bool>& ran)
 {
     auto guard = co_await lock.writeLock();
     (void)guard;
@@ -587,7 +612,7 @@ async::DetachedTask rwReaderThen(async::AsyncReaderWriterLock& lock, std::atomic
     ran.store(true);
 }
 
-async::DetachedTask rwWriterHolder(async::AsyncReaderWriterLock& lock, async::AsyncEvent& held, async::AsyncEvent& release, std::atomic<bool>& done)
+async::DetachedTask rwWriterHolder(async::AsyncReaderWriterLock& lock, async::AsyncManualResetEvent& held, async::AsyncManualResetEvent& release, std::atomic<bool>& done)
 {
     auto guard = co_await lock.writeLock();
     (void)guard;
@@ -596,7 +621,7 @@ async::DetachedTask rwWriterHolder(async::AsyncReaderWriterLock& lock, async::As
     done.store(true);
 }
 
-async::DetachedTask rwWriterHoldRelease(async::AsyncReaderWriterLock& lock, async::AsyncEvent& held, async::AsyncEvent& release)
+async::DetachedTask rwWriterHoldRelease(async::AsyncReaderWriterLock& lock, async::AsyncManualResetEvent& held, async::AsyncManualResetEvent& release)
 {
     auto guard = co_await lock.writeLock();
     (void)guard;
@@ -699,14 +724,14 @@ async::Task<void> cvWaitReacquire(async::AsyncMutex& mutex, async::AsyncConditio
 
 async::Task<int> finallyRunsOnExit(bool& cleaned)
 {
-    auto guard = async::makeFinally([&cleaned] { cleaned = true; });
+    auto guard = async::makeScopeExit([&cleaned] { cleaned = true; });
     (void)guard;
     co_return 42;
 }
 
 async::Task<int> finallyRunsOnException(bool& cleaned)
 {
-    auto guard = async::makeFinally([&cleaned] { cleaned = true; });
+    auto guard = async::makeScopeExit([&cleaned] { cleaned = true; });
     (void)guard;
     throw std::runtime_error("boom");
     co_return 0;
@@ -714,7 +739,7 @@ async::Task<int> finallyRunsOnException(bool& cleaned)
 
 async::Task<void> finallyDismiss(bool& cleaned)
 {
-    auto guard = async::makeFinally([&cleaned] { cleaned = true; });
+    auto guard = async::makeScopeExit([&cleaned] { cleaned = true; });
     guard.dismiss();
     co_return;
 }
@@ -750,7 +775,7 @@ async::Task<int> sharedSourceSlow(std::atomic<int>& runs)
     co_return 7;
 }
 
-async::Task<int> sharedSourceEvent(async::AsyncEvent& release, std::atomic<bool>& started)
+async::Task<int> sharedSourceEvent(async::AsyncManualResetEvent& release, std::atomic<bool>& started)
 {
     started.store(true);
     co_await release;
@@ -763,7 +788,7 @@ async::Task<void> sharedSourceVoid(bool& ran)
     co_return;
 }
 
-async::Task<int> sharedSourceRelease(async::AsyncEvent& release)
+async::Task<int> sharedSourceRelease(async::AsyncManualResetEvent& release)
 {
     co_await release;
     co_return 42;
@@ -792,14 +817,14 @@ async::Task<int> retryFail(int& attempts)
     co_return 0;
 }
 
-async::Task<void> eventLoser(async::AsyncEvent& event, std::atomic<int>& registered, std::atomic<int>& woken)
+async::Task<void> eventLoser(async::AsyncManualResetEvent& event, std::atomic<int>& registered, std::atomic<int>& woken)
 {
     ++registered;
     co_await event;
     ++woken;
 }
 
-async::Task<void> eventMakeAny(async::AsyncEvent& event, std::atomic<int>& registered, std::atomic<int>& woken)
+async::Task<void> eventMakeAny(async::AsyncManualResetEvent& event, std::atomic<int>& registered, std::atomic<int>& woken)
 {
     std::vector<async::AnyTask> tasks;
     for (int i = 0; i < 2; ++i) {
@@ -861,7 +886,7 @@ async::Task<void> rwReaderMakeAny(async::AsyncReaderWriterLock& lock, std::atomi
     co_await async::whenAny(std::move(tasks));
 }
 
-async::Task<void> rwReadTripWriter(async::AsyncReaderWriterLock& lock, std::shared_ptr<async::AsyncEvent> writer_trigger)
+async::Task<void> rwReadTripWriter(async::AsyncReaderWriterLock& lock, std::shared_ptr<async::AsyncManualResetEvent> writer_trigger)
 {
     auto guard = co_await lock.readLock();
     (void)guard;
@@ -874,13 +899,13 @@ async::Task<void> rwReadReturn(async::AsyncReaderWriterLock& lock)
     (void)guard;
 }
 
-async::DetachedTask rwRaceReadersThenRelease(async::AsyncReaderWriterLock& lock, std::shared_ptr<async::AsyncEvent> writer_trigger)
+async::DetachedTask rwRaceReadersThenRelease(async::AsyncReaderWriterLock& lock, std::shared_ptr<async::AsyncManualResetEvent> writer_trigger)
 {
     co_await async::whenAny(rwReadTripWriter(lock, writer_trigger), rwReadReturn(lock));
 }
 
 async::DetachedTask rwWriterWaitForTrigger(async::AsyncReaderWriterLock& lock,
-                                           std::shared_ptr<async::AsyncEvent> writer_trigger,
+                                           std::shared_ptr<async::AsyncManualResetEvent> writer_trigger,
                                            std::shared_ptr<std::atomic<bool>> writer_acquired)
 {
     co_await *writer_trigger;
@@ -890,7 +915,7 @@ async::DetachedTask rwWriterWaitForTrigger(async::AsyncReaderWriterLock& lock,
 }
 
 async::Task<void> rwGrantedReaderHandsOffScenario(async::AsyncReaderWriterLock& lock,
-                                                  std::shared_ptr<async::AsyncEvent> writer_trigger,
+                                                  std::shared_ptr<async::AsyncManualResetEvent> writer_trigger,
                                                   std::shared_ptr<std::atomic<bool>> writer_acquired)
 {
     auto writer_guard = co_await lock.writeLock();
@@ -959,7 +984,7 @@ cancellationProbe(std::vector<async::AnyTask> tasks, CancellationToken token, st
         // token, so under the default StopAndWait the composition would wait for that child forever
         // (the price pinned by WhenAllStopAndWaitIsHeldByAChildThatIgnoresTheToken). This probe is
         // about where the cancellation is observed, not about the policy.
-        co_await async::whenAll(async::WhenOptions{ .token = token, .policy = async::CancelPolicy::Destroy }, std::move(tasks));
+        co_await async::whenAll(async::CompositionOptions{ .token = token, .policy = async::CancelPolicy::Destroy }, std::move(tasks));
     }
     catch (const async::TaskCancelledException&) {
         wake_thread = std::this_thread::get_id();
@@ -968,7 +993,7 @@ cancellationProbe(std::vector<async::AnyTask> tasks, CancellationToken token, st
 }
 
 /** A scope child that reports itself once released, so a cancelled join can be shown to leave it running. */
-async::Task<void> scopeChildThatReports(async::AsyncEvent& release, std::atomic<bool>& finished)
+async::Task<void> scopeChildThatReports(async::AsyncManualResetEvent& release, std::atomic<bool>& finished)
 {
     co_await release;
     finished.store(true, std::memory_order_release);
@@ -977,7 +1002,7 @@ async::Task<void> scopeChildThatReports(async::AsyncEvent& release, std::atomic<
 /**
  * @brief Joins a scope whose child is still running, recording where the cancellation is seen.
  */
-async::DetachedTask scopeJoinProbe(async::AsyncEvent& release, CancellationToken token, std::atomic<bool>& cancelled_seen, std::thread::id& wake_thread)
+async::DetachedTask scopeJoinProbe(async::AsyncManualResetEvent& release, CancellationToken token, std::atomic<bool>& cancelled_seen, std::thread::id& wake_thread)
 {
     async::Scope scope;
     scope.spawn(scopeChildThatReports(release, s_scopeChildFinished));
@@ -1216,14 +1241,14 @@ TEST(TaskTest, ResultCanBeReadOnlyOnce)
 
 TEST(DetachedTaskTest, RunsEagerly)
 {
-    async::AsyncEvent event;
+    async::AsyncManualResetEvent event;
     setEvent(event);
     EXPECT_TRUE(event.isSet());
 }
 
-TEST(AsyncEventTest, SetResumesWaiter)
+TEST(AsyncManualResetEventTest, SetResumesWaiter)
 {
-    async::AsyncEvent event;
+    async::AsyncManualResetEvent event;
 
     auto task = awaitEventInt(event, 99);
 
@@ -1236,9 +1261,9 @@ TEST(AsyncEventTest, SetResumesWaiter)
     setter.join();
 }
 
-TEST(AsyncEventTest, WaiterDestroyedWhileQueued)
+TEST(AsyncManualResetEventTest, WaiterDestroyedWhileQueued)
 {
-    async::AsyncEvent event;
+    async::AsyncManualResetEvent event;
 
     // A waiter queued on the event, then destroyed by whenAny while queued;
     // its awaiter must unregister so set() never resumes a dead frame.
@@ -1255,25 +1280,25 @@ TEST(AsyncEventTest, WaiterDestroyedWhileQueued)
     EXPECT_TRUE(ran);
 }
 
-TEST(AsyncEventTest, InitiallySetResumesImmediately)
+TEST(AsyncManualResetEventTest, InitiallySetResumesImmediately)
 {
-    async::AsyncEvent event(true);
+    async::AsyncManualResetEvent event(true);
     EXPECT_TRUE(event.isSet());
     auto task = awaitEventInt(event, 99);
     EXPECT_EQ(std::move(task).result(), 99);
 }
 
-TEST(AsyncEventTest, SetBeforeAwaitResumesImmediately)
+TEST(AsyncManualResetEventTest, SetBeforeAwaitResumesImmediately)
 {
-    async::AsyncEvent event;
+    async::AsyncManualResetEvent event;
     event.set();
     auto task = awaitEventInt(event, 7);
     EXPECT_EQ(std::move(task).result(), 7);
 }
 
-TEST(AsyncEventTest, MultipleWaitersAllWoken)
+TEST(AsyncManualResetEventTest, MultipleWaitersAllWoken)
 {
-    async::AsyncEvent event;
+    async::AsyncManualResetEvent event;
     std::atomic<int>  registered{ 0 };
     std::atomic<int>  woken{ 0 };
 
@@ -1292,9 +1317,9 @@ TEST(AsyncEventTest, MultipleWaitersAllWoken)
     EXPECT_EQ(woken.load(), 5);
 }
 
-TEST(AsyncEventTest, ResetThenAwaitSuspends)
+TEST(AsyncManualResetEventTest, ResetThenAwaitSuspends)
 {
-    async::AsyncEvent event;
+    async::AsyncManualResetEvent event;
     event.set();
     event.reset();
     EXPECT_FALSE(event.isSet());
@@ -1310,9 +1335,9 @@ TEST(AsyncEventTest, ResetThenAwaitSuspends)
     EXPECT_TRUE(ran);
 }
 
-TEST(AsyncEventTest, ReAwaitAfterSetResumesImmediately)
+TEST(AsyncManualResetEventTest, ReAwaitAfterSetResumesImmediately)
 {
-    async::AsyncEvent event;
+    async::AsyncManualResetEvent event;
     int               resumes = 0;
 
     auto task = awaitEventTwice(event, resumes);
@@ -1326,14 +1351,14 @@ TEST(AsyncEventTest, ReAwaitAfterSetResumesImmediately)
     EXPECT_EQ(resumes, 2);
 }
 
-TEST(AsyncEventTest, SetDoesNotReleaseNextGeneration)
+TEST(AsyncManualResetEventTest, SetDoesNotReleaseNextGeneration)
 {
     // Regression: the pop-one resume loop must release only the waiters queued
     // at set()-time. A coroutine resumed by set() that synchronously re-arms
     // the event (reset + await, the VisualUserIO sequential-read pattern)
     // registers a next-generation waiter; the in-flight set() must NOT wake
     // it — it waits for the following set().
-    async::AsyncEvent event;
+    async::AsyncManualResetEvent event;
     std::atomic<bool> registered{ false };
     std::atomic<int>  woken{ 0 };
     std::atomic<bool> rearmed{ false };
@@ -1359,9 +1384,9 @@ TEST(AsyncEventTest, SetDoesNotReleaseNextGeneration)
     EXPECT_EQ(woken.load(), 2);
 }
 
-TEST(AsyncEventTest, ConcurrentSetResetStress)
+TEST(AsyncManualResetEventTest, ConcurrentSetResetStress)
 {
-    async::AsyncEvent event;
+    async::AsyncManualResetEvent event;
     std::atomic<bool> stop{ false };
     std::atomic<int>  completed{ 0 };
 
@@ -1400,7 +1425,7 @@ TEST(SchedulerTest, ScheduleOnRunsTask)
 TEST(SchedulerTest, ScheduleMayReturnATask)
 {
     // Invariant: Awaitable unwraps operator co_await, so a scheduler whose
-    // schedule() returns a Task - not a bare awaiter - is Schedulable as well.
+    // schedule() returns a Task - not a bare awaiter - is a Scheduler as well.
     // Before the concept was fixed, Awaitable<Task<void>> was false, so this
     // scheduler could not be passed to resumeOn()/scheduleOn() at all.
     TaskReturningScheduler scheduler;
@@ -1479,7 +1504,7 @@ TEST(TaskTest, WhenAnyVariadicAcceptsVoidTasks)
     // Invariant: the first void task to finish completes the composition and the
     // still-parked siblings are destroyed with it, so a sibling that never gets
     // its event never reports. Before the fix only the container form compiled.
-    async::AsyncEvent never_set;
+    async::AsyncManualResetEvent never_set;
     std::atomic<bool> reported{ false };
 
     async::whenAny(noop(), reportIfReleased(never_set, reported)).result();
@@ -1523,7 +1548,7 @@ TEST(TaskTest, WhenAllAlreadyCancelled)
     std::vector<async::AnyTask> tasks;
     tasks.push_back(async::discard(never()));
 
-    EXPECT_THROW(async::whenAll(async::WhenOptions{ .token = source.get_token() }, std::move(tasks)).result(), async::TaskCancelledException);
+    EXPECT_THROW(async::whenAll(async::CompositionOptions{ .token = source.get_token() }, std::move(tasks)).result(), async::TaskCancelledException);
 }
 
 TEST(TaskTest, WhenAllCancellation)
@@ -1686,8 +1711,8 @@ TEST(AsyncMutexTest, FifoOrder)
 TEST(AsyncMutexTest, WaiterDestroyedWhileQueued)
 {
     async::AsyncMutex mutex;
-    async::AsyncEvent held;
-    async::AsyncEvent release;
+    async::AsyncManualResetEvent held;
+    async::AsyncManualResetEvent release;
     std::atomic<bool> holder_done{ false };
 
     mutexHolder(mutex, held, release, holder_done);
@@ -1929,7 +1954,7 @@ TEST(ScopeTest, SpawnAndJoin)
 TEST(ScopeTest, JoinWaitsForSlowChild)
 {
     async::Scope      scope;
-    async::AsyncEvent slow;
+    async::AsyncManualResetEvent slow;
     scope.spawn(scopeAwaitEvent(slow));
 
     std::thread setter([&slow] {
@@ -1953,7 +1978,7 @@ TEST(ScopeTest, JoinCancellationWakesOffTheCancellersStackAndLeavesTheChildRunni
     // wake-up itself must come from the timer thread: resuming join() inside request_stop()
     // would destroy its stop_callback while that callback is still on the canceller's stack.
     vn::CancellationSource source;
-    async::AsyncEvent      release;
+    async::AsyncManualResetEvent      release;
     s_scopeChildFinished.store(false, std::memory_order_release);
 
     std::atomic<bool> cancelled_seen{ false };
@@ -2071,7 +2096,7 @@ async::Task<int> sleepThenSeven(std::chrono::milliseconds duration, std::atomic<
 /**
  * @brief Returns 7 after a plain event is set: it never reads its environment token.
  */
-async::Task<int> valueFromEvent(async::AsyncEvent& release, std::atomic<bool>& finished)
+async::Task<int> valueFromEvent(async::AsyncManualResetEvent& release, std::atomic<bool>& finished)
 {
     co_await release;
     finished.store(true, std::memory_order_release);
@@ -2100,7 +2125,7 @@ TEST(TypedWhenAnyTest, StopAndWaitWaitsForTheLoserItAskedToStop)
 
     std::thread runner([&] {
         try {
-            value.store(async::whenAny(async::WhenOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
+            value.store(async::whenAny(async::CompositionOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
                         std::memory_order_release);
         }
         catch (const async::TaskCancelledException&) {
@@ -2126,7 +2151,7 @@ TEST(TypedWhenAnyTest, StopAndWaitIsHeldByALoserItCannotAskToStop)
     // itself. That is the wake only StopAndWait needs - the winner's completion stopped being the
     // composition's end the moment losers are waited for - and the value it finally returns is
     // still the winner's.
-    async::AsyncEvent release;
+    async::AsyncManualResetEvent release;
     std::atomic<bool> loser_finished{ false };
     std::atomic<bool> returned{ false };
     std::atomic<int>  value{ 0 };
@@ -2141,7 +2166,7 @@ TEST(TypedWhenAnyTest, StopAndWaitIsHeldByALoserItCannotAskToStop)
 
     std::thread runner([&] {
         try {
-            value.store(async::whenAny(async::WhenOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
+            value.store(async::whenAny(async::CompositionOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
                         std::memory_order_release);
         }
         catch (const async::TaskCancelledException&) {
@@ -2185,7 +2210,7 @@ TEST(WhenLifetimeTest, AStopAndWaitWinnerAndItsLastLoserBothWakeAParkedDriver)
 
     // StopAndWait wakes the driver twice - once when the winner publishes, once when the last
     // loser reports - and both go through the same hand-off.
-    async::whenAny(async::WhenOptions{ .policy = async::CancelPolicy::StopAndWait }, async::sleepFor(1ms), async::sleepFor(10ms)).result();
+    async::whenAny(async::CompositionOptions{ .policy = async::CancelPolicy::StopAndWait }, async::sleepFor(1ms), async::sleepFor(10ms)).result();
     SUCCEED();
 }
 
@@ -2324,9 +2349,9 @@ TEST(AsyncLatchTest, CountDownReleases)
 {
     async::AsyncLatch latch(2);
     EXPECT_FALSE(latch.isReady());
-    latch.countDown();
+    latch.count_down();
     EXPECT_FALSE(latch.isReady());
-    latch.countDown();
+    latch.count_down();
     EXPECT_TRUE(latch.isReady());
     latch.wait().result();
 }
@@ -2339,7 +2364,7 @@ TEST(AsyncLatchTest, WaitSuspendsUntilReady)
 
     std::thread t([&latch] {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        latch.countDown();
+        latch.count_down();
     });
     std::move(task).result();
     t.join();
@@ -2383,8 +2408,8 @@ TEST(AsyncRwLockTest, ConcurrentReaders)
 TEST(AsyncRwLockTest, WriterPreference)
 {
     async::AsyncReaderWriterLock lock;
-    async::AsyncEvent            r1_held;
-    async::AsyncEvent            w1_done;
+    async::AsyncManualResetEvent            r1_held;
+    async::AsyncManualResetEvent            w1_done;
     std::atomic<bool>            w1_ran{ false };
     std::atomic<bool>            r2_ran{ false };
 
@@ -2411,8 +2436,8 @@ TEST(AsyncRwLockTest, WriterPreference)
 TEST(AsyncRwLockTest, WaiterDestroyedWhileQueued)
 {
     async::AsyncReaderWriterLock lock;
-    async::AsyncEvent            held;
-    async::AsyncEvent            release;
+    async::AsyncManualResetEvent            held;
+    async::AsyncManualResetEvent            release;
     std::atomic<bool>            holder_done{ false };
 
     rwWriterHolder(lock, held, release, holder_done);
@@ -2648,7 +2673,7 @@ TEST(AsyncConditionVariableTest, NotifyAllReleasesOnlyTheGenerationItWasCalledWi
 {
     // Regression: notify_all() ended its release loop when the waiter list was empty, so a resumed
     // predicate loop that registered again was handed straight back to the same call - forever, and
-    // the notifying thread never returned. The boundary is a generation number now (AsyncEvent::set()
+    // the notifying thread never returned. The boundary is a generation number now (AsyncManualResetEvent::set()
     // bounds itself the same way): the waiters queued when the call started are released, and one
     // that registers during the call waits for the next notification.
     async::AsyncMutex             mutex;
@@ -2748,7 +2773,7 @@ TEST(RetryTest, FailsAfterAttempts)
     EXPECT_EQ(attempts, 3);
 }
 
-TEST(FinallyTest, RunsOnExit)
+TEST(ScopeExitTest, RunsOnExit)
 {
     bool cleaned = false;
     auto task    = finallyRunsOnExit(cleaned);
@@ -2756,7 +2781,7 @@ TEST(FinallyTest, RunsOnExit)
     EXPECT_TRUE(cleaned);
 }
 
-TEST(FinallyTest, RunsOnException)
+TEST(ScopeExitTest, RunsOnException)
 {
     bool cleaned = false;
     auto task    = finallyRunsOnException(cleaned);
@@ -2764,7 +2789,7 @@ TEST(FinallyTest, RunsOnException)
     EXPECT_TRUE(cleaned);
 }
 
-TEST(FinallyTest, DismissSkips)
+TEST(ScopeExitTest, DismissSkips)
 {
     bool cleaned = false;
     auto task    = finallyDismiss(cleaned);
@@ -2772,7 +2797,7 @@ TEST(FinallyTest, DismissSkips)
     EXPECT_FALSE(cleaned);
 }
 
-TEST(FinallyTest, AThrowingMoveLeavesTheSourceGuardDismissed)
+TEST(ScopeExitTest, AThrowingMoveLeavesTheSourceGuardDismissed)
 {
     // The move constructor dismisses the source before moving the callback, so a callback whose
     // move throws does not leave the source guard active (and later running a moved-from
@@ -2805,10 +2830,10 @@ TEST(FinallyTest, AThrowingMoveLeavesTheSourceGuardDismissed)
 
     bool                                 invoked   = false;
     bool                                 throw_now = false;
-    async::Finally<MoveThrowingCallback> guard{ MoveThrowingCallback{ &invoked, &throw_now } };
+    async::ScopeExit<MoveThrowingCallback> guard{ MoveThrowingCallback{ &invoked, &throw_now } };
 
     throw_now = true;
-    EXPECT_THROW((async::Finally<MoveThrowingCallback>{ std::move(guard) }), std::runtime_error);
+    EXPECT_THROW((async::ScopeExit<MoveThrowingCallback>{ std::move(guard) }), std::runtime_error);
     throw_now = false;
 
     EXPECT_FALSE(invoked) << "a guard whose move threw still ran the partially moved callback";
@@ -2925,7 +2950,7 @@ TEST(SharedTaskTest, LazyDoesNotRunUntilFirstAwait)
 
 TEST(SharedTaskTest, SharedTaskDestroyedWhileRunning)
 {
-    async::AsyncEvent release;
+    async::AsyncManualResetEvent release;
     std::atomic<bool> source_started{ false };
     std::atomic<bool> got{ false };
 
@@ -2945,7 +2970,7 @@ TEST(SharedTaskTest, SharedTaskDestroyedWhileRunning)
 
 TEST(SharedTaskTest, WaiterDestroyedBeforeCompletion)
 {
-    async::AsyncEvent release;
+    async::AsyncManualResetEvent release;
     auto              st = async::sharedTask(sharedSourceRelease(release));
 
     // An abandoned waiter: whenAny destroys it while it is suspended awaiting
@@ -2988,7 +3013,7 @@ TEST(TaskTest, WhenAllCancelledDoesNotStartChildren)
     bool                          ran = false;
     std::vector<async::Task<int>> tasks;
     tasks.push_back(ranOne(ran));
-    EXPECT_THROW(async::whenAll(async::WhenOptions{ .token = source.get_token() }, std::move(tasks)).result(), async::TaskCancelledException);
+    EXPECT_THROW(async::whenAll(async::CompositionOptions{ .token = source.get_token() }, std::move(tasks)).result(), async::TaskCancelledException);
     EXPECT_FALSE(ran); // Children must not start when already cancelled.
 }
 
@@ -3001,11 +3026,11 @@ TEST(TaskTest, WhenAllVariadicVoidCancelledDoesNotStartChildren)
     source.request_stop();
 
     bool ran = false;
-    EXPECT_THROW(async::whenAll(async::WhenOptions{ .token = source.get_token() }, ranOneVoid(ran)).result(), async::TaskCancelledException);
+    EXPECT_THROW(async::whenAll(async::CompositionOptions{ .token = source.get_token() }, ranOneVoid(ran)).result(), async::TaskCancelledException);
     EXPECT_FALSE(ran);
 
     bool ran_any = false;
-    EXPECT_THROW(async::whenAny(async::WhenOptions{ .token = source.get_token() }, ranOneVoid(ran_any), noop()).result(), async::TaskCancelledException);
+    EXPECT_THROW(async::whenAny(async::CompositionOptions{ .token = source.get_token() }, ranOneVoid(ran_any), noop()).result(), async::TaskCancelledException);
     EXPECT_FALSE(ran_any);
 }
 
@@ -3020,7 +3045,7 @@ TEST(TaskTest, MoveOnlyResultComposition)
     EXPECT_EQ(*result[1], 7);
 }
 
-TEST(AsyncEventTest, SetWinnerDestroysLoserIsSafe)
+TEST(AsyncManualResetEventTest, SetWinnerDestroysLoserIsSafe)
 {
     // Regression: a batch set() that held raw waiter pointers across a resume
     // would resume a dangling sibling when the resumed waiter is a whenAny
@@ -3029,7 +3054,7 @@ TEST(AsyncEventTest, SetWinnerDestroysLoserIsSafe)
     std::atomic<int> woken{ 0 };
 
     for (int iter = 0; iter < 200; ++iter) {
-        async::AsyncEvent event;
+        async::AsyncManualResetEvent event;
         registered.store(0);
         woken.store(0);
 
@@ -3101,7 +3126,7 @@ TEST(AsyncRwLockTest, AGrantedReaderDestroyedBeforeResumeHandsTheLockOn)
     // destroys the last granted reader: readers_ reaches zero through ~ReaderAwaiter(), not
     // unlockRead(), so that path has to hand the lock on like unlockRead() does.
     async::AsyncReaderWriterLock lock;
-    auto                         trigger  = std::make_shared<async::AsyncEvent>();
+    auto                         trigger  = std::make_shared<async::AsyncManualResetEvent>();
     auto                         acquired = std::make_shared<std::atomic<bool>>(false);
 
     rwGrantedReaderHandsOffScenario(lock, trigger, acquired).result();
@@ -3116,8 +3141,8 @@ TEST(AsyncRwLockTest, UnlockWriteWinnerDestroysLoserReaderIsSafe)
     // resume would resume a dangling sibling when the resumed reader is a
     // whenAny winner whose completion destroys the still-suspended loser.
     async::AsyncReaderWriterLock lock;
-    async::AsyncEvent            held;
-    async::AsyncEvent            release;
+    async::AsyncManualResetEvent            held;
+    async::AsyncManualResetEvent            release;
     std::atomic<int>             registered{ 0 };
     std::atomic<int>             acquired{ 0 };
 
@@ -3207,7 +3232,7 @@ async::Task<void> yieldLoopDepth(unsigned iterations, std::ptrdiff_t& depth)
 }
 #endif
 
-async::Task<void> eventGen2Waiter(async::AsyncEvent& event, std::atomic<int>& woken, std::atomic<int>& is_set)
+async::Task<void> eventGen2Waiter(async::AsyncManualResetEvent& event, std::atomic<int>& woken, std::atomic<int>& is_set)
 {
     co_await event;
     is_set.store(event.isSet() ? 1 : 0); // Woken while the event is clear => spurious.
@@ -3216,7 +3241,7 @@ async::Task<void> eventGen2Waiter(async::AsyncEvent& event, std::atomic<int>& wo
 }
 
 async::Task<void>
-eventReArmAndFinish(async::AsyncEvent& event, async::Scope& scope, std::atomic<int>& registered, std::atomic<int>& gen2_woken, std::atomic<int>& gen2_is_set)
+eventReArmAndFinish(async::AsyncManualResetEvent& event, async::Scope& scope, std::atomic<int>& registered, std::atomic<int>& gen2_woken, std::atomic<int>& gen2_is_set)
 {
     ++registered;
     co_await event;                                             // gen-1 waiter, queued first, so it is the first one resumed
@@ -3225,7 +3250,7 @@ eventReArmAndFinish(async::AsyncEvent& event, async::Scope& scope, std::atomic<i
     co_return;                                                  // finishing makes whenAny the winner: the sibling below is destroyed
 }
 
-async::Task<void> eventBoundaryWaiter(async::AsyncEvent& event, std::atomic<int>& registered, std::atomic<int>& ran)
+async::Task<void> eventBoundaryWaiter(async::AsyncManualResetEvent& event, std::atomic<int>& registered, std::atomic<int>& ran)
 {
     ++registered;
     co_await event; // gen-1 waiter, queued second => it is the generation boundary
@@ -3233,7 +3258,7 @@ async::Task<void> eventBoundaryWaiter(async::AsyncEvent& event, std::atomic<int>
     co_return;
 }
 
-async::Task<void> eventRaceReArmWithBoundarySibling(async::AsyncEvent& event,
+async::Task<void> eventRaceReArmWithBoundarySibling(async::AsyncManualResetEvent& event,
                                                     async::Scope&      scope,
                                                     std::atomic<int>&  registered,
                                                     std::atomic<int>&  gen2_woken,
@@ -3252,7 +3277,7 @@ TEST(AsyncDefectRegressionTest, ZeroCountLatchWaitReturnsImmediately)
 {
     // Invariant: a latch whose count is already zero is released, so wait() must
     // complete without suspending. Before the fix the done event was armed only
-    // by countDown(), so wait() hung forever while isReady() reported true.
+    // by count_down(), so wait() hung forever while isReady() reported true.
     // withTimeout turns that hang into a plain test failure.
     async::AsyncLatch latch(0);
     ASSERT_TRUE(latch.isReady());
@@ -3262,7 +3287,7 @@ TEST(AsyncDefectRegressionTest, ZeroCountLatchWaitReturnsImmediately)
 
 TEST(AsyncDefectRegressionTest, EventKeepsNextGenerationParkedWhenBoundaryIsDestroyed)
 {
-    // Invariant (documented on AsyncEvent::set): only the waiters queued at the
+    // Invariant (documented on AsyncManualResetEvent::set): only the waiters queued at the
     // moment set() is called are released; a waiter registered during the resume
     // window waits for the next set().
     //
@@ -3272,7 +3297,7 @@ TEST(AsyncDefectRegressionTest, EventKeepsNextGenerationParkedWhenBoundaryIsDest
     // next-generation waiter while the event was still clear - a spurious
     // wakeup that breaks waiters which do not re-check their predicate (the
     // sequential read loops in ConsoleUserIO / VisualUserIO).
-    async::AsyncEvent event;
+    async::AsyncManualResetEvent event;
     async::Scope      scope;
     std::atomic<int>  registered{ 0 };
     std::atomic<int>  gen2_woken{ 0 };
@@ -3416,7 +3441,7 @@ TEST(AsyncDefectRegressionTest, SharedTaskResumesWaitersOneAtATime)
     // sibling that the resumed waiter destroyed. whenAny makes the first waiter
     // to finish destroy the losers, which is the pattern every other completion
     // source in this module handles by popping one waiter per lock and never
-    // holding a handle across a resume. Before the fix runShared() swapped the
+    // holding a handle across a resume. Before the fix runSharedTask() swapped the
     // whole waiter list out first and then resumed each handle in it, so the
     // losing waiter was resumed after its frame had been freed: heap-use-
     // after-free under ASan, and a fault on the frame's own mmap'ed chunk
@@ -3449,7 +3474,7 @@ TEST(AsyncDefectRegressionTest, SharedTaskResumesWaitersOneAtATime)
 // ---------------------------------------------------------------------------
 // Sleep timer service: one process-wide thread, exact deadlines, immediate
 // cancellation. The measurements these tests pin down are in the class comment
-// of detail::TimerService (Sleep.hpp).
+// of detail::TimerService (detail/TimerService.hpp).
 // ---------------------------------------------------------------------------
 
 namespace
@@ -3751,19 +3776,85 @@ struct NotAwaitable {};
 static_assert(async::Awaitable<async::Task<int>>);
 static_assert(async::Awaitable<async::Task<void>>);
 static_assert(async::Awaitable<async::SharedTask<int>>);
-static_assert(async::Awaitable<async::AsyncEvent&>);
+static_assert(async::Awaitable<async::AsyncManualResetEvent&>);
 static_assert(async::Awaitable<async::detail::QueuePopAwaiter<int>>);
 static_assert(!async::Awaitable<IllegalSuspendResult>);
 static_assert(!async::Awaitable<NotAwaitable>);
 static_assert(!async::Awaitable<int>);
 static_assert(!async::Awaitable<void>);
 
+namespace
+{
+struct WaiterQueueProbe : async::detail::WaiterLink<WaiterQueueProbe> {
+    int id{ 0 };
+};
+} // namespace
+
+TEST(WaiterQueueTest, KeepsFifoOrderAndUnlinksArbitraryNodes)
+{
+    async::detail::WaiterQueue<WaiterQueueProbe> queue;
+    WaiterQueueProbe                             a{ .id = 1 };
+    WaiterQueueProbe                             b{ .id = 2 };
+    WaiterQueueProbe                             c{ .id = 3 };
+
+    EXPECT_TRUE(queue.empty());
+    EXPECT_EQ(queue.popFront(), nullptr);
+
+    queue.pushBack(a);
+    queue.pushBack(b);
+    queue.pushBack(c);
+    EXPECT_FALSE(queue.empty());
+    EXPECT_EQ(queue.front(), &a);
+
+    // Unlinking a middle node is the withdrawal path of an abandoned wait.
+    queue.unlink(b);
+    EXPECT_EQ(queue.popFront(), &a);
+    EXPECT_EQ(queue.popFront(), &c);
+    EXPECT_TRUE(queue.empty());
+}
+
+TEST(WaiterQueueTest, ForEachVisitsEveryQueuedNodeInOrder)
+{
+    async::detail::WaiterQueue<WaiterQueueProbe> queue;
+    WaiterQueueProbe                             a{ .id = 1 };
+    WaiterQueueProbe                             b{ .id = 2 };
+    WaiterQueueProbe                             c{ .id = 3 };
+    queue.pushBack(a);
+    queue.pushBack(b);
+    queue.pushBack(c);
+
+    std::vector<int> ids;
+    queue.forEach([&ids](const WaiterQueueProbe& node) { ids.push_back(node.id); });
+    EXPECT_EQ(ids, (std::vector<int>{ 1, 2, 3 }));
+}
+
+TEST(ResumeClaimTest, TakeReturnsTheArmedHandleOnce)
+{
+    async::detail::ResumeClaim claim;
+    const std::coroutine_handle<> handle = std::noop_coroutine();
+
+    EXPECT_EQ(claim.take(), std::coroutine_handle<>{});
+
+    claim.arm(handle);
+    EXPECT_EQ(claim.take(), handle);
+    EXPECT_EQ(claim.take(), std::coroutine_handle<>{});
+}
+
+TEST(ResumeClaimTest, WithdrawDropsTheArmedHandle)
+{
+    async::detail::ResumeClaim claim;
+    claim.arm(std::noop_coroutine());
+    claim.withdraw();
+    EXPECT_EQ(claim.take(), std::coroutine_handle<>{});
+}
+
 TEST(AsyncDetailTest, AThrowFromAwaitSuspendReachesTheCallerAsTheTaskError)
 {
-    // The waiter lists are std::vectors, so registering a waiter allocates inside await_suspend. That used to be
-    // handled by capturing the failure and rethrowing it from await_resume(), on the belief that an exception
-    // thrown from await_suspend terminates - it does not: the language catches it, resumes the coroutine and
-    // rethrows it at the co_await. This case is the rule the awaiters now rely on.
+    // A throw from await_suspend is caught by the language: the coroutine is resumed and the
+    // exception is rethrown at the co_await, so it becomes the task's error. The waiters
+    // therefore register directly (an intrusive registration allocates nothing), and a throw that
+    // does escape await_suspend - an enqueue failure in AsyncQueue::push, for instance - reaches
+    // the caller here.
     EXPECT_THROW(awaitThrowingSuspend().result(), std::bad_alloc);
 }
 
@@ -3898,7 +3989,7 @@ TEST(TaskTest, WhenAllDestroyPolicyNeverAsksTheSurvivorsToStop)
     tasks.push_back(sleepInEnvironment(std::chrono::milliseconds(200), cancelled, finished));
 
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_THROW(async::whenAll(async::WhenOptions{ .policy = async::CancelPolicy::Destroy }, std::move(tasks)).result(), std::runtime_error);
+    EXPECT_THROW(async::whenAll(async::CompositionOptions{ .policy = async::CancelPolicy::Destroy }, std::move(tasks)).result(), std::runtime_error);
     const auto elapsed = std::chrono::steady_clock::now() - start;
 
     EXPECT_FALSE(cancelled.load()) << "Destroy must not ask anyone to stop";
@@ -3925,7 +4016,7 @@ TEST(TaskTest, WhenAllStopAndWaitOnCancellationAsksAndWaits)
     });
 
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_THROW(async::whenAll(async::WhenOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
+    EXPECT_THROW(async::whenAll(async::CompositionOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
                  async::TaskCancelledException);
     const auto elapsed = std::chrono::steady_clock::now() - start;
     canceller.join();
@@ -3938,7 +4029,7 @@ TEST(TaskTest, WhenAllStopAndWaitOnCancellationAsksAndWaits)
 /**
  * @brief Waits on a plain event and never reads its environment token: a child StopAndWait cannot ask to stop.
  */
-async::Task<void> childThatIgnoresItsToken(async::AsyncEvent& release, std::atomic<bool>& finished)
+async::Task<void> childThatIgnoresItsToken(async::AsyncManualResetEvent& release, std::atomic<bool>& finished)
 {
     co_await release;
     finished.store(true, std::memory_order_release);
@@ -3950,7 +4041,7 @@ TEST(TaskTest, WhenAllStopAndWaitIsHeldByAChildThatIgnoresTheToken)
     // child that never reads its environment token parks the composition until it finishes by
     // itself. The release below keeps the test bounded - asserted is that the composition was still
     // parked while the child was.
-    async::AsyncEvent release;
+    async::AsyncManualResetEvent release;
     std::atomic<bool> child_finished{ false };
     std::atomic<bool> returned{ false };
 
@@ -3983,7 +4074,7 @@ TEST(TaskTest, WhenAnyStopAndWaitIsHeldByALoserItCannotAskToStop)
     // winner is in immediately and the loser cannot be asked to stop, so the composition may only
     // end when the loser reports by itself. The escape hatch records whether the composition needed
     // it, which is what makes "the release alone was enough" observable.
-    async::AsyncEvent release;
+    async::AsyncManualResetEvent release;
     std::atomic<bool> loser_finished{ false };
     std::atomic<bool> returned{ false };
 
@@ -3996,7 +4087,7 @@ TEST(TaskTest, WhenAnyStopAndWaitIsHeldByALoserItCannotAskToStop)
 
     std::thread runner([&] {
         try {
-            async::whenAny(async::WhenOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result();
+            async::whenAny(async::CompositionOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result();
         }
         catch (const async::TaskCancelledException&) {
         }
@@ -4037,6 +4128,20 @@ TEST(StopTokenTest, WithStopTokenBecomesTheTasksOwnEnvironment)
     ASSERT_TRUE(seen.has_value());
     EXPECT_TRUE(seen->stop_possible());
     EXPECT_FALSE(seen->stop_requested());
+}
+
+TEST(StopTokenTest, WithStopTokenDoesNotPreCheckTheToken)
+{
+    // withStopToken only writes the environment; an already-stopped token must still run the body
+    // until the body itself reads the token (unlike withCancellation, which pre-checks).
+    vn::CancellationSource         source;
+    source.request_stop();
+    std::optional<std::stop_token> seen;
+
+    std::move(async::withStopToken(source.get_token(), readEnvironment(seen))).result();
+
+    ASSERT_TRUE(seen.has_value());
+    EXPECT_TRUE(seen->stop_requested());
 }
 
 TEST(StopTokenTest, AHandedOverTokenReachesWorkDeepInsideTheBody)
@@ -4270,7 +4375,7 @@ TEST(AsyncQueueTest, ATryPopWhoseMoveThrowsPropagatesInsteadOfReportingEmpty)
     ASSERT_TRUE(queue.tryPush(ThrowingMove{}));
 
     ThrowingMove::s_moves    = 0;
-    ThrowingMove::s_throw_on = 1; // the first move is popOne()'s out of the deque
+    ThrowingMove::s_throw_on = 1; // the first move is tryPop()'s out of the deque
     EXPECT_THROW((void)queue.tryPop(), std::runtime_error);
     ThrowingMove::s_throw_on = 0;
 }
@@ -4544,13 +4649,13 @@ TEST(TaskCompletionSourceTest, AWaiterThatDestroysTheSourceInsideTheResume)
 
 TEST(AsyncLatchTest, ALatchDestroyedByItsLastWaiterDoesNotFreeItsState)
 {
-    // countDown() holds the shared state for the duration of the call, so the last waiter may close the latch
+    // count_down() holds the shared state for the duration of the call, so the last waiter may close the latch
     // it was waiting on; the resume loop's next iteration still needs the state.
     auto* latch = new async::AsyncLatch(1);
     {
         async::Scope scope;
         scope.spawn(destroyLatchOnWake(latch));
-        latch->countDown();
+        latch->count_down();
         scope.join().result();
     }
 }
@@ -4561,7 +4666,7 @@ TEST(WithTimeoutTest, StopAndWaitRetiresTheTimerWhenTheTaskWins)
     // children to stop when the task wins, and the timer sleeps on that environment token so it
     // retires at once instead of holding the race for the whole timeout.
     const auto start = std::chrono::steady_clock::now();
-    auto       task  = async::withTimeout(answer(), std::chrono::milliseconds(1000), async::WhenOptions{ .policy = async::CancelPolicy::StopAndWait });
+    auto       task  = async::withTimeout(async::CompositionOptions{ .policy = async::CancelPolicy::StopAndWait }, answer(), std::chrono::milliseconds(1000));
     EXPECT_EQ(std::move(task).result(), 42);
     const auto elapsed = std::chrono::steady_clock::now() - start;
     EXPECT_LT(elapsed, std::chrono::milliseconds(500)) << "withTimeout waited out the timer after the task had already won";
@@ -4599,7 +4704,7 @@ TEST(AsyncLatchTest, WaitTaskSurvivesLatchDestroyedBeforeAwait)
 {
     auto* latch = new async::AsyncLatch(1);
     auto  task  = latch->wait();
-    latch->countDown();
+    latch->count_down();
     delete latch;
     EXPECT_NO_THROW(std::move(task).result());
 }

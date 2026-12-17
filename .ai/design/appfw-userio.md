@@ -38,7 +38,7 @@ Output written straight into a `QWidget` crosses threads; a blocking read perfor
 | --- | --- | --- | --- |
 | `UserIO` (abstract base) | — | `putString` / `clear` | the four `askXxxAsync` plus the four file / directory reads |
 | `ConsoleUserIO` | `Application::createUserIO()`, the default without a GUI | `std::cout` (under a mutex) | a reader thread plus a line buffer |
-| `VisualUserIO` (a public SDK class with a private PImpl) | `GuiApplication::createUserIO()` | `ConsolePanel` (marshalled) | `line_entered` / `escape_pressed` plus an `AsyncEvent` |
+| `VisualUserIO` (a public SDK class with a private PImpl) | `GuiApplication::createUserIO()` | `ConsolePanel` (marshalled) | `line_entered` / `escape_pressed` plus an `AsyncManualResetEvent` |
 
 Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatcher); `Application::shutdown()` calls `cancelPendingInput()` before it drains the command chains.
 
@@ -214,7 +214,7 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 
 - How it fails: `std::getline` blocks on the waiter's thread, `cancelPendingInput()` has no effect, and shutdown hangs.
 - How to detect it: the read never returns after a cancellation, and shutdown times out.
-- How to prevent it: a reader thread plus a line buffer plus a wakeable `AsyncEvent`; an unconsumed line is left for the next read.
+- How to prevent it: a reader thread plus a line buffer plus a wakeable `AsyncManualResetEvent`; an unconsumed line is left for the next read.
 - How it also fails: the I/O is destroyed while a command is still parked on a read, so the completion event dies under a queued waiter (debug: assertion; release: a
   coroutine frame left on freed state).
 - How to prevent that: the destructor closes the I/O (a later read answers `nullopt`), cancels the one that is waiting, and logs when a read is still pending - draining the

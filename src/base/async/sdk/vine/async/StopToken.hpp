@@ -3,7 +3,6 @@
 #include "async_global.hpp"
 
 #include <stop_token>
-#include <type_traits>
 #include <utility>
 
 #include "Concepts.hpp"
@@ -52,9 +51,15 @@ inline detail::StopTokenRequest currentStopToken() noexcept
  * @note Unlike withCancellation(), this does not check the token: a task handed to it still runs
  *       until it reads the token itself.
  *
+ * @details
+ * - Returns the task itself after writing its environment: a Task is lazy, so the promise is still
+ *   open at call time and no forwarding coroutine frame is needed (the same rule the compositional
+ *   forwarders follow, e.g. whenAll(std::vector<AnyTask>)).
+ *
  * @tparam T Result type of the task.
  * @param token Environment the body should run in; a default token means "no environment".
- * @param task Task to run; handed over, so it must not be awaited anywhere else.
+ * @param task Task to run; must be non-empty and is handed over, so it must not be awaited
+ *        anywhere else.
  * @return A task that completes as task does.
  */
 template <StorableValue T>
@@ -62,14 +67,7 @@ template <StorableValue T>
 Task<T> withStopToken(std::stop_token token, Task<T> task)
 {
     detail::TaskEnvironment::setToken(task, std::move(token));
-
-    if constexpr (std::is_void_v<T>) {
-        co_await std::move(task);
-        co_return;
-    }
-    else {
-        co_return co_await std::move(task);
-    }
+    return task;
 }
 
 VN_ASYNC_NS_END

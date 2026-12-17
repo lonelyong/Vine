@@ -2,317 +2,19 @@
 
 #include "async_global.hpp"
 
-#include <chrono>
-#include <concepts>
+#include <cassert>
 #include <coroutine>
 #include <exception>
-#include <optional>
-#include <semaphore>
 #include <stdexcept>
 #include <stop_token>
 #include <type_traits>
 #include <utility>
 
 #include "Concepts.hpp"
+#include "detail/BlockingDrive.hpp"
+#include "detail/TaskPromise.hpp"
 
 VN_ASYNC_NS_BEGIN
-
-/**
- * @brief Lazy, move-only asynchronous operation producing a value (or void).
- *
- * The result type must be storable (see StorableValue): references, arrays and
- * function types are rejected here rather than inside std::optional.
- *
- * The type itself is [[nodiscard]]: calling a coroutine that returns a Task only builds the frame,
- * so discarding the result means the body never runs at all - a silent no-op that a warning at
- * the call site is the only way to show. (DetachedTask, which starts eagerly, is discardable on
- * purpose.)
- *
- * @tparam T Result type of the asynchronous operation; void for no result.
- */
-template <StorableValue T>
-class [[nodiscard]] Task;
-
-namespace detail
-{
-
-/**
- * @brief State shared by every Task promise: continuation and exception.
- *
- * continuation links this task to the coroutine that awaits it: awaiting a
- * Task stores the waiter's handle here, symmetric-transfers into the task
- * body, and TaskFinalAwaiter resumes continuation when the task completes.
- * This forms the await chain that unwinds control back to the caller on
- * suspension.
- */
-struct TaskPromiseBase {
-    /// Non-owning handle of the coroutine awaiting this task; resumed on completion.
-    std::coroutine_handle<> continuation{};
-
-    /// Exception captured by unhandled_exception, rethrown from await_resume.
-    std::exception_ptr exception{};
-};
-
-/**
- * @brief Promise mix-in that turns co_return into the task's result.
- *
- * Holds the result slot for non-void tasks and provides return_void for void
- * tasks, so a promise type can inherit one mix-in regardless of T. The slot is
- * read by the Task's awaiter (and by the blocking drive's helper promise) after the body
- * has finished.
- */
-template <typename T>
-struct TaskPromiseReturn {
-    /// Result slot; empty until the body co_returns.
-    std::optional<T> value{};
-
-    void return_value(T result)
-    {
-        this->value.emplace(std::move(result));
-    }
-};
-
-template <>
-struct TaskPromiseReturn<void> {
-    void return_void() noexcept
-    {}
-};
-
-/**
- * @brief Awaiter for a value that is already available: it never suspends.
- *
- * The promise answers an environment request with one of these, so the body gets the data the
- * promise owns without travelling through a coroutine handle it cannot name.
- *
- * @tparam T Value type handed to the body.
- */
-template <typename T>
-class ValueAwaiter {
-  public:
-    explicit ValueAwaiter(T value) noexcept
-      : value_(std::move(value))
-    {}
-
-    [[nodiscard]]
-    bool await_ready() const noexcept
-    {
-        return true; // The value is here: no suspension, nobody to resume.
-    }
-
-    void await_suspend(std::coroutine_handle<>) const noexcept
-    {} // never called
-
-    [[nodiscard]]
-    T await_resume() noexcept
-    {
-        return std::move(value_);
-    }
-
-  private:
-    T value_;
-};
-
-/**
- * @brief Marker operand for co_await that asks the promise for its environment stop token.
- *
- * The marker carries no data: it exists so the promise's await_transform can answer the request
- * out of its own state. That is the only way a body can reach its environment - a coroutine
- * cannot name its own promise without a handle, and threading a handle through every await is
- * what the environment is there to avoid (see currentStopToken()).
- */
-struct StopTokenRequest {};
-
-/**
- * @brief Writes the environment of a task that has not started yet; see withStopToken().
- */
-struct TaskEnvironment {
-    /**
-     * @brief Stores a stop token in a task's promise, before its body runs.
-     *
-     * A Task is lazy, so a task handed to withStopToken() has not executed a line yet: its
-     * environment is still open, and the body will read the token on its first resume.
-     *
-     * @tparam T Result type of the task.
-     * @param task Task to write into; an empty task is ignored.
-     * @param token Token its body should see as its environment.
-     */
-    template <StorableValue T>
-    static void setToken(Task<T>& task, std::stop_token token) noexcept;
-};
-
-/**
- * @brief The final suspend point's control-transfer rule: jump to the waiter.
- *
- * final_suspend() returns this awaiter, so co_await on it decides where
- * control goes after co_return. The key is await_suspend's return type — it
- * returns a std::coroutine_handle<>, which is the "transfer rule" that tells
- * the compiler "symmetric-transfer to this coroutine" (as opposed to void,
- * which just hands control back to the caller). That is exactly how "the
- *   child finishes and wakes up the parent": control jumps to continuation.
- *
- * await_ready() is always false, so the coroutine always suspends once at
- * completion and never resumes into a destroyed frame. If nobody awaited the
- * task, continuation is null and it transfers to std::noop_coroutine(); the
- * frame is then freed by handle_.destroy().
- */
-template <typename Promise>
-struct TaskFinalAwaiter {
-    [[nodiscard]]
-    bool await_ready() const noexcept
-    {
-        return false; // Always suspend: never resume into a destroyed frame.
-    }
-
-    /**
-     * @brief The child finishes here and wakes up whoever awaited it.
-     *
-     * Called at co_return. It reads continuation — the parent coroutine
-     * that Awaiter::await_suspend registered earlier — and symmetric-
-     * transfers back to it: "I'm done, go resume the parent that is
-     * waiting for my result." If nobody awaited the task, it transfers to
-     * std::noop_coroutine() instead.
-     */
-    std::coroutine_handle<> await_suspend(std::coroutine_handle<Promise> h) noexcept
-    {
-        auto continuation = h.promise().continuation;
-        return continuation ? continuation : std::noop_coroutine();
-    }
-
-    void await_resume() const noexcept
-    {}
-};
-
-/**
- * @brief Blocking handshake between a driven task and the thread that waits for it.
- *
- * The blocking drives (Task::result() and runToCompletion()) run the task's body on the
- * calling thread; when the body completes, its final awaiter releases the semaphore so the waiter
- * stops blocking and returns the produced result.
- */
-struct WaitEvent {
-    std::binary_semaphore semaphore{ 0 };
-
-    void set() noexcept
-    {
-        semaphore.release();
-    }
-
-    void wait() noexcept
-    {
-        semaphore.acquire();
-    }
-
-    /**
-     * @brief Waits for the completion signal, but no longer than timeout.
-     *
-     * What a waiter that has something else to do while it waits needs: it can tell "the task
-     * finished" from "my slice is over" and do the other thing in between (see
-     * runToCompletion(), which pumps a queue that way).
-     *
-     * @param timeout How long to wait at most.
-     * @return true when the signal arrived, false when the timeout passed.
-     */
-    bool waitFor(std::chrono::microseconds timeout) noexcept
-    {
-        return semaphore.try_acquire_for(timeout);
-    }
-};
-
-/**
- * @brief Helper coroutine that awaits a task and notifies a waiter on completion.
- */
-template <typename T>
-class WaitTask {
-  public:
-    struct promise_type : detail::TaskPromiseReturn<T> {
-        [[nodiscard]]
-        WaitTask get_return_object() noexcept
-        {
-            return WaitTask{ std::coroutine_handle<promise_type>::from_promise(*this) };
-        }
-
-        std::suspend_always initial_suspend() noexcept
-        {
-            return {};
-        }
-
-        struct FinalAwaiter {
-            [[nodiscard]]
-            bool await_ready() const noexcept
-            {
-                return false;
-            }
-
-            void await_suspend(std::coroutine_handle<promise_type> h) noexcept
-            {
-                if (h.promise().event) {
-                    h.promise().event->set();
-                }
-            }
-
-            void await_resume() const noexcept
-            {}
-        };
-
-        FinalAwaiter final_suspend() noexcept
-        {
-            return {};
-        }
-
-        void unhandled_exception() noexcept
-        {
-            exception = std::current_exception();
-        }
-
-        std::exception_ptr exception{};
-        WaitEvent*         event{ nullptr };
-    };
-
-    using handle_type = std::coroutine_handle<promise_type>;
-
-    explicit WaitTask(handle_type h) noexcept
-      : handle(h)
-    {}
-
-    ~WaitTask()
-    {
-        if (handle) {
-            handle.destroy();
-        }
-    }
-
-    WaitTask(const WaitTask&)            = delete;
-    WaitTask& operator=(const WaitTask&) = delete;
-
-    WaitTask(WaitTask&& other) noexcept
-      : handle(std::exchange(other.handle, {}))
-    {}
-
-    WaitTask& operator=(WaitTask&&) = delete;
-
-    handle_type handle;
-};
-
-/**
- * @brief Helper coroutine that awaits a task and notifies the waiter.
- *
- * The blocking drive resumes this coroutine on the calling thread; when the wrapped task has
- * produced its result, this coroutine's final awaiter signals the WaitEvent so the waiter
- * unblocks and returns the value.
- */
-template <typename T>
-WaitTask<T> makeWaitTask(Task<T>&& task)
-{
-    if constexpr (std::is_void_v<T>) {
-        co_await std::move(task);
-        co_return;
-    }
-    else {
-        co_return co_await std::move(task);
-    }
-}
-
-} // namespace detail
 
 /**
  * @brief Lazy, move-only, single-consumer asynchronous operation.
@@ -333,6 +35,14 @@ WaitTask<T> makeWaitTask(Task<T>&& task)
  *
  * A task can be awaited exactly once, after which it is empty. Destroying an
  * un-awaited task destroys the frame without running the body.
+ *
+ * The result type must be storable (see StorableValue): references, arrays and
+ * function types are rejected here rather than inside std::optional.
+ *
+ * The type itself is [[nodiscard]]: calling a coroutine that returns a Task only builds the frame,
+ * so discarding the result means the body never runs at all - a silent no-op that a warning at
+ * the call site is the only way to show. (DetachedTask, which starts eagerly, is discardable on
+ * purpose.)
  *
  * @tparam T Result type of the asynchronous operation; void for no result.
  */
@@ -547,22 +257,7 @@ class [[nodiscard]] Task {
      */
     T result()
     {
-        detail::WaitEvent event;
-
-        auto driver                   = detail::makeWaitTask(std::move(*this));
-        driver.handle.promise().event = &event;
-
-        driver.handle.resume();
-        event.wait();
-
-        auto& promise = driver.handle.promise();
-        if (promise.exception) {
-            std::rethrow_exception(std::move(promise.exception));
-        }
-
-        if constexpr (!std::is_void_v<T>) {
-            return std::move(promise.value).value();
-        }
+        return detail::driveBlocking<T>(std::move(*this), [](detail::WaitEvent& event) { event.wait(); });
     }
 
   public:
@@ -630,8 +325,8 @@ class [[nodiscard]] Task {
          * Called by the compiler right after await_ready() returned false,
          * when the parent coroutine reaches this co_await. The parent is
          * about to suspend, so it does two things:
-         * 1. Saves its own handle as the task's continuation — "I'm going
-         *    to sleep, wake me up when you're done" — so the task knows
+         * 1. Saves its own handle as the task's continuation - "I'm going
+         *    to sleep, wake me up when you're done" - so the task knows
          *    whom to resume on completion.
          * 2. Returns the task's handle for symmetric transfer, so the thread
          *    jumps straight into the task body instead of first returning to
@@ -653,7 +348,7 @@ class [[nodiscard]] Task {
          * @brief The parent wakes up here to collect the child's result.
          *
          * Called by the compiler inside the parent's own resume function, so
-         * no waiter handle is needed — the parent is already running. Its
+         * no waiter handle is needed - the parent is already running. Its
          * return value becomes the value of `co_await task`: the stored
          * result on success, or a rethrown exception on failure. It then
          * destroys the child's frame.
@@ -742,9 +437,8 @@ namespace detail
 template <StorableValue T>
 void TaskEnvironment::setToken(Task<T>& task, std::stop_token token) noexcept
 {
-    if (task.handle_) {
-        task.handle_.promise().token = std::move(token);
-    }
+    assert(task.handle_);
+    task.handle_.promise().token = std::move(token);
 }
 
 } // namespace detail

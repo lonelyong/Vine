@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <mutex>
 
+#include "detail/WaiterQueue.hpp"
+
 VN_ASYNC_NS_BEGIN
 
 /**
@@ -49,14 +51,14 @@ class AsyncSemaphore {
     /**
      * @brief Returns a permit, resuming the next waiter if any.
      *
-     * @param n Number of permits to release.
+     * @param n Number of permits to release; a non-positive count is a no-op.
      */
     void release(std::ptrdiff_t n = 1) noexcept;
 
     /**
      * @brief Awaiter that consumes a permit, suspending if none is available.
      */
-    class AcquireAwaiter {
+    class AcquireAwaiter : public detail::WaiterLink<AcquireAwaiter> {
       public:
         explicit AcquireAwaiter(AsyncSemaphore& semaphore) noexcept
           : semaphore_(semaphore)
@@ -83,8 +85,6 @@ class AsyncSemaphore {
 
         AsyncSemaphore&         semaphore_;
         std::coroutine_handle<> waiter_{};
-        AcquireAwaiter*         next_{ nullptr };
-        AcquireAwaiter*         prev_{ nullptr };
     };
 
     /**
@@ -99,35 +99,41 @@ class AsyncSemaphore {
     }
 
   private:
-    void enqueue(AcquireAwaiter& a) noexcept;
-    void dequeue(AcquireAwaiter& a) noexcept;
+    /**
+     * @brief Consumes one permit if one is free and no waiter is queued; caller must hold mutex_.
+     *
+     * @return true when a permit was consumed.
+     */
+    bool tryAcquireLocked() noexcept
+    {
+        if (count_ > 0 && waiters_.empty()) {
+            --count_;
+            return true;
+        }
+        return false;
+    }
 
-    std::mutex      mutex_{};
-    std::ptrdiff_t  count_;
-    AcquireAwaiter* head_{ nullptr };
-    AcquireAwaiter* tail_{ nullptr };
+    std::mutex                         mutex_{};
+    std::ptrdiff_t                     count_;
+    /// Waiters in FIFO order; a queued waiter precedes any new acquisition.
+    detail::WaiterQueue<AcquireAwaiter> waiters_{};
 };
 
 inline bool AsyncSemaphore::try_acquire() noexcept
 {
     std::lock_guard lock(mutex_);
-    if (count_ > 0 && head_ == nullptr) {
-        --count_;
-        return true;
-    }
-    return false;
+    return tryAcquireLocked();
 }
 
 inline bool AsyncSemaphore::AcquireAwaiter::await_suspend(std::coroutine_handle<> h) noexcept
 {
     waiter_ = h;
     std::lock_guard lock(semaphore_.mutex_);
-    if (semaphore_.head_ == nullptr && semaphore_.count_ > 0) {
-        --semaphore_.count_;
+    if (semaphore_.tryAcquireLocked()) {
         waiter_ = {};
         return false; // do not suspend
     }
-    semaphore_.enqueue(*this);
+    semaphore_.waiters_.pushBack(*this);
     return true;
 }
 
@@ -135,7 +141,7 @@ inline AsyncSemaphore::AcquireAwaiter::~AcquireAwaiter() noexcept
 {
     if (waiter_) {
         std::lock_guard lock(semaphore_.mutex_);
-        semaphore_.dequeue(*this);
+        semaphore_.waiters_.unlink(*this);
     }
 }
 
@@ -161,21 +167,8 @@ inline void AsyncSemaphore::release(std::ptrdiff_t n) noexcept
         std::coroutine_handle<> h;
         {
             std::lock_guard lock(mutex_);
-            if (head_ && count_ > 0) {
-                auto* a = head_;
-                head_   = head_->next_;
-                if (!head_) {
-                    tail_ = nullptr;
-                }
-                else {
-                    // Detach the old head from its successor: otherwise the
-                    // successor's prev_ would still point at a's frame, and a
-                    // later dequeue of that successor would write through the
-                    // dangling prev_ (use-after-free) after a's frame is gone.
-                    head_->prev_ = nullptr;
-                }
-                a->prev_ = nullptr;
-                a->next_ = nullptr;
+            if (!waiters_.empty() && count_ > 0) {
+                auto* a = waiters_.popFront();
                 --count_;
                 h          = a->waiter_;
                 a->waiter_ = {};
@@ -186,42 +179,6 @@ inline void AsyncSemaphore::release(std::ptrdiff_t n) noexcept
         }
         h.resume(); // Resume outside the lock.
     }
-}
-
-inline void AsyncSemaphore::enqueue(AcquireAwaiter& a) noexcept
-{
-    a.prev_ = tail_;
-    a.next_ = nullptr;
-    if (tail_) {
-        tail_->next_ = &a;
-    }
-    else {
-        head_ = &a;
-    }
-    tail_ = &a;
-}
-
-inline void AsyncSemaphore::dequeue(AcquireAwaiter& a) noexcept
-{
-    if (a.prev_) {
-        a.prev_->next_ = a.next_;
-    }
-    else if (head_ == &a) {
-        head_ = a.next_;
-    }
-    else {
-        return; // not in the queue
-    }
-
-    if (a.next_) {
-        a.next_->prev_ = a.prev_;
-    }
-    else if (tail_ == &a) {
-        tail_ = a.prev_;
-    }
-
-    a.prev_ = nullptr;
-    a.next_ = nullptr;
 }
 
 VN_ASYNC_NS_END

@@ -14,26 +14,52 @@
 ## Structure
 
 - Pure header-only; `vn::Async` is an INTERFACE target (depending only on `vn::Global` + `vn::Core`).
-- 28 headers (27 public plus `detail/LockGuard.hpp`); all under `sdk/vine/async/`, classes in `namespace vn::async`.
+- 35 headers: 28 public plus seven under `detail/` (`LockGuard.hpp`, `WaiterQueue.hpp`, `ResumeClaim.hpp`, `TimerService.hpp`, `TaskPromise.hpp`, `BlockingDrive.hpp`, `Composition.hpp`); all under `sdk/vine/async/`, classes in `namespace vn::async`.
 - Tasks: `Task<T>` (lazy, single consumer), `SharedTask<T>` (copyable, caches the result),
   `DetachedTask` (eager, self-destroying), `Scope`.
 - Combinators: `whenAll` / `whenAny` (vector and variadic, including all-void variadic), `withTimeout`,
   `retry`, `transform`, `andThen`.
-- Primitives: `AsyncEvent`, `AsyncLatch`, `AsyncMutex` (+`AsyncLockGuard`), `AsyncConditionVariable`,
+- Primitives: `AsyncManualResetEvent`, `AsyncLatch`, `AsyncMutex` (+`AsyncLockGuard`), `AsyncConditionVariable`,
   `AsyncSemaphore`, `AsyncReaderWriterLock`, `AsyncQueue`, `TaskCompletionSource`, `sleepFor` (a shared
   timer service), `yield`.
-- Concepts: `Awaitable` (expands `operator co_await` the way co_await does), `Schedulable`,
+- Concepts: `Awaitable` (expands `operator co_await` the way co_await does), `Scheduler`,
   `StorableValue`.
+- **One mechanism, one place (2026-12-16 structure pass)**: the five intrusive waiter queues use
+  `detail::WaiterQueue<Node>` / `detail::WaiterLink<Node>` (`detail/WaiterQueue.hpp`); the admission predicate
+  of each primitive is a `tryAcquire*Locked` helper shared by its `try*` and `await_suspend`; both composition
+  child types end in `detail::leaveFinalSuspend` and all four drivers in `detail::finishComposition` (one extra
+  frame for a Destroy composition, the same frame StopAndWait already paid as `waitForChildren`); `Task::result`
+  and `runToCompletion` share `detail::driveBlocking`; `TaskCompletionSource`'s shared surface is
+  `detail::TaskCompletionSourceBase<T>` with `set*` delegating to `trySet*` (.NET's split); `withStopToken`
+  returns the task directly (no forwarding frame).
+- **Contract-first removals (same pass)**: no branch for states the contract excludes - `TaskEnvironment::setToken`
+  asserts a non-empty task, `TimerService::postWake` takes a non-null action, `WaitTask` asserts its event,
+  `QueuePushAwaiter::await_suspend` has no unreachable `capacity == 0` arm, waiter `unlink` asserts membership.
+- **Naming and layout pass (2026-12-17, design 2.14)**: public renames `AsyncEvent` -> `AsyncManualResetEvent`,
+  `WhenOptions` -> `CompositionOptions`, `Schedulable` -> `Scheduler`, `Finally`/`makeFinally` -> `ScopeExit`/`makeScopeExit`,
+  `AsyncLatch::countDown` -> `count_down`; headers `AsyncManualResetEvent.hpp`, `ScopeExit.hpp`, and
+  `TaskCombinators.hpp` split into `Transform.hpp` + `AndThen.hpp`. Shared machinery moved under `detail/`
+  (`TimerService.hpp`, `TaskPromise.hpp`, `BlockingDrive.hpp`, `Composition.hpp`, `ResumeClaim.hpp`), so `Sleep.hpp`/
+  `Task.hpp`/`When.hpp` are the public surface again. Every waiter list is intrusive `WaiterQueue` now (SharedTask, TCS
+  and AsyncQueue moved off `std::vector<coroutine_handle<>>`, so registration allocates nothing and no `std::erase`
+  runs); `detail::ResumeClaim` is the one claim shared by `ScheduleAwaiter` and `WakePeerAwaiter::HandOff`;
+  timer words are `requestStop`/`stop_requested` and `abandon` (not `requestAbort`/`cancel`).
+- **Naming follow-up pass (2026-12-17, design 2.15)**: the explicit-options overload is
+  `withTimeout(CompositionOptions{...}, task, timeout)` (the no-option `withTimeout(task, timeout)` stays a separate
+  overload); `detail::WakePeerAndContinue` -> `detail::WakePeerAwaiter` and `hasWokenPeer()` -> `hasWaitingPeer()`;
+  `AndThen.hpp` drops `AndThenResult` for two overloads whose return type names
+  `std::invoke_result_t<F, T>::value_type` (mirrors `Transform.hpp`); `TimerNode::scheduled` removed (`in_timers` is
+  the one fact), `detail::deferWake` -> `detail::deferScopeWake` in `Scope.hpp` (pair of `detail::deferCompositionWake`).
 
 ## The three iron rules
 
 1. **One completion wakes N waiters**: dequeue one under the lock per round and resume outside it; never
    "swap the whole set out and resume them one by one" (that is where `SharedTask`'s 2026-09-17 UAF came
-   from). The generation counter (`AsyncEvent::set_epoch_`) is the boundary, not a tail pointer.
+   from). The generation counter (`AsyncManualResetEvent::set_epoch_`) is the boundary, not a tail pointer.
 2. **When a symmetric transfer is possible, `return handle`** rather than `h.resume()` (otherwise every
    await level adds a frame and a `yield` loop overflows the stack).
 3. **Never hold a lock across a resume, and never resume on the canceller's stack** (the latter is why
-   `Sleep.hpp::requestAbort` has its `early_` queue; the fourth `test_gui` full regression found this).
+   `TimerService::requestStop` has its `early_` queue; the fourth `test_gui` full regression found this).
 
 ## Composition lifetime (2026-11-28 redesign; design 2.10)
 
@@ -41,9 +67,9 @@
 task parks on a `TaskCompletionSource`, so the frame a composition frees is never the one a worker is executing. Before
 this, `withTimeout(runOn(pool, f), d)` was a heap-use-after-free on every run (timer thread freed the frame under
 `std::invoke`).
-- **A pool hop is a claim.** `ScheduleAwaiter` publishes a `Claim`, `~ScheduleAwaiter` withdraws it, the worker resumes
-only what it still owns (`HandOff` in `AsyncQueue.hpp` is the same shape). A `Destroy` loser no longer leaves a resume
-of a freed frame in the pool queue.
+- **A pool hop is a claim.** `detail::ResumeClaim` (`detail/ResumeClaim.hpp`) is armed by the awaiter and withdrawn in
+its destructor; the worker resumes only what `take()` still hands out. `ScheduleAwaiter` and `WakePeerAwaiter::HandOff`
+share it. A `Destroy` loser no longer leaves a resume of a freed frame in the pool queue.
 - Residual, stated and not fixable here: a caller's own coroutine that `co_await scheduleOn(...)` and then keeps working,
 and the window between `await_suspend` publishing a handle and returning (`async-design.md` 6.8).
 - **Final `await_suspend` frame rule**: `[expr.await]` suspends before `await_suspend` is entered, and its handle may be
@@ -54,7 +80,7 @@ frame access; the driver's load of zero synchronizes with that (design §6.4).
   two-variable store/load handshake. Both sides use `seq_cst`; release/acquire on two different atomics is the
   store-buffering pattern and can lose the wake-up (design §2.6, §6.4).
 - **A completing loop holds its state**: `resumeWaitersOneByOne` takes the `shared_ptr` by value; latch and condition
-variable hold their state for the call, so the last waiter may destroy the primitive. `AsyncEvent` cannot (its list IS
+variable hold their state for the call, so the last waiter may destroy the primitive. `AsyncManualResetEvent` cannot (its list IS
 the object) and says so.
 - **A throw from `await_suspend` is the language's**: caught, coroutine resumed, exception rethrown at the `co_await`. The
 `tryRegisterWaiter` + `failure_` plumbing (and `WaiterList.hpp`) was deleted with the false premise that it had to be
@@ -77,29 +103,32 @@ never retries `TaskCancelledException`, and forwards the token to its delay.
   `vector<AnyTask>` + `discard()`.
 - **Awaitable shape rule (2026-12-16 redesign)**: operations that hand the caller a resource tied to an object
   (`AsyncMutex::lock()` / `scopedLock()`, `AsyncSemaphore::acquire()`, `AsyncReaderWriterLock::readLock()` / `writeLock()`,
-  `AsyncEvent`) return direct awaiters (no frame/allocation, object must outlive the wait/guard). Operations that produce a value or
+  `AsyncManualResetEvent`) return direct awaiters (no frame/allocation, object must outlive the wait/guard). Operations that produce a value or
   must outlive the primitive and be stored/composed (`AsyncLatch::wait()`, `AsyncConditionVariable::wait()`,
   `AsyncQueue::push()` / `pop()`, combinators) return lazy `Task<T>`.
 - `AsyncLockGuard`, `AsyncReaderGuard` and `AsyncWriterGuard` are aliases of `detail::BasicLockGuard<Lock, Unlock>` and all expose
   `unlock()`, `owns_lock()`, `mutex()` and `operator bool`. `AsyncMutex::scopedLock()` is the member guard acquisition
   (`co_await mutex.scopedLock()`); the free `lockAsync()` and top-level `AsyncLockGuardAwaiter` are gone. `AsyncMutex::lock()` /
   `unlock()` stay as the manual std-style pair; `AsyncConditionVariable::wait(guard)` re-arms the guard with `scopedLock()`.
-- **Composition options are `WhenOptions{token, policy}` (2026-12-16 redesign)** for `whenAll` / `whenAny` / `withTimeout`.
-  `policy` is `std::optional<CancelPolicy>`: nullopt means the combinator's default (`StopAndWait` for `whenAll`, `Destroy` for
-  `whenAny` / `withTimeout`). Default no-option overloads remain (`whenAll(tasks...)`, `whenAll(vector)`), and explicit options are
-  always first: `whenAll(WhenOptions{...}, tasks...)` / `whenAll(WhenOptions{...}, vector)`. `whenAny` / `withTimeout` follow the same pattern.
-- All guard `owns_lock` plus `AsyncMutex::try_lock` / `AsyncSemaphore::try_acquire` use snake_case
-  (matching std) and are a **deliberate exception** to the repository's camelCase rule.
+- **Composition options are `CompositionOptions{token, policy}` (2026-12-16 redesign; renamed 2026-12-17)** for
+  `whenAll` / `whenAny` / `withTimeout`. `policy` is `std::optional<CancelPolicy>`: nullopt means the combinator's default
+  (`StopAndWait` for `whenAll`, `Destroy` for `whenAny` / `withTimeout`). Default no-option overloads remain
+  (`whenAll(tasks...)`, `whenAll(vector)`), and explicit options are always first:
+  `whenAll(CompositionOptions{...}, tasks...)` / `whenAll(CompositionOptions{...}, vector)`. `whenAny` / `withTimeout` follow the same pattern.
+- Std-mirroring members keep the std spelling (snake_case) and are a **deliberate exception** to the repository's
+  camelCase rule (D6): guard `owns_lock`, `AsyncMutex::try_lock` / `lock` / `unlock`, `AsyncSemaphore::try_acquire` / `release`,
+  `AsyncConditionVariable::notify_one` / `notify_all`, and `AsyncLatch::count_down`.
 - `AsyncSemaphore` serves waiters FIFO: `try_acquire()` and a new `acquire()` refuse/queue while a waiter is parked, and
   `release()` hands permits to the queue before leftover count (matches `tokio::sync::Semaphore` fairness; `std::counting_semaphore`
   allows barging). `AsyncReaderWriterLock` destruction of the last granted reader hands the lock on (design §6.5, T12).
-  `AsyncSemaphore` is intrusive like `AsyncEvent`/`AsyncMutex`: it must outlive queued waiters and any `release()` resuming one.
-- `AsyncLatch::countDown()` copies its shared state at entry (before the count lock) and calls `done.set()` only on the 1→0
+  `AsyncSemaphore` is intrusive like `AsyncManualResetEvent`/`AsyncMutex`: it must outlive queued waiters and any `release()`
+  resuming one. Every waiter list is intrusive `WaiterQueue` now, including `SharedTask`, `TaskCompletionSource` and `AsyncQueue`.
+- `AsyncLatch::count_down()` copies its shared state at entry (before the count lock) and calls `done.set()` only on the 1→0
   transition; a waiter released inside `set()` may destroy the latch object.
-- `Finally`'s move constructor dismisses the source before moving `F` (folly `ScopeGuard` order), so a throwing callback move
+- `ScopeExit`'s move constructor dismisses the source before moving `F` (folly `ScopeGuard` order), so a throwing callback move
   leaves the source inactive instead of running a moved-from callback from its destructor.
-- `TimerService` keys deadlines by `(deadline, id)` and erases the entry on cancel / early wake instead of retaining an
-  expired weak entry until the original deadline.
+- `TimerService` (in `detail/TimerService.hpp`) keys deadlines by `(deadline, id)` and erases the entry on abandon / early wake
+  instead of retaining an expired weak entry until the original deadline.
 - `TaskCompletionSource::trySetException(nullptr)` throws `std::invalid_argument`, exactly like `setException()`; `false` means
   only "already completed" (matches .NET `TrySetException`).
 - **Blocking for a result has exactly two doors** (2026-09-26): `Task::result()` = pure blocking (C#'s

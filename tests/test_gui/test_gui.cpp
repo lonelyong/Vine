@@ -114,7 +114,7 @@
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
 
-#include <vine/async/AsyncEvent.hpp>
+#include <vine/async/AsyncManualResetEvent.hpp>
 #include <vine/async/DetachedTask.hpp>
 #include <vine/async/Sleep.hpp>
 #include <vine/async/When.hpp>
@@ -7300,7 +7300,7 @@ class GateHoldCommand : public vn::appfw::Command {
     }
 
     /// 测试通过 set() 释放；使用前先 reset() 恢复未触发态。
-    inline static vn::async::AsyncEvent s_release{};
+    inline static vn::async::AsyncManualResetEvent s_release{};
 };
 
 VN_OBJECT_META_IMPL(GateHoldCommand, vn::appfw::Command)
@@ -7347,7 +7347,7 @@ class DocumentSlotHoldCommand : public vn::appfw::Command {
     }
 
     /// Released by the test; reset() restores the unset state before each case.
-    inline static vn::async::AsyncEvent s_release{};
+    inline static vn::async::AsyncManualResetEvent s_release{};
     /// How many times the body actually ran (the gate refusal must keep this at zero for the refused call).
     inline static std::atomic<int> s_runs{ 0 };
 };
@@ -7432,7 +7432,7 @@ class BackgroundProbeCommand : public vn::appfw::Command {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
     }
 
-    inline static vn::async::AsyncEvent s_release{};
+    inline static vn::async::AsyncManualResetEvent s_release{};
     inline static std::atomic<int>      s_runs{ 0 };
     inline static int                   s_active_at_start{ 0 };
     inline static int                   s_foreground_at_start{ 0 };
@@ -7525,7 +7525,7 @@ class NestedLongRunningProbeCommand : public vn::appfw::Command {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
     }
 
-    inline static vn::async::AsyncEvent s_release{};
+    inline static vn::async::AsyncManualResetEvent s_release{};
     inline static std::atomic<int>      s_runs{ 0 };
     inline static int                   s_foreground_at_start{ -1 };
     inline static vn::String            s_bar_title_at_start;
@@ -12527,7 +12527,7 @@ TEST(UserIOTest, ADeclaredTableReachesTheConsolePanel)
     bindConsole(app, nullptr);
 }
 
-// 析构必须释放挂起的读：等待者住在协程帧里，完成事件先死就是 UB（AsyncEvent 断言）。
+// 析构必须释放挂起的读：等待者住在协程帧里，完成事件先死就是 UB（AsyncManualResetEvent 断言）。
 // 这条钉住"销毁 IO ⇒ 挂起的读以 nullopt 收尾"，而不是让协程帧留在已销毁的事件上。
 TEST(UserIOTest, DestroyingTheIoWithAPendingReadReleasesIt)
 {

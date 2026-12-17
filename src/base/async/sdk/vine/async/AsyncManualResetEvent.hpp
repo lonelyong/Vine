@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <mutex>
 
+#include "detail/WaiterQueue.hpp"
+
 VN_ASYNC_NS_BEGIN
 
 /**
@@ -38,23 +40,23 @@ VN_ASYNC_NS_BEGIN
  * frame itself; frame lifetime is the caller's responsibility under the
  * contract above.
  */
-class AsyncEvent {
+class AsyncManualResetEvent {
   public:
-    AsyncEvent() noexcept = default;
+    AsyncManualResetEvent() noexcept = default;
 
-    explicit AsyncEvent(bool initiallySet) noexcept
+    explicit AsyncManualResetEvent(bool initiallySet) noexcept
       : set_(initiallySet)
     {}
 
-    AsyncEvent(const AsyncEvent&)            = delete;
-    AsyncEvent& operator=(const AsyncEvent&) = delete;
+    AsyncManualResetEvent(const AsyncManualResetEvent&)            = delete;
+    AsyncManualResetEvent& operator=(const AsyncManualResetEvent&) = delete;
 
-    ~AsyncEvent()
+    ~AsyncManualResetEvent()
     {
         // Debug check: destroying an event with waiters still queued is a
         // lifetime violation — their ~Awaiter would later lock a destroyed
         // mutex_.
-        assert(head_ == nullptr && tail_ == nullptr);
+        assert(waiters_.empty());
     }
 
     /**
@@ -91,9 +93,9 @@ class AsyncEvent {
      * and is never reused. On destruction it unregisters itself from the
      * waiter list, so abandoning the await is safe.
      */
-    class Awaiter {
+    class Awaiter : public detail::WaiterLink<Awaiter> {
       public:
-        explicit Awaiter(AsyncEvent& event) noexcept
+        explicit Awaiter(AsyncManualResetEvent& event) noexcept
           : event_(event)
         {}
 
@@ -128,9 +130,9 @@ class AsyncEvent {
         {}
 
       private:
-        friend class AsyncEvent;
+        friend class AsyncManualResetEvent;
 
-        AsyncEvent& event_;
+        AsyncManualResetEvent& event_;
 
         /// The awaiting coroutine; non-null while waiting or being resumed.
         std::coroutine_handle<> handle_{};
@@ -145,10 +147,6 @@ class AsyncEvent {
         /// destruction of any sibling waiter, so removing a waiter mid-set()
         /// cannot make the release loop run past the boundary.
         std::uint64_t epoch_{ 0 };
-
-        /// List links; non-null while queued.
-        Awaiter* next_{ nullptr };
-        Awaiter* prev_{ nullptr };
     };
 
     /**
@@ -163,21 +161,18 @@ class AsyncEvent {
     }
 
   private:
-    void enqueue(Awaiter& a) noexcept;
-    void dequeue(Awaiter& a) noexcept;
-
-    mutable std::mutex mutex_;
-    bool               set_{ false };
+    mutable std::mutex           mutex_;
+    bool                         set_{ false };
 
     /// Incremented at the start of every set(); each queued waiter is stamped
     /// with the value current at that moment. See set() for the generation rule.
-    std::uint64_t set_epoch_{ 0 };
+    std::uint64_t                set_epoch_{ 0 };
 
-    Awaiter* head_{ nullptr };
-    Awaiter* tail_{ nullptr };
+    /// Waiters in FIFO order; each carries the epoch it was queued under.
+    detail::WaiterQueue<Awaiter> waiters_;
 };
 
-inline void AsyncEvent::set() noexcept
+inline void AsyncManualResetEvent::set() noexcept
 {
     std::uint64_t epoch = 0;
     {
@@ -206,17 +201,8 @@ inline void AsyncEvent::set() noexcept
         Awaiter* a = nullptr;
         {
             std::lock_guard lock(mutex_);
-            if (head_ && head_->epoch_ < epoch) {
-                a     = head_;
-                head_ = a->next_;
-                if (!head_) {
-                    tail_ = nullptr;
-                }
-                else {
-                    head_->prev_ = nullptr;
-                }
-                a->next_   = nullptr;
-                a->prev_   = nullptr;
+            if (!waiters_.empty() && waiters_.front()->epoch_ < epoch) {
+                a          = waiters_.popFront();
                 a->queued_ = false;
             }
         }
@@ -228,19 +214,19 @@ inline void AsyncEvent::set() noexcept
     }
 }
 
-inline void AsyncEvent::reset() noexcept
+inline void AsyncManualResetEvent::reset() noexcept
 {
     std::lock_guard lock(mutex_);
     set_ = false;
 }
 
-inline bool AsyncEvent::isSet() const noexcept
+inline bool AsyncManualResetEvent::isSet() const noexcept
 {
     std::lock_guard lock(mutex_);
     return set_;
 }
 
-inline bool AsyncEvent::Awaiter::await_suspend(std::coroutine_handle<> h) noexcept
+inline bool AsyncManualResetEvent::Awaiter::await_suspend(std::coroutine_handle<> h) noexcept
 {
     assert(h);
     handle_ = h;
@@ -248,56 +234,19 @@ inline bool AsyncEvent::Awaiter::await_suspend(std::coroutine_handle<> h) noexce
     if (event_.set_) {
         return false; // Already set: resume inline without suspending.
     }
-    event_.enqueue(*this); // Park in the waiter list until set().
+    queued_ = true;
+    epoch_  = event_.set_epoch_; // Stamp under mutex_: set() compares it under mutex_ too.
+    event_.waiters_.pushBack(*this);
     return true;
 }
 
-inline AsyncEvent::Awaiter::~Awaiter() noexcept
+inline AsyncManualResetEvent::Awaiter::~Awaiter() noexcept
 {
     std::lock_guard lock(event_.mutex_);
     if (queued_) {
-        event_.dequeue(*this);
+        event_.waiters_.unlink(*this);
+        queued_ = false;
     }
-}
-
-inline void AsyncEvent::enqueue(Awaiter& a) noexcept
-{
-    assert(!a.queued_);
-    a.queued_ = true;
-    a.epoch_  = set_epoch_; // Stamp under mutex_: set() compares it under mutex_ too.
-    a.prev_   = tail_;
-    a.next_   = nullptr;
-    if (tail_) {
-        tail_->next_ = &a;
-    }
-    else {
-        head_ = &a;
-    }
-    tail_ = &a;
-}
-
-inline void AsyncEvent::dequeue(Awaiter& a) noexcept
-{
-    assert(a.queued_);
-    if (a.prev_) {
-        a.prev_->next_ = a.next_;
-    }
-    else {
-        assert(head_ == &a);
-        head_ = a.next_;
-    }
-
-    if (a.next_) {
-        a.next_->prev_ = a.prev_;
-    }
-    else {
-        assert(tail_ == &a);
-        tail_ = a.prev_;
-    }
-
-    a.prev_   = nullptr;
-    a.next_   = nullptr;
-    a.queued_ = false;
 }
 
 VN_ASYNC_NS_END

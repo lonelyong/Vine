@@ -3,11 +3,10 @@
 #include "async_global.hpp"
 
 #include <chrono>
-#include <exception>
-#include <type_traits>
 #include <utility>
 
 #include "Task.hpp"
+#include "detail/BlockingDrive.hpp"
 
 VN_ASYNC_NS_BEGIN
 
@@ -45,24 +44,11 @@ VN_ASYNC_NS_BEGIN
 template <typename T, typename Pump>
 T runToCompletion(Task<T>&& task, Pump pump)
 {
-    detail::WaitEvent event;
-
-    auto syncTask                   = detail::makeWaitTask(std::move(task));
-    syncTask.handle.promise().event = &event;
-
-    syncTask.handle.resume();
-    while (!event.waitFor(std::chrono::microseconds(200))) {
-        pump();
-    }
-
-    auto& promise = syncTask.handle.promise();
-    if (promise.exception) {
-        std::rethrow_exception(std::move(promise.exception));
-    }
-
-    if constexpr (!std::is_void_v<T>) {
-        return std::move(promise.value).value();
-    }
+    return detail::driveBlocking<T>(std::move(task), [&pump](detail::WaitEvent& event) {
+        while (!event.waitFor(std::chrono::microseconds(200))) {
+            pump();
+        }
+    });
 }
 
 VN_ASYNC_NS_END

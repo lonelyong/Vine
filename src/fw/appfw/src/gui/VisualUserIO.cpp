@@ -27,7 +27,7 @@
 #include <vine/appfw/gui/ConsolePanel.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 
-#include <vine/async/AsyncEvent.hpp>
+#include <vine/async/AsyncManualResetEvent.hpp>
 #include <vine/async/DetachedTask.hpp>
 #include <vine/logging/Log.hpp>
 
@@ -307,7 +307,7 @@ struct VisualUserIO::Impl {
     VisualUserIO* owner{ nullptr };
 
     /// Releases the read that is waiting: set by an answer or by a cancellation.
-    vn::async::AsyncEvent done;
+    vn::async::AsyncManualResetEvent done;
 
     /// Guards the transition into and out of one read: claiming `pending`, arming `done`, storing and
     /// taking the answer. Readers on the console's own thread ask pendingRead(); only the transitions take
@@ -406,7 +406,7 @@ void VisualUserIO::setNonInteractive(bool non_interactive)
 VisualUserIO::~VisualUserIO()
 {
     // A read parked on done keeps its awaiter in a coroutine frame, so destroying the event under it is
-    // undefined (AsyncEvent asserts). Closing refuses reads that the cancellation below resumes, and the
+    // undefined (AsyncManualResetEvent asserts). Closing refuses reads that the cancellation below resumes, and the
     // cancellation releases the one that is waiting, so the event is destroyed with nobody parked on it.
     // Draining the command that was waiting stays the host's job (Application::shutdown() does it before
     // it destroys the IO); this only makes the destruction itself well-defined.

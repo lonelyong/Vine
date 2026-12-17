@@ -2,6 +2,7 @@
 
 #include "async_global.hpp"
 
+#include <cstdint>
 #include <type_traits>
 #include <utility>
 
@@ -50,7 +51,7 @@ class TaskCancelledException : public vn::Exception {
  *   observe that token: one that ignores it parks the composition until it is done, which is the
  *   price this policy knowingly pays.
  */
-enum class CancelPolicy
+enum class CancelPolicy : std::uint8_t
 {
     Destroy,    // Destroy the unfinished children once the composition completes.
     StopAndWait // Ask the unfinished children to stop, then wait for them to finish.
@@ -85,7 +86,8 @@ inline void throwIfCancelled(const CancellationToken& token)
  *
  * @tparam T Result type of the task.
  * @param token Cancellation token handed to the task as its environment.
- * @param task Task to run; handed over, so it must not be awaited anywhere else.
+ * @param task Task to run; must be non-empty and is handed over, so it must not be awaited
+ *        anywhere else.
  * @return A task that completes as task does, or throws TaskCancelledException.
  * @note withStopToken() is the same injection without the already-cancelled pre-check.
  */

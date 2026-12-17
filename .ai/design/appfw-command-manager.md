@@ -321,7 +321,7 @@ The system in one table - the four questions a command name can answer, and who 
 
 - **Behaviour**: `cancelCurrent()` stops the current chain only (the most recently started top-level chain, which may be
   a background task); `cancelAll()` stops every live chain; `cancelAllAndWait(timeout)` waits for them to drain.
-- **Constraints** (C4): a chain's `runs` reaches zero only after the stack is popped and the host destroyed; the wait polls in 5 ms steps instead of using an `AsyncEvent`.
+- **Constraints** (C4): a chain's `runs` reaches zero only after the stack is popped and the host destroyed; the wait polls in 5 ms steps instead of using an `AsyncManualResetEvent`.
 - **Requirements** (R4): `Application::shutdown()` calls `UserIO::cancelPendingInput()` before `cancelAllAndWait()`.
 - **Acceptance** (T4): `ExclusiveStopsEveryLiveChain`, `CancelAllAbortsWaitingTakeOver`.
 - **Caveat** (N4): a command must not call `cancelAllAndWait()` inside itself; to stop the application use `Application::quit()`.

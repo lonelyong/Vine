@@ -12,11 +12,11 @@
 
 #include <vine/CancellationToken.hpp>
 
-#include "AsyncEvent.hpp"
+#include "AsyncManualResetEvent.hpp"
 #include "Cancellation.hpp"
 #include "DetachedTask.hpp"
-#include "Sleep.hpp"
 #include "Task.hpp"
+#include "detail/TimerService.hpp"
 
 VN_ASYNC_NS_BEGIN
 
@@ -30,11 +30,32 @@ namespace detail
  * even after the Scope object itself is destroyed.
  */
 struct ScopeState {
-    std::mutex         mutex;
-    std::size_t        pending{ 0 };
-    std::exception_ptr first_exception{};
-    AsyncEvent         done;
+    std::mutex            mutex;
+    std::size_t           pending{ 0 };
+    std::exception_ptr    first_exception{};
+    AsyncManualResetEvent done;
 };
+
+/**
+ * @brief Wakes a scope's done event on the timer thread, not on the one asking for it.
+ *
+ * For a caller that must wake a coroutine but may not resume it itself - a stop_callback,
+ * where the resumed coroutine unwinds and destroys that callback while its own callback is
+ * still running on this thread (the same-thread case the standard leaves undefined; libstdc++
+ * tolerates it, libc++/MSVC are not verified). The wake-up is posted instead, so the callback
+ * returns first and ~stop_callback is then the sanctioned cross-thread block - the same rule
+ * TimerService::requestStop() follows for a partial sleep.
+ *
+ * The queue entry owns a reference to state, so a wait that has already given up (or a frame
+ * that is already gone) cannot be touched by a stale wake-up: the event's set() is simply
+ * sticky.
+ *
+ * @param state Scope state to wake; kept alive until the wake-up has run.
+ */
+inline void deferScopeWake(const std::shared_ptr<ScopeState>& state) noexcept
+{
+    TimerService::instance().postWake(state, [](void* p) noexcept { static_cast<ScopeState*>(p)->done.set(); });
+}
 
 /**
  * @brief Drives one scoped child task and reports its outcome.
@@ -89,7 +110,7 @@ inline Task<void> joinScope(std::shared_ptr<ScopeState> state, std::stop_source 
         throwIfCancelled(token);
     }
 
-    std::stop_callback cancellation{ token, [state]() noexcept { detail::deferWake(state); } };
+    std::stop_callback cancellation{ token, [state]() noexcept { deferScopeWake(state); } };
 
     for (;;) {
         {
