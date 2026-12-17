@@ -288,6 +288,21 @@ struct VisualUserIO::Impl {
     void appendOnApplicationThread(const String& message, ConsoleMessageType type);
 
     /**
+     * @brief Renders a command's result into the console once the run finishes.
+     *
+     * A named coroutine function rather than a coroutine lambda: an immediately invoked lambda's
+     * closure is a temporary destroyed at the end of the full-expression while the frame keeps
+     * only a pointer to it (async_global.hpp's coroutine-lambda caveat).
+     *
+     * @param self Visual I/O to report through; must outlive the run.
+     * @param declared Output declarations the command was started under.
+     * @param task Command run whose result is rendered.
+     * @return A detached task completing once the outcome has been queued for the console.
+     */
+    static vn::async::DetachedTask reportCommandResult(Impl* self, std::vector<CommandOutput> declared,
+                                                       vn::async::Task<CommandResult> task);
+
+    /**
      * @brief Records one answer and releases the read that asked for it.
      *
      * @details
@@ -983,6 +998,30 @@ VisualUserIO::readInputAsync(const vn::appfw::CommandInputRequest& request)
     co_return co_await d->readArguments(request);
 }
 
+vn::async::DetachedTask VisualUserIO::Impl::reportCommandResult(Impl* self, std::vector<CommandOutput> declared,
+                                                                vn::async::Task<CommandResult> task)
+{
+    const auto result = co_await std::move(task);
+
+    // The console shows the SAME block the CLI prints (message, then every declared output by its
+    // shape), in the panel's colours. This host's own chrome is the one sentence a script does not
+    // need: a GUI must say that something failed, where a shell reads the exit code. The panel IS
+    // the medium, so it states the width.
+    const std::size_t columns =
+        self->console != nullptr ? self->console->columns() : vn::appfw::detail::kDefaultTextColumns;
+    String text = commandResultText(result, declared, columns);
+    const ConsoleMessageType type = result.succeeded() ? ConsoleMessageType::Normal
+                                  : result.status() == CommandStatus::NotApplicable ? ConsoleMessageType::Warning
+                                                                                   : ConsoleMessageType::Error;
+    if (text.empty()) {
+        if (result.succeeded() || result.status() == CommandStatus::NotApplicable) {
+            co_return;
+        }
+        text = vn::appfw::translate("appfw", "The command failed");
+    }
+    self->appendOnApplicationThread(text, type);
+}
+
 void VisualUserIO::Impl::onLineEntered(const String& text)
 {
     // One snapshot of the slot decides what this line is: an answer to the pending read, or a command. A generated
@@ -1021,26 +1060,11 @@ void VisualUserIO::Impl::onLineEntered(const String& text)
         const std::vector<CommandOutput> declared =
             owner->commandManager()->commandOutputsForLine(text).value_or(std::vector<CommandOutput>{});
 
-        [declared](Impl* self, vn::async::Task<CommandResult> task) -> vn::async::DetachedTask {
-            const auto result = co_await std::move(task);
-
-            // The console shows the SAME block the CLI prints (message, then every declared output by its shape), in the
-            // panel's colours. This host's own chrome is the one sentence a script does not need: a GUI must say that
-            // something failed, where a shell reads the exit code. The panel IS the medium, so it states the width.
-            const std::size_t columns =
-                self->console != nullptr ? self->console->columns() : vn::appfw::detail::kDefaultTextColumns;
-            String text = commandResultText(result, declared, columns);
-            const ConsoleMessageType type = result.succeeded() ? ConsoleMessageType::Normal
-                                          : result.status() == CommandStatus::NotApplicable ? ConsoleMessageType::Warning
-                                                                                            : ConsoleMessageType::Error;
-            if (text.empty()) {
-                if (result.succeeded() || result.status() == CommandStatus::NotApplicable) {
-                    co_return;
-                }
-                text = vn::appfw::translate("appfw", "The command failed");
-            }
-            self->appendOnApplicationThread(text, type);
-        }(this, owner->commandManager()->executeCommandLineAsync(text, resolveCommandTarget(MainWindow::current())));
+        // Named coroutine function, not an immediately invoked lambda: a coroutine lambda's closure
+        // is a temporary destroyed at the end of this expression while the frame keeps only a
+        // pointer to it (async_global.hpp's coroutine-lambda caveat).
+        reportCommandResult(this, declared,
+                            owner->commandManager()->executeCommandLineAsync(text, resolveCommandTarget(MainWindow::current())));
     }
 }
 

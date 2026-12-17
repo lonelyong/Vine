@@ -169,6 +169,13 @@ never retries `TaskCancelledException`, and forwards the token to its delay.
   thread in an event loop or in `Task::result()`: `test_asyncqt`'s
   `MainThreadDispatcherResumesOnApplicationThread` is the pattern - the application thread creates, a
   timer thread resumes first (asserting "definitely not on the application thread"), then it hops back.
+- **An immediately invoked coroutine lambda dangles its captures**: `[&]() -> DetachedTask { ... }()`
+  (or `[declared](...) -> DetachedTask { ... }(args)`) runs eagerly to its first suspension while the
+  closure temporary is still alive; the frame keeps only a pointer to that closure, destroyed at the
+  end of the statement, so every capture read after the resume is UB (async_global.hpp's caveat).
+  Named coroutine functions copy parameters into the frame and are the fix (`VisualUserIO.cpp`,
+  `tests/test_gui/test_gui.cpp`, `tests/test_asyncqt/QtAsyncTest.cpp`); `runGuarded(Body body)` is safe
+  because its coroutine frame holds the closure by value. A captureless immediate lambda reads no capture.
 
 ## Commands
 

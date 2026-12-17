@@ -42,6 +42,48 @@ class QtAsyncTest : public ::testing::Test {
 
 std::unique_ptr<QCoreApplication> QtAsyncTest::app_;
 
+/**
+ * @brief Hops through a Scheduler and quits the event loop once resumed.
+ *
+ * Named coroutine function rather than a coroutine lambda: an immediately invoked lambda's
+ * closure is a temporary destroyed at the end of the full-expression while the frame keeps only
+ * a pointer to it (async_global.hpp's coroutine-lambda caveat).
+ *
+ * @param scheduler Scheduler whose schedule() resumes on the Qt thread.
+ * @param ran Set to true once the coroutine resumed.
+ * @return The detached task.
+ */
+async::DetachedTask scheduleAndQuit(appfw::async::Scheduler& scheduler, bool& ran)
+{
+    co_await scheduler.schedule();
+    ran = true;
+    QCoreApplication::quit();
+    co_return;
+}
+
+/**
+ * @brief Sleeps off the application thread, then resumes on it and quits the event loop.
+ *
+ * @param dispatcher Dispatcher whose resumeOnMainThread() returns to the Qt thread.
+ * @param app_thread The application thread the coroutine must return to.
+ * @param ran Set to true once the coroutine returned to the application thread.
+ * @param off_app Set to true when the sleep resumed off the application thread.
+ * @param back_on_app Set to true when resumeOnMainThread() landed back on it.
+ * @return The detached task.
+ */
+async::DetachedTask sleepThenResumeAndQuit(appfw::MainThreadDispatcher& dispatcher, QThread* app_thread, bool& ran,
+                                           bool& off_app, bool& back_on_app)
+{
+    co_await async::sleepFor(std::chrono::milliseconds(1));
+    off_app = (QThread::currentThread() != app_thread);
+
+    co_await dispatcher.resumeOnMainThread();
+    back_on_app = (QThread::currentThread() == app_thread);
+    ran         = true;
+    QCoreApplication::quit();
+    co_return;
+}
+
 } // namespace
 
 TEST_F(QtAsyncTest, SchedulerResumesOnOwningThread)
@@ -49,12 +91,7 @@ TEST_F(QtAsyncTest, SchedulerResumesOnOwningThread)
     appfw::async::Scheduler scheduler;
     bool                    ran = false;
 
-    auto task = [&]() -> async::DetachedTask {
-        co_await scheduler.schedule();
-        ran = true;
-        QCoreApplication::quit();
-        co_return;
-    }();
+    static_cast<void>(scheduleAndQuit(scheduler, ran));
 
     QTimer::singleShot(5000, [] { QCoreApplication::quit(); });
     QCoreApplication::instance()->exec();
@@ -78,16 +115,7 @@ TEST_F(QtAsyncTest, MainThreadDispatcherResumesOnApplicationThread)
     bool off_app     = false;
     bool back_on_app = false;
 
-    auto task = [&]() -> async::DetachedTask {
-        co_await async::sleepFor(std::chrono::milliseconds(1));
-        off_app = (QThread::currentThread() != app_thread);
-
-        co_await dispatcher.resumeOnMainThread();
-        back_on_app = (QThread::currentThread() == app_thread);
-        ran         = true;
-        QCoreApplication::quit();
-        co_return;
-    }();
+    static_cast<void>(sleepThenResumeAndQuit(dispatcher, app_thread, ran, off_app, back_on_app));
 
     QTimer::singleShot(5000, [] { QCoreApplication::quit(); });
     QCoreApplication::instance()->exec();

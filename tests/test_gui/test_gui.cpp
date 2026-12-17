@@ -14182,6 +14182,62 @@ class NamedObjectsDialog final : public guifw::CommandParameterDialog {
     }
 };
 
+/**
+ * @brief Opens the generated parameter form for one read and records the answer in the caller's locals.
+ *
+ * Named coroutine function rather than a coroutine lambda: an immediately invoked lambda's closure
+ * is a temporary destroyed at the end of the full-expression, while the frame keeps only a pointer
+ * to it (async_global.hpp's coroutine-lambda caveat). The parameters are copied into the frame.
+ *
+ * @param io Visual I/O whose single interaction slot the read claims.
+ * @param name Command name the form is opened for.
+ * @param title Form title.
+ * @param sets What to ask; copied into the frame so the span handed to the I/O outlives suspension.
+ * @param answer Receives the answer; must outlive the read.
+ * @param done Set to true once the read has completed.
+ * @return The detached read task.
+ */
+vn::async::DetachedTask readFormInput(guifw::VisualUserIO* io, vn::String name, vn::String title,
+                                      std::vector<vn::appfw::CommandParameterSet> sets,
+                                      std::optional<vn::appfw::CommandArguments>& answer, bool& done)
+{
+    answer = co_await io->readInputAsync(name, title, sets);
+    done   = true;
+}
+
+/**
+ * @brief Same read for a full request.
+ *
+ * @param io Visual I/O whose single interaction slot the read claims.
+ * @param request What to ask, for which command, and about which target; copied into the frame.
+ * @param answer Receives the answer; must outlive the read.
+ * @param done Set to true once the read has completed.
+ * @return The detached read task.
+ */
+vn::async::DetachedTask readFormInput(guifw::VisualUserIO* io, vn::appfw::CommandInputRequest request,
+                                      std::optional<vn::appfw::CommandArguments>& answer, bool& done)
+{
+    answer = co_await io->readInputAsync(request);
+    done   = true;
+}
+
+/**
+ * @brief Opens the generated form for one read whose answer the case discards.
+ *
+ * @param io Visual I/O whose single interaction slot the read claims.
+ * @param name Command name the form is opened for.
+ * @param title Form title.
+ * @param sets What to ask; copied into the frame so the span handed to the I/O outlives suspension.
+ * @param done Set to true once the read has completed.
+ * @return The detached read task.
+ */
+vn::async::DetachedTask readFormInputAndDiscard(guifw::VisualUserIO* io, vn::String name, vn::String title,
+                                                std::vector<vn::appfw::CommandParameterSet> sets, bool& done)
+{
+    static_cast<void>(co_await io->readInputAsync(name, title, sets));
+    done = true;
+}
+
 } // namespace
 
 // 默认值进表单、再由表单原样送出：GUI 因此能跑到与 CLI 相同的参数上，而不只是声明的默认值。
@@ -14594,18 +14650,12 @@ TEST_F(GuiTest, ASecondCollectionIsRefusedWhileOneIsOpen)
     std::optional<vn::appfw::CommandArguments> first_answer;
     std::optional<vn::appfw::CommandArguments> second_answer;
 
-    [&]() -> vn::async::DetachedTask {
-        first_answer = co_await io->readInputAsync(u8"first", u8"First", sets);
-        first_done   = true;
-    }();
+    readFormInput(io, u8"first", u8"First", sets, first_answer, first_done);
     pumpUntil([&] { return findParameterForm() != nullptr; });
     QDialog* form = findParameterForm();
     ASSERT_NE(form, nullptr);
 
-    [&]() -> vn::async::DetachedTask {
-        second_answer = co_await io->readInputAsync(u8"second", u8"Second", sets);
-        second_done   = true;
-    }();
+    readFormInput(io, u8"second", u8"Second", sets, second_answer, second_done);
     pumpUntil([&] { return second_done; });
     ASSERT_TRUE(second_done) << "被拒绝的读取必须立即结束，不能挂在事件上";
     EXPECT_FALSE(second_answer.has_value()) << "第二个收集应当被拒绝";
@@ -14670,10 +14720,7 @@ TEST_F(GuiTest, TheParameterFormIsAnOwnedWindowOfTheMainWindow)
     std::vector<vn::appfw::CommandParameterSet> sets{ singleSet(label) };
 
     bool done = false;
-    [&]() -> vn::async::DetachedTask {
-        static_cast<void>(co_await io->readInputAsync(u8"probe", u8"Probe", sets));
-        done = true;
-    }();
+    readFormInputAndDiscard(io, u8"probe", u8"Probe", sets, done);
     QDialog* form = findParameterForm();
     ASSERT_NE(form, nullptr);
     EXPECT_EQ(form->parentWidget(), window->impl<QWidget>()) << "the form is an owned window of the window that asked";
@@ -14760,10 +14807,7 @@ TEST_F(GuiTest, AConsoleCommandIsRefusedWhileTheParameterFormIsOpen)
 
     bool                                       done   = false;
     std::optional<vn::appfw::CommandArguments> answer;
-    [&]() -> vn::async::DetachedTask {
-        answer = co_await io->readInputAsync(u8"probe", u8"Probe", sets);
-        done   = true;
-    }();
+    readFormInput(io, u8"probe", u8"Probe", sets, answer, done);
     QDialog* form = findParameterForm();
     ASSERT_NE(form, nullptr);
 
@@ -14873,15 +14917,12 @@ TEST_F(GuiTest, ARegisteredFormAnswersThroughTheCollectorAndSeesTheTarget)
 
     bool                                       done = false;
     std::optional<vn::appfw::CommandArguments> answer;
-    [&]() -> vn::async::DetachedTask {
-        vn::appfw::CommandInputRequest request;
-        request.command         = name;
-        request.title           = u8"Probe";
-        request.sets            = sets;
-        request.target.document = sentinel;
-        answer                  = co_await io->readInputAsync(request);
-        done                    = true;
-    }();
+    vn::appfw::CommandInputRequest             request;
+    request.command         = name;
+    request.title           = u8"Probe";
+    request.sets            = sets;
+    request.target.document = sentinel;
+    readFormInput(io, std::move(request), answer, done);
     pumpUntil([&] { return done; });
 
     ASSERT_TRUE(done);
@@ -14917,13 +14958,10 @@ TEST_F(GuiTest, AFallingBackFactoryUsesTheGeneratedForm)
 
     bool                                       done = false;
     std::optional<vn::appfw::CommandArguments> answer;
-    [&]() -> vn::async::DetachedTask {
-        vn::appfw::CommandInputRequest request;
-        request.command = name;
-        request.sets    = sets;
-        answer          = co_await io->readInputAsync(request);
-        done            = true;
-    }();
+    vn::appfw::CommandInputRequest             request;
+    request.command = name;
+    request.sets    = sets;
+    readFormInput(io, std::move(request), answer, done);
     pumpUntil([&] { return findParameterForm() != nullptr; });
     QDialog* form = findParameterForm();
     ASSERT_NE(form, nullptr) << "a declining factory falls back to the generated form";
