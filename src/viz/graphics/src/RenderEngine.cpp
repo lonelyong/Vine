@@ -47,9 +47,9 @@ RenderEngine::RenderEngine()
 
 intrusive_ptr<RenderEngine> RenderEngine::self() const
 {
-    // AN UNOWNED ENGINE HAS NOTHING TO KEEP AND NOTHING TO LOSE (see the declaration): the count is 0 for one built on
-    // the stack, and `intrusive_ptr(this)` there would delete an object this guard does not own. A sink cannot release
-    // an engine nobody holds either, so the empty answer is the truthful one.
+    // AN UNOWNED ENGINE HAS NOTHING TO KEEP AND NOTHING TO LOSE (see the declaration): an engine whose count is 0 has
+    // no owner, and `intrusive_ptr(this)` there would hand out an owning reference to an object nobody keeps alive. A
+    // sink cannot release an engine nobody holds either, so the empty answer is the truthful one.
     if (useCount() == 0U) {
         return intrusive_ptr<RenderEngine>();
     }

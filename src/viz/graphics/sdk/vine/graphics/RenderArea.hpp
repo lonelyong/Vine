@@ -2,7 +2,6 @@
 #include "graphics_global.hpp"
 
 #include <vine/RefCounted.hpp>
-#include <vine/WeakReference.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 

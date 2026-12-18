@@ -12,7 +12,7 @@
 
 #include <vine/Buffer.hpp>
 #include <vine/Object.hpp>
-#include <vine/WeakReference.hpp>
+#include <vine/RefCounted.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
@@ -224,13 +224,14 @@ enum class FrameThreading : std::uint8_t
  *   stack. A host may release its LAST reference from that sink (an engine that is normally released last is still
  *   allowed to be released there), so each such verb takes `const auto keep = self();` as its first statement and the
  *   destruction lands when the verb returns - never underneath it, which was freed memory. `self()` answers an EMPTY
- *   reference for an engine nobody owns (a stack-built one), because the guard may not delete what it does not own.
+ *   reference for an engine nobody owns (one whose `useCount()` is zero), because the guard may not delete what it
+ *   does not own; `RefCounted` requires scalar heap construction, so a stack-built engine is outside the contract.
  *   `frame()` and `prepare()` also give that reference to the job, so the engine half keeps it too. The VALUE GETTERS
  *   (`capabilities`, `device`, `frameReport`, `diagnosticCount`, ...) take none: they answer a stored value and run no
  *   host code. `teardown()` and `~RenderEngine` take none by necessity: the count is already zero there, and a
  *   reference would resurrect a dying object.
  */
-class VN_GRAPHICS_API RenderEngine : public Object, public WeakRefCounted<RenderEngine> {
+class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngine> {
     VN_OBJECT_META_DECL;
 
   public:
@@ -1209,11 +1210,13 @@ class VN_GRAPHICS_API RenderEngine : public Object, public WeakRefCounted<Render
      *   for its whole body, so a sink that releases the host's LAST reference destroys it when the verb returns instead
      *   of underneath the member writes that follow the report.
      * - MANAGED ENGINES ONLY (`G10`): `RenderEngine` is `RefCounted`, so `intrusive_ptr(this)` on an engine NOBODY owns -
-     *   a host or a test that builds one on the stack - takes the count from 0 to 1 and, at the end of the entry,
-     *   deletes an object it does not own. An unowned engine cannot be released by a sink either, so this answers an
-     *   EMPTY reference there and the guard costs nothing: the entry is already the only thing using the engine.
-     * - `const` because half of these entries are not: the reference count is mutable state, and `RefCounted::release`
-     *   already destroys through a `const Derived*`. NEVER in `teardown()` or `~RenderEngine`: the count is zero there
+     *   one whose `useCount()` is zero, e.g. a heap engine not yet adopted by an `intrusive_ptr` - takes the count from
+     *   0 to 1 and, at the end of the entry, deletes an object it does not own. An unowned engine cannot be released by
+     *   a sink either, so this answers an EMPTY reference there and the guard costs nothing: the entry is already the
+     *   only thing using the engine. (`RefCounted` requires scalar heap construction: a stack-built engine has no
+     *   monitor header and is outside the contract.)
+     * - `const` because half of these entries are not: the count is mutable state and the release path destroys
+     *   through a `const Derived*`. NEVER in `teardown()` or `~RenderEngine`: the count is zero there
      *   by construction, so a reference would resurrect a dying object and free it twice.
      *
      * @return An owning reference while an owner exists, otherwise an empty one (borrowed for the caller's scope).

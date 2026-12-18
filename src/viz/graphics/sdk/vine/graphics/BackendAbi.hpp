@@ -182,11 +182,13 @@
  *      `orthographicLeft/Right/Bottom/Top()` are gone. LAYOUT AND SURFACE MOVED: the projection variant stores
  *      the public value itself and the nested type joins the frozen closure.
  * 29u - kept for the prior frozen surface (see `scripts/backend_abi_baseline.txt`).
- * 30u - `Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture` and `RenderEngine` derive
- *      `WeakRefCounted` and expose `weakRef()` instead of `Lease`; their object layouts and public weak
- *      handle types moved. LAYOUT AND SURFACE MOVED.
+ * 30u - kept for the prior frozen surface (see `scripts/backend_abi_baseline.txt`).
+ * 31u - `RefCounted` is the one reference-counted mixin (its monitor header before the payload replaces the
+ *      in-object counter and `WeakRefCounted` is removed), so every graphics type deriving `RefCounted` moves its
+ *      layout and gains `weakRef()`, and the five watched types move from `WeakRefCounted` to `RefCounted`.
+ *      LAYOUT AND SURFACE MOVED.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 30u
+#define VN_RENDER_BACKEND_ABI_VERSION 31u
 
 VN_GRAPHICS_NS_BEGIN
 

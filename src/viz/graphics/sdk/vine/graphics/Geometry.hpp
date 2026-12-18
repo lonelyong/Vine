@@ -12,7 +12,7 @@
 #include <vector>
 
 #include <vine/Buffer.hpp>
-#include <vine/WeakReference.hpp>
+#include <vine/RefCounted.hpp>
 #include <vine/geom/spatial/Bvh.hpp>
 #include <vine/geom/spatial/BvhBuilder.hpp>
 #include <vine/models/Array.hpp>
@@ -340,7 +340,7 @@ struct VN_GRAPHICS_API GeometryChannel {
  *   than a row that has to be re-validated.
  * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
  */
-class VN_GRAPHICS_API GeometryDescription final : public WeakRefCounted<GeometryDescription> {
+class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDescription> {
   public:
     /**
      * @brief Constructs a description.

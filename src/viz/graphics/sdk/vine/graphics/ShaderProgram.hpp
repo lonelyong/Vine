@@ -10,7 +10,6 @@
 
 #include <vine/Object.hpp>
 #include <vine/RefCounted.hpp>
-#include <vine/WeakReference.hpp>
 #include <vine/String.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
@@ -63,7 +62,7 @@ struct VN_GRAPHICS_API ShaderStage {
  *   and revision the row's pipelines are keyed by travel with it as a `ContentRef`.
  * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
  */
-class VN_GRAPHICS_API ShaderProgramDescription final : public WeakRefCounted<ShaderProgramDescription> {
+class VN_GRAPHICS_API ShaderProgramDescription final : public RefCounted<ShaderProgramDescription> {
   public:
     /**
      * @brief Constructs a description.

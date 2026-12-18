@@ -1,5 +1,3 @@
-#include <new>
-
 #include <gtest/gtest.h>
 
 #include <vine/intrusive_ptr.hpp>
@@ -184,42 +182,39 @@ TEST(PublicationStoreTest, ABindingOverridesTheScenesLatestPublication)
 
 TEST(PublicationStoreTest, ASceneAtARecycledAddressDoesNotInheritAnOverride)
 {
-    // THE OVERRIDE OUTLIVES ITS SCENE, and an address is reused: a host that destroys a scene it bound (an offscreen
-    // bake's scene, its replacement after a reload) leaves the row standing in the store. The store keys it by the
-    // scene's IDENTITY - the handle the scene held until its destructor released it - so the next scene at the same
-    // address is a different key and takes its own latest publication, never the destroyed scene's picture.
+    // THE OVERRIDE OUTLIVES ITS SCENE, and the allocator may hand the scene's storage to a replacement (an offscreen
+    // bake's scene, its replacement after a reload), while the destroyed scene's row still stands in the store. The
+    // store keys the row by the scene's IDENTITY - the handle the scene held until its destructor released it - so the
+    // next scene is a different key and takes its own latest publication, never the destroyed scene's picture.
     PublicationStore store;
 
-    // The same address twice: storage a Scene occupies, then the next scene built over it.
-    alignas(Scene) unsigned char storage[sizeof(Scene)];
-    auto* const                  first = new (static_cast<void*>(storage)) Scene();
-
-    auto first_root = intrusive_ptr<Group>(new Group());
-    first_root->addChild(triangleAt(0.0));
-    first->setRoot(first_root);
+    intrusive_ptr<Scene> first(new Scene());
+    {
+        auto first_root = intrusive_ptr<Group>(new Group());
+        first_root->addChild(triangleAt(0.0));
+        first->setRoot(first_root);
+    }
     const SceneSnapshotRef bound = first->publish().snapshot;
     ASSERT_TRUE(bound.valid());
     store.bindSnapshot(*first, bound);
-    first->~Scene();
+    first.reset(); // destroys the scene and frees its monitor-headed allocation
 
-    auto* const second = new (static_cast<void*>(storage)) Scene();
-    ASSERT_EQ(static_cast<const void*>(second), static_cast<const void*>(first)) << "the case needs the SAME address";
-
-    auto second_root = intrusive_ptr<Group>(new Group());
-    second_root->addChild(triangleAt(2.0));
-    second->setRoot(second_root);
+    intrusive_ptr<Scene> second(new Scene());
+    {
+        auto second_root = intrusive_ptr<Group>(new Group());
+        second_root->addChild(triangleAt(2.0));
+        second->setRoot(second_root);
+    }
     const SceneSnapshotRef own = second->publish().snapshot;
     ASSERT_TRUE(own.valid());
     ASSERT_NE(own.revision(), bound.revision());
 
     EXPECT_EQ(store.publicationFor(*second).revision(), own.revision())
-        << "a scene at a recycled address draws its OWN latest publication, not the destroyed scene's override";
+        << "a replacement scene draws its OWN latest publication, not the destroyed scene's override";
 
     // AND THE DEAD SCENE'S ROW LEAVES. A scene cannot announce its death - content never learns which engines bound
     // it - so the store asks the identity when it opens a frame, which is also where it settles what it holds.
     EXPECT_EQ(store.bindingCount(), 1U) << "the row is still held until a frame settles it";
     store.beginFrame(1);
     EXPECT_EQ(store.bindingCount(), 0U) << "an override whose scene has died is not kept for the life of the store";
-
-    second->~Scene();
 }

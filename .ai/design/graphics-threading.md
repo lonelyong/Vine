@@ -579,9 +579,9 @@ There is exactly one answer to "when does this copy expire": the publication val
   `const auto keep = self();` as its FIRST statement, so the destruction a sink may trigger lands when the verb returns
   - the verb's own member writes after the report used to land in freed memory (ASan: heap-use-after-free at
   `setDevice`'s `session_` assignment). `self()` answers an EMPTY reference for an engine NOBODY owns: `RenderEngine` is
-  `RefCounted`, so `intrusive_ptr(this)` on a stack-built engine would take the count from 0 to 1 and delete an object it
-  does not own (measured: "double free or corruption" when that condition is removed) - and a sink cannot release an
-  engine nobody holds. Listed rather than guessed: the VALUE GETTERS (`capabilities`, `device`, `frameReport`,
+  `RefCounted`, so `intrusive_ptr(this)` on an engine whose `useCount()` is zero would take the count from 0 to 1 and
+  delete an object it does not own - and a sink cannot release an engine nobody holds. (`RefCounted` requires scalar
+  heap construction, so a stack-built engine is outside the contract.) Listed rather than guessed: the VALUE GETTERS (`capabilities`, `device`, `frameReport`,
   `diagnosticCount`, ...) run no host code and take none, and `teardown()` / `~RenderEngine` take none because the count
   is already zero there (a reference would resurrect a dying object).
   `frame()` / `prepare()` keep the same reference for the whole interval, and the job carries one for the engine half.

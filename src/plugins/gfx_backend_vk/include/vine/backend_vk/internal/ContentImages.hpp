@@ -8,8 +8,8 @@
 
 #include <volk.h>
 
+#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/WeakReference.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/graphics/Sampler.hpp>
 #include <vine/graphics/Texture.hpp>
@@ -24,13 +24,13 @@ struct RecordingTally;
  *
  * @details
  * - WHAT IT OWNS. A `VkImage`, the `MemorySlice` it is bound into and a `VkImageView` per texture REVISION (keyed by
- *   the texture's IDENTITY - `Texture::ref()`, its `(id, revision)` - with a LEASE of it so an entry can learn that the
- *   texture ended), a `VkSampler` per distinct `Sampler` value, and the 1x1 white 2D and cube images every absent
+ *   the texture's IDENTITY - `Texture::ref()`, its `(id, revision)` - with a WEAK HANDLE of it so an entry can learn
+ *   that the texture ended), a `VkSampler` per distinct `Sampler` value, and the 1x1 white 2D and cube images every absent
  *   material slot is bound to. The memory itself is the device pool's (see MemoryAllocator), not this cache's.
  * - IT NAMES THE TEXTURE, IT DOES NOT HOLD IT (`N11` superseded). A share would keep the texture alive for as long as
  *   its image is cached, so the cache could never learn that the host let go - the exact silence the frame-end sweep
- *   exists to break. The lease answers "did it end" without owning; the KEY answers "which value is this" and is the
- *   value's own identity, so a later texture the allocator placed at the same address is a DIFFERENT key and is never
+ *   exists to break. The weak handle answers "did it end" without owning; the KEY answers "which value is this" and is
+ *   the value's own identity, so a later texture the allocator placed at the same address is a DIFFERENT key and is never
  *   served the previous object's image (`C8`).
  * - THE UPLOAD IS RECORDED, NOT SUBMITTED BY THIS CACHE. A texture is copied on a command buffer the CALLER records
  *   the first time a draw samples it (or when its revision moved), because this backend records and submits one frame
@@ -290,8 +290,8 @@ class VN_BACKEND_VK_API ContentImages final {
      * @brief Drops every image whose TEXTURE nobody holds any more: the texture half of the frame-end ownership sweep.
      *
      * @details
-     * - THE PROBE IS THE ENTRY'S LEASE (see `Entry::source`): this cache holds no share of the texture, so "nobody holds it
-     *   any more" is the value's own answer - a material that names the texture holds a share of its own
+     * - THE PROBE IS THE ENTRY'S WEAK HANDLE (see `Entry::source`): this cache holds no share of the texture, so "nobody
+     *   holds it any more" is the value's own answer - a material that names the texture holds a share of its own
      *   (`TextureSlotBinding::texture`), and a pass' imported input does too (`ImageInput::byTexture`), so live content
      *   keeps its texture alive and therefore keeps its image, without this sweep having to know which kind of content it
      *   is.
@@ -299,7 +299,7 @@ class VN_BACKEND_VK_API ContentImages final {
      *   document closing, a thumbnail replaced) has no way to name it any more - and without this arm the image, its
      *   device memory and the host's own pixel data stay resident for the session.
      * - WHERE: the frame's end, once, beside the stream / geometry / program sweeps (see `ContentCaches::endFrame`).
-     *   O(#resident textures) - one lease read each.
+     *   O(#resident textures) - one weak-handle read each.
      *
      * @return How many images were withdrawn.
      */

@@ -17,8 +17,8 @@
 #include <volk.h>
 
 #include <vine/Buffer.hpp>
+#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/WeakReference.hpp>
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
@@ -97,9 +97,9 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @brief One program revision's compiled modules.
      *
      * @details
-     * - IT NAMES THE TEXT, IT DOES NOT HOLD IT (see `StreamEntry`): `source` is a lease, so a description the host let go
-     *   is visible to the frame-end sweep instead of being kept alive by this row - which is what makes "this revision
-     *   is nobody's any more" an answerable question.
+     * - IT NAMES THE TEXT, IT DOES NOT HOLD IT (see `StreamEntry`): `source` is a weak handle, so a description the host
+     *   let go is visible to the frame-end sweep instead of being kept alive by this row - which is what makes "this
+     *   revision is nobody's any more" an answerable question.
      * - THE ROW'S KEY IS ITS IDENTITY (`ContentRef`, see `ref()`): the pipelines are keyed by the same value
      *   (`ContentPipelineKey::identity.program`), so withdrawal after the description ended reads nothing off a dead
      *   value - the key already says what this row was compiled for.
@@ -160,22 +160,22 @@ class VN_BACKEND_VK_API ContentCaches final {
      *   shape edit re-uploaded every channel and two geometries reading one arena uploaded it twice. The table that
      *   holds these entries is keyed by `StreamKey`, so the same bytes are copied once however many readers slice them;
      *   what a reader decides (location, bind offset, index span) lives on its binding, not here.
- * - IT HOLDS A LEASE, NOT THE BUFFER (`N11` superseded). An entry has to learn that the host dropped the buffer, and
- *   a share held here would keep that buffer alive for as long as the entry exists - so the answer could never be
- *   "gone". The lease names the buffer without owning it: the death is one store in the buffer's destructor, and
- *   `sourceIsStale()` is the sweep's question.
- * - WHAT REPLACES THE PINNED ADDRESS: the key still carries `(address, revision)`, and every lookup AND the sweep ask
- *   the lease first (`C8`), so a row whose buffer ended is never served - even when a later `Buffer` is allocated at
- *   the same address. A LIVE lease still proves the address belongs to that very object, because a live object cannot
- *   share its address with another one.
- * - THE HOLD IS TYPED ON PURPOSE (`G4`). `RefCounted<Derived>` is CRTP and has no common base, so the honest
- *   spelling of "a lease of one of the two buffer kinds" is a variant of the two typed leases - not a type-erased
-     *   pointer that would have to be cast back at every use.
+     * - IT HOLDS A WEAK HANDLE, NOT THE BUFFER (`N11` superseded). An entry has to learn that the host dropped the buffer,
+     *   and a share held here would keep that buffer alive for as long as the entry exists - so the answer could never
+     *   be "gone". The weak handle names the buffer without owning it: `sourceIsStale()` locks it, and the strong count
+     *   lives in the buffer's monitor header so the answer is one atomic load.
+     * - WHAT REPLACES THE PINNED ADDRESS: the key still carries `(address, revision)`, and every lookup AND the sweep ask
+     *   the weak handle first (`C8`), so a row whose buffer ended is never served - even when a later `Buffer` is
+     *   allocated at the same address. A LIVE weak handle still proves the address belongs to that very object,
+     *   because a live object cannot share its address with another one.
+     * - THE HOLD IS TYPED ON PURPOSE (`G4`). `RefCounted<Derived>` is CRTP and has no common base, so the honest
+     *   spelling of "a weak handle of one of the two buffer kinds" is a variant of the two typed weak handles - not a
+     *   type-erased pointer that would have to be cast back at every use.
      * - A REFUSED UPLOAD IS REMEMBERED (@ref failed), keyed by the revision it failed at: a broken upload costs one
      *   report, and a NEW revision is new bytes and therefore retries.
      */
     struct StreamEntry {
-        /// The buffer the bytes came from, as a LEASE: the entry names it and never keeps it alive (see the type's
+        /// The buffer the bytes came from, as a WEAK HANDLE: the entry names it and never keeps it alive (see the type's
         /// note). A hold here would answer "the buffer is alive" for as long as the entry exists, so the entry
         /// could never learn that the host dropped it.
         std::variant<vn::weak_intrusive_ptr<const vn::Buffer<float>>, vn::weak_intrusive_ptr<const vn::Buffer<std::uint32_t>>> source;
@@ -251,9 +251,9 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @details
      * - IT OWNS NO GPU MEMORY ANY MORE (see `StreamEntry`): it holds shares, so a shape edit that changes one channel
      *   leaves every unchanged buffer's upload alone and the superseded shape's entry costs a few refcounts, not bytes.
-     * - IT NAMES THE SHAPE IT WAS BUILT FOR, IT DOES NOT HOLD IT: `source` is a lease, so a description nobody holds any
-     *   more is visible to the frame-end sweep instead of being kept alive by this row (`sweepUnheldGeometries`). Its
-     *   KEY is the same value's identity (`ContentRef`, see `GeometryDescription::ref()`), never an address.
+     * - IT NAMES THE SHAPE IT WAS BUILT FOR, IT DOES NOT HOLD IT: `source` is a weak handle, so a description nobody
+     *   holds any more is visible to the frame-end sweep instead of being kept alive by this row (`sweepUnheldGeometries`).
+     *   Its KEY is the same value's identity (`ContentRef`, see `GeometryDescription::ref()`), never an address.
      * - A PUBLISHED ENTRY IS NEVER MUTATED, it is REPLACED. A frame of another driver records from the entry it resolved
      *   at its head, so a binding may only be changed by publishing a new entry and letting the old one live until every
      *   frame that named it has ended - the same discipline `releaseStreams` follows for the announced release.

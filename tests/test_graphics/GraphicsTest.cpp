@@ -4761,22 +4761,22 @@ TEST(RenderEngineTest, AnEngineBorrowsADriverAndReturnsItWhenTheDeviceChangesOrI
     // as long as it drives that device - and re-announcing the same device must not borrow a second one.
     {
         const vn::intrusive_ptr<MockBackend> backend(new MockBackend());
-        RenderEngine                         engine;
-        engine.setDevice(backend);
+        auto                                 engine = vn::make_intrusive<RenderEngine>();
+        engine->setDevice(backend);
         EXPECT_EQ(backend->sessions_created, 1) << "attaching a device did not borrow its frame driver";
         EXPECT_EQ(backend->sessions_released, 0);
 
-        engine.setDevice(backend); // idempotent: same device, same driver
+        engine->setDevice(backend); // idempotent: same device, same driver
         EXPECT_EQ(backend->sessions_created, 1) << "re-announcing the same device borrowed another driver";
 
-        engine.setDevice(nullptr);
+        engine->setDevice(nullptr);
         EXPECT_EQ(backend->sessions_released, 1) << "replacing the device did not return its driver";
     }
 
     const vn::intrusive_ptr<MockBackend> backend(new MockBackend());
     {
-        RenderEngine engine;
-        engine.setDevice(backend);
+        auto engine = vn::make_intrusive<RenderEngine>();
+        engine->setDevice(backend);
         EXPECT_EQ(backend->sessions_created, 1);
     }
     EXPECT_EQ(backend->sessions_released, 1) << "a dying engine kept the driver it borrowed";
@@ -4806,18 +4806,18 @@ TEST(RenderEngineTest, TheFrameReportCrossesTheEngineWholeAndAbsentPartsStayAbse
     };
 
     // 1. No backend: nothing is measured and nothing can be claimed, so no part is engaged.
-    RenderEngine engine;
-    FrameReport  report = engine.frameReport();
+    auto        engine = vn::make_intrusive<RenderEngine>();
+    FrameReport report = engine->frameReport();
     EXPECT_FALSE(report.counters.has_value());
     EXPECT_FALSE(report.retention.has_value());
     EXPECT_FALSE(report.progress.has_value());
     EXPECT_FALSE(report.memory.has_value());
-    EXPECT_FALSE(engine.capabilities().render_targets);
+    EXPECT_FALSE(engine->capabilities().render_targets);
 
     // 2. A backend that keeps none: the contract's default, and it SAYS so (disengaged, not zeros).
     const vn::intrusive_ptr<RenderBackend> silent(new MockBackend());
-    engine.setDevice(silent);
-    report = engine.frameReport();
+    engine->setDevice(silent);
+    report = engine->frameReport();
     EXPECT_FALSE(report.counters.has_value()) << "the default is \"no counters\", not an empty frame";
     EXPECT_FALSE(report.retention.has_value());
     EXPECT_FALSE(report.progress.has_value()) << "the default is \"no clock\", not \"nothing in flight\"";
@@ -4825,8 +4825,8 @@ TEST(RenderEngineTest, TheFrameReportCrossesTheEngineWholeAndAbsentPartsStayAbse
 
     // 3. A backend that keeps them: the whole report crosses the engine unchanged.
     const vn::intrusive_ptr<RenderBackend> reporting(new ReportingBackend());
-    engine.setDevice(reporting);
-    report = engine.frameReport();
+    engine->setDevice(reporting);
+    report = engine->frameReport();
     ASSERT_TRUE(report.counters.has_value());
     EXPECT_EQ(report.counters->passes, 7U);
     ASSERT_TRUE(report.retention.has_value());
@@ -4839,7 +4839,7 @@ TEST(RenderEngineTest, TheFrameReportCrossesTheEngineWholeAndAbsentPartsStayAbse
     EXPECT_EQ(report.memory->used_bytes, 1024U);
 
     // 4. Capabilities cross the same way: the engine's answer IS the backend's value, whole.
-    EXPECT_TRUE(engine.capabilities().render_targets);
+    EXPECT_TRUE(engine->capabilities().render_targets);
 }
 
 /*
@@ -13072,12 +13072,12 @@ TEST(SceneTest, TheFoldedStateAgreesWithTheUpWalkingHelpers)
  */
 TEST(DiagnosticsTest, EngineForwardsSinkToCurrentAndFutureBackend)
 {
-    RenderEngine                  engine;
+    auto                          engine = vn::make_intrusive<RenderEngine>();
     std::vector<RenderDiagnostic> received;
-    engine.setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
+    engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
 
     auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine.setDevice(backend);
+    engine->setDevice(backend);
 
     // The backend received the stored sink (installed after setBackend, the
     // engine applies it to the backend it currently holds).
@@ -13085,7 +13085,7 @@ TEST(DiagnosticsTest, EngineForwardsSinkToCurrentAndFutureBackend)
 
     // A backend set later gets it too.
     auto later = intrusive_ptr<MockBackend>(new MockBackend());
-    engine.setDevice(later);
+    engine->setDevice(later);
     EXPECT_TRUE(static_cast<bool>(later->diagnosticSink()));
 
     // Emitting on the current backend reaches the host through that one route, and the engine reports
@@ -13095,17 +13095,17 @@ TEST(DiagnosticsTest, EngineForwardsSinkToCurrentAndFutureBackend)
     EXPECT_EQ(received[0].severity, DiagnosticSeverity::Warning);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ShaderFallback);
     EXPECT_EQ(received[0].message, u8"synthetic");
-    EXPECT_EQ(engine.diagnosticCount(), 1u);
-    EXPECT_EQ(later->diagnosticCount(), engine.diagnosticCount()) << "one route means one number, seen from either end";
+    EXPECT_EQ(engine->diagnosticCount(), 1u);
+    EXPECT_EQ(later->diagnosticCount(), engine->diagnosticCount()) << "one route means one number, seen from either end";
 
     // Clearing the sink stops delivery but not counting, and the count belongs to the ENGINE's route: a
     // backend going away does not un-happen what it said.
-    engine.setDiagnosticSink({});
+    engine->setDiagnosticSink({});
     later->emitDiagnostic(DiagnosticSeverity::Error, DiagnosticCategory::GeometryRejected, u8"second");
     EXPECT_EQ(received.size(), 1u);
-    EXPECT_EQ(engine.diagnosticCount(), 2u);
-    engine.setDevice(nullptr);
-    EXPECT_EQ(engine.diagnosticCount(), 2u) << "the route is the engine's, so the count outlives the backend";
+    EXPECT_EQ(engine->diagnosticCount(), 2u);
+    engine->setDevice(nullptr);
+    EXPECT_EQ(engine->diagnosticCount(), 2u) << "the route is the engine's, so the count outlives the backend";
 }
 
 // ============ Collected-content memo (D27) ============

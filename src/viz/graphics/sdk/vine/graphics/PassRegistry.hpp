@@ -5,8 +5,8 @@
 #include <optional>
 
 #include <vine/Object.hpp>
+#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/WeakReference.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 

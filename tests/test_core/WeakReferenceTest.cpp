@@ -7,20 +7,20 @@
 #include <thread>
 #include <vector>
 
-#include <vine/WeakReference.hpp>
+#include <vine/RefCounted.hpp>
 #include <vine/intrusive_ptr.hpp>
 
 using vn::intrusive_ptr;
+using vn::RefCounted;
 using vn::weak_intrusive_ptr;
-using vn::WeakRefCounted;
 
 namespace
 {
 
 /**
- * @brief A weak-capable object used by the protocol and lifetime tests.
+ * @brief A reference-counted object used by the protocol and lifetime tests.
  */
-struct Counted : WeakRefCounted<Counted> {
+struct Counted : RefCounted<Counted> {
     static inline std::atomic<int> live{ 0 };
 
     std::uint64_t value{ 0 };
@@ -45,7 +45,7 @@ struct Counted : WeakRefCounted<Counted> {
 /**
  * @brief One object that reports what its own destructor body sees through a weak handle.
  */
-struct DestructorProbe : WeakRefCounted<DestructorProbe> {
+struct DestructorProbe : RefCounted<DestructorProbe> {
     static inline std::atomic<bool> lock_was_empty{ false };
 
     ~DestructorProbe() noexcept
@@ -57,7 +57,7 @@ struct DestructorProbe : WeakRefCounted<DestructorProbe> {
 /**
  * @brief A thrower used to verify the allocation is freed when a constructor throws.
  */
-struct Throwing : WeakRefCounted<Throwing> {
+struct Throwing : RefCounted<Throwing> {
     static inline std::atomic<int> constructed{ 0 };
 
     explicit Throwing(bool should_throw)
@@ -72,7 +72,7 @@ struct Throwing : WeakRefCounted<Throwing> {
 /**
  * @brief An over-aligned payload: its header displacement must preserve the 64-byte alignment.
  */
-struct alignas(64) OverAligned : WeakRefCounted<OverAligned> {
+struct alignas(64) OverAligned : RefCounted<OverAligned> {
     std::uint64_t payload{ 7 };
 };
 
@@ -82,10 +82,42 @@ struct Plain {
     void*         b{ nullptr };
 };
 
-/** @brief The same payload with the weak-capable mixin; the empty base must add no bytes. */
-struct WithMixin : WeakRefCounted<WithMixin> {
+/** @brief The same payload with the mixin; the empty base must add no bytes. */
+struct WithMixin : RefCounted<WithMixin> {
     std::uint64_t a{ 0 };
     void*         b{ nullptr };
+};
+
+/**
+ * @brief A polymorphic base that names the mixin, plus a further-derived type.
+ *
+ * The mixin's compile-time header displacement is chosen by `PolyBase`; the complete object is a `PolyDerived`, so
+ * both the hidden ADL friends and the allocation function must agree on that displacement.
+ */
+struct PolyBase : RefCounted<PolyBase> {
+    virtual ~PolyBase() = default;
+
+    std::uint64_t value{ 0 };
+};
+
+struct PolyDerived final : PolyBase {
+    std::uint64_t extra{ 0xABCDEF12U };
+};
+
+/**
+ * @brief A second non-empty base placed before the mixin.
+ *
+ * `RefCounted<MixedBase>` is a secondary base here: the ADL friend receives the mixin subobject and must recover the
+ * complete object before subtracting the monitor header.
+ */
+struct LeadingBase {
+    virtual ~LeadingBase() = default;
+
+    std::uint64_t marker{ 0xFEEDU };
+};
+
+struct MixedBase final : LeadingBase, RefCounted<MixedBase> {
+    std::uint64_t value{ 9U };
 };
 
 } // namespace
@@ -284,9 +316,9 @@ TEST(WeakReferenceTest, OverAlignedAndThrowingConstructionFreeCorrectly)
  */
 TEST(WeakReferenceTest, TheMixinAddsNoObjectBytes)
 {
-    static_assert(sizeof(WithMixin) == sizeof(Plain), "WeakRefCounted must be an empty base");
-    static_assert(alignof(WithMixin) == alignof(Plain), "WeakRefCounted must not change payload alignment");
-    static_assert(std::is_empty_v<WeakRefCounted<WithMixin>>, "WeakRefCounted must carry no data");
+    static_assert(sizeof(WithMixin) == sizeof(Plain), "RefCounted must be an empty base");
+    static_assert(alignof(WithMixin) == alignof(Plain), "RefCounted must not change payload alignment");
+    static_assert(std::is_empty_v<RefCounted<WithMixin>>, "RefCounted must carry no data");
 
     auto owner = vn::make_intrusive<Counted>();
     EXPECT_EQ(owner->useCount(), 1U);
@@ -295,6 +327,53 @@ TEST(WeakReferenceTest, TheMixinAddsNoObjectBytes)
         EXPECT_EQ(owner->useCount(), 2U);
     }
     EXPECT_EQ(owner->useCount(), 1U);
+}
+
+/**
+ * @brief A class further derived from a RefCounted base shares the base's monitor header and is destroyed virtually.
+ */
+TEST(WeakReferenceTest, ADerivedClassSharesTheBaseMixinHeader)
+{
+    auto owner = vn::make_intrusive<PolyDerived>();
+    owner->value = 77U;
+    ASSERT_EQ(owner->useCount(), 1U);
+
+    weak_intrusive_ptr<PolyBase> weak = owner->weakRef();
+    ASSERT_FALSE(weak.expired());
+    {
+        const auto locked = weak.lock();
+        ASSERT_NE(locked, nullptr);
+        EXPECT_EQ(locked->value, 77U);
+        const auto derived = vn::dynamic_pointer_cast<PolyDerived>(locked);
+        ASSERT_NE(derived, nullptr);
+        EXPECT_EQ(derived->extra, 0xABCDEF12U);
+        EXPECT_EQ(owner->useCount(), 3U);
+    }
+    EXPECT_EQ(owner->useCount(), 1U);
+
+    owner.reset();
+    EXPECT_TRUE(weak.expired());
+    EXPECT_EQ(weak.lock(), nullptr);
+}
+
+/**
+ * @brief A mixin subobject after another base still recovers the complete object before reading its header.
+ */
+TEST(WeakReferenceTest, ASecondaryRefCountedBaseFindsTheHeaderThroughTheMixin)
+{
+    auto owner = vn::make_intrusive<MixedBase>();
+    ASSERT_EQ(owner->useCount(), 1U);
+
+    weak_intrusive_ptr<MixedBase> weak = owner->weakRef();
+    ASSERT_FALSE(weak.expired());
+    {
+        const auto locked = weak.lock();
+        ASSERT_NE(locked, nullptr);
+        EXPECT_EQ(locked->value, 9U);
+        EXPECT_EQ(locked->marker, 0xFEEDU);
+    }
+    owner.reset();
+    EXPECT_TRUE(weak.expired());
 }
 
 /**

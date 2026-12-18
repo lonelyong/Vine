@@ -9,7 +9,7 @@
 #include <vector>
 
 #include <vine/Object.hpp>
-#include <vine/WeakReference.hpp>
+#include <vine/RefCounted.hpp>
 #include <vine/imaging/Image.hpp>
 #include <vine/imaging/PixelFormat.hpp>
 #include <vine/intrusive_ptr.hpp>
@@ -45,9 +45,9 @@ VN_GRAPHICS_NS_BEGIN
  *   the allocator places at a recycled address is a different key rather than a row that has to be re-validated.
  *   A cache that names this object holds a `weak_intrusive_ptr` of it, never a share: a share would keep the texture
  *   alive for as long as the image is cached, so the cache could never learn that the host let go, while a weak handle
- *   answers that without owning (see `WeakReference.hpp`).
+ *   answers that without owning (see `RefCounted.hpp`).
  */
-class VN_GRAPHICS_API Texture : public Object, public WeakRefCounted<Texture> {
+class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
     VN_OBJECT_META_DECL;
 
   public:

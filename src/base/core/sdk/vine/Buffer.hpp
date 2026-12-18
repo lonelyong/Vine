@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "WeakReference.hpp"
+#include "RefCounted.hpp"
 #include "intrusive_ptr.hpp"
 
 VN_CORE_NS_BEGIN
@@ -60,7 +60,7 @@ VN_CORE_NS_BEGIN
  * @tparam T Element type. Must be trivially copyable for `bytes()` to be meaningful.
  */
 template <typename T>
-class Buffer : public WeakRefCounted<Buffer<T>> {
+class Buffer : public RefCounted<Buffer<T>> {
   public:
     using value_type = T;
     using size_type  = std::size_t;
