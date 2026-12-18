@@ -19,6 +19,7 @@ class DocumentViewRegistry;
 class CommandInputFormRegistry;
 class CentralDocumentHost;
 class ProgressPresenter;
+class WindowBackgroundRule;
 
 struct GuiApplicationData : public ApplicationData {
     /**
@@ -62,6 +63,11 @@ struct GuiApplicationData : public ApplicationData {
 
     /// Whether theme changes follow the system setting rather than the stored choice.
     bool follow_system = true;
+
+    /// The application's window background rule: keeps every top-level window's native surface in its palette's
+    /// `QPalette::Window` colour from first exposure, before Qt's first paint (see WindowBackgroundRule.hpp). Declared
+    /// last so it is destroyed first, before the widgets whose windows it covers.
+    std::unique_ptr<WindowBackgroundRule> window_background_rule;
 };
 
 VN_APPFWGUI_NS_END

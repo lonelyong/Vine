@@ -39,4 +39,9 @@ target_link_libraries(${APPFW_TARGET_NAME}
     tp::DockingPanes
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg)
 
+if(WIN32)
+    # WindowBackgroundRule.cpp (the Windows erase-background filter) fills a window's background through GDI and User32.
+    target_link_libraries(${APPFW_TARGET_NAME} PRIVATE Gdi32 User32)
+endif()
+
 # Application factories: AppBuilder.cpp, GuiAppBuilder.cpp.

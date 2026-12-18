@@ -48,6 +48,7 @@ related documents**.
 **appfw**
 - `appfw-startup-phases.md` — the three startup beats and the startup worker thread.
 - `appfw-startup-splash.md` — the splash frame and startup progress.
+- `appfw-window-background.md` — the window background rule (`WindowBackgroundRule`): the colour a top-level window's native surface shows from first exposure, the Windows erase-background fill that keeps it, and the surfaces it leaves alone.
 - `appfw-render-surface.md` — render-surface lifetime and the platform fallback.
 - `appfw-render-view.md` — the render-view design (four-layer API, recipes belong to the chain, input routing, shading modes).
 - `appfw-command-manager.md` — CommandManager.

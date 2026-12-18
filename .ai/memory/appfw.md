@@ -1,6 +1,6 @@
 # appfw notes (`src/fw/appfw`)
 
-> **Last verified**: 2026-12-14.
+> **Last verified**: 2026-12-18.
 > The current design is split by module across the appfw pages under `.ai/design/`; this file holds only
 > the cross-module rules a working session must recall immediately.
 > History, rejected options and round-by-round review records are in git; open items are in
@@ -58,6 +58,20 @@
   `startupEnd()`, and the splash is closed at the same time with `raise()`/`activate()`.
 - The Windows question "an embedded surface already has a valid HWND before the main window is shown" is
   still unmeasured; see `.ai/backlog/appfw-startup.md`.
+
+## Window background before the first paint
+
+- On Windows a mapped top-level `QWidget` shows the blank platform surface (white) until Qt's first `WM_PAINT`;
+  Qt's Windows QPA returns 1 from `WM_ERASEBKGND` without painting (its backing store repaints the whole window
+  later), so waiting for the first paint hides only the startup frame's interval and does not fix dialogs.
+- `GuiApplication` holds one `WindowBackgroundRule` (`gui/WindowBackgroundRule.hpp/.cpp`, owned by
+  `GuiApplicationData::window_background_rule`) constructed right after the `QApplication`, before `initialize()`;
+  the rule is also stated on `GuiApplication.hpp` (`theme`/`setTheme`) and `Window.hpp` (`show`/`exec`). On Windows
+  the unit installs `EraseBackgroundFilter`: for `windows_generic_MSG` / `WM_ERASEBKGND` on a top-level `QWidget`
+  (`QWidget::find`, `isWindow()`) it fills the client DC with `widget->palette().color(QPalette::Window)`, sets result
+  1 and consumes the message; `WA_TranslucentBackground` (`BootSplash`) and `WA_NoSystemBackground` are left untouched.
+- Test `test_gui_background` (ctest on Windows with `QT_QPA_PLATFORM=windows`; skips elsewhere); design
+  `appfw-window-background.md`. `WM_ERASEBKGND` arrives inside `show()`, before the first `WM_PAINT`.
 
 ## Plugins
 

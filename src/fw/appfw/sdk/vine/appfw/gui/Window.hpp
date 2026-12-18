@@ -44,6 +44,11 @@ class VN_APPFW_API Window : public Control {
     bool modal() const;
     /**
      * @brief Shows the window (non-modal).
+     *
+     * @details
+     * In a `GuiApplication`, the window's native surface is in the `QPalette::Window` colour of its palette - the
+     * theme background - from the moment it is exposed, before Qt's first paint arrives; the first paint then covers
+     * the same pixels (`appfw-window-background.md`).
      */
     void show();
     /**
@@ -79,6 +84,12 @@ class VN_APPFW_API Window : public Control {
     void setCloseGate(CloseGate gate);
     /**
      * @brief Runs modally (blocks until closed), returns the dialog result code.
+     *
+     * @details
+     * A dialog is a top-level window, so in a `GuiApplication` its native surface is in the `QPalette::Window` colour
+     * of its palette from its first exposure, by the same rule show() states.
+     *
+     * @return The dialog's result code.
      */
     int exec();
     /**

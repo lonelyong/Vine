@@ -6,7 +6,6 @@
 #include <utility>
 
 #include <QApplication>
-#include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QPalette>
@@ -36,6 +35,7 @@
 #include <vine/logging/Log.hpp>
 
 #include "GuiApplicationData.hpp"
+#include "WindowBackgroundRule.hpp"
 
 #if defined(Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
 namespace
@@ -368,7 +368,11 @@ GuiApplication::GuiApplication(const AppConfig& config, int argc, char** argv)
     //
     // QCoreApplication keeps a reference to argc; the data it refers to must stay valid for the whole application
     // lifetime, so pass the stored member instead of a local copy.
-    dptr()->app = std::make_unique<QApplication>(dptr()->argc, dptr()->argv);
+    auto* const data = static_cast<GuiApplicationData*>(dptr());
+    data->app        = std::make_unique<QApplication>(data->argc, data->argv);
+    // Before initialize() builds the user I/O's console and createWindows() builds the main window: the window
+    // background rule is in force for the first top-level window the process maps.
+    data->window_background_rule = std::make_unique<WindowBackgroundRule>();
     initialize(config);
 
     createWindows(config.splash);

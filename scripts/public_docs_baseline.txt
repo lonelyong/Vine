@@ -443,10 +443,8 @@ src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	return|DockPanelManager::fi
 src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	return|DockPanelManager::panels
 src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	return|DockPanelManager::root
 src/fw/appfw/sdk/vine/appfw/gui/DocumentViewRegistry.hpp	brief|DocumentViewRegistry::DocumentViewRegistry
-src/fw/appfw/sdk/vine/appfw/gui/GuiApplication.hpp	param|GuiApplication::setTheme/1
 src/fw/appfw/sdk/vine/appfw/gui/GuiApplication.hpp	return|GuiApplication::followSystemTheme
 src/fw/appfw/sdk/vine/appfw/gui/GuiApplication.hpp	return|GuiApplication::mainWindow
-src/fw/appfw/sdk/vine/appfw/gui/GuiApplication.hpp	return|GuiApplication::theme
 src/fw/appfw/sdk/vine/appfw/gui/Icon.hpp	brief|Icon::Icon
 src/fw/appfw/sdk/vine/appfw/gui/Icon.hpp	param|Icon::Icon/1
 src/fw/appfw/sdk/vine/appfw/gui/Icon.hpp	return|Icon::QIcon
@@ -613,7 +611,6 @@ src/fw/appfw/sdk/vine/appfw/gui/Window.hpp	param|Window::setModal/1
 src/fw/appfw/sdk/vine/appfw/gui/Window.hpp	param|Window::setStartupPosition/1
 src/fw/appfw/sdk/vine/appfw/gui/Window.hpp	param|Window::setWindowState/1
 src/fw/appfw/sdk/vine/appfw/gui/Window.hpp	param|Window::setWindowTitle/1
-src/fw/appfw/sdk/vine/appfw/gui/Window.hpp	return|Window::exec
 src/fw/appfw/sdk/vine/appfw/gui/Window.hpp	return|Window::isActive
 src/fw/appfw/sdk/vine/appfw/gui/Window.hpp	return|Window::modal
 src/fw/appfw/sdk/vine/appfw/gui/Window.hpp	return|Window::startupPosition
