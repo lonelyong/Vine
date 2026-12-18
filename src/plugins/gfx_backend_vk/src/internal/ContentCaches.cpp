@@ -502,9 +502,10 @@ struct ContentCaches::Impl {
         }
         // THE ENTRY IS PUBLISHED EVEN WHEN THE UPLOAD FAILS: remembering the refusal is what makes the next frame pay
         // nothing, and `failed` is what keeps it from being handed to a reader.
-        auto entry      = std::make_shared<StreamEntry>();
-        entry->source   = source->lease();
-        entry->revision = key.revision;
+        auto entry          = std::make_shared<StreamEntry>();
+        entry->source       = source->weakRef();
+        entry->source_address = source.get();
+        entry->revision     = key.revision;
         if (!upload(bytes, StreamUsage<T>::value, entry->buffer, entry->memory)) {
             entry->failed = true;
             streams.emplace(key, std::move(entry));
@@ -740,8 +741,8 @@ struct ContentCaches::Impl {
         for (auto entry = geometries.begin(); entry != geometries.end();) {
             auto next = entry;
             ++next;
-            // THE LEASE IS THE WHOLE PROBE (see the note above): the table stores a share per key, never a null one.
-            if (!entry->second->source) {
+            // THE HANDLE IS THE WHOLE PROBE (see the note above): the table stores a share per key, never a null one.
+            if (entry->second->source.expired()) {
                 withdrawGeometry(entry);
                 ++withdrawn;
             }
@@ -834,7 +835,7 @@ struct ContentCaches::Impl {
     {
         ended_programs.clear();
         for (const auto& [key, entry] : programs) {
-            if (entry.source) {
+            if (!entry.source.expired()) {
                 continue; // somebody still holds this text: its compiled halves are in use
             }
             if (std::find(ended_programs.begin(), ended_programs.end(), key.program) == ended_programs.end()) {
@@ -870,12 +871,12 @@ struct ContentCaches::Impl {
             // that built it lived at - there is nothing left to compare, because a generation-checked id never names a
             // later occupant of its slot. The row's lease is re-stated for the live value, so the frame-end sweep does
             // not end a row this frame just used when the host re-described one identity (a revision set back).
-            found->second.source = description->lease();
+            found->second.source = description->weakRef();
             return found->second.failed ? nullptr : &found->second;
         }
 
         ProgramEntry entry;
-        entry.source = description->lease();
+        entry.source = description->weakRef();
 
         const std::vector<std::string> defines = variant.defines();
         for (const vn::graphics::ShaderStage& stage : description->stages()) {
@@ -974,7 +975,7 @@ struct ContentCaches::Impl {
                 // this value's row, whatever address the value that built it lived at. The lease is re-stated for the
                 // live value, so the frame-end sweep does not end a row this frame just used when a host re-described
                 // one identity (a revision set back).
-                found->second->source = description.lease();
+                found->second->source = description.weakRef();
                 // A RESIDENT ENTRY IS DRAWN AS IT STANDS, unless it is not this description's row: a binding that
                 // stopped naming the upload of the bytes it reads (a byte edit, an announced release, a segment that
                 // filled), or a SHAPE the row was not built for. One comparison per binding, nothing allocated, so a
@@ -1122,7 +1123,7 @@ struct ContentCaches::Impl {
     [[nodiscard]] static GeometryEntry shapedFor(const vn::graphics::GeometryDescription& description)
     {
         GeometryEntry fresh;
-        fresh.source = description.lease();
+        fresh.source = description.weakRef();
         // One slot per NON-EMPTY channel, in channel order: that is the vertex-input binding order the pipeline
         // states, so a hole and its binding stay aligned.
         for (const vn::graphics::GeometryChannel& channel : description.channels()) {

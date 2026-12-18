@@ -12,8 +12,7 @@
 #include <vector>
 
 #include <vine/Buffer.hpp>
-#include <vine/Lease.hpp>
-#include <vine/RefCounted.hpp>
+#include <vine/WeakReference.hpp>
 #include <vine/geom/spatial/Bvh.hpp>
 #include <vine/geom/spatial/BvhBuilder.hpp>
 #include <vine/models/Array.hpp>
@@ -335,13 +334,13 @@ struct VN_GRAPHICS_API GeometryChannel {
  * - IT CARRIES ITS OWN IDENTITY (`G1` / `G4`). @ref ref is `(the geometry's NodeId, the revision this shape was read
  *   at)`, taken when the value was built: a backend table keys a row by it, so "which value is this" travels with the
  *   value and never has to be read off the live geometry on the thread that records (`ContentId.hpp`).
- * - IT NAMES ITS OWN END. A cache that keys a row by this value's IDENTITY (@ref ref) holds a `Lease` of it, never a
- *   share: a lease keeps nothing alive, so a cache can learn that the value ended, while the key itself never changes
- *   meaning - a later value the allocator places at the same address is a different key rather than a row that has to
- *   be re-validated.
+ * - IT NAMES ITS OWN END. A cache that keys a row by this value's IDENTITY (@ref ref) holds a `weak_intrusive_ptr` of
+ *   it, never a share: a weak handle keeps nothing alive, so a cache can learn that the value ended, while the key
+ *   itself never changes meaning - a later value the allocator places at the same address is a different key rather
+ *   than a row that has to be re-validated.
  * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
  */
-class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDescription> {
+class VN_GRAPHICS_API GeometryDescription final : public WeakRefCounted<GeometryDescription> {
   public:
     /**
      * @brief Constructs a description.
@@ -352,13 +351,7 @@ class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDesc
      */
     GeometryDescription(ContentRef ref, std::vector<GeometryChannel> channels, std::vector<Primitive> primitives);
 
-    /**
-     * @brief Destroys the description and states its end, before its members are released.
-     *
-     * @details
-     * - THE ANNOUNCEMENT IS THE BODY, so it precedes the destruction of every member: a row that asks during this
-     *   window reads "gone" instead of a half-destroyed value (see detail::LeaseCell).
-     */
+    /** @brief Destroys the description; the weak monitor block outlives it until the last weak handle drops. */
     ~GeometryDescription();
 
     /** @brief Gets the geometry revision this shape was read at. */
@@ -381,22 +374,10 @@ class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDesc
     /** @brief Gets the draws, in the geometry's own order. */
     [[nodiscard]] std::span<const Primitive> primitives() const noexcept;
 
-    /**
-     * @brief Gets the lease a cache reads to learn that this value ended.
-     *
-     * @details
-     * - MANY ROWS, ONE CELL (`G1`): every table that names this VALUE reads the same cell, so the death is
-     *   one store in the destructor body and dropping a `Lease` is the whole unsubscription.
-     *
-     * @return A lease of this description; it never keeps the value alive.
-     */
-    [[nodiscard]] Lease<GeometryDescription> lease() const noexcept;
-
   private:
     ContentRef                   ref_;
     std::vector<GeometryChannel> channels_;
     std::vector<Primitive>       primitives_;
-    std::shared_ptr<vn::detail::LeaseCell<GeometryDescription>> lease_cell_{ std::make_shared<vn::detail::LeaseCell<GeometryDescription>>() };
 };
 
 using GeometryDescriptionPtr = intrusive_ptr<const GeometryDescription>;

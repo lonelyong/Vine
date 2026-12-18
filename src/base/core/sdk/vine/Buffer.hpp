@@ -10,8 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "Lease.hpp"
-#include "RefCounted.hpp"
+#include "WeakReference.hpp"
 #include "intrusive_ptr.hpp"
 
 VN_CORE_NS_BEGIN
@@ -61,17 +60,14 @@ VN_CORE_NS_BEGIN
  * @tparam T Element type. Must be trivially copyable for `bytes()` to be meaningful.
  */
 template <typename T>
-class Buffer : public RefCounted<Buffer<T>> {
+class Buffer : public WeakRefCounted<Buffer<T>> {
   public:
     using value_type = T;
     using size_type  = std::size_t;
 
   public:
     /** @brief Creates an empty buffer. */
-    Buffer()
-    {
-        lease_cell_->announceAlive(this);
-    }
+    Buffer() = default;
 
     /**
      * @brief Creates a buffer of @p count value-initialised elements.
@@ -80,35 +76,22 @@ class Buffer : public RefCounted<Buffer<T>> {
      */
     explicit Buffer(size_type count)
       : data_(count)
-    {
-        lease_cell_->announceAlive(this);
-    }
+    {}
 
     /**
      * @brief Adopts an existing vector.
      *
-     * The vector is moved in, so a caller that builds data in a `std::vector` (a loader reading a file, a
-     * mesh builder) hands the storage over rather than copying it.
+     * The vector is moved in, so a caller that builds data in a `std::vector` (a loader reading a file, a mesh
+     * builder) hands the storage over rather than copying it.
      *
      * @param values Storage to adopt.
      */
     explicit Buffer(std::vector<T> values)
       : data_(std::move(values))
-    {
-        lease_cell_->announceAlive(this);
-    }
+    {}
 
-    /**
-     * @brief Destroys the buffer and states its end, before its storage is released.
-     *
-     * @details
-     * - THE ANNOUNCEMENT IS THE BODY, so it precedes the destruction of every member: a holder that asks during this
-     *   window reads "gone" instead of a half-destroyed buffer (see detail::LeaseCell).
-     */
-    ~Buffer()
-    {
-        lease_cell_->announceDead();
-    }
+    /** @brief Destroys the buffer; the weak monitor block outlives it until the last weak handle drops. */
+    ~Buffer() = default;
 
   public:
     /**
@@ -398,26 +381,6 @@ class Buffer : public RefCounted<Buffer<T>> {
         revision_.fetch_add(1U, std::memory_order_release);
     }
 
-    /**
-     * @brief Mints a lease: a handle that answers whether this buffer still exists.
-     *
-     * @details
-     * - WHAT IT IS FOR. A cache keyed by a buffer (the renderer's upload table is one) must end its entry when the
-     *   buffer dies - and the entry must NOT keep the buffer alive in order to ask, because its own share would make
-     *   the answer "alive" for as long as the entry exists. A lease answers without owning.
-     * - MANY HOLDERS, ONE CELL (see Lease): every lease of this buffer shares the cell created with it, so its death
-     *   is one store, and a holder that stops asking simply drops its handle.
-     *
-     * @note const because minting a lease changes nothing: the handle names the object's identity, it is not write
-     *       access to it.
-     *
-     * @return The lease; empty once the buffer has been destroyed.
-     */
-    [[nodiscard]] Lease<Buffer> lease() const noexcept
-    {
-        return Lease<Buffer>(lease_cell_);
-    }
-
   private:
     std::vector<T> data_;
     /// Atomic: the frame's thread reads it while the host owns the bytes (see revision()). The writer side is
@@ -425,9 +388,6 @@ class Buffer : public RefCounted<Buffer<T>> {
     std::atomic<std::uint64_t> revision_{ 0 };
     /// Whether a writer scope is open (see Edit): one at a time, so the end of an edit is announced once.
     std::uint32_t editing_   = 0;
-    /// The liveness every lease of this buffer reads (see lease). One allocation per buffer, made when it is built;
-    /// declared last so it dies first, after the body has already stated that the buffer is gone.
-    std::shared_ptr<detail::LeaseCell<Buffer>> lease_cell_{ std::make_shared<detail::LeaseCell<Buffer>>() };
 };
 
 /**

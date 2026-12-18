@@ -181,8 +181,12 @@
  *      `orthographicWindow()`); the separate getters `orthographicHeight()`,
  *      `orthographicLeft/Right/Bottom/Top()` are gone. LAYOUT AND SURFACE MOVED: the projection variant stores
  *      the public value itself and the nested type joins the frozen closure.
+ * 29u - kept for the prior frozen surface (see `scripts/backend_abi_baseline.txt`).
+ * 30u - `Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture` and `RenderEngine` derive
+ *      `WeakRefCounted` and expose `weakRef()` instead of `Lease`; their object layouts and public weak
+ *      handle types moved. LAYOUT AND SURFACE MOVED.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 29u
+#define VN_RENDER_BACKEND_ABI_VERSION 30u
 
 VN_GRAPHICS_NS_BEGIN
 

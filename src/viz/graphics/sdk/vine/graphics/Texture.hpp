@@ -8,9 +8,8 @@
 #include <memory>
 #include <vector>
 
-#include <vine/Lease.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
+#include <vine/WeakReference.hpp>
 #include <vine/imaging/Image.hpp>
 #include <vine/imaging/PixelFormat.hpp>
 #include <vine/intrusive_ptr.hpp>
@@ -44,11 +43,11 @@ VN_GRAPHICS_NS_BEGIN
  * - IT NAMES ITSELF, AND ITS OWN END. A `Texture` mints a `TextureId` at construction and carries `(id, revision)`
  *   (`ref()`), which is what a backend keys its uploaded image by: the id never names a later object, so a texture
  *   the allocator places at a recycled address is a different key rather than a row that has to be re-validated.
- *   A cache that names this object holds a `Lease` of it, never a share: a share would keep the texture alive for as
- *   long as the image is cached, so the cache could never learn that the host let go, while a lease answers that
- *   without owning (see detail::LeaseCell).
+ *   A cache that names this object holds a `weak_intrusive_ptr` of it, never a share: a share would keep the texture
+ *   alive for as long as the image is cached, so the cache could never learn that the host let go, while a weak handle
+ *   answers that without owning (see `WeakReference.hpp`).
  */
-class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
+class VN_GRAPHICS_API Texture : public Object, public WeakRefCounted<Texture> {
     VN_OBJECT_META_DECL;
 
   public:
@@ -84,12 +83,10 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
 
   public:
     /**
-     * @brief Destroys the texture and states its end, before its members are released.
+     * @brief Destroys the texture and releases its identity.
      *
      * @details
-     * - THE ANNOUNCEMENT IS THE BODY, so it precedes the destruction of every member: a cache that asks during this
-     *   window reads "gone" instead of a half-destroyed texture (see detail::LeaseCell).
-     * - THE ID IS RELEASED RIGHT AFTER IT, still before any member is destroyed: a table that read "gone" never finds
+     * - THE ID IS RELEASED IN THE BODY, before any member is destroyed: a table that read "gone" never finds
      *   the id naming anything but this object, and the slot's next occupant carries a new generation.
      */
     ~Texture() override;
@@ -244,17 +241,6 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
      */
     [[nodiscard]] raw_ptr<const imaging::Image> layer(int index) const noexcept;
 
-    /**
-     * @brief Gets the lease a cache reads to learn that this texture ended.
-     *
-     * @details
-     * - MANY ROWS, ONE CELL (`G1`): every device's image cache for this texture reads the same cell, so the death is
-     *   one store in the destructor body and dropping a `Lease` is the whole unsubscription.
-     *
-     * @return A lease of this texture; it never keeps the object alive.
-     */
-    [[nodiscard]] Lease<Texture> lease() const noexcept;
-
   private:
     std::vector<intrusive_ptr<const imaging::Image>> sources_;
     int                                              width_     = 0;
@@ -267,7 +253,6 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
     TextureId                                        id_{};
     /// Atomic: the backend samples it from the frame's thread (see revision()). Fills are release.
     std::atomic<std::uint64_t>                       revision_{ 0 };
-    std::shared_ptr<vn::detail::LeaseCell<Texture>>  lease_cell_{ std::make_shared<vn::detail::LeaseCell<Texture>>() };
 };
 
 /**

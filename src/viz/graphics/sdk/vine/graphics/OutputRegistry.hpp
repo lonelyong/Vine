@@ -3,8 +3,8 @@
 
 #include <cstddef>
 
-#include <vine/Lease.hpp>
 #include <vine/String.hpp>
+#include <vine/WeakReference.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
@@ -27,8 +27,8 @@ class RenderTarget;
  *   locked for a lookup, an insert or a withdrawal, and never across a device call. A frame already being built
  *   answers the bindings its head took, so a swap lands on the next frame; the targets these verbs return are
  *   BORROWED (kept alive by the binding, or by the pass that published them).
- * - The engine may be destroyed first and the handle knows it (a `Lease`): once it is gone every call answers the
- *   empty value instead of reaching into freed memory.
+ * - The engine may be destroyed first and the handle knows it (a `weak_intrusive_ptr`): once it is gone every call
+ *   answers the empty value instead of reaching into freed memory.
  */
 class VN_GRAPHICS_API OutputRegistry {
   public:
@@ -82,10 +82,10 @@ class VN_GRAPHICS_API OutputRegistry {
      *
      * @param engine Engine whose outputs this handle reads.
      */
-    explicit OutputRegistry(Lease<RenderEngine> engine) noexcept;
+    explicit OutputRegistry(weak_intrusive_ptr<RenderEngine> engine) noexcept;
 
   private:
-    Lease<RenderEngine> engine_;
+    weak_intrusive_ptr<RenderEngine> engine_;
 };
 
 VN_GRAPHICS_NS_END

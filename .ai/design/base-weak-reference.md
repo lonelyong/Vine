@@ -1,10 +1,9 @@
 # base/core weak reference: a thread-safe monitor for reference-counted objects
 
-> **Status**: draft (design only; no implementation yet - `WeakRefCounted` and `weak_intrusive_ptr` are planned and tracked by backlog `T1`)
+> **Status**: current (implemented in `src/base/core/sdk/vine/WeakReference.hpp`; `test_core`, `test_graphics` and `test_vk` pass)
 > **Last verified**: 2026-12-18
-> **Scope**: the thread-safe weak-reference capability for `base/core` reference-counted objects: a `WeakRefCounted<Derived>` mixin, its allocation-co-located monitor block, and the `weak_intrusive_ptr<T>` handle (`lock()`, `expired()`). It changes no existing type (`RefCounted`, `intrusive_ptr`, `Lease` stay as they are) and does not change the residency tables' liveness rule (`../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`).
-> **Sources**: `src/base/core/sdk/vine/RefCounted.hpp`, `src/base/core/sdk/vine/intrusive_ptr.hpp`, `src/base/core/sdk/vine/Lease.hpp`, `tests/test_core/LeaseTest.cpp`
-> **Backlog**: `../backlog/base-core.md` `T1`
+> **Scope**: the thread-safe weak-reference capability for `base/core` reference-counted objects: a `WeakRefCounted<Derived>` mixin, its allocation-co-located monitor block, and the `weak_intrusive_ptr<T>` handle (`lock()`, `expired()`), plus the migration of the five watched types (`Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture`, `RenderEngine`) from `LeaseCell`. `RefCounted`, `intrusive_ptr` and the public `Lease<T>` API stay as they are; the residency entries now hold `weak_intrusive_ptr`.
+> **Sources**: `src/base/core/sdk/vine/WeakReference.hpp`, `src/base/core/sdk/vine/RefCounted.hpp`, `src/base/core/sdk/vine/intrusive_ptr.hpp`, `src/base/core/sdk/vine/Lease.hpp`, `tests/test_core/WeakReferenceTest.cpp`
 
 ## 1. Overview
 
@@ -31,22 +30,22 @@ The obvious implementations fail on the one race that defines the problem (the 2
 ### 1.3 Non-goals
 
 - No change to `RefCounted<Derived>`, `intrusive_ptr<T>`, `Lease<T>`, `Object` or the ownership vocabulary's spellings (`intrusive_ptr`, `raw_ptr`, `std::shared_ptr<const T>`, `std::span`).
-- No death notification or observer list: a cache that needs "did it end?" at its own frame end stays on `Lease` (`ADR-2026-12-10`).
+- No death notification or observer list: a cache that needs "did it end?" at its own frame end polls `expired()` or keeps the public liveness-only `Lease` (`ADR-2026-12-10`).
 - No conversion to/from `std::weak_ptr`, and no weak base/derived casts: `weak_intrusive_ptr<T>` names the complete allocated type (see `C7`).
 - No array support, no placement or `make_shared` construction, no custom allocator hook.
 - No lazy monitor allocation: a `WeakRefCounted<Derived>` instance pays the header whether or not a weak handle is ever made.
 
 ### 1.4 One-paragraph conclusion
 
-**Add an opt-in `WeakRefCounted<Derived>` mixin that adds no member; a `detail::MonitorBlock` with two atomic 32-bit counters (`strong`, `weak`) is co-allocated immediately before the object by the mixin's class-scope `operator new`; `weak_intrusive_ptr<T>` holds the object pointer, and `lock()` performs one CAS on the block's `strong` count (0 -> empty; nonzero -> +1 and an `intrusive_ptr<T>` adopting it); the last strong release destroys the payload in place and then drops the block's implicit weak count, and the last weak handle drops the block and frees the allocation. The strong path stays one atomic RMW, `sizeof(Derived)` is unchanged, and `lock()` is allocation-free and lock-free.**
+**Add an opt-in `WeakRefCounted<Derived>` mixin that adds no member; a `detail::MonitorBlock` (`strong`, `weak`, `payload`, `alignment`) is co-allocated immediately before the object by the mixin's class-scope `operator new`; `weak_intrusive_ptr<T>` holds the block pointer (8 bytes), and `lock()` performs one CAS on the block's `strong` count (0 -> empty; nonzero -> +1 and an `intrusive_ptr<T>` from `block->payload` adopting it); the last strong release destroys the payload in place and then drops the block's implicit weak count, and the last weak handle frees the allocation through the stored alignment. The strong path stays one atomic RMW, `sizeof(Derived)` is unchanged, and `lock()` is allocation-free and lock-free; the block pointer in the handle keeps public headers with incomplete types compilable.**
 
 ## 2. Design Points
 
 ### 2.1 A monitor block is the control block, not a synchronization monitor (G1, G4, G12)
 
-- **What it is**: "monitor" names the small reference-count block in the Boost `intrusive_monitor` sense. The planned internal type is `detail::MonitorBlock`; the planned public names are the mixin `WeakRefCounted<Derived>` (counterpart of `RefCounted<Derived>`) and the handle `weak_intrusive_ptr<T>` (counterpart of `intrusive_ptr<T>`), declared in one new planned header in `src/base/core/sdk/vine/` (the header is not in the tree yet; its planned signatures are the code block in `4.2`).
+- **What it is**: "monitor" names the small reference-count block in the Boost `intrusive_monitor` sense. The internal type is `detail::MonitorBlock`; the public names are the mixin `WeakRefCounted<Derived>` (counterpart of `RefCounted<Derived>`) and the handle `weak_intrusive_ptr<T>` (counterpart of `intrusive_ptr<T>`), declared in `src/base/core/sdk/vine/WeakReference.hpp`.
 - **Why**: `WeakRefCounted` states the capability beside the type's other base, `weak_intrusive_ptr` names the handle the way `std::weak_ptr` and the 2008 Boost proposal use "weak", and `detail` keeps `MonitorBlock` private so it never enters the public spelling. "Monitor" records the origin without claiming a mutex: the block contains no lock.
-- **Boundary**: the block owns two counts only - no target pointer, no callback, no list, no lock. Everything else stays on the payload object.
+- **Boundary**: the block owns the two counts, the payload pointer and the allocation alignment - no callback, no list, no lock. Everything else stays on the payload object.
 
 ### 2.2 The count rule: two counters, one linearization point (G1, G4, G10)
 
@@ -58,7 +57,7 @@ The obvious implementations fail on the one race that defines the problem (the 2
 | weak drop | `weak -= 1`; if it was 1, free the allocation | `acq_rel` |
 | `lock()` | if `strong > 0`: `strong += 1` by CAS and return owning pointer, else empty | success `acquire`, failure `relaxed` |
 | `expired()` | snapshot `strong == 0` | `relaxed` |
-| allocation creation | `strong = 0`, `weak = 1` | before the payload constructor |
+| allocation creation | `strong = 0`, `weak = 1`; store `payload = base + offset`, `alignment = alignof(Derived)` | before the payload constructor |
 
 - **Last strong release**: `if (strong.fetch_sub(1, acq_rel) == 1) { destroy payload; if (weak.fetch_sub(1, acq_rel) == 1) free allocation; }`. Exactly one thread observes the `1 -> 0` transition and only that thread destroys the payload (`N5`).
 - **Initial `strong = 0`** is the state `RefCounted` already starts in before the first `intrusive_ptr` adopts the object; `new` alone does not create a strong reference. **Initial `weak = 1`** is an implicit token held by the allocation, so a handle minted in the payload's constructor or destructor counts correctly, and the block survives the payload's destruction until the destructor finishes and the implicit token is dropped (`N1`, `N2`).
@@ -70,29 +69,29 @@ The obvious implementations fail on the one race that defines the problem (the 2
 ```
 allocation  = matching ::operator new(header_offset + size)    // one block
 base        = allocation start
-MonitorBlock= base                                               // 8 bytes: two atomic<uint32_t>
-padding     = align_up to alignof(Derived)                       // header_offset = round_up(8, alignof(Derived))
+MonitorBlock= base                                               // strong, weak, payload, alignment
+padding     = align_up to alignof(Derived)                       // header_offset = round_up(sizeof(MonitorBlock), max(alignof(Derived), alignof(MonitorBlock)))
 payload D*  = base + header_offset                               // what `new D` and intrusive_ptr<T> hold
 ```
 
 - **`WeakRefCounted<Derived>` is an empty base**. It has no members and provides class-scope `operator new` / `operator delete`, the hidden friends `intrusive_ptr_add_ref` / `intrusive_ptr_release`, `weakRef()` and `useCount()`. Because it is empty, `sizeof(Derived)`, `alignof(Derived)` and member layout are unchanged (empty-base optimisation); the object layout does not move.
-- **`operator new`** computes `header_offset = round_up(sizeof(detail::MonitorBlock), alignof(Derived))` at compile time, allocates `header_offset + size` through the matching global allocation function (the `align_val_t` form when `alignof(Derived) > __STDCPP_DEFAULT_NEW_ALIGNMENT__`), placement-constructs `MonitorBlock{0, 1}` at the base, and returns `base + header_offset` (the payload pointer).
-- **`operator delete`** comes in the four C++17 forms (unsized, sized, aligned, sized aligned); each recovers the base by subtracting `header_offset` and calls the matching global deallocation. The compiler also calls it when `Derived`'s constructor throws; the payload was never constructed, so freeing the block is the whole cleanup. The array forms `operator new[]` / `operator delete[]` are deleted: an array cannot be owned by one `intrusive_ptr`.
+- **`operator new`** computes `header_offset = round_up(sizeof(detail::MonitorBlock), max(alignof(Derived), alignof(MonitorBlock)))` at compile time, allocates `header_offset + size` through the matching global allocation function (the `align_val_t` form when `alignof(Derived) > __STDCPP_DEFAULT_NEW_ALIGNMENT__`), placement-constructs `MonitorBlock` at the base, stores `payload` and `alignment`, and returns `base + header_offset` (the payload pointer).
+- **`operator delete`** comes in the four C++17 forms (unsized, sized, aligned, sized aligned); each recovers the base by subtracting `header_offset` and frees through `detail::deallocateMonitorBlock` using the stored alignment. The compiler also calls it when `Derived`'s constructor throws; the payload was never constructed, so freeing the block is the whole cleanup. The array forms `operator new[]` and placement `operator new(size_t, void*)` are deleted: an array cannot be owned by one `intrusive_ptr`, and placement new would bypass the header.
 - **Why the header is before the payload, not a member of `WeakRefCounted`**: a member in a base is destroyed while `~Derived()` runs, but a weak handle must still read `strong` after destruction to answer `lock()` with empty. With the block outside the payload object's lifetime, `intrusive_ptr_release` runs `static_cast<Derived*>(p)->~Derived()` and only then drops the implicit weak token; the payload's lifetime ends inside the block's lifetime, and no `std::atomic` is ever accessed past its lifetime. A stored pointer field to a separate monitor is rejected because every strong operation would load it and chase it, and a second allocation would be paid by every object (`G10`, `G14`).
-- **Why before and not after**: the displacement is a compile-time constant either way, but placing the block immediately before the object keeps it adjacent to the object's first cache line for small types (no separate pointer, no dependent load); the payload pointer returned by `operator new` is the same value `intrusive_ptr` has always held.
+- **Why the block stores `payload` and `alignment`**: a `weak_intrusive_ptr` holds the block pointer, so its destructor, copy and `expired()` need no complete `T` and no `alignof(T)`; public headers that forward-declare `RenderEngine` (the three engine handles) still compile, and the allocation can be freed without instantiating `T`. The trade-off is a 24-byte header instead of 8 bytes (two counts, `void* payload`, `size_t alignment`); the strong path still uses a compile-time displacement and never touches these fields.
 - **Boundary**: the header exists only for instances created by scalar `new` through this mixin (`C6`, `P1`); the block is not part of `Derived`'s members and does not depend on its destructor beyond the explicit call in the last release.
 
 ### 2.4 `lock()`: the linearization point (G4, G10)
 
 ```cpp
-// header = monitorOf(px_) - constant displacement, no stored pointer
-std::uint32_t n = header->strong.load(std::memory_order_relaxed);
+// block_ is the MonitorBlock pointer stored in the handle
+std::uint32_t n = block_->strong.load(std::memory_order_relaxed);
 for (;;) {
     if (n == 0)
         return intrusive_ptr<T>();                     // dead: nothing to acquire
-    if (header->strong.compare_exchange_weak(n, n + 1,
+    if (block_->strong.compare_exchange_weak(n, n + 1,
             std::memory_order_acquire, std::memory_order_relaxed))
-        return intrusive_ptr<T>(px_, /*add_ref=*/false);  // adopts the +1
+        return intrusive_ptr<T>(static_cast<T*>(block_->payload), /*add_ref=*/false);  // adopts the +1
 }
 ```
 
@@ -106,52 +105,53 @@ for (;;) {
 - **The release body** (the only place the payload is destroyed):
 
 ```cpp
-if (header->strong.fetch_sub(1, std::memory_order_acq_rel) != 1)
+if (block->strong.fetch_sub(1, std::memory_order_acq_rel) != 1)
     return;
-const_cast<Derived*>(self)->~Derived();              // payload lifetime ends here
-if (header->weak.fetch_sub(1, std::memory_order_acq_rel) == 1)
-    deallocate_allocation();                        // monitor block and payload bytes
+std::destroy_at(const_cast<Derived*>(self));        // payload lifetime ends here
+if (block->weak.fetch_sub(1, std::memory_order_acq_rel) == 1)
+    detail::deallocateMonitorBlock(block);          // monitor block and payload bytes
 ```
 
 - **Destruction semantics unchanged**: the payload's destructor runs exactly once, on the thread that dropped the last strong reference, and does not wait for weak handles. Weak handles only delay the return of the allocation bytes: while any handle exists `weak > 1`, so the implicit token is consumed by the last release and the last handle drop later frees the block.
 - **No callback**: nothing is notified, no list is walked, no lock is taken and no allocation happens on this path; `ADR-2026-12-10`'s no-callback rule is kept, so a destructor cannot re-enter a cache lock from here. Weak handles that outlive destruction observe empty on their next `lock()` after one relaxed load.
 - **Weak drop** is `if (weak.fetch_sub(1, acq_rel) == 1) free allocation`; **weak copy** is `weak.fetch_add(1, relaxed)`.
-- **Constructor throw**: `derived`'s constructor throwing after `operator new` returned invokes the matching `operator delete`, which frees the block; no payload destructor runs. `MonitorBlock` is trivially destructible (two `std::atomic<std::uint32_t>`), so no destructor call is owed before the deallocation.
+- **Constructor throw**: `Derived`'s constructor throwing after `operator new` returned invokes the matching `operator delete`, which frees the block; no payload destructor runs. `MonitorBlock` is trivially destructible (two atomics, a pointer and a size), so no destructor call is owed before the deallocation.
 
 ### 2.6 The weak handle contract (G4, G6)
 
-- **`weak_intrusive_ptr<T>` is a small value**: one `T*` (null or the payload pointer). It is constructed from `const intrusive_ptr<T>&` (increments `weak`; the owner must be live and not concurrently mutated), by copying/moving another handle, or empty (`nullptr`/default). It has `reset()`, `swap()`, `lock()`, `expired()`; destructor and assignment drop the count. It has **no `get()`, no dereference, no release**, so the only path to the object is `lock()` returning an owning pointer (`R8`).
+- **`weak_intrusive_ptr<T>` is a small value**: one `detail::MonitorBlock*` (8 bytes; null or the block at the allocation's base). It is constructed from `const intrusive_ptr<T>&` (increments `weak`; the owner must be live and not concurrently mutated), by copying/moving another handle, or empty (`nullptr`/default). It has `reset()`, `swap()`, `lock()`, `expired()`; destructor and assignment drop the count. It has **no `get()`, no dereference, no release**, so the only path to the object is `lock()` returning an owning pointer (`R8`).
 - **`expired()`** is a snapshot: `strong == 0` read with one relaxed load. A `true` answer is final (0 is absorbing); a `false` answer does not pin the object and may become `true` immediately after; callers that need to use the object call `lock()` at the decision point.
 - **Minting from the object**: `WeakRefCounted<Derived>::weakRef()` returns `weak_intrusive_ptr<Derived>` (non-const) or `weak_intrusive_ptr<const Derived>` (const). It is valid from any member, including the destructor body: the implicit weak token is still held until `~Derived()` returns, and `lock()` in that window returns empty because `strong` is already 0 when the last release destroys.
 - **Thread rules**: the atomics make separate weak handles safe to copy, drop, `lock()` and `expired()` on different threads concurrently. A single `weak_intrusive_ptr` object is not an atomic value: concurrent mutation of the same handle object needs external synchronisation, the same rule `std::weak_ptr` states. `intrusive_ptr` objects keep their existing rule.
-- **Types**: `T` must be the complete type whose `WeakRefCounted<Derived>` base supplied the allocation, optionally cv-qualified; `weak_intrusive_ptr<Base>` is refused at compile time and there is no converting constructor between weak handles of different types. No raw-pointer constructor exists: minting happens through `intrusive_ptr<T>` or `weakRef()`.
+- **Types**: `T` must be the type whose `WeakRefCounted<Derived>` base supplied the allocation, optionally cv-qualified; `weak_intrusive_ptr<Base>` cannot be created from a derived handle and there is no converting constructor between weak handles of different types. The handle itself stores the block pointer, so a member declaration or destructor of `weak_intrusive_ptr<T>` works with an incomplete `T` (the three engine handles rely on this); `weakRef()`, construction from `intrusive_ptr<T>` and `lock()`'s returned `intrusive_ptr<T>` are used where `T` is complete. No raw-pointer constructor exists: minting happens through `intrusive_ptr<T>` or `weakRef()`.
 
 ### 2.7 Opt-in: a second mixin, not a flag on `RefCounted` (G1, G8, G10, G14)
 
 - **Two storage layouts, one rule**: `RefCounted<Derived>` remains the zero-cost strong-only mixin (its in-object `refs_` and delete-on-zero are untouched); a type that needs weak handles derives from `WeakRefCounted<Derived>` instead, never from both (`C7`). Both define the same hidden ADL friends, so `intrusive_ptr<T>` and `make_intrusive<T>` work with no call-site change (`R5`).
 - **Why not `RefCounted<Derived, bool>`**: a template flag would fold an allocation protocol into the strong-only contract every existing type uses, and would spread a storage choice through every conditional member of one template. A separate mixin makes the allocation contract visible in the base list (`C6`).
 - **Why not pay in every `RefCounted`**: `ADR-2026-12-10` rejected a per-`RefCounted` control block for the watched residency values because the majority of `RefCounted` types never need weak references; that rejection stands. A `WeakRefCounted<Derived>` instance pays the header bytes, one extra weak `fetch_sub` on the destruction path, and the construction contract `C6`; its strong path pays no extra RMW and no stored pointer.
+- **Migrated consumers**: `Buffer<T>` (core) and `GeometryDescription`, `ShaderProgramDescription`, `Texture`, `RenderEngine` (graphics) derive `WeakRefCounted` and have no `lease_cell_` member or `lease()` method; `weakRef()` is inherited. Their `LeaseCell` allocations disappeared, and the runtime engines no longer call `announceAlive` / `announceDead`. `Lease<T>` remains a public liveness-only primitive in `base/core` (`Lease.hpp`, `LeaseTest.cpp`), but `src/` has no `LeaseCell` owner left (`check_lease_announcement.py` reports 0 owners). `StreamEntry::sourceIsStale()` and the engine handles now lock before reading.
 
 ### 2.8 Relationship to `Lease` and the ownership vocabulary (G1, G4, G6)
 
-- **`Lease<T>` answers liveness only** and is deliberately not upgradeable: no strong count, a shared `detail::LeaseCell<T>` allocated per watched value, and `get()` answers "alive at this load" for a `raw_ptr`. `weak_intrusive_ptr<T>` answers "can I acquire ownership?" and keeps the allocation while a handle exists. A consumer that only asks whether a cache's value ended stays on `Lease` (`ADR-2026-12-10`; `Lease.hpp`), and the residency tables and the four watched values do not switch.
-- **Vocabulary**: the four ownership/borrow spellings (`intrusive_ptr`, `raw_ptr`, `std::shared_ptr<const T>`, `std::span`) stay; `weak_intrusive_ptr<T>` is added as the one weak spelling for `RefCounted` objects, named beside `intrusive_ptr<T>` (`G6`). `Signal`'s and appfw's `std::weak_ptr` lists belong to `std::shared_ptr`-owned state (`Signal.hpp`) and are not migrated here (`G5`).
+- **`Lease<T>` answers liveness only** and is deliberately not upgradeable: no strong count, a shared `detail::LeaseCell<T>` allocated per watched value, and `get()` answers "alive at this load" for a `raw_ptr`. `weak_intrusive_ptr<T>` answers "can I acquire ownership?" and keeps the allocation while a handle exists. The five watched types and the residency tables moved to `weak_intrusive_ptr` (`weakRef()`, `expired()`, `lock()`); `Lease` stays public for non-refcounted or pure-liveness consumers and is unchanged (`Lease.hpp`). The destructor-announcement placement gate `check_lease_announcement.py` now finds 0 owners in `src/`.
+- **Vocabulary**: the four ownership/borrow spellings (`intrusive_ptr`, `raw_ptr`, `std::shared_ptr<const T>`, `std::span`) stay; `weak_intrusive_ptr<T>` is added as the one weak spelling for `WeakRefCounted` objects, named beside `intrusive_ptr<T>` (`G6`). `Signal`'s and appfw's `std::weak_ptr` lists belong to `std::shared_ptr`-owned state (`Signal.hpp`) and are not migrated here (`G5`).
 
 ### 2.9 Performance budget the implementation must measure (G10)
 
-No code is landed yet; the numbers below are the design's testable expectations for the backlog implementation batch (`T1`), not measurements:
+Implemented costs (to be re-measured when a hot path appears; the structure guarantees the atomic count below):
 
 - strong copy: one relaxed `fetch_add` on `strong` (one `lock xadd` on x86-64), same as `RefCounted::addRef`; no extra load because the header displacement is a compile-time constant; no second allocation;
 - last strong release: one `acq_rel` `fetch_sub` on `strong`, then one `acq_rel` `fetch_sub` on `weak` (also when no weak handle was ever made: `weak` starts at 1);
-- live `lock()`: one successfully acquired CAS (`acquire`); dead `lock()`: one relaxed load with no write;
-- handle copy/drop: one `relaxed` / one `acq_rel` RMW on `weak`;
+- live `lock()`: one successfully acquired CAS (`acquire`) and one load of `block->payload`; dead `lock()`: one relaxed load with no write;
+- handle copy/drop: one `relaxed` / one `acq_rel` RMW on `weak`; no complete-type load;
 - `expired()`: one relaxed load;
-- allocation size: `sizeof(MonitorBlock)` (8 bytes) rounded up to `alignof(Derived)`; `sizeof(Derived)` unchanged;
+- allocation size: `sizeof(MonitorBlock)` (24 bytes on x86-64: two counters, `void* payload`, `size_t alignment`) rounded up to the payload/block alignment; `sizeof(Derived)` unchanged; the five migrated types removed the in-object `refs_` (8 bytes) and `shared_ptr<LeaseCell>` (16 bytes) plus the per-value `LeaseCell` allocation;
 - no mutex, no allocation and no callback in any of the operations above.
 
 ### 2.10 Allocation contract and construction (G4, G10, G11)
 
-- **What stays legal**: scalar `new Derived(...)` and `make_intrusive<Derived>(...)`; they call the mixin's class-scope `operator new`, which attaches the header. `WeakRefCounted<Derived>` defines class-scope `operator new` (normal and aligned), the four `operator delete` forms and deletes `operator new[]` / `operator delete[]`.
+- **What stays legal**: scalar `new Derived(...)` and `make_intrusive<Derived>(...)`; they call the mixin's class-scope `operator new`, which attaches the header. `WeakRefCounted<Derived>` defines class-scope `operator new` (normal and aligned), the four `operator delete` forms (`operator delete` is implicitly static) and deletes `operator new[]` and placement `operator new(size_t, void*)`.
 - **What is refused or forbidden**: placement `new (p) Derived`, nothrow `new(std::nothrow)` and array `new Derived[n]` fail to match the mixin's overload set at compile time; `std::make_shared` / `std::allocate_shared` placement-new the payload into their own allocation and bypass the class allocation function, so they are forbidden for these types (`C6`); a class that declares its own `operator new` / `operator delete` hides the mixin's and is forbidden; stack and member construction are forbidden (it has no header to find).
 - **Destructor access**: the last release calls `static_cast<Derived*>(p)->~Derived()`, so `~Derived` must be accessible from the mixin, the same contract `RefCounted`'s `delete` has today. `~WeakRefCounted()` is protected defaulted; copy and move are deleted like `RefCounted`.
 - **Count width**: `strong` and `weak` are `std::atomic<std::uint32_t>`; reaching `UINT32_MAX` is outside the contract (`C8`). `useCount()` returns `unsigned long` by casting, matching `RefCounted::useCount()`'s return type.
@@ -162,6 +162,7 @@ No code is landed yet; the numbers below are the design's testable expectations 
 - **`expired()` is not a reservation**: only `lock()` acquires ownership; a `false` from `expired()` says nothing about the next instruction.
 - **Post-destruction storage**: the payload's destructor has released what it owns, but the payload's bytes (including inline data) stay allocated until the last weak handle drops. Large payloads should keep big buffers out of line (as `Buffer.hpp` and `Image.hpp` already do via their own heap storage) or use `Lease` if only liveness is needed.
 - **Lifetime safety is not data-race safety**: a successful `lock()` keeps the object alive; concurrent calls into its methods still need the object's own synchronisation, exactly as with `intrusive_ptr`.
+- **Public liveness primitive**: `Lease<T>` remains unchanged for callers that need only an expiry probe and do not want a strong count; the migrated five types use `weak_intrusive_ptr` instead.
 
 ## 3. Features
 
@@ -169,15 +170,15 @@ No code is landed yet; the numbers below are the design's testable expectations 
 
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
-| F1 | `WeakRefCounted<Derived>` mixin and allocation protocol | Empty base giving the hidden ADL ref functions, class-scope `operator new`/`operator delete` that co-allocate the monitor header, `weakRef()` and `useCount()` | planned |
-| F2 | `detail::MonitorBlock` counters | Two atomic 32-bit counters with `strong = 0`, `weak = 1` at creation and the transitions of `2.2` | planned |
-| F3 | `weak_intrusive_ptr<T>` handle | Value handle with `lock()`, `expired()`, copy/move/drop and no raw pointer access | planned |
-| F4 | Destruction and reclamation | Payload destroyed at the strong `1 -> 0` transition before the implicit weak token is dropped; allocation freed at weak `1 -> 0` | planned |
-| F5 | Thread safety and ordering | Lock-free `lock()` racing the last release; memory orders as in `2.4` and `2.5` | planned |
+| F1 | `WeakRefCounted<Derived>` mixin and allocation protocol | Empty base giving the hidden ADL ref functions, class-scope `operator new`/`operator delete` that co-allocate the monitor header, `weakRef()` and `useCount()` | implemented |
+| F2 | `detail::MonitorBlock` protocol | Two atomic 32-bit counters plus `payload`/`alignment`, with `strong = 0`, `weak = 1` at creation and the transitions of `2.2` | implemented |
+| F3 | `weak_intrusive_ptr<T>` handle | Block-pointer value handle with `lock()`, `expired()`, copy/move/drop and no raw pointer access | implemented |
+| F4 | Destruction and reclamation | Payload destroyed at the strong `1 -> 0` transition before the implicit weak token is dropped; allocation freed at weak `1 -> 0` through the stored alignment | implemented |
+| F5 | Thread safety and ordering | Lock-free `lock()` racing the last release; memory orders as in `2.4` and `2.5` | implemented |
 
 ### 3.2 F1 `WeakRefCounted<Derived>` mixin and allocation protocol
 
-- **Behaviour**: derives nothing; empty base with a protected defaulted destructor, deleted copy/move, class-scope `operator new`/`operator delete` (unsized, sized, aligned, sized aligned; array forms deleted), hidden friends `intrusive_ptr_add_ref` / `intrusive_ptr_release`, `weakRef()` (non-const and const) and `useCount()`. The allocation function reserves `header_offset + size` bytes, constructs `detail::MonitorBlock{0, 1}` at the base and returns `base + header_offset`; the deallocation functions subtract the offset. `sizeof(Derived)` and `alignof(Derived)` are unchanged (empty base).
+- **Behaviour**: derives nothing; empty base with a protected defaulted destructor, deleted copy/move, class-scope `operator new`/`operator delete` (unsized, sized, aligned, sized aligned; array and placement forms deleted), hidden friends `intrusive_ptr_add_ref` / `intrusive_ptr_release`, `weakRef()` (non-const and const) and `useCount()`. The allocation function reserves `header_offset + size` bytes, constructs `detail::MonitorBlock` with `strong = 0`, `weak = 1`, `payload = base + header_offset` and `alignment = alignof(Derived)`, and returns the payload; the deallocation functions subtract the offset and free through the stored alignment. `sizeof(Derived)` and `alignof(Derived)` are unchanged (empty base).
 - **Constraints**: `C1`, `C6`, `C7`, `C8`.
 - **Requirements**: `R5`, `R6`, `R7`.
 - **Acceptance**: `T4`, `T6`, `T7`.
@@ -185,7 +186,7 @@ No code is landed yet; the numbers below are the design's testable expectations 
 
 ### 3.3 F2 `detail::MonitorBlock` count protocol
 
-- **Behaviour**: `MonitorBlock` holds `std::atomic<std::uint32_t> strong{0}` and `weak{1}` and nothing else. `intrusive_ptr_add_ref` is `strong.fetch_add(1, relaxed)`; `intrusive_ptr_release` is the body of `2.5`; weak mint/copy is `weak.fetch_add(1, relaxed)`; weak drop is `weak.fetch_sub(1, acq_rel)` with free on old value 1. The block is placed in the allocation header by `F1`'s `operator new`, never in `Derived`.
+- **Behaviour**: `MonitorBlock` holds `std::atomic<std::uint32_t> strong{0}`, `weak{1}`, `void* payload` and `std::size_t alignment`. `intrusive_ptr_add_ref` is `strong.fetch_add(1, relaxed)`; `intrusive_ptr_release` is the body of `2.5`; weak mint/copy is `weak.fetch_add(1, relaxed)`; weak drop is `weak.fetch_sub(1, acq_rel)` with `detail::deallocateMonitorBlock` on old value 1. The block is placed in the allocation header by `F1`'s `operator new`, never in `Derived`.
 - **Constraints**: `C1`, `C2`, `C3`, `C8`.
 - **Requirements**: `R1`, `R2`.
 - **Acceptance**: `T1`, `T3`, `T8`.
@@ -193,7 +194,7 @@ No code is landed yet; the numbers below are the design's testable expectations 
 
 ### 3.4 F3 `weak_intrusive_ptr<T>` handle
 
-- **Behaviour**: one `T*`; constructors from `const intrusive_ptr<T>&`, from another weak handle, default and `nullptr`; copy/move/assign with `noexcept`; `reset()`/`swap()`; `lock()` as in `2.4`; `expired()` as in `2.6`; destructor drops `weak`. No `get()`, `operator*`, `operator->` or `release()`. Handles of different `T` do not convert. Copies of one handle are independent; separate handles may be used on different threads.
+- **Behaviour**: one `detail::MonitorBlock*`; constructors from `const intrusive_ptr<T>&`, from another weak handle, default and `nullptr`; copy/move/assign with `noexcept`; `reset()`/`swap()`; `lock()` as in `2.4`; `expired()` as in `2.6`; destructor drops `weak`. No `get()`, `operator*`, `operator->` or `release()`. Handles of different `T` do not convert. Copies of one handle are independent; separate handles may be used on different threads.
 - **Constraints**: `C3`, `C4`, `C7`.
 - **Requirements**: `R1`, `R2`, `R8`.
 - **Acceptance**: `T1`, `T2`, `T5`.
@@ -228,18 +229,18 @@ No code is landed yet; the numbers below are the design's testable expectations 
 | `make_intrusive` | `new T(args...)` plus first `intrusive_ptr` adoption; works unchanged for a `WeakRefCounted<T>` type | same |
 | `Lease<T>` | liveness-only borrowed handle over `detail::LeaseCell<T>`; no upgrade and no strong count | `src/base/core/sdk/vine/Lease.hpp` |
 
-### 4.2 Planned public surface (draft, not yet in the tree)
+### 4.2 Public surface (implemented)
 
 | Interface | Contract | Notes |
 |---|---|---|
-| `WeakRefCounted<Derived>` | the opt-in weak-capable reference-counted base; empty; class-scope allocation functions; hidden ADL ref friends; `weakRef()`, `useCount()` | planned header in `src/base/core/sdk/vine/`; see the code block below <!-- drift-ok --> |
-| `weak_intrusive_ptr<T>` | the weak handle: construct from `intrusive_ptr<T>` or a weak handle; `lock()`, `expired()`, `reset()`, `swap()`; no raw pointer escape | same planned header <!-- drift-ok --> |
-| `detail::MonitorBlock` | internal header block: `std::atomic<std::uint32_t> strong{0}, weak{1}`; 8 bytes | not public; defined in the same planned header <!-- drift-ok --> |
+| `WeakRefCounted<Derived>` | the opt-in weak-capable reference-counted base; empty; class-scope allocation functions; hidden ADL ref friends; `weakRef()`, `useCount()` | `src/base/core/sdk/vine/WeakReference.hpp` |
+| `weak_intrusive_ptr<T>` | the weak handle: construct from `intrusive_ptr<T>` or a weak handle; `lock()`, `expired()`, `reset()`, `swap()`; no raw pointer escape | `WeakReference.hpp`; holds a `detail::MonitorBlock*` |
+| `detail::MonitorBlock` | internal header block: `strong`, `weak`, `payload`, `alignment` | not public; defined in `WeakReference.hpp`; 24 bytes on x86-64 |
 
-The planned declarations (the header is not in the tree yet; its doxygen comments will restate the contracts of `2.2`-`2.7`):
+The declarations (the header also documents the contracts of `2.2`-`2.7`):
 
 ```cpp
-// Planned: one new header in src/base/core/sdk/vine/ (not in the tree yet)
+// src/base/core/sdk/vine/WeakReference.hpp
 
 template <typename Derived>
 class WeakRefCounted {
@@ -250,16 +251,16 @@ class WeakRefCounted {
 
     [[nodiscard]] weak_intrusive_ptr<Derived>       weakRef() noexcept;
     [[nodiscard]] weak_intrusive_ptr<const Derived> weakRef() const noexcept;
-    [[nodiscard]] unsigned long                     useCount() const noexcept;
+    unsigned long                                   useCount() const noexcept;
 
     static void* operator new(std::size_t size);
     static void* operator new(std::size_t size, std::align_val_t align);
-    static void  operator delete(void* p) noexcept;
-    static void  operator delete(void* p, std::size_t size) noexcept;
-    static void  operator delete(void* p, std::align_val_t align) noexcept;
-    static void  operator delete(void* p, std::size_t size, std::align_val_t align) noexcept;
+    void operator delete(void* p) noexcept;
+    void operator delete(void* p, std::size_t size) noexcept;
+    void operator delete(void* p, std::align_val_t align) noexcept;
+    void operator delete(void* p, std::size_t size, std::align_val_t align) noexcept;
     static void* operator new[](std::size_t) = delete;
-    static void  operator delete[](void*) = delete;
+    static void* operator new(std::size_t, void*) = delete;
 
     // hidden friends, the same ADL protocol as RefCounted:
     //   intrusive_ptr_add_ref(const WeakRefCounted*) noexcept
@@ -285,7 +286,7 @@ class weak_intrusive_ptr {
     weak_intrusive_ptr& operator=(weak_intrusive_ptr&&) noexcept;
 
     [[nodiscard]] intrusive_ptr<T> lock() const noexcept;
-    [[nodiscard]] bool             expired() const noexcept;
+    bool                           expired() const noexcept;
     void reset() noexcept;
     void swap(weak_intrusive_ptr& other) noexcept;
 };
@@ -293,7 +294,7 @@ class weak_intrusive_ptr {
 
 ### 4.3 Build contract
 
-No build-file change is required beyond compiling the new header into `vn::Core` like `RefCounted.hpp` and `intrusive_ptr.hpp` (header-only, part of the existing library and install list). No macro, no ABI version number changes because no existing declaration or layout changes.
+Compiling the new header into `vn::Core` like `RefCounted.hpp` and `intrusive_ptr.hpp` requires no build-file change. Because the five migrated types changed their base list, removed `lease_cell_`, and moved the residency and engine handles to `weak_intrusive_ptr`, the graphics backend contract surface moved: `VN_RENDER_BACKEND_ABI_VERSION` was bumped from 29u to 30u and `scripts/backend_abi_baseline.txt` gained the matching line. Existing `RefCounted` types keep their layout and ABI.
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -301,14 +302,15 @@ No build-file change is required beyond compiling the new header into `vn::Core`
 
 | # | Constraint |
 |---|---|
-| C1 | `MonitorBlock` lives in the allocation header, never in a `Derived` member or base subobject, and its lifetime strictly contains the payload's; `strong` counts strong owners and `weak` counts storage keepers (weak handles plus one implicit token). |
-| C2 | Initial counts are `strong = 0`, `weak = 1`. Only a `strong` `1 -> 0` transition destroys the payload, exactly once, on the thread that performs it; only a `weak` `1 -> 0` transition frees the allocation. |
+| C1 | `MonitorBlock` lives in the allocation header, never in a `Derived` member or base subobject, and its lifetime strictly contains the payload's; `strong` counts strong owners, `weak` counts storage keepers (weak handles plus one implicit token), `payload` names the payload address while `strong > 0`, and `alignment` is the payload alignment used to free the allocation. |
+| C2 | Initial counts are `strong = 0`, `weak = 1`, with `payload` and `alignment` set before the payload constructor. Only a `strong` `1 -> 0` transition destroys the payload, exactly once, on the thread that performs it; only a `weak` `1 -> 0` transition frees the allocation. |
 | C3 | `lock()` increments `strong` only by compare-exchange from a non-zero value; no operation increments `strong` from 0 (`0` is absorbing: no resurrection). |
 | C4 | Weak minting requires a live strong reference or a call from within the object's lifetime (`weakRef()`); dropping a weak handle is valid from any thread. Separate handle objects are thread-safe; concurrent access to the same handle object needs external synchronisation. |
 | C5 | The destruction path calls nothing: no callback, no lock, no allocation, no list walk; it runs `~Derived()` and decrements `weak`. |
-| C6 | `WeakRefCounted<Derived>` objects are constructed only by scalar `new` / `make_intrusive` through the mixin's class-scope `operator new`. Stack, member, placement, nothrow and array `new`, `std::make_shared`, `std::allocate_shared` and a derived class's own `operator new` / `operator delete` are forbidden. |
+| C6 | `WeakRefCounted<Derived>` objects are constructed only by scalar `new` / `make_intrusive` through the mixin's class-scope `operator new`. Stack, member, placement, nothrow and array `new`, `std::make_shared`, `std::allocate_shared` and a derived class's own `operator new` / `operator delete` are forbidden; the mixin deletes `operator new[]` and placement `operator new(size_t, void*)`. |
 | C7 | A type inherits exactly one of `RefCounted<Derived>` and `WeakRefCounted<Derived>`; `weak_intrusive_ptr<T>` accepts only `T` = that `Derived`, optionally cv-qualified, and no converting constructor exists between different `T`. |
-| C8 | `strong` and `weak` are 32-bit atomics; overflow is outside the contract. `sizeof(Derived)` and `alignof(Derived)` are unchanged (empty base); the allocation grows by `header_offset`. |
+| C8 | `strong` and `weak` are 32-bit atomics; overflow is outside the contract. `sizeof(Derived)` and `alignof(Derived)` are unchanged (empty base); the allocation grows by `header_offset` (round-up of `sizeof(MonitorBlock)` = 24 bytes to the payload alignment). |
+| C9 | `[[nodiscard]]` marks only operations whose result is a handle that would be dropped if ignored (`lock()`, `weakRef()`); pure queries and internal helpers (`expired()`, `useCount()`, `monitorOffset()`, `monitorOf()`, `allocate()`) carry none. Callers must keep the result of `lock()` and `weakRef()` or explicitly use `expired()`; ignoring a handle's result drops it immediately. |
 
 ### 5.2 Requirements
 
@@ -340,11 +342,11 @@ No build-file change is required beyond compiling the new header into `vn::Core`
 
 | # | Trap | How it fails | How to detect | How to prevent |
 |---|---|---|---|---|
-| P1 | Constructing a `WeakRefCounted` type off-heap or through `make_shared` / placement new | No monitor header precedes the payload; the first ref operation reads or writes unrelated bytes (heap corruption, undefined behaviour) | ASan/TSan fault at the first ref operation; review of construction sites | `C6`; deleted array operators; only `new` / `make_intrusive` in the code and tests |
+| P1 | Constructing a `WeakRefCounted` type off-heap or through `make_shared` / placement new | No monitor header precedes the payload; the first ref operation reads or writes unrelated bytes (heap corruption, undefined behaviour) | ASan/TSan fault at the first ref operation; review of construction sites | `C6`; deleted array and placement operators; only `new` / `make_intrusive` in the code and tests |
 | P2 | A `WeakRefCounted` type also declares its own `operator new` / `operator delete` | Hides the mixin's allocation functions; `new` allocates no header while the hidden friends read one | Link-time oddities or a heap-boundary failure; review of the class declaration | `C6`; the mixin's header comment names the prohibition; construction tests |
 | P3 | Minting a weak handle from an unowned heap object or a raw pointer | No compile-time path exists; if an object is never adopted, `strong == 0`, so `lock()` is always empty and an abandoned handle keeps the header alive | `lock()` returns empty unexpectedly; allocation counter | `C4`; no raw-pointer constructor; mint only from `intrusive_ptr<T>` or `weakRef()` |
 | P4 | Treating `expired() == false` as a reservation | The last strong reference can drop immediately after; a raw pointer kept beside the check races | TSan/ASan stress failures; review of call sites | Document the snapshot rule (`2.6`); always call `lock()` before using the object |
-| P5 | Retaining a weak handle to a payload with large inline data | Destructor has run, but the payload's bytes stay allocated until the last weak handle drops | Heap profile; allocation-counter test | Keep large buffers out of line (as `Buffer.hpp` / `Image.hpp` do) or use `Lease` when only liveness is needed (`2.11`) |
+| P5 | Retaining a weak handle to a payload with large inline data | Destructor has run, but the payload's bytes stay allocated until the last weak handle drops | Heap profile; allocation-counter test | Keep large buffers out of line (as `Buffer.hpp` / `Image.hpp` do) or use the public liveness-only `Lease`/`expired()` probe when only liveness is needed (`2.11`) |
 | P6 | Lock contention on a very hot object | Successful CAS retries on contention; repeated `lock()`s write the same cache line | Profile shows retries; CPU burn on the shared count | Use `lock()` only at decision points and `expired()` for read-only checks; do not add more locking inside |
 | P7 | Deriving from both `RefCounted<Derived>` and `WeakRefCounted<Derived>` | Two sets of hidden ADL friends become ambiguous (compile error at the first `intrusive_ptr<T>` instantiation) or two counters are maintained | Compile error; review of the base list | `C7`; a trait check in `weak_intrusive_ptr<T>` requires the `WeakRefCounted<Derived>` base |
 | P8 | `~Derived` inaccessible to the mixin | The explicit `~Derived()` call does not compile when the release path is instantiated | Compile error at `intrusive_ptr` release instantiation | Keep `~Derived` public, the same requirement `RefCounted`'s `delete` already has |
@@ -366,57 +368,59 @@ No build-file change is required beyond compiling the new header into `vn::Core`
 | D7 | Use `std::shared_ptr` / `std::weak_ptr` for the types that need weak | Changes the ownership vocabulary for these types, adds a control block per object, and leaves the existing intrusive ownership split (`G6`) | same |
 | D8 | Parameterise `RefCounted<Derived, bool Weak>` | Folds an allocation protocol into the strong-only template every type uses and hides the contract behind a default argument (`G7`) | same |
 | D9 | A `make_weak<T>()` factory that placement-news into a header allocation instead of class-scope `operator new` | Plain `new T` would silently bypass the header and create a corruption path; the class-scope operator makes the ordinary construction route correct (`G11`) | same |
+| D10 | Store `T*` in the weak handle and only the two counters in the block | A `weak_intrusive_ptr<T>` member in a header that forward-declares `T` (the three engine handles) would instantiate a destructor needing `alignof(T)` and the allocation alignment to free; storing the block pointer with `payload`/`alignment` keeps the handle 8 bytes and lets incomplete-type members compile (`G4`, `G10`) | same |
 
 ## 8. Tests and Acceptance
 
 ### 8.1 Acceptance matrix
 
-The suites below are planned with the implementation batch (`T1`); no test exists yet.
+The suite is `tests/test_core/WeakReferenceTest.cpp`; `test_core` passes.
 
 | # | Criterion | Test case or command |
 |---|---|---|
-| T1 | A live weak handle's `lock()` returns the same object and keeps it alive until dropped; after the last strong release `lock()` returns empty; default and `nullptr` handles are empty | `WeakReferenceTest.LockAcquiresWhileAliveAndAnswersNullAfterDeath`, `WeakReferenceTest.ADefaultWeakHandleIsEmpty` (planned) |
-| T2 | A thread dropping the last strong reference while another calls `lock()`: every result is either empty or an object whose sentinel fields are intact; repeated under stress with TSan/ASan | `WeakReferenceTest.LockRacesWithTheLastReleaseAndNeverYieldsZombie` (planned) |
-| T3 | Once `lock()` or `expired()` observes dead (`strong == 0`), no later `lock()` succeeds and the count never returns to nonzero | `WeakReferenceTest.DeadIsAbsorbing` (planned) |
-| T4 | The payload destructor runs at the last strong release while weak handles still exist; the allocation is freed only when the last weak handle is dropped | `WeakReferenceTest.TheDestructorRunsBeforeWeakHandlesAreDropped`, `WeakReferenceTest.TheAllocationIsFreedAtTheLastWeakDrop` (planned) |
-| T5 | Copies of one weak handle plus separately copied handles are copied, locked and dropped on many threads; counts return to zero with one deallocation; TSan clean | `WeakReferenceTest.SeparateHandlesAreSafeAcrossThreads` (planned) |
-| T6 | An over-aligned type (`alignas(64)`) and a throwing constructor free the exact allocation (matching new/delete counters); placement, nothrow and array `new` are compile-time errors | `WeakReferenceTest.OverAlignedAndThrowingConstructionFreeCorrectly` plus compile-fail cases (planned) |
-| T7 | `sizeof` and `alignof` of a `WeakRefCounted` type match the type without the base; `useCount()` reads the strong count | `WeakReferenceTest.TheMixinAddsNoObjectBytes` with static_asserts (planned) |
-| T8 | Memory ordering: writes made before a strong release are visible through a successful `lock()` (acquire/release stress under TSan) | `WeakReferenceTest.ALockedObjectSeesWritesPublishedBeforeTheRelease` (planned) |
-| T9 | A weak handle minted from the destructor body answers empty on `lock()` and does not keep the payload alive | `WeakReferenceTest.WeakFromDestructorAnswersEmpty` (planned) |
-| T10 | Allocation counters return to zero after all weak handles drop; ASan/LSan report no leak; the destructor path calls no callback and takes no lock | `WeakReferenceTest.NoAllocationSurvivesTheLastWeakDrop` (planned) |
+| T1 | A live weak handle's `lock()` returns the same object and keeps it alive until dropped; after the last strong release `lock()` returns empty; default and `nullptr` handles are empty | `WeakReferenceTest.LockAcquiresWhileAliveAndAnswersNullAfterDeath`, `WeakReferenceTest.ADefaultWeakHandleIsEmpty` |
+| T2 | A thread dropping the last strong reference while another calls `lock()`: every result is either empty or an object whose sentinel fields are intact; repeated under stress | `WeakReferenceTest.LockRacesWithTheLastReleaseAndNeverYieldsZombie` |
+| T3 | Once `lock()` or `expired()` observes dead (`strong == 0`), no later `lock()` succeeds and the count never returns to nonzero | `WeakReferenceTest.DeadIsAbsorbing` |
+| T4 | The payload destructor runs at the last strong release while weak handles still exist; the allocation is freed only when the last weak handle is dropped | `WeakReferenceTest.TheDestructorRunsBeforeWeakHandlesAreDropped`, `WeakReferenceTest.TheAllocationIsFreedAtTheLastWeakDrop` |
+| T5 | Copies of one weak handle plus separately copied handles are copied, locked and dropped on many threads; counts return to zero | `WeakReferenceTest.SeparateHandlesAreSafeAcrossThreads` |
+| T6 | An over-aligned type (`alignas(64)`) and a throwing constructor free the exact allocation; array and placement `new` are deleted in the mixin | `WeakReferenceTest.OverAlignedAndThrowingConstructionFreeCorrectly` |
+| T7 | `sizeof` and `alignof` of a `WeakRefCounted` type match the type without the base; `useCount()` reads the strong count | `WeakReferenceTest.TheMixinAddsNoObjectBytes` with static_asserts |
+| T8 | Memory ordering: writes made before a strong release are visible through a successful `lock()` | `WeakReferenceTest.ALockedObjectSeesWritesPublishedBeforeTheRelease` |
+| T9 | A weak handle minted from the destructor body answers empty on `lock()` and does not keep the payload alive | `WeakReferenceTest.WeakFromDestructorAnswersEmpty` |
+| T10 | No payload survives after every weak handle drops; destructor path calls no callback and takes no lock | `WeakReferenceTest.NoAllocationSurvivesTheLastWeakDrop`, `test_core` under ASan/TSan in build variants |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
-Design only. This page, the decision record and the backlog entry are landed; no header, type or test exists yet. `RefCounted<Derived>`, `intrusive_ptr<T>` and `Lease<T>` are unchanged and all existing code keeps its current behavior and layout. `Lease` remains the liveness mechanism of the residency tables (`ADR-2026-12-10`).
+Implemented: `src/base/core/sdk/vine/WeakReference.hpp` and `tests/test_core/WeakReferenceTest.cpp`; `test_core`, `test_graphics` and `test_vk` pass. The five watched types (`Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture`, `RenderEngine`) migrated from `RefCounted` + `LeaseCell` to `WeakRefCounted`; the residency entries, engine handles, `SceneView` and `RenderArea` now use `weak_intrusive_ptr`, `expired()` or `lock()`. `RefCounted`, `intrusive_ptr` and the public `Lease` API remain unchanged; `src/` has no `LeaseCell` owner left.
 
 ### 9.2 Known Gaps and Backlog
 
-- `../backlog/base-core.md` `T1`: implement the mixin, the monitor block, the handle, the tests of `8.1` and the measurements listed in `2.9`. Trigger: the first type that needs a thread-safe `lock()` upgrade (the consumer this design was requested for), or the next batch that takes the feature.
-- Reopen the decision if a consumer needs death notification at the instant of death (this design deliberately has no callback), or needs weak casts between types (this design binds `T` to the complete allocated type), or a measured hot path shows the header layout costs more than a separately allocated control block.
+- No open backlog item for this capability; the implementation replaced `../backlog/base-core.md` `T1`.
+- Reopen if a consumer needs death notification at the instant of death (this design deliberately has no callback), weak casts between types (this design binds `T` to the allocated type), or a measured hot path shows the 24-byte header costs more than a separately allocated control block.
 
 ### 9.3 Compatibility and Migration
 
-- No existing public declaration, layout or ABI changes; existing `RefCounted` types are untouched and binary-compatible.
-- To move a type to the weak-capable mixin: replace `RefCounted<Derived>` in its base list with `WeakRefCounted<Derived>` and recompile every translation unit that constructs or destroys it. `sizeof(Derived)` and `alignof(Derived)` stay the same (empty base), but the type's base list changes at the source level and the allocation size grows by `header_offset`; binaries compiled against the old header must not mix with the new one. All construction must be through scalar `new` / `make_intrusive`; any stack, placement, `make_shared` or derived `operator new` site must be changed first (`C6`). Call sites that only copy an `intrusive_ptr<Derived>` or call `make_intrusive<Derived>` do not change.
+- Existing `RefCounted` types are untouched and binary-compatible. The five migrated types changed their base list, removed `lease_cell_` and `lease()`, and expose inherited `weakRef()`; `sizeof`/`alignof` of the payload are unchanged (empty base), the allocation grows by the header offset, and `VN_RENDER_BACKEND_ABI_VERSION` moved from 29u to 30u.
+- To move another type to the weak-capable mixin: replace `RefCounted<Derived>` with `WeakRefCounted<Derived>` in its base list, replace `lease()` calls with `weakRef()`, and ensure construction goes through scalar `new` / `make_intrusive` (`C6`). Call sites that only copy an `intrusive_ptr<Derived>` or call `make_intrusive<Derived>` do not change.
 
 ## 10. References
 
 ### 10.1 Code
 
+- `src/base/core/sdk/vine/WeakReference.hpp` - `WeakRefCounted<Derived>`, `weak_intrusive_ptr<T>` and `detail::MonitorBlock`.
 - `src/base/core/sdk/vine/RefCounted.hpp` - the strong-only CRTP mixin, its in-object atomic counter and its ADL hidden friends.
 - `src/base/core/sdk/vine/intrusive_ptr.hpp` - the owning pointer, the non-adding `(T*, false)` constructor and `make_intrusive`.
 - `src/base/core/sdk/vine/Lease.hpp` - the liveness-only borrowed handle and `detail::LeaseCell<T>`.
+- `tests/test_core/WeakReferenceTest.cpp` - the weak-reference protocol, lifetime, thread, alignment and ordering tests.
 - `tests/test_core/LeaseTest.cpp` - the existing liveness tests and their destructor-body ordering rule.
-- `src/base/core/sdk/vine/Buffer.hpp`, `src/base/imaging/sdk/vine/imaging/Image.hpp` - examples of `RefCounted` objects whose large storage is already out of line.
+- `src/base/core/sdk/vine/Buffer.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `ShaderProgram.hpp`, `Texture.hpp`, `RenderEngine.hpp` - the migrated watched types.
 
 ### 10.2 Documents and ADRs
 
 - `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md` - the residency liveness decision and option E's rejection of a weak handle on every `RefCounted` type.
 - `../decisions/ADR-2026-12-18-a-weak-reference-is-a-monitor-header-before-the-object.md` - this design's decision record and full options table.
-- `../backlog/base-core.md` - implementation item `T1`.
 
 ### 10.3 External Sources
 

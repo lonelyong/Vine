@@ -134,7 +134,7 @@ struct ContentImages::Impl {
      * the identity it was built for, never by an address the allocator may have handed to a later texture.
      */
     struct Entry {
-        vn::Lease<vn::graphics::Texture> source;
+        vn::weak_intrusive_ptr<const vn::graphics::Texture> source;
         vn::graphics::ContentRef         key{};
         std::uint64_t                    bytes{ 0 }; // Bytes this image was uploaded from (its residency weight).
         VkImage                          image{ VK_NULL_HANDLE };
@@ -917,7 +917,7 @@ std::uint32_t ContentImages::sweepUnheldTextures() noexcept
         // THE ENTRY'S LEASE IS THE PROBE (see the header): a material slot or a pass' imported input holds its own share
         // of the texture, so a texture still named by content is alive - and only a texture nobody holds any more
         // answers empty.
-        const bool unheld = candidate == nullptr || !candidate->source;
+        const bool unheld = candidate == nullptr || candidate->source.expired();
         if (unheld) {
             std::shared_ptr<Impl::Entry> doomed = std::move(entry->second);
             impl->textures.erase(entry);
@@ -949,7 +949,7 @@ void ContentImages::batchCompleted(const BatchId batch) noexcept
     for (std::shared_ptr<Impl::Entry>& entry : book.pending) {
         const vn::graphics::ContentRef key   = entry->key;
         const std::uint64_t            bytes = entry->bytes;
-        if (entry->source.get() == nullptr) {
+        if (entry->source.expired()) {
             // THE TEXTURE ENDED WHILE ITS COPY WAS IN FLIGHT: nothing can name this row again, so it is not published -
             // its image is parked with the batch's other objects. The resident row the promotion would have replaced is
             // this frame end's sweep's, because its own lease says the same thing.
@@ -1075,7 +1075,7 @@ ContentImages::TextureView ContentImages::viewFor(const vn::graphics::Texture& t
     }
 
     auto entry    = std::make_shared<Impl::Entry>();
-    entry->source = texture.lease();
+    entry->source = texture.weakRef();
     entry->key    = ref;
     // PREPARE, THEN RECORD (see the class note). The image and the bytes it will be filled from are built FIRST, so a
     // refusal releases objects no command names yet - and the recording half, which runs only once everything exists,

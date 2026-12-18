@@ -11,9 +11,8 @@
 #include <vector>
 
 #include <vine/Buffer.hpp>
-#include <vine/Lease.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
+#include <vine/WeakReference.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
@@ -231,7 +230,7 @@ enum class FrameThreading : std::uint8_t
  *   host code. `teardown()` and `~RenderEngine` take none by necessity: the count is already zero there, and a
  *   reference would resurrect a dying object.
  */
-class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngine> {
+class VN_GRAPHICS_API RenderEngine : public Object, public WeakRefCounted<RenderEngine> {
     VN_OBJECT_META_DECL;
 
   public:
@@ -244,24 +243,6 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
     ~RenderEngine();
 
   public:
-    /** @brief Gets a borrowed handle that stops referring to this engine once it is destroyed.
-     *
-     * @details
-     * - WHAT IT IS FOR. An object that is not owned by the engine but may outlive it - a PassChain holds passes
-     *   registered HERE, and a host may keep a chain after the control that owned the engine is gone - needs a
-     *   borrow it can CHECK, and it must not take an owning reference to the engine to get one: an owning reference
-     *   from a child to its parent keeps the parent alive from below, which is how a "released" engine used to live
-     *   on for as long as anything it once handed a chain to (see Lease).
-     * - WHAT IT DOES NOT DO. It extends nothing: the engine still dies exactly when its last owner drops it, and a
-     *   lease taken before that becomes empty rather than dangling.
-     * - The cell lives as long as the engine and as long as any lease, so reading a lease after the engine is gone
-     *   is safe and answers nullptr.
-     *
-     * @return A lease of this engine (empty never; invalidated by this engine's destructor).
-     */
-    [[nodiscard]] Lease<RenderEngine> lease() noexcept;
-
-
     /** @brief Gets the pass registry: the ONE table a frame runs from (see PassRegistry).
      *
      * @details
@@ -1337,10 +1318,6 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
     // (RenderDevice::releaseFrameDriver) when the device is replaced or this engine dies. The device owns it, so a NULL
     // SESSION means the device could not hand one out - frames then answer NotInitialized rather than guess a driver.
     RenderFrameExecutor* session_{ nullptr };
-    // The validity bit behind every Lease this engine handed out (see lease): minted by the constructor and cleared by
-    // the destructor's first statement, so a holder of a lease (a PassChain, say) answers "the engine is gone" instead
-    // of calling into freed memory - and never has to keep the engine alive to be safe.
-    std::shared_ptr<vn::detail::LeaseCell<RenderEngine>> lease_cell_;
     // The engine's ONE diagnostic route (see Diagnostics.hpp): the host's sink lives inside it, and the
     // backend the engine drives reports through this very instance (setDiagnosticsRoute), which is what
     // makes diagnosticCount() the whole truth instead of half of it.

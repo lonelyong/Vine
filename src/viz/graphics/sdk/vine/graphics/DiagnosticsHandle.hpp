@@ -3,8 +3,8 @@
 
 #include <cstddef>
 
-#include <vine/Lease.hpp>
 #include <vine/String.hpp>
+#include <vine/WeakReference.hpp>
 
 #include "RenderDiagnostic.hpp"
 
@@ -22,8 +22,8 @@ class RenderEngine;
  * - REPORTING DURING A COMPILE goes through the engine's rule: what a compile finds is collected and said once per
  *   episode (see RenderEngine::reportEngineProblem), and this handle preserves that - it is a view, not a second
  *   route.
- * - The engine may be destroyed first and the handle knows it (a `Lease`): once it is gone a report is a no-op and
- *   the counts answer zero.
+ * - The engine may be destroyed first and the handle knows it (a `weak_intrusive_ptr`): once it is gone a report is a
+ *   no-op and the counts answer zero.
  */
 class VN_GRAPHICS_API DiagnosticsHandle {
   public:
@@ -92,10 +92,10 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *
      * @param engine Engine whose route this handle reads.
      */
-    explicit DiagnosticsHandle(Lease<RenderEngine> engine) noexcept;
+    explicit DiagnosticsHandle(weak_intrusive_ptr<RenderEngine> engine) noexcept;
 
   private:
-    Lease<RenderEngine> engine_;
+    weak_intrusive_ptr<RenderEngine> engine_;
 };
 
 VN_GRAPHICS_NS_END

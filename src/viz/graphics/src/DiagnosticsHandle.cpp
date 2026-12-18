@@ -4,49 +4,49 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-DiagnosticsHandle::DiagnosticsHandle(Lease<RenderEngine> engine) noexcept
+DiagnosticsHandle::DiagnosticsHandle(weak_intrusive_ptr<RenderEngine> engine) noexcept
   : engine_(engine)
 {}
 
 bool DiagnosticsHandle::isValid() const noexcept
 {
-    return engine_.get() != nullptr;
+    return !engine_.expired();
 }
 
 void DiagnosticsHandle::setSink(vn::graphics::DiagnosticSink sink)
 {
-    if (raw_ptr<RenderEngine> engine = engine_.get()) {
+    if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
         engine->setDiagnosticSink(std::move(sink));
     }
 }
 
 std::size_t DiagnosticsHandle::count() const noexcept
 {
-    raw_ptr<RenderEngine> engine = engine_.get();
+    const intrusive_ptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->diagnosticCount() : 0;
 }
 
 std::size_t DiagnosticsHandle::count(vn::graphics::DiagnosticOrigin origin) const noexcept
 {
-    raw_ptr<RenderEngine> engine = engine_.get();
+    const intrusive_ptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->diagnosticCount(origin) : 0;
 }
 
 std::size_t DiagnosticsHandle::count(vn::graphics::DiagnosticCategory category) const noexcept
 {
-    raw_ptr<RenderEngine> engine = engine_.get();
+    const intrusive_ptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->diagnosticCount(category) : 0;
 }
 
 bool DiagnosticsHandle::isClean() const noexcept
 {
-    raw_ptr<RenderEngine> engine = engine_.get();
+    const intrusive_ptr<RenderEngine> engine = engine_.lock();
     return engine == nullptr || engine->diagnosticsClean();
 }
 
 void DiagnosticsHandle::report(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message)
 {
-    if (raw_ptr<RenderEngine> engine = engine_.get()) {
+    if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
         // THE ENGINE'S FINDING, delivered through its handle (see the header): a recipe says what it could not
         // express on the engine's behalf, so the value carries the Engine origin and the engine applies its own
         // compile/episode rule to it.
@@ -61,7 +61,7 @@ void DiagnosticsHandle::report(vn::graphics::DiagnosticSeverity severity, vn::gr
 
 DiagnosticsHandle RenderEngine::diagnostics() noexcept
 {
-    return DiagnosticsHandle(lease());
+    return DiagnosticsHandle(weakRef());
 }
 
 VN_GRAPHICS_NS_END

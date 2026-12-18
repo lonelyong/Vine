@@ -4,9 +4,9 @@
 #include <cstddef>
 #include <optional>
 
-#include <vine/Lease.hpp>
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
+#include <vine/WeakReference.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
@@ -90,9 +90,9 @@ struct VN_GRAPHICS_API ContentBindOutcome {
  *   way a table row appears is the same value-shaped diff a host uses (see RenderEngine::applyPlan). A `PassChain`
  *   builds its plan and hands it over through this handle, which is what lets a recipe depend on the registry instead
  *   of the whole engine.
- * - THE ENGINE MAY OUTLIVE OR PRECEDE THE HANDLE, and the handle knows it (a `Lease`): once the engine is destroyed
- *   `isValid()` answers false and every call is a no-op (a lookup answers null) instead of reaching into freed
- *   memory. That is what lets a chain outlive its engine safely.
+ * - THE ENGINE MAY OUTLIVE OR PRECEDE THE HANDLE, and the handle knows it (a `weak_intrusive_ptr`): once the engine is
+ *   destroyed `isValid()` answers false and every call is a no-op (a lookup answers null) instead of reaching into
+ *   freed memory. That is what lets a chain outlive its engine safely.
  */
 class VN_GRAPHICS_API PassRegistry {
   public:
@@ -177,7 +177,7 @@ class VN_GRAPHICS_API PassRegistry {
      *
      * @param engine Engine whose table this handle reads.
      */
-    explicit PassRegistry(Lease<RenderEngine> engine) noexcept;
+    explicit PassRegistry(weak_intrusive_ptr<RenderEngine> engine) noexcept;
 
   public:
     /**
@@ -199,7 +199,7 @@ class VN_GRAPHICS_API PassRegistry {
   private:
 
   private:
-    Lease<RenderEngine> engine_;
+    weak_intrusive_ptr<RenderEngine> engine_;
 };
 
 VN_GRAPHICS_NS_END

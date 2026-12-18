@@ -47,7 +47,7 @@ SceneView::~SceneView()
     // flight does not leave its rows behind. The lease answers "gone" when the engine went first, so this never reaches
     // into freed memory.
     pipeline_ = nullptr;
-    if (raw_ptr<RenderEngine> engine = engine_.get(); engine != nullptr) {
+    if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
         engine->passes().clearOwnedBy(this);
     }
 }
@@ -65,21 +65,22 @@ void SceneView::setSurface(raw_ptr<RenderArea> surface) noexcept
 
 void SceneView::setEngine(raw_ptr<RenderEngine> engine)
 {
-    if (engine_.get() == engine) {
+    if (this->engine() == engine) {
         return;
     }
     // The adopted pipeline's passes live in the OLD engine's frame: dropping the handle takes them out of it
     // (see Pipeline), and the host adopts one built on the new engine if it wants this view to keep drawing.
     setChain(nullptr);
-    // A BORROW, not an ownership: the engine is the owner's to keep alive, and this lease only says whether that is
-    // still true (see Lease). Taking a strong reference here would invert ownership - a view would keep a whole
-    // device alive after its owner released it.
-    engine_ = (engine != nullptr) ? engine->lease() : Lease<RenderEngine>();
+    // A BORROW, not an ownership: the engine is the owner's to keep alive, and this weak handle only says whether that
+    // is still true (see weak_intrusive_ptr). Taking a strong reference here would invert ownership - a view would keep a
+    // whole device alive after its owner released it.
+    engine_ = (engine != nullptr) ? engine->weakRef() : weak_intrusive_ptr<RenderEngine>();
 }
 
 raw_ptr<RenderEngine> SceneView::engine() const
 {
-    return engine_.get();
+    const intrusive_ptr<RenderEngine> engine = engine_.lock();
+    return engine.get();
 }
 
 raw_ptr<PassChain> SceneView::chain() const
@@ -112,7 +113,7 @@ void SceneView::setChain(intrusive_ptr<PassChain> pipeline)
 
 void SceneView::checkChainContent()
 {
-    raw_ptr<RenderEngine> engine = engine_.get();
+    const intrusive_ptr<RenderEngine> engine = engine_.lock();
     if (pipeline_ == nullptr || scene_ == nullptr || engine == nullptr) {
         content_mismatch_.rearm(); // nothing to be wrong about yet: a later break is a new episode
         return;
@@ -162,7 +163,7 @@ void SceneView::applySurfaceGeometry()
     // and a host that had to remember it would forget it once. Bounded, because this runs on the application thread:
     // a frame that never answers must not freeze it for the engine's default five seconds, and the wait is normally
     // already done (an inline engine, or a threaded one between frames).
-    if (raw_ptr<RenderEngine> engine = engine_.get(); engine != nullptr) {
+    if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
         (void)engine->waitForFrame(std::chrono::milliseconds(250));
     }
 
@@ -234,7 +235,7 @@ SceneBindOutcome SceneView::setScene(intrusive_ptr<Scene> scene)
     // only part of it, because a baked picture draws the content far below its presenting pass (see
     // PassChain::rebindContent). Re-binding the presenting pass alone is the defect this replaces.
     if (pipeline_ != nullptr && scene_ != nullptr) {
-        if (raw_ptr<RenderEngine> engine = engine_.get(); engine != nullptr) {
+        if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
             // A BIND IS A SHAPE CHANGE, so a frame being recorded refuses it (see ChainOutcome and C20).
             // THE RULE'S OWN REMEDY IS TAKEN HERE, at the one place a host arrives by (the same way a resize
             // waits out the frame it cannot apply a plan into): wait the frame out and bind once more. Bounded,

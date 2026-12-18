@@ -1,8 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
-#include <vine/Lease.hpp>
 #include <vine/RefCounted.hpp>
+#include <vine/WeakReference.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 
@@ -247,10 +247,10 @@ class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
     /** @brief Reports "this area already draws a picture" once per episode (the second-presentation refusal). */
     void reportSecondPresentation();
 
-    /// The engine this area is registered on, BORROWED THROUGH A LEASE: the area does not own its engine, and an
-    /// area that outlives it (a host that kept one) reads an empty lease instead of a pointer into freed memory -
-    /// the same rule the view and the pipeline follow (see Lease and SceneView::engine_).
-    Lease<RenderEngine>          engine_;
+    /// The engine this area is registered on, BORROWED THROUGH A WEAK HANDLE: the area does not own its engine, and an
+    /// area that outlives it (a host that kept one) locks an empty handle instead of a pointer into freed memory -
+    /// the same rule the view and the pipeline follow (see weak_intrusive_ptr and SceneView::engine_).
+    weak_intrusive_ptr<RenderEngine> engine_;
     raw_ptr<SceneView>           view_ = nullptr;
     intrusive_ptr<RenderPass>    pass_;
     raw_ptr<WindowPresentTarget> target_      = nullptr;

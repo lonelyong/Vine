@@ -10,7 +10,7 @@
 VN_GRAPHICS_NS_BEGIN
 
 RenderArea::RenderArea(RenderEngine& engine)
-  : engine_(engine.lease())
+  : engine_(engine.weakRef())
 {
     // Built only by RenderEngine::createArea, which keeps the result: the 1:1 relation (one engine, one area) is
     // OWNED by the engine, so there is nothing to register here and no way to create a second one. The lease records
@@ -43,7 +43,7 @@ raw_ptr<RenderPass> RenderArea::passOf(raw_ptr<SceneView> view) const
 
 void RenderArea::reportSecondPresentation()
 {
-    if (const raw_ptr<RenderEngine> engine = engine_.get(); engine != nullptr && refused_.shouldReport()) {
+    if (const intrusive_ptr<RenderEngine> engine = engine_.lock(); engine != nullptr && refused_.shouldReport()) {
         // ONE condition, not a per-call event: a host that tries every frame must not be flooded, and the moment
         // it stops trying (or takes the first presentation away) is what arms the next report.
         engine->reportEngineProblem(detail::engineProblem(u8"engine.area.picture_already_declared",
@@ -57,7 +57,7 @@ void RenderArea::reportSecondPresentation()
 
 bool RenderArea::present(SceneView& view)
 {
-    const raw_ptr<RenderEngine> engine = engine_.get();
+    const intrusive_ptr<RenderEngine> engine = engine_.lock();
     if (engine == nullptr) {
         // An area that outlived its engine has no frame to put a picture in; there is also nobody left to report
         // it to (the route went with the engine), so this is a plain "no".
@@ -85,7 +85,7 @@ bool RenderArea::present(SceneView& view)
     // A presentation is a statement about THIS engine's frame: the pass is registered there, and the order comes
     // from there. A view bound to another engine (or to none) could present this area never, and "declared, but
     // nothing is drawn" is exactly the silence this area exists to end - so it is refused out loud.
-    if (view.engine() != engine) {
+    if (view.engine() != engine.get()) {
         engine->reportEngineProblem(detail::engineProblem(u8"engine.present.view_foreign",
                                                           DiagnosticCategory::PassProtocolViolation,
                                                           u8"RenderArea::present: this view is not bound to the engine of this area, so its window pass "
@@ -135,7 +135,7 @@ bool RenderArea::present(raw_ptr<RenderPass> pass)
     if (pass == nullptr) {
         return false;
     }
-    const raw_ptr<RenderEngine> engine = engine_.get();
+    const intrusive_ptr<RenderEngine> engine = engine_.lock();
     if (engine == nullptr) {
         return false; // see present(SceneView&): no frame, no picture
     }
@@ -202,14 +202,14 @@ bool RenderArea::hasPresentation() const noexcept
     if (view_ != nullptr) {
         return true;
     }
-    const raw_ptr<RenderEngine> engine = engine_.get();
+    const intrusive_ptr<RenderEngine> engine = engine_.lock();
     return pass_ != nullptr && engine != nullptr && engine->passOrder(pass_.get()).has_value();
 }
 
 raw_ptr<RenderPass> RenderArea::presentingPass() const
 {
     if (pass_ != nullptr) {
-        const raw_ptr<RenderEngine> engine = engine_.get();
+        const intrusive_ptr<RenderEngine> engine = engine_.lock();
         return (engine != nullptr && engine->passOrder(pass_.get()).has_value()) ? pass_.get() : nullptr;
     }
     return passOf(view_);
@@ -233,7 +233,7 @@ void RenderArea::resize(int width, int height, double pixel_ratio)
     // The frame hears the same ONE announcement: the engine records it, and its frame context is what passes lay
     // themselves out on (the engine owns no size of its own - see RenderEngine). An area its engine does not drive
     // is NOT heard (see createArea): its size is not what this frame lays out on.
-    if (const raw_ptr<RenderEngine> engine = engine_.get(); engine != nullptr) {
+    if (const intrusive_ptr<RenderEngine> engine = engine_.lock(); engine != nullptr) {
         engine->announceAreaSize(this, width, height);
     }
     // The WINDOW's own half of it is NOT told here: that is the swapchain, the one place a frame waits on the device,

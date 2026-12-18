@@ -8,9 +8,9 @@
 #include <utility>
 #include <vector>
 
-#include <vine/Lease.hpp>
 #include <vine/Object.hpp>
 #include <vine/RefCounted.hpp>
+#include <vine/WeakReference.hpp>
 #include <vine/String.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
@@ -58,12 +58,12 @@ struct VN_GRAPHICS_API ShaderStage {
  * - `name` is diagnostics only (a program whose text is refused still has a name); it is taken with the text because
  *   the recorder no longer reads the object. A rename does not move the revision, so a cached description keeps the
  *   name it was built with - the same visibility the name had when the facts were described per revision.
- * - IT NAMES ITS OWN END. A cache that keys a compiled row by this value's IDENTITY holds a `Lease` of it, never a
- *   share: the lease keeps nothing alive, so the row can learn that this text ended, while the identity and revision
- *   the row's pipelines are keyed by travel with it as a `ContentRef`.
+ * - IT NAMES ITS OWN END. A cache that keys a compiled row by this value's IDENTITY holds a `weak_intrusive_ptr` of it,
+ *   never a share: the weak handle keeps nothing alive, so the row can learn that this text ended, while the identity
+ *   and revision the row's pipelines are keyed by travel with it as a `ContentRef`.
  * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
  */
-class VN_GRAPHICS_API ShaderProgramDescription final : public RefCounted<ShaderProgramDescription> {
+class VN_GRAPHICS_API ShaderProgramDescription final : public WeakRefCounted<ShaderProgramDescription> {
   public:
     /**
      * @brief Constructs a description.
@@ -75,13 +75,7 @@ class VN_GRAPHICS_API ShaderProgramDescription final : public RefCounted<ShaderP
      */
     ShaderProgramDescription(ProgramId id, std::uint64_t revision, String name, std::vector<ShaderStage> stages);
 
-    /**
-     * @brief Destroys the description and states its end, before its members are released.
-     *
-     * @details
-     * - THE ANNOUNCEMENT IS THE BODY, so it precedes the destruction of every member: a row that asks during this
-     *   window reads "gone" instead of a half-destroyed value (see detail::LeaseCell).
-     */
+    /** @brief Destroys the description; the weak monitor block outlives it until the last weak handle drops. */
     ~ShaderProgramDescription();
 
     /** @brief Gets the program identity. */
@@ -108,23 +102,11 @@ class VN_GRAPHICS_API ShaderProgramDescription final : public RefCounted<ShaderP
     /** @brief Gets the stages, in addition order. */
     [[nodiscard]] std::span<const ShaderStage> stages() const noexcept;
 
-    /**
-     * @brief Gets the lease a cache reads to learn that this text ended.
-     *
-     * @details
-     * - MANY ROWS, ONE CELL (`G1`): one revision is one compiled row per variant, all reading the same cell, so the
-     *   death is one store in the destructor body and dropping a `Lease` is the whole unsubscription.
-     *
-     * @return A lease of this description; it never keeps the value alive.
-     */
-    [[nodiscard]] Lease<ShaderProgramDescription> lease() const noexcept;
-
   private:
     ProgramId                id_;
     std::uint64_t            revision_;
     String                   name_;
     std::vector<ShaderStage> stages_;
-    std::shared_ptr<vn::detail::LeaseCell<ShaderProgramDescription>> lease_cell_{ std::make_shared<vn::detail::LeaseCell<ShaderProgramDescription>>() };
 };
 
 using ShaderProgramDescriptionPtr = intrusive_ptr<const ShaderProgramDescription>;

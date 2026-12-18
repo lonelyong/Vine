@@ -6,8 +6,8 @@
 #include <memory>
 #include <vector>
 
-#include <vine/Lease.hpp>
 #include <vine/RefCounted.hpp>
+#include <vine/WeakReference.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/raw_ptr.hpp>
 #include <vine/windowing/windowing_global.hpp>
@@ -356,12 +356,12 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     void cancelGesture(Tool::CancelReason reason = Tool::CancelReason::FocusLost);
 
   public:
-    /** @brief Binds the engine this view renders through (borrowed through a lease; null detaches).
+    /** @brief Binds the engine this view renders through (borrowed through a weak handle; null detaches).
      *
      * @details
-     * - BORROWED, AND THE BORROW KNOWS WHEN IT ENDS (see Lease): the engine is the owner's to keep alive, so this
-     *   view never pins it. When the owner drops the engine the lease empties, engine() answers nullptr, and every
-     *   use here sees "no engine" instead of a pointer into freed memory.
+     * - BORROWED, AND THE BORROW KNOWS WHEN IT ENDS (see weak_intrusive_ptr): the engine is the owner's to keep alive,
+     *   so this view never pins it. When the owner drops the engine the weak handle empties, engine() answers nullptr,
+     *   and every use here sees "no engine" instead of a pointer into freed memory.
      * - Re-binding replaces any previous engine, and the adopted pipeline is dropped with the old one (its
      *   passes live in the old engine's frame): adopt a pipeline built on the new engine to keep drawing.
      * - The engine stays content-free; this view binds its content to the passes it registers.
@@ -465,7 +465,7 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     void checkChainContent();
 
     // The bound engine is borrowed (the host owns it and keeps it alive).
-    Lease<RenderEngine> engine_;
+    weak_intrusive_ptr<RenderEngine> engine_;
 
     // The surface this view presents, while one says so (RenderArea::present). Borrowed, and unbound from
     // either side: the surface must not be reached once it is gone, and it must stop naming this view when the

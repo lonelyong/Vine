@@ -17,8 +17,8 @@
 #include <volk.h>
 
 #include <vine/Buffer.hpp>
-#include <vine/Lease.hpp>
 #include <vine/String.hpp>
+#include <vine/WeakReference.hpp>
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
@@ -110,7 +110,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      * program is a whole full-screen program and no content program at all.
      */
     struct ProgramEntry {
-        vn::Lease<vn::graphics::ShaderProgramDescription> source;
+        vn::weak_intrusive_ptr<const vn::graphics::ShaderProgramDescription> source;
         VkShaderModule                                    vertex{ VK_NULL_HANDLE };
         VkShaderModule                                    fragment{ VK_NULL_HANDLE };
         std::string                                       vertex_entry{ "main" };
@@ -178,17 +178,19 @@ class VN_BACKEND_VK_API ContentCaches final {
         /// The buffer the bytes came from, as a LEASE: the entry names it and never keeps it alive (see the type's
         /// note). A hold here would answer "the buffer is alive" for as long as the entry exists, so the entry
         /// could never learn that the host dropped it.
-        std::variant<vn::Lease<vn::Buffer<float>>, vn::Lease<vn::Buffer<std::uint32_t>>> source;
+        std::variant<vn::weak_intrusive_ptr<const vn::Buffer<float>>, vn::weak_intrusive_ptr<const vn::Buffer<std::uint32_t>>> source;
+        /// The address the bytes came from, captured live at creation (kept for key/drop lookups after death).
+        const void*   source_address{ nullptr };
         VkBuffer      buffer{ VK_NULL_HANDLE };
         MemorySlice   memory{};
         std::uint64_t revision{ 0 }; ///< The `source` revision these bytes are (see `StreamKey`).
         std::uint64_t bytes{ 0 };    ///< Bytes copied in (the entry's residency weight).
         bool          failed{ false };
 
-        /** @brief Gets the address of the buffer these bytes came from (its key's source; null once it is gone). */
+        /** @brief Gets the address of the buffer these bytes came from (its key's source). */
         [[nodiscard]] const void* sourceAddress() const noexcept
         {
-            return std::visit([](const auto& leased) { return static_cast<const void*>(leased.get()); }, source);
+            return source_address;
         }
 
         /** @brief Gets whether nothing can ask for these bytes again - the buffer ended, or it moved past this revision. */
@@ -196,7 +198,7 @@ class VN_BACKEND_VK_API ContentCaches final {
         {
             return std::visit(
                 [this](const auto& leased) {
-                    const auto* buffer = leased.get();
+                    const auto buffer = leased.lock();
                     return buffer == nullptr || buffer->revision() != revision;
                 },
                 source);
@@ -257,7 +259,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      *   frame that named it has ended - the same discipline `releaseStreams` follows for the announced release.
      */
     struct GeometryEntry {
-        vn::Lease<vn::graphics::GeometryDescription> source;
+        vn::weak_intrusive_ptr<const vn::graphics::GeometryDescription> source;
         std::vector<ChannelBinding>                  streams;
         std::vector<IndexBinding>                    indices;
         std::uint32_t                                vertex_count{ 0 };

@@ -9,6 +9,7 @@
 #include <volk.h>
 
 #include <vine/String.hpp>
+#include <vine/WeakReference.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/graphics/Sampler.hpp>
 #include <vine/graphics/Texture.hpp>
