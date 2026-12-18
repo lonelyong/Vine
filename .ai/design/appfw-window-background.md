@@ -162,7 +162,7 @@ No new API: the rule is part of the existing contracts, not a new surface.
 
 | # | Criterion | Test case / command |
 |---|---|---|
-| T1 | The installed filter consumes `WM_ERASEBKGND` for a top-level widget, fills the DC with that widget's `QPalette::Window` colour, and leaves translucent / `WA_NoSystemBackground` widgets untouched | `WindowBackgroundTest.TheInstalledFilterFillsTopLevelWidgetsWithTheirWindowColour` (`ctest -R test_gui_background`, Windows with `QT_QPA_PLATFORM=windows`; skips elsewhere) |
+| T1 | The installed filter consumes `WM_ERASEBKGND` for a top-level widget, fills the DC with that widget's `QPalette::Window` colour, and leaves child widget windows, translucent and `WA_NoSystemBackground` widgets untouched | `WindowBackgroundTest.TheInstalledFilterFillsTopLevelWidgetsWithTheirWindowColour` (`ctest -R test_gui_background`, Windows with `QT_QPA_PLATFORM=windows`; skips elsewhere) |
 
 ## 9. Status and Evolution
 

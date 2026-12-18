@@ -61,10 +61,11 @@ class VN_APPFW_API GuiApplication : public Application {
      * @brief Set and apply the theme immediately.
      *
      * @details
-     * - The applied palette is the application's one theme palette. Its `QPalette::Window` colour is also every
-     *   top-level window's native surface background from the moment the window is exposed, before Qt's first paint
-     *   (`appfw-window-background.md`); a window shown or erased after this call uses the new colour, and Qt's first
-     *   paint covers the same pixels.
+     * - The applied palette is the application's one theme palette. On Windows, its `QPalette::Window` colour is also
+     *   every top-level QWidget window's native surface background from the moment the window is exposed, before Qt's
+     *   first paint (`appfw-window-background.md`); a window shown or erased after this call uses the new colour, and
+     *   Qt's first paint covers the same pixels. Translucent (`Qt::WA_TranslucentBackground`), `Qt::WA_NoSystemBackground`
+     *   and QWindow-only surfaces keep what they paint.
      * - In follow-system mode the next system theme change takes precedence.
      *
      * @param theme Theme to apply.
@@ -74,8 +75,9 @@ class VN_APPFW_API GuiApplication : public Application {
     /**
      * @brief Get the currently effective theme.
      *
-     * @return The theme applied to the application; its palette's `QPalette::Window` colour is the native surface
-     *         background every top-level window shows from its first exposure.
+     * @return The theme applied to the application. On Windows, its palette's `QPalette::Window` colour is the native
+     *         surface background every top-level QWidget window shows from its first exposure, before Qt's first
+     *         paint.
      */
     Theme theme() const;
 

@@ -13,9 +13,11 @@ target_link_libraries(${TEST_NAME}
     Qt6::Core Qt6::Gui Qt6::Widgets)
 
 # The rule is the Windows platform's WM_ERASEBKGND surface: the real native window is required, so this suite runs on
-# the host platform rather than headless. On other platforms the test skips (the fill is Windows-only).
+# the host platform rather than headless. The test binary is registered on every platform and skips on the others (the
+# fill is Windows-only).
+add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
+
 if(WIN32)
     target_link_libraries(${TEST_NAME} PRIVATE Gdi32 User32)
-    add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
     set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
 endif()

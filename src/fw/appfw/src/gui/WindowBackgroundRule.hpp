@@ -1,8 +1,8 @@
 #pragma once
 
-#include <memory>
-
 #include <vine/appfw/appfw_global.hpp>
+
+#include <memory>
 
 VN_APPFWGUI_NS_BEGIN
 

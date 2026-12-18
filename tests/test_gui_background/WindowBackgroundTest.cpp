@@ -45,7 +45,7 @@ struct EraseOutcome
 /**
  * @brief Drives the application's native event filters with a synthetic WM_ERASEBKGND for @p widget into a memory DC.
  *
- * @param widget   Top-level widget whose native window (`winId()`) the message names.
+ * @param widget   Widget whose native window (`winId()`) the message names.
  * @param sentinel Colour the memory DC is pre-filled with, so the test can see whether a filter painted.
  * @return Whether a filter handled the message, its result and the DC's pixel afterwards.
  */
@@ -142,6 +142,15 @@ TEST(WindowBackgroundTest, TheInstalledFilterFillsTopLevelWidgetsWithTheirWindow
     const EraseOutcome skipped_no_system = sendEraseBackground(no_system_background, sentinel);
     EXPECT_FALSE(skipped_no_system.handled) << "a window without a system background must not be filled";
     EXPECT_EQ(skipped_no_system.pixel, RGB(sentinel.red(), sentinel.green(), sentinel.blue()));
+
+    QWidget parent;
+    parent.resize(64, 48);
+    QWidget child(&parent);
+    child.setAttribute(Qt::WA_NativeWindow);
+    child.resize(32, 32);
+    const EraseOutcome skipped_child = sendEraseBackground(child, sentinel);
+    EXPECT_FALSE(skipped_child.handled) << "a child widget's native window must not be filled";
+    EXPECT_EQ(skipped_child.pixel, RGB(sentinel.red(), sentinel.green(), sentinel.blue()));
 #endif
 }
 
