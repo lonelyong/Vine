@@ -6,7 +6,7 @@
 #include <vector>
 
 #include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Node.hpp>

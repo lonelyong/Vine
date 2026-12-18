@@ -11,7 +11,7 @@
 #include <vine/SmallVector.hpp>
 #include <vine/String.hpp>
 #include <vine/math/Isometry3.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/kinematics/DofInfo.hpp>
 
 VN_ROBOTICS_KINEMATICS_NS_BEGIN

@@ -7,7 +7,7 @@
 #include <vine/Colorf.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "FrameUpdate.hpp"
 #include "Geometry.hpp"

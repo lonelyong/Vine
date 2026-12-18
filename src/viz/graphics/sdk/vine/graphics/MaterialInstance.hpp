@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "Material.hpp"
 #include "MaterialValues.hpp"

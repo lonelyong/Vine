@@ -1,7 +1,7 @@
 #pragma once
 #include "graphics_global.hpp"
 
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "FrameDescription.hpp"
 #include "FrameReport.hpp"

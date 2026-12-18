@@ -9,7 +9,7 @@
 #include <vine/String.hpp>
 #include <vine/math/Isometry3.hpp>
 #include <vine/math/Matrix3x3.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
 #include "Device.hpp"

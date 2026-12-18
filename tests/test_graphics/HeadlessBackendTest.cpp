@@ -11,7 +11,7 @@
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/WindowPresentTarget.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include <gtest/gtest.h>
 

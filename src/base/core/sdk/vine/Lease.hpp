@@ -5,7 +5,7 @@
 #include <atomic>
 #include <memory>
 
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 VN_CORE_NS_BEGIN
 

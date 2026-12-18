@@ -11,7 +11,7 @@
 #include <utility>
 
 #include <vine/Object.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 

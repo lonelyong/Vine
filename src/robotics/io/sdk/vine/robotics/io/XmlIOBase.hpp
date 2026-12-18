@@ -11,7 +11,7 @@
 #include <vine/String.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/math/Isometry3.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/io/robot_io_global.hpp>
 #include <vine/robotics/workcell/Collision.hpp>
 #include <vine/robotics/workcell/Device.hpp>

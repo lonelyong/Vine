@@ -2,7 +2,7 @@
 
 #include <vector>
 
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>

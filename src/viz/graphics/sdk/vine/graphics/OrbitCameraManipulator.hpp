@@ -1,7 +1,7 @@
 ﻿#pragma once
 
 #include <vine/geom/spatial/Aabb.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "CameraManipulator.hpp"
 

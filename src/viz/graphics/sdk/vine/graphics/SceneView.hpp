@@ -8,7 +8,7 @@
 
 #include <vine/RefCounted.hpp>
 #include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/windowing/windowing_global.hpp>
 
 #include "CameraSnapshot.hpp"

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "Control.hpp"
 #include "Gui.hpp"

@@ -4,7 +4,7 @@
 #include <vine/Object.hpp>
 #include <vine/RefCounted.hpp>
 #include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "RenderDevice.hpp"
 #include "RenderFrameExecutor.hpp"

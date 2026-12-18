@@ -1,7 +1,7 @@
 #pragma once
 
 #include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include <vine/graphics/Diagnostics.hpp>
 #include <vine/graphics/ReportOnce.hpp>

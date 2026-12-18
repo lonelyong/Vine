@@ -6,7 +6,7 @@
 
 #include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/appfw_global.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 VN_APPFWGUI_NS_BEGIN
 

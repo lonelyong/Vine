@@ -13,7 +13,7 @@
 #include <vine/graphics/WindowPresentTarget.hpp>
 
 #include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include <gtest/gtest.h>
 

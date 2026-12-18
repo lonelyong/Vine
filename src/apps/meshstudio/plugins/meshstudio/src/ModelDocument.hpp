@@ -11,7 +11,7 @@
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 namespace meshstudio
 {

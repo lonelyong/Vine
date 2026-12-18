@@ -7,7 +7,7 @@
 
 #include <vine/Colorf.hpp>
 #include <vine/String.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "DepthRange.hpp"
 #include "Node.hpp"

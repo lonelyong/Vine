@@ -4,7 +4,7 @@
 #include <memory>
 
 #include <vine/di/ServiceBase.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 VN_DI_NS_BEGIN
 

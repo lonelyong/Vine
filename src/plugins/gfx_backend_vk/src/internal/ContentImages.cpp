@@ -12,7 +12,7 @@
 
 #include <volk.h>
 
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/imaging/Image.hpp>
 #include <vine/imaging/PixelFormat.hpp>
 

@@ -7,7 +7,7 @@
 #include <vine/RefCounted.hpp>
 #include <vine/Signal.hpp>
 #include <vine/math/Vector3.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/windowing/InputEvent.hpp>
 #include <vine/windowing/KeyCode.hpp>
 #include <vine/windowing/MouseButton.hpp>

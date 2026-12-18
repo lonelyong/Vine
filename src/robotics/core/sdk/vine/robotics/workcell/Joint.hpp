@@ -6,7 +6,7 @@
 #include <vector>
 
 #include <vine/math/Vector3.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/kinematics/DofInfo.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/Q.hpp>

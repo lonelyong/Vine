@@ -7,7 +7,7 @@
 
 #include <vine/String.hpp>
 #include <vine/math/Vector3.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>

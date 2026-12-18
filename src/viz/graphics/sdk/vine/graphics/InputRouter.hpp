@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
 #include "Tool.hpp"

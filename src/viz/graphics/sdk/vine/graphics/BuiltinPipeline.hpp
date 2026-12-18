@@ -6,7 +6,7 @@
 
 #include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix3x3.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "Node.hpp"
 #include "PassChain.hpp"

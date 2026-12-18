@@ -7,7 +7,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "ConfigCategory.hpp"
 #include "ConfigStandard.hpp"

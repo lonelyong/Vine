@@ -17,7 +17,7 @@
 #include <vine/Object.hpp>
 #include <vine/Uuid.hpp>
 #include <vine/async/Task.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/appfw/CommandInfo.hpp>
 
 /**

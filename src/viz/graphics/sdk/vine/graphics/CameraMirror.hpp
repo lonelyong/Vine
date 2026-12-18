@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 

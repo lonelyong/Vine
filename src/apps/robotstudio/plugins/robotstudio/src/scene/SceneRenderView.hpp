@@ -17,7 +17,7 @@
 #include <vine/Signal.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>

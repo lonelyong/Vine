@@ -4,7 +4,7 @@
 
 #include <QString>
 
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
 #include "SceneSource.hpp"

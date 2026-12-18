@@ -7,7 +7,7 @@
 
 #include <vine/Signal.hpp>
 #include <vine/appfw/ContentDocument.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
 #include <vine/robotics/kinematics/State.hpp>

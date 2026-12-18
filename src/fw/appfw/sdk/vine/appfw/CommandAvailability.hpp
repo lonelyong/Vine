@@ -7,7 +7,7 @@
 
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include <vine/appfw/HostProfile.hpp>
 

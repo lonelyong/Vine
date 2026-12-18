@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <unordered_map>
 
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "QState.hpp"
 

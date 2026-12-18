@@ -10,7 +10,7 @@
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "ContentId.hpp"
 #include "ViewPlacement.hpp"

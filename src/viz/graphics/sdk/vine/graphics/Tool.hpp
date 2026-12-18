@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include <vine/math/Vector2.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/windowing/windowing_global.hpp>
 
 #include "Picker.hpp"

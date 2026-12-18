@@ -14,7 +14,7 @@
 #include <vine/appfw/CloseAnswer.hpp>
 #include <vine/appfw/CloseResult.hpp>
 #include <vine/appfw/Command.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 

@@ -11,7 +11,7 @@
 #include <vine/String.hpp>
 #include <vine/models/Material.hpp>
 #include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/KinematicsBase.hpp>
 #include <vine/robotics/kinematics/Q.hpp>

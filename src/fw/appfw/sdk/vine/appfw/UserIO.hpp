@@ -13,7 +13,7 @@
 #include <vine/appfw/CommandInputRequest.hpp>
 #include <vine/async/Task.hpp>
 #include <vine/math/Point3.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 

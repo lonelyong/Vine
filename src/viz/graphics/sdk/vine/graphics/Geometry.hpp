@@ -18,7 +18,7 @@
 #include <vine/models/Array.hpp>
 #include <vine/models/Shape.hpp>
 #include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "ContentId.hpp"
 #include "DescriptionCache.hpp"

@@ -3,7 +3,7 @@
 #include <vine/appfw/gui/Control.hpp>
 
 #include <vine/String.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 class Document;

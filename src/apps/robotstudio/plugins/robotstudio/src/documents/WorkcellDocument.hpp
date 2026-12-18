@@ -11,7 +11,7 @@
 #include <vine/logging/Log.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <robotstudio/kit/Load.hpp>
 
 #include "RoboticsDocument.hpp"

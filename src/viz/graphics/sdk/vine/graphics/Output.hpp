@@ -6,7 +6,7 @@
 
 #include <vine/String.hpp>
 #include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 #include "ImageRef.hpp"
 

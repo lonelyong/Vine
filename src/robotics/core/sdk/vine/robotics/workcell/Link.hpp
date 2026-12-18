@@ -5,7 +5,7 @@
 #include <vine/INameable.hpp>
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
 #include "FramedObject.hpp"

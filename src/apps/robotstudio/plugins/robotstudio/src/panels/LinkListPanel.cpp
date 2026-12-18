@@ -18,7 +18,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/Translation.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Link.hpp>
 #include <robotstudio/kit/Chain.hpp>

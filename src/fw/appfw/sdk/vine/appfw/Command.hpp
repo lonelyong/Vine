@@ -19,7 +19,7 @@
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/OperationProgress.hpp>
 #include <vine/async/Task.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
