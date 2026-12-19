@@ -717,7 +717,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @param description The geometry's shape as the frame named it (the same value a released `Geometry` answers).
      * @return Entries dropped: 1 when a cache entry left, 0 when nothing was resident (already released).
      */
-    std::size_t releaseGeometry(const vn::graphics::GeometryDescriptionPtr& description);
+    std::size_t releaseGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description);
 
     /**
      * @brief Drops @p description's compiled modules and every pipeline built from them.
@@ -725,7 +725,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @param description The program's text as the frame named it.
      * @return Entries dropped: the program plus the pipelines keyed by it (0 when nothing was resident).
      */
-    std::size_t releaseProgram(const vn::graphics::ShaderProgramDescriptionPtr& description);
+    std::size_t releaseProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description);
 
     /**
      * @brief Drops every upload of @p buffer (its identity, not its bytes) that the cache still holds.
@@ -768,7 +768,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @param builds   This frame's book: every image entry served here is BORROWED for the frame's life.
      * @param tally    Receives the barriers the uploads recorded (see `RecordingTally`), or null.
      */
-    void resolveTextures(const vn::graphics::MaterialDescriptionPtr& material,
+    void resolveTextures(const vn::sptr<const vn::graphics::MaterialDescription>& material,
                          VkCommandBuffer                          commands,
                          FrameHead&                               head,
                          FrameHead::DrawPlan&                     plan,
@@ -868,7 +868,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     [[nodiscard]] bool planCommand(const vn::graphics::DrawItem&                  command,
                                    const vn::graphics::PassDraw&                       pass,
-                                   const vn::graphics::ShaderProgramDescriptionPtr&     default_program,
+                                   const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
                                    const vn::graphics::RenderPassCompatibility& compatibility,
                                    FrameHead::DrawPlan&                                plan,
                                    ContentRefusal&                                     refusal,

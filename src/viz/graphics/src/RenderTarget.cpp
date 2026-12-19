@@ -4,8 +4,6 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-VN_OBJECT_META_IMPL(RenderTarget, vn::Object);
-
 RenderTarget::RenderTarget() = default;
 
 const String& RenderTarget::name() const noexcept

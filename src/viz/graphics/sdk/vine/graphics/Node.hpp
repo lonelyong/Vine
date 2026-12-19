@@ -284,7 +284,7 @@ class VN_GRAPHICS_API Node : public Object {
      *
      * @return The placement value, or null for a view-independent placement.
      */
-    virtual ViewPlacementPtr viewPlacement() const;
+    virtual sptr<const ViewPlacement> viewPlacement() const;
 
     /** @brief Announces that this subtree's bound may have changed.
      *
@@ -422,7 +422,5 @@ class VN_GRAPHICS_API Node : public Object {
 
     friend class Group;
 };
-
-using NodePtr = sptr<Node>;
 
 VN_GRAPHICS_NS_END

@@ -5,7 +5,6 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/Colorf.hpp>
-#include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/math/Vector3.hpp>
 
@@ -14,7 +13,6 @@
 VN_GRAPHICS_NS_BEGIN
 
 class Light;
-using LightPtr = sptr<Light>;
 
 /**
  * @brief Identifies the kind of a light source.
@@ -95,10 +93,10 @@ inline constexpr double kMaxSpotConeDegrees = 90.0;
  * - `id` is the light's IDENTITY (a handle minted at construction, see LightId), used only to match a shadow map's
  *   statement of whose it is (`RenderTarget::shadowOf`) against the lights a draw packet announced. It is never
  *   dereferenced, and a released id answers "gone" - a recycled address cannot name somebody else's light.
- * - The fields are exactly what the shading block is built from (see LightAbi.hpp's `VineLightsBlock`); adding a
- *   shading input means adding it here and in `Light::value()` together, so the value a frame carries and the value a
- *   light states cannot drift. `type` is the ONE answer to which of direction / position are meaningful (see
- *   lightTypeHasDirection / lightTypeHasPosition), so no second flag can contradict it.
+ * - The fields are exactly what the shading block is built from (see LightAbi.hpp's `VineLightsBlock`); `Light`
+ *   keeps one of these as its storage and `Light::value()` returns a copy, so the value a frame carries and the
+ *   values a light states cannot drift. `type` is the ONE answer to which of direction / position are meaningful
+ *   (see lightTypeHasDirection / lightTypeHasPosition), so no second flag can contradict it.
  */
 struct VN_GRAPHICS_API LightValue {
     LightId         id{};                                    // The light's identity (null when the value names no light).
@@ -129,27 +127,26 @@ struct VN_GRAPHICS_API LightValue {
  *   perspective camera taken from its cone; a POINT caster has none yet (it needs six faces of one shadow - see
  *   backlog S6), so `setCastShadow` on a point light has no effect today and the host's diagnostic channel says so.
  */
-class VN_GRAPHICS_API Light : public Object {
-    VN_OBJECT_META_DECL;
+class VN_GRAPHICS_API Light {
     VN_DISABLE_COPY_MOVE(Light);
 
   public:
     /** @brief Constructs an ambient light (white, full intensity). */
     Light();
-    ~Light() override;
+    ~Light();
 
     /** @brief Creates an ambient light.
      *
      * @return The new light (white, full intensity, enabled).
      */
-    static LightPtr createAmbient();
+    static sptr<Light> createAmbient();
 
     /** @brief Creates a directional light.
      *
      * @param direction Light propagation direction (world space).
      * @return The new light (white, full intensity, enabled).
      */
-    static LightPtr createDirectional(const vn::math::Vec3d& direction = vn::math::Vec3d(0.0, 0.0, -1.0));
+    static sptr<Light> createDirectional(const vn::math::Vec3d& direction = vn::math::Vec3d(0.0, 0.0, -1.0));
 
     /** @brief Creates a point light at @p position.
      *
@@ -157,7 +154,7 @@ class VN_GRAPHICS_API Light : public Object {
      * @param range    Distance at which the light's contribution reaches zero (see setRange).
      * @return The new light (white, full intensity, enabled).
      */
-    static LightPtr createPoint(const vn::math::Vec3d& position = vn::math::Vec3d(0.0, 0.0, 0.0), float range = 10.0F);
+    static sptr<Light> createPoint(const vn::math::Vec3d& position = vn::math::Vec3d(0.0, 0.0, 0.0), float range = 10.0F);
 
     /** @brief Creates a spot light at @p position, shining along @p direction.
      *
@@ -172,7 +169,7 @@ class VN_GRAPHICS_API Light : public Object {
      * @return The new light (white, full intensity, enabled).
      * @throws std::invalid_argument when the angles are non-finite or violate `0 <= inner <= outer <= 90`.
      */
-    static LightPtr
+    static sptr<Light>
     createSpot(const vn::math::Vec3d& position, const vn::math::Vec3d& direction, double inner_angle = 15.0, double outer_angle = 30.0, float range = 10.0F);
 
   public:
@@ -393,11 +390,11 @@ class VN_GRAPHICS_API Light : public Object {
      * @brief Gets this light's numbers as one immutable value (see LightValue).
      *
      * @details
-     * - THE ONE CONVERSION, made on the side that owns the light (a pass describing itself, a publish copying a
-     *   scene's lights). After it, a frame records from the value and never reads the object again.
+     * - THE SAME VALUE THE LIGHT STORES: the setters write one `LightValue`, and this returns a copy with the
+     *   fields its kind does not use written zero and the shadow settings projected (`shadow_bias` / `shadow_strength`
+     *   live in `shadow_settings_`). After it, a frame records from the value and never reads the object again.
      * - `id` is this light's handle, which is what a shadow map's `shadowOf` statement is matched against - the
-     *   value is not dereferenced by its readers. `type` is the single answer to which payload fields are live;
-     *   fields a kind does not use are written zero rather than left at a default.
+     *   value is not dereferenced by its readers. `type` is the single answer to which payload fields are live.
      *
      * @return The light's fields as a value (a copy; no sharing, no lifetime).
      */
@@ -417,21 +414,23 @@ class VN_GRAPHICS_API Light : public Object {
     std::uint64_t revision() const noexcept;
 
   private:
-    LightId         id_{};
-    String          name_;
-    LightType       type_{ LightType::Ambient };
-    bool            enabled_{ true };
-    Colorf          color_{ 1.0f, 1.0f, 1.0f, 1.0f };
-    float           intensity_{ 1.0f };
-    vn::math::Vec3d direction_{ 0.0, 0.0, -1.0 };
-    vn::math::Vec3d position_{ 0.0, 0.0, 0.0 };
-    float           range_{ 0.0f };
-    double          inner_cone_degrees_{ 15.0 };
-    double          outer_cone_degrees_{ 30.0 };
-    bool            cast_shadow_{ false };
-    ShadowSettings  shadow_settings_;
+    /// @brief The default authored light's values (the member initializer of `values_` copies this).
+    ///
+    /// @return The values a freshly constructed light holds: enabled, white, intensity 1, direction (0, 0, -1), cone
+    ///         15 / 30 degrees.
+    static LightValue defaultValue() noexcept;
+
+  private:
+    String         name_;
+    /// The light's values in the frame's own shape: every field a setter writes lives here (its `id` included),
+    /// except the shadow settings - those are kept in `shadow_settings_` and projected by `value()`. The two shadow
+    /// fields this value type carries are overwritten by `value()` and are not read from this member.
+    LightValue     values_{ defaultValue() };
+    /// The shadow-map settings (`LightValue` carries the bias / strength the shading block reads; resolution is the
+    /// map's own, for the builder that creates it).
+    ShadowSettings shadow_settings_;
     /// How many times a setter that feeds `value()` ran (see revision()); `setName` does not count.
-    std::uint64_t   revision_{ 1 };
+    std::uint64_t  revision_{ 1 };
 };
 
 VN_GRAPHICS_NS_END

@@ -182,6 +182,4 @@ class VN_GRAPHICS_API Material : public MaterialValues {
     std::uint64_t revision_ = 0;
 };
 
-using MaterialPtr = sptr<Material>;
-
 VN_GRAPHICS_NS_END

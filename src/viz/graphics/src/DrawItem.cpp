@@ -28,10 +28,9 @@ void applyMaterialSidesTo(RenderState& state, const std::optional<bool>& sides) 
 
 } // namespace
 
-DrawItem::DrawItem(sptr<Geometry> g, MaterialValuesPtr m, const Mat4d& model, std::uint32_t primitive_index)
+DrawItem::DrawItem(sptr<Geometry> g, sptr<MaterialValues> m, const Mat4d& model, std::uint32_t primitive_index)
   : geometry(std::move(g))
-  , description(geometry != nullptr ? geometry->description() : GeometryDescriptionPtr{})
-  , geometry_ref(geometry != nullptr ? contentRefOf(geometry->id(), description != nullptr ? description->revision() : 0U) : ContentRef{})
+  , description(geometry != nullptr ? geometry->description() : sptr<const GeometryDescription>{})
   , primitive_index(primitive_index)
   , material(std::move(m))
   , model_matrix(model)
@@ -60,32 +59,32 @@ void DrawItem::applyMaterialSides() noexcept
     applyMaterialSidesTo(authored_state, material_description->values().double_sided);
 }
 
-MaterialDescriptionPtr DrawItem::materialDescription() const
+sptr<const MaterialDescription> DrawItem::materialDescription() const
 {
     if (material_description != nullptr) {
         return material_description;
     }
     // A HAND-BUILT COMMAND (see setMaterial): the object's own cache answers, once per revision - the named
     // content-side conversion, made by the caller that built the command, never by the recording side.
-    return material != nullptr ? material->description() : MaterialDescriptionPtr{};
+    return material != nullptr ? material->description() : sptr<const MaterialDescription>{};
 }
 
-GeometryDescriptionPtr DrawItem::geometryDescription() const
+sptr<const GeometryDescription> DrawItem::geometryDescription() const
 {
     if (description != nullptr) {
         return description;
     }
     // A hand-built command (see setGeometry): same door, same thread.
-    return geometry != nullptr ? geometry->description() : GeometryDescriptionPtr{};
+    return geometry != nullptr ? geometry->description() : sptr<const GeometryDescription>{};
 }
 
-ShaderProgramDescriptionPtr DrawItem::programDescription() const
+sptr<const ShaderProgramDescription> DrawItem::programDescription() const
 {
     if (program_description != nullptr) {
         return program_description;
     }
     // A hand-built command (see setProgram): same door, same thread.
-    return program != nullptr ? program->description() : ShaderProgramDescriptionPtr{};
+    return program != nullptr ? program->description() : sptr<const ShaderProgramDescription>{};
 }
 
 VN_GRAPHICS_NS_END

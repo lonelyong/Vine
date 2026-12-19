@@ -6,7 +6,6 @@
 #include <variant>
 
 #include <vine/Ptr.hpp>
-#include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/geom/spatial/Ray.hpp>
 #include <vine/math/Matrix4x4.hpp>
@@ -47,9 +46,7 @@ using vn::math::Vec3d;
  *   uses (frustum culling, view-dependent size, CPU-side math) and does NOT predict the picture's clip
  *   space.
  */
-class VN_GRAPHICS_API Camera : public Object {
-    VN_OBJECT_META_DECL;
-
+class VN_GRAPHICS_API Camera {
   public:
     enum class ProjectionType : std::uint8_t
     {
@@ -320,7 +317,5 @@ class VN_GRAPHICS_API Camera : public Object {
     double far_plane_  = 1000.0;
     double aspect_     = 1.0;
 };
-
-using CameraPtr = sptr<Camera>;
 
 VN_GRAPHICS_NS_END

@@ -90,6 +90,12 @@ This design replaces that system with one factory-owned control block and the pu
 - **Why**: the extra handle word pays for arbitrary base-pointer conversion, a stored payload address for correct most-derived destruction and weak `lock()` without compile-time offset assumptions. The design accepts this cost in exchange for removing the base, class-scope allocation and offset-zero constraints; a block-only layout (`D2`) would recover 8 bytes by giving those properties up.
 - **Boundary**: the implementation measures handle size, allocation layout and strong/weak costs in the cost-budget test; a measured hot path that misses its budget is revisited with numbers, not by adding a second handle system (`P9`).
 
+### 2.9 Spelled at the use site, with no per-type alias (G1, G4, G6)
+
+- **What it is**: a public signature spells `sptr<T>`, `sptr<const T>`, `wptr<T>` or `rptr<T>` itself. No `using FooPtr = sptr<Foo>;` shorthand is declared in a public SDK header and no macro replaces the deleted `VN_DEFINE_PTR` generator.
+- **Why**: the template spelling states ownership and constness in the declaration; a per-type alias hides which handle it is (`UserIOPtr` was a `rptr`, `GeometryDescriptionPtr` a `sptr<const ...>`) so a reader had to open the alias to learn the lifetime (`G4`). It was also a second spelling of one type (`G1`), duplicated in every header that only forward-declared the class (`ShaderProgramPtr` lived in four), while a generator macro would hide the declaration from the gates and the reader (`G12`). `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias in a graphics SDK header.
+- **Boundary**: signatures and the public vocabulary; a nested alias inside a `detail` mechanism (`detail::DescriptionCache::Ptr`) is not part of the public surface. Rejected: a macro generating Shared/Weak/Const variants (`D13`) - no consumer for public weak/const aliases (`G8`), and the mainstream practice spells the template directly.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -302,6 +308,7 @@ sptr<T> const_pointer_cast(const sptr<U>& source) noexcept;
 | D10 | Keep the legacy `RefCounted` / `intrusive_ptr` family alongside `sptr` / `wptr` | Two spellings for one ownership concept and two lifetime protocols to maintain; the whole tree migrated and the legacy headers are deleted (`G1`, `G6`, `G14`) | - |
 | D11 | Recover the control block from `this` (`weakThis(T*)`) so a self-keep method needs no signature change | A `T*` cannot prove it names a factory object, so the lookup would turn the raw-pointer spelling into an ownership path and put a non-zero-offset base or plain object outside the contract; the caller's own `self` handle is explicit and total (`G4`, `G11`) | - |
 | D12 | Support arrays, aliasing constructors or a `std::weak_ptr` conversion in the first round | No consumer today; array and aliasing semantics complicate the factory-only contract and would be designed when a consumer exists (`G8`) | - |
+| D13 | Generate per-type pointer aliases (`FooPtr` / `FooSharedPtr` / `FooWeakPtr` / `FooConstPtr`) by macro | A per-type alias hides which handle it is and whether it is const, duplicates across forward-declaration sites, and a weak/const family has no public consumer today (`G1`, `G4`, `G8`, `G12`) | - |
 
 ## 8. Tests and Acceptance
 

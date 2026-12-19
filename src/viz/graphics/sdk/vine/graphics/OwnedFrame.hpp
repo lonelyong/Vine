@@ -46,9 +46,9 @@ struct OwnedDrawPacket {
     /// Fullscreen packet: the target whose colour attachments the program samples (held).
     sptr<RenderTarget> source;
     /// Fullscreen packet: the fragment program to draw the source through, as the value the frame carries (held).
-    ShaderProgramDescriptionPtr program_description;
+    sptr<const ShaderProgramDescription> program_description;
     /// The lights this draw announces, as values, or null for NONE (see DrawPacket::light_values).
-    LightSetPtr light_values;
+    sptr<const LightSet> light_values;
 };
 
 /**
@@ -57,7 +57,7 @@ struct OwnedDrawPacket {
  * @details
  * - Same shape, different ownership: `target` is held rather than borrowed, and the packets are @ref OwnedDrawPacket. Every
  *   other field is the borrowed shape's own value, copied verbatim - the program included, which crosses as a value
- *   (`ShaderProgramDescriptionPtr`) rather than a live object - so a value cannot dangle and no member can be forgotten.
+ *   (`sptr<const ShaderProgramDescription>`) rather than a live object - so a value cannot dangle and no member can be forgotten.
  */
 struct OwnedPassDraw {
     /// The off-screen target this pass draws into (held; null = the presenting surface).
@@ -73,7 +73,7 @@ struct OwnedPassDraw {
     /// Which of a packet's commands this pass records (see PassSelection).
     PassSelection selection{ PassSelection::All };
     /// The program the pass draws all of its content with, as the value the frame carries (held; null = per-geometry programs).
-    ShaderProgramDescriptionPtr program_override_description;
+    sptr<const ShaderProgramDescription> program_override_description;
     /// The draw packets, in the order they happen.
     std::vector<OwnedDrawPacket> packets;
 };

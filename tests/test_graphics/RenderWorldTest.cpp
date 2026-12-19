@@ -36,7 +36,6 @@
 using vn::graphics::Aabbd;
 using vn::graphics::View;
 using vn::graphics::Geometry;
-using vn::graphics::GeometryPtr;
 using vn::graphics::Group;
 using vn::graphics::MatrixTransform;
 using vn::graphics::DrawItem;
@@ -70,7 +69,7 @@ View clipBoxView()
 /**
  * @brief One triangle-list draw, authored directly (positions only, one primitive).
  */
-GeometryPtr triangle()
+sptr<Geometry> triangle()
 {
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.5F, 0.0F, 0.0F), Vec3f(0.0F, 0.5F, 0.0F) });
@@ -146,8 +145,8 @@ struct Assembly {
     sptr<Group>           root;
     sptr<MatrixTransform> arm;
     sptr<MatrixTransform> link;
-    GeometryPtr                    link_geometry;
-    GeometryPtr                    loose_geometry;
+    sptr<Geometry>                 link_geometry;
+    sptr<Geometry>                 loose_geometry;
 };
 
 Assembly makeAssembly()
@@ -388,13 +387,13 @@ TEST(SnapshotTest, AnEditRefoldsEveryDescendantAcrossChunkBoundaries)
     auto arm  = placed(0.0, 0.0, 0.0);
     root->addChild(arm);
 
-    std::vector<GeometryPtr> leaves;
+    std::vector<sptr<Geometry>> leaves;
     for (int index = 0; index < 40; ++index) { // arm + root + 40 leaves: the edited subtree spans more than one chunk
-        GeometryPtr leaf = triangle();
+        sptr<Geometry> leaf = triangle();
         arm->addChild(leaf);
         leaves.push_back(leaf);
     }
-    const GeometryPtr beside = triangle(); // the branch the edit does not touch, sharing the last chunk
+    const sptr<Geometry> beside = triangle(); // the branch the edit does not touch, sharing the last chunk
     root->addChild(beside);
 
     Scene scene;
@@ -432,7 +431,7 @@ TEST(SnapshotTest, AnEditBelowAStateNodeKeepsWhatTheStateNodeContributes)
     auto root = vn::make_shared<Group>();
     auto hud  = vn::make_shared<vn::graphics::StateNode>();
     auto arm  = placed(0.1, 0.0, 0.0);
-    const GeometryPtr leaf = triangle();
+    const sptr<Geometry> leaf = triangle();
 
     vn::graphics::DepthState depth;
     depth.test    = false;
@@ -523,7 +522,7 @@ TEST(DrawListBakeTest, ARefreshFoldsOnlyWhatChanged)
     auto left  = placed(-0.6, 0.0, 0.0);
     auto right = placed(0.6, 0.0, 0.0);
     auto leaf  = vn::make_shared<WorldAnswerLeaf>();
-    const GeometryPtr other = triangle(); // the engine's own leaf: answers in its own frame
+    const sptr<Geometry> other = triangle(); // the engine's own leaf: answers in its own frame
     left->addChild(leaf);
     right->addChild(other);
     root->addChild(left);
@@ -572,7 +571,7 @@ TEST(DrawListBakeTest, ARefreshClassifiesWhatMoved)
     // the line deliberately, not by being forgotten.
     auto              root = vn::make_shared<Group>();
     auto              arm  = placed(0.1, 0.0, 0.0);
-    const GeometryPtr leaf = triangle();
+    const sptr<Geometry> leaf = triangle();
     arm->addChild(leaf);
     root->addChild(arm);
 

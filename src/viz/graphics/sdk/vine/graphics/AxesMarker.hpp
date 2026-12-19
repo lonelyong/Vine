@@ -106,6 +106,6 @@ struct VN_GRAPHICS_API AxesStyle {
  * @return A geometry holding the style's arrows; an empty geometry (no channels, no draw) when the style names no
  *         axis or has a non-positive length.
  */
-[[nodiscard]] VN_GRAPHICS_API GeometryPtr makeAxesMarker(const AxesStyle& style = {});
+[[nodiscard]] VN_GRAPHICS_API sptr<Geometry> makeAxesMarker(const AxesStyle& style = {});
 
 VN_GRAPHICS_NS_END

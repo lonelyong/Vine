@@ -475,7 +475,7 @@ Mat4d AutoTransform::localTransformMatrix() const
     return matrix_;
 }
 
-ViewPlacementPtr AutoTransform::viewPlacement() const
+sptr<const ViewPlacement> AutoTransform::viewPlacement() const
 {
     // THE CACHED VALUE, REBUILT BY recompose() (review 19 Z5): every mutator of a fact this value carries goes through
     // recompose, so an unchanged node answers the SAME object every call - the identity a publication compares to know

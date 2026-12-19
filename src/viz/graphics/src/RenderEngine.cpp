@@ -24,7 +24,6 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-VN_OBJECT_META_IMPL(RenderEngine, vn::Object);
 RenderEngine::RenderEngine()
   : surface_(std::make_unique<detail::SurfaceLedger>(diagnostics_))
   , resources_(std::make_unique<detail::FrameResources>())

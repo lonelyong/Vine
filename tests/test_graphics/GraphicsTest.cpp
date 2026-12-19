@@ -3714,13 +3714,13 @@ TEST(AutoTransformTest, ThePlacementKeepsItsIdentityUntilItsOwnFactsChange)
     EXPECT_EQ(billboard.viewPlacement(), nullptr) << "NoRotation without auto-scale has no per-view placement";
 
     billboard.setAutoRotateMode(AutoTransform::AutoRotateMode::RotateToScreen);
-    const ViewPlacementPtr first = billboard.viewPlacement();
+    const sptr<const ViewPlacement> first = billboard.viewPlacement();
     ASSERT_NE(first, nullptr);
     EXPECT_EQ(billboard.viewPlacement().get(), first.get()) << "an unchanged node rebuilt its placement";
     EXPECT_EQ(billboard.viewPlacement().get(), first.get()) << "and it answers the same object every time, not a copy";
 
     billboard.setPosition(Point3d(1, 0, 0));
-    const ViewPlacementPtr moved = billboard.viewPlacement();
+    const sptr<const ViewPlacement> moved = billboard.viewPlacement();
     ASSERT_NE(moved, nullptr);
     EXPECT_NE(moved.get(), first.get()) << "a moved node kept the previous placement value";
 
@@ -4510,7 +4510,7 @@ class MockBackend : public RenderBackend {
     std::vector<std::size_t> draw_item_counts;
     int                      last_viewport[4] = { 0, 0, 0, 0 };
     // Programs of the commands of the last content draw (per command).
-    std::vector<vn::graphics::ShaderProgramDescriptionPtr> last_programs;
+    std::vector<sptr<const ShaderProgramDescription>> last_programs;
     // Rasterisation mode of the commands of the last content draw (per command).
     std::vector<PolygonMode> last_polygon_modes;
     /// The EFFECTIVE point size of every command, resolved the same way (see last_polygon_modes).
@@ -4582,7 +4582,7 @@ class MockBackend : public RenderBackend {
     std::vector<std::optional<vn::graphics::PolygonMode>> last_commands_authored_polygon_modes;
     int                                                   program_draws       = 0;
     RenderTarget*                                         last_program_source = nullptr;
-    vn::graphics::ShaderProgramDescriptionPtr            last_program;
+    sptr<const ShaderProgramDescription>                  last_program;
     CameraSnapshot                                        last_program_camera{};
     /// What this double reports for RenderDevice::capabilities: off-screen targets TRUE by default, because
     /// the double honours every target it is handed (a pass test is not asking about target support).
@@ -4707,7 +4707,7 @@ class MockBackend : public RenderBackend {
      */
     void consumeCommands(const std::vector<DrawItem>& commands,
                          const CameraSnapshot& camera,
-                         const vn::graphics::ShaderProgramDescriptionPtr& program_override)
+                         const sptr<const ShaderProgramDescription>& program_override)
     {
         ++render_calls;
         last_camera = camera;
@@ -7569,7 +7569,7 @@ TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
 
 TEST(LightTest, ConeAnglesRefuseImpossibleValues)
 {
-    auto spot = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 60.0, 50.0F));
+    auto spot = Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 60.0, 50.0F);
     EXPECT_THROW(spot->setInnerConeAngle(61.0), std::invalid_argument);
     EXPECT_THROW(spot->setInnerConeAngle(-1.0), std::invalid_argument);
     EXPECT_THROW(spot->setOuterConeAngle(91.0), std::invalid_argument);
@@ -8212,8 +8212,8 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     options.content = content;
 
     // ONE map per chain: the first caster is built, the second is what the report is about.
-    auto sun  = LightPtr(Light::createDirectional());
-    auto fill = LightPtr(Light::createDirectional());
+    auto sun  = Light::createDirectional();
+    auto fill = Light::createDirectional();
     sun->setCastShadow(true);
     fill->setCastShadow(true);
     content->addLight(sun);
@@ -8229,7 +8229,7 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     // limit it hit - the difference between "add another pass" and "the ABI has no cube yet".
     reported.clear();
     content->clearLights();
-    auto point = LightPtr(Light::createPoint(Vec3d(0.0, 0.0, 2.0), 10.0F));
+    auto point = Light::createPoint(Vec3d(0.0, 0.0, 2.0), 10.0F);
     point->setCastShadow(true);
     content->addLight(point);
 
@@ -8241,9 +8241,9 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     // Both limits at once are two facts, so two reports: a second caster has no map, and a point has no face.
     reported.clear();
     content->clearLights();
-    auto first       = LightPtr(Light::createDirectional());
-    auto second      = LightPtr(Light::createDirectional());
-    auto point_light = LightPtr(Light::createPoint(Vec3d(0.0, 0.0, 2.0), 10.0F));
+    auto first       = Light::createDirectional();
+    auto second      = Light::createDirectional();
+    auto point_light = Light::createPoint(Vec3d(0.0, 0.0, 2.0), 10.0F);
     first->setCastShadow(true);
     second->setCastShadow(true);
     point_light->setCastShadow(true);
@@ -8771,7 +8771,7 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
-    auto sun = LightPtr(Light::createDirectional(Vec3d(0.0, -1.0, 0.0)));
+    auto sun = Light::createDirectional(Vec3d(0.0, -1.0, 0.0));
     sun->setCastShadow(true);
     sun->setShadowResolution(64);
     content->addLight(sun);
@@ -8862,7 +8862,7 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheForwardPathToo)
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
-    auto sun = LightPtr(Light::createDirectional(Vec3d(0.0, -1.0, 0.0)));
+    auto sun = Light::createDirectional(Vec3d(0.0, -1.0, 0.0));
     sun->setCastShadow(true);
     sun->setShadowResolution(64);
     content->addLight(sun);
@@ -8924,7 +8924,7 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
-    auto spot = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 10.0, 20.0, 50.0F));
+    auto spot = Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 10.0, 20.0, 50.0F);
     spot->setCastShadow(true);
     spot->setShadowResolution(64);
     content->addLight(spot);
@@ -8977,7 +8977,7 @@ TEST(PassChainTest, ASpotWiderThanTheShadowMapStaysLitAndReportsNoShadow)
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    auto spot = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 90.0, 50.0F));
+    auto spot = Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 90.0, 50.0F);
     ASSERT_DOUBLE_EQ(spot->outerConeAngle(), 90.0) << "the light keeps the glTF-legal hemisphere";
     spot->setCastShadow(true);
     spot->setShadowResolution(64);
@@ -9067,7 +9067,7 @@ TEST(PassChainTest, DeferredPresetBuildsGbufferAndLightingPasses)
  */
 TEST(PassChainTest, TheDirectionalShadowCameraFramesTheContentFromTheLightSide)
 {
-    auto sun = LightPtr(Light::createDirectional(vn::math::Vec3d(0.0, 0.0, -1.0)));
+    auto sun = Light::createDirectional(vn::math::Vec3d(0.0, 0.0, -1.0));
     sun->setName(u8"sun");
 
     // A box that is not at the origin: the window has to follow the content, not the world.
@@ -9103,7 +9103,7 @@ TEST(PassChainTest, TheSpotShadowCameraFramesTheConeFromTheLightsPosition)
     // A spot is not a direction: the light camera sits AT the light and its frustum is the cone. The bounds (ten
     // units in front of it) must land inside, and a point well off the cone's axis must land OUTSIDE - the map
     // covers the cone, not the world (outside the cone the light is already at zero strength).
-    auto spot = LightPtr(Light::createSpot(vn::math::Vec3d(0.0, 0.0, 10.0), vn::math::Vec3d(0.0, 0.0, -1.0), 10.0, 20.0, 50.0F));
+    auto spot = Light::createSpot(vn::math::Vec3d(0.0, 0.0, 10.0), vn::math::Vec3d(0.0, 0.0, -1.0), 10.0, 20.0, 50.0F);
     const vn::geom::spatial::Aabb<double> bounds(vn::math::Point3<double>(-1.0, -1.0, -1.0), vn::math::Point3<double>(1.0, 1.0, 1.0));
 
     auto                  camera          = vn::make_shared<Camera>();
@@ -9148,7 +9148,7 @@ TEST(PassChainTest, TheSpotShadowCameraFramesTheConeFromTheLightsPosition)
  */
 TEST(PassChainTest, ASpotAtTheShadowCeilingIsAConeItsShadowCameraCovers)
 {
-    auto spot = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, vn::graphics::kMaxSpotShadowConeDegrees, 50.0F));
+    auto spot = Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, vn::graphics::kMaxSpotShadowConeDegrees, 50.0F);
     ASSERT_DOUBLE_EQ(spot->outerConeAngle(), vn::graphics::kMaxSpotShadowConeDegrees) << "the perspective map covers this cone";
 
     // A receiver just inside the light's OWN cone, ten units in front of it: the edge is at tan(outer) * 10.
@@ -9164,7 +9164,7 @@ TEST(PassChainTest, ASpotAtTheShadowCeilingIsAConeItsShadowCameraCovers)
     EXPECT_LE(std::abs(inside.y), 1.0) << "the widest lit angle lies inside the shadow map";
 
     // A valid glTF cone of 90 degrees stays a light; it is only the single perspective shadow map that cannot cover it.
-    auto wider = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 90.0, 50.0F));
+    auto wider = Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 30.0, 90.0, 50.0F);
     EXPECT_DOUBLE_EQ(wider->outerConeAngle(), vn::graphics::kMaxSpotConeDegrees) << "a hemisphere is a legal light";
     EXPECT_THROW((void)spotShadowMatrix(*wider, bounds, *camera), std::invalid_argument)
         << "one perspective map cannot cover a hemisphere";
@@ -9567,7 +9567,7 @@ TEST(OwnedFrameTest, TheOwnedFrameKeepsWhatItsProducersReleased)
         ShaderStage program_stage;
         program_stage.source = u8"void main() { }";
         program->addStage(program_stage);
-        const ShaderProgramDescriptionPtr program_description = program->description();
+        const sptr<const ShaderProgramDescription> program_description = program->description();
         expected_program_ref    = program_description->ref();
         expected_program_source = program_description->stages().front().source.as_std_str();
 
@@ -10830,11 +10830,11 @@ TEST(AxisGizmoTest, TheMarkerCarriesItsOwnLightRig)
 
     // A marker is shaded by the gizmo's OWN rig, not by the host's scene and not by the backends' flat fallback: an
     // ambient floor plus one directional key light (see AxisGizmo).
-    const std::vector<LightPtr>& lights = gizmo->content()->lights();
+    const std::vector<sptr<Light>>& lights = gizmo->content()->lights();
     ASSERT_EQ(lights.size(), 2u);
-    const auto key_light = std::find_if(lights.begin(), lights.end(), [](const LightPtr& light) { return light->hasDirection(); });
+    const auto key_light = std::find_if(lights.begin(), lights.end(), [](const sptr<Light>& light) { return light->hasDirection(); });
     ASSERT_NE(key_light, lights.end());
-    const auto ambient_light = std::find_if(lights.begin(), lights.end(), [](const LightPtr& light) { return !light->hasDirection(); });
+    const auto ambient_light = std::find_if(lights.begin(), lights.end(), [](const sptr<Light>& light) { return !light->hasDirection(); });
     ASSERT_NE(ambient_light, lights.end());
     EXPECT_GT((*ambient_light)->intensity(), 0.0f) << "an arrow must stay readable where the key light does not reach";
     EXPECT_GT((*key_light)->intensity(), 0.0f);
@@ -12410,7 +12410,7 @@ TEST(NodeTest, ChildrenRefMirrorsChildrenInOrder)
     group->addChild(second);
     group->addChild(first);
 
-    const std::vector<NodePtr>& borrowed = group->children();
+    const std::vector<sptr<Node>>& borrowed = group->children();
     ASSERT_EQ(borrowed.size(), 2u);
     EXPECT_EQ(borrowed[0].get(), second.get()); // insertion order
     EXPECT_EQ(borrowed[1].get(), first.get());
@@ -15816,7 +15816,7 @@ TEST(RenderEngineTest, TwoProducersUnderOneOutputNameAreReportedOnce)
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
-    const auto make_producer = [&camera](const vn::String& name, RenderTargetPtr target) {
+    const auto make_producer = [&camera](const vn::String& name, sptr<RenderTarget> target) {
         PassDesc desc;
         desc.name        = name;
         desc.camera      = camera;
@@ -16288,7 +16288,7 @@ TEST(RenderEngineTest, PublishingANullTargetIsReported)
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    engine->publish(u8"External", RenderTargetPtr(nullptr), engine);
+    engine->publish(u8"External", sptr<RenderTarget>(nullptr), engine);
 
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -16297,10 +16297,10 @@ TEST(RenderEngineTest, PublishingANullTargetIsReported)
 
     // The same call again is the same episode; a real target ends it, so the next failed publish
     // is a new episode.
-    engine->publish(u8"External", RenderTargetPtr(nullptr), engine);
+    engine->publish(u8"External", sptr<RenderTarget>(nullptr), engine);
     EXPECT_EQ(received.size(), 1u);
     engine->publish(u8"External", vn::make_shared<RenderTarget>(), engine);
-    engine->publish(u8"External", RenderTargetPtr(nullptr), engine);
+    engine->publish(u8"External", sptr<RenderTarget>(nullptr), engine);
     EXPECT_EQ(received.size(), 2u);
 }
 
@@ -16327,7 +16327,7 @@ TEST(RenderEngineTest, OneWireIsReportedByOneCheckWhetherDeclaredByNameOrObject)
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
-    const auto make_pass = [&camera](const vn::String& name, RenderTargetPtr target, RenderTargetPtr promise) {
+    const auto make_pass = [&camera](const vn::String& name, sptr<RenderTarget> target, sptr<RenderTarget> promise) {
         PassDesc desc;
         desc.name        = name;
         desc.camera      = camera;
@@ -16493,7 +16493,7 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
 
     // No output NAMES are declared, so the name registry stays silent: the single message can only
     // come from the image declarations (the two rules must not double-report one mistake).
-    const auto make_producer = [&camera, &image](const vn::String& name, RenderTargetPtr target) {
+    const auto make_producer = [&camera, &image](const vn::String& name, sptr<RenderTarget> target) {
         PassDesc desc;
         desc.name        = name;
         desc.camera = camera;

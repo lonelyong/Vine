@@ -136,6 +136,4 @@ class VN_GRAPHICS_API PositionAttitudeTransform : public Group {
     Mat4d   matrix_;
 };
 
-using PositionAttitudeTransformPtr = sptr<PositionAttitudeTransform>;
-
 VN_GRAPHICS_NS_END

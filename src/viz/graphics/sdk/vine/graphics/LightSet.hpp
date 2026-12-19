@@ -1,11 +1,12 @@
 #pragma once
+#include "graphics_global.hpp"
 
 #include <cstddef>
-#include <memory>
 #include <span>
 #include <vector>
 
-#include "graphics_global.hpp"
+#include <vine/Ptr.hpp>
+
 #include "Light.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -20,7 +21,7 @@ VN_GRAPHICS_NS_BEGIN
  *   (`G10`: the allocation count was a function of the PASS count while the light set is a function of the scene,
  *   and the frame pipeline's own rule is zero allocations outside the frame arena). The scene builds this value once
  *   (`Scene::lightSet`), every pass holds the same shared value, and a steady frame copies nothing.
- * - IMMUTABLE AFTER CREATION (`std::shared_ptr<const LightSet>`): a frame that is already described keeps the
+ * - IMMUTABLE AFTER CREATION (`sptr<const LightSet>`): a frame that is already described keeps the
  *   numbers it was lit with while the content thread edits a light - the same rule `DrawPacket::light_values`
  *   and `DrawItem` follow. A new publication/description gets a new set.
  * - `LightValue` carries `id` for the one match that needs it (`RenderTarget::shadowOf` against the announced
@@ -40,7 +41,7 @@ class VN_GRAPHICS_API LightSet final {
      * @param values The lights, in announcement order (a null light already spelled as the default disabled value).
      * @return The immutable set; never null.
      */
-    [[nodiscard]] static std::shared_ptr<const LightSet> create(std::vector<LightValue> values);
+    [[nodiscard]] static sptr<const LightSet> create(std::vector<LightValue> values);
 
     LightSet(const LightSet&)            = delete;
     LightSet& operator=(const LightSet&) = delete;
@@ -68,13 +69,14 @@ class VN_GRAPHICS_API LightSet final {
     bool empty() const noexcept;
 
   private:
+    /// The one factory the private constructor is reachable from (see create).
+    template <typename T, typename... Args>
+    friend sptr<T> vn::make_shared(Args&&... args);
+
     explicit LightSet(std::vector<LightValue> values);
 
   private:
     std::vector<LightValue> values_;
 };
-
-/// @brief The shared handle a frame value carries (see `DrawPacket::light_values`).
-using LightSetPtr = std::shared_ptr<const LightSet>;
 
 VN_GRAPHICS_NS_END

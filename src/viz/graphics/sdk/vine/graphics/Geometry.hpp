@@ -27,7 +27,6 @@
 VN_GRAPHICS_NS_BEGIN
 
 class ShaderProgram;
-using ShaderProgramPtr = sptr<ShaderProgram>;
 
 /**
  * @brief Primitives per leaf the engine builds its own pick trees with.
@@ -389,8 +388,6 @@ class VN_GRAPHICS_API GeometryDescription final {
     std::vector<GeometryChannel> channels_;
     std::vector<Primitive>       primitives_;
 };
-
-using GeometryDescriptionPtr = sptr<const GeometryDescription>;
 
 /**
  * @brief Leaf scene-graph node holding vertex data to render.
@@ -758,7 +755,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @return The default material, or an empty handle when this geometry inherits.
      */
-    MaterialValuesPtr material() const;
+    sptr<MaterialValues> material() const;
 
     /** @brief Sets this geometry's default material (the one primitives without their own use).
      *
@@ -771,13 +768,13 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @param m Material to use as the default, or nullptr to inherit from the nearest StateNode again.
      */
-    void setMaterial(MaterialValuesPtr m);
+    void setMaterial(sptr<MaterialValues> m);
 
     /** @brief Gets this geometry's default program (a primitive's own program overrides it).
      *
      * @return The default program, or an empty handle when this geometry inherits (StateNode, then the pass).
      */
-    ShaderProgramPtr program() const;
+    sptr<ShaderProgram> program() const;
 
     /** @brief Sets this geometry's default program (the one primitives without their own use).
      *
@@ -832,7 +829,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @return The description for the current revision (never null).
      */
-    GeometryDescriptionPtr description() const;
+    sptr<const GeometryDescription> description() const;
 
     /**
      * @brief Gets the description this geometry already published, WITHOUT building one - null when the revision moved
@@ -847,7 +844,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @return The value built for the current revision, or null when the revision moved since it was built.
      */
-    GeometryDescriptionPtr cachedDescription() const noexcept;
+    sptr<const GeometryDescription> cachedDescription() const noexcept;
 
     /** @brief Announces a change to this geometry's SHAPE by reporting the revision.
      *
@@ -1194,8 +1191,8 @@ class VN_GRAPHICS_API Geometry : public Node {
     mutable std::uint64_t triangle_tests_ = 0;
     /// The leaf's default material/program: a primitive's own value overrides it, and a null default
     /// inherits from the nearest StateNode (see Scene.cpp's fold).
-    MaterialValuesPtr  material_;
-    ShaderProgramPtr program_;
+    sptr<MaterialValues> material_;
+    sptr<ShaderProgram>  program_;
     std::uint64_t    revision_                = 0;
     std::uint64_t    ignored_primitive_edits_ = 0;
     // Mutable because boundingBox() is const and the cache is a pure function of the keys above: the
@@ -1210,8 +1207,6 @@ class VN_GRAPHICS_API Geometry : public Node {
     /// act (graphics-threading.md C22).
     mutable detail::DescriptionCache<GeometryDescription> description_;
 };
-
-using GeometryPtr = sptr<Geometry>;
 
 /**
  * @brief Packs a typed Vec3 run into the scalar buffer a geometry attribute reads.
@@ -1268,6 +1263,6 @@ VN_GRAPHICS_API sptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uin
  * @param shape Shape to convert.
  * @return Filled geometry, or null for unsupported shapes or invalid input.
  */
-VN_GRAPHICS_API GeometryPtr geometryFromShape(const vn::models::Shape& shape);
+VN_GRAPHICS_API sptr<Geometry> geometryFromShape(const vn::models::Shape& shape);
 
 VN_GRAPHICS_NS_END

@@ -80,7 +80,7 @@ constexpr std::uint32_t kVec4Components = vn::models::Mesh::kVec4Components;
  * @param mesh Triangle mesh to convert; a mesh that is not valid yields no geometry.
  * @return New geometry holding the mesh's streams, or null when nothing is drawable.
  */
-GeometryPtr geometryFromMesh(const vn::models::TriangleMesh& mesh)
+sptr<Geometry> geometryFromMesh(const vn::models::TriangleMesh& mesh)
 {
     if (!mesh.isValid()) {
         return {};
@@ -122,7 +122,7 @@ GeometryPtr geometryFromMesh(const vn::models::TriangleMesh& mesh)
  * @param mesh Mesh to convert.
  * @return New geometry, or null when the mesh holds nothing drawable.
  */
-GeometryPtr geometryFromShapeMesh(const vn::models::Mesh& mesh)
+sptr<Geometry> geometryFromShapeMesh(const vn::models::Mesh& mesh)
 {
     if (const auto* triangle_mesh = obj_cast<vn::models::TriangleMesh>(&mesh)) {
         return geometryFromMesh(*triangle_mesh);
@@ -130,10 +130,10 @@ GeometryPtr geometryFromShapeMesh(const vn::models::Mesh& mesh)
     // A polygon mesh is triangulated HERE, at the one boundary that hands data to the renderer, so every geometry a
     // draw can see is a triangle mesh; an invalid mesh yields no geometry instead of throwing from the converter.
     if (const auto* quad_mesh = obj_cast<vn::models::QuadMesh>(&mesh)) {
-        return quad_mesh->isValid() ? geometryFromMesh(*quad_mesh->toTriangleMesh()) : GeometryPtr();
+        return quad_mesh->isValid() ? geometryFromMesh(*quad_mesh->toTriangleMesh()) : sptr<Geometry>();
     }
     if (const auto* mixed_mesh = obj_cast<vn::models::MixedMesh>(&mesh)) {
-        return mixed_mesh->isValid() ? geometryFromMesh(*mixed_mesh->toTriangleMesh()) : GeometryPtr();
+        return mixed_mesh->isValid() ? geometryFromMesh(*mixed_mesh->toTriangleMesh()) : sptr<Geometry>();
     }
     return {};
 }
@@ -395,12 +395,12 @@ bool Geometry::clearInstanceTransforms(std::size_t index)
     });
 }
 
-MaterialValuesPtr Geometry::material() const
+sptr<MaterialValues> Geometry::material() const
 {
     return material_;
 }
 
-void Geometry::setMaterial(MaterialValuesPtr m)
+void Geometry::setMaterial(sptr<MaterialValues> m)
 {
     if (material_.get() == m.get()) {
         return; // an assignment that changes nothing must not cost the frame's collection
@@ -411,7 +411,7 @@ void Geometry::setMaterial(MaterialValuesPtr m)
     announceContentChange();
 }
 
-ShaderProgramPtr Geometry::program() const
+sptr<ShaderProgram> Geometry::program() const
 {
     return program_;
 }
@@ -430,7 +430,7 @@ std::uint64_t Geometry::revision() const
     return revision_;
 }
 
-GeometryDescriptionPtr Geometry::description() const
+sptr<const GeometryDescription> Geometry::description() const
 {
     // ONE VALUE PER REVISION, BUILT ONCE (see detail::DescriptionCache): two engines may describe one geometry at the
     // same time and both get the same object, which is what lets a backend key its rows by the value's own identity
@@ -450,7 +450,7 @@ GeometryDescriptionPtr Geometry::description() const
         });
 }
 
-GeometryDescriptionPtr Geometry::cachedDescription() const noexcept
+sptr<const GeometryDescription> Geometry::cachedDescription() const noexcept
 {
     // THE READ-ONLY FACE (see detail::DescriptionCache::peek): the release path names the entry this object already
     // left, which is the cached value - and it must never build the shape the object moved on to, nor replace what the
@@ -742,7 +742,7 @@ sptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uint32_t> indices)
     return vn::make_shared<Buffer<std::uint32_t>>(std::vector<std::uint32_t>(indices.begin(), indices.end()));
 }
 
-GeometryPtr geometryFromShape(const vn::models::Shape& shape)
+sptr<Geometry> geometryFromShape(const vn::models::Shape& shape)
 {
     // A shape that is not a mesh has no vertex data to hand the renderer: an analytic primitive becomes one here through
     // `tessellateSolid`, and the mesh helper triangulates the polygon kinds at this same boundary.
@@ -758,12 +758,12 @@ GeometryPtr geometryFromShape(const vn::models::Shape& shape)
             triangles = vn::geom::spatial::tessellateSolid(solid_shape.solid());
         });
         if (!is_solid) {
-            return GeometryPtr();
+            return sptr<Geometry>();
         }
         const auto mesh = vn::models::meshFromTriangulation(std::move(triangles));
-        return mesh ? geometryFromShapeMesh(*mesh) : GeometryPtr();
+        return mesh ? geometryFromShapeMesh(*mesh) : sptr<Geometry>();
     }
-    return GeometryPtr();
+    return sptr<Geometry>();
 }
 
 VN_GRAPHICS_NS_END

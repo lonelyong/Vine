@@ -428,6 +428,22 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     today. Here the item already existed in the shipped value and was already folded, so making it reachable added no
     mechanism - what it added is the refusal that keeps the one kind which cannot use it from compiling for it.
 
+2.24 **`vn::Object` is the metatype base, so only a type whose runtime type is queried (or that travels as `Object*`) derives it**
+    (`G1` / `G8` / `G12`): the type-descriptor chain (`getType()` / `desc()` / `isKindOf()` / `obj_cast<T>`) and the generic
+    `Object*` channels (`PassChain::addOverlay`, `RenderDevice::releaseContent`, `DocumentManager::open`, `EventBus`) are
+    the whole service `Object` adds; ownership is the `sptr` control block's and needs no base (`base-shared-ownership.md`).
+    In the graphics SDK the `Object` family is therefore exactly the types whose runtime type is queried - the `Node`
+    family (`Group`, `StateNode`, `Geometry`, `AutoTransform`), `MaterialValues`, `Texture`, `ShaderProgram`, the overlays
+    `AxisGizmo` / `FpsOverlay`, and `Scene` (subclassed by `detail::Backdrop` and reached by `dynamic_cast`) - while the
+    closed concrete types with neither a dispatch site nor an `Object*` channel - `Camera`, `Light`, `RenderPass`,
+    `RenderTarget`, `RenderEngine`, `PassChain`, `ImageRef`, `RenderBackend` - derive nothing.
+    Why: `Object` was inherited by every content type by convention, so a reader assumed a `Camera` could be `obj_cast`'d
+    or subclassed and each closed type paid a vtable and a `VN_OBJECT_META_DECL`/`IMPL` pair for a question nobody asks.
+    The base is a contract, not a badge (`G12`); a class that becomes dispatchable or crosses an `Object*` channel adds it
+    back in the batch that adds the consumer (`../decisions/ADR-2026-12-19-what-derives-object.md`).
+    Boundary: virtual dispatch alone does not call for `Object` - `CameraManipulator`, `PresentTarget`,
+    `RenderFrameExecutor` and `RenderBackendFactory` stay plain polymorphic classes.
+
 ## 3. Features
 
 ### 3.1 Device, window, area, view, engine
@@ -540,7 +556,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 
 | Interface | Purpose |
 |---|---|
-| `SceneView::setEngine()` / `setScene()` / `setCamera()` | Binding; `setScene()` answers `SceneBindOutcome` and commits only after its chain re-binds (2.7) |
+| `SceneView::setEngine()` / `setScene()` / `camera()` | Binding and the view's own camera handle; `setScene()` answers `SceneBindOutcome` and commits only after its chain re-binds (2.7) |
 | `SceneView::setChain()` / `chain()` | Adopt the recipe |
 | `SceneView::presentingPass()` | Forward the surface's question |
 | `SceneView::resize()` / `addSurfaceResizeHandler()` | Follow the size |

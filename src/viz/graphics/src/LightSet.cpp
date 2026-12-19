@@ -9,11 +9,11 @@ LightSet::LightSet(std::vector<LightValue> values)
 {
 }
 
-std::shared_ptr<const LightSet> LightSet::create(std::vector<LightValue> values)
+sptr<const LightSet> LightSet::create(std::vector<LightValue> values)
 {
-    // `make_shared` cannot see the private constructor, and the allocation is the point of this type: one block for
-    // the control record and the set, made here and never again for this publication.
-    return std::shared_ptr<const LightSet>(new LightSet(std::move(values)));
+    // One block for the control record and the set, made here and never again for this publication (the friend
+    // declaration in the class lets `vn::make_shared` reach the private constructor).
+    return vn::make_shared<LightSet>(std::move(values));
 }
 
 std::span<const LightValue> LightSet::values() const noexcept

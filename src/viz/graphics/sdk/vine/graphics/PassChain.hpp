@@ -140,7 +140,7 @@ struct VN_GRAPHICS_API ChainOutcome {
  *   here. The name follows the FrameGraph / RDG sense: a compiled chain of passes (the industry term, not
  *   the retired backend type).
  */
-class VN_GRAPHICS_API PassChain : public Object {
+class VN_GRAPHICS_API PassChain {
   public:
     /** @brief Constructs an empty chain that registers its passes through @p registry and reports through @p diagnostics.
      *

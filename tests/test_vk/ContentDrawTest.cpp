@@ -1857,7 +1857,7 @@ TEST(VkContentDrawTest, AMirroredPlacementIsLitAsItsUnmirroredTwin)
     light->setColor(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     light->setIntensity(1.0F);
     std::vector<LightValue>         lights{ light->value() };
-    const vn::graphics::LightSetPtr light_set = vn::graphics::LightSet::create(std::move(lights));
+    const vn::sptr<const vn::graphics::LightSet> light_set = vn::graphics::LightSet::create(std::move(lights));
 
     const auto render = [&](const sptr<Geometry>& shape, const vn::math::Mat4d& model) {
         DrawItem draw_item(shape, white, model);

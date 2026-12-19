@@ -6,7 +6,8 @@
 
 ## 1. Layering and one frame
 
-- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `VN_RENDER_BACKEND_ABI_VERSION` is 33u; appfw plugin ABI is 42u.
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `VN_RENDER_BACKEND_ABI_VERSION` is 36u; appfw plugin ABI is 42u.
+- **No per-type pointer aliases (2026-12-19)**: every `XxxPtr` alias in the graphics SDK headers and appfw `UserIOPtr` is removed, as is the dead `VN_DEFINE_PTR` macro in `core_global.hpp`; public signatures spell `sptr<T>` / `sptr<const T>` / `rptr<T>` directly. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - `RenderEngine`: lifetime / `frame()` / device borrowing / size / capabilities and reports; the three facades are `PassRegistry`, `OutputRegistry`, `DiagnosticsRoute`.
 - **The host reads memory through two values (2026-11-23)**: `Features::MemoryUsage` says the device reports what its pool holds, and `FrameReport::memory`
@@ -34,7 +35,7 @@
 - **Chunk sharing and the publication cache are the publisher's**: `ScenePublisher::publication_cache_` holds the last snapshot; `SceneBake` is only the row table (+ `nodes` / `node_epochs` / `next_serial`).
 - **A layout step is a creator callback** (`SceneView::addSurfaceLayout`): the view runs one only while it is alive and only from a geometry event (a resize, the adoption of a chain, presentation on a sized area). Dropping a chain applies nothing and `~SceneView` runs none - a view is destroyed inside its creator's teardown, so a step that named that creator would be called on a half-destroyed object (`.ai/bugs/graphics-layout-step-runs-in-view-destruction.md`).
 - **The frame result is a value**: `RenderEngine::frameResult()` → `FrameResult{frame, present, query{snapshot, view}, passes, draws, diagnostics}`, written once when the frame is answered (`frame_result_mutex_`); `query.view` is a `View` value (camera snapshot + device pixel area + layer mask), and `presentedCamera()` is its camera half. The `poses` half waits for F10.
-- Type tests on the `Object`-derived nodes / passes / geometry use `obj_cast<T>` (core's meta-type chain), never `dynamic_cast`; `CameraManipulator` and other non-`Object` types are the exceptions.
+- Type tests on the `Object`-derived types (`Node` family, `MaterialValues`, `Texture`, `ShaderProgram`, `Geometry`, `AxisGizmo` / `FpsOverlay`, and `Scene`) use `obj_cast<T>` (core's meta-type chain), never `dynamic_cast`; closed authoring types (`Camera`, `Light`, `RenderPass`, `RenderTarget`, `RenderEngine`, `PassChain`, `ImageRef`, `RenderBackend`) do not derive `Object` (`graphics-architecture.md` 2.24), and `CameraManipulator` / `PresentTarget` / `RenderFrameExecutor` stay plain polymorphic classes.
 - `PassChain`: the chain a host composes - its passes, named targets, overlays and the scenes it publishes; the
   destructor hands its passes back to the engine (or to the scope its constructor named), and `SceneView::setChain`
   adopts it. The built-in pictures are `BuiltinPipeline::build(engine, BuiltinPipelineDesc[, owner])`.

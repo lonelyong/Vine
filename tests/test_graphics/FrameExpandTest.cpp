@@ -27,7 +27,7 @@ using vn::graphics::CameraSnapshot;
 using vn::graphics::View;
 using vn::graphics::DrawPacket;
 using vn::graphics::FrameDescription;
-using vn::graphics::GeometryPtr;
+using vn::graphics::Geometry;
 using vn::graphics::Group;
 using vn::graphics::MatrixTransform;
 using vn::graphics::PassDraw;
@@ -97,7 +97,7 @@ View theView()
 /**
  * @brief A triangle-list leaf at @p x (one primitive, positions only).
  */
-GeometryPtr triangleAt(double x)
+sptr<Geometry> triangleAt(double x)
 {
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(static_cast<float>(x), 0.0F, 0.0F),

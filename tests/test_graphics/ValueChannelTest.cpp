@@ -9,8 +9,8 @@
  *   * frame N must keep the values it was described with (program revision, material colour, light colour), and
  *   * frame N+1 - published and described after the edit - must see the new ones.
  *
- * The gates are `program_description` / `material_description` / `material_ref` on the collected command, and
- * `DrawPacket::light_values`. A recorder that re-read a live object would pass the "N+1 sees the new values" half
+ * The gates are `program_description` / `material_description` (whose `ref()` names the material) on the collected
+ * command, and `DrawPacket::light_values`. A recorder that re-read a live object would pass the "N+1 sees the new values" half
  * and fail the "N stayed the same" half; under ThreadSanitizer it would also report the race this case makes real.
  */
 
@@ -162,10 +162,10 @@ TEST(ValueChannelTest, AFrameInFlightKeepsItsValuesWhileTheContentIsEdited)
     // binds, expands and captures what the frame carries.
     std::promise<void>              ready;
     std::promise<void>              go;
-    vn::graphics::ShaderProgramDescriptionPtr captured_program;
-    vn::graphics::MaterialDescriptionPtr      captured_material;
-    vn::graphics::ContentRef                  captured_material_ref;
-    vn::graphics::LightSetPtr                 captured_lights;
+    vn::sptr<const vn::graphics::ShaderProgramDescription> captured_program;
+    vn::sptr<const vn::graphics::MaterialDescription>      captured_material;
+    vn::graphics::ContentRef                               captured_material_ref;
+    vn::sptr<const vn::graphics::LightSet>                 captured_lights;
 
     std::thread engine_thread([&] {
         ready.set_value();
@@ -177,7 +177,9 @@ TEST(ValueChannelTest, AFrameInFlightKeepsItsValuesWhileTheContentIsEdited)
         ASSERT_EQ(commands.size(), 1U);
         captured_program      = commands.front().program_description;
         captured_material     = commands.front().material_description;
-        captured_material_ref = commands.front().material_ref;
+        captured_material_ref = commands.front().material_description != nullptr
+                                    ? commands.front().material_description->ref()
+                                    : vn::graphics::ContentRef{};
         if (!frame.passes.empty() && frame.passes.front().draw.has_value() && !frame.passes.front().draw->packets.empty()) {
             captured_lights = frame.passes.front().draw->packets.front().light_values;
         }
@@ -202,6 +204,7 @@ TEST(ValueChannelTest, AFrameInFlightKeepsItsValuesWhileTheContentIsEdited)
     ASSERT_NE(captured_material, nullptr);
     EXPECT_EQ(captured_material->values().base_color, (Colorf{ 0.9F, 0.1F, 0.1F, 1.0F })) << "frame N keeps its material values";
     EXPECT_EQ(captured_material_ref.revision, material_revision_v1);
+    EXPECT_EQ(captured_material_ref.id, material->id().handle()) << "the value names the material it describes";
     ASSERT_TRUE(captured_lights != nullptr);
     ASSERT_EQ(captured_lights->size(), 1U);
     EXPECT_EQ(captured_lights->values().front().color, (Colorf{ 0.5F, 0.5F, 1.0F, 1.0F })) << "frame N keeps the light it was lit with";
@@ -257,8 +260,8 @@ TEST(ValueChannelTest, EveryPassOfOneFrameHoldsTheSameLightSetUntilALightMoves)
 
     const FrameDescription a = describedFrame(first, scene, store);
     const FrameDescription b = describedFrame(second, scene, store);
-    const vn::graphics::LightSetPtr& lights_a = a.passes.front().draw->packets.front().light_values;
-    const vn::graphics::LightSetPtr& lights_b = b.passes.front().draw->packets.front().light_values;
+    const vn::sptr<const vn::graphics::LightSet>& lights_a = a.passes.front().draw->packets.front().light_values;
+    const vn::sptr<const vn::graphics::LightSet>& lights_b = b.passes.front().draw->packets.front().light_values;
     ASSERT_NE(lights_a, nullptr);
     ASSERT_NE(lights_b, nullptr);
     EXPECT_EQ(lights_a, lights_b) << "two passes of one scene copied the light set twice";
@@ -271,7 +274,7 @@ TEST(ValueChannelTest, EveryPassOfOneFrameHoldsTheSameLightSetUntilALightMoves)
     // announces nothing on the graph), so an edit reaches the next description exactly as it reached the live vector.
     light->setColor(Colorf{ 1.0F, 0.7F, 0.2F, 1.0F });
     const FrameDescription edited = describedFrame(first, scene, store);
-    const vn::graphics::LightSetPtr& lights_edited = edited.passes.front().draw->packets.front().light_values;
+    const vn::sptr<const vn::graphics::LightSet>& lights_edited = edited.passes.front().draw->packets.front().light_values;
     ASSERT_NE(lights_edited, nullptr);
     EXPECT_NE(lights_edited, lights_a) << "the edit reused the old set";
     ASSERT_EQ(lights_edited->size(), 1U);

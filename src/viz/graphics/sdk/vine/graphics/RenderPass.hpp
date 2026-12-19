@@ -6,7 +6,6 @@
 #include <vector>
 
 #include <vine/Colorf.hpp>
-#include <vine/Object.hpp>
 #include <vine/Ptr.hpp>
 
 #include "DepthPolicy.hpp"
@@ -28,8 +27,6 @@ class RenderBackend;
 class RenderTarget;
 class Scene;
 class ShaderProgram;
-
-using ShaderProgramPtr = sptr<ShaderProgram>;
 
 namespace detail
 {
@@ -59,15 +56,14 @@ struct PassNode;
  *   policy), NOT a Vulkan render pass. Several passes targeting one framebuffer are recorded into one backend render
  *   pass; the backend owns that distinction.
  */
-class VN_GRAPHICS_API RenderPass final : public Object {
-    VN_OBJECT_META_DECL;
+class VN_GRAPHICS_API RenderPass final {
 
   public:
     /**
      * @brief Constructs an empty Scene-kind pass (a declaration adopted through the engine sets its kind).
      */
     RenderPass();
-    ~RenderPass() override;
+    ~RenderPass();
 
   public:
     /**
@@ -561,8 +557,6 @@ class VN_GRAPHICS_API RenderPass final : public Object {
     /// pass / an unresolved input. EXECUTION STATE beside the declaration: cleared when the declaration changes.
     rptr<RenderTarget> source_ = nullptr;
 };
-
-using RenderPassPtr = sptr<RenderPass>;
 
 namespace detail
 {

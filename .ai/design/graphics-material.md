@@ -47,7 +47,7 @@ PBR at the import boundary by a fixed table, and the engine has one semantics in
 
 2.2 **Asset and instance are two types** (`G1` `G4`): `Material` is the asset — shareable, editable, a change propagates to every instance
 that does not override it; `MaterialInstance` references an asset and overrides only the items it changes. They share the base class `MaterialValues`,
-and `DrawItem` / `Geometry` / `Primitive` / `StateNode` hold a `MaterialValuesPtr`, so "what can shade one draw" is one type. "One class + an optional parent" (D2) is rejected: it makes "does changing the asset affect whom" runtime data instead of a type.
+and `DrawItem` / `Geometry` / `Primitive` / `StateNode` hold an `sptr<MaterialValues>`, so "what can shade one draw" is one type. "One class + an optional parent" (D2) is rejected: it makes "does changing the asset affect whom" runtime data instead of a type.
 
 2.3 **Overrides are sparse and explicit** (`G4` `G8`): every item of an instance is optional, `clearOverride(x)` restores inheritance; the resolution result
 is cached in the instance, keyed by (parent revision, own revision). Resolve once, read many times, an overridden item is not copied.
@@ -262,7 +262,7 @@ row (`params2`); two-sidedness is a render-state fact and is not packed into the
 | `MaterialInstance::setNormalScale` / `setOcclusionStrength` / `setDoubleSided` | Sparse overrides of the same items (`MaterialItem::NormalScale` / `OcclusionStrength` / `DoubleSided`) |
 | `MaterialInstance::parent()` / `overrideMask()` / `clearOverride(item)` | Sparse override |
 | `MaterialValues::revision()` / `name()` / `resolved()` | The asset's own revision; an instance's composite revision and resolved values |
-| `MaterialValuesPtr` | The unified type held by `DrawItem` / `Geometry` / `Primitive` / `StateNode` |
+| `sptr<MaterialValues>` | The unified type held by `DrawItem` / `Geometry` / `Primitive` / `StateNode` |
 
 ### 4.2 Shading side
 
@@ -347,7 +347,7 @@ row (`params2`); two-sidedness is a render-state fact and is not packed into the
 ### 9.1 Current status
 
 **All features F1–F12 have landed**: `Material` / `MaterialInstance` share `MaterialValues` and `MaterialParameters`, every holder uses
-`MaterialValuesPtr`; the material block is 80 B (five rows: `base_color`, `emissive`, `params`, `params2`, `flags`) and the
+`sptr<MaterialValues>`; the material block is 80 B (five rows: `base_color`, `emissive`, `params`, `params2`, `flags`) and the
 content-set bindings are unchanged (material 0 / slots 1–5 / lights 6 / shadow 7–8, `VN_TEXTURED` one bit), shading is
 GGX / Smith / Schlick (`vine_brdf.glsl`), and forward and deferred reconstruct the same set of surfaces from their own inputs
 and then call the same function. All three alpha branches are in the shading: Opaque ignores material alpha, Mask clips by
@@ -366,7 +366,7 @@ two-sided statement resolves into the draw's cull state unless a StateNode state
 ### 9.3 Compatibility / migration
 
 - `setDiffuse` → `setBaseColor`, `setAmbient` / `setSpecular` / `setShininess` deleted; `setTexture(t)` → `setTexture(TextureSlot::BaseColor, t, {})`, `texture()` → `texture(slot)`.
-- `MaterialPtr` becomes `MaterialValuesPtr` at every holder (already landed: `DrawItem` / `Geometry` / `Primitive` / `StateNode`
+- `MaterialPtr` was replaced by `sptr<MaterialValues>` at every holder (already landed: `DrawItem` / `Geometry` / `Primitive` / `StateNode`
   and `effectiveMaterial`); the `vn::geometry` side is unchanged. An instance uses `MaterialInstance(parent)` + `setX` / `clearOverride`.
 
 ## 10. References

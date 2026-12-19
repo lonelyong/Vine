@@ -26,7 +26,7 @@ using vn::math::Mat4d;
  */
 struct VN_GRAPHICS_API DrawItem {
     /** Leaf geometry to render. */
-    GeometryPtr geometry;
+    sptr<Geometry> geometry;
 
     /** The node identity this command mirrors (see Node::id): what a backend keys its facts by.
      *
@@ -51,28 +51,18 @@ struct VN_GRAPHICS_API DrawItem {
      *   `.ai/design/graphics-threading.md`).
      * - It is the SAME object for every draw and every frame of one geometry revision (`Geometry::description()` is
      *   cached by revision), which is what lets the backend keep one row per geometry instead of rebuilding per frame.
+     * - IT CARRIES ITS OWN IDENTITY: `description->ref()` is the geometry's id and revision (see ContentId.hpp), so
+     *   the fact tables key a row by it without a second field travelling beside it.
      * - `geometry` above stays the content-side identity (naming, pick results, keeping the object alive); null only for
      *   a command a host built without one, which a backend then reports as a miss rather than reading live content.
      */
-    GeometryDescriptionPtr description;
-
-    /**
-     * @brief The shape's identity AND revision as one ref (see ContentId.hpp).
-     *
-     * @details
-     * - THE PLAN'S KEY FOR THIS DRAW'S FACTS. A frame in flight must be answered with the row the content published for
-     *   it, so the revision travels with the identity; both come from @ref description (the shape this command was
-     *   built with), which is why the two cannot disagree.
-     * - A hand-built command gets it from the constructor's own conversion; a command a scene row produced carries
-     *   the row's identity (the node id), which is the identity such a command means.
-     */
-    ContentRef geometry_ref;
+    sptr<const GeometryDescription> description;
 
     /** Which of the geometry's primitives this command draws (its index, see Geometry::primitive). */
     std::uint32_t primitive_index{ 0 };
 
     /** Material to use (an asset, or an instance over one - see MaterialValues). */
-    MaterialValuesPtr material;
+    sptr<MaterialValues> material;
 
     /**
      * @brief The material's values at the revision this frame crosses with, or null when nobody published them.
@@ -86,28 +76,18 @@ struct VN_GRAPHICS_API DrawItem {
      * - Null means the host built this command by hand and never published the material; a backend then falls back to
      *   reading the object, and the host owns the rule that the object is not edited while a frame records (the same
      *   door every other hand-built command uses).
+     * - IT CARRIES ITS OWN IDENTITY: `material_description->ref()` is the material's id and revision (see ContentId.hpp),
+     *   so the fact tables key a row by it without a second field travelling beside it.
      * - `material` above stays the identity (naming, keeping the object alive).
      */
-    MaterialDescriptionPtr material_description;
-
-    /**
-     * @brief The material's identity AND revision as one ref (see ContentId.hpp).
-     *
-     * @details
-     * - THE VALUE DOES NOT NAME ITSELF (`MaterialDescription` carries the revision, not the id), so the pair travels
-     *   here: a recorder keys its material table by this ref without reading the live material, and a frame in flight
-     *   keeps the values it recorded even after the material moved on.
-     * - Empty when the command names no material (the backend's default entry answers) or when nobody took the
-     *   values (a hand-built command a caller is still free to enrich).
-     */
-    ContentRef material_ref;
+    sptr<const MaterialDescription> material_description;
 
     /** Effective shader program (leaf/StateNode resolution), null = default.
      *
      * @note A backend that supports user programs compiles/uses this instead of the built-in program; backends
      *       without user-program support ignore it.
      */
-    ShaderProgramPtr program;
+    sptr<ShaderProgram> program;
 
     /**
      * @brief The program's text as an immutable value (see ShaderProgramDescription), or null for "the frame's
@@ -120,7 +100,7 @@ struct VN_GRAPHICS_API DrawItem {
      * - A command a scene row produced carries the row's resolved program value; a hand-built command falls back to
      *   the object's own cached conversion, the same door `geometryDescription()` opens for the content side.
      */
-    ShaderProgramDescriptionPtr program_description;
+    sptr<const ShaderProgramDescription> program_description;
 
     /** World-space model matrix. */
     Mat4d model_matrix;
@@ -243,7 +223,7 @@ struct VN_GRAPHICS_API DrawItem {
      * @param model         World-space model matrix.
      * @param primitive_index Which of @p g's primitives this command draws.
      */
-    DrawItem(sptr<Geometry> g, MaterialValuesPtr m, const Mat4d& model, std::uint32_t primitive_index = 0);
+    DrawItem(sptr<Geometry> g, sptr<MaterialValues> m, const Mat4d& model, std::uint32_t primitive_index = 0);
 
     /** @brief Gets the primitive this command draws (null when the geometry no longer has it).
      *
@@ -269,7 +249,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return The description, or null for a command that names no geometry at all.
      */
-    GeometryDescriptionPtr geometryDescription() const;
+    sptr<const GeometryDescription> geometryDescription() const;
 
     /**
      * @brief Gets the material's values: the published ones, or a hand-built command's cached conversion.
@@ -282,7 +262,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return The values; null when the command names no material.
      */
-    MaterialDescriptionPtr materialDescription() const;
+    sptr<const MaterialDescription> materialDescription() const;
 
     /**
      * @brief Gets the program's text: the published one, or a hand-built command's cached conversion.
@@ -293,7 +273,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return The text; null when the command names no program (the frame's default answers).
      */
-    ShaderProgramDescriptionPtr programDescription() const;
+    sptr<const ShaderProgramDescription> programDescription() const;
 
 };
 

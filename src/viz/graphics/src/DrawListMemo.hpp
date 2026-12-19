@@ -24,7 +24,7 @@ namespace detail
  *   invisible: the picture would be right and one of the two would simply do more work (G1/G5).
  * - THE KEY IS THE VIEW'S CAMERA VALUE, NOT THE CAMERA. Two passes that state the same camera share an entry by
  *   construction, a camera edited between two passes misses (and gets a fresh collection), and nothing is assumed about
- *   the camera's lifetime - a camera may be a stack object (see RenderPass::setCamera), so an owning key would be wrong
+ *   the camera's lifetime - a camera is an authoring object held by the view or a pass, so an owning key would be wrong
  *   and a bare address key could not notice an edit in place.
  * - WHY THE WHOLE VALUE AND NOT A PRODUCT OF IT (`G1` / `G4` / `G12`). The collection reads the projection, the view,
  *   the eye and the up; a key built from `projection * view` plus the eye omitted the view and the up, so two views

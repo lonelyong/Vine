@@ -33,7 +33,7 @@ VN_GRAPHICS_NS_BEGIN
  */
 struct VN_GRAPHICS_API SceneBuild {
     /// The model's root as a scene node, or null when the model has no nodes (nothing to draw).
-    NodePtr root;
+    sptr<Node> root;
     /**
      * The scene node built for every model node, by MODEL node index: `nodes[i]` is null when node `i` was
      * skipped (a reference outside the table, or the second visit of a cycle) or is not reachable from the root.
@@ -44,7 +44,7 @@ struct VN_GRAPHICS_API SceneBuild {
      * - The pointers are owned here (they keep the subtree alive after the caller drops `root`), so a holder of
      *   this value must drop it with the scene it names - the view does, on every rebuild.
      */
-    std::vector<NodePtr> nodes;
+    std::vector<sptr<Node>> nodes;
     /**
      * The model address of every geometry leaf, in creation order: which model node and which mesh entry
      * the leaf was built from.

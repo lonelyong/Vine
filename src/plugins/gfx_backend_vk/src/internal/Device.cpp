@@ -763,7 +763,7 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
     /// Guards `answered_books`; the frame thread writes it once per frame, any host thread reads it.
     mutable std::mutex books_mutex{};
     /// The program content without one of its own is drawn with, taken as a VALUE when it was announced.
-    vn::graphics::ShaderProgramDescriptionPtr default_program{};
+    vn::sptr<const vn::graphics::ShaderProgramDescription> default_program{};
     /// Guards `default_program`: a host may announce a program while this driver's frame reads it (S6c-2).
     mutable std::mutex program_mutex{};
     ///
@@ -1450,7 +1450,7 @@ void Device::FrameDriver::setDefaultContentProgram(vn::sptr<const vn::graphics::
     // THE VALUE, NOT THE OBJECT: what a frame records is the text that was current when the host announced it, so a
     // later edit of the program cannot change a frame that is already described.
     const std::lock_guard<std::mutex> program_held(program_mutex);
-    default_program = program != nullptr ? program->description() : vn::graphics::ShaderProgramDescriptionPtr{};
+    default_program = program != nullptr ? program->description() : vn::sptr<const vn::graphics::ShaderProgramDescription>{};
 }
 
 Device::FrameDriver::CreateRefusal Device::FrameDriver::create() noexcept
@@ -1939,7 +1939,7 @@ void Device::FrameDriver::resolveFrameHead(FrameHead& head, ContentCaches::Frame
     const ContentCaches::Lock cache_lock = owner.caches.lock();
     // THE DEFAULT PROGRAM IS A VALUE FOR THIS RESOLUTION (see program_mutex): a host may announce another one while
     // this runs, and a head that read the field twice could compile two variants of one answer.
-    vn::graphics::ShaderProgramDescriptionPtr head_program;
+    vn::sptr<const vn::graphics::ShaderProgramDescription> head_program;
     {
         const std::lock_guard<std::mutex> program_held(program_mutex);
         head_program = default_program;
@@ -4355,7 +4355,7 @@ bool Device::releaseContent(vn::rptr<const vn::Object> content)
         // a cache slot replaced under the reader's feet. A revision nobody has described has nothing resident, so null is
         // the truthful answer here; a SUPERSEDED revision stays until the value that keys it ends, which is the frame-end
         // sweep's (see sweepUnheldGeometries).
-        const vn::graphics::GeometryDescriptionPtr description = geometry->cachedDescription();
+        const vn::sptr<const vn::graphics::GeometryDescription> description = geometry->cachedDescription();
         const std::size_t dropped = description != nullptr ? impl->caches.releaseGeometry(description) : 0U;
         if (dropped > 0U) {
             ++impl->released_nodes;
@@ -4365,7 +4365,7 @@ bool Device::releaseContent(vn::rptr<const vn::Object> content)
     if (const auto* program = vn::obj_cast<const vn::graphics::ShaderProgram>(content)) {
         // THE SAME READ (`F5`): the compiled halves of the revision nobody can name any more end at the frame end that
         // finds the text ended, not here.
-        const vn::graphics::ShaderProgramDescriptionPtr description = program->cachedDescription();
+        const vn::sptr<const vn::graphics::ShaderProgramDescription> description = program->cachedDescription();
         const std::size_t dropped = description != nullptr ? impl->caches.releaseProgram(description) : 0U;
         if (dropped > 0U) {
             ++impl->released_nodes;

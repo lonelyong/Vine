@@ -489,6 +489,4 @@ class VN_APPFW_API UserIO : public Object {
     rptr<CommandManager> command_manager_{ nullptr };
 };
 
-using UserIOPtr = rptr<UserIO>;
-
 VN_APPFW_NS_END

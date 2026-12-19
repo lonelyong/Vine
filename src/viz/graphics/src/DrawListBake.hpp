@@ -46,15 +46,15 @@ namespace detail
  *   change test needs (see RowRefresh).
  */
 struct ResolvedDraw {
-    std::uint32_t      primitive_index{ 0 };                 ///< Which primitive of the geometry this draw is.
-    MaterialValuesPtr    material{};                           ///< Resolved: primitive, else geometry, else inherited.
+    std::uint32_t        primitive_index{ 0 };                 ///< Which primitive of the geometry this draw is.
+    sptr<MaterialValues> material{};                           ///< Resolved: primitive, else geometry, else inherited.
     /// The same material's values as a value (see MaterialValues::description), taken where the values were read: what
     /// a command hands a backend, so recording never reads the live material.
-    MaterialDescriptionPtr material_description{};
-    ShaderProgramPtr   program{};                            ///< Resolved the same way.
+    sptr<const MaterialDescription> material_description{};
+    sptr<ShaderProgram>  program{};                            ///< Resolved the same way.
     /// The same program's text as a value (see ShaderProgramDescription), taken where the values were read: what a
     /// command hands a backend, so recording never reads the live program.
-    ShaderProgramDescriptionPtr program_description{};
+    sptr<const ShaderProgramDescription> program_description{};
     BufferSlice<float> instance_transforms{};                ///< Null for a non-instanced draw.
     std::uint32_t      first_instance{ 0 };
     std::uint32_t      instance_count{ 0 };                  ///< 0 for a plain draw (see DrawItem).
@@ -89,13 +89,13 @@ struct ResolvedRow {
     std::uint32_t layers{ kDefaultLayer };
     std::int32_t draw_order{ 0 };
     RenderState state{};
-    MaterialValuesPtr material{};
+    sptr<MaterialValues> material{};
     /// The resolved material's values (see `material`): from the row that owned it, by pointer copy - a material EDIT
     /// is a new value at the next publish, never a live re-read in the middle of a frame.
-    MaterialDescriptionPtr material_description{};
-    ShaderProgramPtr program{};
+    sptr<const MaterialDescription> material_description{};
+    sptr<ShaderProgram> program{};
     /// The resolved program's text as a value (see `program`), copied for the same reason the material's values are.
-    ShaderProgramDescriptionPtr program_description{};
+    sptr<const ShaderProgramDescription> program_description{};
     /// This subtree's box in this row's OWN frame (the frame `local` consumes): a leaf's own bounds, or the union of
     /// its children's boxes placed by their `local`. For a per-view row it does NOT cover the orientations the
     /// placement may choose - that bound is in the PARENT frame, see world_box.
@@ -183,7 +183,7 @@ struct RowOwn {
         /// review 19 `Z5`): an unchanged node answers the same object (see Node::viewPlacement), so two rows comparing
         /// equal here would read the same placement from the select - which the fold's own answer cannot say, because
         /// two placements can fold to the same box.
-        ViewPlacementPtr placement{};
+        sptr<const ViewPlacement> placement{};
 
         bool operator==(const Fold& other) const = default;
     };
@@ -197,14 +197,14 @@ struct RowOwn {
         /// The render state this node contributes; merged into the inherited one when `owns_state`.
         RenderState state{};
         /// The material this node names, or null when it names none (its draws inherit).
-        MaterialValuesPtr material{};
+        sptr<MaterialValues> material{};
         /// The material's values, taken with it: a material edit is a new value at the next publish, never a live
         /// re-read in the middle of a frame.
-        MaterialDescriptionPtr material_description{};
+        sptr<const MaterialDescription> material_description{};
         /// The program this node names, or null when it names none (its draws inherit).
-        ShaderProgramPtr program{};
+        sptr<ShaderProgram> program{};
         /// The program's text, taken with it for the same reason the material's values are.
-        ShaderProgramDescriptionPtr program_description{};
+        sptr<const ShaderProgramDescription> program_description{};
         /// The leaf's own bound as the NODE states it, in the leaf's OWN frame, when it can answer there.
         std::optional<Aabbd> local_box{};
         /// The leaf's own bound as the NODE states it, in WORLD space, for the leaves that cannot state one in their
@@ -216,10 +216,10 @@ struct RowOwn {
         std::optional<Aabbd> world_box{};
         /// The node states no box that can be trusted: the fold marks this subtree (and every ancestor) unbounded.
         bool unbounded{ false };
-        GeometryPtr geometry{}; ///< The command's payload (a share, never dereferenced here).
+        sptr<Geometry> geometry{}; ///< The command's payload (a share, never dereferenced here).
         /// The same geometry's shape as an immutable value (see Geometry::description): what a command hands a backend,
         /// so describing streams never reads the live object. Shared by every draw of this row, stable per revision.
-        GeometryDescriptionPtr description{};
+        sptr<const GeometryDescription> description{};
         /// ONE entry per primitive, resolved at read time (see ResolvedDraw): what the select emits, with no arithmetic.
         std::vector<ResolvedDraw> draws{};
 
@@ -282,7 +282,7 @@ struct SceneBake {
 
     /// One per row: the node the row was read from, held for the table's lifetime like the content a row names.
     /// Content side only (a snapshot drops it).
-    std::vector<NodePtr> nodes{};
+    std::vector<sptr<Node>> nodes{};
     /// One per row: the node's content epoch when its own facts were read (see refreshRow). Content side only.
     std::vector<std::uint64_t> node_epochs{};
 
@@ -311,7 +311,7 @@ struct SceneBake {
  * @param bake    Receives the rows (its previous contents are dropped).
  * @param opacity Opacity accumulated above @p root (the scene's own).
  */
-void buildRows(const NodePtr& root, SceneBake& bake, float opacity = 1.0F);
+void buildRows(const sptr<Node>& root, SceneBake& bake, float opacity = 1.0F);
 
 /**
  * @brief Re-resolves ONE row's subtree: the one fold, run by the build once and by a producer on every edit.
@@ -614,12 +614,12 @@ Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frust
                 if (!draw.drawn) {
                     continue;
                 }
-                const MaterialValuesPtr material =
+                const sptr<MaterialValues> material =
                     draw.material != nullptr ? draw.material : row.resolved.material;
-                const MaterialDescriptionPtr material_description =
+                const sptr<const MaterialDescription> material_description =
                     draw.material_description != nullptr ? draw.material_description : row.resolved.material_description;
-                const ShaderProgramPtr program = draw.program != nullptr ? draw.program : row.resolved.program;
-                const ShaderProgramDescriptionPtr program_description =
+                const sptr<ShaderProgram> program = draw.program != nullptr ? draw.program : row.resolved.program;
+                const sptr<const ShaderProgramDescription> program_description =
                     draw.program_description != nullptr ? draw.program_description : row.resolved.program_description;
                 // THE SNAPSHOT IS THE ONLY SOURCE: the convenience constructor would call
                 // Geometry::description() / MaterialValues::description() on the live objects, minting a value from a
@@ -628,16 +628,11 @@ Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frust
                 DrawItem& cmd            = selection.commands.emplace_back();
                 cmd.geometry             = row.own.body.geometry;
                 cmd.description          = row.own.body.description;
-                cmd.geometry_ref         = contentRefOf(row.identity, row.own.body.description != nullptr ? row.own.body.description->revision() : 0U);
                 cmd.primitive_index      = draw.primitive_index;
                 cmd.material             = material;
                 cmd.model_matrix         = world;
                 cmd.node                 = row.identity;
                 cmd.material_description = material_description;
-                cmd.material_ref         = material_description != nullptr
-                                               ? ContentRef{ material != nullptr ? material->id().handle() : Handle{},
-                                                             material_description->revision() }
-                                               : ContentRef{};
                 cmd.opacity              = effective;
                 cmd.draw_order           = row.resolved.draw_order;
                 cmd.authored_state       = row.resolved.state;

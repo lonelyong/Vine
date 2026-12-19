@@ -5,7 +5,6 @@
 #include <optional>
 #include <vector>
 
-#include <vine/Object.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/Ptr.hpp>
 
@@ -26,8 +25,7 @@ using vn::math::Mat4d;
  * - Readback belongs to the DEVICE (RenderDevice::readColorImage / readDepthImage), not to the target: a target
  *   says what the picture IS, it does not hold a copy of the pixels.
  */
-class VN_GRAPHICS_API RenderTarget : public Object {
-    VN_OBJECT_META_DECL;
+class VN_GRAPHICS_API RenderTarget {
 
   public:
     /** @brief A colour attachment's pixel layout: one, two or four channels of one numeric family.
@@ -361,7 +359,5 @@ class VN_GRAPHICS_API RenderTarget : public Object {
     int                        height_  = 1;
     std::uint32_t              samples_ = 1; // samples per pixel (see setSamples; 1 = none)
 };
-
-using RenderTargetPtr = sptr<RenderTarget>;
 
 VN_GRAPHICS_NS_END

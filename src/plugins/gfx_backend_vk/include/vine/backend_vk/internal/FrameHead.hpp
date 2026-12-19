@@ -121,7 +121,7 @@ class FrameHead final {
         std::uint32_t color_attachments{ 0 };
 
         /// The content call's payload (empty for a full-screen packet).
-        vn::graphics::MaterialDescriptionPtr material{}; ///< The material it is shaded with, or null (defaults).
+        vn::sptr<const vn::graphics::MaterialDescription> material{}; ///< The material it is shaded with, or null (defaults).
         vn::graphics::ProgramVariant         variant{};  ///< What the program was compiled under.
         std::vector<VertexBinding>           vertex_streams{}; ///< The geometry's non-empty channels, in binding order.
         std::uint32_t                        vertex_count{ 0 };

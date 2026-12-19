@@ -233,7 +233,7 @@ Mat4d Node::localTransformMatrix() const
     return Mat4d();
 }
 
-ViewPlacementPtr Node::viewPlacement() const
+sptr<const ViewPlacement> Node::viewPlacement() const
 {
     return {}; // placed by localTransformMatrix(): the common case (see the declaration)
 }

@@ -240,7 +240,7 @@ class VN_GRAPHICS_API AutoTransform : public Group {
      *
      * @return The placement value, or null when neither automatic mode nor screen-space scaling is on.
      */
-    ViewPlacementPtr viewPlacement() const override;
+    sptr<const ViewPlacement> viewPlacement() const override;
 
     /** @brief Computes a conservative world-space box (the sphere around position covering every orientation).
      *
@@ -271,9 +271,7 @@ class VN_GRAPHICS_API AutoTransform : public Group {
     double         maximum_scale_{ std::numeric_limits<double>::max() };
     Mat4d          matrix_;
     /// The placement of the CURRENT own facts (null under NoRotation without auto-scale); rebuilt by recompose().
-    ViewPlacementPtr placement_;
+    sptr<const ViewPlacement> placement_;
 };
-
-using AutoTransformPtr = sptr<AutoTransform>;
 
 VN_GRAPHICS_NS_END

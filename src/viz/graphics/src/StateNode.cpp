@@ -160,12 +160,12 @@ void StateNode::clearProgram()
     program_.reset();
 }
 
-ShaderProgramPtr StateNode::program() const
+sptr<ShaderProgram> StateNode::program() const
 {
     return program_;
 }
 
-void StateNode::setMaterial(MaterialValuesPtr material)
+void StateNode::setMaterial(sptr<MaterialValues> material)
 {
     announceContentChange();
     material_ = std::move(material);
@@ -177,7 +177,7 @@ void StateNode::clearMaterial()
     material_.reset();
 }
 
-MaterialValuesPtr StateNode::material() const
+sptr<MaterialValues> StateNode::material() const
 {
     return material_;
 }
@@ -205,13 +205,13 @@ ResolvedRenderState effectiveRenderState(rptr<const Node> node)
     return applyStateDefaults(collectRenderState(node));
 }
 
-ShaderProgramPtr effectiveProgram(rptr<const Node> node)
+sptr<ShaderProgram> effectiveProgram(rptr<const Node> node)
 {
     // A leaf Geometry's own program wins; otherwise the nearest ancestor
     // StateNode program applies (deeper beats shallower); otherwise the
     // engine default (null) is used.
     if (node == nullptr) {
-        return ShaderProgramPtr();
+        return sptr<ShaderProgram>();
     }
     // The LEAF's own word is the first PRIMITIVE's, then the GEOMETRY's default (see Primitive.hpp): this
     // helper answers "what would this node's single draw use", which is the question a host asks about a leaf
@@ -221,46 +221,46 @@ ShaderProgramPtr effectiveProgram(rptr<const Node> node)
         if (const Primitive* draw = geometry->primitive(0); draw != nullptr && draw->program != nullptr) {
             return draw->program;
         }
-        if (ShaderProgramPtr own = geometry->program()) {
+        if (sptr<ShaderProgram> own = geometry->program()) {
             return own;
         }
     }
     for (const Node* current = node->parent(); current != nullptr; current = current->parent()) {
         if (const auto* state_node = obj_cast<StateNode>(current)) {
-            if (ShaderProgramPtr ancestor = state_node->program()) {
+            if (sptr<ShaderProgram> ancestor = state_node->program()) {
                 return ancestor;
             }
         }
     }
-    return ShaderProgramPtr();
+    return sptr<ShaderProgram>();
 }
 
-MaterialValuesPtr effectiveMaterial(rptr<const Node> node)
+sptr<MaterialValues> effectiveMaterial(rptr<const Node> node)
 {
     // A leaf Geometry's own material wins; otherwise the nearest ancestor StateNode material applies; otherwise
     // the engine default (null). Deliberately the SAME shape as effectiveProgram() above: both are
     // single-valued overrides that replace the shading, as opposed to the render-state items, which fold
     // item by item.
     if (node == nullptr) {
-        return MaterialValuesPtr();
+        return sptr<MaterialValues>();
     }
     // Same rule as effectiveProgram: the first primitive's own material, then the geometry's default.
     if (const auto* geometry = obj_cast<Geometry>(node)) {
         if (const Primitive* draw = geometry->primitive(0); draw != nullptr && draw->material != nullptr) {
             return draw->material;
         }
-        if (MaterialValuesPtr own = geometry->material()) {
+        if (sptr<MaterialValues> own = geometry->material()) {
             return own;
         }
     }
     for (const Node* current = node->parent(); current != nullptr; current = current->parent()) {
         if (const auto* state_node = obj_cast<StateNode>(current)) {
-            if (MaterialValuesPtr ancestor = state_node->material()) {
+            if (sptr<MaterialValues> ancestor = state_node->material()) {
                 return ancestor;
             }
         }
     }
-    return MaterialValuesPtr();
+    return sptr<MaterialValues>();
 }
 
 VN_GRAPHICS_NS_END

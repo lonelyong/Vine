@@ -363,7 +363,7 @@ MeshWalk traverseMesh(const TriangleStream&                    stream,
  * @param best               Closest intersection found so far (in/out).
  */
 void intersectNode(const vn::geom::spatial::Rayd& ray,
-                   const NodePtr&                node,
+                   const sptr<Node>&             node,
                    std::uint32_t                 inherited_layers,
                    std::uint32_t                 layer_mask,
                    float                         inherited_opacity,
@@ -382,7 +382,7 @@ void intersectNode(const vn::geom::spatial::Rayd& ray,
         return; // no resolved layer in this subtree can match: skip it whole (see Node::subtreeLayerUnion)
     }
     const std::uint32_t layers = node->layers().value_or(inherited_layers);
-    if (const GeometryPtr geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
         // The content selection, taken at the drawn node like the collection walk (see
         // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
         if ((layers & layer_mask) == 0) {
@@ -415,7 +415,7 @@ void intersectNode(const vn::geom::spatial::Rayd& ray,
  * @param out              Output result list (one entry per geometry that was hit).
  */
 void collectNodeNearest(const vn::geom::spatial::Rayd& ray,
-                        const NodePtr&                node,
+                        const sptr<Node>&             node,
                         std::uint32_t                 inherited_layers,
                         std::uint32_t                 layer_mask,
                         float                         inherited_opacity,
@@ -432,7 +432,7 @@ void collectNodeNearest(const vn::geom::spatial::Rayd& ray,
         return;
     }
     const std::uint32_t layers = node->layers().value_or(inherited_layers);
-    if (const GeometryPtr geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
         // The content selection, taken at the drawn node like the collection walk (see
         // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
         if ((layers & layer_mask) == 0) {
@@ -467,7 +467,7 @@ void collectNodeNearest(const vn::geom::spatial::Rayd& ray,
  * @param out              Output result list (multiple entries per geometry possible).
  */
 void collectNodeHits(const vn::geom::spatial::Rayd& ray,
-                     const NodePtr&                node,
+                     const sptr<Node>&             node,
                      std::uint32_t                 inherited_layers,
                      std::uint32_t                 layer_mask,
                      float                         inherited_opacity,
@@ -484,7 +484,7 @@ void collectNodeHits(const vn::geom::spatial::Rayd& ray,
         return;
     }
     const std::uint32_t layers = node->layers().value_or(inherited_layers);
-    if (const GeometryPtr geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
         // The content selection, taken at the drawn node like the collection walk (see
         // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
         if ((layers & layer_mask) == 0) {
@@ -556,7 +556,7 @@ RayIntersectionResult RayIntersection::intersectScene(const vn::geom::spatial::R
     if (!scene->isVisible()) {
         return best;
     }
-    if (const NodePtr root = scene->root(); root != nullptr) {
+    if (const sptr<Node> root = scene->root(); root != nullptr) {
         intersectNode(ray, root, kDefaultLayer, layer_mask, scene->opacity(), best);
     }
     return best;
@@ -572,7 +572,7 @@ std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::
     if (!scene->isVisible()) {
         return results;
     }
-    if (const NodePtr root = scene->root(); root != nullptr) {
+    if (const sptr<Node> root = scene->root(); root != nullptr) {
         if (mode == Mode::Nearest) {
             collectNodeNearest(ray, root, kDefaultLayer, layer_mask, scene->opacity(), results);
         }

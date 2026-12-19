@@ -13,7 +13,7 @@ Group::Group() = default;
 Group::~Group()
 {
     bool detached_child = false;
-    for (const NodePtr& child : children_) {
+    for (const sptr<Node>& child : children_) {
         if (child != nullptr && child->parent_ == this) {
             child->parent_ = nullptr;
             detached_child = true;
@@ -60,7 +60,7 @@ void Group::removeChild(rptr<Node> child)
     if (child == nullptr) {
         return;
     }
-    auto it = std::find_if(children_.begin(), children_.end(), [child](const NodePtr& ptr) { return ptr.get() == child; });
+    auto it = std::find_if(children_.begin(), children_.end(), [child](const sptr<Node>& ptr) { return ptr.get() == child; });
     if (it != children_.end()) {
         child->parent_ = nullptr;
         children_.erase(it);
@@ -70,7 +70,7 @@ void Group::removeChild(rptr<Node> child)
     }
 }
 
-const std::vector<NodePtr>& Group::children() const noexcept
+const std::vector<sptr<Node>>& Group::children() const noexcept
 {
     return children_;
 }

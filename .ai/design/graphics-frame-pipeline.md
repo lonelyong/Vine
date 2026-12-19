@@ -115,7 +115,7 @@
 | The engine table holds **shared resources** only, never per-instance state | the table's size is prototypes × versions, not instances | touching a live object per command |
 | Residency ⟺ an accepted or in-flight Snapshot references its `(id, revision)`; a snapshot the host holds itself pins nothing | an exact rule that does not look at a time window (`I4` / `R22`) | the `parking` / `kept` safety net |
 | The pipeline cache key is a **value** (program@rev, the vertex layout slots with their widths, formats, samples, and whatever the device must bake - see `graphics-rendering.md` 2.11) | reproducible, shareable, unit-testable | a pointer + variant bits |
-| A row's / command's payload is **values**: `GeometryDescription` / `MaterialDescription` / `ShaderProgramDescription` + `ContentRef`; lights are `LightValue` | the recording side reads no live object, and frame N draws the value it described with (`G1` / `G10`); each command saves 3 `sptr` atomic increments / decrements | reading live objects (program text / material alpha mode / `Light` fields) |
+| A row's / command's payload is **values**: `GeometryDescription` / `MaterialDescription` / `ShaderProgramDescription`, each carrying its `ContentRef` (`ref()`); lights are `LightValue` | the recording side reads no live object, and frame N draws the value it described with (`G1` / `G10`); each command saves 3 `sptr` atomic increments / decrements | reading live objects (program text / material alpha mode / `Light` fields) |
 | Preparation is a first-class entry point: `prepare()` answers "what is needed" | compile stalls become budgetable, and loading can precompile everything (`R23`); the batch of transfer-only work it may do itself lands here too (ADR-2026-11-14) | discovering at record time that something must compile, or must upload |
 | A per-frame arena, zero allocation outside it during a frame | the allocation ceiling turns from a "rule" into a constant (`R24`) | a per-frame `vector` / `shared_ptr` |
 
@@ -414,7 +414,7 @@
 | `ContentRegistry::allocate<Tag>() / release(handle) / alive(handle)` | the only source of ids; a stale handle answers gone | exists (`ContentId.hpp`) |
 | `ContentRef{Handle id, uint64 revision}` | the cross-layer key; `contentRefOf()` is the only construction | exists |
 | `Geometry::description()` / `MaterialValues::description()` | immutable values cached by revision | exists |
-| `ShaderProgram::description() → ShaderProgramDescriptionPtr` | program text + id + revision; cached by revision | landed |
+| `ShaderProgram::description() → sptr<const ShaderProgramDescription>` | program text + id + revision; cached by revision | landed |
 | `Light::value() → LightValue` | the light's value half; `Scene::lightSet()` assembles them into **one immutable set** (`LightSet`) and shares it into `DrawPacket::light_values` when a pass describes itself (one set per frame, not one `vector` per pass) | landed |
 
 ### 4.2 The derivation side

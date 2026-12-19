@@ -51,17 +51,17 @@ float roughnessFromShininess(float shininess) noexcept
 struct Conversion {
     const vn::models::Model&                                     model;
     SceneBuild&                                                  scene;
-    std::unordered_map<const vn::models::Material*, MaterialPtr> materials;
+    std::unordered_map<const vn::models::Material*, sptr<Material>> materials;
     std::vector<bool>                                              on_path;
 
     /**
      * @brief Builds one node and its subtree, or returns null for a reference that cannot be built.
      */
-    NodePtr node(std::uint32_t index)
+    sptr<Node> node(std::uint32_t index)
     {
         if (index >= model.nodes().size() || on_path[index]) {
             ++scene.skipped_nodes;
-            return NodePtr();
+            return sptr<Node>();
         }
         const vn::models::Model::Node& source = model.nodes()[index];
         on_path[index]                          = true;
@@ -122,7 +122,7 @@ struct Conversion {
         }
 
         for (const std::uint32_t child_index : source.children) {
-            if (NodePtr child = node(child_index)) {
+            if (sptr<Node> child = node(child_index)) {
                 group->addChild(std::move(child));
             }
         }
@@ -134,13 +134,13 @@ struct Conversion {
     /**
      * @brief Answers the graphics material for one source material, converting it once.
      */
-    MaterialPtr sharedMaterial(const vn::models::Material& source)
+    sptr<Material> sharedMaterial(const vn::models::Material& source)
     {
         const auto found = materials.find(&source);
         if (found != materials.end()) {
             return found->second;
         }
-        MaterialPtr converted = materialFrom(source);
+        sptr<Material> converted = materialFrom(source);
         materials.emplace(&source, converted);
         return converted;
     }

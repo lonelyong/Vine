@@ -92,7 +92,7 @@ struct VN_GRAPHICS_API DrawPacket {
     /// The frame carries the program's TEXT, identity and revision, never a live `ShaderProgram` object - the
     /// same value-channel rule every other content fact follows. A hand-built description states this value
     /// directly (`program->description()`); there is no second spelling to fall back from.
-    ShaderProgramDescriptionPtr program_description;
+    sptr<const ShaderProgramDescription> program_description;
     /// The lights this packet announces, as VALUES taken when the pass described itself (see LightValue).
     ///
     /// THE ONE CHANNEL: a frame carries numbers, never `Light` objects, so a light edited on the content thread
@@ -101,7 +101,7 @@ struct VN_GRAPHICS_API DrawPacket {
     /// value and a steady frame copies nothing (`G10`). Null means "announce nothing" and an engaged-but-empty set
     /// means "there are none" (which is what restores a backend's default light) - two different statements, which is
     /// why the field is nullable.
-    LightSetPtr light_values;
+    sptr<const LightSet> light_values;
 };
 
 /**
@@ -144,7 +144,7 @@ struct VN_GRAPHICS_API PassDraw {
     /// command-sized copy (allocation + memcpy + three refcounts per command) on every frame the override existed -
     /// the same trade the rasterisation override already made (see StateResolution.hpp's resolveRenderState).
     /// The frame carries the program's TEXT, identity and revision, never a live `ShaderProgram` object.
-    ShaderProgramDescriptionPtr program_override_description;
+    sptr<const ShaderProgramDescription> program_override_description;
     /// The draw packets, in the order they happen. Empty is a real answer: a pass that announces its target and
     /// state but has nothing to draw with (no camera, no program) issues no packet, and does NOT become a draw of
     /// something else.

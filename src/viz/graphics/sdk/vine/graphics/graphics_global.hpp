@@ -19,6 +19,9 @@
  * - A MUTABLE `std::shared_ptr<T>` IN A PUBLIC SIGNATURE is a boundary that is missing, not a fifth spelling:
  *   two holders of a shared AND mutable value can disagree, and no caller can say what it is looking at. Inside an
  *   implementation (a cache table, a PImpl block) it is ordinary bookkeeping under that unit's own lock.
+ * - NO PER-TYPE ALIAS: a signature spells the handle itself. A `using FooPtr = sptr<Foo>;` shorthand hides which
+ *   handle it is (a weak or borrowed handle had the same suffix), and a macro generating Shared/Weak/Const variants
+ *   is vocabulary nobody asked for. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
  * - THE HOST PAYS FOR THIS BEING WRITTEN DOWN: a frame value (`FrameDescription`) may be retained only as its own
  *   type says, and a function whose `@return` is silent about "borrowed" or "owned" is a documentation defect.
  */

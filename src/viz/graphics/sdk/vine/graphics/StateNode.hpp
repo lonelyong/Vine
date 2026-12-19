@@ -14,7 +14,6 @@
 VN_GRAPHICS_NS_BEGIN
 
 class ShaderProgram;
-using ShaderProgramPtr = sptr<ShaderProgram>;
 
 /**
  * @brief Scene-graph node applying render state to its subtree.
@@ -186,7 +185,7 @@ class VN_GRAPHICS_API StateNode : public Group {
      *
      * @return The program, or an empty handle when unset (the nearest ancestor's applies, then the engine default).
      */
-    ShaderProgramPtr program() const;
+    sptr<ShaderProgram> program() const;
 
     /** @brief Sets a material for this subtree.
      *
@@ -200,7 +199,7 @@ class VN_GRAPHICS_API StateNode : public Group {
      *
      * @param material Material, or nullptr to clear.
      */
-    void setMaterial(MaterialValuesPtr material);
+    void setMaterial(sptr<MaterialValues> material);
 
     /** @brief Clears this node's material override so it is inherited. */
     void clearMaterial();
@@ -209,7 +208,7 @@ class VN_GRAPHICS_API StateNode : public Group {
      *
      * @return The material, or an empty handle when unset (the nearest ancestor's applies).
      */
-    MaterialValuesPtr material() const;
+    sptr<MaterialValues> material() const;
 
     /** @brief Gets this node's whole optional state block.
      *
@@ -231,12 +230,10 @@ class VN_GRAPHICS_API StateNode : public Group {
     void clearRenderState();
 
   private:
-    RenderState                  state_;
-    sptr<ShaderProgram> program_;
-    MaterialValuesPtr              material_;
+    RenderState                state_;
+    sptr<ShaderProgram>        program_;
+    sptr<MaterialValues>       material_;
 };
-
-using StateNodePtr = sptr<StateNode>;
 
 /**
  * @brief Collects the state contributions of every StateNode from the scene
@@ -270,7 +267,7 @@ VN_GRAPHICS_API ResolvedRenderState effectiveRenderState(rptr<const Node> node);
  * @param node Leaf (Geometry) or intermediate node to resolve for.
  * @return Effective program, or null for the engine default.
  */
-VN_GRAPHICS_API ShaderProgramPtr effectiveProgram(rptr<const Node> node);
+VN_GRAPHICS_API sptr<ShaderProgram> effectiveProgram(rptr<const Node> node);
 
 /**
  * @brief Resolves the material a node's Geometry renders with.
@@ -283,6 +280,6 @@ VN_GRAPHICS_API ShaderProgramPtr effectiveProgram(rptr<const Node> node);
  * @param node Node to resolve for (typically a Geometry).
  * @return The material to render with, or null when neither the leaf nor any ancestor sets one.
  */
-VN_GRAPHICS_API MaterialValuesPtr effectiveMaterial(rptr<const Node> node);
+VN_GRAPHICS_API sptr<MaterialValues> effectiveMaterial(rptr<const Node> node);
 
 VN_GRAPHICS_NS_END

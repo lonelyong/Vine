@@ -9,8 +9,6 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-VN_OBJECT_META_IMPL(Camera, vn::Object);
-
 namespace
 {
 

@@ -12,7 +12,7 @@
 #include "PublicationStore.hpp"
 #include "SnapshotSource.hpp"
 
-using vn::graphics::GeometryPtr;
+using vn::graphics::Geometry;
 using vn::graphics::Group;
 using vn::graphics::Scene;
 using vn::graphics::ScenePublishResult;
@@ -29,7 +29,7 @@ namespace
 /**
  * @brief A triangle-list leaf at @p x (one primitive, positions only).
  */
-GeometryPtr triangleAt(double x)
+sptr<Geometry> triangleAt(double x)
 {
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(static_cast<float>(x), 0.0F, 0.0F),

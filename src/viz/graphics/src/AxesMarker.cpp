@@ -35,9 +35,9 @@ constexpr double kSmallestRadius = 1.0e-4;
  * @brief One marker's streams, the style they were built for, and the material every marker made from them states.
  */
 struct Prototype {
-    AxesStyle         style;
-    GeometryPtr       geometry;
-    MaterialValuesPtr material;
+    AxesStyle            style;
+    sptr<Geometry>       geometry;
+    sptr<MaterialValues> material;
 };
 
 /**
@@ -218,7 +218,7 @@ Prototype buildPrototype(const AxesStyle& style)
  * @param prototype Prototype whose streams the result reads.
  * @return The new geometry.
  */
-GeometryPtr shareStreams(const Prototype& prototype)
+sptr<Geometry> shareStreams(const Prototype& prototype)
 {
     auto shared = vn::make_shared<Geometry>();
     for (const std::uint32_t location : prototype.geometry->bufferLocations()) {
@@ -237,7 +237,7 @@ GeometryPtr shareStreams(const Prototype& prototype)
 
 } // namespace
 
-GeometryPtr makeAxesMarker(const AxesStyle& style)
+sptr<Geometry> makeAxesMarker(const AxesStyle& style)
 {
     const AxesStyle key = normalized(style);
     if (key.length <= 0.0 || key.axis_mask == 0u) {

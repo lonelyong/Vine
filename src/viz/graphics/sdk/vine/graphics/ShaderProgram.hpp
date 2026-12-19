@@ -122,8 +122,6 @@ class VN_GRAPHICS_API ShaderProgramDescription final {
     std::vector<ShaderStage> stages_;
 };
 
-using ShaderProgramDescriptionPtr = sptr<const ShaderProgramDescription>;
-
 /**
  * @brief Backend-agnostic, user-authored shader program (a set of stages).
  *
@@ -246,7 +244,7 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
      *
      * @return The cached description for the current revision.
      */
-    ShaderProgramDescriptionPtr description() const;
+    sptr<const ShaderProgramDescription> description() const;
 
     /**
      * @brief Gets the text this program already published, WITHOUT building one - null when the revision moved since
@@ -261,7 +259,7 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
      *
      * @return The value built for the current revision, or null when the revision moved since it was built.
      */
-    ShaderProgramDescriptionPtr cachedDescription() const noexcept;
+    sptr<const ShaderProgramDescription> cachedDescription() const noexcept;
 
   private:
     ProgramId                id_;
@@ -272,7 +270,5 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
     /// program at the same time and get ONE value (detail::DescriptionCache).
     mutable detail::DescriptionCache<ShaderProgramDescription> description_;
 };
-
-using ShaderProgramPtr = sptr<ShaderProgram>;
 
 VN_GRAPHICS_NS_END

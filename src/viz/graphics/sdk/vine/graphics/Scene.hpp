@@ -184,7 +184,7 @@ class VN_GRAPHICS_API Scene : public Object {
      *
      * @return The scene root node, or null.
      */
-    NodePtr root() const;
+    sptr<Node> root() const;
 
     /** @brief Sets the root node of the scene, detaching it from any tree it is still a child of.
      *
@@ -212,7 +212,7 @@ class VN_GRAPHICS_API Scene : public Object {
      * @param name Name to search for.
      * @return Found node, or null.
      */
-    NodePtr findNode(const String& name) const;
+    sptr<Node> findNode(const String& name) const;
 
     /** @brief Removes the root node, leaving an empty scene.
      *
@@ -264,7 +264,7 @@ class VN_GRAPHICS_API Scene : public Object {
      *
      * @return The lights, in the order they were added.
      */
-    const std::vector<LightPtr>& lights() const;
+    const std::vector<sptr<Light>>& lights() const;
 
     /** @brief Returns whether the scene has at least one light source.
      *
@@ -288,7 +288,7 @@ class VN_GRAPHICS_API Scene : public Object {
      *
      * @return The shared set (never null; empty when the scene has no lights).
      */
-    std::shared_ptr<const LightSet> lightSet() const;
+    sptr<const LightSet> lightSet() const;
 
     /** @brief Computes the bounding box of the visible scene, as the picture with @p layer_mask sees it.
      *
@@ -525,19 +525,17 @@ class VN_GRAPHICS_API Scene : public Object {
     String                name_;
     bool                  visible_ = true;
     float                 opacity_ = 1.0f;
-    NodePtr               root_;
-    std::vector<LightPtr> lights_;
+    sptr<Node>            root_;
+    std::vector<sptr<Light>> lights_;
     /// The shared light value and the (LightId, revision) pairs it was built for (see lightSet). Mutable: a describe,
     /// a collect and a publish all read the same cached answer, and none of them edits the scene. Every list mutator
     /// drops it (`invalidateLightSet`): a removed light's id is released and the list is the key's identity.
-    mutable std::shared_ptr<const LightSet>                     light_set_{};
-    mutable std::vector<std::pair<LightId, std::uint64_t>>      light_key_{};
+    mutable sptr<const LightSet>                           light_set_{};
+    mutable std::vector<std::pair<LightId, std::uint64_t>> light_key_{};
 
     /// The derived side (see detail::ScenePublisher): the baked rows, the per-view memo and the publication. Created
     /// by the constructor, which is also why this class' constructor and destructor are out of line.
     std::unique_ptr<detail::ScenePublisher> publisher_;
 };
-
-using ScenePtr = sptr<Scene>;
 
 VN_GRAPHICS_NS_END

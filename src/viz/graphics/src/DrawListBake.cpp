@@ -246,7 +246,7 @@ void foldUp(SceneBake& bake, std::uint32_t index)
  * @param node The node to read.
  * @return The node's own facts (see RowOwn).
  */
-RowOwn readRowOwn(const NodePtr& node)
+RowOwn readRowOwn(const sptr<Node>& node)
 {
     RowOwn own;
     own.fold.local      = node->localTransformMatrix();
@@ -258,23 +258,23 @@ RowOwn readRowOwn(const NodePtr& node)
     if (const auto* state_node = obj_cast<StateNode>(node.get())) {
         own.body.owns_state = true;
         own.body.state      = state_node->renderState();
-        if (MaterialValuesPtr material = state_node->material()) {
+        if (sptr<MaterialValues> material = state_node->material()) {
             own.body.material = material;
             // The values are taken WITH the identity, here, on the content side: the fold below only copies the value
             // pointer, which is what lets a side that owns no node resolve a material without reading the live object.
             own.body.material_description = material->description();
         }
-        if (ShaderProgramPtr program = state_node->program()) {
+        if (sptr<ShaderProgram> program = state_node->program()) {
             own.body.program = program;
             // Its text travels with it, for the same reason the material's values do (see the fold's program copy).
             own.body.program_description = program->description();
         }
     }
-    if (const GeometryPtr geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
         own.body.geometry    = geometry;
         own.body.description = geometry->description();
-        const MaterialValuesPtr geometry_material = geometry->material();
-        const ShaderProgramPtr  geometry_program  = geometry->program();
+        const sptr<MaterialValues> geometry_material = geometry->material();
+        const sptr<ShaderProgram>  geometry_program  = geometry->program();
         const std::size_t       primitive_count   = geometry->primitiveCount();
         own.body.draws.reserve(primitive_count);
         for (std::size_t ordinal = 0; ordinal < primitive_count; ++ordinal) {
@@ -286,9 +286,9 @@ RowOwn readRowOwn(const NodePtr& node)
             draw.primitive_index = static_cast<std::uint32_t>(ordinal);
             draw.material        = primitive->material != nullptr ? primitive->material : geometry_material;
             draw.material_description =
-                draw.material != nullptr ? draw.material->description() : MaterialDescriptionPtr();
+                draw.material != nullptr ? draw.material->description() : sptr<const MaterialDescription>();
             draw.program             = primitive->program != nullptr ? primitive->program : geometry_program;
-            draw.program_description = draw.program != nullptr ? draw.program->description() : ShaderProgramDescriptionPtr();
+            draw.program_description = draw.program != nullptr ? draw.program->description() : sptr<const ShaderProgramDescription>();
             draw.drawn = !(primitive->hasInstances() && primitive->instanceCount() == 0u);
             if (primitive->hasInstances()) {
                 draw.instance_transforms = primitive->instance_transforms;
@@ -309,7 +309,7 @@ RowOwn readRowOwn(const NodePtr& node)
     return own;
 }
 
-std::uint32_t bakeSubtree(const NodePtr& node, SceneBake& bake, std::uint32_t parent = RowLinks::kNoParent)
+std::uint32_t bakeSubtree(const sptr<Node>& node, SceneBake& bake, std::uint32_t parent = RowLinks::kNoParent)
 {
     if (!node->isVisible()) {
         return static_cast<std::uint32_t>(bake.rows.size());
@@ -363,7 +363,7 @@ RowRefresh refreshRow(SceneBake& bake, std::uint32_t index)
     return answer;
 }
 
-void buildRows(const NodePtr& root, SceneBake& bake, float opacity)
+void buildRows(const sptr<Node>& root, SceneBake& bake, float opacity)
 {
     bake.rows.clear();
     bake.nodes.clear();
@@ -418,7 +418,7 @@ std::uint32_t refreshBoxes(SceneBake& bake)
     std::vector<std::uint32_t> changed;
     const std::size_t          count = std::min(bake.rows.size(), bake.nodes.size());
     for (std::size_t index = 0; index < count; ++index) {
-        const NodePtr& node = bake.nodes[index];
+        const sptr<Node>& node = bake.nodes[index];
         if (node == nullptr || bake.rows[index].links.child_count != 0) {
             continue;
         }
@@ -495,7 +495,7 @@ std::uint32_t refreshValues(SceneBake& bake)
         // served from the previous publication (see Row::resolved_serial). The resolved side is compared BEFORE the
         // copy storeResolved needs, so a row nobody edited costs no copy here.
         if (row.resolved.material != nullptr) {
-            const MaterialDescriptionPtr values = row.resolved.material->description();
+            const sptr<const MaterialDescription> values = row.resolved.material->description();
             if (values != row.resolved.material_description) {
                 ResolvedRow next          = row.resolved;
                 next.material_description = values;
@@ -504,7 +504,7 @@ std::uint32_t refreshValues(SceneBake& bake)
             }
         }
         if (row.resolved.program != nullptr) {
-            const ShaderProgramDescriptionPtr text = row.resolved.program->description();
+            const sptr<const ShaderProgramDescription> text = row.resolved.program->description();
             if (text != row.resolved.program_description) {
                 ResolvedRow next         = row.resolved;
                 next.program_description = text;

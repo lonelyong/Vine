@@ -285,6 +285,4 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public FrameUpdate {
     int                                   shown_value_ = -1;
 };
 
-using FpsOverlayPtr = sptr<FpsOverlay>;
-
 VN_GRAPHICS_NS_END

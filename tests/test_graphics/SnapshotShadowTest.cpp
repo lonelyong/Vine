@@ -25,9 +25,9 @@
 #include "SnapshotSource.hpp"
 
 using vn::graphics::View;
-using vn::graphics::GeometryPtr;
+using vn::graphics::Geometry;
 using vn::graphics::Group;
-using vn::graphics::MaterialPtr;
+using vn::graphics::Material;
 using vn::graphics::MatrixTransform;
 using vn::graphics::Scene;
 using vn::graphics::ScenePublishStatus;
@@ -56,7 +56,7 @@ View clipBoxView()
 /**
  * @brief One triangle-list draw (positions only, one primitive).
  */
-GeometryPtr triangle()
+sptr<Geometry> triangle()
 {
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.5F, 0.0F, 0.0F), Vec3f(0.0F, 0.5F, 0.0F) });
@@ -82,8 +82,8 @@ struct Assembly {
     sptr<MatrixTransform> arm;
     sptr<MatrixTransform> link;
     sptr<MatrixTransform> loose;
-    GeometryPtr                    link_geometry;
-    MaterialPtr                    material;
+    sptr<Geometry>                 link_geometry;
+    sptr<Material>                 material;
 };
 
 Assembly makeAssembly()

@@ -49,7 +49,7 @@ std::span<const ShaderStage> ShaderProgramDescription::stages() const noexcept
     return stages_;
 }
 
-ShaderProgramDescriptionPtr ShaderProgram::description() const
+sptr<const ShaderProgramDescription> ShaderProgram::description() const
 {
     // The cache key IS the revision: a stage edit is the only thing that moves it, and a frame in flight keeps the
     // value it was published with. Several threads may describe one program at once and share one value (see
@@ -59,7 +59,7 @@ ShaderProgramDescriptionPtr ShaderProgram::description() const
         [this](const std::uint64_t revision) { return vn::make_shared<ShaderProgramDescription>(id_, revision, name_, stages_); });
 }
 
-ShaderProgramDescriptionPtr ShaderProgram::cachedDescription() const noexcept
+sptr<const ShaderProgramDescription> ShaderProgram::cachedDescription() const noexcept
 {
     // THE READ-ONLY FACE (see detail::DescriptionCache::peek): the release path names the entry this object already
     // left, which is the cached value - and it must never compile a description of the revision the object moved on to,

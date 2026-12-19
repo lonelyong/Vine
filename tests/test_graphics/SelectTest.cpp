@@ -37,7 +37,7 @@
 
 using vn::geom::spatial::Aabbd;
 using vn::graphics::View;
-using vn::graphics::GeometryPtr;
+using vn::graphics::Geometry;
 using vn::graphics::Material;
 using vn::graphics::MatrixTransform;
 using vn::graphics::DrawItem;
@@ -67,7 +67,7 @@ SortKey key(std::int32_t order, std::uint32_t layer, bool transparent, std::int6
 }
 
 /** @brief One triangle geometry (positions only, one primitive). */
-GeometryPtr triangleGeometry()
+sptr<Geometry> triangleGeometry()
 {
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.6F, 0.0F, 0.0F), Vec3f(0.0F, 0.6F, 0.0F) });
@@ -446,13 +446,13 @@ TEST(SelectTest, OneChunkCullsEachRowOnItsOwnBox)
     auto  root = vn::make_shared<vn::graphics::Group>();
     scene.setRoot(root);
 
-    const GeometryPtr outside_geometry = triangleGeometry();
+    const sptr<Geometry> outside_geometry = triangleGeometry();
     auto              outside_parent   = vn::make_shared<MatrixTransform>();
     outside_parent->setMatrix(vn::math::translate(Vec3d(1000.0, 0.0, -3.0)));
     outside_parent->addChild(outside_geometry);
     root->addChild(outside_parent); // first in walk order: the block's first segment is the one OUT of view
 
-    const GeometryPtr inside_geometry = triangleGeometry();
+    const sptr<Geometry> inside_geometry = triangleGeometry();
     auto              inside_parent   = vn::make_shared<MatrixTransform>();
     inside_parent->setMatrix(vn::math::translate(Vec3d(0.0, 0.0, -3.0)));
     inside_parent->addChild(inside_geometry);

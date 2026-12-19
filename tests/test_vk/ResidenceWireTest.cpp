@@ -258,7 +258,7 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
     ASSERT_EQ(device->residence().numbers().resident, 1U) << "the warm-up frame published nothing";
 
-    const vn::graphics::GeometryDescriptionPtr description = geometry->description();
+    const vn::sptr<const vn::graphics::GeometryDescription> description = geometry->description();
 
     // THE OTHER DRIVER, PLAYED HERE (see the file note): it claimed the key and is still filling it.
     ResidencyClaims::Decision other = device->residence().admit(description->ref(), 9999U);
@@ -430,7 +430,7 @@ TEST(VkResidenceWireTest, ARefusedBuildIsWithdrawnInsteadOfPublished)
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(small, program)), nullptr);
     ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
 
-    const vn::graphics::GeometryDescriptionPtr description = big_geometry->description();
+    const vn::sptr<const vn::graphics::GeometryDescription> description = big_geometry->description();
 
     int refusals = 0;
     device->setMemoryBlockCreator([&refusals](VkDevice, const VkMemoryAllocateInfo&, VkDeviceMemory*) {
@@ -474,7 +474,7 @@ TEST(VkResidenceWireTest, AReleasedGeometryIsForgottenSoTheNextFrameMayBuildItAg
     const sptr<ShaderProgram> program  = redProgram();
     const sptr<Geometry>      geometry = makeTriangle();
     const sptr<RenderTarget>  target   = makeTarget(u8"residence_release");
-    const vn::graphics::GeometryDescriptionPtr description = geometry->description();
+    const vn::sptr<const vn::graphics::GeometryDescription> description = geometry->description();
 
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
     ASSERT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Resident);
@@ -532,7 +532,7 @@ TEST(VkResidenceWireTest, AVertexBufferThatAnnouncesANewRevisionIsUploadedAgain)
 
     const sptr<ShaderProgram> program = redProgram();
     const sptr<RenderTarget>  target  = makeTarget(u8"residence_revision");
-    const vn::graphics::GeometryDescriptionPtr description = geometry->description();
+    const vn::sptr<const vn::graphics::GeometryDescription> description = geometry->description();
 
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
     const ColorReadback before = backend->readColorImage(target, 0);

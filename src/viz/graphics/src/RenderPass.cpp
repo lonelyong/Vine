@@ -19,8 +19,6 @@ constexpr Colorf kUnstatedClearColor{ 0.0F, 0.0F, 0.0F, 0.0F };
 
 } // namespace
 
-VN_OBJECT_META_IMPL(RenderPass, vn::Object);
-
 RenderPass::RenderPass() = default;
 
 RenderPass::~RenderPass() = default;
@@ -114,7 +112,7 @@ void RenderPass::fillPassFacts(PassDraw& out)
     // Its text as a value, taken with the pointer: the frame carries the program VALUE, so an override edited while a
     // frame is in flight keeps the text the frame described itself with (see PassDraw::program_override_description).
     out.program_override_description =
-        (scene_kind && desc_.program != nullptr) ? desc_.program->description() : ShaderProgramDescriptionPtr{};
+        (scene_kind && desc_.program != nullptr) ? desc_.program->description() : sptr<const ShaderProgramDescription>{};
     // This pass' state for the content it draws - its depth policy and its overrides, the DECLARATION'S OWN value:
     // what a backend needs to resolve each command's final state travels without a translation, so the value a host
     // wrote is the value the recorder folds (StateResolution.hpp's resolveRenderState).

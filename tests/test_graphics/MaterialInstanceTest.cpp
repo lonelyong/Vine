@@ -137,7 +137,7 @@ TEST(MaterialInstanceTest, TheTransparencySortReadsTheResolvedMode)
     const sptr<Material> asset    = makeStatedMaterial();
     auto                          instance = vn::make_shared<MaterialInstance>(asset);
 
-    DrawItem command(vn::sptr<Geometry>(), MaterialValuesPtr(instance), vn::math::Mat4d{});
+    DrawItem command(vn::sptr<Geometry>(), sptr<MaterialValues>(instance), vn::math::Mat4d{});
     command.opacity = 1.0f;
     EXPECT_FALSE(command.isTransparent()) << "an opaque instance at full opacity is opaque";
 
@@ -180,7 +180,7 @@ TEST(MaterialInstanceTest, MapScalarsAndTwoSidednessOverrideAsItems)
               materialItemBit(MaterialItem::NormalScale) | materialItemBit(MaterialItem::OcclusionStrength)
                   | materialItemBit(MaterialItem::DoubleSided));
 
-    const DrawItem live(vn::sptr<Geometry>(), MaterialValuesPtr(instance), vn::math::Mat4d{});
+    const DrawItem live(vn::sptr<Geometry>(), sptr<MaterialValues>(instance), vn::math::Mat4d{});
     ASSERT_TRUE(live.authored_state.cullMode.has_value());
     EXPECT_EQ(*live.authored_state.cullMode, CullMode::None) << "the instance's two-sided override reaches the draw";
 
@@ -188,7 +188,7 @@ TEST(MaterialInstanceTest, MapScalarsAndTwoSidednessOverrideAsItems)
     ASSERT_TRUE(instance->doubleSided().has_value());
     EXPECT_FALSE(*instance->doubleSided()) << "clearing restores the asset's statement";
 
-    DrawItem published(vn::sptr<Geometry>(), MaterialValuesPtr(), vn::math::Mat4d{});
+    DrawItem published(vn::sptr<Geometry>(), sptr<MaterialValues>(), vn::math::Mat4d{});
     published.material             = instance;
     published.material_description = instance->description();
     published.applyMaterialSides();

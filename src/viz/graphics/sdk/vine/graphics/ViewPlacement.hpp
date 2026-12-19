@@ -111,8 +111,6 @@ class VN_GRAPHICS_API ViewPlacement {
     virtual bool isBounded() const noexcept = 0;
 };
 
-using ViewPlacementPtr = sptr<const ViewPlacement>;
-
 /**
  * @brief Resolves one placement for one view: the world matrix a row draws with, and what deciding it costs.
  *

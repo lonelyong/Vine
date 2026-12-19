@@ -3,7 +3,6 @@
 
 #include <cstdint>
 
-#include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/Ptr.hpp>
 
@@ -46,8 +45,7 @@ VN_GRAPHICS_NS_BEGIN
  *   which of the two it got. Both texture kinds are accepted there - the backend builds the image view from
  *   the texture's kind, so a cube map reaches a `samplerCube` declaration.
  */
-class VN_GRAPHICS_API ImageRef : public Object {
-    VN_OBJECT_META_DECL;
+class VN_GRAPHICS_API ImageRef {
 
   public:
     /** @brief Which attachment of the target the image is.

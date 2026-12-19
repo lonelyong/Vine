@@ -184,7 +184,7 @@ SceneBuild sceneFromSource(const SceneSource& source)
     }
 
     for (std::size_t index = 0; index < source.objects.size(); ++index) {
-        const vn::graphics::NodePtr& node = build.object_nodes[index];
+        const vn::sptr<vn::graphics::Node>& node = build.object_nodes[index];
         if (node == nullptr) {
             continue;
         }
@@ -229,7 +229,7 @@ SceneBuild sceneFromSource(const SceneSource& source)
     // Attach after every node exists: a child may be listed before its parent, and the pose above already accounts for
     // the nesting, so attachment order carries no meaning.
     for (std::size_t index = 0; index < source.objects.size(); ++index) {
-        const vn::graphics::NodePtr& node = build.object_nodes[index];
+        const vn::sptr<vn::graphics::Node>& node = build.object_nodes[index];
         if (node == nullptr) {
             continue;
         }

@@ -31,23 +31,23 @@ namespace detail
  * @param name Name to find.
  * @return Matching node, or null.
  */
-NodePtr findNodeRecursive(const NodePtr& node, const String& name)
+sptr<Node> findNodeRecursive(const sptr<Node>& node, const String& name)
 {
     if (node == nullptr) {
-        return NodePtr();
+        return sptr<Node>();
     }
     if (node->name() == name) {
         return node;
     }
     if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            NodePtr found = findNodeRecursive(child, name);
+            sptr<Node> found = findNodeRecursive(child, name);
             if (found != nullptr) {
                 return found;
             }
         }
     }
-    return NodePtr();
+    return sptr<Node>();
 }
 
 /**
@@ -166,7 +166,7 @@ void Scene::setOpacity(float opacity)
     invalidateContent();
 }
 
-NodePtr Scene::root() const
+sptr<Node> Scene::root() const
 {
     return root_;
 }
@@ -197,12 +197,12 @@ bool Scene::hasRootedRoot() const
     return root_ != nullptr && root_->parent() == nullptr;
 }
 
-NodePtr Scene::findNode(const String& name) const
+sptr<Node> Scene::findNode(const String& name) const
 {
     if (root_ != nullptr) {
         return detail::findNodeRecursive(root_, name);
     }
-    return NodePtr();
+    return sptr<Node>();
 }
 
 void Scene::clear()
@@ -239,7 +239,7 @@ void Scene::removeLight(rptr<Light> light)
     if (light == nullptr) {
         return;
     }
-    auto it = std::find_if(lights_.begin(), lights_.end(), [light](const LightPtr& ptr) { return ptr.get() == light; });
+    auto it = std::find_if(lights_.begin(), lights_.end(), [light](const sptr<Light>& ptr) { return ptr.get() == light; });
     if (it != lights_.end()) {
         lights_.erase(it);
         invalidateLightSet();
@@ -263,7 +263,7 @@ void Scene::setLighting(const LightRig& rig)
     rig.addTo(*this);
 }
 
-const std::vector<LightPtr>& Scene::lights() const
+const std::vector<sptr<Light>>& Scene::lights() const
 {
     return lights_;
 }
@@ -273,7 +273,7 @@ bool Scene::hasLights() const
     return !lights_.empty();
 }
 
-std::shared_ptr<const LightSet> Scene::lightSet() const
+sptr<const LightSet> Scene::lightSet() const
 {
     // THE KEY IS THE LIST ITSELF, AS IDENTITY + REVISION: a light's setters write fields in place (nothing on the graph
     // announces it), so the revision is what tells "the same eight lights" from "the same eight lights, one recoloured".

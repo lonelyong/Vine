@@ -42,6 +42,7 @@
 namespace guide_example
 {
 using namespace vn::graphics;
+using vn::sptr;
 
 /**
  * @brief Steps 1-2 of the guide example: one triangle in a scene graph with ambient and directional light.
@@ -52,7 +53,7 @@ using namespace vn::graphics;
  *
  * @return The scene the example's steps 1-2 build.
  */
-ScenePtr guideScene()
+sptr<Scene> guideScene()
 {
     vn::models::Vec3fArray positions = {
         vn::math::Vec3f(0.0f, 0.0f, 0.0f),
@@ -90,7 +91,7 @@ ScenePtr guideScene()
  *
  * @return The camera the example's step 3 builds.
  */
-CameraPtr guideCamera()
+sptr<Camera> guideCamera()
 {
     auto camera = vn::make_shared<Camera>();
     camera->lookAt({ 0.0, 0.0, 3.0 }, { 0.0, 0.0, 0.0 }, { 0.0, 1.0, 0.0 });
@@ -112,15 +113,15 @@ CameraPtr guideCamera()
  *
  * @return The two geometries (compiled, not called: the guide prints them).
  */
-std::pair<GeometryPtr, GeometryPtr> guideQuickGeometry()
+std::pair<sptr<Geometry>, sptr<Geometry>> guideQuickGeometry()
 {
     auto quad = vn::make_shared<vn::models::QuadMesh>();
     quad->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 1.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     quad->setIndices({ 0u, 1u, 2u, 3u });
-    const GeometryPtr quad_geometry = geometryFromShape(*quad);
+    const sptr<Geometry> quad_geometry = geometryFromShape(*quad);
 
     auto box = vn::make_shared<vn::models::Box>(2.0f, 2.0f, 2.0f);
-    const GeometryPtr box_geometry = geometryFromShape(*box);
+    const sptr<Geometry> box_geometry = geometryFromShape(*box);
     return { quad_geometry, box_geometry };
 }
 

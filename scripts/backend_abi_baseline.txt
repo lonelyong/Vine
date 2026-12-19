@@ -115,3 +115,14 @@
 # 33 - mechanical [[nodiscard]] markers are removed from the contract declarations; no layout or
 #      signature moved (the frozen declaration text changed).
 33 21528a16f684131fe3e6df3fa8ff5c7c811bd2f0f751e3e2156f6e9b46e5fdac
+# 34 - Light stores one LightValue (+ ShadowSettings) instead of a separate field per value member; MaterialDescription
+#      carries its own ContentRef (ref()) and DrawItem loses the redundant geometry_ref / material_ref (each description
+#      names its own ref()); LightSet is sptr<const LightSet> instead of std::shared_ptr<const LightSet>.
+#      Layouts and signatures moved.
+34 7639e7a90d15bc5bad456b22c2257670e3b6f1be61c36511f759460ed0af4dd7
+# 35 - vn::Object is removed from the closed graphics types whose runtime type is never queried (Camera, Light,
+#      RenderPass, RenderTarget, RenderEngine, PassChain, ImageRef, RenderBackend); their base lists and vtables moved.
+35 8ec009a38958540244e72399c397c0b9cf9f769eb19fa35f577c585ae54bc1e2
+# 36 - per-type pointer aliases removed; declarations spell sptr<T> / sptr<const T> / rptr<T> directly.
+#      No layout or signature moved (the frozen declaration text changed only).
+36 fde73b37dd9f9f37485503e9cbfb1bfd7a0367f66c9446273247bbcbd91c5064

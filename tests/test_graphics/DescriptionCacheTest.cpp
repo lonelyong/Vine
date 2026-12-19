@@ -184,9 +184,9 @@ TEST(DescriptionCacheTest, ThreadsDescribingOneProgramOneMaterialAndOneGeometryS
     constexpr std::size_t kThreads = 8;
 
     std::barrier rendezvous(static_cast<std::ptrdiff_t>(kThreads));
-    std::vector<vn::graphics::ShaderProgramDescriptionPtr> programs(kThreads);
-    std::vector<vn::graphics::MaterialDescriptionPtr>      materials(kThreads);
-    std::vector<vn::graphics::GeometryDescriptionPtr>      geometries(kThreads);
+    std::vector<vn::sptr<const vn::graphics::ShaderProgramDescription>> programs(kThreads);
+    std::vector<vn::sptr<const vn::graphics::MaterialDescription>>      materials(kThreads);
+    std::vector<vn::sptr<const vn::graphics::GeometryDescription>>      geometries(kThreads);
 
     std::vector<std::thread> workers;
     workers.reserve(kThreads);

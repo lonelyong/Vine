@@ -39,6 +39,7 @@
 namespace guide_example
 {
 using namespace vn::graphics;
+using vn::sptr;
 
 /**
  * @brief §3.3: an offscreen scene pass and a fullscreen composite that presents it.
@@ -57,8 +58,8 @@ using namespace vn::graphics;
  * @return The plan's answer, so a caller can report a refusal.
  */
 PlanResult twoPassOffscreenToWindow(const vn::sptr<RenderEngine>& engine,
-                                    CameraPtr             camera,
-                                    ScenePtr              scene,
+                                    sptr<Camera>          camera,
+                                    sptr<Scene>           scene,
                                     int                   surface_w,
                                     int                   surface_h,
                                     const void*           owner)
@@ -112,9 +113,9 @@ PlanResult twoPassOffscreenToWindow(const vn::sptr<RenderEngine>& engine,
  * @return The plan's answer.
  */
 PlanResult deferredFourPass(const vn::sptr<RenderEngine>& engine,
-                            CameraPtr             camera,
-                            ScenePtr              scene,
-                            ScenePtr              transparent_scene,
+                            sptr<Camera>          camera,
+                            sptr<Scene>           scene,
+                            sptr<Scene>           transparent_scene,
                             int                   width,
                             int                   height,
                             const void*           owner)
@@ -192,8 +193,8 @@ PlanResult deferredFourPass(const vn::sptr<RenderEngine>& engine,
  * @return The chain, or null when the recipe was refused.
  */
 vn::sptr<PassChain> builderChain(const vn::sptr<RenderEngine>& engine,
-                                      CameraPtr             camera,
-                                      ScenePtr              scene,
+                                      sptr<Camera>          camera,
+                                      sptr<Scene>           scene,
                                       int                   surface_w,
                                       int                   surface_h,
                                       double                device_pixel_ratio,

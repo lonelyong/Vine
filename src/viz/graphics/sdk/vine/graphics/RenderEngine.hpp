@@ -229,8 +229,7 @@ enum class FrameThreading : std::uint8_t
  *   and `~RenderEngine` take none by necessity: the last reference is already gone there, and a new one would
  *   resurrect a dying object.
  */
-class VN_GRAPHICS_API RenderEngine : public Object {
-    VN_OBJECT_META_DECL;
+class VN_GRAPHICS_API RenderEngine {
 
   public:
     /** @brief Constructs an empty engine (no device, no passes).

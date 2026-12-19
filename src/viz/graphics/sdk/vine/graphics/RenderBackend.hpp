@@ -1,7 +1,6 @@
 #pragma once
 #include "graphics_global.hpp"
 
-#include <vine/Object.hpp>
 #include <vine/Ptr.hpp>
 
 #include "RenderDevice.hpp"
@@ -42,8 +41,7 @@ class RenderTarget;
  *   drives a device without the pass model therefore does not have to compile it in - the same ordering caveat
  *   `graphics-architecture.md` 2.15 gives for a public fact.
  */
-class VN_GRAPHICS_API RenderBackend : public Object, public RenderDevice, public RenderFrameExecutor {
-    VN_OBJECT_META_DECL;
+class VN_GRAPHICS_API RenderBackend : public RenderDevice, public RenderFrameExecutor {
 
   public:
     virtual ~RenderBackend() = default;

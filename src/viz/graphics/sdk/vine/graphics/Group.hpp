@@ -58,7 +58,7 @@ class VN_GRAPHICS_API Group : public Node {
      *
      * @return The children, in insertion order.
      */
-    const std::vector<NodePtr>& children() const noexcept;
+    const std::vector<sptr<Node>>& children() const noexcept;
 
     /** @brief Computes the world-space bounding box of this subtree (the union of the children's; empty when
      * childless).
@@ -73,9 +73,7 @@ class VN_GRAPHICS_API Group : public Node {
     Aabbd boundingBox() const override;
 
   private:
-    std::vector<NodePtr> children_;
+    std::vector<sptr<Node>> children_;
 };
-
-using GroupPtr = sptr<Group>;
 
 VN_GRAPHICS_NS_END

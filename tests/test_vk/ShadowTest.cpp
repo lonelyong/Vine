@@ -194,7 +194,7 @@ DrawItem commandOf(const sptr<Geometry>& geometry,
  * @brief One scene draw packet: @p commands through the identity camera, optionally announcing @p lights.
  */
 DrawPacket sceneDraw(std::shared_ptr<const std::vector<DrawItem>> commands,
-                                        vn::graphics::LightSetPtr                         lights = nullptr)
+                                        vn::sptr<const vn::graphics::LightSet>            lights = nullptr)
 {
     DrawPacket draw;
     draw.kind        = DrawKind::Scene;

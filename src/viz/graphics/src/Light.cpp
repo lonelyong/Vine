@@ -50,23 +50,37 @@ void assignIfChanged(T& field, const T& value, std::uint64_t& revision)
 
 } // namespace
 
-VN_OBJECT_META_IMPL(Light, vn::Object);
+LightValue Light::defaultValue() noexcept
+{
+    LightValue value;
+    value.enabled            = true;
+    value.type               = LightType::Ambient;
+    value.color              = Colorf{ 1.0f, 1.0f, 1.0f, 1.0f };
+    value.intensity          = 1.0f;
+    value.direction          = vn::math::Vec3d{ 0.0, 0.0, -1.0 };
+    value.position           = vn::math::Vec3d{ 0.0, 0.0, 0.0 };
+    value.range              = 0.0f;
+    value.inner_cone_degrees = 15.0;
+    value.outer_cone_degrees = 30.0;
+    value.cast_shadow        = false;
+    return value;
+}
 
 Light::Light()
 {
-    id_ = ContentRegistry::instance().allocate<LightTag>();
+    values_.id = ContentRegistry::instance().allocate<LightTag>();
 }
 
 Light::~Light()
 {
     // The id leaves with the object: a value or a shadow map that still names it afterwards reads "gone" instead of
     // resolving to whatever the slot holds next (see ContentId.hpp).
-    ContentRegistry::instance().release(id_.handle());
+    ContentRegistry::instance().release(values_.id.handle());
 }
 
 LightId Light::id() const noexcept
 {
-    return id_;
+    return values_.id;
 }
 
 String Light::name() const
@@ -79,148 +93,148 @@ void Light::setName(const String& name)
     name_ = name;
 }
 
-LightPtr Light::createAmbient()
+sptr<Light> Light::createAmbient()
 {
     return vn::make_shared<Light>();
 }
 
-LightPtr Light::createDirectional(const vn::math::Vec3d& direction)
+sptr<Light> Light::createDirectional(const vn::math::Vec3d& direction)
 {
-    auto light        = vn::make_shared<Light>();
-    light->type_      = LightType::Directional;
-    light->direction_ = direction;
+    auto light               = vn::make_shared<Light>();
+    light->values_.type      = LightType::Directional;
+    light->values_.direction = direction;
     return light;
 }
 
-LightPtr Light::createPoint(const vn::math::Vec3d& position, float range)
+sptr<Light> Light::createPoint(const vn::math::Vec3d& position, float range)
 {
-    auto light       = vn::make_shared<Light>();
-    light->type_     = LightType::Point;
-    light->position_ = position;
-    light->range_    = range;
+    auto light              = vn::make_shared<Light>();
+    light->values_.type     = LightType::Point;
+    light->values_.position = position;
+    light->values_.range    = range;
     return light;
 }
 
-LightPtr Light::createSpot(const vn::math::Vec3d& position, const vn::math::Vec3d& direction, double inner_angle, double outer_angle, float range)
+sptr<Light> Light::createSpot(const vn::math::Vec3d& position, const vn::math::Vec3d& direction, double inner_angle, double outer_angle, float range)
 {
     requireSpotCone(inner_angle, outer_angle);
-    auto light                 = vn::make_shared<Light>();
-    light->type_               = LightType::Spot;
-    light->position_           = position;
-    light->direction_          = direction;
-    light->range_              = range;
-    light->inner_cone_degrees_ = inner_angle;
-    light->outer_cone_degrees_ = outer_angle;
+    auto light                        = vn::make_shared<Light>();
+    light->values_.type               = LightType::Spot;
+    light->values_.position           = position;
+    light->values_.direction          = direction;
+    light->values_.range              = range;
+    light->values_.inner_cone_degrees = inner_angle;
+    light->values_.outer_cone_degrees = outer_angle;
     return light;
 }
 
 LightType Light::type() const
 {
-    return type_;
+    return values_.type;
 }
 
 bool Light::isEnabled() const
 {
-    return enabled_;
+    return values_.enabled;
 }
 
 void Light::setEnabled(bool enabled)
 {
-    assignIfChanged(enabled_, enabled, revision_);
+    assignIfChanged(values_.enabled, enabled, revision_);
 }
 
 Colorf Light::color() const
 {
-    return color_;
+    return values_.color;
 }
 
 void Light::setColor(const Colorf& color)
 {
-    assignIfChanged(color_, color, revision_);
+    assignIfChanged(values_.color, color, revision_);
 }
 
 float Light::intensity() const
 {
-    return intensity_;
+    return values_.intensity;
 }
 
 void Light::setIntensity(float intensity)
 {
-    assignIfChanged(intensity_, intensity, revision_);
+    assignIfChanged(values_.intensity, intensity, revision_);
 }
 
 bool Light::hasDirection() const
 {
     // A spot light is a directional light with a cone: both state a direction, and the packer writes it for
     // both (a point light's direction slot stays zero, which the shading reads as "no cone").
-    return lightTypeHasDirection(type_);
+    return lightTypeHasDirection(values_.type);
 }
 
 vn::math::Vec3d Light::direction() const
 {
-    return direction_;
+    return values_.direction;
 }
 
 void Light::setDirection(const vn::math::Vec3d& direction)
 {
-    assignIfChanged(direction_, direction, revision_);
+    assignIfChanged(values_.direction, direction, revision_);
 }
 
 bool Light::hasPosition() const
 {
-    return lightTypeHasPosition(type_);
+    return lightTypeHasPosition(values_.type);
 }
 
 vn::math::Vec3d Light::position() const
 {
-    return position_;
+    return values_.position;
 }
 
 void Light::setPosition(const vn::math::Vec3d& position)
 {
-    assignIfChanged(position_, position, revision_);
+    assignIfChanged(values_.position, position, revision_);
 }
 
 float Light::range() const
 {
-    return range_;
+    return values_.range;
 }
 
 void Light::setRange(float range)
 {
-    assignIfChanged(range_, range, revision_);
+    assignIfChanged(values_.range, range, revision_);
 }
 
 double Light::innerConeAngle() const
 {
-    return inner_cone_degrees_;
+    return values_.inner_cone_degrees;
 }
 
 void Light::setInnerConeAngle(double degrees)
 {
-    requireSpotCone(degrees, outer_cone_degrees_);
-    assignIfChanged(inner_cone_degrees_, degrees, revision_);
+    requireSpotCone(degrees, values_.outer_cone_degrees);
+    assignIfChanged(values_.inner_cone_degrees, degrees, revision_);
 }
 
 double Light::outerConeAngle() const
 {
-    return outer_cone_degrees_;
+    return values_.outer_cone_degrees;
 }
 
 void Light::setOuterConeAngle(double degrees)
 {
-    requireSpotCone(inner_cone_degrees_, degrees);
-    assignIfChanged(outer_cone_degrees_, degrees, revision_);
+    requireSpotCone(values_.inner_cone_degrees, degrees);
+    assignIfChanged(values_.outer_cone_degrees, degrees, revision_);
 }
 
 bool Light::isCastingShadow() const
 {
-    return cast_shadow_;
+    return values_.cast_shadow;
 }
 
 void Light::setCastShadow(bool cast)
 {
-    assignIfChanged(cast_shadow_, cast, revision_);
+    assignIfChanged(values_.cast_shadow, cast, revision_);
 }
 
 const ShadowSettings& Light::shadowSettings() const
@@ -260,22 +274,14 @@ std::uint64_t Light::revision() const noexcept
 
 LightValue Light::value() const noexcept
 {
-    // Every field is written, the conditional ones included: a value that left a member at its default because
-    // "this kind of light does not use it" would make a point light read as a directional one at the origin.
-    LightValue value;
-    value.id                 = id_;
-    value.enabled            = enabled_;
-    value.type               = type_;
-    value.color              = color_;
-    value.intensity          = intensity_;
-    value.direction          = lightTypeHasDirection(type_) ? direction_ : vn::math::Vec3d{};
-    value.position           = lightTypeHasPosition(type_) ? position_ : vn::math::Vec3d{};
-    value.range              = range_;
-    value.inner_cone_degrees = inner_cone_degrees_;
-    value.outer_cone_degrees = outer_cone_degrees_;
-    value.cast_shadow        = cast_shadow_;
-    value.shadow_bias        = shadow_settings_.bias;
-    value.shadow_strength    = shadow_settings_.strength;
+    // The stored value is already the frame's shape: only the fields the kind does not use are written zero in the
+    // copy (a point light whose authored direction stays stored must not reach the shading block as a directional
+    // one at the origin), and the two shadow fields are projected from the settings they live in.
+    LightValue value      = values_;
+    value.direction       = lightTypeHasDirection(values_.type) ? values_.direction : vn::math::Vec3d{};
+    value.position        = lightTypeHasPosition(values_.type) ? values_.position : vn::math::Vec3d{};
+    value.shadow_bias     = shadow_settings_.bias;
+    value.shadow_strength = shadow_settings_.strength;
     return value;
 }
 

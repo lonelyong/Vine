@@ -33,15 +33,20 @@ void assignIfChanged(T& field, const T& value, std::uint64_t& revision)
 
 VN_OBJECT_META_IMPL(Material, MaterialValues);
 
-MaterialDescription::MaterialDescription(std::uint64_t revision, MaterialParameters values)
-    : revision_(revision)
+MaterialDescription::MaterialDescription(ContentRef ref, MaterialParameters values)
+    : ref_(ref)
     , values_(std::move(values))
 {
 }
 
+ContentRef MaterialDescription::ref() const noexcept
+{
+    return ref_;
+}
+
 std::uint64_t MaterialDescription::revision() const noexcept
 {
-    return revision_;
+    return ref_.revision;
 }
 
 const MaterialParameters& MaterialDescription::values() const noexcept
@@ -65,7 +70,7 @@ bool MaterialDescription::isTransparent(float opacity) const noexcept
     return alphaModeSortsTransparent(values_.alpha_mode, opacity);
 }
 
-MaterialDescriptionPtr MaterialValues::description() const
+sptr<const MaterialDescription> MaterialValues::description() const
 {
     // The revision IS the value's identity (see revision()): a description is built once per revision and then shared,
     // so a steady frame compares an integer and a backend row keyed on the value stays put. It is MEASURED INSIDE the
@@ -73,10 +78,10 @@ MaterialDescriptionPtr MaterialValues::description() const
     // describing one instance must not measure it concurrently either (see detail::DescriptionCache).
     return description_.get(
         [this] { return revision(); },
-        [this](const std::uint64_t revision) { return vn::make_shared<MaterialDescription>(revision, resolved()); });
+        [this](const std::uint64_t revision) { return vn::make_shared<MaterialDescription>(contentRefOf(id(), revision), resolved()); });
 }
 
-MaterialDescriptionPtr MaterialValues::cachedDescription() const noexcept
+sptr<const MaterialDescription> MaterialValues::cachedDescription() const noexcept
 {
     return description_.peek([this] { return revision(); });
 }

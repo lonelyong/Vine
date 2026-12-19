@@ -319,7 +319,7 @@ struct ContentCaches::Impl {
     VkPipelineCache pipeline_cache{ VK_NULL_HANDLE };
 
     /// The engine's full-screen vertex stage (the fragment stage of a full-screen draw is the draw's own program).
-    vn::graphics::ShaderProgramDescriptionPtr fullscreen_vertex{};
+    vn::sptr<const vn::graphics::ShaderProgramDescription> fullscreen_vertex{};
     /// The sampled images and samplers the material slots read.
     ContentImages images{};
 
@@ -862,7 +862,7 @@ struct ContentCaches::Impl {
      * @param why         Receives the first failure's reason.
      * @return The entry, or null when the program could not be compiled.
      */
-    [[nodiscard]] ProgramEntry* ensureProgram(const vn::graphics::ShaderProgramDescriptionPtr& description, const ProgramVariant& variant, vn::String& why)
+    [[nodiscard]] ProgramEntry* ensureProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description, const ProgramVariant& variant, vn::String& why)
     {
         const ProgramKey key{ description->ref(), variant.bits() };
         const auto       found = programs.find(key);
@@ -958,7 +958,7 @@ struct ContentCaches::Impl {
      * @return The entry this frame names (the cache's, or this frame's temporary copy), or null when a stream could not
      *         be uploaded.
      */
-    [[nodiscard]] GeometryEntry* ensureGeometry(const vn::graphics::GeometryDescriptionPtr& description, FrameBuilds& builds, vn::String& why)
+    [[nodiscard]] GeometryEntry* ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description, FrameBuilds& builds, vn::String& why)
     {
         // ONE IDENTITY FOR THE WHOLE CALL (`ref()`): the frame's memo, the residence table and this cache's table are
         // asked the same key, so no two of them can disagree about which value is being resolved (`G1`).
@@ -1048,7 +1048,7 @@ struct ContentCaches::Impl {
      * @param description The shape the frame names.
      * @return true when every binding names the bytes this description reads right now.
      */
-    static bool bindingsCurrent(const GeometryEntry& entry, const vn::graphics::GeometryDescriptionPtr& description) noexcept
+    static bool bindingsCurrent(const GeometryEntry& entry, const vn::sptr<const vn::graphics::GeometryDescription>& description) noexcept
     {
         std::size_t slot = 0;
         for (const vn::graphics::GeometryChannel& channel : description->channels()) {
@@ -1103,7 +1103,7 @@ struct ContentCaches::Impl {
      * @return The entry this frame may use, or null when a stream could not be resolved (the slot is then a shaped,
      *         failed entry so the refusal is remembered rather than paid again).
      */
-    GeometryEntry* republish(std::shared_ptr<GeometryEntry>& slot, const vn::graphics::GeometryDescriptionPtr& description, vn::String& why)
+    GeometryEntry* republish(std::shared_ptr<GeometryEntry>& slot, const vn::sptr<const vn::graphics::GeometryDescription>& description, vn::String& why)
     {
         auto replacement = std::make_shared<GeometryEntry>(shapedFor(description));
         if (!fillStreams(*replacement, description, why)) {
@@ -1120,7 +1120,7 @@ struct ContentCaches::Impl {
      * @param description The geometry's shape.
      * @return The entry with every stream still missing (a null buffer) and its source leased.
      */
-    static GeometryEntry shapedFor(const vn::graphics::GeometryDescriptionPtr& description)
+    static GeometryEntry shapedFor(const vn::sptr<const vn::graphics::GeometryDescription>& description)
     {
         GeometryEntry fresh;
         fresh.source = description;
@@ -1158,7 +1158,7 @@ struct ContentCaches::Impl {
      * @param why         Receives the first failure's reason.
      * @return true when every named binding is resolved.
      */
-    [[nodiscard]] bool fillStreams(GeometryEntry& entry, const vn::graphics::GeometryDescriptionPtr& description, vn::String& why)
+    [[nodiscard]] bool fillStreams(GeometryEntry& entry, const vn::sptr<const vn::graphics::GeometryDescription>& description, vn::String& why)
     {
         std::size_t   slot     = 0;
         std::uint32_t smallest = std::numeric_limits<std::uint32_t>::max();
@@ -1231,7 +1231,7 @@ struct ContentCaches::Impl {
      * @param description The geometry's shape (what the replacement is shaped for).
      * @return Always null, so a caller can write `return failGeometry(...)` with its `why` still populated.
      */
-    GeometryEntry* failGeometry(std::shared_ptr<GeometryEntry>& slot, const vn::graphics::GeometryDescriptionPtr& description)
+    GeometryEntry* failGeometry(std::shared_ptr<GeometryEntry>& slot, const vn::sptr<const vn::graphics::GeometryDescription>& description)
     {
         auto broken    = std::make_shared<GeometryEntry>(shapedFor(description));
         broken->failed = true;
@@ -1497,7 +1497,7 @@ struct ContentCaches::Impl {
      */
     [[nodiscard]] std::shared_ptr<PipelineHandle> ensureContentPipeline(const ProgramEntry&                          program,
                                                                         const vn::graphics::ContentRef&              identity,
-                                                                        const vn::graphics::GeometryDescriptionPtr&  geometry,
+                                                                        const vn::sptr<const vn::graphics::GeometryDescription>& geometry,
                                                                         const ProgramVariant&                        variant,
                                                                         bool                                         instanced,
                                                                         const vn::graphics::RenderPassCompatibility& compatibility,
@@ -1642,7 +1642,7 @@ struct ContentCaches::Impl {
      */
     [[nodiscard]] bool planCommand(const vn::graphics::DrawItem&                  command,
                                    const vn::graphics::PassDraw&                       pass,
-                                   const vn::graphics::ShaderProgramDescriptionPtr&     default_program,
+                                   const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
                                    const vn::graphics::RenderPassCompatibility& compatibility,
                                    FrameHead::DrawPlan&                                plan,
                                    ContentRefusal&                                     refusal,
@@ -1660,9 +1660,9 @@ struct ContentCaches::Impl {
         if (pass.selection == vn::graphics::PassSelection::Opaque && command.isTransparent()) {
             return false;
         }
-        const vn::graphics::ShaderProgramDescriptionPtr stated_program =
+        const vn::sptr<const vn::graphics::ShaderProgramDescription> stated_program =
             pass.program_override_description != nullptr ? pass.program_override_description : command.programDescription();
-        const vn::graphics::ShaderProgramDescriptionPtr program_description =
+        const vn::sptr<const vn::graphics::ShaderProgramDescription> program_description =
             stated_program != nullptr ? stated_program : default_program;
         if (program_description == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
@@ -1671,7 +1671,7 @@ struct ContentCaches::Impl {
             return false;
         }
 
-        const vn::graphics::GeometryDescriptionPtr geometry = command.geometryDescription();
+        const vn::sptr<const vn::graphics::GeometryDescription> geometry = command.geometryDescription();
         if (geometry == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                            contentRefusalCode(ContentRefusalCause::NoGeometry),
@@ -1689,7 +1689,7 @@ struct ContentCaches::Impl {
         // THE MATERIAL AND THE VARIANT, before anything is compiled: the texture slots select `VN_TEXTURED` and the
         // geometry's channels select the colour and texcoord names (see variantOf). Resolved HERE so
         // a warm-up and the frame that follows it cannot compile different programs for one drawable (G1).
-        vn::graphics::MaterialDescriptionPtr material = command.material_description;
+        vn::sptr<const vn::graphics::MaterialDescription> material = command.material_description;
         if (material == nullptr && command.material != nullptr) {
             material = command.material->description();
         }
@@ -1799,7 +1799,7 @@ struct ContentCaches::Impl {
         // AN EMPTY PLAN IS "THIS DRAW RECORDS NOTHING" - via clear(), not a fresh DrawPlan (see planCommand).
         plan.clear();
         // THE PROGRAM'S TEXT: the ONE value the frame carries (there is no live program field).
-        vn::graphics::ShaderProgramDescriptionPtr fragment_description = draw.program_description;
+        vn::sptr<const vn::graphics::ShaderProgramDescription> fragment_description = draw.program_description;
         if (fragment_description == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                            contentRefusalCode(ContentRefusalCause::FullscreenNoProgram),
@@ -2259,7 +2259,7 @@ bool ContentCaches::create(const VolkDeviceTable&     table,
 
     // The engine's full-screen vertex stage: the interface every full-screen fragment stage is written against.
     const vn::sptr<vn::graphics::ShaderProgram> fullscreen = vn::graphics::fullscreenVertexProgram();
-    impl->fullscreen_vertex = fullscreen != nullptr ? fullscreen->description() : vn::graphics::ShaderProgramDescriptionPtr{};
+    impl->fullscreen_vertex = fullscreen != nullptr ? fullscreen->description() : vn::sptr<const vn::graphics::ShaderProgramDescription>{};
     return impl->fullscreen_vertex != nullptr;
 }
 
@@ -2319,7 +2319,7 @@ VkPipelineLayout ContentCaches::fullscreenPipelineLayout() const noexcept
 
 bool ContentCaches::planCommand(const vn::graphics::DrawItem&                  command,
                                   const vn::graphics::PassDraw&                       pass,
-                                  const vn::graphics::ShaderProgramDescriptionPtr&     default_program,
+                                  const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
                                   const vn::graphics::RenderPassCompatibility& compatibility,
                                   FrameHead::DrawPlan&                                plan,
                                   ContentRefusal&                                     refusal,
@@ -2493,7 +2493,7 @@ void ContentCaches::setLineWidthLimit(const float max_line_width) noexcept
     impl->max_line_width = max_line_width >= 1.0F ? max_line_width : 1.0F;
 }
 
-std::size_t ContentCaches::releaseGeometry(const vn::graphics::GeometryDescriptionPtr& description)
+std::size_t ContentCaches::releaseGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description)
 {
     const Lock held = lock();
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr || description == nullptr) {
@@ -2536,7 +2536,7 @@ std::size_t ContentCaches::releaseGeometry(const vn::graphics::GeometryDescripti
     return 1;
 }
 
-std::size_t ContentCaches::releaseProgram(const vn::graphics::ShaderProgramDescriptionPtr& description)
+std::size_t ContentCaches::releaseProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description)
 {
     const Lock held = lock();
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr || description == nullptr) {
@@ -2561,7 +2561,7 @@ std::size_t ContentCaches::releaseStreams(const void* buffer)
     return dropped;
 }
 
-void ContentCaches::resolveTextures(const vn::graphics::MaterialDescriptionPtr& material,
+void ContentCaches::resolveTextures(const vn::sptr<const vn::graphics::MaterialDescription>& material,
                                     const VkCommandBuffer                          commands,
                                     FrameHead&                                     head,
                                     FrameHead::DrawPlan&                           plan,

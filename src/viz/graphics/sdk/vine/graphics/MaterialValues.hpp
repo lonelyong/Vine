@@ -134,16 +134,25 @@ struct VN_GRAPHICS_API MaterialParameters {
  * @note
  * - `values` is the RESOLVED set (an instance answers with its parent's values overlaid), so an asset and an instance
  *   describe themselves the same way and nothing downstream can tell them apart.
+ * - IT CARRIES ITS OWN IDENTITY (`ref()`), the shape `GeometryDescription` / `ShaderProgramDescription` state: a
+ *   backend table keys its row by the material's `(id, revision)` without reading the live material.
  */
 class VN_GRAPHICS_API MaterialDescription final {
   public:
     /**
      * @brief Constructs a description.
      *
-     * @param revision The material revision these values were read at.
-     * @param values   The resolved values.
+     * @param ref    The material's identity and the revision these values were read at (see contentRefOf).
+     * @param values The resolved values.
      */
-    MaterialDescription(std::uint64_t revision, MaterialParameters values);
+    MaterialDescription(ContentRef ref, MaterialParameters values);
+
+    /**
+     * @brief Gets this value's identity: the material's id and the revision the values were read at.
+     *
+     * @return The ref the value was built for.
+     */
+    ContentRef ref() const noexcept;
 
     /**
      * @brief Gets the revision these values were read at (see MaterialValues::revision).
@@ -173,11 +182,9 @@ class VN_GRAPHICS_API MaterialDescription final {
     bool isTransparent(float opacity) const noexcept;
 
   private:
-    std::uint64_t      revision_;
+    ContentRef         ref_;
     MaterialParameters values_;
 };
-
-using MaterialDescriptionPtr = sptr<const MaterialDescription>;
 
 /**
  * @brief One item of `MaterialParameters`, as a bit an instance can override.
@@ -243,7 +250,7 @@ constexpr MaterialItem materialItemOf(TextureSlot slot) noexcept
  *
  * @details
  * - ONE TYPE FOR "what shades this draw" (graphics-material.md 2.2): `DrawItem` / `Geometry` / `Primitive`
- *   and `StateNode` hold a `MaterialValuesPtr`, so a host never has to ask whether the thing it assigned can be
+ *   and `StateNode` hold an `sptr<MaterialValues>`, so a host never has to ask whether the thing it assigned can be
  *   edited without re-shading somebody else.
  * - The values are the RESOLVED ones: an asset answers with what it stores, an instance with its parent's values
  *   overlaid by what it overrides. Everything downstream - the block packer, the variant decision, the
@@ -321,7 +328,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      *
      * @return The cached description for the current revision.
      */
-    MaterialDescriptionPtr description() const;
+    sptr<const MaterialDescription> description() const;
 
     /**
      * @brief Gets the cached description WITHOUT building one - null when the revision moved since it was built.
@@ -334,7 +341,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      *
      * @return The value built for the current revision, or null.
      */
-    MaterialDescriptionPtr cachedDescription() const noexcept;
+    sptr<const MaterialDescription> cachedDescription() const noexcept;
 
     /**
      * @brief Gets the resolved alpha mode, which is what the transparency sort asks for.
@@ -447,7 +454,5 @@ class VN_GRAPHICS_API MaterialValues : public Object {
     /// (detail::DescriptionCache).
     mutable detail::DescriptionCache<MaterialDescription> description_;
 };
-
-using MaterialValuesPtr = sptr<MaterialValues>;
 
 VN_GRAPHICS_NS_END

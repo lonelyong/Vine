@@ -21,7 +21,7 @@ VN_GRAPHICS_NS_BEGIN
  *   anything else?" is answered by the TYPE here, and an instance can answer "which items do I state?" -
  *   `overrideMask()`. With one class both answers become run-time data a host has to reason about.
  * - AN INSTANCE IS ALSO A DRAWABLE'S SHADING (it is a `MaterialValues`), so `DrawItem` / `Geometry` /
- *   `Primitive` / `StateNode` hold a `MaterialValuesPtr` and nothing downstream branches on which kind it got.
+ *   `Primitive` / `StateNode` hold an `sptr<MaterialValues>` and nothing downstream branches on which kind it got.
  *
  * @note
  * - The parent is a `Material`, never another instance (C1): one hop, so resolution is one copy and "what does
@@ -215,7 +215,5 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
     mutable std::uint64_t      resolved_own_revision_    = 0;
     mutable std::uint64_t      resolved_revision_        = 0;
 };
-
-using MaterialInstancePtr = sptr<MaterialInstance>;
 
 VN_GRAPHICS_NS_END

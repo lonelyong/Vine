@@ -1178,7 +1178,7 @@ void SessionShape::collectFullscreenPassProblems()
 
         // 3. No camera: the fullscreen path builds the pass' view from it and pushes the scene's
         // lights through that view space, so without one the pass describes nothing and the frame hands the
-        // backend no draw at all. The fix is static (setCamera), and a host would otherwise see a
+        // backend no draw at all. The fix is static (PassDesc::camera), and a host would otherwise see a
         // post-process that never appears with no reason for it.
         if (pass->camera() == nullptr) {
             {
@@ -1187,7 +1187,7 @@ void SessionShape::collectFullscreenPassProblems()
                                                   String(u8"pass '") + reportedPassName(pass) +
                                                       String(u8"' has a fullscreen program but no camera, so it can never draw: the"
                                                              u8" fullscreen path builds its view from the pass camera (and pushes the"
-                                                             u8" scene's lights through it) — give the pass a camera (setCamera)")));
+                                                             u8" scene's lights through it) — state the pass' camera (PassDesc::camera)")));
             }
         }
     }

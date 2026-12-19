@@ -112,7 +112,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
   `setBaseColor(...)` / `setRoughness(...)` / `setTexture(slot, ...)`，只有说过的那几项不跟随资产；`clearOverride(item)`
   回到继承，`overrideMask()` 回答“我覆盖了哪几项”。它的 `revision()` 是父与自身的**合成**：改资产自动让所有
   未覆盖该项的实例重写一次，不需要遍历实例。渲染里它和资产同型（都是 `MaterialValues`），所以
-  `setMaterial()` 接受两种，`DrawItem` / `Geometry` / `Primitive` / `StateNode` 存的都是 `MaterialValuesPtr`。
+  `setMaterial()` 接受两种，`DrawItem` / `Geometry` / `Primitive` / `StateNode` 存的都是 `sptr<MaterialValues>`。
 - **alpha 模式**（`Material::setAlphaMode`）：有效 alpha = `opacity × 材质 baseColor.a × base 贴图 alpha`。
   `Opaque` 忽略后两个（默认，也是旧的“材质不贡献 alpha”规则）；`Mask` 拿它当阈值，低于 `alphaCutoff` 的片元
   `discard`，活下来的**当作不透明**、仍留在不透明队列（剪切叶子必须自遮挡）；`Blend` 拿它当输出 alpha 并进透明
@@ -405,10 +405,10 @@ engine->shutdown(engine);
 auto quad = vn::make_shared<vn::models::QuadMesh>();
 quad->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 1.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
 quad->setIndices({ 0u, 1u, 2u, 3u });
-const GeometryPtr quad_geometry = geometryFromShape(*quad);
+const sptr<Geometry> quad_geometry = geometryFromShape(*quad);
 // 盒子：解析实体，六个面 / 逐面法线都来自 geom 的三角化，不写一个顶点。
 auto box = vn::make_shared<vn::models::Box>(2.0f, 2.0f, 2.0f);
-const GeometryPtr box_geometry = geometryFromShape(*box);
+const sptr<Geometry> box_geometry = geometryFromShape(*box);
 ```
 
 ### 3.2 改数据（唯一需要公告的地方）

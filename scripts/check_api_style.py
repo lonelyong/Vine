@@ -7,7 +7,7 @@ spellings of a pass' target, P25 six suffixes for one kind of thing, P27 three
 error vocabularies). Those are not one-off mistakes: without a machine check they
 come back one header at a time, and every review re-argues them from taste.
 
-THE FOUR RULES (all pure text, all cheap):
+THE FIVE RULES (all pure text, all cheap):
 
   A. A VALUE must not be mutable: a type whose name ends with Desc / Options /
      Settings / Info / Config / Params is a description crossing a boundary, so
@@ -19,6 +19,10 @@ THE FOUR RULES (all pure text, all cheap):
   C. One error vocabulary: `bool` AND an out-parameter result enum in one
      declaration is two answers to one question.
   D. A `XxxBuilder` produces a value: it must have `build()` returning by value.
+  E. A per-type pointer alias is not an ownership spelling: `using FooPtr = sptr<Foo>;`
+     (or `rptr` / `wptr`) shortens the template name while hiding which handle it is
+     (`UserIOPtr` was a `rptr`). A public signature spells `sptr<T>` / `sptr<const T>` /
+     `rptr<T>` directly (see the ownership vocabulary in graphics_global.hpp).
 
 DEPRECATED SHIMS ARE NOT NEW API. A declaration carrying `[[deprecated` is a
 compatibility shim the compiler itself marks for removal; flagging it would force
@@ -57,6 +61,7 @@ FUNCTION_RE = re.compile(r"std::function\s*<")
 GETTER_RE = re.compile(r"\b(get[A-Z]\w*)\s*\(")
 BOOL_OUT_RE = re.compile(r"\bbool\s+\w+\s*\([^;{}]*\b(\w+Result)\s*\*\s*\w+")
 BUILD_RE = re.compile(r"\b(\w+)\s*\(")
+PTR_ALIAS_RE = re.compile(r"^[ \t]*using\s+(\w+Ptr)\s*=\s*(?:sptr|wptr|rptr)\s*<", re.MULTILINE)
 
 # Known findings today (file name, symbol, rule). Each line belongs to a batch of
 # the audit's §10; the batch removes it.
@@ -121,6 +126,10 @@ def scan(path: Path) -> list[tuple[str, str, int, str]]:
             continue
         line = text.count("\n", 0, match.start()) + 1
         findings.append((path.name, match.group(1), line, "C"))
+
+    for match in PTR_ALIAS_RE.finditer(text):
+        line = text.count("\n", 0, match.start()) + 1
+        findings.append((path.name, match.group(1), line, "E"))
 
     return findings
 

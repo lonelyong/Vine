@@ -37,6 +37,7 @@ set(SRC_FILE_LIST
         FrameRunnerReentryTest.cpp
         ValueChannelTest.cpp        # The module guide's first example, compiled: the snippet a host copies must not be able to
         # rot between builds (see the file's header).
+        ObjectFamilyTest.cpp        # graphics-architecture.md 2.24: Object only where the runtime type is queried
         GuideExample.cpp
         # The guide's three hand-built pass examples (3.3 / 3.4 / 3.5), compiled for the same reason.
         GuideExamplePasses.cpp)

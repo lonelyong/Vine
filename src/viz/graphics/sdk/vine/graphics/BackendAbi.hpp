@@ -192,8 +192,22 @@
  *      self-keep takes the caller's own handle (`const sptr<T>& self`) rather than `weakRef()`. Every type that
  *      derived `RefCounted` and every member or signature holding a handle moved layout or signature.
  *      LAYOUT AND SURFACE MOVED.
+ * 34u - `Light` stores one `LightValue` plus its `ShadowSettings` instead of a separate field per value member (no
+ *      change to `LightValue` itself); `MaterialDescription` carries its own identity (`ContentRef ref_` + `ref()`),
+ *      and `DrawItem` loses the redundant `geometry_ref` / `material_ref` fields (each description names its own
+ *      `ref()`); `LightSet` is handed out as `sptr<const LightSet>` (via `vn::make_shared`) instead of
+ *      `std::shared_ptr<const LightSet>`. LAYOUT AND SURFACE MOVED: `Light`'s members collapsed, `MaterialDescription`
+ *      grew `ref_`, `DrawItem` shrank by two `ContentRef` fields, and the `LightSet` handle is a `sptr`.
+ * 35u - `vn::Object` is removed from the closed graphics classes whose runtime type is never queried: `Camera`,
+ *      `Light`, `RenderPass`, `RenderTarget`, `RenderEngine`, `PassChain`, `ImageRef` and `RenderBackend` no longer
+ *      derive it or declare `VN_OBJECT_META_*` (design `graphics-architecture.md` 2.24). Their base lists and
+ *      vtables move (the metatype `getType` slot leaves), and `RenderBackend` keeps only `RenderDevice` /
+ *      `RenderFrameExecutor` as bases. LAYOUT AND SURFACE MOVED.
+ * 36u - per-type pointer aliases removed from the public SDK headers: declarations spell `sptr<T>` /
+ *      `sptr<const T>` / `rptr<T>` directly (`DrawItem`, `FrameDescription` and the rest of the vocabulary). NO
+ *      LAYOUT OR SIGNATURE MOVED - the aliases named the same handles; the frozen declaration text changed only.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 33u
+#define VN_RENDER_BACKEND_ABI_VERSION 36u
 
 VN_GRAPHICS_NS_BEGIN
 

@@ -37,6 +37,7 @@
 #include <vine/graphics/DrawItem.hpp>
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/RenderTarget.hpp>
+#include <vine/graphics/Scene.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
 #include <vine/graphics/Texture.hpp>
 #include <vine/imaging/Image.hpp>
@@ -946,9 +947,9 @@ TEST(VkResidencyTest, WhatThisDeviceDidNotMeasureItDoesNotClaim)
     EXPECT_TRUE(backend->releaseContent(material.get()));
     EXPECT_EQ(backend->frameReport().retention->released_nodes, 0U);
 
-    // NOT CONTENT IS REFUSED, not silently ignored.
-    const sptr<RenderTarget> target = makeTarget();
-    EXPECT_FALSE(backend->releaseContent(target.get()));
+    // NOT CONTENT IS REFUSED, not silently ignored (a Scene is an Object, not GPU-resident content).
+    const sptr<vn::graphics::Scene> scene = vn::make_shared<vn::graphics::Scene>();
+    EXPECT_FALSE(backend->releaseContent(scene.get()));
     EXPECT_FALSE(backend->releaseContent(nullptr));
 
     backend->shutdown();
@@ -1129,7 +1130,7 @@ TEST(VkResidencyTest, AReleaseReadsTheCachedValueAndNeverDescribesTheContent)
 
     // THE FRAME HEAD DESCRIBES IT (the one builder), and the release names exactly that value - not a replacement.
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
-    const vn::graphics::GeometryDescriptionPtr published = content.geometry->cachedDescription();
+    const vn::sptr<const vn::graphics::GeometryDescription> published = content.geometry->cachedDescription();
     ASSERT_NE(published, nullptr) << "a drawn geometry has published its shape";
 
     ASSERT_TRUE(backend->releaseContent(content.geometry.get()));

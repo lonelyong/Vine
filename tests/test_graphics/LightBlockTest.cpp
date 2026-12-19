@@ -24,6 +24,7 @@
 #include <vector>
 
 using namespace vn::graphics;
+using vn::sptr;
 
 namespace
 {
@@ -351,10 +352,10 @@ TEST(LightBlockTest, TheSlotARuleShadowNamesIsTheSlotThePackingGave)
 
 TEST(LightBlockTest, ALightValueNamesItsLightAndItsTypeSaysWhichPayloadIsLive)
 {
-    const LightPtr ambient = Light::createAmbient();
-    const LightPtr sun     = Light::createDirectional(vn::math::Vec3d(0.0, 0.0, 1.0));
-    const LightPtr point   = Light::createPoint(vn::math::Vec3d(1.0, 2.0, 3.0), 5.0F);
-    const LightPtr spot    = Light::createSpot(vn::math::Vec3d(1.0, 2.0, 3.0), vn::math::Vec3d(0.0, 0.0, -1.0));
+    const sptr<Light> ambient = Light::createAmbient();
+    const sptr<Light> sun     = Light::createDirectional(vn::math::Vec3d(0.0, 0.0, 1.0));
+    const sptr<Light> point   = Light::createPoint(vn::math::Vec3d(1.0, 2.0, 3.0), 5.0F);
+    const sptr<Light> spot    = Light::createSpot(vn::math::Vec3d(1.0, 2.0, 3.0), vn::math::Vec3d(0.0, 0.0, -1.0));
 
     EXPECT_FALSE(ambient->id().isNull());
     EXPECT_NE(ambient->id(), sun->id());

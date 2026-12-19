@@ -222,6 +222,4 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
     int             area_y_        = 0;
 };
 
-using AxisGizmoPtr = sptr<AxisGizmo>;
-
 VN_GRAPHICS_NS_END
