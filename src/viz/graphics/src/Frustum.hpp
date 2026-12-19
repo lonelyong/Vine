@@ -36,7 +36,7 @@ class Frustum {
      * @param vp Combined projection * view matrix.
      * @return Frustum with normalized plane equations.
      */
-    [[nodiscard]] static Frustum fromViewProjection(const Mat4d& vp)
+    static Frustum fromViewProjection(const Mat4d& vp)
     {
         Frustum     f;
         const auto  row = [&vp](int r) { return Vec4d(vp.element(r, 0), vp.element(r, 1), vp.element(r, 2), vp.element(r, 3)); };
@@ -69,7 +69,7 @@ class Frustum {
      * @param box World-space axis-aligned bounding box.
      * @return true when the box is fully outside the frustum.
      */
-    [[nodiscard]] bool isOutside(const Aabbd& box) const
+    bool isOutside(const Aabbd& box) const
     {
         for (const auto& p : planes_) {
             const Vec3d n(p.x, p.y, p.z);

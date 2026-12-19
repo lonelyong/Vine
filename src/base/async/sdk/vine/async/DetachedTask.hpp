@@ -40,7 +40,6 @@ class DetachedTask {
   public:
     struct promise_type {
         /// Returns an empty marker: nobody keeps a handle to a detached task.
-        [[nodiscard]]
         DetachedTask get_return_object() noexcept
         {
             return {};

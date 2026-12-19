@@ -86,11 +86,11 @@ class Win32Window final : public Window {
     ~Win32Window() override;
 
   public:
-    [[nodiscard]] NativeWindowHandle nativeHandle() const override;
-    [[nodiscard]] int                width() const override;
-    [[nodiscard]] int                height() const override;
-    [[nodiscard]] bool               isVisible() const override;
-    [[nodiscard]] String             title() const override;
+    NativeWindowHandle nativeHandle() const override;
+    int                width() const override;
+    int                height() const override;
+    bool               isVisible() const override;
+    String             title() const override;
 
     void setTitle(const String& title) override;
     void resize(int width, int height) override;

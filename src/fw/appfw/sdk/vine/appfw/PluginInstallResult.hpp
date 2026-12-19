@@ -72,28 +72,28 @@ class VN_APPFW_API PluginInstallResult {
      *
      * @return true exactly when refusal() is `None`.
      */
-    [[nodiscard]] bool isInstalled() const noexcept;
+    bool isInstalled() const noexcept;
 
     /**
      * @brief Returns the registration id.
      *
      * @return The id on success; empty when the install was refused.
      */
-    [[nodiscard]] const String& id() const noexcept;
+    const String& id() const noexcept;
 
     /**
      * @brief Returns why the install was refused.
      *
      * @return The refusal kind; `None` exactly when the plugin was installed.
      */
-    [[nodiscard]] PluginInstallRefusal refusal() const noexcept;
+    PluginInstallRefusal refusal() const noexcept;
 
     /**
      * @brief Returns the manager's English sentence for the failure.
      *
      * @return The sentence; empty for a successful install.
      */
-    [[nodiscard]] const String& reason() const noexcept;
+    const String& reason() const noexcept;
 
   private:
     PluginInstallResult(PluginInstallRefusal refusal, String id, String reason);
@@ -152,21 +152,21 @@ class VN_APPFW_API PluginUninstallResult {
      *
      * @return true exactly when refusal() is `None`.
      */
-    [[nodiscard]] bool isRemoved() const noexcept;
+    bool isRemoved() const noexcept;
 
     /**
      * @brief Returns why the uninstall was refused.
      *
      * @return The refusal kind; `None` exactly when the registration was removed.
      */
-    [[nodiscard]] PluginUninstallRefusal refusal() const noexcept;
+    PluginUninstallRefusal refusal() const noexcept;
 
     /**
      * @brief Returns the manager's English sentence for the failure.
      *
      * @return The sentence; empty for a successful uninstall.
      */
-    [[nodiscard]] const String& reason() const noexcept;
+    const String& reason() const noexcept;
 
   private:
     explicit PluginUninstallResult(PluginUninstallRefusal refusal, String reason);

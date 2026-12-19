@@ -195,7 +195,7 @@ VN_GRAPHICS_API sptr<ShaderProgram> skyboxProgram();
  * @return The state to fold onto the background's content: `StateNode::setDepth` and `StateNode::setCullMode` from its
  *         two items (RenderState::merge folds it onto a block a host already authors).
  */
-[[nodiscard]] VN_GRAPHICS_API RenderState skyboxRenderState();
+VN_GRAPHICS_API RenderState skyboxRenderState();
 
 /**
  * @brief The built-in fullscreen-triangle VERTEX program every fullscreen FRAGMENT stage is written against.

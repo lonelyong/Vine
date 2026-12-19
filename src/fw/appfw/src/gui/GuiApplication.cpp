@@ -264,7 +264,7 @@ class AwaitStartupFrame {
     /**
      * @brief Nothing to wait for when the window system painted it already (some platforms paint from show()).
      */
-    [[nodiscard]] bool await_ready() const noexcept
+    bool await_ready() const noexcept
     {
         return frame_->hasPainted();
     }

@@ -30,7 +30,7 @@ VN_GEOM_DETAIL_NS_BEGIN
  * @param multiplicities One multiplicity per distinct knot.
  * @return The length of the flattened knot vector.
  */
-[[nodiscard]] inline std::size_t flatKnotCount(std::span<const int> multiplicities)
+inline std::size_t flatKnotCount(std::span<const int> multiplicities)
 {
     std::size_t count = 0;
     for (const int multiplicity : multiplicities) {
@@ -56,7 +56,7 @@ VN_GEOM_DETAIL_NS_BEGIN
  * @return The knot value at @p index.
  */
 template <vn::math::FP T>
-[[nodiscard]] T knotAt(std::span<const T> knots, std::span<const int> multiplicities, std::size_t index)
+T knotAt(std::span<const T> knots, std::span<const int> multiplicities, std::size_t index)
 {
     std::size_t offset = 0;
     for (std::size_t knot = 0; knot < knots.size() && knot < multiplicities.size(); ++knot) {
@@ -86,7 +86,7 @@ template <vn::math::FP T>
  * @return The span index.
  */
 template <vn::math::FP T>
-[[nodiscard]] std::size_t knotSpan(std::span<const T> knots, std::span<const int> multiplicities, int degree, T u)
+std::size_t knotSpan(std::span<const T> knots, std::span<const int> multiplicities, int degree, T u)
 {
     const std::size_t first_span = static_cast<std::size_t>(degree < 0 ? 0 : degree);
     const std::size_t flat_count = flatKnotCount(multiplicities);
@@ -139,7 +139,7 @@ template <vn::math::FP T>
  * @return The value of `N[index, degree]` differentiated @p derivative_order times at @p u.
  */
 template <vn::math::FP T>
-[[nodiscard]] T basisValue(std::span<const T> knots, std::span<const int> multiplicities, std::size_t index, int degree,
+T basisValue(std::span<const T> knots, std::span<const int> multiplicities, std::size_t index, int degree,
                            int derivative_order, T u)
 {
     if (degree < 0 || derivative_order < 0) {
@@ -208,7 +208,7 @@ template <vn::math::FP T>
  * @return True when every count agrees and both ends are clamped.
  */
 template <vn::math::FP T>
-[[nodiscard]] bool isClampedKnotVector(std::span<const T> knots, std::span<const int> multiplicities, int degree,
+bool isClampedKnotVector(std::span<const T> knots, std::span<const int> multiplicities, int degree,
                                        std::size_t pole_count)
 {
     if (degree < 1 || pole_count < 2 || knots.empty() || knots.size() != multiplicities.size()) {
@@ -262,7 +262,7 @@ template <vn::math::FP T>
  * @param multiplicities One multiplicity per distinct knot, in increasing knot order.
  * @return `CN` without an internal knot, otherwise `C(degree - largest internal multiplicity)` capped at `C3`.
  */
-[[nodiscard]] inline Continuity knotContinuity(int degree, std::span<const int> multiplicities)
+inline Continuity knotContinuity(int degree, std::span<const int> multiplicities)
 {
     if (multiplicities.size() < 3) {
         return Continuity::CN;

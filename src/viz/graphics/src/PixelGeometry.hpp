@@ -19,7 +19,7 @@ struct LogicalSize {
     int height{ 0 }; // Height in logical pixels.
 
     /** @brief Returns whether the size describes a positive area. */
-    [[nodiscard]] constexpr bool isValid() const noexcept
+    constexpr bool isValid() const noexcept
     {
         return width > 0 && height > 0;
     }
@@ -37,7 +37,7 @@ struct DeviceSize {
     int height{ 0 }; // Height in device pixels.
 
     /** @brief Returns whether the size describes a positive area. */
-    [[nodiscard]] constexpr bool isValid() const noexcept
+    constexpr bool isValid() const noexcept
     {
         return width > 0 && height > 0;
     }
@@ -76,7 +76,7 @@ struct PixelRatio {
  * @param ratio   Device pixels per logical pixel.
  * @return The size in device pixels (may be non-positive when the input was).
  */
-[[nodiscard]] constexpr DeviceSize toDeviceSize(LogicalSize logical, PixelRatio ratio) noexcept
+constexpr DeviceSize toDeviceSize(LogicalSize logical, PixelRatio ratio) noexcept
 {
     return DeviceSize{ static_cast<int>(static_cast<double>(logical.width) * ratio.value),
                        static_cast<int>(static_cast<double>(logical.height) * ratio.value) };

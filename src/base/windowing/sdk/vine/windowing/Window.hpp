@@ -69,7 +69,7 @@ class VN_WINDOWING_API Window : public Object {
      * @return The handle by value; `isValid()` is false only when the platform window is gone, which a window
      *         `createWindow()` answered never is.
      */
-    [[nodiscard]] virtual NativeWindowHandle nativeHandle() const = 0;
+    virtual NativeWindowHandle nativeHandle() const = 0;
 
     /**
      * @brief Gets the client area's width in pixels.
@@ -81,28 +81,28 @@ class VN_WINDOWING_API Window : public Object {
      *
      * @return Client width in pixels.
      */
-    [[nodiscard]] virtual int width() const = 0;
+    virtual int width() const = 0;
 
     /**
      * @brief Gets the client area's height in pixels.
      *
      * @return Client height in pixels, under the same rule as @ref width.
      */
-    [[nodiscard]] virtual int height() const = 0;
+    virtual int height() const = 0;
 
     /**
      * @brief Reports whether the window is mapped.
      *
      * @return true while the window is mapped and no unmap has been seen since.
      */
-    [[nodiscard]] virtual bool isVisible() const = 0;
+    virtual bool isVisible() const = 0;
 
     /**
      * @brief Gets the title the window carries.
      *
      * @return The title in UTF-8.
      */
-    [[nodiscard]] virtual String title() const = 0;
+    virtual String title() const = 0;
 
   public:
     /**

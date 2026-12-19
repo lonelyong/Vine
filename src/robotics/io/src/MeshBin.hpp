@@ -70,7 +70,7 @@ inline void facetNormal(const float (&a)[3], const float (&b)[3], const float (&
  * @param mesh The mesh about to be written.
  * @return true when binary STL would lose part of it, false when it holds all of it.
  */
-[[nodiscard]] inline bool stlWouldLose(const vn::models::Mesh& mesh) noexcept
+inline bool stlWouldLose(const vn::models::Mesh& mesh) noexcept
 {
     const auto texcoords       = mesh.texcoordsBuffer();
     const auto colors          = mesh.colorsBuffer();
@@ -130,7 +130,7 @@ struct MeshHeader {
      * @param flag The array to ask about.
      * @return true when it is part of the file.
      */
-    [[nodiscard]] bool has(MeshFlag flag) const noexcept
+    bool has(MeshFlag flag) const noexcept
     {
         return (flags & static_cast<std::uint16_t>(flag)) != 0;
     }
@@ -140,7 +140,7 @@ struct MeshHeader {
      *
      * @return Three per triangle.
      */
-    [[nodiscard]] std::uint64_t indexCount() const noexcept
+    std::uint64_t indexCount() const noexcept
     {
         return triangle_count * 3;
     }
@@ -150,7 +150,7 @@ struct MeshHeader {
      *
      * @return The size in bytes; only meaningful for counts that were checked against a real file.
      */
-    [[nodiscard]] std::uint64_t byteCount() const noexcept
+    std::uint64_t byteCount() const noexcept
     {
         std::uint64_t total = kMeshHeaderSize;
         if (has(MeshFlag::Positions)) {
@@ -258,7 +258,7 @@ struct MeshArrays {
     /**
      * @brief Whether this holds a mesh that can be written: positions and at least one triangle.
      */
-    [[nodiscard]] bool valid() const noexcept
+    bool valid() const noexcept
     {
         return positions != nullptr && vertex_count != 0 && triangle_count != 0;
     }
@@ -324,7 +324,7 @@ struct MeshArrays {
      * @param arrays The arrays to check.
      * @return true when no index points past the position array, and a soup names no more vertices than it holds.
      */
-    [[nodiscard]] static bool cornersAreInRange(const MeshArrays& arrays) noexcept
+    static bool cornersAreInRange(const MeshArrays& arrays) noexcept
     {
         if (arrays.indices == nullptr) {
             return arrays.triangle_count * 3u <= arrays.vertex_count; // a soup names its own vertices in order
@@ -401,7 +401,7 @@ class MeshBinSource final : public vn::io::DataSource {
      *
      * @return The exact byte count, or 0 when the mesh was refused (see error()).
      */
-    [[nodiscard]] std::uint64_t size() const noexcept override
+    std::uint64_t size() const noexcept override
     {
         return error_ == vn::io::IoError::Ok ? header_.byteCount() : 0;
     }
@@ -475,7 +475,7 @@ class MeshBinSource final : public vn::io::DataSource {
      * @return IoError::Ok while the mesh writes cleanly, IoError::InvalidData when it was refused or was edited after the
      *         source was handed over.
      */
-    [[nodiscard]] vn::io::IoError error() const override
+    vn::io::IoError error() const override
     {
         return error_;
     }
@@ -517,7 +517,7 @@ class MeshBinSource final : public vn::io::DataSource {
      *
      * @return true when none of them was edited.
      */
-    [[nodiscard]] bool intact() const noexcept
+    bool intact() const noexcept
     {
         // Replacing an array installs a new buffer, which this source does not see through the handles it holds, so the
         // shape's own revision is what says "this mesh was handed over and then changed".
@@ -610,7 +610,7 @@ class StlMeshSource final : public vn::io::DataSource {
      *
      * @return The exact byte count, or 0 when the mesh was refused (see error()).
      */
-    [[nodiscard]] std::uint64_t size() const noexcept override
+    std::uint64_t size() const noexcept override
     {
         return error_ == vn::io::IoError::Ok ? kStlPrefixSize + kStlTriangleSize * arrays_.triangle_count : 0;
     }
@@ -676,7 +676,7 @@ class StlMeshSource final : public vn::io::DataSource {
      * @return IoError::Ok while the mesh writes cleanly, IoError::InvalidData when it was refused or edited after the
      *         source was handed over, IoError::CapacityExceeded when it has more triangles than STL can state.
      */
-    [[nodiscard]] vn::io::IoError error() const override
+    vn::io::IoError error() const override
     {
         return error_;
     }
@@ -687,7 +687,7 @@ class StlMeshSource final : public vn::io::DataSource {
      *
      * @return true when neither of the arrays was edited.
      */
-    [[nodiscard]] bool intact() const noexcept
+    bool intact() const noexcept
     {
         // See MeshBinSource::intact(): the shape revision covers a replaced array, the buffer revisions an in-place edit.
         if (arrays_.shape == nullptr || arrays_.shape->revision() != arrays_.revision) {
@@ -747,7 +747,7 @@ class StlMeshSource final : public vn::io::DataSource {
      * @param out Receives the normal.
      * @return true when the mesh's three corners agree on a normal, false when it has none or gives each vertex its own.
      */
-    [[nodiscard]] bool facetNormalOfMesh(const std::uint32_t (&corner)[3], float (&out)[3]) const noexcept
+    bool facetNormalOfMesh(const std::uint32_t (&corner)[3], float (&out)[3]) const noexcept
     {
         if (arrays_.normals == nullptr || arrays_.normals->size() < arrays_.vertex_count * 3u) {
             return false; // no normals to keep
@@ -798,7 +798,7 @@ class StlMeshSource final : public vn::io::DataSource {
  * @param path The virtual path of a mesh file.
  * @return true when the path ends in `.stl`, in any case (`mesh.stl` and `mesh.STL` are the same form).
  */
-[[nodiscard]] inline bool isStlPath(const std::filesystem::path& path) noexcept
+inline bool isStlPath(const std::filesystem::path& path) noexcept
 {
     const std::u8string extension = path.extension().u8string();
     if (extension.size() != 4u || extension[0] != u8'.') {

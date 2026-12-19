@@ -121,10 +121,10 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     void shutdown() override;
 
     /** @brief Gets whether initialize() succeeded and no shutdown() has run since. */
-    [[nodiscard]] bool initialized() const noexcept override;
+    bool initialized() const noexcept override;
 
     /** @brief Gets the frame half of this device, which is this object (see RenderDevice::executor). */
-    [[nodiscard]] vn::graphics::RenderFrameExecutor& executor() override;
+    vn::graphics::RenderFrameExecutor& executor() override;
 
     /**
      * @brief Borrows a NEW frame driver (see RenderDevice::createFrameDriver).
@@ -201,7 +201,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     void releaseRenderTarget(vn::graphics::RenderTarget* target) override;
 
     /** @brief Gets what this device can serve TODAY (see Capabilities): off-screen targets and, when asked, a window. */
-    [[nodiscard]] vn::graphics::Capabilities capabilities() const noexcept override;
+    vn::graphics::Capabilities capabilities() const noexcept override;
 
     /**
      * @brief Creates (or answers) the target this device presents @p native_handle through.
@@ -399,7 +399,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The report, with the parts this device keeps engaged.
      */
-    [[nodiscard]] vn::graphics::FrameReport frameReport() const noexcept override;
+    vn::graphics::FrameReport frameReport() const noexcept override;
 
   public:
     /**
@@ -416,7 +416,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The handles, all `VK_NULL_HANDLE` (family 0) before `initialize()` and after `shutdown()`.
      */
-    [[nodiscard]] Handles handles() const noexcept;
+    Handles handles() const noexcept;
 
     /**
      * @brief Gets how many content pipelines this device built over its lifetime.
@@ -428,7 +428,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return Pipelines created since the device came up (0 when it built none).
      */
-    [[nodiscard]] std::uint64_t contentPipelines() const noexcept;
+    std::uint64_t contentPipelines() const noexcept;
 
     /** @brief The recorder's cache witnesses (see ContentDraw::Progress): what the cost model actually did. */
     struct ContentCacheCounters {
@@ -462,7 +462,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The witnesses (zeros when no recorder is up).
      */
-    [[nodiscard]] ContentCacheCounters contentCacheCounters() const noexcept;
+    ContentCacheCounters contentCacheCounters() const noexcept;
 
     /**
      * @brief WHAT THE RECORDING PATH SPENT: the dependencies it stated, the barriers inside them, the state commands it
@@ -491,7 +491,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The numbers (zeros before a session is up).
      */
-    [[nodiscard]] RecordingNumbers recordingNumbers() const noexcept;
+    RecordingNumbers recordingNumbers() const noexcept;
 
     /**
      * @brief Answers whether this session can name its work to a capture tool.
@@ -503,7 +503,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return true when the frame path opens debug-utils regions (see `debug_labels` in @ref recordingNumbers).
      */
-    [[nodiscard]] bool debugMarkers() const noexcept;
+    bool debugMarkers() const noexcept;
 
     /**
      * @brief Gets how many times the frame head's reusable storage had to GROW (see FrameHead::storageGrows).     *
@@ -516,7 +516,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The cumulative growth count of the device's own driver (0 before the first frame).
      */
-    [[nodiscard]] std::uint64_t frameHeadStorageGrows() const noexcept;
+    std::uint64_t frameHeadStorageGrows() const noexcept;
 
     /**
      * @brief Gets the device memory pool's numbers (see MemoryStats).
@@ -534,7 +534,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The pool's numbers (zeros when no session is up).
      */
-    [[nodiscard]] MemoryStats memoryStats() const noexcept;
+    MemoryStats memoryStats() const noexcept;
 
     /** @brief What the park queue holds: the releases waiting for the frame that could still name them.
      *
@@ -548,7 +548,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The queue's numbers (zeros when no session is up).
      */
-    [[nodiscard]] RetirementNumbers retirementNumbers() const noexcept;
+    RetirementNumbers retirementNumbers() const noexcept;
 
     /**
      * @brief Gets the device's TARGET TABLE: the built targets, the objects a host target became and the per-frame
@@ -563,9 +563,9 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The table (empty between frames, its claim books all zero when nothing is held).
      */
-    [[nodiscard]] TargetTable& targetTable() noexcept;
+    TargetTable& targetTable() noexcept;
     /** @brief Gets the target table for a reader that only reports on it (see the mutable overload). */
-    [[nodiscard]] const TargetTable& targetTable() const noexcept;
+    const TargetTable& targetTable() const noexcept;
 
     /**
      * @brief Gets the device's RESIDENCE TABLE: who may build a geometry and who has to copy it (see ResidencyClaims).
@@ -578,9 +578,9 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The table (empty before `initialize()`, cleared by `shutdown()`).
      */
-    [[nodiscard]] ResidencyClaims& residence() noexcept;
+    ResidencyClaims& residence() noexcept;
     /** @brief Gets the residence table for a reader that only reports on it (see the mutable overload). */
-    [[nodiscard]] const ResidencyClaims& residence() const noexcept;
+    const ResidencyClaims& residence() const noexcept;
 
     /**
      * @brief What the persisted pipeline cache did for this session (see PipelineCacheFile).
@@ -608,7 +608,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The report (all zeros before `initialize()`).
      */
-    [[nodiscard]] PipelineCacheReport pipelineCacheReport() const noexcept;
+    PipelineCacheReport pipelineCacheReport() const noexcept;
 
     /**
      * @brief Forwards one message the Vulkan loader or a validation layer produced.
@@ -731,7 +731,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @return The staged bytes, or nothing when the copy did not run (a submission or fence failure, already classified
      *         through `noteDeviceLost`); the caller answers that as `ReadbackStatus::Failed`.
      */
-    [[nodiscard]] std::optional<std::span<const std::byte>>
+    std::optional<std::span<const std::byte>>
     copyImageToHost(ReadbackStaging& staging, VkImage image, VkImageAspectFlags aspect, ImageLayout current, VkExtent3D extent);
 
     /**

@@ -101,7 +101,7 @@ class VN_GRAPHICS_API Target {
      *
      * @return The window form.
      */
-    [[nodiscard]] static Target window() noexcept
+    static Target window() noexcept
     {
         return Target{};
     }
@@ -117,7 +117,7 @@ class VN_GRAPHICS_API Target {
      * @param target The target the pass draws into (see RenderTarget).
      * @return The explicit form naming @p target.
      */
-    [[nodiscard]] static Target explicitTarget(sptr<RenderTarget> target)
+    static Target explicitTarget(sptr<RenderTarget> target)
     {
         Target value;
         value.kind_   = Kind::Explicit;
@@ -134,7 +134,7 @@ class VN_GRAPHICS_API Target {
      * @param extent   The device-pixel extent, or unset for the frame's area size.
      * @return The transient form naming @p identity.
      */
-    [[nodiscard]] static Target transient(String identity, std::optional<TransientShape> shape = {}, std::optional<Extent> extent = {})
+    static Target transient(String identity, std::optional<TransientShape> shape = {}, std::optional<Extent> extent = {})
     {
         Target value;
         value.kind_   = Kind::Transient;
@@ -145,26 +145,42 @@ class VN_GRAPHICS_API Target {
     }
 
   public:
-    /** @brief Gets the form this target states (see Kind). */
-    [[nodiscard]] Kind kind() const noexcept
+    /**
+     * @brief Gets the form this target states (see Kind).
+     *
+     * @return The form this target states (see Kind).
+     */
+    Kind kind() const noexcept
     {
         return kind_;
     }
 
-    /** @brief Gets whether this states the window (draws into the frame's presenting surface). */
-    [[nodiscard]] bool isWindow() const noexcept
+    /**
+     * @brief Gets whether this states the window (draws into the frame's presenting surface).
+     *
+     * @return True when this states the window (draws into the frame's presenting surface).
+     */
+    bool isWindow() const noexcept
     {
         return kind_ == Kind::Window;
     }
 
-    /** @brief Gets whether this states an explicit target. */
-    [[nodiscard]] bool isExplicit() const noexcept
+    /**
+     * @brief Gets whether this states an explicit target.
+     *
+     * @return True when this states an explicit target.
+     */
+    bool isExplicit() const noexcept
     {
         return kind_ == Kind::Explicit;
     }
 
-    /** @brief Gets whether this declares a transient target by identity. */
-    [[nodiscard]] bool isTransient() const noexcept
+    /**
+     * @brief Gets whether this declares a transient target by identity.
+     *
+     * @return True when this declares a transient target by identity.
+     */
+    bool isTransient() const noexcept
     {
         return kind_ == Kind::Transient;
     }
@@ -179,25 +195,37 @@ class VN_GRAPHICS_API Target {
      *
      * @return The target, or null when this is not the explicit form.
      */
-    [[nodiscard]] rptr<RenderTarget> target() const noexcept
+    rptr<RenderTarget> target() const noexcept
     {
         return target_.get();
     }
 
-    /** @brief Gets the identity the compile keys a transient form by, or empty for the other forms. */
-    [[nodiscard]] const String& name() const noexcept
+    /**
+     * @brief Gets the identity the compile keys a transient form by, or empty for the other forms.
+     *
+     * @return The identity the compile keys a transient form by, or empty for the other forms.
+     */
+    const String& name() const noexcept
     {
         return name_;
     }
 
-    /** @brief Gets a transient form's device-pixel extent, or nullopt for the frame's area (and for the other forms). */
-    [[nodiscard]] const std::optional<Extent>& extent() const noexcept
+    /**
+     * @brief Gets a transient form's device-pixel extent, or nullopt for the frame's area (and for the other forms).
+     *
+     * @return The transient form's device-pixel extent, or `std::nullopt` for the frame's area (and for the other forms).
+     */
+    const std::optional<Extent>& extent() const noexcept
     {
         return extent_;
     }
 
-    /** @brief Gets a transient form's attachment shape, or nullopt for the default (and for the other forms). */
-    [[nodiscard]] const std::optional<TransientShape>& shape() const noexcept
+    /**
+     * @brief Gets a transient form's attachment shape, or nullopt for the default (and for the other forms).
+     *
+     * @return The transient form's attachment shape, or `std::nullopt` for the default (and for the other forms).
+     */
+    const std::optional<TransientShape>& shape() const noexcept
     {
         return shape_;
     }
@@ -214,7 +242,7 @@ class VN_GRAPHICS_API Target {
      *
      * @return true when every form-specific field this states is filled.
      */
-    [[nodiscard]] bool isValid() const noexcept
+    bool isValid() const noexcept
     {
         if (isExplicit()) {
             return target_ != nullptr;

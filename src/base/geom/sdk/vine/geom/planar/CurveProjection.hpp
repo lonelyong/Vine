@@ -79,7 +79,7 @@ struct CurveProjection {
  * @tparam C Concrete curve type; must derive from `Curve<T>`.
  */
 template <vn::math::FP T, typename C>
-[[nodiscard]] std::optional<CurveProjection<T>> closestPointOnCurve(
+std::optional<CurveProjection<T>> closestPointOnCurve(
     const C& curve, const vn::math::Point2<T>& query, std::optional<std::pair<T, T>> window = std::nullopt,
     T tolerance = vn::math::EPS<T>(), int sample_count = 32)
     requires std::is_base_of_v<Curve<T>, C>

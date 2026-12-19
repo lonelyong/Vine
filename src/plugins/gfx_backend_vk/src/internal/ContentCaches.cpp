@@ -69,7 +69,7 @@ struct SlotContract {
  * @param slot The slot to judge.
  * @return Its report name, colour-space requirement and whether it may carry a cube map.
  */
-[[nodiscard]] constexpr SlotContract slotContractOf(const vn::graphics::TextureSlot slot) noexcept
+constexpr SlotContract slotContractOf(const vn::graphics::TextureSlot slot) noexcept
 {
     using vn::graphics::TextureSlot;
     switch (slot) {
@@ -211,7 +211,7 @@ struct ContentCaches::Impl {
          * @param other Key to compare against.
          * @return true when both name the same text under the same variant.
          */
-        [[nodiscard]] bool operator==(const ProgramKey& other) const noexcept
+        bool operator==(const ProgramKey& other) const noexcept
         {
             return program == other.program && variant == other.variant;
         }
@@ -227,7 +227,7 @@ struct ContentCaches::Impl {
          * @param key The key to hash.
          * @return A stable hash of the triple.
          */
-        [[nodiscard]] std::size_t operator()(const ProgramKey& key) const noexcept
+        std::size_t operator()(const ProgramKey& key) const noexcept
         {
             return std::hash<vn::graphics::ContentRef>{}(key.program) ^ (static_cast<std::size_t>(key.variant) << 4U);
         }
@@ -258,7 +258,7 @@ struct ContentCaches::Impl {
          * @param other Key to compare against.
          * @return true when the identities agree.
          */
-        [[nodiscard]] bool operator==(const ContentPipelineKey& other) const noexcept
+        bool operator==(const ContentPipelineKey& other) const noexcept
         {
             return identity == other.identity;
         }
@@ -272,7 +272,7 @@ struct ContentCaches::Impl {
          * @param key The key to hash.
          * @return A stable hash of the portable identity.
          */
-        [[nodiscard]] std::size_t operator()(const ContentPipelineKey& key) const noexcept
+        std::size_t operator()(const ContentPipelineKey& key) const noexcept
         {
             return vn::graphics::PipelineKeyHash{}(key.identity);
         }
@@ -1048,7 +1048,7 @@ struct ContentCaches::Impl {
      * @param description The shape the frame names.
      * @return true when every binding names the bytes this description reads right now.
      */
-    [[nodiscard]] static bool bindingsCurrent(const GeometryEntry& entry, const vn::graphics::GeometryDescriptionPtr& description) noexcept
+    static bool bindingsCurrent(const GeometryEntry& entry, const vn::graphics::GeometryDescriptionPtr& description) noexcept
     {
         std::size_t slot = 0;
         for (const vn::graphics::GeometryChannel& channel : description->channels()) {
@@ -1120,7 +1120,7 @@ struct ContentCaches::Impl {
      * @param description The geometry's shape.
      * @return The entry with every stream still missing (a null buffer) and its source leased.
      */
-    [[nodiscard]] static GeometryEntry shapedFor(const vn::graphics::GeometryDescriptionPtr& description)
+    static GeometryEntry shapedFor(const vn::graphics::GeometryDescriptionPtr& description)
     {
         GeometryEntry fresh;
         fresh.source = description;
@@ -1900,7 +1900,7 @@ struct ContentCaches::Impl {
      *
      * @return The numbers (see Progress).
      */
-    [[nodiscard]] Progress progressLocked() const noexcept
+    Progress progressLocked() const noexcept
     {
         Progress out;
         out.stream_builds     = stream_builds_;

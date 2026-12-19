@@ -61,7 +61,7 @@ class VN_BACKEND_VK_API WindowSystem final {
      * @return `{ "VK_KHR_win32_surface" }` on Win32, `{ "VK_KHR_xcb_surface", "VK_KHR_xlib_surface" }` on X11, and an
      *         empty span where no window is served.
      */
-    [[nodiscard]] static std::span<const char* const> instanceExtensions() noexcept;
+    static std::span<const char* const> instanceExtensions() noexcept;
 
     /**
      * @brief Closes every connection this session opened (idempotent; the surfaces must be gone first).

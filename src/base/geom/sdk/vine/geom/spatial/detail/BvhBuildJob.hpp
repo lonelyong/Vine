@@ -89,7 +89,7 @@ struct BuildJob
      * @param count Number of primitives; must not be zero.
      * @return The merged volume; the first primitive's volume seeds it, so no "empty volume" concept is needed.
      */
-    [[nodiscard]] VolumeType rangeBounds(PrimId first, PrimId count) const
+    VolumeType rangeBounds(PrimId first, PrimId count) const
     {
         VolumeType out = prim_bounds[order[first]];
         for (PrimId index = first + 1; index < first + count; ++index) {

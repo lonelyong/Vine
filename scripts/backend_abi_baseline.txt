@@ -112,3 +112,6 @@
 #      RefCounted base is deleted; self-keep takes the caller's handle; raw_ptr is renamed rptr.
 #      Layouts and signatures moved.
 32 74566acb40e4f55f06ea244fffac09d2fd27094d3898622eda6fa7ad9373dc8e
+# 33 - mechanical [[nodiscard]] markers are removed from the contract declarations; no layout or
+#      signature moved (the frozen declaration text changed).
+33 21528a16f684131fe3e6df3fa8ff5c7c811bd2f0f751e3e2156f6e9b46e5fdac

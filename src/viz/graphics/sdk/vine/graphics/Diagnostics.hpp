@@ -63,8 +63,10 @@ class VN_GRAPHICS_API Diagnostics {
      * @details
      * - A copy, not a reference: the route may replace the sink on another thread at any moment, so a reference into
      *   its storage would be a handle on something another thread is writing.
+      *
+      * @return A copy of the installed sink (empty when unset).
      */
-    [[nodiscard]] vn::graphics::DiagnosticSink sink() const;
+    vn::graphics::DiagnosticSink sink() const;
 
     /** @brief Reports one diagnostic: it is counted and forwarded to the sink when one is installed.
      *
@@ -116,14 +118,14 @@ class VN_GRAPHICS_API Diagnostics {
      *
      * @return The total of the Engine and Device origins.
      */
-    [[nodiscard]] std::uint64_t total() const noexcept;
+    std::uint64_t total() const noexcept;
 
     /** @brief Gets how many diagnostics @p origin reported.
      *
      * @param origin Origin to count; an out-of-range value counts nothing.
      * @return The count for that origin.
      */
-    [[nodiscard]] std::uint64_t total(vn::graphics::DiagnosticOrigin origin) const noexcept;
+    std::uint64_t total(vn::graphics::DiagnosticOrigin origin) const noexcept;
 
     /** @brief Gets how many diagnostics of @p category the ENGINE and its DEVICE reported.
      *
@@ -132,16 +134,20 @@ class VN_GRAPHICS_API Diagnostics {
      *   run into", and a host's own injection is visible through @ref total(DiagnosticOrigin::Host).
      *
      * @param category Category to count; an out-of-range value counts nothing.
+      *
+      * @return The number of diagnostics of @p category the ENGINE and its DEVICE reported.
      */
-    [[nodiscard]] std::uint64_t count(vn::graphics::DiagnosticCategory category) const noexcept;
+    std::uint64_t count(vn::graphics::DiagnosticCategory category) const noexcept;
 
     /** @brief Gets whether nothing was reported by the ENGINE or its DEVICE.
      *
      * @details
      * - The gate a phase asserts on: a steady run that is expected to be uneventful asks this instead of reading
      *   the log. It uses @ref total()'s scope, so `diagnosticCount() == 0` and this answer agree.
+      *
+      * @return True when nothing was reported by the ENGINE or its DEVICE.
      */
-    [[nodiscard]] bool clean() const noexcept;
+    bool clean() const noexcept;
 
 
   private:

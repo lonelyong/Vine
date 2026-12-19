@@ -78,7 +78,7 @@ class ParabolaCurve : public ConicCurve<T> {
      * @return The point on the parabola; with a degenerate frame it collapses onto the ray along `x_direction`
      *         (see `ConicCurve`).
      */
-    [[nodiscard]] Point pointAt(T u) const
+    Point pointAt(T u) const
     {
         const Vector y_axis = yAxis();
         return center + x_direction * (u * u / (T(4) * focal_length)) + y_axis * u;
@@ -90,7 +90,7 @@ class ParabolaCurve : public ConicCurve<T> {
      * @param u Offset along the perpendicular axis.
      * @return The point on the parabola.
      */
-    [[nodiscard]] Point evaluate(T u) const override
+    Point evaluate(T u) const override
     {
         return pointAt(u);
     }
@@ -105,7 +105,7 @@ class ParabolaCurve : public ConicCurve<T> {
      * @param u Offset along the perpendicular axis.
      * @return The velocity vector at @p u.
      */
-    [[nodiscard]] Vector derivative(T u) const override
+    Vector derivative(T u) const override
     {
         return x_direction * (u / (T(2) * focal_length)) + yAxis();
     }
@@ -120,7 +120,7 @@ class ParabolaCurve : public ConicCurve<T> {
      * @param u Parameter; ignored, the second derivative of a parabola is constant.
      * @return `x_direction / (2 * focal_length)`.
      */
-    [[nodiscard]] Vector secondDerivative(T u) const override
+    Vector secondDerivative(T u) const override
     {
         (void)u;
         return x_direction * (T(1) / (T(2) * focal_length));
@@ -132,7 +132,7 @@ class ParabolaCurve : public ConicCurve<T> {
      * @param u Parameter; ignored.
      * @return `Vector3(0, 0, 0)`.
      */
-    [[nodiscard]] Vector thirdDerivative(T u) const
+    Vector thirdDerivative(T u) const
     {
         (void)u;
         return Vector(T(0), T(0), T(0));
@@ -143,7 +143,7 @@ class ParabolaCurve : public ConicCurve<T> {
      *
      * @return 3.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         return 3;
     }
@@ -155,7 +155,7 @@ class ParabolaCurve : public ConicCurve<T> {
      * @param order Derivative order, at least 1.
      * @return The derivative, or `std::nullopt` outside `[1, 3]`.
      */
-    [[nodiscard]] std::optional<Vector> derivativeAt(T u, int order) const override
+    std::optional<Vector> derivativeAt(T u, int order) const override
     {
         if (order == 3) {
             return thirdDerivative(u);
@@ -169,7 +169,7 @@ class ParabolaCurve : public ConicCurve<T> {
      *
      * @return Negative infinity.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return -std::numeric_limits<T>::infinity();
     }
@@ -179,7 +179,7 @@ class ParabolaCurve : public ConicCurve<T> {
      *
      * @return Positive infinity.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return std::numeric_limits<T>::infinity();
     }
@@ -189,7 +189,7 @@ class ParabolaCurve : public ConicCurve<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         return false;
     }
@@ -199,7 +199,7 @@ class ParabolaCurve : public ConicCurve<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return false;
     }
@@ -209,7 +209,7 @@ class ParabolaCurve : public ConicCurve<T> {
      *
      * @return Always 0.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return T(0);
     }
@@ -220,7 +220,7 @@ class ParabolaCurve : public ConicCurve<T> {
      * @param u Offset along the perpendicular axis.
      * @return `-u`.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return -u;
     }
@@ -230,7 +230,7 @@ class ParabolaCurve : public ConicCurve<T> {
      *
      * @return True when the focal length is positive and the normal is non-zero.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return focal_length > vn::math::EPS<T>() && normal.length() > vn::math::EPS<T>();
     }

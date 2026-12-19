@@ -23,7 +23,7 @@ namespace detail
  * @param count The primitive count it must cover exactly once each.
  * @return true when every id in `[0, count)` appears exactly once.
  */
-[[nodiscard]] inline bool orderIsPermutation(std::span<const std::uint32_t> order, std::uint32_t count)
+inline bool orderIsPermutation(std::span<const std::uint32_t> order, std::uint32_t count)
 {
     std::vector<bool> seen(count, false);
     for (const std::uint32_t id : order) {
@@ -47,7 +47,7 @@ namespace detail
  * @param primitive_count Primitives the leaf runs may cover.
  * @return true when no node points outside the node array or the primitive order.
  */
-[[nodiscard]] inline bool nodesFitPrimitives(std::span<const BvhNodeTopology> nodes, std::uint32_t primitive_count) noexcept
+inline bool nodesFitPrimitives(std::span<const BvhNodeTopology> nodes, std::uint32_t primitive_count) noexcept
 {
     const auto node_count = static_cast<std::uint32_t>(nodes.size());
     for (std::uint32_t index = 0; index < node_count; ++index) {
@@ -76,7 +76,7 @@ namespace detail
  * @param nodes Nodes in depth-first order.
  * @return The deepest leaf's depth, or nullopt when a slot is unreachable or the walk is deeper than any traversal.
  */
-[[nodiscard]] inline std::optional<unsigned> measuredHeight(std::span<const BvhNodeTopology> nodes) noexcept
+inline std::optional<unsigned> measuredHeight(std::span<const BvhNodeTopology> nodes) noexcept
 {
     unsigned                                                        height  = 0;
     std::uint32_t                                                   visited = 0;
@@ -116,7 +116,7 @@ namespace detail
  * @param max_depth  Height limit the traversal stacks are sized for.
  * @return The measured height on success (it equals `shape.depth`), or nullopt when the shape does not describe the tree.
  */
-[[nodiscard]] inline std::optional<unsigned> installableHeight(BvhTopologyView shape, std::uint32_t primitives, unsigned max_depth)
+inline std::optional<unsigned> installableHeight(BvhTopologyView shape, std::uint32_t primitives, unsigned max_depth)
 {
     if (primitives == 0 || shape.nodes.empty() || shape.nodes.size() > 2u * primitives) {
         return std::nullopt; // one slot per leaf at most, and an internal node per split on top of that

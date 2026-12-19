@@ -63,7 +63,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief One frame with TWO passes, each clearing its own target: two spans the report must tell apart.
  */
-[[nodiscard]] FrameDescription twoPassFrame(const sptr<RenderPass>& first,
+FrameDescription twoPassFrame(const sptr<RenderPass>& first,
                                             RenderTarget*                     first_target,
                                             const sptr<RenderPass>&  second,
                                             RenderTarget*                     second_target)

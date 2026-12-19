@@ -48,7 +48,7 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
  * @param right The other.
  * @return true when recording either one would leave the command buffer in the same state.
  */
-[[nodiscard]] bool sameViewport(const VkViewport& left, const VkViewport& right) noexcept
+bool sameViewport(const VkViewport& left, const VkViewport& right) noexcept
 {
     return left.x == right.x && left.y == right.y && left.width == right.width && left.height == right.height &&
            left.minDepth == right.minDepth && left.maxDepth == right.maxDepth;
@@ -61,7 +61,7 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
  * @param right The other.
  * @return true when recording either one would leave the command buffer in the same state.
  */
-[[nodiscard]] bool sameScissor(const VkRect2D& left, const VkRect2D& right) noexcept
+bool sameScissor(const VkRect2D& left, const VkRect2D& right) noexcept
 {
     return left.offset.x == right.offset.x && left.offset.y == right.offset.y && left.extent.width == right.extent.width &&
            left.extent.height == right.extent.height;
@@ -87,7 +87,7 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
  * @param projection The camera's clip-space projection.
  * @return The same projection in the device's clip convention.
  */
-[[nodiscard]] vn::math::Mat4d foldToDeviceClip(const vn::math::Mat4d& projection) noexcept
+vn::math::Mat4d foldToDeviceClip(const vn::math::Mat4d& projection) noexcept
 {
     vn::math::Mat4d fold{}; // identity: x and w are the same in both conventions
     fold(1, 1) = -1.0;      // the device's NDC is y-down
@@ -103,7 +103,7 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
  * @param model  The drawable's world transform.
  * @return The range's bytes.
  */
-[[nodiscard]] detail::PushRangeConstants pushConstantsOf(const vn::graphics::CameraSnapshot& camera, const vn::math::Mat4d& model) noexcept
+detail::PushRangeConstants pushConstantsOf(const vn::graphics::CameraSnapshot& camera, const vn::math::Mat4d& model) noexcept
 {
     detail::PushRangeConstants push{};
     copyMatrix(foldToDeviceClip(camera.projection), push.projection);
@@ -127,7 +127,7 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
  * @param block Receives the block (every field written; see `packLightBlock`).
  * @return The announced / represented typed-light counts (see ContentDraw::LightCounts).
  */
-[[nodiscard]] ContentDraw::LightCounts packLights(const vn::graphics::DrawPacket& draw, vn::graphics::VineLightsBlock& block) noexcept
+ContentDraw::LightCounts packLights(const vn::graphics::DrawPacket& draw, vn::graphics::VineLightsBlock& block) noexcept
 {
     if (draw.light_values == nullptr) {
         (void)vn::graphics::packLightBlock({}, draw.view.camera, block);
@@ -175,7 +175,7 @@ void copyMatrix(const vn::math::Mat4d& source, std::array<float, 16>& destinatio
  * @param draw   The draw packet: its camera (the view space to map from) and the lights it announced.
  * @return The block; every field is written and the switch is off when the map cannot shade this call.
  */
-[[nodiscard]] vn::graphics::VineShadowBlock buildShadowBlock(const ContentDraw::ShadowSource& shadow, const vn::graphics::DrawPacket& draw) noexcept
+vn::graphics::VineShadowBlock buildShadowBlock(const ContentDraw::ShadowSource& shadow, const vn::graphics::DrawPacket& draw) noexcept
 {
     vn::graphics::VineShadowBlock block{};
     if (shadow.light.isNull() || !shadow.has_view_projection || shadow.view == VK_NULL_HANDLE || !draw.view.camera.present ||

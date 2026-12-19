@@ -67,7 +67,7 @@ inline void putU32Le(char* out, std::uint32_t value) noexcept
  * @param in The four bytes to read.
  * @return The number.
  */
-[[nodiscard]] inline std::uint32_t getU32Le(const char* in) noexcept
+inline std::uint32_t getU32Le(const char* in) noexcept
 {
     std::uint32_t value = 0;
     std::memcpy(&value, in, sizeof(value));
@@ -94,7 +94,7 @@ inline void putFloatLe(char* out, float value) noexcept
  * @param in The four bytes to read.
  * @return The number.
  */
-[[nodiscard]] inline float getFloatLe(const char* in) noexcept
+inline float getFloatLe(const char* in) noexcept
 {
     return std::bit_cast<float>(getU32Le(in));
 }

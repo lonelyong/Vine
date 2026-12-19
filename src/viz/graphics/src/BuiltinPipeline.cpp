@@ -91,7 +91,7 @@ class Backdrop final : public Scene {
  * @param light The light to judge.
  * @return true for every light except a spot whose outer cone exceeds `kMaxSpotShadowConeDegrees`.
  */
-[[nodiscard]] bool spotConeFitsShadowMap(const Light& light) noexcept
+bool spotConeFitsShadowMap(const Light& light) noexcept
 {
     return light.type() != LightType::Spot || light.outerConeAngle() <= kMaxSpotShadowConeDegrees;
 }
@@ -109,7 +109,7 @@ struct ShadowCasterCount {
     std::size_t wide_spots{ 0 };      ///< Enabled spot casters wider than a perspective map covers.
 
     /** @brief Gets every enabled caster this scene asks to shadow with. */
-    [[nodiscard]] std::size_t total() const noexcept
+    std::size_t total() const noexcept
     {
         return representable + unrepresentable + wide_spots;
     }

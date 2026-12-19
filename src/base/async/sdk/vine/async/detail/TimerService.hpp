@@ -88,7 +88,6 @@ class TimerService {
      *
      * @return The service; never null and never destroyed.
      */
-    [[nodiscard]]
     static TimerService& instance() noexcept;
 
     /**

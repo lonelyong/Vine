@@ -31,6 +31,6 @@ VN_BACKEND_VK_NS_BEGIN
  * @param device Device to ask; a `vk` device answers its own handles, any other device answers `{}`.
  * @return The handles, all `VK_NULL_HANDLE` (family 0) before `initialize()` and after `shutdown()`.
  */
-[[nodiscard]] Handles vkHandles(const vn::graphics::RenderDevice& device) noexcept;
+Handles vkHandles(const vn::graphics::RenderDevice& device) noexcept;
 
 VN_BACKEND_VK_NS_END

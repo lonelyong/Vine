@@ -32,7 +32,7 @@ namespace
  * - The M1 shading bridge inverts this exact formula, so an imported asset keeps the highlight width the source
  *   gave it while the real BRDF is still to come.
  */
-[[nodiscard]] float roughnessFromShininess(float shininess) noexcept
+float roughnessFromShininess(float shininess) noexcept
 {
     const float exponent = std::max(shininess, 0.0F);
     return std::clamp(std::sqrt(2.0F / (exponent + 2.0F)), 0.0F, 1.0F);

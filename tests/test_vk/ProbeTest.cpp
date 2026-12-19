@@ -142,7 +142,7 @@ void main()
 /**
  * @brief A frame with ONE window pass (target null = the default framebuffer the frame is presented through).
  */
-[[nodiscard]] FrameDescription windowFrame()
+FrameDescription windowFrame()
 {
     const sptr<ShaderProgram> program  = makeProgram();
     const sptr<Geometry>      geometry = makeTriangle();

@@ -127,7 +127,7 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public FrameUpdate {
      *
      * @return The box, in device pixels, top-left origin.
      */
-    [[nodiscard]] Viewport boxViewport() const;
+    Viewport boxViewport() const;
 
     /** @brief Turns a stream of frame deltas into the figure the readout shows.
      *
@@ -160,8 +160,12 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public FrameUpdate {
          */
         bool addFrame(double dt_seconds) noexcept;
 
-        /** @brief Gets the figure published last, in frames per second (0 before the first window closes). */
-        [[nodiscard]] double fps() const noexcept;
+        /**
+         * @brief Gets the figure published last, in frames per second (0 before the first window closes).
+         *
+         * @return The figure published last, in frames per second (0 before the first window closes).
+         */
+        double fps() const noexcept;
 
       private:
         double        elapsed_seconds_{ 0.0 };
@@ -175,11 +179,17 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public FrameUpdate {
      * - Exposed because that number IS the readout's behaviour: a host can make it steadier (a longer
      *   window) or quicker to follow a change (a shorter one), and a test can drive the sampling with no
      *   scene at all.
+     *
+     * @return The readout's averaging window (the sampling interval).
      */
-    [[nodiscard]] RateWindow& rateWindow() noexcept;
+    RateWindow& rateWindow() noexcept;
 
-    /** @brief Gets the readout's averaging window (see the non-const overload). */
-    [[nodiscard]] const RateWindow& rateWindow() const noexcept;
+    /**
+     * @brief Gets the readout's averaging window (see the non-const overload).
+     *
+     * @return The readout's averaging window.
+     */
+    const RateWindow& rateWindow() const noexcept;
 
     /** @brief Re-anchors the overlay viewport to the bottom-right corner for a new surface size.
      *

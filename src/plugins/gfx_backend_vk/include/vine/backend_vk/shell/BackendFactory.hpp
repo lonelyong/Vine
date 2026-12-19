@@ -26,7 +26,7 @@ class VN_BACKEND_VK_API BackendFactory final : public vn::graphics::RenderBacken
 
   public:
     /** @brief Gets this backend's static metadata (name "vk", API family Vulkan). */
-    [[nodiscard]] vn::graphics::RenderBackendInfo info() const override;
+    vn::graphics::RenderBackendInfo info() const override;
 
     /**
      * @brief Creates the device (inert until initialize(), see Device).
@@ -57,7 +57,7 @@ class VN_BACKEND_VK_API BackendFactory final : public vn::graphics::RenderBacken
     void setDefaultCacheDirectory(vn::String directory);
 
     /** @brief Gets the directory stated by @ref setDefaultCacheDirectory (empty when none was). */
-    [[nodiscard]] const vn::String& defaultCacheDirectory() const noexcept;
+    const vn::String& defaultCacheDirectory() const noexcept;
 
   private:
     vn::String default_cache_directory_{};

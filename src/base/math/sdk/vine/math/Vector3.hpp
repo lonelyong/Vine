@@ -138,7 +138,6 @@ class Vector3 {
      *
      * @return Const reference to the same memory interpreted as a point.
      */
-    [[nodiscard]]
     constexpr const Point3<T>& asPoint() const
     {
         return reinterpret_cast<const Point3<T>&>(*this);
@@ -152,7 +151,6 @@ class Vector3 {
      *
      * @return Const reference to x/y part interpreted as Vector2.
      */
-    [[nodiscard]]
     constexpr const Vector2<T>& asVector2() const
     {
         return reinterpret_cast<const Vector2<T>&>(*this);
@@ -181,7 +179,6 @@ class Vector3 {
      * @param other The other vector.
      * @return The dot product value.
      */
-    [[nodiscard]]
     constexpr T dot(const Vector3<T>& other) const requires(Real<T>)
     {
         return static_cast<T>(x * other.x + y * other.y + z * other.z);
@@ -224,7 +221,6 @@ class Vector3 {
      * @param other The other vector.
      * @return The cross product vector.
      */
-    [[nodiscard]]
     constexpr Vector3<T> cross(const Vector3<T>& other) const requires(Real<T>)
     {
         return Vector3<T>(y * other.z - z * other.y, z * other.x - x * other.z, x * other.y - y * other.x);
@@ -244,7 +240,6 @@ class Vector3 {
      *
      * @return The vector length.
      */
-    [[nodiscard]]
     constexpr TypeF<T> length() const requires(Real<T>)
     {
         return safeLength(x, y, z);
@@ -269,7 +264,6 @@ class Vector3 {
      *
      * @return The squared vector length.
      */
-    [[nodiscard]]
     constexpr TypeF<T> length2() const requires(Real<T>)
     {
         return safeLengthSquared(x, y, z);
@@ -291,7 +285,6 @@ class Vector3 {
      * @param other The other vector.
      * @return The angle in radians, in the range [0, π].
      */
-    [[nodiscard]]
     constexpr TypeF<T> angleTo(const Vector3<T>& other) const requires(Real<T>)
     {
         /**
@@ -392,7 +385,6 @@ class Vector3 {
      *
      * @return A new vector with unit length in the same direction.
      */
-    [[nodiscard]]
     constexpr Vector3<T> normalized() const requires(FP<T>)
     {
         Vector3<T> result = *this;
@@ -413,7 +405,6 @@ class Vector3 {
      *
      * @see isZero(T eps)
      */
-    [[nodiscard]]
     constexpr bool isZero() const
     {
         return x == T() && y == T() && z == T();
@@ -434,7 +425,6 @@ class Vector3 {
      * @param eps Tolerance used for comparison.
      * @return True when all components are within tolerance of zero.
      */
-    [[nodiscard]]
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         return math::isZero<T>(x, eps) && math::isZero<T>(y, eps) && math::isZero<T>(z, eps);
@@ -453,7 +443,6 @@ class Vector3 {
      *
      * @see isEqual(const Vector3<T>&, T)
      */
-    [[nodiscard]]
     constexpr bool isEqual(const Vector3<T>& other) const
     {
         return x == other.x && y == other.y && z == other.z;
@@ -476,7 +465,6 @@ class Vector3 {
      * @param eps Tolerance used for comparison.
      * @return True when all components are equal within tolerance.
      */
-    [[nodiscard]]
     constexpr bool isEqual(const Vector3<T>& other, T eps) const requires(Real<T>)
     {
         return math::isEqual<T>(x, other.x, eps) && math::isEqual<T>(y, other.y, eps) && math::isEqual<T>(z, other.z, eps);
@@ -491,7 +479,6 @@ class Vector3 {
      * @param right Right-hand vector.
      * @return True when all corresponding components are equal.
      */
-    [[nodiscard]]
     constexpr bool operator==(const Vector3<T>& right) const
     {
         return x == right.x && y == right.y && z == right.z;
@@ -505,7 +492,6 @@ class Vector3 {
      * @param right Right-hand vector.
      * @return True when any corresponding components differ.
      */
-    [[nodiscard]]
     constexpr bool operator!=(const Vector3<T>& right) const
     {
         return !(*this == right);
@@ -522,7 +508,6 @@ class Vector3 {
      * @param right Right-hand vector.
      * @return Sum vector.
      */
-    [[nodiscard]]
     constexpr Vector3<T> operator+(const Vector3<T>& right) const
     {
         return Vector3<T>(arithmeticAdd(x, right.x), arithmeticAdd(y, right.y), arithmeticAdd(z, right.z));
@@ -539,7 +524,6 @@ class Vector3 {
      * @param right Right-hand vector.
      * @return Difference vector.
      */
-    [[nodiscard]]
     constexpr Vector3<T> operator-(const Vector3<T>& right) const
     {
         return Vector3<T>(arithmeticSub(x, right.x), arithmeticSub(y, right.y), arithmeticSub(z, right.z));
@@ -556,7 +540,6 @@ class Vector3 {
      * @param scale Scalar multiplier.
      * @return Scaled vector.
      */
-    [[nodiscard]]
     constexpr Vector3<T> operator*(T scale) const
     {
         return Vector3<T>(arithmeticMultiply(x, scale), arithmeticMultiply(y, scale), arithmeticMultiply(z, scale));
@@ -573,7 +556,6 @@ class Vector3 {
      * @param scale Scalar divisor.
      * @return Scaled vector.
      */
-    [[nodiscard]]
     constexpr Vector3<T> operator/(T scale) const
     {
         return Vector3<T>(arithmeticDivision(x, scale), arithmeticDivision(y, scale), arithmeticDivision(z, scale));
@@ -671,7 +653,6 @@ class Vector3 {
      *
      * @return A new vector with all components negated.
      */
-    [[nodiscard]]
     constexpr Vector3<T> operator-() const
     {
         return Vector3<T>(arithmeticNagate(x), arithmeticNagate(y), arithmeticNagate(z));
@@ -688,7 +669,6 @@ class Vector3 {
      * @return The dot product value.
      * @see dot()
      */
-    [[nodiscard]]
     constexpr T operator*(const Vector3<T>& other) const requires(Real<T>)
     {
         return dot(other);
@@ -707,7 +687,6 @@ class Vector3 {
      * @return The cross product vector.
      * @see cross()
      */
-    [[nodiscard]]
     constexpr Vector3<T> operator^(const Vector3<T>& other) const requires(Real<T>)
     {
         return cross(other);
@@ -724,7 +703,6 @@ class Vector3 {
      * @param index Component index: 0 for x, 1 for y, 2 for z.
      * @return Mutable reference to the requested component.
      */
-    [[nodiscard]]
     constexpr T& operator[](size_t index)
     {
         assert(index < 3);
@@ -742,7 +720,6 @@ class Vector3 {
      * @param index Component index: 0 for x, 1 for y, 2 for z.
      * @return Const reference to the requested component.
      */
-    [[nodiscard]]
     constexpr const T& operator[](size_t index) const
     {
         assert(index < 3);
@@ -757,7 +734,6 @@ class Vector3 {
      *
      * @return Unit vector along X.
      */
-    [[nodiscard]]
     static constexpr Vector3<T> unitX()
     {
         return Vector3<T>(T(1), T(0), T(0));
@@ -770,7 +746,6 @@ class Vector3 {
      *
      * @return Unit vector along Y.
      */
-    [[nodiscard]]
     static constexpr Vector3<T> unitY()
     {
         return Vector3<T>(T(0), T(1), T(0));
@@ -783,7 +758,6 @@ class Vector3 {
      *
      * @return Unit vector along Z.
      */
-    [[nodiscard]]
     static constexpr Vector3<T> unitZ()
     {
         return Vector3<T>(T(0), T(0), T(1));
@@ -796,7 +770,6 @@ class Vector3 {
      *
      * @return Zero vector.
      */
-    [[nodiscard]]
     static constexpr Vector3<T> zero()
     {
         return Vector3<T>(T(0), T(0), T(0));

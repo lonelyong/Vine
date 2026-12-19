@@ -46,14 +46,26 @@ class VN_GRAPHICS_API LightSet final {
     LightSet& operator=(const LightSet&) = delete;
 
   public:
-    /** @brief Gets the lights, in announcement order. */
-    [[nodiscard]] std::span<const LightValue> values() const noexcept;
+    /**
+     * @brief Gets the lights, in announcement order.
+     *
+     * @return The lights, in announcement order.
+     */
+    std::span<const LightValue> values() const noexcept;
 
-    /** @brief Gets how many lights the set holds. */
-    [[nodiscard]] std::size_t size() const noexcept;
+    /**
+     * @brief Gets how many lights the set holds.
+     *
+     * @return The number of lights the set holds.
+     */
+    std::size_t size() const noexcept;
 
-    /** @brief Answers whether the set holds no light at all (an announced "there are none"). */
-    [[nodiscard]] bool empty() const noexcept;
+    /**
+     * @brief Answers whether the set holds no light at all (an announced "there are none").
+     *
+     * @return True when the set holds no light at all (an announced "there are none").
+     */
+    bool empty() const noexcept;
 
   private:
     explicit LightSet(std::vector<LightValue> values);

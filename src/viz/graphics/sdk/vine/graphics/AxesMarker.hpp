@@ -73,7 +73,7 @@ struct VN_GRAPHICS_API AxesStyle {
      * @param right Style to compare with.
      * @return true when every field is equal.
      */
-    [[nodiscard]] friend bool operator==(const AxesStyle& left, const AxesStyle& right) noexcept = default;
+    friend bool operator==(const AxesStyle& left, const AxesStyle& right) noexcept = default;
 };
 
 /**

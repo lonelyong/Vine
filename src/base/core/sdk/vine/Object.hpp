@@ -26,11 +26,9 @@ class VN_CORE_API Object {
   public:
     virtual const Type* getType() const noexcept;
 
-    [[nodiscard]]
     bool isKindOf(const Type* type) const;
 
     template <TypeDescribed T>
-    [[nodiscard]]
     bool isKindOf()
     {
         return isKindOf(T::desc());
@@ -51,12 +49,10 @@ class VN_CORE_API Object {
     virtual String toString() const;
 
   public:
-    [[nodiscard]]
     static const Type* desc();
 };
 
 template <TypeDescribed T>
-[[nodiscard]]
 T* obj_cast(Object* obj)
 {
     if (obj && obj->isKindOf(T::desc())) {
@@ -69,7 +65,6 @@ T* obj_cast(Object* obj)
 }
 
 template <TypeDescribed T>
-[[nodiscard]]
 const T* obj_cast(const Object* obj)
 {
     if (obj && obj->isKindOf(T::desc())) {
@@ -82,7 +77,6 @@ const T* obj_cast(const Object* obj)
 }
 
 template <TypeDescribed T>
-[[nodiscard]]
 T& obj_cast(Object& obj)
 {
     if (obj.isKindOf(T::desc())) {
@@ -97,7 +91,6 @@ T& obj_cast(Object& obj)
 }
 
 template <TypeDescribed T>
-[[nodiscard]]
 const T& obj_cast(const Object& obj)
 {
     if (obj.isKindOf(T::desc())) {

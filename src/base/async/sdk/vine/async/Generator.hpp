@@ -35,7 +35,6 @@ class Generator {
      * @brief The coroutine's control room, living inside the frame.
      */
     struct promise_type {
-        [[nodiscard]]
         Generator<T> get_return_object() noexcept
         {
             return Generator<T>{ std::coroutine_handle<promise_type>::from_promise(*this) };
@@ -75,7 +74,6 @@ class Generator {
         }
 
         /// The value most recently produced by co_yield.
-        [[nodiscard]]
         const T& value() const noexcept
         {
             return *current_;
@@ -150,13 +148,11 @@ class Generator {
             ++*this;
         }
 
-        [[nodiscard]]
         reference operator*() const noexcept
         {
             return coro_.promise().value();
         }
 
-        [[nodiscard]]
         pointer operator->() const noexcept
         {
             return std::addressof(coro_.promise().value());
@@ -212,7 +208,6 @@ class Generator {
      *
      * @return Iterator at the current value, or end() when there is none.
      */
-    [[nodiscard]]
     iterator begin()
     {
         if (!coro_ || coro_.done()) {
@@ -238,7 +233,6 @@ class Generator {
     }
 
     /// @return Sentinel iterator.
-    [[nodiscard]]
     iterator end() const noexcept
     {
         return iterator{};

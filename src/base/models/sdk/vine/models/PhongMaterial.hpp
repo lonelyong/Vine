@@ -87,7 +87,6 @@ class VN_MODELS_API PhongMaterial : public Material {
      */
     void setShininess(float shininess);
 
-    [[nodiscard]]
     const char* typeName() const override;
 
   private:

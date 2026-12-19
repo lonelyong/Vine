@@ -42,7 +42,6 @@ class Scheduler final : public QObject {
          *
          * @return false.
          */
-        [[nodiscard]]
         bool await_ready() const noexcept
         {
             return false;

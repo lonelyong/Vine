@@ -35,7 +35,7 @@ VN_GEOM_DETAIL_NS_BEGIN
  * @tparam C Concrete curve type.
  */
 template <vn::math::FP T, typename C>
-[[nodiscard]] std::optional<T> arcLengthBetween(const C& curve, T first, T last, T tolerance, int max_depth)
+std::optional<T> arcLengthBetween(const C& curve, T first, T last, T tolerance, int max_depth)
 {
     const auto speed = [&](T u) { return curve.derivative(u).length(); };
     return adaptiveSimpson<T>(speed, first, last, tolerance, max_depth);
@@ -70,7 +70,7 @@ template <vn::math::FP T, typename C>
  * @tparam C Concrete curve type.
  */
 template <vn::math::FP T, typename C>
-[[nodiscard]] std::optional<T> parameterCovering(const C& curve, T arc_length, T first, T last, T tolerance,
+std::optional<T> parameterCovering(const C& curve, T arc_length, T first, T last, T tolerance,
                                                  int max_depth)
 {
     if (arc_length < T(0)) {

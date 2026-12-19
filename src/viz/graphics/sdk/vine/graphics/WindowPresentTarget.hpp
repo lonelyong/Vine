@@ -58,7 +58,7 @@ class VN_GRAPHICS_API WindowPresentTarget : public PresentTarget {
      *         handle was announced, or the surface for a moved handle could not be created - see @ref setWindowHandle).
      *         A target that has not been attached yet still answers the handle it was created with.
      */
-    [[nodiscard]] virtual vn::windowing::NativeWindowHandle nativeHandle() const = 0;
+    virtual vn::windowing::NativeWindowHandle nativeHandle() const = 0;
 };
 
 VN_GRAPHICS_NS_END

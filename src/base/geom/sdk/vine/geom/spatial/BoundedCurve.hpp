@@ -31,7 +31,7 @@ class BoundedCurve : public Curve<T> {
      *
      * @return `evaluate(firstParameter())`.
      */
-    [[nodiscard]] Point startPoint() const
+    Point startPoint() const
     {
         return this->evaluate(this->firstParameter());
     }
@@ -41,7 +41,7 @@ class BoundedCurve : public Curve<T> {
      *
      * @return `evaluate(lastParameter())`.
      */
-    [[nodiscard]] Point endPoint() const
+    Point endPoint() const
     {
         return this->evaluate(this->lastParameter());
     }

@@ -180,7 +180,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      *
      * @return The resolved parameters.
      */
-    [[nodiscard]] const MaterialParameters& resolved() const noexcept override;
+    const MaterialParameters& resolved() const noexcept override;
 
     /**
      * @brief Gets the revision of the resolved values.
@@ -192,7 +192,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      *
      * @return A per-instance monotonic number, 0 until the first resolution.
      */
-    [[nodiscard]] std::uint64_t revision() const noexcept override;
+    std::uint64_t revision() const noexcept override;
 
   private:
     /** @brief Recomputes the cache from the parent plus this instance's overrides. */

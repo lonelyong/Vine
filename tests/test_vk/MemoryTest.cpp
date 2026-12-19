@@ -75,7 +75,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief One frame with one pass clearing @p target and drawing nothing (a clear is a frame a target must exist for).
  */
-[[nodiscard]] FrameDescription clearingFrame(RenderTarget* target)
+FrameDescription clearingFrame(RenderTarget* target)
 {
     FrameDescription frame;
     FrameDescription::Pass entry;
@@ -93,7 +93,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief One frame with one pass clearing @p target and drawing one textured triangle.
  */
-[[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, std::shared_ptr<const std::vector<DrawItem>> commands)
+FrameDescription drawingFrame(RenderTarget* target, std::shared_ptr<const std::vector<DrawItem>> commands)
 {
     FrameDescription frame;
     FrameDescription::Pass entry;
@@ -415,7 +415,7 @@ struct AllocationDevice {
     /**
      * @brief A requirement set every memory type of this device can serve (the caller states only size and alignment).
      */
-    [[nodiscard]] static VkMemoryRequirements requirement(const VkDeviceSize size, const VkDeviceSize alignment) noexcept
+    static VkMemoryRequirements requirement(const VkDeviceSize size, const VkDeviceSize alignment) noexcept
     {
         VkMemoryRequirements requirements{};
         requirements.size           = size;

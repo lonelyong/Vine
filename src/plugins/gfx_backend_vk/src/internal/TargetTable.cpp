@@ -36,7 +36,7 @@ namespace
  * @param limit    The requested/supported pair, when the report is about a device limit.
  * @return The diagnostic, ready to hand to the table's report callback.
  */
-[[nodiscard]] vn::graphics::RenderDiagnostic targetDiagnostic(const vn::graphics::RenderTarget&            target,
+vn::graphics::RenderDiagnostic targetDiagnostic(const vn::graphics::RenderTarget&            target,
                                                              const vn::graphics::DiagnosticSeverity        severity,
                                                              const vn::graphics::DiagnosticCategory        category,
                                                              const char8_t*                                code,

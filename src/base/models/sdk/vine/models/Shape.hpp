@@ -130,7 +130,6 @@ class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
      *
      * @return true when the shape holds geometry its queries can use.
      */
-    [[nodiscard]]
     virtual bool isValid() const = 0;
 
     /**
@@ -147,7 +146,6 @@ class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
      * @param eps Numerical tolerance a characteristic size must exceed for the volume to count.
      * @return true when the shape encloses a volume by that measure; false when it reports none at all.
      */
-    [[nodiscard]]
     virtual bool hasVolume(double eps = kVolumeEpsilon) const;
 
     /**
@@ -155,7 +153,6 @@ class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
      *
      * @return The ShapeType of this shape.
      */
-    [[nodiscard]]
     ShapeType shapeType() const
     {
         return shape_type_;
@@ -170,7 +167,6 @@ class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
      *
      * @return The ShapeFamily of this shape.
      */
-    [[nodiscard]]
     ShapeFamily shapeFamily() const;
 
     /**
@@ -183,7 +179,6 @@ class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
      *
      * @return Monotonic counter (starts at 0).
      */
-    [[nodiscard]]
     std::uint64_t revision() const noexcept
     {
         return revision_;

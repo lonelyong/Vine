@@ -121,7 +121,7 @@ class VN_APPFW_API MainThreadDispatcher {
          *
          * @return true when the continuation can run without suspending.
          */
-        [[nodiscard]] bool await_ready() const noexcept
+        bool await_ready() const noexcept
         {
             return !hasEventLoop() || isMainThread();
         }

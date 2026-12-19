@@ -29,7 +29,7 @@ struct ViewAxes {
  * @param camera The announced camera (its `view` is the world -> view matrix).
  * @return The three axes, in world coordinates.
  */
-[[nodiscard]] ViewAxes viewAxesOf(const CameraSnapshot& camera) noexcept
+ViewAxes viewAxesOf(const CameraSnapshot& camera) noexcept
 {
     ViewAxes axes;
     for (std::size_t column = 0; column < 3U; ++column) {
@@ -47,7 +47,7 @@ struct ViewAxes {
  * @param position The world-space position.
  * @return The view-space position.
  */
-[[nodiscard]] std::array<double, 3> toViewPosition(const CameraSnapshot& camera, const vn::math::Vec3d& position) noexcept
+std::array<double, 3> toViewPosition(const CameraSnapshot& camera, const vn::math::Vec3d& position) noexcept
 {
     return { camera.view(0, 0) * position.x + camera.view(0, 1) * position.y + camera.view(0, 2) * position.z + camera.view(0, 3),
              camera.view(1, 0) * position.x + camera.view(1, 1) * position.y + camera.view(1, 2) * position.z + camera.view(1, 3),
@@ -64,7 +64,7 @@ struct ViewAxes {
  * @param direction The world-space direction.
  * @return The unit view-space direction (zero when @p direction has no length).
  */
-[[nodiscard]] std::array<double, 3> toViewDirection(const ViewAxes& axes, const vn::math::Vec3d& direction) noexcept
+std::array<double, 3> toViewDirection(const ViewAxes& axes, const vn::math::Vec3d& direction) noexcept
 {
     double       vx     = axes.right[0] * direction.x + axes.right[1] * direction.y + axes.right[2] * direction.z;
     double       vy     = axes.up[0] * direction.x + axes.up[1] * direction.y + axes.up[2] * direction.z;
@@ -89,7 +89,7 @@ struct ViewAxes {
  * @param degrees Angle in degrees.
  * @return Its cosine.
  */
-[[nodiscard]] double cosineOfDegrees(double degrees) noexcept
+double cosineOfDegrees(double degrees) noexcept
 {
     return std::cos(degrees * std::numbers::pi / 180.0);
 }
@@ -105,7 +105,7 @@ struct ViewAxes {
  * @param slot  The numbered slot it would take next.
  * @return true when it takes @p slot.
  */
-[[nodiscard]] bool takesSlot(const LightValue& light, std::size_t slot) noexcept
+bool takesSlot(const LightValue& light, std::size_t slot) noexcept
 {
     return light.enabled && light.type != LightType::Ambient && slot < kMaxLights;
 }

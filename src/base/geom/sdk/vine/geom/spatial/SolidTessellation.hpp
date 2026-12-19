@@ -75,7 +75,6 @@ struct Triangulation
      *
      * @return The size of `positions`.
      */
-    [[nodiscard]]
     std::size_t vertexCount() const noexcept
     {
         return positions.size();
@@ -86,7 +85,6 @@ struct Triangulation
      *
      * @return The number of index triples, `indices.size() / 3`.
      */
-    [[nodiscard]]
     std::size_t triangleCount() const noexcept
     {
         return indices.size() / 3u;
@@ -97,7 +95,6 @@ struct Triangulation
      *
      * @return true when `indices` is empty.
      */
-    [[nodiscard]]
     bool empty() const noexcept
     {
         return indices.empty();
@@ -125,7 +122,7 @@ using Triangulationd = Triangulation<double>;
  * @tparam T Only accepts float and double.
  */
 template <vn::math::FP T>
-[[nodiscard]] Triangulation<T> tessellateSolid(const BoxSolid<T>& box, const TessellationQuality& quality = {});
+Triangulation<T> tessellateSolid(const BoxSolid<T>& box, const TessellationQuality& quality = {});
 
 /**
  * @brief Triangulates a sphere into positions, normals and triangle indices, in the sphere's own local space.
@@ -141,7 +138,7 @@ template <vn::math::FP T>
  * @tparam T Only accepts float and double.
  */
 template <vn::math::FP T>
-[[nodiscard]] Triangulation<T> tessellateSolid(const SphereSolid<T>& sphere, const TessellationQuality& quality = {});
+Triangulation<T> tessellateSolid(const SphereSolid<T>& sphere, const TessellationQuality& quality = {});
 
 /**
  * @brief Triangulates a cylinder into positions, normals and triangle indices, in the cylinder's own local space.
@@ -158,7 +155,7 @@ template <vn::math::FP T>
  * @tparam T Only accepts float and double.
  */
 template <vn::math::FP T>
-[[nodiscard]] Triangulation<T> tessellateSolid(const CylinderSolid<T>& cylinder, const TessellationQuality& quality = {});
+Triangulation<T> tessellateSolid(const CylinderSolid<T>& cylinder, const TessellationQuality& quality = {});
 
 /**
  * @brief Triangulates a cone into positions, normals and triangle indices, in the cone's own local space.
@@ -175,7 +172,7 @@ template <vn::math::FP T>
  * @tparam T Only accepts float and double.
  */
 template <vn::math::FP T>
-[[nodiscard]] Triangulation<T> tessellateSolid(const ConeSolid<T>& cone, const TessellationQuality& quality = {});
+Triangulation<T> tessellateSolid(const ConeSolid<T>& cone, const TessellationQuality& quality = {});
 
 /**
  * @brief Triangulates an ellipsoid into positions, normals and triangle indices, in the ellipsoid's own local space.
@@ -191,6 +188,6 @@ template <vn::math::FP T>
  * @tparam T Only accepts float and double.
  */
 template <vn::math::FP T>
-[[nodiscard]] Triangulation<T> tessellateSolid(const EllipsoidSolid<T>& ellipsoid, const TessellationQuality& quality = {});
+Triangulation<T> tessellateSolid(const EllipsoidSolid<T>& ellipsoid, const TessellationQuality& quality = {});
 
 VN_GEOM_SPATIAL_NS_END

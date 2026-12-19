@@ -66,7 +66,7 @@ class DescriptionCache final
      * @return The cached value for the current revision, shared with every other caller that asked for it.
      */
     template <typename Measure, typename Build>
-    [[nodiscard]] Ptr get(Measure&& measure, Build&& build) const
+    Ptr get(Measure&& measure, Build&& build) const
     {
         const std::lock_guard<std::mutex> held(mutex_);
         const std::uint64_t               revision = measure();
@@ -89,7 +89,7 @@ class DescriptionCache final
      * @return The value built for that revision, or null when the cache holds another one.
      */
     template <typename Measure>
-    [[nodiscard]] Ptr peek(Measure&& measure) const noexcept
+    Ptr peek(Measure&& measure) const noexcept
     {
         const std::lock_guard<std::mutex> held(mutex_);
         const std::uint64_t               revision = measure();

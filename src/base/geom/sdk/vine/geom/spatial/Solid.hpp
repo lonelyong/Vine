@@ -52,7 +52,7 @@ class Solid {
      * @brief Returns whether the dimensions of this kind can be queried.
      * @return `true` when every dimension is positive.
      */
-    [[nodiscard]] virtual bool isValid() const noexcept = 0;
+    virtual bool isValid() const noexcept = 0;
 
     /**
      * @brief Returns whether this body encloses a volume larger than @p eps in every characteristic size.
@@ -64,13 +64,13 @@ class Solid {
      * @param eps Numerical tolerance a dimension must exceed.
      * @return `true` when the body encloses a volume by that measure.
      */
-    [[nodiscard]] virtual bool hasVolume(T eps) const noexcept = 0;
+    virtual bool hasVolume(T eps) const noexcept = 0;
 
     /**
      * @brief Returns the axis-aligned bounds of this body, in the canonical local space.
      * @return The bounds; a degenerate body still answers a well formed box.
      */
-    [[nodiscard]] virtual Aabb<T> bounds() const noexcept = 0;
+    virtual Aabb<T> bounds() const noexcept = 0;
 
     /**
      * @brief Returns the nearest point of this body to @p query, and the distance to it.
@@ -85,7 +85,7 @@ class Solid {
      *                  whether a query is inside does not depend on this value.
      * @return The nearest point and the distance, or `std::nullopt` when `isValid()` is false.
      */
-    [[nodiscard]] virtual std::optional<SolidProjection<T>> closestPoint(const vn::math::Point3<T>& query, T tolerance = vn::math::EPS<T>()) const = 0;
+    virtual std::optional<SolidProjection<T>> closestPoint(const vn::math::Point3<T>& query, T tolerance = vn::math::EPS<T>()) const = 0;
 
     /**
      * @brief Returns the crossings of @p ray with this body, ascending by distance.
@@ -104,7 +104,7 @@ class Solid {
      * - A crossing exactly at a cone's apex has no normal (the side's gradient vanishes there) and reports a zero
      *   vector, the same rule the surface algorithms follow at a singular parameter point.
      */
-    [[nodiscard]] virtual std::vector<RayHit<T>> intersectWith(const Ray<T>& ray, T eps = vn::math::EPS<T>()) const = 0;
+    virtual std::vector<RayHit<T>> intersectWith(const Ray<T>& ray, T eps = vn::math::EPS<T>()) const = 0;
 };
 
 using Solidf      = Solid<float>;

@@ -288,12 +288,12 @@ class GeneratedSource final : public vn::io::DataSource {
         return take;
     }
 
-    [[nodiscard]] int pulls() const noexcept
+    int pulls() const noexcept
     {
         return pulls_;
     }
 
-    [[nodiscard]] int rewinds() const noexcept
+    int rewinds() const noexcept
     {
         return rewinds_;
     }

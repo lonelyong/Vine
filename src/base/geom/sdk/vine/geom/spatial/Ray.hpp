@@ -62,7 +62,6 @@ class Ray {
      * @param t Distance from the origin, in the ray's space; negative values point backwards.
      * @return `origin + direction * t`.
      */
-    [[nodiscard]]
     Point pointAt(T t) const;
 
     /**
@@ -74,7 +73,6 @@ class Ray {
      * @param point The point to measure.
      * @return The distance; never negative.
      */
-    [[nodiscard]]
     T distanceToPoint(const Point& point) const;
 
   public:
@@ -137,7 +135,7 @@ T Ray<T>::distanceToPoint(const Point& point) const
  * @return True when the ray crosses the triangle at t >= 0.
  */
 template <vn::math::FP T>
-[[nodiscard]] bool intersectTriangle(const Ray<T>& ray, const vn::math::Point3<T>& a, const vn::math::Point3<T>& b,
+bool intersectTriangle(const Ray<T>& ray, const vn::math::Point3<T>& a, const vn::math::Point3<T>& b,
                                      const vn::math::Point3<T>& c, RayHit<T>& hit, T eps = math::EPS<T>())
 {
     // Möller-Trumbore. The determinant is zero for a ray parallel to the triangle's plane and for a degenerate

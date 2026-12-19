@@ -173,7 +173,7 @@ class StopRequest {
      *
      * @return true once requested() has answered true.
      */
-    [[nodiscard]] bool stopped() const noexcept
+    bool stopped() const noexcept
     {
         return stopped_;
     }
@@ -389,7 +389,7 @@ class MeshBuilderBase {
      *
      * @return true when the range the build was handed is cancelled; false for an unobserved build.
      */
-    [[nodiscard]] bool stopRequested() const noexcept
+    bool stopRequested() const noexcept
     {
         return progress_ != nullptr && progress_->isCancelled();
     }
@@ -399,7 +399,7 @@ class MeshBuilderBase {
      *
      * @return The parsed scene the builder was constructed with.
      */
-    [[nodiscard]] const aiScene& scene() const noexcept
+    const aiScene& scene() const noexcept
     {
         return scene_;
     }

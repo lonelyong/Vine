@@ -42,7 +42,7 @@ constexpr ResidencyClaims::FrameDriverId kSecond = 22U;
  * @param revision The revision half of the ref.
  * @return The ref the table is asked about.
  */
-[[nodiscard]] vn::graphics::ContentRef testKey(const std::uint64_t revision = 0U) noexcept
+vn::graphics::ContentRef testKey(const std::uint64_t revision = 0U) noexcept
 {
     return vn::graphics::ContentRef{ vn::graphics::Handle::make(1U, 1U, 0U), revision };
 }

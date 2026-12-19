@@ -85,7 +85,7 @@ struct CommandPolicy {
      * @param name Command or alias name.
      * @return true when the name is in `excluded`.
      */
-    [[nodiscard]] bool isExcluded(const String& name) const
+    bool isExcluded(const String& name) const
     {
         return std::ranges::find(excluded, name) != excluded.end();
     }
@@ -101,7 +101,7 @@ struct CommandPolicy {
      * @param name Canonical command name.
      * @return true unless the policy withholds the name.
      */
-    [[nodiscard]] bool isShown(const String& name) const
+    bool isShown(const String& name) const
     {
         return !isExcluded(name) && std::ranges::find(hidden, name) == hidden.end();
     }

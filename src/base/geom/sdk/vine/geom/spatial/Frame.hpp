@@ -30,7 +30,7 @@ VN_GEOM_SPATIAL_NS_BEGIN
  * @tparam T Floating-point scalar type.
  */
 template <vn::math::FP T>
-[[nodiscard]] vn::math::Vector3<T> inPlaneAxis(const vn::math::Vector3<T>& preferred_axis,
+vn::math::Vector3<T> inPlaneAxis(const vn::math::Vector3<T>& preferred_axis,
                                                const vn::math::Vector3<T>& plane_normal)
 {
     using Vector = vn::math::Vector3<T>;

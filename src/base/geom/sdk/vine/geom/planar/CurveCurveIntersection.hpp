@@ -91,7 +91,7 @@ namespace detail
  * @return The refined pair, or `std::nullopt` when the iteration did not converge.
  */
 template <vn::math::FP T, typename C1, typename C2>
-[[nodiscard]] std::optional<std::pair<T, T>> refineCurveCurveCrossing(const C1& first, const C2& second,
+std::optional<std::pair<T, T>> refineCurveCurveCrossing(const C1& first, const C2& second,
                                                                      const std::pair<T, T>& first_range,
                                                                      const std::pair<T, T>& second_range, T start_u,
                                                                      T start_v, T tolerance)
@@ -130,6 +130,9 @@ template <vn::math::FP T, typename C1, typename C2>
 
 } // namespace detail
 
+// clang-format off
+// The declaration starts on the line carrying the opening parenthesis so the documentation gate can attach this block
+// to it; LLVM style would move the name onto its own line, which the gate reads as an undocumented declaration.
 /**
  * @brief Returns the crossings of two planar curves inside their windows.
  *
@@ -161,11 +164,8 @@ template <vn::math::FP T, typename C1, typename C2>
  * @tparam C1 Concrete type of @p first; must derive from `Curve<T>`.
  * @tparam C2 Concrete type of @p second; must derive from `Curve<T>`; both must use the same scalar.
  */
-// clang-format off
-// The declaration starts on the line carrying the opening parenthesis so the documentation gate can attach this block
-// to it; LLVM style would move the name onto its own line, which the gate reads as an undocumented declaration.
 template <typename C1, typename C2>
-[[nodiscard]] CurveCurveIntersection<geom::detail::CurveScalar<C1>> intersectCurveWithCurve(
+CurveCurveIntersection<geom::detail::CurveScalar<C1>> intersectCurveWithCurve(
     const C1& first, const C2& second, geom::detail::CurveWindow<C1> first_window = std::nullopt,
     geom::detail::CurveWindow<C2> second_window = std::nullopt,
     geom::detail::CurveScalar<C1> tolerance = vn::math::EPS<geom::detail::CurveScalar<C1>>(),

@@ -167,8 +167,12 @@ class VN_APPFW_API RenderControl : public Control {
      */
     void setFrameThreading(vn::graphics::FrameThreading mode);
 
-    /** @brief Gets where the engine half of each frame runs (inline until setFrameThreading says otherwise). */
-    [[nodiscard]] vn::graphics::FrameThreading frameThreading() const;
+    /**
+     * @brief Gets where the engine half of each frame runs (inline until setFrameThreading says otherwise).
+     *
+     * @return Where the engine half of each frame runs (inline until setFrameThreading says otherwise).
+     */
+    vn::graphics::FrameThreading frameThreading() const;
 
     /** @brief Gets the interactive primary view created by this control.
      *

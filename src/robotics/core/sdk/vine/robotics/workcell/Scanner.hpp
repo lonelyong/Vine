@@ -65,7 +65,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
          *
          * @return `[[fx, 0, cx], [0, fy, cy], [0, 0, 1]]`.
          */
-        [[nodiscard]] math::Mat3d toK() const noexcept
+        math::Mat3d toK() const noexcept
         {
             return math::Mat3d(focal_x, 0.0, center_x, 0.0, focal_y, center_y, 0.0, 0.0, 1.0);
         }
@@ -90,7 +90,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
          *
          * @return The frame's fixed transform, identity when no frame is bound.
          */
-        [[nodiscard]] math::Isometry3d designTransform() const noexcept
+        math::Isometry3d designTransform() const noexcept
         {
             return frame != nullptr ? frame->fixedTransform() : math::Isometry3d{};
         }
@@ -138,7 +138,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
          *
          * @return The intrinsics to derive from; the design ones when the calibrated ones have no focal length.
          */
-        [[nodiscard]] const PinholeIntrinsics& effectiveIntrinsics() const noexcept
+        const PinholeIntrinsics& effectiveIntrinsics() const noexcept
         {
             if (calibrated_intrinsics.focal_x > 0.0 && calibrated_intrinsics.focal_y > 0.0) {
                 return calibrated_intrinsics;
@@ -156,7 +156,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
          *
          * @return The horizontal angle; 0 when the resolution or the focal length is not usable.
          */
-        [[nodiscard]] double fovH() const noexcept
+        double fovH() const noexcept
         {
             const PinholeIntrinsics& intrinsics = effectiveIntrinsics();
             if (width <= 0 || intrinsics.focal_x <= 0.0) {
@@ -177,7 +177,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
          *
          * @return The vertical angle; 0 when the resolution or the focal length is not usable.
          */
-        [[nodiscard]] double fovV() const noexcept
+        double fovV() const noexcept
         {
             const PinholeIntrinsics& intrinsics = effectiveIntrinsics();
             if (height <= 0 || intrinsics.focal_y <= 0.0) {
@@ -247,7 +247,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
              *
              * @return The angle; 0 when the width or the distance is not usable.
              */
-            [[nodiscard]] double fovH() const noexcept
+            double fovH() const noexcept
             {
                 return distance > 0.0 && width > 0.0 ? 2.0 * std::atan(width / (2.0 * distance)) : 0.0;
             }
@@ -257,7 +257,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
              *
              * @return The angle; 0 when the height or the distance is not usable.
              */
-            [[nodiscard]] double fovV() const noexcept
+            double fovV() const noexcept
             {
                 return distance > 0.0 && height > 0.0 ? 2.0 * std::atan(height / (2.0 * distance)) : 0.0;
             }
@@ -350,7 +350,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
      *
      * @return The parameters; the reference is the definition data's own value, so an empty scanner answers zeros.
      */
-    [[nodiscard]] const MeasurementParameters& measurementParameters() const;
+    const MeasurementParameters& measurementParameters() const;
 
     /**
      * @brief Replaces the measurement volume.
@@ -385,7 +385,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
      *
      * @return The same object `data()` answers, or null when the scanner is not initialized.
      */
-    [[nodiscard]] ScannerData* scannerData() const;
+    ScannerData* scannerData() const;
 
     /**
      * @brief Binds the measurement volume's origin frame from its name.

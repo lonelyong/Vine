@@ -53,7 +53,7 @@ VN_GEOM_DETAIL_NS_BEGIN
  * @tparam Function Callable answering `T(T)`.
  */
 template <vn::math::FP T, typename Function>
-[[nodiscard]] std::optional<T> rootInBracket(Function&& function, T lower, T upper, T tolerance,
+std::optional<T> rootInBracket(Function&& function, T lower, T upper, T tolerance,
                                              int max_iterations = 64)
 {
     if (!(tolerance > T(0)) || max_iterations < 1 || !(upper > lower)) {
@@ -151,7 +151,7 @@ template <vn::math::FP T, typename Function>
  */
 template <vn::math::FP T, typename Function, typename Slope>
     requires std::invocable<Function&, T> && std::invocable<Slope&, T>
-[[nodiscard]] std::optional<T> parameterReaching(Function&& value, Slope&& slope, T lower, T upper, T target,
+std::optional<T> parameterReaching(Function&& value, Slope&& slope, T lower, T upper, T target,
                                                  T tolerance, int max_iterations = 48)
 {
     if (!(tolerance > T(0)) || !(upper > lower) || max_iterations < 1) {

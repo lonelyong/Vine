@@ -86,7 +86,7 @@ class DrawListMemo {
      * @param revision   The caller's state version.
      * @return The entry, or null when the caller has to collect.
      */
-    [[nodiscard]] Entry* find(const CameraSnapshot& camera, const Viewport& viewport, std::uint32_t layer_mask, std::uint64_t revision);
+    Entry* find(const CameraSnapshot& camera, const Viewport& viewport, std::uint32_t layer_mask, std::uint64_t revision);
 
     /**
      * @brief Stores (or replaces) the list for a view that just missed.
@@ -120,13 +120,13 @@ class DrawListMemo {
 
   public:
     /** @brief Gets how many lists this memo holds. */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /** @brief Gets how many entries this memo has handed out (the per-view reuse witness). */
-    [[nodiscard]] std::uint64_t hits() const noexcept;
+    std::uint64_t hits() const noexcept;
 
     /** @brief Gets how many lists have been stored (the per-view walk witness). */
-    [[nodiscard]] std::uint64_t stores() const noexcept;
+    std::uint64_t stores() const noexcept;
 
   private:
     std::vector<Entry>           entries_;

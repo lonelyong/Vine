@@ -114,7 +114,7 @@ class Result {
      *
      * @return true on success, false when an error is carried.
      */
-    [[nodiscard]] bool ok() const noexcept
+    bool ok() const noexcept
     {
         return error_ == IoError::Ok;
     }
@@ -134,7 +134,7 @@ class Result {
      *
      * @return The failure, or IoError::Ok when a value is carried.
      */
-    [[nodiscard]] IoError error() const noexcept
+    IoError error() const noexcept
     {
         return error_;
     }
@@ -145,7 +145,7 @@ class Result {
      * @return Reference to the carried value.
      * @warning Undefined behaviour unless ok() is true.
      */
-    [[nodiscard]] T& value() noexcept
+    T& value() noexcept
     {
         return *value_;
     }
@@ -156,7 +156,7 @@ class Result {
      * @return Const reference to the carried value.
      * @warning Undefined behaviour unless ok() is true.
      */
-    [[nodiscard]] const T& value() const noexcept
+    const T& value() const noexcept
     {
         return *value_;
     }
@@ -178,7 +178,7 @@ class Result {
      * @return Reference to the carried value.
      * @warning Undefined behaviour unless ok() is true.
      */
-    [[nodiscard]] T& operator*() noexcept
+    T& operator*() noexcept
     {
         return *value_;
     }
@@ -189,7 +189,7 @@ class Result {
      * @return Const reference to the carried value.
      * @warning Undefined behaviour unless ok() is true.
      */
-    [[nodiscard]] const T& operator*() const noexcept
+    const T& operator*() const noexcept
     {
         return *value_;
     }
@@ -200,7 +200,7 @@ class Result {
      * @return Pointer to the carried value.
      * @warning Undefined behaviour unless ok() is true.
      */
-    [[nodiscard]] T* operator->() noexcept
+    T* operator->() noexcept
     {
         return &*value_;
     }
@@ -211,7 +211,7 @@ class Result {
      * @return Pointer to the carried value.
      * @warning Undefined behaviour unless ok() is true.
      */
-    [[nodiscard]] const T* operator->() const noexcept
+    const T* operator->() const noexcept
     {
         return &*value_;
     }

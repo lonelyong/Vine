@@ -486,7 +486,7 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
      *
      * @return The definition data, or null when the device is not initialized.
      */
-    [[nodiscard]] DeviceData* editableData() const
+    DeviceData* editableData() const
     {
         return owned_data_.get();
     }

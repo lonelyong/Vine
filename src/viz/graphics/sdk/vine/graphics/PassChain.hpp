@@ -68,7 +68,7 @@ struct VN_GRAPHICS_API ChainOutcome {
      *
      * @return true when @ref status is #Status::Applied.
      */
-    [[nodiscard]] bool applied() const noexcept
+    bool applied() const noexcept
     {
         return status == Status::Applied;
     }
@@ -78,7 +78,7 @@ struct VN_GRAPHICS_API ChainOutcome {
      *
      * @return true when @ref status is #Status::NotStated.
      */
-    [[nodiscard]] bool notStated() const noexcept
+    bool notStated() const noexcept
     {
         return status == Status::NotStated;
     }
@@ -88,7 +88,7 @@ struct VN_GRAPHICS_API ChainOutcome {
      *
      * @return true when @ref status is #Status::CannotExpress.
      */
-    [[nodiscard]] bool cannotExpress() const noexcept
+    bool cannotExpress() const noexcept
     {
         return status == Status::CannotExpress;
     }
@@ -98,7 +98,7 @@ struct VN_GRAPHICS_API ChainOutcome {
      *
      * @return true when @ref status is #Status::Invalid.
      */
-    [[nodiscard]] bool invalid() const noexcept
+    bool invalid() const noexcept
     {
         return status == Status::Invalid;
     }
@@ -108,7 +108,7 @@ struct VN_GRAPHICS_API ChainOutcome {
      *
      * @return true when @ref status is #Status::Refused.
      */
-    [[nodiscard]] bool refused() const noexcept
+    bool refused() const noexcept
     {
         return status == Status::Refused;
     }
@@ -365,7 +365,7 @@ class VN_GRAPHICS_API PassChain : public Object {
      * @param scene Content scene to look for (an empty handle draws nothing, so the answer is false).
      * @return true when at least one registered pass of this chain has @p scene as its content.
      */
-    [[nodiscard]] bool draws(const sptr<const Scene>& scene) const noexcept;
+    bool draws(const sptr<const Scene>& scene) const noexcept;
     /** @brief Gets whether the engine this chain registered on is still alive.
      *
      * @details
@@ -374,7 +374,7 @@ class VN_GRAPHICS_API PassChain : public Object {
      *
      * @return true while the handles still reach their engine.
      */
-    [[nodiscard]] bool isValid() const noexcept;
+    bool isValid() const noexcept;
 
     /** @brief How an overlay lays itself out for a surface size (see addOverlay).
      *
@@ -476,7 +476,7 @@ class VN_GRAPHICS_API PassChain : public Object {
      * @return The content object, or null when this chain has no row under that role (or that row states no content
      *         half, which is what addPass alone leaves).
      */
-    [[nodiscard]] rptr<Object> overlayContent(const String& role) const noexcept;
+    rptr<Object> overlayContent(const String& role) const noexcept;
 
     /**
      * @brief Shows or hides ONE pass of this chain by role (a switch, never a rebuild).
@@ -503,7 +503,7 @@ class VN_GRAPHICS_API PassChain : public Object {
      * @param role Role the pass is asked for by.
      * @return true when this chain has that row and its pass is enabled.
      */
-    [[nodiscard]] bool isPassEnabled(const String& role) const noexcept;
+    bool isPassEnabled(const String& role) const noexcept;
 
     /** @brief Resizes the named targets and re-anchors the overlays for a new surface size.
      *
@@ -535,7 +535,7 @@ class VN_GRAPHICS_API PassChain : public Object {
      *
      * @return The current mode (Lit until one is set - a fresh chain is the full shading).
      */
-    [[nodiscard]] ShadingMode shadingMode() const noexcept;
+    ShadingMode shadingMode() const noexcept;
 
     /** @brief Sets what the picture MEANS on a LIVE chain (see ShadingMode).
      *
@@ -569,7 +569,7 @@ class VN_GRAPHICS_API PassChain : public Object {
      * @param mode Mode to test.
      * @return true when `setShadingMode(mode)` would be accepted right now.
      */
-    [[nodiscard]] bool canExpress(ShadingMode mode) const;
+    bool canExpress(ShadingMode mode) const;
 
     /**
      * @brief States what the picture MEANS and several of this chain's rows in ONE plan: a whole style, atomically.

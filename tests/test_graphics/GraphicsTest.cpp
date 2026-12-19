@@ -4428,7 +4428,7 @@ class MockBackend : public RenderBackend {
             handle_sets.push_back(handle);
         }
 
-        [[nodiscard]] vn::windowing::NativeWindowHandle nativeHandle() const override
+        vn::windowing::NativeWindowHandle nativeHandle() const override
         {
             return adopted_handle;
         }
@@ -4491,7 +4491,7 @@ class MockBackend : public RenderBackend {
     /**
      * @brief The frame half of this double is the double itself (see RenderDevice::executor).
      */
-    [[nodiscard]] RenderFrameExecutor& executor() override
+    RenderFrameExecutor& executor() override
     {
         return *this;
     }
@@ -4538,7 +4538,7 @@ class MockBackend : public RenderBackend {
      * @brief The lifecycle of the BORROWED device (see RenderDevice::initialized): a double is up unless a case says otherwise, because an engine attaches to a
      *   device its creator brought up and never brings one up itself. A case that wants the "not up" report flips `up` before the attach.
      */
-    [[nodiscard]] bool initialized() const noexcept override
+    bool initialized() const noexcept override
     {
         return up;
     }
@@ -4599,7 +4599,7 @@ class MockBackend : public RenderBackend {
     /// refuse every off-screen recipe on a double that never meant to say 1 pixel.
     std::uint32_t capability_max_target_extent                                = 16384;
 
-    [[nodiscard]] Capabilities capabilities() const noexcept override
+    Capabilities capabilities() const noexcept override
     {
         return Capabilities{
             .render_targets = supports_targets,
@@ -4789,7 +4789,7 @@ TEST(RenderEngineTest, TheFrameReportCrossesTheEngineWholeAndAbsentPartsStayAbse
     // counted nothing" are different answers - which is what the silent half below pins.
     class ReportingBackend : public MockBackend {
       public:
-        [[nodiscard]] FrameReport frameReport() const noexcept override
+        FrameReport frameReport() const noexcept override
         {
             FrameReport report;
             report.counters.emplace();

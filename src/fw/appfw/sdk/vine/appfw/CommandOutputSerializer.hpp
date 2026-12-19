@@ -55,14 +55,14 @@ class VN_APPFW_API ICommandOutputSerializer : public Object
      *
      * @return The stable name.
      */
-    [[nodiscard]] virtual String name() const = 0;
+    virtual String name() const = 0;
 
     /**
      * @brief States what this format is for, in one line, for `list_cmd_formats`.
      *
      * @return English text, never translated: it describes a machine vocabulary, not a UI label.
      */
-    [[nodiscard]] virtual String description() const = 0;
+    virtual String description() const = 0;
 
     /**
      * @brief Writes one result as the document this serializer defines.
@@ -78,7 +78,7 @@ class VN_APPFW_API ICommandOutputSerializer : public Object
      * @param declared Outputs the command declared; empty when it declared none.
      * @return The document text.
      */
-    [[nodiscard]] virtual String serialize(const CommandResult& result, std::span<const CommandOutput> declared) const = 0;
+    virtual String serialize(const CommandResult& result, std::span<const CommandOutput> declared) const = 0;
 };
 
 /**

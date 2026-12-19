@@ -42,7 +42,6 @@ class VN_MODELS_API ColorMaterial : public Material {
      */
     void setColor(const vn::Colorf& color);
 
-    [[nodiscard]]
     const char* typeName() const override;
 
   private:

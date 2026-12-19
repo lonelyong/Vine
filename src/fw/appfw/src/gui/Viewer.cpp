@@ -98,7 +98,7 @@ struct Viewer::Impl {
      * "Nothing is presented yet, or the area presents this view AND the view's chain is the one this viewer built."
      * A host's main pass on the area, or the host's own chain on this view, ends it (2.7).
      */
-    [[nodiscard]] bool ownsPicture() const
+    bool ownsPicture() const
     {
         if (view == nullptr) {
             return false;

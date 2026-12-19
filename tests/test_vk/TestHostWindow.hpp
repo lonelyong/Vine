@@ -58,7 +58,7 @@ class TestDisplay {
     }
 
     /** @brief The reason @ref open answered false, in the words a SKIP message wants. */
-    [[nodiscard]] const char* skipReason() const noexcept
+    const char* skipReason() const noexcept
     {
         return "no desktop to create a host window on";
     }
@@ -136,19 +136,19 @@ class TestHostWindow {
     }
 
     /** @brief The handle in the form the backend passes it around (an HWND as a `void*`). */
-    [[nodiscard]] void* handle() const noexcept
+    void* handle() const noexcept
     {
         return window_;
     }
 
     /** @brief Whether the window was visible when the constructor returned (see the constructor). */
-    [[nodiscard]] bool wasViewableAtCreation() const noexcept
+    bool wasViewableAtCreation() const noexcept
     {
         return viewable_at_creation_;
     }
 
     /** @brief How long the constructor actually took to make the window visible. */
-    [[nodiscard]] std::chrono::milliseconds viewWait() const noexcept
+    std::chrono::milliseconds viewWait() const noexcept
     {
         return view_wait_;
     }
@@ -187,7 +187,7 @@ class TestHostWindow {
     }
 
     /** @brief Whether the window still exists (the session must not have destroyed the host's own window). */
-    [[nodiscard]] bool alive() const noexcept
+    bool alive() const noexcept
     {
         return window_ != nullptr && IsWindow(window_) != FALSE;
     }
@@ -231,7 +231,7 @@ class TestHostWindow {
      *         black when the read is refused (see @ref readError for the refusal's own fact - the two are
      *         different answers and only one of them is a picture).
      */
-    [[nodiscard]] std::array<std::uint8_t, 3> pixel(int x, int y) const
+    std::array<std::uint8_t, 3> pixel(int x, int y) const
     {
         if (!compositor_warmed_) {
             compositor_warmed_ = true;
@@ -241,7 +241,7 @@ class TestHostWindow {
     }
 
     /** @brief Gets the refusal the last @ref pixel read answered with (kReadServed = it succeeded). */
-    [[nodiscard]] std::uint8_t readError() const noexcept
+    std::uint8_t readError() const noexcept
     {
         return last_read_error_;
     }
@@ -263,7 +263,7 @@ class TestHostWindow {
      * @return The last pixel read (the first one @p accept accepted, when it did).
      */
     template <typename Accept>
-    [[nodiscard]] std::array<std::uint8_t, 3> waitForPixel(int x, int y, Accept accept, std::chrono::milliseconds deadline) const
+    std::array<std::uint8_t, 3> waitForPixel(int x, int y, Accept accept, std::chrono::milliseconds deadline) const
     {
         const auto deadline_at = std::chrono::steady_clock::now() + deadline;
         for (;;) {
@@ -283,7 +283,7 @@ class TestHostWindow {
     static constexpr UINT           kPrintWindowRenderFullContent = 0x00000002U;
 
     /** @brief One compositor capture of the window's client area, and the pixel @p x, @p y of it. */
-    [[nodiscard]] std::array<std::uint8_t, 3> capture(int x, int y) const
+    std::array<std::uint8_t, 3> capture(int x, int y) const
     {
         last_read_error_ = kReadServed;
         if (window_ == nullptr) {
@@ -456,19 +456,19 @@ class TestDisplay {
     }
 
     /** @brief The reason @ref open answered false, in the words a SKIP message wants. */
-    [[nodiscard]] const char* skipReason() const noexcept
+    const char* skipReason() const noexcept
     {
         return "no X display to create a host window on";
     }
 
     /** @brief The connection a host window is created on (valid after open() answered true). */
-    [[nodiscard]] xcb_connection_t* connection() const noexcept
+    xcb_connection_t* connection() const noexcept
     {
         return connection_;
     }
 
     /** @brief The screen a host window is created on (valid after open() answered true). */
-    [[nodiscard]] xcb_screen_t* screen() const noexcept
+    xcb_screen_t* screen() const noexcept
     {
         return screen_;
     }
@@ -545,7 +545,7 @@ class TestHostWindow {
     }
 
     /** @brief The handle in the form the backend passes it around. */
-    [[nodiscard]] void* handle() const noexcept
+    void* handle() const noexcept
     {
         return reinterpret_cast<void*>(static_cast<std::uintptr_t>(window_));
     }
@@ -555,13 +555,13 @@ class TestHostWindow {
      * The constructor waits (see @ref kViewDeadline), so this is false only when the server took longer than
      * that - the one state in which a case must not present: its frames would never reach the window.
      */
-    [[nodiscard]] bool wasViewableAtCreation() const noexcept
+    bool wasViewableAtCreation() const noexcept
     {
         return viewable_at_creation_;
     }
 
     /** @brief How long the constructor actually waited for the server's viewable report. */
-    [[nodiscard]] std::chrono::milliseconds viewWait() const noexcept
+    std::chrono::milliseconds viewWait() const noexcept
     {
         return view_wait_;
     }
@@ -605,7 +605,7 @@ class TestHostWindow {
     }
 
     /** @brief Whether the window still exists (the session must not have destroyed the host's own window). */
-    [[nodiscard]] bool alive() const
+    bool alive() const
     {
         const auto* reply = xcb_get_window_attributes_reply(connection_, xcb_get_window_attributes(connection_, window_), nullptr);
         const bool  alive = reply != nullptr;
@@ -671,7 +671,7 @@ class TestHostWindow {
      * @return The first three bytes of the pixel; black when the server refuses the read (see @ref readError
      *         for the refusal's own fact - the two are different answers and only one of them is a picture).
      */
-    [[nodiscard]] std::array<std::uint8_t, 3> pixel(int x, int y) const
+    std::array<std::uint8_t, 3> pixel(int x, int y) const
     {
         (void)waitUntilViewable(kReadDeadline);
         const xcb_get_image_cookie_t cookie =
@@ -696,7 +696,7 @@ class TestHostWindow {
      * Measured 2026-09-24 in a full-suite run: a probe inside a drawn triangle answered (0,0,0) while its
      * neighbours answered the picture, and the reply had simply been NULL.
      */
-    [[nodiscard]] std::uint8_t readError() const noexcept
+    std::uint8_t readError() const noexcept
     {
         return last_read_error_;
     }
@@ -735,7 +735,7 @@ class TestHostWindow {
      * @return The last pixel read (the first one @p accept accepted, when it did).
      */
     template <typename Accept>
-    [[nodiscard]] std::array<std::uint8_t, 3> waitForPixel(int x, int y, Accept accept, std::chrono::milliseconds deadline) const
+    std::array<std::uint8_t, 3> waitForPixel(int x, int y, Accept accept, std::chrono::milliseconds deadline) const
     {
         const auto deadline_at = std::chrono::steady_clock::now() + deadline;
         for (;;) {

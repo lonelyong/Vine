@@ -29,13 +29,13 @@ struct UnitSpec {
     int decimals{ 3 };
 
     /// The model value as a surface states it.
-    [[nodiscard]] double toDisplay(double model) const noexcept
+    double toDisplay(double model) const noexcept
     {
         return model * scale;
     }
 
     /// A stated value back in the model's unit.
-    [[nodiscard]] double toModel(double display) const noexcept
+    double toModel(double display) const noexcept
     {
         return display / scale;
     }
@@ -46,7 +46,7 @@ struct UnitSpec {
      * @param model The value in the model's unit.
      * @return The number and its suffix, locale formatted.
      */
-    [[nodiscard]] QString text(double model) const;
+    QString text(double model) const;
 };
 
 /**
@@ -60,6 +60,6 @@ struct UnitSpec {
  * @param type The degree of freedom's motion type.
  * @return The unit the product states that value in.
  */
-[[nodiscard]] UnitSpec jointUnits(vn::robotics::kinematics::DofType type);
+UnitSpec jointUnits(vn::robotics::kinematics::DofType type);
 
 } // namespace robotstudio

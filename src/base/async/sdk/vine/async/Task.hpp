@@ -73,7 +73,6 @@ class [[nodiscard]] Task {
          * turns the promise's own address into a coroutine_handle, so the
          * returned Task can reach the frame with no extra allocation.
          */
-        [[nodiscard]]
         Task<T> get_return_object() noexcept
         {
             return Task<T>{ std::coroutine_handle<promise_type>::from_promise(*this) };
@@ -170,7 +169,6 @@ class [[nodiscard]] Task {
          *
          * @return The environment token, in an awaiter that never suspends.
          */
-        [[nodiscard]]
         detail::ValueAwaiter<CancellationToken> await_transform(detail::StopTokenRequest) noexcept
         {
             return detail::ValueAwaiter<CancellationToken>{ token };
@@ -229,7 +227,6 @@ class [[nodiscard]] Task {
      *
      * @return true if the task is non-empty.
      */
-    [[nodiscard]]
     explicit operator bool() const noexcept
     {
         return static_cast<bool>(handle_);
@@ -313,7 +310,6 @@ class [[nodiscard]] Task {
          * @return false when the task is still running, so the coroutine
          * suspends and starts the task body via await_suspend().
          */
-        [[nodiscard]]
         bool await_ready() const noexcept
         {
             return !handle_ || handle_.done();
@@ -405,7 +401,6 @@ class [[nodiscard]] Task {
      *
      * @return An awaiter that runs the task and yields its result.
      */
-    [[nodiscard]]
     Awaiter operator co_await() && noexcept
     {
         // std::exchange returns the old handle and resets handle_ to null:

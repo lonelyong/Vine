@@ -72,7 +72,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      * @return The point on the basis surface; the basis' own answer also outside the rectangle, the origin without a
      *         basis.
      */
-    [[nodiscard]] Point evaluate(T u, T v) const override
+    Point evaluate(T u, T v) const override
     {
         return basis != nullptr ? basis->evaluate(u, v) : Point();
     }
@@ -88,7 +88,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      * @param v Second parameter.
      * @return The basis' velocity along @p u; the zero vector without a basis.
      */
-    [[nodiscard]] Vector derivativeU(T u, T v) const override
+    Vector derivativeU(T u, T v) const override
     {
         return basis != nullptr ? basis->derivativeU(u, v) : Vector(T(0), T(0), T(0));
     }
@@ -100,7 +100,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      * @param v Second parameter.
      * @return The basis' velocity along @p v; the zero vector without a basis.
      */
-    [[nodiscard]] Vector derivativeV(T u, T v) const override
+    Vector derivativeV(T u, T v) const override
     {
         return basis != nullptr ? basis->derivativeV(u, v) : Vector(T(0), T(0), T(0));
     }
@@ -110,7 +110,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return The stored first @p u.
      */
-    [[nodiscard]] T firstUParameter() const override
+    T firstUParameter() const override
     {
         return first_u;
     }
@@ -120,7 +120,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return The stored last @p u.
      */
-    [[nodiscard]] T lastUParameter() const override
+    T lastUParameter() const override
     {
         return last_u;
     }
@@ -130,7 +130,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return The stored first @p v.
      */
-    [[nodiscard]] T firstVParameter() const override
+    T firstVParameter() const override
     {
         return first_v;
     }
@@ -140,7 +140,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return The stored last @p v.
      */
-    [[nodiscard]] T lastVParameter() const override
+    T lastVParameter() const override
     {
         return last_v;
     }
@@ -158,7 +158,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      * @return True when the basis closes along @p u, the rectangle covers its whole range and its two @p u ends land on
      *         the same points.
      */
-    [[nodiscard]] bool isUClosed() const override
+    bool isUClosed() const override
     {
         return basis != nullptr && basis->isUClosed() && spansWholeURange() && uEndsMeet();
     }
@@ -173,7 +173,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      * @return True when the basis closes along @p v, the rectangle covers its whole range and its two @p v ends land on
      *         the same points.
      */
-    [[nodiscard]] bool isVClosed() const override
+    bool isVClosed() const override
     {
         return basis != nullptr && basis->isVClosed() && spansWholeVRange() && vEndsMeet();
     }
@@ -183,7 +183,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return True when the basis is periodic along @p u and the rectangle covers a period.
      */
-    [[nodiscard]] bool isUPeriodic() const override
+    bool isUPeriodic() const override
     {
         return basis != nullptr && basis->isUPeriodic() && last_u - first_u >= basis->uPeriod();
     }
@@ -193,7 +193,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return True when the basis is periodic along @p v and the rectangle covers a period.
      */
-    [[nodiscard]] bool isVPeriodic() const override
+    bool isVPeriodic() const override
     {
         return basis != nullptr && basis->isVPeriodic() && last_v - first_v >= basis->vPeriod();
     }
@@ -208,7 +208,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return The basis' `uPeriod()` when `isUPeriodic()`, otherwise 0.
      */
-    [[nodiscard]] T uPeriod() const override
+    T uPeriod() const override
     {
         return isUPeriodic() ? basis->uPeriod() : T(0);
     }
@@ -218,7 +218,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return The basis' `vPeriod()` when `isVPeriodic()`, otherwise 0.
      */
-    [[nodiscard]] T vPeriod() const override
+    T vPeriod() const override
     {
         return isVPeriodic() ? basis->vPeriod() : T(0);
     }
@@ -228,7 +228,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return The basis surface's `continuity()`; `C0` without a basis, since nothing is known to be smoother.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return basis != nullptr ? basis->continuity() : Continuity::C0;
     }
@@ -242,7 +242,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return True when the basis is present and `first_u <= last_u`, `first_v <= last_v`.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return basis != nullptr && first_u <= last_u && first_v <= last_v;
     }
@@ -253,7 +253,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return True when the stored bounds are at least as wide as the basis' own.
      */
-    [[nodiscard]] bool spansWholeURange() const
+    bool spansWholeURange() const
     {
         return first_u <= basis->firstUParameter() && last_u >= basis->lastUParameter();
     }
@@ -263,7 +263,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      *
      * @return True when the stored bounds are at least as wide as the basis' own.
      */
-    [[nodiscard]] bool spansWholeVRange() const
+    bool spansWholeVRange() const
     {
         return first_v <= basis->firstVParameter() && last_v >= basis->lastVParameter();
     }
@@ -283,7 +283,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      * @return True when the span is an integer number of periods on a periodic basis, or the bounds are the basis'
      *         own natural ends on a non-periodic one.
      */
-    [[nodiscard]] bool uEndsMeet() const
+    bool uEndsMeet() const
     {
         if (!basis->isUPeriodic()) {
             return std::abs(first_u - basis->firstUParameter()) <= vn::math::EPS<T>()
@@ -305,7 +305,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      * @return True when the span is an integer number of periods on a periodic basis, or the bounds are the basis'
      *         own natural ends on a non-periodic one; false when a periodic basis has no usable period.
      */
-    [[nodiscard]] bool vEndsMeet() const
+    bool vEndsMeet() const
     {
         if (!basis->isVPeriodic()) {
             return std::abs(first_v - basis->firstVParameter()) <= vn::math::EPS<T>()

@@ -35,7 +35,7 @@ struct DrawListDiff {
  * @param expected The reference list.
  * @return The first difference; `same == true` when the lists agree.
  */
-[[nodiscard]] DrawListDiff diffDrawLists(const std::vector<vn::graphics::DrawItem>& actual,
+DrawListDiff diffDrawLists(const std::vector<vn::graphics::DrawItem>& actual,
                                          const std::vector<vn::graphics::DrawItem>& expected);
 
 } // namespace detail

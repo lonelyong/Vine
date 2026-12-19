@@ -139,8 +139,12 @@ struct VN_GRAPHICS_API PolygonOffset {
     float factor = 0.0F; // Depth offset per unit of polygon slope.
     float units  = 0.0F; // Constant depth offset, in depth-buffer units.
 
-    /** @brief Returns whether this offset does nothing (the default). */
-    [[nodiscard]] bool isZero() const noexcept
+    /**
+     * @brief Returns whether this offset does nothing (the default).
+     *
+     * @return True when this offset does nothing (the default).
+     */
+    bool isZero() const noexcept
     {
         return factor == 0.0F && units == 0.0F;
     }

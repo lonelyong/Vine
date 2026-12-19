@@ -46,7 +46,7 @@ struct RowsVersion {
      * @param other The value to compare against.
      * @return true when every part is equal.
      */
-    [[nodiscard]] bool operator==(const RowsVersion& other) const = default;
+    bool operator==(const RowsVersion& other) const = default;
 };
 
 /**
@@ -84,7 +84,7 @@ struct SceneSnapshot {
     RowsVersion                                          version{};
 
     /** @brief Returns the row at @p index; the index must be below row_count. */
-    [[nodiscard]] const Row& row(std::size_t index) const
+    const Row& row(std::size_t index) const
     {
         return chunks[index / kRowsPerChunk]->at(index % kRowsPerChunk);
     }
@@ -118,7 +118,7 @@ using SceneSnapshotPtr = std::shared_ptr<const SceneSnapshot>;
  * @param view     The view value to select for (camera value, device-pixel area and layer mask).
  * @return The commands, in draw order, and whether the list depends on the viewport (see Selection).
  */
-[[nodiscard]] Selection selectSnapshot(const SceneSnapshot& snapshot, const View& view);
+Selection selectSnapshot(const SceneSnapshot& snapshot, const View& view);
 
 } // namespace detail
 

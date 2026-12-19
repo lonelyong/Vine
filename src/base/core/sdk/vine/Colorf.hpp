@@ -50,7 +50,7 @@ class VN_CORE_API Colorf {
      *
      * @return The same colour as the display's sRGB samples.
      */
-    [[nodiscard]] Color toColor() const noexcept;
+    Color toColor() const noexcept;
 
     /**
      * @brief Complements the colour IN PLACE (1 - channel on r, g and b), alpha unchanged.
@@ -78,7 +78,7 @@ class VN_CORE_API Colorf {
      *
      * @return The complemented colour.
      */
-    [[nodiscard]] Colorf inverted() const noexcept;
+    Colorf inverted() const noexcept;
 
     /**
      * @brief Interpolates between two colours channel by channel: `from + (to - from) * t`.
@@ -104,7 +104,7 @@ class VN_CORE_API Colorf {
      * @param t Position between them, nominally 0..1.
      * @return The interpolated colour.
      */
-    [[nodiscard]] static Colorf lerp(const Colorf& from, const Colorf& to, float t) noexcept;
+    static Colorf lerp(const Colorf& from, const Colorf& to, float t) noexcept;
 
     bool operator==(const Colorf&) const = default;
 

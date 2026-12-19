@@ -35,7 +35,6 @@ class TriangleMesh : public Mesh {
      *
      * @return Triangle count.
      */
-    [[nodiscard]]
     std::size_t triangleCount() const override
     {
         return this->hasIndices() ? this->indices_->size() / 3u : this->vertexCount() / 3u;
@@ -48,7 +47,6 @@ class TriangleMesh : public Mesh {
      * @param corners  Receives the three vertex indices; untouched when the call fails.
      * @return true when the triangle exists and all three indices are in range.
      */
-    [[nodiscard]]
     bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& corners) const override
     {
         if (triangle >= triangleCount()) {
@@ -72,7 +70,6 @@ class TriangleMesh : public Mesh {
         return true;
     }
 
-    [[nodiscard]]
     bool isValid() const override
     {
         if (this->positions_->empty()) {

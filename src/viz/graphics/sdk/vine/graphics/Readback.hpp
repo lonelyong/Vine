@@ -120,7 +120,7 @@ struct ReadbackResult {
      *
      * @return true when @ref status is #ReadbackStatus::Ok.
      */
-    [[nodiscard]] bool ok() const noexcept
+    bool ok() const noexcept
     {
         return status == ReadbackStatus::Ok;
     }
@@ -155,7 +155,7 @@ using DepthReadback = ReadbackResult<float>;
  * @param format The attachment's colour format.
  * @return The texel width in bytes, or `std::nullopt` when this format has no readback packing here.
  */
-[[nodiscard]] VN_GRAPHICS_API std::optional<std::uint32_t> colorBytesPerTexel(vn::graphics::RenderTarget::ColorFormat format) noexcept;
+VN_GRAPHICS_API std::optional<std::uint32_t> colorBytesPerTexel(vn::graphics::RenderTarget::ColorFormat format) noexcept;
 
 /** @brief Gets how many bytes one texel of @p format occupies in a depth readback, or nothing when it cannot be read.
  *
@@ -166,7 +166,7 @@ using DepthReadback = ReadbackResult<float>;
  * @param format The attachment's depth format.
  * @return The texel width in bytes (2 for D16, 4 for D32 / D32F), or `std::nullopt` when it has no plain depth copy.
  */
-[[nodiscard]] VN_GRAPHICS_API std::optional<std::uint32_t> depthBytesPerTexel(vn::graphics::RenderTarget::DepthFormat format) noexcept;
+VN_GRAPHICS_API std::optional<std::uint32_t> depthBytesPerTexel(vn::graphics::RenderTarget::DepthFormat format) noexcept;
 
 /** @brief Turns copied depth bytes into the normalised values a probe answers with.
  *
@@ -181,6 +181,6 @@ using DepthReadback = ReadbackResult<float>;
  * @param bytes  The copied bytes, in the tightly packed order the copy produced.
  * @return One value per texel, or empty when the bytes cannot be read as this format.
  */
-[[nodiscard]] VN_GRAPHICS_API std::vector<float> decodeDepth(vn::graphics::RenderTarget::DepthFormat format, std::span<const std::byte> bytes);
+VN_GRAPHICS_API std::vector<float> decodeDepth(vn::graphics::RenderTarget::DepthFormat format, std::span<const std::byte> bytes);
 
 VN_GRAPHICS_NS_END

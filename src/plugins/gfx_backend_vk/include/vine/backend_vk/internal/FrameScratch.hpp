@@ -83,7 +83,7 @@ class VN_BACKEND_VK_API FrameScratch final {
     void destroy() noexcept;
 
     /** @brief Answers whether the pool and the ring are up. */
-    [[nodiscard]] bool ready() const noexcept;
+    bool ready() const noexcept;
 
     /**
      * @brief Opens one frame's scratch: the slices start at the beginning, and the frame that did not fit is paid for.
@@ -97,13 +97,13 @@ class VN_BACKEND_VK_API FrameScratch final {
     void beginFrame();
 
     /** @brief Byte offset of the light block inside one draw's slice (material starts at 0). */
-    [[nodiscard]] VkDeviceSize lightsOffset() const noexcept;
+    VkDeviceSize lightsOffset() const noexcept;
     /** @brief Byte offset of the draw block inside one draw's slice. */
-    [[nodiscard]] VkDeviceSize drawOffset() const noexcept;
+    VkDeviceSize drawOffset() const noexcept;
     /** @brief Byte offset of the shadow block inside one draw's slice. */
-    [[nodiscard]] VkDeviceSize shadowOffset() const noexcept;
+    VkDeviceSize shadowOffset() const noexcept;
     /** @brief Size of one draw's slice: material, lights, draw and the shadow block. */
-    [[nodiscard]] VkDeviceSize uniformSize() const noexcept;
+    VkDeviceSize uniformSize() const noexcept;
 
     /**
      * @brief Hands out the next slice of the frame's ring.
@@ -123,7 +123,7 @@ class VN_BACKEND_VK_API FrameScratch final {
      * @param slice The slice's byte offset (see @ref reserveSlice).
      * @return The host-visible address (null when nothing was reserved).
      */
-    [[nodiscard]] std::byte* slicePointer(VkDeviceSize slice) const noexcept;
+    std::byte* slicePointer(VkDeviceSize slice) const noexcept;
 
     /**
      * @brief Answers the content set cached under the resources @p slots and @p shadow_view name, building it once.
@@ -145,11 +145,11 @@ class VN_BACKEND_VK_API FrameScratch final {
     [[nodiscard]] VkDescriptorSet drawSetFor();
 
     /** @brief Rings this scratch created, cumulative (one in a steady session). */
-    [[nodiscard]] std::uint64_t ringBuilds() const noexcept;
+    std::uint64_t ringBuilds() const noexcept;
     /** @brief Descriptor sets this scratch BUILT, cumulative - a cache miss, not a draw. */
-    [[nodiscard]] std::uint64_t setBuilds() const noexcept;
+    std::uint64_t setBuilds() const noexcept;
     /** @brief Descriptor sets cached NOW. */
-    [[nodiscard]] std::uint64_t setsLive() const noexcept;
+    std::uint64_t setsLive() const noexcept;
 
   private:
     struct Impl;

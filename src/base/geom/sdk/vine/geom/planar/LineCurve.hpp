@@ -55,7 +55,7 @@ class LineCurve : public Curve<T> {
      * @param t Multiple of `direction` from `origin`; negative values go backwards.
      * @return `origin + direction * t`.
      */
-    [[nodiscard]] constexpr Point pointAt(T t) const
+    constexpr Point pointAt(T t) const
     {
         return origin + direction * t;
     }
@@ -66,7 +66,7 @@ class LineCurve : public Curve<T> {
      * @param u Multiple of `direction` from `origin`.
      * @return `origin + direction * u`.
      */
-    [[nodiscard]] Point evaluate(T u) const override
+    Point evaluate(T u) const override
     {
         return pointAt(u);
     }
@@ -77,7 +77,7 @@ class LineCurve : public Curve<T> {
      * @param u Unused; the derivative does not depend on the parameter.
      * @return The direction vector, not normalised.
      */
-    [[nodiscard]] Vector derivative(T u) const override
+    Vector derivative(T u) const override
     {
         (void)u;
         return direction;
@@ -89,7 +89,7 @@ class LineCurve : public Curve<T> {
      * @param u Unused; the derivative does not depend on the parameter.
      * @return The zero vector.
      */
-    [[nodiscard]] Vector secondDerivative(T u) const override
+    Vector secondDerivative(T u) const override
     {
         (void)u;
         return Vector::zero();
@@ -105,7 +105,7 @@ class LineCurve : public Curve<T> {
      * @param u Unused; the derivative does not depend on the parameter.
      * @return The zero vector.
      */
-    [[nodiscard]] Vector thirdDerivative(T u) const
+    Vector thirdDerivative(T u) const
     {
         (void)u;
         return Vector::zero();
@@ -116,7 +116,7 @@ class LineCurve : public Curve<T> {
      *
      * @return 3.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         return 3;
     }
@@ -128,7 +128,7 @@ class LineCurve : public Curve<T> {
      * @param order Derivative order, at least 1.
      * @return The derivative, or `std::nullopt` outside `[1, 3]`.
      */
-    [[nodiscard]] std::optional<Vector> derivativeAt(T u, int order) const override
+    std::optional<Vector> derivativeAt(T u, int order) const override
     {
         if (order == 3) {
             return thirdDerivative(u);
@@ -142,7 +142,7 @@ class LineCurve : public Curve<T> {
      *
      * @return `-infinity`.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return -std::numeric_limits<T>::infinity();
     }
@@ -152,7 +152,7 @@ class LineCurve : public Curve<T> {
      *
      * @return `+infinity`.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return std::numeric_limits<T>::infinity();
     }
@@ -162,7 +162,7 @@ class LineCurve : public Curve<T> {
      *
      * @return false always.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         return false;
     }
@@ -172,7 +172,7 @@ class LineCurve : public Curve<T> {
      *
      * @return false always.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return false;
     }
@@ -182,7 +182,7 @@ class LineCurve : public Curve<T> {
      *
      * @return 0.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return T(0);
     }
@@ -192,7 +192,7 @@ class LineCurve : public Curve<T> {
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }
@@ -206,7 +206,7 @@ class LineCurve : public Curve<T> {
      *
      * @return True when `direction.length()` is greater than the floating-point epsilon.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return direction.length() > vn::math::EPS<T>();
     }
@@ -220,7 +220,7 @@ class LineCurve : public Curve<T> {
      * @param u Parameter in this line's own units.
      * @return `-u`.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return -u;
     }

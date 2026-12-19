@@ -95,7 +95,7 @@ class FrameResources {
      *
      * @return The bindings this frame started with; a binding with a null target is never stored.
      */
-    [[nodiscard]] const std::map<String, sptr<RenderTarget>>& frameBindings() const noexcept;
+    const std::map<String, sptr<RenderTarget>>& frameBindings() const noexcept;
 
     /** @brief Gets the names the host serves RIGHT NOW, as a copy taken under the lock.
      *
@@ -106,7 +106,7 @@ class FrameResources {
      *
      * @return The names of the standing bindings.
      */
-    [[nodiscard]] std::vector<String> hostBindingNames() const;
+    std::vector<String> hostBindingNames() const;
 
     /** @brief Opens a frame: takes the host's bindings as THIS frame's copy and clears the per-frame tables.
      *
@@ -130,7 +130,7 @@ class FrameResources {
      * @param target Target to look up.
      * @return true when a pass (or the host) filled it before the current row.
      */
-    [[nodiscard]] bool wasProduced(rptr<const RenderTarget> target) const noexcept;
+    bool wasProduced(rptr<const RenderTarget> target) const noexcept;
 
     /** @brief Records that a target is filled, ignoring a duplicate (one target is one production fact).
      *
@@ -151,7 +151,7 @@ class FrameResources {
      * @return The different target the name already served this frame, or null when this is the name's first
      *         publication (or it serves the same target again).
      */
-    [[nodiscard]] rptr<RenderTarget> recordPublication(rptr<const RenderPass> pass, rptr<RenderTarget> target);
+    rptr<RenderTarget> recordPublication(rptr<const RenderPass> pass, rptr<RenderTarget> target);
 
     /** @brief Resolves a name as the HOST asks it now: a pass' publication, else the live standing binding.
      *
@@ -163,7 +163,7 @@ class FrameResources {
      * @param name Name to resolve.
      * @return The target the name serves now, or null when nothing serves it.
      */
-    [[nodiscard]] rptr<RenderTarget> resolve(const String& name) const noexcept;
+    rptr<RenderTarget> resolve(const String& name) const noexcept;
 
     /** @brief Resolves a name as THIS FRAME asked it at its head: a pass' publication, else the binding it took.
      *
@@ -175,7 +175,7 @@ class FrameResources {
      * @param name Name to resolve.
      * @return The target this frame resolves the name to (borrowed), or null when nothing served it.
      */
-    [[nodiscard]] rptr<RenderTarget> resolveForFrame(const String& name) const noexcept;
+    rptr<RenderTarget> resolveForFrame(const String& name) const noexcept;
 
     /** @brief Marks every transient as undeclared, ready for this compile's declarations. */
     void beginTransientCompile();
@@ -211,7 +211,7 @@ class FrameResources {
      *
      * @return The count.
      */
-    [[nodiscard]] std::size_t transientCount() const noexcept;
+    std::size_t transientCount() const noexcept;
 
     /** @brief Gets the live transient a declaration named.
      *
@@ -223,14 +223,14 @@ class FrameResources {
      * @param identity Declared identity.
      * @return The target, or null when no declaration names it.
      */
-    [[nodiscard]] rptr<RenderTarget> transient(const String& identity) const noexcept;
+    rptr<RenderTarget> transient(const String& identity) const noexcept;
 
     /** @brief Gets whether this table owns @p target as a transient (the engine uses it to avoid releasing one twice).
      *
      * @param target Target to look up.
      * @return true when the target is one of this table's transients.
      */
-    [[nodiscard]] bool owns(rptr<const RenderTarget> target) const noexcept;
+    bool owns(rptr<const RenderTarget> target) const noexcept;
 
     /** @brief Releases every transient and forgets them (the pass list is going away).
      *

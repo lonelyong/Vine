@@ -145,7 +145,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return true when the placement reverses the authored winding (a negative affine determinant).
      */
-    [[nodiscard]] bool reversesWinding() const noexcept
+    bool reversesWinding() const noexcept
     {
         return model_matrix.determinant() < 0.0;
     }
@@ -178,7 +178,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return true when this draw belongs in the transparent queue.
      */
-    [[nodiscard]] bool isTransparent() const noexcept
+    bool isTransparent() const noexcept
     {
         // THE VALUE WINS when the frame crossed with one: a material edited while a frame is in flight must not move
         // this frame's sort. A hand-built command with neither value nor object falls through to the opacity alone,
@@ -254,7 +254,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return The primitive, or null when the geometry was edited under this command.
      */
-    [[nodiscard]] rptr<const Primitive> primitive() const noexcept
+    rptr<const Primitive> primitive() const noexcept
     {
         return geometry != nullptr ? geometry->primitive(primitive_index) : nullptr;
     }
@@ -269,7 +269,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return The description, or null for a command that names no geometry at all.
      */
-    [[nodiscard]] GeometryDescriptionPtr geometryDescription() const;
+    GeometryDescriptionPtr geometryDescription() const;
 
     /**
      * @brief Gets the material's values: the published ones, or a hand-built command's cached conversion.
@@ -282,7 +282,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return The values; null when the command names no material.
      */
-    [[nodiscard]] MaterialDescriptionPtr materialDescription() const;
+    MaterialDescriptionPtr materialDescription() const;
 
     /**
      * @brief Gets the program's text: the published one, or a hand-built command's cached conversion.
@@ -293,7 +293,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return The text; null when the command names no program (the frame's default answers).
      */
-    [[nodiscard]] ShaderProgramDescriptionPtr programDescription() const;
+    ShaderProgramDescriptionPtr programDescription() const;
 
 };
 

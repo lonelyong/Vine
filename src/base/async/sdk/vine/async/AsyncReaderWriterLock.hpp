@@ -183,7 +183,6 @@ class AsyncReaderWriterLock::ReaderAwaiter : public detail::WaiterLink<ReaderAwa
 
     ~ReaderAwaiter() noexcept;
 
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return lock_.tryAcquireReader();
@@ -206,7 +205,6 @@ class AsyncReaderWriterLock::ReaderAwaiter : public detail::WaiterLink<ReaderAwa
         return true;
     }
 
-    [[nodiscard]]
     AsyncReaderGuard await_resume() noexcept
     {
         return AsyncReaderGuard{ &lock_ };
@@ -247,7 +245,6 @@ class AsyncReaderWriterLock::WriterAwaiter : public detail::WaiterLink<WriterAwa
         }
     }
 
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return lock_.tryAcquireWriter();
@@ -268,7 +265,6 @@ class AsyncReaderWriterLock::WriterAwaiter : public detail::WaiterLink<WriterAwa
         return true;
     }
 
-    [[nodiscard]]
     AsyncWriterGuard await_resume() noexcept
     {
         return AsyncWriterGuard{ &lock_ };

@@ -158,14 +158,14 @@ class VN_APPFW_API CentralDocumentHost : public Control {
      * @param document Document to query.
      * @return true when the document is floating, false when it is (or is not) presented in the tab strip.
      */
-    [[nodiscard]] bool isFloating(const vn::appfw::Document& document) const;
+    bool isFloating(const vn::appfw::Document& document) const;
 
     /**
      * @brief Number of open documents presented by this host (one tab each, floating included).
      *
      * @return The tab count; 0 when the manager has no documents.
      */
-    [[nodiscard]] int documentCount() const;
+    int documentCount() const;
 
     /**
      * @brief Gets the document behind a tab.
@@ -173,7 +173,7 @@ class VN_APPFW_API CentralDocumentHost : public Control {
      * @param index Tab position, 0-based, in open/moved order.
      * @return The document, or nullptr when @p index is out of range.
      */
-    [[nodiscard]] vn::appfw::Document* documentAt(int index) const;
+    vn::appfw::Document* documentAt(int index) const;
 
     /**
      * @brief Reports whether the host has taken over the central slot.

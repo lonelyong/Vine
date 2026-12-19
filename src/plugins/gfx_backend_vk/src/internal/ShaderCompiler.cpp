@@ -25,7 +25,7 @@ std::once_flag s_glslangInit;
  * @param type The SDK stage kind.
  * @return The glslang language, or `EShLangCount` for a stage this backend does not compile.
  */
-[[nodiscard]] EShLanguage languageOf(vn::graphics::ShaderStageType type) noexcept
+EShLanguage languageOf(vn::graphics::ShaderStageType type) noexcept
 {
     switch (type) {
     case vn::graphics::ShaderStageType::Vertex: return EShLangVertex;
@@ -41,7 +41,7 @@ std::once_flag s_glslangInit;
  * @param log glslang's info log (may be null).
  * @return The diagnostic text.
  */
-[[nodiscard]] vn::String messageOf(const char* log)
+vn::String messageOf(const char* log)
 {
     if (log == nullptr || *log == '\0') {
         return vn::String(u8"glslang refused the stage without a message");

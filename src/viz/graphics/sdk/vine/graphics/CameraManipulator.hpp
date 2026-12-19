@@ -226,8 +226,12 @@ class VN_GRAPHICS_API CameraManipulator {
     /** @brief Forgets the presented camera: queries answer with the live one again (the default). */
     void clearPresentedCamera();
 
-    /** @brief Gets the camera snapshot queries should aim with, or nullopt when the live camera is the right answer. */
-    [[nodiscard]] const std::optional<CameraSnapshot>& presentedCamera() const;
+    /**
+     * @brief Gets the camera snapshot queries should aim with, or nullopt when the live camera is the right answer.
+     *
+     * @return The camera snapshot queries should aim with, or `std::nullopt` when the live camera is the right answer.
+     */
+    const std::optional<CameraSnapshot>& presentedCamera() const;
 
   protected:
     /** @brief Constructs a manipulator bound to a camera.

@@ -40,7 +40,7 @@ class SceneRows {
      * @param scene The scene whose rows are published.
      * @return The immutable snapshot; never null.
      */
-    [[nodiscard]] static SceneSnapshotPtr snapshot(const Scene& scene);
+    static SceneSnapshotPtr snapshot(const Scene& scene);
 };
 
 } // namespace detail

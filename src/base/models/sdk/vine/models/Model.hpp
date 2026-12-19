@@ -74,7 +74,6 @@ class VN_MODELS_API Model : public vn::Object {
      *
      * @return The node index the tree starts at; 0 for a filled model.
      */
-    [[nodiscard]]
     std::uint32_t root() const noexcept;
 
     /**
@@ -89,7 +88,6 @@ class VN_MODELS_API Model : public vn::Object {
      *
      * @return The nodes, in the order the source listed them.
      */
-    [[nodiscard]]
     const std::vector<Node>& nodes() const noexcept;
 
     /**
@@ -104,7 +102,6 @@ class VN_MODELS_API Model : public vn::Object {
      *
      * @return The entries, in the order the source listed the meshes.
      */
-    [[nodiscard]]
     const std::vector<Entry>& meshes() const noexcept;
 
     /**

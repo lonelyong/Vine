@@ -57,7 +57,7 @@ namespace
 /**
  * @brief A frame with ONE pass that names @p target and clears it to @p colour (and draws nothing).
  */
-[[nodiscard]] FrameDescription clearingFrame(RenderTarget* target, const Colorf& colour)
+FrameDescription clearingFrame(RenderTarget* target, const Colorf& colour)
 {
     FrameDescription frame;
 

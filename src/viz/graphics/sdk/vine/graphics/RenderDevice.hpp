@@ -91,7 +91,7 @@ struct VN_GRAPHICS_API SurfaceTargetResult {
      *
      * @return true when @ref status is #SurfaceTargetStatus::Ok.
      */
-    [[nodiscard]] bool ok() const noexcept
+    bool ok() const noexcept
     {
         return status == SurfaceTargetStatus::Ok;
     }
@@ -282,7 +282,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @return true when the device is ready to render.
      */
-    [[nodiscard]] virtual bool initialized() const noexcept = 0;
+    virtual bool initialized() const noexcept = 0;
 
     /** @brief Gets the frame half of this device: how one frame comes out (see RenderFrameExecutor).
      *
@@ -293,7 +293,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @return The frame executor of this device.
      */
-    [[nodiscard]] virtual RenderFrameExecutor& executor() = 0;
+    virtual RenderFrameExecutor& executor() = 0;
 
     /**
      * @brief Borrows a frame executor from this device: the object a host drives frames through.
@@ -310,7 +310,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @return The borrowed executor, or null when the device cannot hand one out (not initialized, or exhausted).
      */
-    [[nodiscard]] virtual rptr<RenderFrameExecutor> createFrameDriver()
+    virtual rptr<RenderFrameExecutor> createFrameDriver()
     {
         return &executor();
     }
@@ -603,7 +603,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @return The capabilities of this device, whole.
      */
-    [[nodiscard]] virtual Capabilities capabilities() const noexcept
+    virtual Capabilities capabilities() const noexcept
     {
         return {};
     }
@@ -664,7 +664,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @return The sink a previous setDiagnosticSink() installed on the active route.
      */
-    [[nodiscard]] DiagnosticSink diagnosticSink() const;
+    DiagnosticSink diagnosticSink() const;
 
     /** @brief Gets how many diagnostics were reported through the active route.
      *
@@ -697,7 +697,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @return The active diagnostic route.
      */
-    [[nodiscard]] Diagnostics& diagnosticsRoute() noexcept
+    Diagnostics& diagnosticsRoute() noexcept
     {
         return *route_;
     }

@@ -38,7 +38,7 @@ enum class LightType : std::uint8_t
  * @param type The light kind to ask about.
  * @return true when the light's direction is meaningful.
  */
-[[nodiscard]] constexpr bool lightTypeHasDirection(LightType type) noexcept
+constexpr bool lightTypeHasDirection(LightType type) noexcept
 {
     return type == LightType::Directional || type == LightType::Spot;
 }
@@ -49,7 +49,7 @@ enum class LightType : std::uint8_t
  * @param type The light kind to ask about.
  * @return true when the light's position and range are meaningful.
  */
-[[nodiscard]] constexpr bool lightTypeHasPosition(LightType type) noexcept
+constexpr bool lightTypeHasPosition(LightType type) noexcept
 {
     return type == LightType::Point || type == LightType::Spot;
 }
@@ -184,7 +184,7 @@ class VN_GRAPHICS_API Light : public Object {
      *
      * @return The light id; never null for a constructed light.
      */
-    [[nodiscard]] LightId id() const noexcept;
+    LightId id() const noexcept;
 
     /** @brief Gets the light name.
      *
@@ -401,7 +401,7 @@ class VN_GRAPHICS_API Light : public Object {
      *
      * @return The light's fields as a value (a copy; no sharing, no lifetime).
      */
-    [[nodiscard]] LightValue value() const noexcept;
+    LightValue value() const noexcept;
     /**
      * @brief Gets how many times this light's VALUES moved (see LightValue).
      *
@@ -414,7 +414,7 @@ class VN_GRAPHICS_API Light : public Object {
      *
      * @return The revision (1 for a light that was never edited).
      */
-    [[nodiscard]] std::uint64_t revision() const noexcept;
+    std::uint64_t revision() const noexcept;
 
   private:
     LightId         id_{};

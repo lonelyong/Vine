@@ -89,7 +89,7 @@ struct RaySurfaceSeed {
  *   and `t` is not clamped, because the ray is unbounded and the caller filters by `t`.
  */
 template <vn::math::FP T>
-[[nodiscard]] std::optional<RaySurfaceHit<T>> refineRaySurfaceSeed(const Ray<T>&                    ray,
+std::optional<RaySurfaceHit<T>> refineRaySurfaceSeed(const Ray<T>&                    ray,
                                                                    const Surface<T>&                surface,
                                                                    const SurfaceParameterWindow<T>& window,
                                                                    T                                tolerance,
@@ -169,6 +169,9 @@ template <vn::math::FP T>
 
 } // namespace detail
 
+// clang-format off
+// The declaration is kept on one line so the documentation gate can attach this block to it; LLVM style would move the
+// return type onto its own line, which the gate reads as an undocumented declaration.
 /**
  * @brief Returns every crossing of a ray with a surface, by Newton iteration on the surface's parametric form.
  *
@@ -208,11 +211,8 @@ template <vn::math::FP T>
  * @tparam T Floating-point scalar, deduced from @p ray.
  * @tparam S Concrete surface type; must derive from `Surface<T>`.
  */
-// clang-format off
-// The declaration is kept on one line so the documentation gate can attach this block to it; LLVM style would move the
-// return type onto its own line, which the gate reads as an undocumented declaration.
 template <vn::math::FP T, typename S>
-[[nodiscard]] RaySurfaceIntersection<T> intersectRayWithSurface(
+RaySurfaceIntersection<T> intersectRayWithSurface(
     const Ray<T>& ray, const S& surface, SurfaceParameterWindow<T> window = naturalSurfaceWindow<T>(),
     T tolerance = vn::math::EPS<T>(), int seed_count = 4)
     requires std::is_base_of_v<Surface<T>, S>

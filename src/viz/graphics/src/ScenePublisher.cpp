@@ -14,7 +14,7 @@ VN_GRAPHICS_NS_BEGIN
 namespace detail
 {
 
-[[nodiscard]] std::shared_ptr<const std::vector<vn::graphics::DrawItem>> noCommands()
+std::shared_ptr<const std::vector<vn::graphics::DrawItem>> noCommands()
 {
     static const auto kNoCommands = std::make_shared<const std::vector<vn::graphics::DrawItem>>();
     return kNoCommands;
@@ -30,7 +30,7 @@ namespace detail
  *
  * @return The shared empty publication.
  */
-[[nodiscard]] SceneSnapshotPtr emptyPublication()
+SceneSnapshotPtr emptyPublication()
 {
     static const auto kEmpty = std::make_shared<const SceneSnapshot>();
     return kEmpty;

@@ -119,7 +119,6 @@ class Vector4 {
      * @brief View this vector as a 3D vector without copying.
      * @return Const reference to x/y/z part.
      */
-    [[nodiscard]]
     constexpr const Vector3<T>& asVector3() const
     {
         return reinterpret_cast<const Vector3<T>&>(*this);
@@ -133,7 +132,6 @@ class Vector4 {
      * @return Dot product value.
      */
 
-    [[nodiscard]]
     constexpr T dot(const Vector4<T>& other) const requires(Real<T>)
     {
         return static_cast<T>(x * other.x + y * other.y + z * other.z + w * other.w);
@@ -143,7 +141,6 @@ class Vector4 {
      * @brief Compute squared vector length.
      * @return Squared length value.
      */
-    [[nodiscard]]
     constexpr TypeF<T> length2() const requires(Real<T>)
     {
         return safeLengthSquared(x, y, z, w);
@@ -154,7 +151,6 @@ class Vector4 {
      *        only for real types (floating point and integers) not boolean.
      * @return Vector length.
      */
-    [[nodiscard]]
     constexpr TypeF<T> length() const requires(Real<T>)
     {
         return safeLength(x, y, z, w);
@@ -165,7 +161,6 @@ class Vector4 {
      * @param other Right-hand vector.
      * @return Angle in radians.
      */
-    [[nodiscard]]
     constexpr TypeF<T> angleTo(const Vector4<T>& other) const requires(Real<T>)
     {
         /**
@@ -276,7 +271,6 @@ class Vector4 {
      *
      * @return A new vector with unit length in the same direction.
      */
-    [[nodiscard]]
     constexpr Vector4<T> normalized() const requires(FP<T>)
     {
         Vector4<T> result = *this;
@@ -288,7 +282,6 @@ class Vector4 {
      * @brief Check whether all components are zero.
      * @return True when x/y/z/w are exactly zero.
      */
-    [[nodiscard]]
     constexpr bool isZero() const
     {
         return x == T() && y == T() && z == T() && w == T();
@@ -299,7 +292,6 @@ class Vector4 {
      * @param eps Tolerance used for comparison.
      * @return True when all components are within tolerance of zero.
      */
-    [[nodiscard]]
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         return math::isZero<T>(x, eps) && math::isZero<T>(y, eps) && math::isZero<T>(z, eps) && math::isZero<T>(w, eps);
@@ -310,7 +302,6 @@ class Vector4 {
      * @param other Vector to compare.
      * @return True when components are equal.
      */
-    [[nodiscard]]
     constexpr bool isEqual(const Vector4<T>& other) const
     {
         return x == other.x && y == other.y && z == other.z && w == other.w;
@@ -322,7 +313,6 @@ class Vector4 {
      * @param eps Tolerance used for comparison.
      * @return True when components are equal within tolerance.
      */
-    [[nodiscard]]
     constexpr bool isEqual(const Vector4<T>& other, T eps) const requires(Real<T>)
     {
         return math::isEqual<T>(x, other.x, eps) && math::isEqual<T>(y, other.y, eps) && math::isEqual<T>(z, other.z, eps) && math::isEqual<T>(w, other.w, eps);
@@ -334,7 +324,6 @@ class Vector4 {
      * @param right Right-hand vector.
      * @return True when vectors are equal.
      */
-    [[nodiscard]]
     constexpr bool operator==(const Vector4<T>& right) const
     {
         return x == right.x && y == right.y && z == right.z && w == right.w;
@@ -345,7 +334,6 @@ class Vector4 {
      * @param right Right-hand vector.
      * @return True when vectors are not equal.
      */
-    [[nodiscard]]
     constexpr bool operator!=(const Vector4<T>& right) const
     {
         return !(*this == right);
@@ -360,7 +348,6 @@ class Vector4 {
      * @param right Right-hand vector.
      * @return Sum vector.
      */
-    [[nodiscard]]
     constexpr Vector4<T> operator+(const Vector4<T>& right) const
     {
         return Vector4<T>(arithmeticAdd(x, right.x), arithmeticAdd(y, right.y), arithmeticAdd(z, right.z), arithmeticAdd(w, right.w));
@@ -375,7 +362,6 @@ class Vector4 {
      * @param right Right-hand vector.
      * @return Difference vector.
      */
-    [[nodiscard]]
     constexpr Vector4<T> operator-(const Vector4<T>& right) const
     {
         return Vector4<T>(arithmeticSub(x, right.x), arithmeticSub(y, right.y), arithmeticSub(z, right.z), arithmeticSub(w, right.w));
@@ -390,7 +376,6 @@ class Vector4 {
      * @param scale Scalar multiplier.
      * @return Scaled vector.
      */
-    [[nodiscard]]
     constexpr Vector4<T> operator*(T scale) const
     {
         return Vector4<T>(arithmeticMultiply(x, scale), arithmeticMultiply(y, scale), arithmeticMultiply(z, scale), arithmeticMultiply(w, scale));
@@ -405,7 +390,6 @@ class Vector4 {
      * @param scale Scalar divisor.
      * @return Scaled vector.
      */
-    [[nodiscard]]
     constexpr Vector4<T> operator/(T scale) const
     {
         return Vector4<T>(arithmeticDivision(x, scale), arithmeticDivision(y, scale), arithmeticDivision(z, scale), arithmeticDivision(w, scale));
@@ -495,7 +479,6 @@ class Vector4 {
      *
      * @return Vector with negated components.
      */
-    [[nodiscard]]
     constexpr Vector4<T> operator-() const
     {
         return Vector4<T>(arithmeticNagate(x), arithmeticNagate(y), arithmeticNagate(z), arithmeticNagate(w));
@@ -506,7 +489,6 @@ class Vector4 {
      * @param other Right-hand vector.
      * @return Dot product value.
      */
-    [[nodiscard]]
     constexpr T operator*(const Vector4<T>& other) const requires(Real<T>)
     {
         return dot(other);
@@ -517,7 +499,6 @@ class Vector4 {
      * @param index Component index in [0, 3].
      * @return Mutable component reference.
      */
-    [[nodiscard]]
     constexpr T& operator[](size_t index)
     {
         assert(index < 4);
@@ -529,7 +510,6 @@ class Vector4 {
      * @param index Component index in [0, 3].
      * @return Const component reference.
      */
-    [[nodiscard]]
     constexpr const T& operator[](size_t index) const
     {
         assert(index < 4);
@@ -540,7 +520,6 @@ class Vector4 {
     /**
      * @brief Unit vector along the X axis (1, 0, 0, 0).
      */
-    [[nodiscard]]
     static constexpr Vector4<T> unitX()
     {
         return Vector4<T>(T(1), T(0), T(0), T(0));
@@ -549,7 +528,6 @@ class Vector4 {
     /**
      * @brief Unit vector along the Y axis (0, 1, 0, 0).
      */
-    [[nodiscard]]
     static constexpr Vector4<T> unitY()
     {
         return Vector4<T>(T(0), T(1), T(0), T(0));
@@ -558,7 +536,6 @@ class Vector4 {
     /**
      * @brief Unit vector along the Z axis (0, 0, 1, 0).
      */
-    [[nodiscard]]
     static constexpr Vector4<T> unitZ()
     {
         return Vector4<T>(T(0), T(0), T(1), T(0));
@@ -567,7 +544,6 @@ class Vector4 {
     /**
      * @brief Unit vector along the W axis (0, 0, 0, 1).
      */
-    [[nodiscard]]
     static constexpr Vector4<T> unitW()
     {
         return Vector4<T>(T(0), T(0), T(0), T(1));
@@ -576,7 +552,6 @@ class Vector4 {
     /**
      * @brief Zero vector (0, 0, 0, 0).
      */
-    [[nodiscard]]
     static constexpr Vector4<T> zero()
     {
         return Vector4<T>(T(0), T(0), T(0), T(0));

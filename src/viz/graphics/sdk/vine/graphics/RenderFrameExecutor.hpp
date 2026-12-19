@@ -174,7 +174,7 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      *
      * @return The report, with the parts this executor keeps engaged.
      */
-    [[nodiscard]] virtual FrameReport frameReport() const noexcept
+    virtual FrameReport frameReport() const noexcept
     {
         return {};
     }

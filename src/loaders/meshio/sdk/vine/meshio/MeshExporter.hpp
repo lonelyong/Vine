@@ -85,7 +85,7 @@ class VN_MESHIO_API MeshExporter {
      *
      * @return The options this exporter was constructed with.
      */
-    [[nodiscard]] const Options& options() const noexcept;
+    const Options& options() const noexcept;
 
     /**
      * @brief Writes a mesh to a file.

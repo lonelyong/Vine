@@ -78,11 +78,19 @@ class VN_GRAPHICS_API DeviceClock {
      */
     void removeDriver(FrameDriverId driver) noexcept;
 
-    /** @brief Gets how many drivers are registered. */
-    [[nodiscard]] std::size_t drivers() const noexcept;
+    /**
+     * @brief Gets how many drivers are registered.
+     *
+     * @return The number of registered drivers.
+     */
+    std::size_t drivers() const noexcept;
 
-    /** @brief Opens a frame on the device's clock (see FrameTimeline::begin). */
-    [[nodiscard]] FrameToken begin() noexcept;
+    /**
+     * @brief Opens a frame on the device's clock (see FrameTimeline::begin).
+     *
+     * @return The frame token this opened (see FrameTimeline::begin).
+     */
+    FrameToken begin() noexcept;
 
     /** @brief Spends the frame @p token names as submitted (see FrameTimeline::submitted).
      *
@@ -96,11 +104,19 @@ class VN_GRAPHICS_API DeviceClock {
      */
     void abandoned(FrameToken token) noexcept;
 
-    /** @brief Gets the device's frame clock (what a frame body mints its token from). */
-    [[nodiscard]] FrameTimeline& timeline() noexcept;
+    /**
+     * @brief Gets the device's frame clock (what a frame body mints its token from).
+     *
+     * @return The device's frame clock (what a frame body mints its token from).
+     */
+    FrameTimeline& timeline() noexcept;
 
-    /** @brief Gets the device's frame clock (const). */
-    [[nodiscard]] const FrameTimeline& timeline() const noexcept;
+    /**
+     * @brief Gets the device's frame clock (const).
+     *
+     * @return The device's frame clock.
+     */
+    const FrameTimeline& timeline() const noexcept;
 
     /** @brief Numbers a submission: something was just handed to the queue, and this is its sequence number.
      *
@@ -114,7 +130,7 @@ class VN_GRAPHICS_API DeviceClock {
      *
      * @return The submission's sequence number (1-based).
      */
-    [[nodiscard]] std::uint64_t noteSubmission() noexcept;
+    std::uint64_t noteSubmission() noexcept;
 
     /** @brief Reports that submission @p submission is complete: the queue proved its work is done.
      *
@@ -126,11 +142,19 @@ class VN_GRAPHICS_API DeviceClock {
      */
     void noteCompletion(std::uint64_t submission) noexcept;
 
-    /** @brief Gets how many submissions have been handed to the queue (the newest sequence number). */
-    [[nodiscard]] std::uint64_t submissions() const noexcept;
+    /**
+     * @brief Gets how many submissions have been handed to the queue (the newest sequence number).
+     *
+     * @return The number of submissions handed to the queue (the newest sequence number).
+     */
+    std::uint64_t submissions() const noexcept;
 
-    /** @brief Gets the submission every earlier one of which is proven complete (see the file note). */
-    [[nodiscard]] std::uint64_t completedSubmission() const noexcept;
+    /**
+     * @brief Gets the submission every earlier one of which is proven complete (see the file note).
+     *
+     * @return The latest submission such that every earlier one is proven complete (see the file note).
+     */
+    std::uint64_t completedSubmission() const noexcept;
 
   private:
     /**

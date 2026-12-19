@@ -82,12 +82,12 @@ TEST(Construction, aPrimitiveOutsideTheFiveProducesNoSolid)
           : Primitive(vn::models::ShapeType::Unknown)
         {}
 
-        [[nodiscard]] bool isValid() const override
+        bool isValid() const override
         {
             return true;
         }
 
-        [[nodiscard]] vn::geom::spatial::Aabbf bounds() const override
+        vn::geom::spatial::Aabbf bounds() const override
         {
             return vn::geom::spatial::Aabbf{};
         }

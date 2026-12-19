@@ -54,7 +54,7 @@ struct SurfaceParameterWindow {
  * @tparam T Floating-point scalar.
  */
 template <vn::math::FP T>
-[[nodiscard]] constexpr SurfaceParameterWindow<T> naturalSurfaceWindow() noexcept
+constexpr SurfaceParameterWindow<T> naturalSurfaceWindow() noexcept
 {
     constexpr T infinity = std::numeric_limits<T>::infinity();
     return SurfaceParameterWindow<T>{ -infinity, infinity, -infinity, infinity };
@@ -79,7 +79,7 @@ template <vn::math::FP T>
  * @tparam T Floating-point scalar, deduced from @p surface.
  */
 template <vn::math::FP T>
-[[nodiscard]] std::optional<SurfaceParameterWindow<T>> finiteParameterWindow(
+std::optional<SurfaceParameterWindow<T>> finiteParameterWindow(
     const Surface<T>& surface, SurfaceParameterWindow<T> window = naturalSurfaceWindow<T>())
 {
     if (!surface.isValid()) {

@@ -191,7 +191,7 @@ class ZipError final
      *
      * @return Pointer to the owned error.
      */
-    [[nodiscard]] zip_error_t* get() noexcept
+    zip_error_t* get() noexcept
     {
         return &error_;
     }
@@ -201,7 +201,7 @@ class ZipError final
      *
      * @return The owned error.
      */
-    [[nodiscard]] const zip_error_t& ref() const noexcept
+    const zip_error_t& ref() const noexcept
     {
         return error_;
     }

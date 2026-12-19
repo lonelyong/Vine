@@ -75,7 +75,6 @@ class ValueAwaiter {
       : value_(std::move(value))
     {}
 
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return true; // The value is here: no suspension, nobody to resume.
@@ -84,7 +83,6 @@ class ValueAwaiter {
     void await_suspend(std::coroutine_handle<>) const noexcept
     {} // never called
 
-    [[nodiscard]]
     T await_resume() noexcept
     {
         return std::move(value_);
@@ -139,7 +137,6 @@ struct TaskEnvironment {
  */
 template <typename Promise>
 struct TaskFinalAwaiter {
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return false; // Always suspend: never resume into a destroyed frame.

@@ -94,7 +94,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief The camera both passes draw through: identities, so clip space IS the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -178,7 +178,7 @@ makeQuad(float x0, float x1, float z)
 /**
  * @brief One command: @p geometry through @p program, shaded with @p material.
  */
-[[nodiscard]] DrawItem commandOf(const sptr<Geometry>& geometry,
+DrawItem commandOf(const sptr<Geometry>& geometry,
                                       const sptr<ShaderProgram>& program,
                                       const sptr<Material>& material)
 {
@@ -193,7 +193,7 @@ makeQuad(float x0, float x1, float z)
 /**
  * @brief One scene draw packet: @p commands through the identity camera, optionally announcing @p lights.
  */
-[[nodiscard]] DrawPacket sceneDraw(std::shared_ptr<const std::vector<DrawItem>> commands,
+DrawPacket sceneDraw(std::shared_ptr<const std::vector<DrawItem>> commands,
                                         vn::graphics::LightSetPtr                         lights = nullptr)
 {
     DrawPacket draw;
@@ -328,7 +328,7 @@ void useDepthProgram(PassDraw& pass)
 /**
  * @brief One DEPTH-ONLY pass: @p commands into @p map, through the engine's depth program, under @p selection.
  */
-[[nodiscard]] FrameDescription depthFrame(vn::graphics::RenderPass* pass, RenderTarget* map, std::vector<DrawItem> commands, PassSelection selection)
+FrameDescription depthFrame(vn::graphics::RenderPass* pass, RenderTarget* map, std::vector<DrawItem> commands, PassSelection selection)
 {
     FrameDescription       frame;
     FrameDescription::Pass entry;
@@ -367,7 +367,7 @@ struct Scene {
 /**
  * @brief Builds the scene (one caster, one receiver, everything stated in clip space).
  */
-[[nodiscard]] Scene makeScene()
+Scene makeScene()
 {
     Scene scene;
     scene.target   = makeColorTarget();
@@ -393,7 +393,7 @@ struct Scene {
  * @param casting  Whether the announced light is still a caster (false: the map is declared but cannot shade).
  * @return The frame value.
  */
-[[nodiscard]] FrameDescription shadowFrame(const Scene& scene, bool declare, bool casting)
+FrameDescription shadowFrame(const Scene& scene, bool declare, bool casting)
 {
     std::vector<DrawItem> casters;
     casters.push_back(commandOf(scene.ground, scene.program, scene.material));
@@ -447,7 +447,7 @@ struct Scene {
 /**
  * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of the scene's colour target.
  */
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
@@ -456,7 +456,7 @@ struct Scene {
 /**
  * @brief The luminance the shading wrote (green is enough: the material is white, so all three channels move together).
  */
-[[nodiscard]] int lumAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+int lumAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     return pixelAt(pixels, x, y)[1];
 }
@@ -464,7 +464,7 @@ struct Scene {
 /**
  * @brief Runs @p frame and reads the scene's colour attachment 0 back.
  */
-[[nodiscard]] std::vector<std::uint8_t> runAndRead(vn::graphics::RenderBackend& backend, const FrameDescription& frame, const sptr<RenderTarget>& target)
+std::vector<std::uint8_t> runAndRead(vn::graphics::RenderBackend& backend, const FrameDescription& frame, const sptr<RenderTarget>& target)
 {
     (void)backend.executeFrame(frame, nullptr);
     const ColorReadback read = backend.readColorImage(target, 0);

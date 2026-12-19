@@ -214,7 +214,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @return The object this view highlights; borrowed from the document, null when nothing is selected.
      */
-    [[nodiscard]] vn::rptr<const vn::robotics::workcell::SceneObject> selectedObject() const
+    vn::rptr<const vn::robotics::workcell::SceneObject> selectedObject() const
     {
         return selected_;
     }
@@ -224,7 +224,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @return The index into `Device::links()`, or `kNoLink` when the whole object is selected.
      */
-    [[nodiscard]] std::uint32_t selectedLink() const
+    std::uint32_t selectedLink() const
     {
         return selected_link_;
     }
@@ -234,7 +234,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @return The index into the body's visuals; 0 when the whole object is selected.
      */
-    [[nodiscard]] std::uint32_t selectedVisual() const
+    std::uint32_t selectedVisual() const
     {
         return selected_visual_;
     }
@@ -287,7 +287,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param object The object to ask about.
      * @return true when the object is not hidden by this view.
      */
-    [[nodiscard]] bool isObjectVisible(vn::rptr<const vn::robotics::workcell::SceneObject> object) const
+    bool isObjectVisible(vn::rptr<const vn::robotics::workcell::SceneObject> object) const
     {
         return !hidden_.contains(object);
     }
@@ -312,14 +312,14 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @return Objects with a scene node; an object without drawable geometry is not counted.
      */
-    [[nodiscard]] std::size_t objectCount() const;
+    std::size_t objectCount() const;
 
     /**
      * @brief How many geometry leaves this build holds.
      *
      * @return The leaf count (one per converted visual).
      */
-    [[nodiscard]] std::size_t geometryCount() const
+    std::size_t geometryCount() const
     {
         return build_.leaves.size();
     }
@@ -335,7 +335,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param box    Receives the box when the object is drawn.
      * @return true when the object has a drawn node and its box is valid.
      */
-    [[nodiscard]] bool objectBounds(vn::rptr<const vn::robotics::workcell::SceneObject> object, vn::geom::spatial::Aabbd& box) const;
+    bool objectBounds(vn::rptr<const vn::robotics::workcell::SceneObject> object, vn::geom::spatial::Aabbd& box) const;
 
   private:
     /**
@@ -413,7 +413,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param node The child to test.
      * @return true when the node is one of `build_.object_nodes`.
      */
-    [[nodiscard]] bool isObjectNode(const vn::graphics::Node& node) const;
+    bool isObjectNode(const vn::graphics::Node& node) const;
 
     /**
      * @brief Index of an object in the current source.
@@ -421,7 +421,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param object The object to find.
      * @return Its index, or `kNoObject`.
      */
-    [[nodiscard]] std::size_t indexOf(vn::rptr<const vn::robotics::workcell::SceneObject> object) const;
+    std::size_t indexOf(vn::rptr<const vn::robotics::workcell::SceneObject> object) const;
 
     /**
      * @brief Gives the view's scene its own lights.

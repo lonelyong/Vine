@@ -35,7 +35,7 @@ class ReadOnlyProbe : public DirectoryVfs {
   public:
     using DirectoryVfs::DirectoryVfs;
 
-    [[nodiscard]] bool isReadOnly() const noexcept override
+    bool isReadOnly() const noexcept override
     {
         return true;
     }

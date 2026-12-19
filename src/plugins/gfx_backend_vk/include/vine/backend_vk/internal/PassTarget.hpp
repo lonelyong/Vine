@@ -67,7 +67,7 @@ class VN_BACKEND_VK_API PassTarget final {
      * @param images The attachment set; the handle shares ownership of it for as long as the handle lives.
      * @return The target, with its extent and compatibility read now.
      */
-    [[nodiscard]] static PassTarget forTarget(std::shared_ptr<TargetObjects> images) noexcept;
+    static PassTarget forTarget(std::shared_ptr<TargetObjects> images) noexcept;
 
     /**
      * @brief Builds the target a WINDOW pass draws into.
@@ -75,29 +75,29 @@ class VN_BACKEND_VK_API PassTarget final {
      * @param window The window whose acquired image the pass writes (borrowed; owned by the device).
      * @return The target, with the swapchain's extent and compatibility read now.
      */
-    [[nodiscard]] static PassTarget forWindow(WindowTarget& window) noexcept;
+    static PassTarget forWindow(WindowTarget& window) noexcept;
 
   public:
     /** @brief Answers whether this value names an attachment set at all. */
-    [[nodiscard]] bool valid() const noexcept
+    bool valid() const noexcept
     {
         return images_ != nullptr || window_ != nullptr;
     }
 
     /** @brief Answers whether the set is the window's acquired image rather than an off-screen target. */
-    [[nodiscard]] bool isWindow() const noexcept
+    bool isWindow() const noexcept
     {
         return window_ != nullptr;
     }
 
     /** @brief Gets the extent the rendering instance covers, in pixels. */
-    [[nodiscard]] VkExtent2D extent() const noexcept
+    VkExtent2D extent() const noexcept
     {
         return extent_;
     }
 
     /** @brief Gets the pipeline compatibility (formats, colour count, samples) a pipeline and its instance are stated from. */
-    [[nodiscard]] const vn::graphics::RenderPassCompatibility& compatibility() const noexcept
+    const vn::graphics::RenderPassCompatibility& compatibility() const noexcept
     {
         return compatibility_;
     }
@@ -118,13 +118,13 @@ class VN_BACKEND_VK_API PassTarget final {
     }
 
     /** @brief Answers whether a later claimed pass of this frame writes this same target (see markLaterWriter). */
-    [[nodiscard]] bool hasLaterWriter() const noexcept
+    bool hasLaterWriter() const noexcept
     {
         return has_later_writer_;
     }
 
     /** @brief Gets how many colour attachments the set has (the blend rule and the clear-value count). */
-    [[nodiscard]] std::uint32_t colorCount() const noexcept
+    std::uint32_t colorCount() const noexcept
     {
         return static_cast<std::uint32_t>(compatibility_.device_color_formats.size());
     }
@@ -141,7 +141,7 @@ class VN_BACKEND_VK_API PassTarget final {
      *
      * @return true when a later pass may load what is there.
      */
-    [[nodiscard]] bool holdsPicture() const noexcept;
+    bool holdsPicture() const noexcept;
 
     /**
      * @brief Records the pass' entry transitions and opens the rendering instance (see `DynamicRendering::beginRendering`).

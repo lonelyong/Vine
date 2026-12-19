@@ -89,7 +89,6 @@ class TaskCompletionSourceAwaiter : public WaiterLink<TaskCompletionSourceAwaite
      *
      * @return true when the result is available without suspending.
      */
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         std::lock_guard<std::mutex> lock(state_->mutex);
@@ -302,7 +301,6 @@ class TaskCompletionSourceBase {
      *
      * @return true if a result or exception was set.
      */
-    [[nodiscard]]
     bool isCompleted() const
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);

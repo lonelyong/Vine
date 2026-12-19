@@ -56,10 +56,10 @@ class SceneObjectPosePanel final : public PanelBase {
 
   public:
     /// The subject label: the selected object's name, or the sentence that says why there is none.
-    [[nodiscard]] QString subjectText() const;
+    QString subjectText() const;
 
     /// How many reference frames the picker lists.
-    [[nodiscard]] int referenceFrameCount() const;
+    int referenceFrameCount() const;
 
     /**
      * @brief One picker entry's label.
@@ -67,10 +67,10 @@ class SceneObjectPosePanel final : public PanelBase {
      * @param index The entry's index.
      * @return The label, or an empty string outside the list.
      */
-    [[nodiscard]] QString referenceFrameText(int index) const;
+    QString referenceFrameText(int index) const;
 
     /// The index of the frame the picker states; -1 when it lists nothing.
-    [[nodiscard]] int referenceFrameIndex() const;
+    int referenceFrameIndex() const;
 
     /**
      * @brief Picks one reference frame.
@@ -84,13 +84,13 @@ class SceneObjectPosePanel final : public PanelBase {
     void setReferenceFrameIndex(int index);
 
     /// The translation the six fields state, millimetres.
-    [[nodiscard]] vn::math::Vec3d placementOffset() const;
+    vn::math::Vec3d placementOffset() const;
 
     /// The rotation the six fields state, degrees.
-    [[nodiscard]] vn::math::Vec3d placementRotation() const;
+    vn::math::Vec3d placementRotation() const;
 
     /// Whether the fields accept an edit right now (a scene object is selected).
-    [[nodiscard]] bool placementEditable() const
+    bool placementEditable() const
     {
         return editable_;
     }

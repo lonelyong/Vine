@@ -281,7 +281,6 @@ class Matrix3x3 {
     /**
      * @brief Read matrix element by row and column.
      */
-    [[nodiscard]]
     T operator()(int row, int col) const
     {
         assert(row < 3);
@@ -292,7 +291,6 @@ class Matrix3x3 {
     /**
      * @brief Access matrix element by row and column.
      */
-    [[nodiscard]]
     T& operator()(int row, int col)
     {
         assert(row < 3);

@@ -21,7 +21,7 @@ namespace
  * @param clear   This attachment's clear value (read only when loading is off).
  * @return The attachment info.
  */
-[[nodiscard]] VkRenderingAttachmentInfo colorAttachmentInfo(const VkImageView            view,
+VkRenderingAttachmentInfo colorAttachmentInfo(const VkImageView            view,
                                                             const VkImageView            resolve,
                                                             const VkAttachmentLoadOp     load,
                                                             const VkAttachmentStoreOp    store,

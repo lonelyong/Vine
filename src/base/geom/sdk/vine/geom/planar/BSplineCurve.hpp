@@ -84,7 +84,7 @@ class BSplineCurve : public Curve<T> {
      *
      * @return True when `weights` is non-empty.
      */
-    [[nodiscard]] bool isRational() const
+    bool isRational() const
     {
         return !weights.empty();
     }
@@ -103,7 +103,7 @@ class BSplineCurve : public Curve<T> {
      * @return True when every count agrees, both ends are clamped and every internal multiplicity is at most the
      *         degree.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         if (!geom::detail::isClampedKnotVector(std::span<const T>(knots), std::span<const int>(multiplicities), degree,
                                                poles.size())) {
@@ -137,7 +137,7 @@ class BSplineCurve : public Curve<T> {
      *
      * @return The continuity at the least smooth join.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return geom::detail::knotContinuity(degree, std::span<const int>(multiplicities));
     }
@@ -151,7 +151,7 @@ class BSplineCurve : public Curve<T> {
      *
      * @return `knots.front()`, or 0 when no knots are set.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return knots.empty() ? T(0) : knots.front();
     }
@@ -161,7 +161,7 @@ class BSplineCurve : public Curve<T> {
      *
      * @return `knots.back()`, or 0 when no knots are set.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return knots.empty() ? T(0) : knots.back();
     }
@@ -175,7 +175,7 @@ class BSplineCurve : public Curve<T> {
      *
      * @return always false.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return false;
     }
@@ -185,7 +185,7 @@ class BSplineCurve : public Curve<T> {
      *
      * @return 0.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return T(0);
     }
@@ -200,7 +200,7 @@ class BSplineCurve : public Curve<T> {
      * @param u Parameter in the curve's own units.
      * @return `firstParameter() + lastParameter() - u`.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return firstParameter() + lastParameter() - u;
     }
@@ -212,7 +212,7 @@ class BSplineCurve : public Curve<T> {
      * @param u Parameter as the caller gave it.
      * @return The parameter inside the knot domain.
      */
-    [[nodiscard]] T clampedParameter(T u) const
+    T clampedParameter(T u) const
     {
         const T first = firstParameter();
         const T last  = lastParameter();
@@ -260,7 +260,7 @@ class BSplineCurve : public Curve<T> {
      * @param u Parameter in the knot domain; clamped to it when outside.
      * @return The point on the curve; the first pole for a curve `isValid()` refuses.
      */
-    [[nodiscard]] Point evaluate(T u) const override
+    Point evaluate(T u) const override
     {
         if (!isValid()) {
             return poles.empty() ? Point() : poles.front();
@@ -290,7 +290,7 @@ class BSplineCurve : public Curve<T> {
      * @param u Parameter in the knot domain; clamped to it when outside.
      * @return The velocity vector at @p u; the zero vector for a curve `isValid()` refuses.
      */
-    [[nodiscard]] Vector derivative(T u) const override
+    Vector derivative(T u) const override
     {
         if (!isValid()) {
             return Vector::zero();
@@ -327,7 +327,7 @@ class BSplineCurve : public Curve<T> {
      * @param u Parameter in the knot domain; clamped to it when outside.
      * @return The acceleration vector at @p u; the zero vector for a curve `isValid()` refuses.
      */
-    [[nodiscard]] Vector secondDerivative(T u) const override
+    Vector secondDerivative(T u) const override
     {
         if (!isValid()) {
             return Vector::zero();
@@ -370,7 +370,7 @@ class BSplineCurve : public Curve<T> {
      * @param u Parameter in the knot domain; clamped to it when outside.
      * @return The jerk vector at @p u; the zero vector for a curve `isValid()` refuses.
      */
-    [[nodiscard]] Vector thirdDerivative(T u) const
+    Vector thirdDerivative(T u) const
     {
         if (!isValid()) {
             return Vector::zero();
@@ -412,7 +412,7 @@ class BSplineCurve : public Curve<T> {
      *
      * @return 3.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         return 3;
     }
@@ -424,7 +424,7 @@ class BSplineCurve : public Curve<T> {
      * @param order Derivative order, at least 1.
      * @return The derivative, or `std::nullopt` outside `[1, 3]`.
      */
-    [[nodiscard]] std::optional<Vector> derivativeAt(T u, int order) const override
+    std::optional<Vector> derivativeAt(T u, int order) const override
     {
         if (order == 3) {
             return thirdDerivative(u);
@@ -442,7 +442,7 @@ class BSplineCurve : public Curve<T> {
      *
      * @return True when the first and the last point are closer than the floating-point epsilon.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         if (!isValid()) {
             return false;
@@ -460,7 +460,7 @@ class BSplineCurve : public Curve<T> {
      *
      * @return Bounds of the poles; the degenerate box at the origin when the curve has none.
      */
-    [[nodiscard]] vn::math::Rect2<T> bounds() const
+    vn::math::Rect2<T> bounds() const
     {
         if (poles.empty()) {
             return vn::math::Rect2<T>();

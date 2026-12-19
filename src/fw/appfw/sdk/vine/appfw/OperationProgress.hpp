@@ -79,7 +79,7 @@ class VN_APPFW_API OperationProgress {
      *
      * @return true when the execution has a host of its own, or a portion of an ancestor's scale.
      */
-    [[nodiscard]] bool isObserved() const noexcept
+    bool isObserved() const noexcept
     {
         return host_ != nullptr;
     }
@@ -96,7 +96,7 @@ class VN_APPFW_API OperationProgress {
      * @return The root range, or this stage's portion; empty when the execution is not observed or the portion was
      *         already taken.
      */
-    [[nodiscard]] progress::ProgressRange range() const;
+    progress::ProgressRange range() const;
 
     /**
      * @brief Opens the top-level stage of this execution's scale, and names it.
@@ -110,7 +110,7 @@ class VN_APPFW_API OperationProgress {
      * @param max  Local range length.
      * @return The scope; inactive when the execution is not observed.
      */
-    [[nodiscard]] progress::ProgressScope scope(const String& name = {}, double max = 1.0) const;
+    progress::ProgressScope scope(const String& name = {}, double max = 1.0) const;
 
     /**
      * @brief Sets the stage label of the host this execution reports into; a no-op when unobserved.

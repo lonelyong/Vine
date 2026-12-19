@@ -43,7 +43,7 @@ struct DofInfo {
      *
      * @return true when [lower, upper] limits the joint.
      */
-    [[nodiscard]] bool isBounded() const noexcept
+    bool isBounded() const noexcept
     {
         return lower < upper;
     }

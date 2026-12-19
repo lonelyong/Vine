@@ -108,7 +108,7 @@ inline bool parseBvhCacheHeader(std::span<const char> bytes, BvhCacheHeader& out
  * @param shape The shape to store.
  * @return The total byte count.
  */
-[[nodiscard]] inline std::size_t bvhCacheByteCount(vn::geom::spatial::BvhTopologyView shape) noexcept
+inline std::size_t bvhCacheByteCount(vn::geom::spatial::BvhTopologyView shape) noexcept
 {
     return kBvhCacheHeaderSize + shape.nodes.size() * kBvhCacheNodeSize + shape.primitiveCount() * sizeof(std::uint32_t);
 }

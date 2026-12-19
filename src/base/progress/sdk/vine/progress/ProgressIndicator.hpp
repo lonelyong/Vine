@@ -86,7 +86,7 @@ class VN_PROGRESS_API ProgressIndicator {
      *
      * @return The last announced position, in [0, 1]; 0 when nothing was announced in the current run.
      */
-    [[nodiscard]] double announcedPosition() const;
+    double announcedPosition() const;
 
     /**
      * @brief Returns whether cancellation has been requested.

@@ -61,7 +61,7 @@ class Probe final {
     /**
      * @brief The revision this value was built for.
      */
-    [[nodiscard]] std::uint64_t revision() const noexcept
+    std::uint64_t revision() const noexcept
     {
         return revision_;
     }

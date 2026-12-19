@@ -167,37 +167,37 @@ struct TargetObjects {
     std::atomic<bool> fresh{ true };
 
     /** @brief Gets the target width in pixels. */
-    [[nodiscard]] int width() const noexcept
+    int width() const noexcept
     {
         return desc.width;
     }
 
     /** @brief Gets the target height in pixels. */
-    [[nodiscard]] int height() const noexcept
+    int height() const noexcept
     {
         return desc.height;
     }
 
     /** @brief Gets how many samples each pixel of this target is drawn with (always at least 1). */
-    [[nodiscard]] std::uint32_t samples() const noexcept
+    std::uint32_t samples() const noexcept
     {
         return desc.shape.samples > 1U ? desc.shape.samples : 1U;
     }
 
     /** @brief Answers whether the attachments are multisampled, i.e. whether `colors` are RESOLVE images. */
-    [[nodiscard]] bool isMultisampled() const noexcept
+    bool isMultisampled() const noexcept
     {
         return samples() > 1U;
     }
 
     /** @brief Gets how many colour attachments the target has. */
-    [[nodiscard]] std::size_t colorCount() const noexcept
+    std::size_t colorCount() const noexcept
     {
         return desc.shape.device_color_formats.size();
     }
 
     /** @brief Gets one colour attachment's Vulkan format (`VK_FORMAT_UNDEFINED` for an index out of range). */
-    [[nodiscard]] VkFormat colorFormat(std::size_t index) const noexcept
+    VkFormat colorFormat(std::size_t index) const noexcept
     {
         return index < desc.shape.device_color_formats.size()
                    ? static_cast<VkFormat>(desc.shape.device_color_formats[index].code)
@@ -205,13 +205,13 @@ struct TargetObjects {
     }
 
     /** @brief Answers whether the target owns a depth attachment. */
-    [[nodiscard]] bool hasDepth() const noexcept
+    bool hasDepth() const noexcept
     {
         return desc.shape.device_depth_format.code != vn::graphics::DeviceFormat::kUndefined;
     }
 
     /** @brief Gets the depth attachment's Vulkan format (`VK_FORMAT_UNDEFINED` when there is none). */
-    [[nodiscard]] VkFormat depthFormat() const noexcept
+    VkFormat depthFormat() const noexcept
     {
         return static_cast<VkFormat>(desc.shape.device_depth_format.code);
     }
@@ -226,13 +226,13 @@ struct TargetObjects {
      *
      * @return true when the record owns a single-sample depth picture (see @ref hasDepthResolve).
      */
-    [[nodiscard]] bool resolvesDepth() const noexcept
+    bool resolvesDepth() const noexcept
     {
         return isMultisampled() && hasDepth() && desc.sampled_depth;
     }
 
     /** @brief Answers whether this target owns a resolved (single-sample) copy of its multisampled depth. */
-    [[nodiscard]] bool hasDepthResolve() const noexcept
+    bool hasDepthResolve() const noexcept
     {
         return depth_resolve_view != VK_NULL_HANDLE;
     }
@@ -242,25 +242,25 @@ struct TargetObjects {
      *
      * @return true for a single-sampled depth, and for a multisampled one whose declaration asked for a picture.
      */
-    [[nodiscard]] bool hasDepthPicture() const noexcept
+    bool hasDepthPicture() const noexcept
     {
         return hasDepth() && (!isMultisampled() || hasDepthResolve());
     }
 
     /** @brief Answers whether this target's depth attachment is ANOTHER target's image (see RenderTarget::shareDepth). */
-    [[nodiscard]] bool borrowsDepth() const noexcept
+    bool borrowsDepth() const noexcept
     {
         return depth_borrowed;
     }
 
     /** @brief Gets the DEPTH VIEW a pass ATTACHES: the owned one, or the lender's picture when this target borrows. */
-    [[nodiscard]] VkImageView depthAttachmentView() const noexcept
+    VkImageView depthAttachmentView() const noexcept
     {
         return depth_borrowed ? (depth_lender != nullptr ? depth_lender->depthPictureView() : VK_NULL_HANDLE) : depth_view;
     }
 
     /** @brief Gets the DEPTH IMAGE a pass ATTACHES: the owned one, or the lender's picture when this target borrows. */
-    [[nodiscard]] VkImage depthAttachmentImage() const noexcept
+    VkImage depthAttachmentImage() const noexcept
     {
         return depth_borrowed ? (depth_lender != nullptr ? depth_lender->depthPicture() : VK_NULL_HANDLE) : depth;
     }
@@ -270,7 +270,7 @@ struct TargetObjects {
      *
      * @return The lender's layout for its picture, or `Undefined` when no lender is named.
      */
-    [[nodiscard]] ImageLayout lenderDepthLayout() const noexcept
+    ImageLayout lenderDepthLayout() const noexcept
     {
         return depth_lender != nullptr ? depth_lender->depthPictureLayout() : ImageLayout::Undefined;
     }
@@ -285,7 +285,7 @@ struct TargetObjects {
      *   RenderTarget::shareDepth), so the lender's picture is in the depth attachment layout whenever a borrower sees
      *   it - the point is that nothing here has to assume that.
      */
-    [[nodiscard]] ImageLayout depthAttachmentLayout() const noexcept
+    ImageLayout depthAttachmentLayout() const noexcept
     {
         return depth_borrowed ? lenderDepthLayout() : depth_layout;
     }
@@ -314,7 +314,7 @@ struct TargetObjects {
      * - SELECTS A RECORD, it does not compute one: which image is the picture is a SHAPE fact (@ref hasDepthResolve),
      *   fixed for the record's lifetime, so there is never a second answer to keep in step.
      */
-    [[nodiscard]] ImageLayout depthPictureLayout() const noexcept
+    ImageLayout depthPictureLayout() const noexcept
     {
         if (depth_borrowed) {
             return lenderDepthLayout();
@@ -354,12 +354,12 @@ struct TargetObjects {
      *   sampler or a copy may name (see @ref hasDepthPicture), and answering with it would be the one way a caller
      *   could bind it anyway.
      */
-    [[nodiscard]] VkImage depthPicture() const noexcept
+    VkImage depthPicture() const noexcept
     {
         return (borrowsDepth() || !hasDepthPicture()) ? VK_NULL_HANDLE : (hasDepthResolve() ? depth_resolve : depth);
     }
     /** @brief Gets the view of @ref depthPicture (what a shader samples and what a LENDER hands to a borrower). */
-    [[nodiscard]] VkImageView depthPictureView() const noexcept
+    VkImageView depthPictureView() const noexcept
     {
         return (borrowsDepth() || !hasDepthPicture()) ? VK_NULL_HANDLE : (hasDepthResolve() ? depth_resolve_view : depth_view);
     }
@@ -446,16 +446,16 @@ struct TargetObjects {
     void endPass(const VolkDeviceTable& table, VkCommandBuffer commands) const noexcept;
 
     /** @brief Gets the pipeline compatibility of this target (the value its description states). */
-    [[nodiscard]] vn::graphics::RenderPassCompatibility compatibility() const noexcept
+    vn::graphics::RenderPassCompatibility compatibility() const noexcept
     {
         return desc.shape;
     }
 
     /** @brief Answers whether every object a pass needs exists for @ref desc. */
-    [[nodiscard]] bool built() const noexcept;
+    bool built() const noexcept;
 
     /** @brief Answers whether these objects were built for exactly @p wanted (extent and shape). */
-    [[nodiscard]] bool matches(const vn::graphics::TargetDesc& wanted) const noexcept
+    bool matches(const vn::graphics::TargetDesc& wanted) const noexcept
     {
         return desc == wanted;
     }
@@ -495,14 +495,14 @@ inline constexpr auto kColorFormats = [] {
  * @param format The target's colour format.
  * @return The Vulkan format.
  */
-[[nodiscard]] VkFormat colorFormatOf(vn::graphics::RenderTarget::ColorFormat format) noexcept;
+VkFormat colorFormatOf(vn::graphics::RenderTarget::ColorFormat format) noexcept;
 
 /** @brief Gets the format's spelling for a diagnostic message (never null, never empty).
  *
  * @param format The target's colour format.
  * @return `"RGBA8"` / `"R8"` / ... as the header spells them, or `"unknown"` for a value this build does not know.
  */
-[[nodiscard]] std::string_view colorFormatName(vn::graphics::RenderTarget::ColorFormat format) noexcept;
+std::string_view colorFormatName(vn::graphics::RenderTarget::ColorFormat format) noexcept;
 
 /**
  * @brief Gets the format features a COLOUR TARGET needs: the bits the image usages `buildTarget` asks for must be
@@ -515,7 +515,7 @@ inline constexpr auto kColorFormats = [] {
  *
  * @return The OR of the feature bits a colour format must offer.
  */
-[[nodiscard]] std::uint32_t colorTargetFeatures() noexcept;
+std::uint32_t colorTargetFeatures() noexcept;
 
 /** @brief Answers whether @p optimal_tiling_features (a `VkFormatProperties::optimalTilingFeatures` value) serves
  *         every use a colour target of this backend has.
@@ -523,7 +523,7 @@ inline constexpr auto kColorFormats = [] {
  * @param optimal_tiling_features The device's answer for one format.
  * @return true when every bit of `colorTargetFeatures()` is present.
  */
-[[nodiscard]] bool supportsColorTarget(std::uint32_t optimal_tiling_features) noexcept;
+bool supportsColorTarget(std::uint32_t optimal_tiling_features) noexcept;
 
 /**
  * @brief Asks the device which of the SDK's colour formats it can build as a target: bit N of the answer is
@@ -539,7 +539,7 @@ inline constexpr auto kColorFormats = [] {
  * @param physical The physical device (null answers 0: nothing is buildable without a device).
  * @return The bit set of buildable colour formats.
  */
-[[nodiscard]] std::uint32_t buildableColorFormats(VkPhysicalDevice physical) noexcept;
+std::uint32_t buildableColorFormats(VkPhysicalDevice physical) noexcept;
 
 /**
  * @brief Gets the Vulkan format a target's depth attachment asks for (0/`UNDEFINED` for "no depth").
@@ -547,7 +547,7 @@ inline constexpr auto kColorFormats = [] {
  * @param format The target's depth format.
  * @return The Vulkan format.
  */
-[[nodiscard]] VkFormat depthFormatOf(vn::graphics::RenderTarget::DepthFormat format) noexcept;
+VkFormat depthFormatOf(vn::graphics::RenderTarget::DepthFormat format) noexcept;
 
 /**
  * @brief Gets the aspect mask a barrier on a depth image of @p format must name.
@@ -562,7 +562,7 @@ inline constexpr auto kColorFormats = [] {
  * @param format The depth image's format.
  * @return `DEPTH|STENCIL` for a combined format, `DEPTH` otherwise.
  */
-[[nodiscard]] VkImageAspectFlags depthAspectMask(VkFormat format) noexcept;
+VkImageAspectFlags depthAspectMask(VkFormat format) noexcept;
 
 /**
  * @brief Creates everything `images.desc` describes: the images and their views.

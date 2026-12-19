@@ -46,7 +46,7 @@ struct VN_GRAPHICS_API CameraSnapshot {
      * @param camera Camera to read; the numbers are copied here, so a later edit of it is not seen by this value.
      * @return The snapshot, with @ref present set.
      */
-    [[nodiscard]] static CameraSnapshot of(const Camera& camera);
+    static CameraSnapshot of(const Camera& camera);
 
     /**
      * @brief Answers the world-space ray THIS PICTURE sees through a point of itself.
@@ -71,7 +71,7 @@ struct VN_GRAPHICS_API CameraSnapshot {
      *         (see @ref present), or when its projection collapses the picture to a point (a degenerate shape:
      *         there is no ray to give).
      */
-    [[nodiscard]] std::optional<vn::geom::spatial::Rayd> screenRay(const vn::math::Vec2d& screen01) const;
+    std::optional<vn::geom::spatial::Rayd> screenRay(const vn::math::Vec2d& screen01) const;
 };
 
 VN_GRAPHICS_NS_END

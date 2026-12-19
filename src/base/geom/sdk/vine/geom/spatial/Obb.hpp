@@ -60,7 +60,6 @@ class Obb {
      *
      * @return The stored center point.
      */
-    [[nodiscard]]
     Point center() const
     {
         return center_;
@@ -71,7 +70,6 @@ class Obb {
      *
      * @return The stored half-extents, each component non-negative.
      */
-    [[nodiscard]]
     Vector halfExtents() const
     {
         return half_extents_;
@@ -82,7 +80,6 @@ class Obb {
      *
      * @return The stored orientation quaternion, unit length.
      */
-    [[nodiscard]]
     Quaternion orientation() const
     {
         return orientation_;
@@ -125,7 +122,6 @@ class Obb {
      *
      * @return Axes ordered as local X, Y and Z.
      */
-    [[nodiscard]]
     std::array<Vector, 3> axes() const
     {
         return { orientation_ * Vector(T(1), T(0), T(0)),
@@ -140,7 +136,6 @@ class Obb {
      *
      * @return Corners transformed into world space.
      */
-    [[nodiscard]]
     std::array<Point, 8> corners() const;
 
     /**
@@ -149,7 +144,6 @@ class Obb {
      * @param point World-space point.
      * @return True when the point lies within all three local half-extents.
      */
-    [[nodiscard]]
     bool contains(const Point& point) const;
 
     /**
@@ -161,7 +155,6 @@ class Obb {
      * @param other Box to test.
      * @return True when the boxes overlap or touch.
      */
-    [[nodiscard]]
     bool intersects(const Obb<T>& other) const;
 
     /**
@@ -177,7 +170,6 @@ class Obb {
      * @param eps Tolerance for "the direction runs parallel to this slab".
      * @return True when the box lies in front of the ray's origin or around it.
      */
-    [[nodiscard]]
     bool intersectWith(const Ray<T>& ray, RayHit<T>& hit, T eps = math::EPS<T>()) const;
 
     /**
@@ -185,7 +177,6 @@ class Obb {
      *
      * @return World-space axis-aligned bounds.
      */
-    [[nodiscard]]
     Aabb<T> toAabb() const;
 
     /**
@@ -204,7 +195,6 @@ class Obb {
      * @param y_dir    Local Y direction; need not be unit length and need not be perpendicular to @p x_dir.
      * @return Box enclosing every vertex.
      */
-    [[nodiscard]]
     static Obb<T> computeFixedOrientation(std::span<const math::Vector3<T>> vertices,
                                           const math::Vector3<T>& x_dir,
                                           const math::Vector3<T>& y_dir);
@@ -224,7 +214,6 @@ class Obb {
      * @param vertices Vertex positions in the box's parent space.
      * @return Box enclosing every vertex, with the axes of largest spread.
      */
-    [[nodiscard]]
     static Obb<T> computePca(std::span<const math::Vector3<T>> vertices);
 
   private:

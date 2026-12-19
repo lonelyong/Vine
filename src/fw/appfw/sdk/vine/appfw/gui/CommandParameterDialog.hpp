@@ -111,7 +111,7 @@ class VN_APPFW_API CommandParameterDialog : public CommandInputForm {
      *
      * @return The names to offer, in the order a user reads them; empty when this form can offer none.
      */
-    [[nodiscard]] virtual std::vector<vn::String> objectNames() const;
+    virtual std::vector<vn::String> objectNames() const;
 
   private:
     void rebuild();

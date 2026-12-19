@@ -690,7 +690,7 @@ constexpr bool isValidVersionIdentifiers(std::u8string_view identifiers, bool re
  * @param text Version text, UTF-8.
  * @return The parsed version, or `std::nullopt` when @p text is not one.
  */
-[[nodiscard]] constexpr std::optional<FrameworkVersion> parseFrameworkVersion(std::u8string_view text) noexcept
+constexpr std::optional<FrameworkVersion> parseFrameworkVersion(std::u8string_view text) noexcept
 {
     FrameworkVersion version;
     std::size_t      cursor = 0;
@@ -848,7 +848,7 @@ constexpr std::strong_ordering versionOrdering(int sign) noexcept
  * @return `less` when @p lhs is older, `greater` when newer, `equal` when they have the same precedence (build metadata
  *         is ignored).
  */
-[[nodiscard]] constexpr std::strong_ordering compareFrameworkVersions(const FrameworkVersion& lhs, const FrameworkVersion& rhs) noexcept
+constexpr std::strong_ordering compareFrameworkVersions(const FrameworkVersion& lhs, const FrameworkVersion& rhs) noexcept
 {
     if (lhs.major != rhs.major) {
         return lhs.major < rhs.major ? std::strong_ordering::less : std::strong_ordering::greater;
@@ -878,7 +878,7 @@ constexpr std::strong_ordering versionOrdering(int sign) noexcept
  * @param text Version text, UTF-8.
  * @return true when @p text parses as a release version.
  */
-[[nodiscard]] constexpr bool isFrameworkVersion(std::u8string_view text) noexcept
+constexpr bool isFrameworkVersion(std::u8string_view text) noexcept
 {
     return parseFrameworkVersion(text).has_value();
 }
@@ -911,7 +911,7 @@ struct PluginInfoBlob {
  * @param blob Bytes starting at kPluginInfoBlobMagic.
  * @return The decoded metadata, or `std::nullopt` when @p blob is not a readable blob.
  */
-[[nodiscard]] inline std::optional<PluginInfoBlob> parsePluginInfoBlob(std::span<const std::byte> blob)
+inline std::optional<PluginInfoBlob> parsePluginInfoBlob(std::span<const std::byte> blob)
 {
     constexpr std::size_t kHeader = kPluginInfoBlobHeaderSize;
 
@@ -1018,7 +1018,7 @@ struct PluginInfoBlob {
  * @param file Whole file contents.
  * @return The blob's bytes, or `std::nullopt` when @p file carries none.
  */
-[[nodiscard]] inline std::optional<std::span<const std::byte>> findPluginInfoBlob(std::span<const std::byte> file) noexcept
+inline std::optional<std::span<const std::byte>> findPluginInfoBlob(std::span<const std::byte> file) noexcept
 {
     constexpr std::size_t kHeader = kPluginInfoBlobHeaderSize;
 

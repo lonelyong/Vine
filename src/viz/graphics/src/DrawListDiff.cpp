@@ -9,7 +9,7 @@ namespace detail
 namespace
 {
 
-[[nodiscard]] DrawListDiff mismatch(std::size_t index, const char* field)
+DrawListDiff mismatch(std::size_t index, const char* field)
 {
     DrawListDiff diff;
     diff.same  = false;

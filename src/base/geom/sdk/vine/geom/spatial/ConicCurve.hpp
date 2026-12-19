@@ -78,7 +78,7 @@ class ConicCurve : public Curve<T> {
      *
      * @return The minor / conjugate axis direction, unit when the stored frame is unit.
      */
-    [[nodiscard]] Vector yAxis() const
+    Vector yAxis() const
     {
         return normal.cross(x_direction);
     }
@@ -88,7 +88,7 @@ class ConicCurve : public Curve<T> {
      *
      * @return The stored unit normal, or a zero vector when the conic was built without a usable normal.
      */
-    [[nodiscard]] constexpr const Vector& planeNormal() const
+    constexpr const Vector& planeNormal() const
     {
         return normal;
     }
@@ -102,7 +102,7 @@ class ConicCurve : public Curve<T> {
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }

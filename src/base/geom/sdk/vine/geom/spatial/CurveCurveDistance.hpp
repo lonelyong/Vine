@@ -50,6 +50,9 @@ struct CurveCurveDistance {
     T distance{ T(0) };
 };
 
+// clang-format off
+// The declaration starts on the line carrying the opening parenthesis so the documentation gate can attach this block
+// to it; LLVM style would move the name onto its own line, which the gate reads as an undocumented declaration.
 /**
  * @brief Returns the closest pair of points of two curves inside their windows.
  *
@@ -82,11 +85,8 @@ struct CurveCurveDistance {
  * @tparam C1 Concrete type of @p first; must derive from `Curve<C1::value_type>`.
  * @tparam C2 Concrete type of @p second; must use the same scalar.
  */
-// clang-format off
-// The declaration starts on the line carrying the opening parenthesis so the documentation gate can attach this block
-// to it; LLVM style would move the name onto its own line, which the gate reads as an undocumented declaration.
 template <typename C1, typename C2>
-[[nodiscard]] std::optional<CurveCurveDistance<geom::detail::CurveScalar<C1>>> curveToCurveDistance(
+std::optional<CurveCurveDistance<geom::detail::CurveScalar<C1>>> curveToCurveDistance(
     const C1& first, const C2& second, geom::detail::CurveWindow<C1> first_window = std::nullopt,
     geom::detail::CurveWindow<C2> second_window = std::nullopt,
     geom::detail::CurveScalar<C1> tolerance = vn::math::EPS<geom::detail::CurveScalar<C1>>(),

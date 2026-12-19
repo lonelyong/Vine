@@ -206,21 +206,21 @@ class Bvh
      *
      * @return The primitive count, whether or not a tree has been built.
      */
-    [[nodiscard]] std::size_t primCount() const noexcept { return prim_bounds_.empty() ? shape_.order.size() : prim_bounds_.size(); }
+    std::size_t primCount() const noexcept { return prim_bounds_.empty() ? shape_.order.size() : prim_bounds_.size(); }
 
     /**
      * @brief Reports whether no primitive is registered.
      *
      * @return True when the tree holds nothing.
      */
-    [[nodiscard]] bool empty() const noexcept { return primCount() == 0u; }
+    bool empty() const noexcept { return primCount() == 0u; }
 
     /**
      * @brief Reports whether a build has been performed since the last registration.
      *
      * @return True when the nodes describe the current primitives.
      */
-    [[nodiscard]] bool isBuilt() const { return !shape_.nodes.empty(); }
+    bool isBuilt() const { return !shape_.nodes.empty(); }
 
     /**
      * @brief Reports whether the tree is SEALED: built, and no longer holding a volume per primitive.
@@ -234,7 +234,7 @@ class Bvh
      *
      * @return True when the tree is built and has no per-primitive volumes left.
      */
-    [[nodiscard]] bool isSealed() const { return prim_bounds_.empty() && !shape_.order.empty(); }
+    bool isSealed() const { return prim_bounds_.empty() && !shape_.order.empty(); }
 
     /**
      * @brief Drops the per-primitive volumes, keeping the built tree: the tree becomes read-only, and smaller.
@@ -407,7 +407,7 @@ class Bvh
      *
      * @return True when the tree satisfies every invariant.
      */
-    [[nodiscard]] bool validate() const
+    bool validate() const
     {
         const std::size_t count = primCount();
         if (shape_.nodes.empty()) {
@@ -454,7 +454,7 @@ class Bvh
      *
      * @return The permutation, or an empty span before the first build.
      */
-    [[nodiscard]] std::span<const PrimId> primOrder() const { return shape_.order; }
+    std::span<const PrimId> primOrder() const { return shape_.order; }
 
     /**
      * @brief Returns the tree's SHAPE as one OWNED value: its nodes, its primitive order and its height.
@@ -471,7 +471,7 @@ class Bvh
      *
      * @return The shape; empty (no nodes, no order, height 0) before the first build.
      */
-    [[nodiscard]] BvhTopology topology() const { return shape_; }
+    BvhTopology topology() const { return shape_; }
 
     /**
      * @brief Returns a BORROWED view of the tree's shape, with no copy.
@@ -486,7 +486,7 @@ class Bvh
      *
      * @return A view over the tree's own arrays; empty before the first build.
      */
-    [[nodiscard]] BvhTopologyView topologyView() const noexcept
+    BvhTopologyView topologyView() const noexcept
     {
         return BvhTopologyView{ shape_.nodes, shape_.order, shape_.depth };
     }
@@ -525,7 +525,7 @@ class Bvh
      *
      * @return Leaf area sum, leaf count and depth; all zero before a build.
      */
-    [[nodiscard]] Quality qualityReport() const
+    Quality qualityReport() const
     {
         Quality quality;
         quality.depth = shape_.depth;
@@ -611,7 +611,7 @@ class Bvh
      * @param inner The candidate content.
      * @return True when every corner of `inner` lies inside `outer`.
      */
-    [[nodiscard]] static bool encloses(const VolumeType& outer, const VolumeType& inner)
+    static bool encloses(const VolumeType& outer, const VolumeType& inner)
     {
         for (const auto& corner : detail::VolumeTraits<VolumeType>::corners(inner)) {
             if (!detail::VolumeTraits<VolumeType>::contains(outer, corner)) {

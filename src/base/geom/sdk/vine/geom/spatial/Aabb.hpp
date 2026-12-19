@@ -107,7 +107,6 @@ class Aabb
      *
      * @return The stored (xmin, ymin, zmin) corner.
      */
-    [[nodiscard]]
     constexpr math::Point3<T> min() const
     {
         return math::Point3<T>(xmin, ymin, zmin);
@@ -118,7 +117,6 @@ class Aabb
      *
      * @return The stored (xmax, ymax, zmax) corner.
      */
-    [[nodiscard]]
     constexpr math::Point3<T> max() const
     {
         return math::Point3<T>(xmax, ymax, zmax);
@@ -129,7 +127,6 @@ class Aabb
      *
      * @return xmax - xmin, negative when the box is inverted.
      */
-    [[nodiscard]]
     constexpr T length() const
     {
         return xmax - xmin;
@@ -140,7 +137,6 @@ class Aabb
      *
      * @return ymax - ymin, negative when the box is inverted.
      */
-    [[nodiscard]]
     constexpr T width() const
     {
         return ymax - ymin;
@@ -151,7 +147,6 @@ class Aabb
      *
      * @return zmax - zmin, negative when the box is inverted.
      */
-    [[nodiscard]]
     constexpr T height() const
     {
         return zmax - zmin;
@@ -162,7 +157,6 @@ class Aabb
      *
      * @return (length(), width(), height()).
      */
-    [[nodiscard]]
     constexpr math::Vector3<T> size() const
     {
         return math::Vector3<T>(length(), width(), height());
@@ -173,7 +167,6 @@ class Aabb
      *
      * @return The midpoint of the two corners.
      */
-    [[nodiscard]]
     constexpr math::Point3<T> center() const
     {
         return math::Point3<T>((xmin + xmax) / T(2), (ymin + ymax) / T(2), (zmin + zmax) / T(2));
@@ -186,7 +179,6 @@ class Aabb
      *
      * @return True when any axis has max < min.
      */
-    [[nodiscard]]
     constexpr bool isNeg() const
     {
         return xmax < xmin || ymax < ymin || zmax < zmin;
@@ -199,7 +191,6 @@ class Aabb
      *
      * @return True when the box is still the inverted sentinel.
      */
-    [[nodiscard]]
     constexpr bool isEmpty() const
     {
         return isNeg();
@@ -210,7 +201,6 @@ class Aabb
      *
      * @return True when no axis is inverted.
      */
-    [[nodiscard]]
     constexpr bool isValid() const
     {
         return !isNeg();
@@ -223,7 +213,6 @@ class Aabb
      *
      * @return A box whose min is the largest representable value and whose max is the lowest.
      */
-    [[nodiscard]]
     static constexpr Aabb<T> empty()
     {
         return Aabb<T>(std::numeric_limits<T>::max(),
@@ -261,7 +250,6 @@ class Aabb
      *
      * @return A copy with each inverted axis swapped; the receiver is unchanged.
      */
-    [[nodiscard]]
     constexpr Aabb<T> normalized() const
     {
         return Aabb<T>(std::min(xmin, xmax), std::min(ymin, ymax), std::min(zmin, zmax), std::max(xmin, xmax), std::max(ymin, ymax), std::max(zmin, zmax));
@@ -272,7 +260,6 @@ class Aabb
      *
      * @return True when all three extents are exactly zero.
      */
-    [[nodiscard]]
     constexpr bool isZero() const
     {
         return xmax == xmin && ymax == ymin && zmax == zmin;
@@ -284,7 +271,6 @@ class Aabb
      * @param eps Numerical tolerance per axis.
      * @return True when every axis extent is within @p eps of zero.
      */
-    [[nodiscard]]
     constexpr bool isZero(T eps) const requires(math::Real<T>)
     {
         return math::isZero<T>(length(), eps) && math::isZero<T>(width(), eps) && math::isZero<T>(height(), eps);
@@ -296,7 +282,6 @@ class Aabb
      * @param points Points to enclose (any axis order).
      * @return Minimal enclosing box; the default (zero) box when empty.
      */
-    [[nodiscard]]
     static Aabb<T> compute(std::span<const math::Vector3<T>> points);
 
     /**
@@ -307,7 +292,6 @@ class Aabb
      * @param z Z coordinate.
      * @return True when the point is inside (or on the boundary of) the box.
      */
-    [[nodiscard]]
     bool contains(T x, T y, T z) const;
 
     /**
@@ -316,7 +300,6 @@ class Aabb
      * @param pt Point to test.
      * @return True when the point is inside (or on the boundary of) the box.
      */
-    [[nodiscard]]
     bool contains(const math::Point3<T>& pt) const;
 
     /* ---- modifiers ---- */
@@ -382,7 +365,7 @@ class Aabb
      * @return True when the box lies in front of the ray's origin or around it.
      */
     template <math::FP U> requires std::is_same_v<T, U>
-    [[nodiscard]] bool intersectWith(const Ray<U>& ray, RayHit<U>& hit, U eps = math::EPS<U>()) const;
+    bool intersectWith(const Ray<U>& ray, RayHit<U>& hit, U eps = math::EPS<U>()) const;
 
     /**
      * @brief Returns the axis-aligned bound of this box after @p affine places it.
@@ -403,7 +386,6 @@ class Aabb
      * @param affine The transform placing the box, in the box's own space.
      * @return The bound, empty when this box is empty or @p affine is not affine.
      */
-    [[nodiscard]]
     Aabb<T> transformed(const math::Matrix4x4<T>& affine) const requires(math::FP<T>);
 
     /* ---- operators ---- */
@@ -414,7 +396,6 @@ class Aabb
      * @param r Box to compare with.
      * @return True when every corresponding corner component is equal.
      */
-    [[nodiscard]]
     constexpr bool operator==(const Aabb<T>& r) const
     {
         return xmin == r.xmin && ymin == r.ymin && zmin == r.zmin && xmax == r.xmax && ymax == r.ymax && zmax == r.zmax;
@@ -426,7 +407,6 @@ class Aabb
      * @param r Box to compare with.
      * @return True when any corresponding corner component differs.
      */
-    [[nodiscard]]
     constexpr bool operator!=(const Aabb<T>& r) const
     {
         return !(*this == r);

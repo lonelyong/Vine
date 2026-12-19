@@ -62,7 +62,6 @@ class SleepAwaiter {
      *
      * @return true for zero/negative durations or an already-cancelled token.
      */
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return duration_.count() <= 0 || token_.stop_requested();

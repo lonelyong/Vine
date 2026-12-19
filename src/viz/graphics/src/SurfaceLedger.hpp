@@ -95,13 +95,13 @@ class SurfaceLedger {
     void detach();
 
     /** @brief Gets the area this engine drives, or null. */
-    [[nodiscard]] rptr<RenderArea> area() const noexcept;
+    rptr<RenderArea> area() const noexcept;
 
     /** @brief Gets whether an area exists. */
-    [[nodiscard]] bool hasArea() const noexcept;
+    bool hasArea() const noexcept;
 
     /** @brief Gets the target this frame resolves to: the area's window, else the device's own, else null. */
-    [[nodiscard]] rptr<PresentTarget> frameTarget() const noexcept;
+    rptr<PresentTarget> frameTarget() const noexcept;
 
     /**
      * @brief Hands the size a frame was LAID OUT on to the window half, when it changed.
@@ -126,10 +126,10 @@ class SurfaceLedger {
     void forgetFrameSize() noexcept;
 
     /** @brief Gets the width the host announced (logical pixels; 0 until the first resize). */
-    [[nodiscard]] int width() const noexcept;
+    int width() const noexcept;
 
     /** @brief Gets the height the host announced (logical pixels; 0 until the first resize). */
-    [[nodiscard]] int height() const noexcept;
+    int height() const noexcept;
 
     /** @brief Gets the device pixel ratio the host announced (see RenderArea::pixelRatio).
      *
@@ -139,7 +139,7 @@ class SurfaceLedger {
      *
      * @return Device pixels per logical pixel; 1.0 when no area exists.
      */
-    [[nodiscard]] double pixelRatio() const noexcept;
+    double pixelRatio() const noexcept;
 
   private:
     /// The engine's one diagnostic route (borrowed; outlives every ledger).

@@ -63,7 +63,7 @@ enum class FloorRefusal : std::uint8_t
  * @param offer What the device offers (see @ref DeviceOffer).
  * @return `FloorRefusal::None` when the device can serve a session.
  */
-[[nodiscard]] inline FloorRefusal candidateRefusal(const DeviceOffer& offer) noexcept
+inline FloorRefusal candidateRefusal(const DeviceOffer& offer) noexcept
 {
     if (offer.api_version < VK_API_VERSION_1_3) {
         return FloorRefusal::ApiVersion;
@@ -95,7 +95,7 @@ enum class FloorRefusal : std::uint8_t
  * @param timestamp_period The chosen device's `VkPhysicalDeviceLimits::timestampPeriod`, in nanoseconds.
  * @return true when a timestamp written on this family carries a usable value this backend can convert.
  */
-[[nodiscard]] inline bool queueWritesTimestamps(const std::uint32_t timestamp_valid_bits, const float timestamp_period) noexcept
+inline bool queueWritesTimestamps(const std::uint32_t timestamp_valid_bits, const float timestamp_period) noexcept
 {
     return timestamp_valid_bits >= 36U && timestamp_period > 0.0F;
 }

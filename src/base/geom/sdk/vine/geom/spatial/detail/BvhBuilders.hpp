@@ -30,7 +30,7 @@ namespace detail
  * @return Extent along X, Y and Z.
  */
 template <typename T, template <typename> class Volume>
-[[nodiscard]] vn::math::Vector3<T> worldExtents(const Volume<T>& volume)
+vn::math::Vector3<T> worldExtents(const Volume<T>& volume)
 {
     const auto corners = VolumeTraits<Volume<T>>::corners(volume);
     T          low[3]  = { corners[0].x, corners[0].y, corners[0].z };
@@ -52,7 +52,7 @@ template <typename T, template <typename> class Volume>
  * @return 0 for X, 1 for Y, 2 for Z.
  */
 template <typename T, template <typename> class Volume>
-[[nodiscard]] int longestAxis(const Volume<T>& volume)
+int longestAxis(const Volume<T>& volume)
 {
     const auto extents = worldExtents(volume);
     if (extents.x >= extents.y && extents.x >= extents.z) {
@@ -69,7 +69,7 @@ template <typename T, template <typename> class Volume>
  * @return The centre coordinate along that axis.
  */
 template <typename T, template <typename> class Volume>
-[[nodiscard]] T centerCoordinate(const Volume<T>& volume, int axis)
+T centerCoordinate(const Volume<T>& volume, int axis)
 {
     const auto centre = VolumeTraits<Volume<T>>::center(volume);
     return axis == 0 ? centre.x : (axis == 1 ? centre.y : centre.z);

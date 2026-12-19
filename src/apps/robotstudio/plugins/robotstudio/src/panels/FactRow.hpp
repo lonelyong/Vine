@@ -93,7 +93,7 @@ void hideFacts(std::span<FactRow> rows);
  * @param caption The English source caption (`"Name"`, `"Parent joint"`, ...), as `lupdate` extracted it.
  * @return The row, or null when the panel has no such row.
  */
-[[nodiscard]] const FactRow* findFact(std::span<const FactRow> rows, const char* caption);
+const FactRow* findFact(std::span<const FactRow> rows, const char* caption);
 
 /**
  * @brief Whether one row carries a fact right now.
@@ -101,7 +101,7 @@ void hideFacts(std::span<FactRow> rows);
  * @param row The row to ask about.
  * @return true when the row is shown.
  */
-[[nodiscard]] bool factVisible(const FactRow& row);
+bool factVisible(const FactRow& row);
 
 /**
  * @brief The text one row carries right now.
@@ -109,6 +109,6 @@ void hideFacts(std::span<FactRow> rows);
  * @param row The row to read.
  * @return Its value's text; empty for a hidden or null row.
  */
-[[nodiscard]] QString factText(const FactRow& row);
+QString factText(const FactRow& row);
 
 } // namespace robotstudio

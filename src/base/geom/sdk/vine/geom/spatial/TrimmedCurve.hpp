@@ -62,7 +62,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      * @param u Parameter in the basis curve's units.
      * @return The point on the basis curve; the origin when the trim has no basis.
      */
-    [[nodiscard]] Point evaluate(T u) const override
+    Point evaluate(T u) const override
     {
         return basis_curve != nullptr ? basis_curve->evaluate(u) : Point();
     }
@@ -72,7 +72,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      *
      * @return The stored lower bound.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return first_parameter;
     }
@@ -82,7 +82,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      *
      * @return The stored upper bound.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return last_parameter;
     }
@@ -98,7 +98,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      *
      * @return True when the basis is closed, the trim covers its natural range and the two end points coincide.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         if (basis_curve == nullptr || !basis_curve->isClosed() || !spansWholeRange()) {
             return false;
@@ -112,7 +112,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      *
      * @return True when the basis is periodic and the trim covers one period; false without a basis.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return basis_curve != nullptr && basis_curve->isPeriodic() && spansWholePeriod();
     }
@@ -129,7 +129,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      *
      * @return The basis period when `isPeriodic()`, otherwise 0.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return isPeriodic() ? basis_curve->period() : T(0);
     }
@@ -144,7 +144,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      * @param u Parameter in the basis curve's units.
      * @return The basis curve's velocity vector at @p u; the zero vector when the trim has no basis.
      */
-    [[nodiscard]] Vector derivative(T u) const override
+    Vector derivative(T u) const override
     {
         return basis_curve != nullptr ? basis_curve->derivative(u) : Vector(T(0), T(0), T(0));
     }
@@ -155,7 +155,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      * @param u Parameter in the basis curve's units.
      * @return The basis curve's acceleration vector at @p u; the zero vector when the trim has no basis.
      */
-    [[nodiscard]] Vector secondDerivative(T u) const override
+    Vector secondDerivative(T u) const override
     {
         return basis_curve != nullptr ? basis_curve->secondDerivative(u) : Vector(T(0), T(0), T(0));
     }
@@ -169,7 +169,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      *
      * @return The basis curve's `maxDerivativeOrder()`; 2 when the trim has no basis.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         return basis_curve != nullptr ? basis_curve->maxDerivativeOrder() : 2;
     }
@@ -182,7 +182,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      * @return The basis curve's answer, or `std::nullopt` when the trim has no basis or @p order exceeds the basis'
      *         capability.
      */
-    [[nodiscard]] std::optional<Vector> derivativeAt(T u, int order) const override
+    std::optional<Vector> derivativeAt(T u, int order) const override
     {
         if (basis_curve == nullptr) {
             return std::nullopt;
@@ -196,7 +196,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      *
      * @return The basis curve's continuity; `C0` when the trim has no basis, since nothing is known to be smoother.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return basis_curve != nullptr ? basis_curve->continuity() : Continuity::C0;
     }
@@ -211,7 +211,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      * @param u Parameter in the basis curve's units.
      * @return `first_parameter + last_parameter - u`; infinite when the trim itself is unbounded.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return first_parameter + last_parameter - u;
     }
@@ -225,7 +225,7 @@ class TrimmedCurve : public BoundedCurve<T> {
      *
      * @return True when the basis is present and `first_parameter <= last_parameter`.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return basis_curve != nullptr && first_parameter <= last_parameter;
     }
@@ -234,7 +234,7 @@ class TrimmedCurve : public BoundedCurve<T> {
     /**
      * @brief True when the trim covers the basis' whole natural range.
      */
-    [[nodiscard]] bool spansWholeRange() const
+    bool spansWholeRange() const
     {
         return first_parameter <= basis_curve->firstParameter() && last_parameter >= basis_curve->lastParameter();
     }
@@ -242,7 +242,7 @@ class TrimmedCurve : public BoundedCurve<T> {
     /**
      * @brief True when the trim covers at least one full period of the periodic basis.
      */
-    [[nodiscard]] bool spansWholePeriod() const
+    bool spansWholePeriod() const
     {
         return last_parameter - first_parameter >= basis_curve->period();
     }

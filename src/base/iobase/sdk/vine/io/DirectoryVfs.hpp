@@ -62,7 +62,7 @@ class VN_IOBASE_API DirectoryVfs : public Vfs {
      *
      * @return false always.
      */
-    [[nodiscard]] bool isReadOnly() const noexcept override;
+    bool isReadOnly() const noexcept override;
 
     /**
      * @brief Reports type and size of a real path under the root.
@@ -306,7 +306,7 @@ class VN_IOBASE_API DirectoryVfs : public Vfs {
      * @param real The real path of an entry below the root.
      * @return true when the resolved path stays inside the root; false when it leaves it or cannot be resolved.
      */
-    [[nodiscard]] bool staysInsideRoot(const std::filesystem::path& real) const;
+    bool staysInsideRoot(const std::filesystem::path& real) const;
 
     std::filesystem::path root_;
     std::filesystem::path canonical_root_; // root_ with every link resolved, the anchor the containment test uses.

@@ -388,7 +388,7 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      * @param mode Mode to test.
      * @return true when a picture built on @p path can be drawn in @p mode.
      */
-    [[nodiscard]] static bool canExpress(ShadingPath path, ShadingMode mode) noexcept;
+    static bool canExpress(ShadingPath path, ShadingMode mode) noexcept;
 
     /**
      * @brief Answers whether a picture built on @p path can be drawn with @p samples samples per pixel.
@@ -405,7 +405,7 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      * @param samples Samples per pixel to test (0 and 1 mean "no multisampling", always expressible).
      * @return true when a picture built on @p path can carry @p samples.
      */
-    [[nodiscard]] static bool canSample(ShadingPath path, std::uint32_t samples) noexcept;
+    static bool canSample(ShadingPath path, std::uint32_t samples) noexcept;
 
     /**
      * @brief Installs the environment the chain's background samples (see BackgroundOptions).

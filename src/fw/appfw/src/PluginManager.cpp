@@ -678,7 +678,7 @@ struct PolicySnapshot {
      * @param library Library the plugin is loaded from, or an empty path when only the name is known.
      * @return true when a registration disables the plugin for all users.
      */
-    [[nodiscard]] bool isPolicyDisabled(const String& name, const std::filesystem::path& library) const
+    bool isPolicyDisabled(const String& name, const std::filesystem::path& library) const
     {
         const std::filesystem::path loaded = library.empty() ? std::filesystem::path{} : normalizedPath(library);
         for (const auto& entry : registrations) {
@@ -709,7 +709,7 @@ struct PolicySnapshot {
      * @param name Plugin name.
      * @return true when the name is denied.
      */
-    [[nodiscard]] bool isDeniedByPolicy(const String& name) const
+    bool isDeniedByPolicy(const String& name) const
     {
         return std::find(deny.begin(), deny.end(), name) != deny.end();
     }
@@ -723,7 +723,7 @@ struct PolicySnapshot {
      * @param name Plugin name.
      * @return true when the name may start a load set.
      */
-    [[nodiscard]] bool isAllowedRoot(const String& name) const
+    bool isAllowedRoot(const String& name) const
     {
         return allow.empty() || std::find(allow.begin(), allow.end(), name) != allow.end();
     }
@@ -743,7 +743,7 @@ struct PolicySnapshot {
      * @param library Plugin library.
      * @return The location.
      */
-    [[nodiscard]] PathLocation locationOf(const std::filesystem::path& library) const
+    PathLocation locationOf(const std::filesystem::path& library) const
     {
         const std::filesystem::path loaded = normalizedPath(library);
         if (isBuiltInPath(library)) {
@@ -781,7 +781,7 @@ struct PolicySnapshot {
      * @param skipped Whether the host's skip list refuses it.
      * @return The refusal; PluginRefusal::None when the plugin may be loaded.
      */
-    [[nodiscard]] PluginRefusal refusal(const String& name, const std::filesystem::path& library, bool skipped) const
+    PluginRefusal refusal(const String& name, const std::filesystem::path& library, bool skipped) const
     {
         // The host's own switch wins over everything, including what ships with the application: that is how a single
         // run (headless, safe mode) keeps a plugin out without touching the user's stored preference.
@@ -813,7 +813,7 @@ struct PolicySnapshot {
      * @param name Plugin name.
      * @return true when the narrow scope names it.
      */
-    [[nodiscard]] bool isDisabledForThisProduct(const String& name) const
+    bool isDisabledForThisProduct(const String& name) const
     {
         return std::find(user_disabled_for_product.begin(), user_disabled_for_product.end(), name) != user_disabled_for_product.end();
     }
@@ -830,7 +830,7 @@ struct PolicySnapshot {
      * @param name Plugin name.
      * @return true when either scope names it.
      */
-    [[nodiscard]] bool isDisabledByUser(const String& name) const
+    bool isDisabledByUser(const String& name) const
     {
         return std::find(user_disabled.begin(), user_disabled.end(), name) != user_disabled.end() || isDisabledForThisProduct(name);
     }
@@ -843,7 +843,7 @@ struct PolicySnapshot {
      * @param skipped Whether the host's skip list refuses it.
      * @return true if the plugin may be loaded.
      */
-    [[nodiscard]] bool allows(const String& name, const std::filesystem::path& library, bool skipped) const
+    bool allows(const String& name, const std::filesystem::path& library, bool skipped) const
     {
         return refusal(name, library, skipped) == PluginRefusal::None;
     }

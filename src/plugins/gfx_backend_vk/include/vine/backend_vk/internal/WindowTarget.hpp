@@ -109,7 +109,7 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
     [[nodiscard]] bool attach(const WindowDevice& device, vn::String* why);
 
     /** @brief Answers whether a swapchain and its images currently exist. */
-    [[nodiscard]] bool ready() const noexcept;
+    bool ready() const noexcept;
 
     /**
      * @brief Gets why @ref ready() answers what it does: the window's own state, as a value.
@@ -123,7 +123,7 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      *
      * @return #PresentationState::Ready when @ref ready() is true; otherwise the fact that stops it.
      */
-    [[nodiscard]] PresentationState presentationState() const noexcept;
+    PresentationState presentationState() const noexcept;
 
     /**
      * @brief Answers whether the device was lost through this window (an acquire or present answered so).
@@ -135,10 +135,10 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      *
      * @return true when a queue call made on this window's behalf reported the device gone.
      */
-    [[nodiscard]] bool deviceLost() const noexcept;
+    bool deviceLost() const noexcept;
 
     /** @brief Gets the surface the target presents through (`VK_NULL_HANDLE` when it has none). */
-    [[nodiscard]] VkSurfaceKHR surfaceHandle() const noexcept;
+    VkSurfaceKHR surfaceHandle() const noexcept;
 
     /**
      * @brief Acquires the next image, building the swapchain first when the target owes one.
@@ -191,17 +191,17 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
     void endPass(VkCommandBuffer commands) const noexcept;
 
     /** @brief Gets the swapchain's current extent in pixels. */
-    [[nodiscard]] std::uint32_t width() const noexcept;
+    std::uint32_t width() const noexcept;
     /** @brief Gets the swapchain's current height in pixels. */
-    [[nodiscard]] std::uint32_t height() const noexcept;
+    std::uint32_t height() const noexcept;
 
     /** @brief Gets the pipeline compatibility of the window's attachment set. */
-    [[nodiscard]] vn::graphics::RenderPassCompatibility compatibility() const noexcept;
+    vn::graphics::RenderPassCompatibility compatibility() const noexcept;
 
     /** @brief Gets the semaphore a submit must wait on (signalled by the acquire). */
-    [[nodiscard]] VkSemaphore imageAvailableSemaphore() const noexcept;
+    VkSemaphore imageAvailableSemaphore() const noexcept;
     /** @brief Gets the semaphore a submit must signal when the window's commands finished. */
-    [[nodiscard]] VkSemaphore renderFinishedSemaphore() const noexcept;
+    VkSemaphore renderFinishedSemaphore() const noexcept;
 
     /**
      * @brief Records the transition from the attachment layout to the one presenting requires.
@@ -257,7 +257,7 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
     void setWindowHandle(vn::windowing::NativeWindowHandle native_handle) override;
 
     /** @brief Gets the handle the target is attached to (invalid when detached). */
-    [[nodiscard]] vn::windowing::NativeWindowHandle nativeHandle() const override;
+    vn::windowing::NativeWindowHandle nativeHandle() const override;
 
   private:
     struct Impl;
@@ -291,7 +291,7 @@ enum class SurfaceRefusal : std::uint8_t
  * @param refusal The answer `surfaceSwapchain` gave.
  * @return The sentence for @p refusal; empty for `SurfaceRefusal::None`.
  */
-[[nodiscard]] vn::String surfaceRefusalSentence(SurfaceRefusal refusal);
+vn::String surfaceRefusalSentence(SurfaceRefusal refusal);
 
 /**
  * @brief What ONE swapchain of this surface may be: the surface's answers resolved into one request.
@@ -315,7 +315,7 @@ struct SurfaceSwapchain {
     SurfaceRefusal              refusal{ SurfaceRefusal::None }; ///< `None` when every field above may be requested.
 
     /** @brief Answers whether the surface allows a swapchain at all, i.e. whether the fields above are usable. */
-    [[nodiscard]] bool ok() const noexcept
+    bool ok() const noexcept
     {
         return refusal == SurfaceRefusal::None;
     }
@@ -343,7 +343,7 @@ struct SurfaceSwapchain {
  * @param wanted_height The announced height for a free surface (0 takes the 64-pixel fallback).
  * @return The request, or the refusal that says why the surface allows none.
  */
-[[nodiscard]] SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR& capabilities,
+SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR& capabilities,
                                                 std::span<const VkSurfaceFormatKHR> formats,
                                                 std::uint32_t wanted_width,
                                                 std::uint32_t wanted_height) noexcept;

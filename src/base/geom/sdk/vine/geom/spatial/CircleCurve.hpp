@@ -73,7 +73,7 @@ class CircleCurve : public ConicCurve<T> {
      * @return The point on the circle; with a degenerate normal the parameterisation collapses onto `x_direction`
      *         (see `ConicCurve`).
      */
-    [[nodiscard]] Point pointAt(T angle) const
+    Point pointAt(T angle) const
     {
         return center + (x_direction * std::cos(angle) + yAxis() * std::sin(angle)) * radius;
     }
@@ -84,7 +84,7 @@ class CircleCurve : public ConicCurve<T> {
      * @param u Angle in radians.
      * @return The point on the circle.
      */
-    [[nodiscard]] Point evaluate(T u) const override
+    Point evaluate(T u) const override
     {
         return pointAt(u);
     }
@@ -94,7 +94,7 @@ class CircleCurve : public ConicCurve<T> {
      *
      * @return 0 radians.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return T(0);
     }
@@ -104,7 +104,7 @@ class CircleCurve : public ConicCurve<T> {
      *
      * @return One full turn, `2 * pi` radians.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return T(2) * static_cast<T>(vn::math::PI);
     }
@@ -114,7 +114,7 @@ class CircleCurve : public ConicCurve<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         return true;
     }
@@ -124,7 +124,7 @@ class CircleCurve : public ConicCurve<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return true;
     }
@@ -134,7 +134,7 @@ class CircleCurve : public ConicCurve<T> {
      *
      * @return `2 * pi`.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return lastParameter() - firstParameter();
     }
@@ -149,7 +149,7 @@ class CircleCurve : public ConicCurve<T> {
      * @param u Angle in radians.
      * @return The velocity vector, of length `radius`, pointing counter-clockwise about `normal`.
      */
-    [[nodiscard]] Vector derivative(T u) const override
+    Vector derivative(T u) const override
     {
         return (yAxis() * std::cos(u) - x_direction * std::sin(u)) * radius;
     }
@@ -164,7 +164,7 @@ class CircleCurve : public ConicCurve<T> {
      * @param u Angle in radians.
      * @return The acceleration vector, of length `radius`, pointing towards the centre.
      */
-    [[nodiscard]] Vector secondDerivative(T u) const override
+    Vector secondDerivative(T u) const override
     {
         return center - pointAt(u);
     }
@@ -179,7 +179,7 @@ class CircleCurve : public ConicCurve<T> {
      * @param u Angle in radians.
      * @return The jerk vector at @p u, equal to `-derivative(u)`.
      */
-    [[nodiscard]] Vector thirdDerivative(T u) const
+    Vector thirdDerivative(T u) const
     {
         return -derivative(u);
     }
@@ -189,7 +189,7 @@ class CircleCurve : public ConicCurve<T> {
      *
      * @return 3.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         return 3;
     }
@@ -201,7 +201,7 @@ class CircleCurve : public ConicCurve<T> {
      * @param order Derivative order, at least 1.
      * @return The derivative, or `std::nullopt` outside `[1, 3]`.
      */
-    [[nodiscard]] std::optional<Vector> derivativeAt(T u, int order) const override
+    std::optional<Vector> derivativeAt(T u, int order) const override
     {
         if (order == 3) {
             return thirdDerivative(u);
@@ -220,7 +220,7 @@ class CircleCurve : public ConicCurve<T> {
      * @param u Angle in radians.
      * @return The mirrored angle in `[0, period)` for @p u in that range.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return period() - u;
     }
@@ -230,7 +230,7 @@ class CircleCurve : public ConicCurve<T> {
      *
      * @return `2 * pi * radius`.
      */
-    [[nodiscard]] T circumference() const
+    T circumference() const
     {
         return T(2) * static_cast<T>(vn::math::PI) * radius;
     }
@@ -240,7 +240,7 @@ class CircleCurve : public ConicCurve<T> {
      *
      * @return True when the radius is positive and the normal is non-zero.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return radius > vn::math::EPS<T>() && normal.length() > vn::math::EPS<T>();
     }
@@ -255,7 +255,7 @@ class CircleCurve : public ConicCurve<T> {
      *
      * @return Bounds spanning the circle; the segment along `x_direction` when the normal is degenerate.
      */
-    [[nodiscard]] Aabb<T> bounds() const
+    Aabb<T> bounds() const
     {
         const Vector y_axis = yAxis();
         const T      half_x = radius * std::sqrt(x_direction.x * x_direction.x + y_axis.x * y_axis.x);

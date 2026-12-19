@@ -122,7 +122,7 @@ constexpr double kFovY = 1.04719755119659758;
 /**
  * @brief A camera whose matrices are identities: every vertex keeps w = 1, which is the ORTHOGRAPHIC shape.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -134,7 +134,7 @@ constexpr double kFovY = 1.04719755119659758;
 /**
  * @brief A perspective camera standing five units back from the world origin, looking at it.
  */
-[[nodiscard]] CameraSnapshot perspectiveCamera()
+CameraSnapshot perspectiveCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -245,7 +245,7 @@ void main()
 /**
  * @brief The BACKGROUND command: the SDK's box, program and state, exactly as a host or the chain states them.
  */
-[[nodiscard]] DrawItem backgroundCommand(const sptr<Geometry>& box, const sptr<vn::graphics::CubeMap>& cube)
+DrawItem backgroundCommand(const sptr<Geometry>& box, const sptr<vn::graphics::CubeMap>& cube)
 {
     const sptr<ShaderProgram> program = vn::graphics::skyboxProgram();
     auto                               material = vn::make_shared<Material>();
@@ -265,7 +265,7 @@ void main()
 /**
  * @brief The CONTENT command: the quad through the solid program, with no authored state (the pass decides).
  */
-[[nodiscard]] DrawItem contentCommand(const sptr<Geometry>& quad, const sptr<ShaderProgram>& program)
+DrawItem contentCommand(const sptr<Geometry>& quad, const sptr<ShaderProgram>& program)
 {
     auto material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
@@ -281,7 +281,7 @@ void main()
 /**
  * @brief One scene pass that clears to @p kClear and issues @p commands through @p camera.
  */
-[[nodiscard]] FrameDescription backgroundFrame(RenderTarget* target, const CameraSnapshot& camera, std::vector<DrawItem> commands)
+FrameDescription backgroundFrame(RenderTarget* target, const CameraSnapshot& camera, std::vector<DrawItem> commands)
 {
     auto list = std::make_shared<std::vector<DrawItem>>(std::move(commands));
 
@@ -311,7 +311,7 @@ void main()
 /**
  * @brief The pixel at (@p x, @p y) of a read-back frame, as rgba.
  */
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };

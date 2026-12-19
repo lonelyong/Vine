@@ -51,7 +51,7 @@ inline constexpr unsigned kPickTreeLeafSize = 64u;
  *
  * @return A builder configured with @ref kPickTreeLeafSize.
  */
-[[nodiscard]] inline vn::geom::spatial::BvhBuilder pickTreeBuilder()
+inline vn::geom::spatial::BvhBuilder pickTreeBuilder()
 {
     vn::geom::spatial::BvhBuilder builder;
     builder.leafSize(kPickTreeLeafSize);
@@ -106,7 +106,7 @@ struct VN_GRAPHICS_API AttributeChannel {
      * @param components Scalar components per vertex.
      * @return The channel, owning that storage.
      */
-    [[nodiscard]] static AttributeChannel packed(std::vector<float> values, std::uint32_t components)
+    static AttributeChannel packed(std::vector<float> values, std::uint32_t components)
     {
         AttributeChannel out;
         out.values     = vn::make_shared<vn::Buffer<float>>(std::move(values));
@@ -128,7 +128,7 @@ struct VN_GRAPHICS_API AttributeChannel {
      * @param scalar_count Scalars to read, or 0 for the rest of @p values from @p offset.
      * @return The channel, reading that buffer's scalars.
      */
-    [[nodiscard]] static AttributeChannel
+    static AttributeChannel
     shared(sptr<const vn::Buffer<float>> values, std::uint32_t components, std::size_t offset = 0u, std::size_t scalar_count = 0u)
     {
         AttributeChannel out;
@@ -156,7 +156,7 @@ struct VN_GRAPHICS_API AttributeChannel {
      * @param vertex_count Vertices in the segment (0 for the rest of the buffer from @p first_vertex).
      * @return The channel, reading that segment.
      */
-    [[nodiscard]] static AttributeChannel
+    static AttributeChannel
     slice(sptr<const vn::Buffer<float>> values, std::uint32_t components, std::size_t first_vertex, std::size_t vertex_count)
     {
         return shared(std::move(values), components, first_vertex * components, vertex_count == 0u ? 0u : vertex_count * components);
@@ -174,7 +174,7 @@ struct VN_GRAPHICS_API AttributeChannel {
      * @param components Scalar components per vertex (1..4); 0 makes the channel empty.
      * @return The channel.
      */
-    [[nodiscard]] static AttributeChannel fromSlice(BufferSlice<float> slice, std::uint32_t components)
+    static AttributeChannel fromSlice(BufferSlice<float> slice, std::uint32_t components)
     {
         AttributeChannel out;
         out.values      = std::move(slice.values);
@@ -232,7 +232,7 @@ struct VN_GRAPHICS_API AttributeChannel {
      *
      * @return The channel's scalars as a segment.
      */
-    [[nodiscard]] BufferSlice<float> scalarSlice() const
+    BufferSlice<float> scalarSlice() const
     {
         return BufferSlice<float>::slice(values, offset, scalarCount);
     }
@@ -352,8 +352,12 @@ class VN_GRAPHICS_API GeometryDescription final {
     /** @brief Destroys the description; the weak monitor block outlives it until the last weak handle drops. */
     ~GeometryDescription();
 
-    /** @brief Gets the geometry revision this shape was read at. */
-    [[nodiscard]] std::uint64_t revision() const noexcept;
+    /**
+     * @brief Gets the geometry revision this shape was read at.
+     *
+     * @return The geometry revision this shape was read at.
+     */
+    std::uint64_t revision() const noexcept;
 
     /**
      * @brief Gets this value's identity: the geometry's id and the revision the shape was read at.
@@ -364,13 +368,21 @@ class VN_GRAPHICS_API GeometryDescription final {
      *
      * @return The ref the value was built for.
      */
-    [[nodiscard]] ContentRef ref() const noexcept;
+    ContentRef ref() const noexcept;
 
-    /** @brief Gets the channels, one per declared attribute location. */
-    [[nodiscard]] std::span<const GeometryChannel> channels() const noexcept;
+    /**
+     * @brief Gets the channels, one per declared attribute location.
+     *
+     * @return The channels, one per declared attribute location.
+     */
+    std::span<const GeometryChannel> channels() const noexcept;
 
-    /** @brief Gets the draws, in the geometry's own order. */
-    [[nodiscard]] std::span<const Primitive> primitives() const noexcept;
+    /**
+     * @brief Gets the draws, in the geometry's own order.
+     *
+     * @return The draws, in the geometry's own order.
+     */
+    std::span<const Primitive> primitives() const noexcept;
 
   private:
     ContentRef                   ref_;
@@ -659,13 +671,13 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param index Primitive index.
      * @return The primitive, or null when @p index is out of range.
      */
-    [[nodiscard]] rptr<const Primitive> primitive(std::size_t index) const;
+    rptr<const Primitive> primitive(std::size_t index) const;
 
     /** @brief Gets how many draws this geometry is.
      *
      * @return The primitive count (0 = the geometry draws nothing).
      */
-    [[nodiscard]] std::size_t primitiveCount() const;
+    std::size_t primitiveCount() const;
 
     /** @brief Gets how many triangles draw @p draw assembles from its corners.
      *
@@ -679,13 +691,13 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param draw Primitive index; 0 is the ordinary single-draw geometry.
      * @return Triangle count of that draw; 0 for a missing draw, a draw without positions, or a non-triangle topology.
      */
-    [[nodiscard]] std::size_t triangleCount(std::size_t draw = 0) const;
+    std::size_t triangleCount(std::size_t draw = 0) const;
 
     /** @brief Gets every primitive as a view (the draw order).
      *
      * @return A borrowed view; the primitives live in this geometry.
      */
-    [[nodiscard]] std::span<const Primitive> primitives() const;
+    std::span<const Primitive> primitives() const;
 
     /** @brief Gets how many setPrimitive calls named a primitive that does not exist.
      *
@@ -695,7 +707,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @return The ignored-call count since construction.
      */
-    [[nodiscard]] std::uint64_t ignoredPrimitiveEdits() const noexcept;
+    std::uint64_t ignoredPrimitiveEdits() const noexcept;
 
     /** @brief Sets one primitive's instance stream (16 scalars per instance, column-major).
      *
@@ -820,7 +832,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @return The description for the current revision (never null).
      */
-    [[nodiscard]] GeometryDescriptionPtr description() const;
+    GeometryDescriptionPtr description() const;
 
     /**
      * @brief Gets the description this geometry already published, WITHOUT building one - null when the revision moved
@@ -835,7 +847,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @return The value built for the current revision, or null when the revision moved since it was built.
      */
-    [[nodiscard]] GeometryDescriptionPtr cachedDescription() const noexcept;
+    GeometryDescriptionPtr cachedDescription() const noexcept;
 
     /** @brief Announces a change to this geometry's SHAPE by reporting the revision.
      *
@@ -920,7 +932,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @return The local box (possibly empty) for an exact Geometry; nullopt for a subclass that answers only in
      *         world space.
      */
-    [[nodiscard]] std::optional<Aabbd> subtreeBounds() const override;
+    std::optional<Aabbd> subtreeBounds() const override;
 
     /** @brief Gets how many times this geometry's local data box was computed.
      *
@@ -932,7 +944,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @return Number of times the location-0 positions were scanned to derive the local box.
      */
-    [[nodiscard]] std::uint64_t localBoundsComputationCount() const noexcept;
+    std::uint64_t localBoundsComputationCount() const noexcept;
 
     /** @brief Builds (or shares) draw @p draw's triangle tree and reports whether that draw has one.
      *
@@ -982,7 +994,6 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param draw Primitive index; 0 is the ordinary single-draw geometry.
      * @return The tree, or null when none is prepared for the current stream.
      */
-    [[nodiscard]]
     rptr<const Bvh> bvh(std::size_t draw = 0) const;
 
     /** @brief Gets whether draw @p draw has a tree for the bytes it draws now.
@@ -994,7 +1005,6 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param draw Primitive index; 0 is the ordinary single-draw geometry.
      * @return true when the draw holds a tree that still describes its current stream.
      */
-    [[nodiscard]]
     bool hasBvh(std::size_t draw = 0) const;
 
     /** @brief Adopts @p tree as draw @p draw's tree when it describes that draw's stream.
@@ -1037,7 +1047,6 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @return Triangle intersection tests performed so far (0 before the first pick).
      */
-    [[nodiscard]]
     std::uint64_t triangleTestCount() const noexcept;
 
   public:
@@ -1167,7 +1176,6 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param draw Primitive index.
      * @return The key, or `std::nullopt` when the draw is not a triangle draw with usable positions.
      */
-    [[nodiscard]]
     std::optional<TriangleIndexKey> triangleIndexKey(std::size_t draw) const;
 
     /// The picker's write half of triangleTestCount() (defined by RayIntersection.cpp): the counter moves only from the

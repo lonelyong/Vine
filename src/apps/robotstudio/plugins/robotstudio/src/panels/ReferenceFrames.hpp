@@ -78,13 +78,13 @@ class ReferenceFramePicker {
     void setScene(const SceneSource& source);
 
     /// The frame the combo states; null when it lists nothing.
-    [[nodiscard]] vn::rptr<const vn::robotics::kinematics::Frame> current() const;
+    vn::rptr<const vn::robotics::kinematics::Frame> current() const;
 
     /// How many frames the combo lists.
-    [[nodiscard]] int count() const;
+    int count() const;
 
     /// The index of the entry the combo states; -1 when it lists nothing.
-    [[nodiscard]] int index() const;
+    int index() const;
 
     /**
      * @brief One entry's label.
@@ -92,7 +92,7 @@ class ReferenceFramePicker {
      * @param index The entry's index.
      * @return The label, or an empty string outside the list.
      */
-    [[nodiscard]] QString label(int index) const;
+    QString label(int index) const;
 
     /**
      * @brief Picks one entry, as a click in the combo does.

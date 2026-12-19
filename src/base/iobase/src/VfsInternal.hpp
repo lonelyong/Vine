@@ -74,7 +74,7 @@ class VectorSink final : public DataSink {
      *
      * @return The content as it arrived.
      */
-    [[nodiscard]] const std::vector<unsigned char>& bytes() const noexcept
+    const std::vector<unsigned char>& bytes() const noexcept
     {
         return bytes_;
     }

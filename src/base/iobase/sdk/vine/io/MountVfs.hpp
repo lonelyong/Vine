@@ -98,7 +98,7 @@ class VN_IOBASE_API MountVfs : public Vfs {
      * @return true when every mount is read-only or backed by a read-only
      *         backend, or when nothing is mounted.
      */
-    [[nodiscard]] bool isReadOnly() const noexcept override;
+    bool isReadOnly() const noexcept override;
 
     /**
      * @brief Reports type and size of one path.
@@ -329,7 +329,7 @@ class VN_IOBASE_API MountVfs : public Vfs {
      * @return The mounts of the longest matching prefix, priority descending
      *         and mount order for ties; empty when no mount matches.
      */
-    [[nodiscard]] std::vector<const Mount*> route(const std::filesystem::path& normalized) const;
+    std::vector<const Mount*> route(const std::filesystem::path& normalized) const;
 
     /**
      * @brief Finds the first mount of a group that holds a path.
@@ -338,7 +338,7 @@ class VN_IOBASE_API MountVfs : public Vfs {
      * @param normalized The normalized path.
      * @return The mount, or null when none holds the path.
      */
-    [[nodiscard]] const Mount* firstHit(const std::vector<const Mount*>& group, const std::filesystem::path& normalized) const;
+    const Mount* firstHit(const std::vector<const Mount*>& group, const std::filesystem::path& normalized) const;
 
     /**
      * @brief Finds the mount a write to one path has to go through.
@@ -351,7 +351,7 @@ class VN_IOBASE_API MountVfs : public Vfs {
      * @param normalized The normalized path.
      * @return The target mount, or null when the write has to be refused.
      */
-    [[nodiscard]] const Mount* writeTarget(const std::vector<const Mount*>& group, const std::filesystem::path& normalized) const;
+    const Mount* writeTarget(const std::vector<const Mount*>& group, const std::filesystem::path& normalized) const;
 
     /**
      * @brief Finds the first mount of a group that accepts writes.
@@ -359,7 +359,7 @@ class VN_IOBASE_API MountVfs : public Vfs {
      * @param group The candidate mounts, in routing order.
      * @return The mount, or null when none accepts writes.
      */
-    [[nodiscard]] const Mount* firstWritable(const std::vector<const Mount*>& group) const;
+    const Mount* firstWritable(const std::vector<const Mount*>& group) const;
 
     /**
      * @brief Reports whether a path is a directory that mounts imply.
@@ -370,7 +370,7 @@ class VN_IOBASE_API MountVfs : public Vfs {
      * @param normalized The normalized path.
      * @return true when some mount implies the directory.
      */
-    [[nodiscard]] bool isImpliedDirectory(const std::filesystem::path& normalized) const;
+    bool isImpliedDirectory(const std::filesystem::path& normalized) const;
 
     /**
      * @brief Reports whether a mount accepts writes.
@@ -378,7 +378,7 @@ class VN_IOBASE_API MountVfs : public Vfs {
      * @param mount The mount to test.
      * @return true when neither the mount nor its backend is read-only.
      */
-    [[nodiscard]] static bool acceptsWrites(const Mount& mount);
+    static bool acceptsWrites(const Mount& mount);
 
     std::vector<Mount> mounts_;
 };

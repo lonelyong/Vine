@@ -119,7 +119,7 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
 /**
  * @brief The sample count the picture cases ask for: four, or the largest the device offers when that is lower.
  */
-[[nodiscard]] std::uint32_t pictureSamples(const std::uint32_t max_samples) noexcept
+std::uint32_t pictureSamples(const std::uint32_t max_samples) noexcept
 {
     return std::min<std::uint32_t>(4U, max_samples);
 }
@@ -209,7 +209,7 @@ void main()
 /**
  * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -222,7 +222,7 @@ void main()
 /**
  * @brief One scene draw of the full-screen triangle through @p program.
  */
-[[nodiscard]] DrawPacket constantDraw(const sptr<ShaderProgram>& program, const sptr<Geometry>& geometry)
+DrawPacket constantDraw(const sptr<ShaderProgram>& program, const sptr<Geometry>& geometry)
 {
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -241,7 +241,7 @@ void main()
 /**
  * @brief A frame with ONE pass that clears @p target and issues @p draw.
  */
-[[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
+FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
 
@@ -264,7 +264,7 @@ void main()
 /**
  * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
  */
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };

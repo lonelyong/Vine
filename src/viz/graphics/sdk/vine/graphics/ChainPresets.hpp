@@ -77,7 +77,7 @@ class ShaderProgram;
  * @param camera Receives the light camera (also usable as the shadow pass' camera).
  * @return The light camera's projection * view matrix.
  */
-[[nodiscard]] VN_GRAPHICS_API vn::math::Mat4d directionalShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bounds, Camera& camera);
+VN_GRAPHICS_API vn::math::Mat4d directionalShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bounds, Camera& camera);
 
 /**
  * @brief The widest outer cone angle a single perspective shadow map covers (degrees).
@@ -108,7 +108,7 @@ inline constexpr double kMaxSpotShadowConeDegrees = 88.0;
  * @throws std::invalid_argument when the spot's outer cone exceeds `kMaxSpotShadowConeDegrees` (the built-in pipeline
  *         leaves such a spot lit without a shadow map and reports it).
  */
-[[nodiscard]] VN_GRAPHICS_API vn::math::Mat4d spotShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bounds, Camera& camera);
+VN_GRAPHICS_API vn::math::Mat4d spotShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bounds, Camera& camera);
 
 /** @brief Recipe: declare an off-screen scene pass and a picture-in-picture full-screen pass on @p chain.
  *

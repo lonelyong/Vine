@@ -38,7 +38,7 @@ VN_GEOM_DETAIL_NS_BEGIN
  * @tparam C2 Concrete type of @p second.
  */
 template <vn::math::FP T, typename C1, typename C2>
-[[nodiscard]] std::pair<T, T> refineCurvePair(const C1& first, const C2& second, const std::pair<T, T>& first_range,
+std::pair<T, T> refineCurvePair(const C1& first, const C2& second, const std::pair<T, T>& first_range,
                                               const std::pair<T, T>& second_range, T start_u, T start_v, T tolerance)
 {
     const T max_step_u = (first_range.second - first_range.first) * T(0.25);

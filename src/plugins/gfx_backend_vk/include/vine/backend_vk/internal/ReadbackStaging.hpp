@@ -39,7 +39,7 @@ struct StagingRunResult {
     VkResult wait{ VK_SUCCESS };   // The fence signalled: the copy ran.
 
     /** @brief Answers whether the copy was recorded, submitted and completed. */
-    [[nodiscard]] bool ran() const noexcept
+    bool ran() const noexcept
     {
         return end == VK_SUCCESS && submit == VK_SUCCESS && wait == VK_SUCCESS;
     }
@@ -107,7 +107,7 @@ class VN_BACKEND_VK_API ReadbackStaging final
                                       VkDeviceSize           bytes);
 
     /** @brief Gets the command buffer to record the transitions and the copy into (allocated and begun by @ref open). */
-    [[nodiscard]] VkCommandBuffer commands() const noexcept;
+    VkCommandBuffer commands() const noexcept;
 
     /**
      * @brief Records a tightly packed 2D image-to-buffer copy.
@@ -144,7 +144,7 @@ class VN_BACKEND_VK_API ReadbackStaging final
     [[nodiscard]] StagingRunResult run(VkQueue queue, std::mutex& submit_lock) noexcept;
 
     /** @brief Gets the copied bytes (empty unless @ref run answered `ran` and the mapping succeeded). */
-    [[nodiscard]] std::span<const std::byte> bytes() const noexcept;
+    std::span<const std::byte> bytes() const noexcept;
 
   private:
     /**

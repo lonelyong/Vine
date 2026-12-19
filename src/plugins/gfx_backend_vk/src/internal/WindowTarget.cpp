@@ -32,7 +32,7 @@ constexpr std::uint64_t kAcquireTimeoutNanoseconds = 1'000'000'000ULL;
  * nothing encodes into it, so a window is the one place that encoding can happen - an `*_SRGB` pair is what puts the
  * same linear light on screen at the right brightness. A surface that offers none still presents in what it lists.
  */
-[[nodiscard]] constexpr int formatRank(const VkSurfaceFormatKHR offered) noexcept
+constexpr int formatRank(const VkSurfaceFormatKHR offered) noexcept
 {
     if (offered.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
         return 0;
@@ -187,7 +187,7 @@ struct WindowTarget::Impl {
     bool          pass_open{ false };
 
     /** @brief Gets the present-wait semaphore of the image acquired NOW (`VK_NULL_HANDLE` when none is). */
-    [[nodiscard]] VkSemaphore renderFinishedOfAcquiredImage() const noexcept
+    VkSemaphore renderFinishedOfAcquiredImage() const noexcept
     {
         return image_acquired && image_index < render_finished.size() ? render_finished[image_index] : VK_NULL_HANDLE;
     }

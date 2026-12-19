@@ -40,7 +40,7 @@ class VN_MODELS_API Cone final : public Primitive {
      * @brief Returns the base radius.
      * @return The base radius.
      */
-    [[nodiscard]] float radius() const noexcept
+    float radius() const noexcept
     {
         return radius_;
     }
@@ -49,7 +49,7 @@ class VN_MODELS_API Cone final : public Primitive {
      * @brief Returns the full height.
      * @return The full height.
      */
-    [[nodiscard]] float height() const noexcept
+    float height() const noexcept
     {
         return height_;
     }
@@ -76,7 +76,7 @@ class VN_MODELS_API Cone final : public Primitive {
      * @brief Returns the analytic solid this cone describes.
      * @return The cone solid with the stored base radius and half height.
      */
-    [[nodiscard]] vn::geom::spatial::ConeSolidf solid() const noexcept
+    vn::geom::spatial::ConeSolidf solid() const noexcept
     {
         return vn::geom::spatial::ConeSolidf{ radius_, height_ * 0.5f };
     }
@@ -85,7 +85,7 @@ class VN_MODELS_API Cone final : public Primitive {
      * @brief Returns whether the radius and height are positive.
      * @return `true` when the cone can be queried.
      */
-    [[nodiscard]] bool isValid() const override;
+    bool isValid() const override;
 
     /**
      * @brief Returns whether the cone encloses a volume larger than @p eps in every characteristic size.
@@ -93,13 +93,13 @@ class VN_MODELS_API Cone final : public Primitive {
      * @param eps Numerical tolerance a dimension must exceed.
      * @return `true` when the cone encloses a volume by that measure.
      */
-    [[nodiscard]] bool hasVolume(double eps = kVolumeEpsilon) const override;
+    bool hasVolume(double eps = kVolumeEpsilon) const override;
 
     /**
      * @brief Returns the axis-aligned bounds of the cone in its local space.
      * @return The box of the base disk around the axis.
      */
-    [[nodiscard]] vn::geom::spatial::Aabbf bounds() const override;
+    vn::geom::spatial::Aabbf bounds() const override;
 
   private:
     /// Base radius; 1 for the unit cone.

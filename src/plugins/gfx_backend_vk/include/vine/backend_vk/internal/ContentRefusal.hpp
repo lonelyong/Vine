@@ -59,7 +59,7 @@ enum class ContentRefusalCause : std::uint8_t
  * @param cause The refusal's cause.
  * @return The `vk.content.*` code, never null.
  */
-[[nodiscard]] VN_BACKEND_VK_API const char8_t* contentRefusalCode(ContentRefusalCause cause) noexcept;
+VN_BACKEND_VK_API const char8_t* contentRefusalCode(ContentRefusalCause cause) noexcept;
 
 /**
  * @brief The shared refusal shape (see `vine/graphics/DiagnosticDraft.hpp`): first reason wins.

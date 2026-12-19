@@ -80,7 +80,7 @@ class VN_CORE_API MemoryStreamBuf : public std::streambuf {
      *
      * @return Pointer to the logical start, valid until the next write, or nullptr when the buffer is empty.
      */
-    [[nodiscard]] const std::byte* data() const noexcept;
+    const std::byte* data() const noexcept;
 
     /**
      * @brief Returns the logical data size.
@@ -90,7 +90,7 @@ class VN_CORE_API MemoryStreamBuf : public std::streambuf {
      *
      * @return Number of bytes written so far.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Hands over the content and empties the buffer.
@@ -142,7 +142,7 @@ class VN_CORE_API MemoryStreamBuf : public std::streambuf {
      *
      * @return The cap in bytes, or 0 when the buffer is unlimited.
      */
-    [[nodiscard]] std::size_t capacityLimit() const noexcept;
+    std::size_t capacityLimit() const noexcept;
 
   protected:
     /**
@@ -198,9 +198,9 @@ class VN_CORE_API MemoryStreamBuf : public std::streambuf {
     std::streambuf::pos_type seekpos(std::streambuf::pos_type pos, std::ios_base::openmode which) override;
 
   private:
-    [[nodiscard]] std::size_t readPosition() const noexcept;
-    [[nodiscard]] std::size_t writePosition() const noexcept;
-    [[nodiscard]] std::size_t clampToLimit(std::size_t pos, std::size_t count) const noexcept;
+    std::size_t readPosition() const noexcept;
+    std::size_t writePosition() const noexcept;
+    std::size_t clampToLimit(std::size_t pos, std::size_t count) const noexcept;
     void                      syncGetArea() noexcept;
     void                      grow(std::size_t needed);
     void                      setPointers(std::size_t read_off, std::size_t write_off) noexcept;
@@ -266,14 +266,14 @@ class VN_CORE_API InputMemoryStream : public std::istream {
      *
      * @return Pointer to the logical start, valid until the next write, or nullptr when the stream is empty.
      */
-    [[nodiscard]] const std::byte* data() const noexcept;
+    const std::byte* data() const noexcept;
 
     /**
      * @brief Returns the logical data size.
      *
      * @return Number of bytes available.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Hands over the content and empties the stream.
@@ -322,14 +322,14 @@ class VN_CORE_API OutputMemoryStream : public std::ostream {
      *
      * @return Pointer to the logical start, valid until the next write, or nullptr when the stream is empty.
      */
-    [[nodiscard]] const std::byte* data() const noexcept;
+    const std::byte* data() const noexcept;
 
     /**
      * @brief Returns the logical data size.
      *
      * @return Number of bytes written so far.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Hands over the content and empties the stream.
@@ -397,14 +397,14 @@ class VN_CORE_API MemoryStream : public std::iostream {
      *
      * @return Pointer to the logical start, valid until the next write, or nullptr when the stream is empty.
      */
-    [[nodiscard]] const std::byte* data() const noexcept;
+    const std::byte* data() const noexcept;
 
     /**
      * @brief Returns the logical data size.
      *
      * @return Number of bytes held by the stream.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Hands over the content and empties the stream.
@@ -499,21 +499,21 @@ class VN_CORE_API ChunkedMemoryStreamBuf : public std::streambuf {
      *
      * @return Pointer to the coalesced content, valid until the next write, or nullptr when empty.
      */
-    [[nodiscard]] const std::byte* data() const;
+    const std::byte* data() const;
 
     /**
      * @brief Returns the logical data size.
      *
      * @return Number of bytes written so far.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Returns one view per chunk without copying.
      *
      * @return Zero-copy views covering the logical content in order, valid until the next write.
      */
-    [[nodiscard]] std::vector<BufferPart> chunks() const;
+    std::vector<BufferPart> chunks() const;
 
     /**
      * @brief Copies the content into one vector and empties the buffer.
@@ -556,7 +556,7 @@ class VN_CORE_API ChunkedMemoryStreamBuf : public std::streambuf {
      *
      * @return The cap in bytes, or 0 when the buffer is unlimited.
      */
-    [[nodiscard]] std::size_t capacityLimit() const noexcept;
+    std::size_t capacityLimit() const noexcept;
 
     inline static constexpr std::size_t s_defaultChunkSize = 64 * 1024;
 
@@ -624,8 +624,8 @@ class VN_CORE_API ChunkedMemoryStreamBuf : public std::streambuf {
 
   private:
     void                      appendRaw(const std::byte* src, std::size_t len);
-    [[nodiscard]] std::size_t readPosition() const noexcept;
-    [[nodiscard]] std::size_t clampToLimit(std::size_t pos, std::size_t count) const noexcept;
+    std::size_t readPosition() const noexcept;
+    std::size_t clampToLimit(std::size_t pos, std::size_t count) const noexcept;
     bool                      activateGetArea() noexcept;
     void                      republishGetArea() noexcept;
     void                      detachGetArea() noexcept;
@@ -688,21 +688,21 @@ class VN_CORE_API InputChunkedMemoryStream : public std::istream {
      *
      * @return Pointer to the coalesced content, valid until the next write, or nullptr when empty.
      */
-    [[nodiscard]] const std::byte* data() const;
+    const std::byte* data() const;
 
     /**
      * @brief Returns the logical data size.
      *
      * @return Number of bytes available.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Returns one view per chunk without copying.
      *
      * @return Zero-copy views covering the logical content in order.
      */
-    [[nodiscard]] std::vector<ChunkedMemoryStreamBuf::BufferPart> chunks() const;
+    std::vector<ChunkedMemoryStreamBuf::BufferPart> chunks() const;
 
     /**
      * @brief Copies the content into one vector and empties the stream.
@@ -753,21 +753,21 @@ class VN_CORE_API OutputChunkedMemoryStream : public std::ostream {
      *
      * @return Pointer to the coalesced content, valid until the next write, or nullptr when empty.
      */
-    [[nodiscard]] const std::byte* data() const;
+    const std::byte* data() const;
 
     /**
      * @brief Returns the logical data size.
      *
      * @return Number of bytes written so far.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Returns one view per chunk without copying.
      *
      * @return Zero-copy views covering the logical content in order.
      */
-    [[nodiscard]] std::vector<ChunkedMemoryStreamBuf::BufferPart> chunks() const;
+    std::vector<ChunkedMemoryStreamBuf::BufferPart> chunks() const;
 
     /**
      * @brief Copies the content into one vector and empties the stream.
@@ -831,21 +831,21 @@ class VN_CORE_API ChunkedMemoryStream : public std::iostream {
      *
      * @return Pointer to the coalesced content, valid until the next write, or nullptr when empty.
      */
-    [[nodiscard]] const std::byte* data() const;
+    const std::byte* data() const;
 
     /**
      * @brief Returns the logical data size.
      *
      * @return Number of bytes held by the stream.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Returns one view per chunk without copying.
      *
      * @return Zero-copy views covering the logical content in order.
      */
-    [[nodiscard]] std::vector<ChunkedMemoryStreamBuf::BufferPart> chunks() const;
+    std::vector<ChunkedMemoryStreamBuf::BufferPart> chunks() const;
 
     /**
      * @brief Copies the content into one vector and empties the stream.
@@ -927,7 +927,7 @@ class VN_CORE_API SpanStreamBuf : public std::streambuf {
      *
      * @return Pointer to the window, stable for the buffer's whole lifetime, or nullptr when the window is empty.
      */
-    [[nodiscard]] const std::byte* data() const noexcept;
+    const std::byte* data() const noexcept;
 
     /**
      * @brief Returns how many bytes can be read.
@@ -937,14 +937,14 @@ class VN_CORE_API SpanStreamBuf : public std::streambuf {
      *
      * @return Number of readable bytes, never more than `capacity()`.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Returns the window size.
      *
      * @return Number of bytes the window can hold.
      */
-    [[nodiscard]] std::size_t capacity() const noexcept;
+    std::size_t capacity() const noexcept;
 
     /**
      * @brief Rewinds to the start of the window.
@@ -962,7 +962,7 @@ class VN_CORE_API SpanStreamBuf : public std::streambuf {
      * @param content Bytes to read, borrowed and never freed.
      * @return A buffer exposing the whole window, with every write refused.
      */
-    [[nodiscard]] static SpanStreamBuf readOnly(std::span<const std::byte> content) noexcept;
+    static SpanStreamBuf readOnly(std::span<const std::byte> content) noexcept;
 
   protected:
     /**
@@ -1018,8 +1018,8 @@ class VN_CORE_API SpanStreamBuf : public std::streambuf {
     std::streambuf::pos_type seekpos(std::streambuf::pos_type pos, std::ios_base::openmode which) override;
 
   private:
-    [[nodiscard]] std::size_t readPosition() const noexcept;
-    [[nodiscard]] std::size_t writePosition() const noexcept;
+    std::size_t readPosition() const noexcept;
+    std::size_t writePosition() const noexcept;
     void                      setPointers(std::size_t read_off, std::size_t write_off) noexcept;
     void                      advanceGet(std::size_t count) noexcept;
     void                      resetState() noexcept;
@@ -1075,14 +1075,14 @@ class VN_CORE_API InputSpanStream : public std::istream {
      *
      * @return Pointer into the caller's memory, or nullptr when the content is empty.
      */
-    [[nodiscard]] const std::byte* data() const noexcept;
+    const std::byte* data() const noexcept;
 
     /**
      * @brief Returns how many bytes can be read.
      *
      * @return Number of readable bytes.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
   private:
     SpanStreamBuf buf_;
@@ -1129,21 +1129,21 @@ class VN_CORE_API OutputSpanStream : public std::ostream {
      *
      * @return Pointer into the caller's memory, or nullptr when the window is empty.
      */
-    [[nodiscard]] const std::byte* data() const noexcept;
+    const std::byte* data() const noexcept;
 
     /**
      * @brief Returns how many bytes were written.
      *
      * @return Length of the written prefix, never more than `capacity()`.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Returns the window size.
      *
      * @return Number of bytes the window can hold.
      */
-    [[nodiscard]] std::size_t capacity() const noexcept;
+    std::size_t capacity() const noexcept;
 
     /**
      * @brief Rewinds to the start of the window so it can be filled again.
@@ -1195,21 +1195,21 @@ class VN_CORE_API SpanStream : public std::iostream {
      *
      * @return Pointer into the caller's memory, or nullptr when the window is empty.
      */
-    [[nodiscard]] const std::byte* data() const noexcept;
+    const std::byte* data() const noexcept;
 
     /**
      * @brief Returns how many bytes can be read.
      *
      * @return Length of the written prefix, never more than `capacity()`.
      */
-    [[nodiscard]] std::size_t size() const noexcept;
+    std::size_t size() const noexcept;
 
     /**
      * @brief Returns the window size.
      *
      * @return Number of bytes the window can hold.
      */
-    [[nodiscard]] std::size_t capacity() const noexcept;
+    std::size_t capacity() const noexcept;
 
     /**
      * @brief Rewinds to the start of the window so it can be filled again.

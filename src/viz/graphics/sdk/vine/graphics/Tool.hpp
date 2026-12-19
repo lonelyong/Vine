@@ -50,15 +50,25 @@ class VN_GRAPHICS_API ToolContext {
     virtual ~ToolContext();
 
   public:
-    /** @brief Gets the camera of the view that activated the tool (borrowed; null when it has none). */
-    [[nodiscard]] virtual rptr<Camera> camera() const = 0;
+    /**
+     * @brief Gets the camera of the view that activated the tool (borrowed; null when it has none).
+     *
+     * @return The camera of the view that activated the tool (borrowed; null when it has none).
+     */
+    virtual rptr<Camera> camera() const = 0;
 
-    /** @brief Gets the scene drawn by the view that activated the tool (borrowed; null when it has none). */
-    [[nodiscard]] virtual rptr<Scene> scene() const = 0;
+    /**
+     * @brief Gets the scene drawn by the view that activated the tool (borrowed; null when it has none).
+     *
+     * @return The scene drawn by the view that activated the tool (borrowed; null when it has none).
+     */
+    virtual rptr<Scene> scene() const = 0;
 
     /** @brief Gets the pixel extent the pointer's coordinates are expressed in - across (x) and down (y); 0 when
+      *
+      * @return The pixel extent the pointer's coordinates are expressed in - across (x) and down (y); 0 when nothing was sized yet.
      *         nothing was sized yet. */
-    [[nodiscard]] virtual vn::math::Vec2i pixelExtent() const = 0;
+    virtual vn::math::Vec2i pixelExtent() const = 0;
 
     /**
      * @brief Gets the picture the user is looking at, when it is not the live camera (empty while it is).
@@ -71,7 +81,7 @@ class VN_GRAPHICS_API ToolContext {
      * @return The presented snapshot (borrowed: the view owns it, and it is valid for the activation); its `present`
      *         flag is false when pointer queries use the live camera.
      */
-    [[nodiscard]] virtual const CameraSnapshot& presentedCamera() const = 0;
+    virtual const CameraSnapshot& presentedCamera() const = 0;
 
     /**
      * @brief Answers a picker built from this context's four facts - valid for the call that asked.
@@ -84,7 +94,7 @@ class VN_GRAPHICS_API ToolContext {
      *
      * @return A picker over the four facts above, borrowing them for the call.
      */
-    [[nodiscard]] Picker picker() const
+    Picker picker() const
     {
         return Picker(camera(), scene(), pixelExtent(), presentedCamera());
     }

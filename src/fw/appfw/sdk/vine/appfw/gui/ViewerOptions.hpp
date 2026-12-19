@@ -52,7 +52,7 @@ struct VN_APPFW_API PipelineRecipe {
      * @param other Recipe to compare with.
      * @return true when every field is equal (the rebuild is then nothing at all).
      */
-    [[nodiscard]] bool operator==(const PipelineRecipe& other) const = default;
+    bool operator==(const PipelineRecipe& other) const = default;
 };
 
 /**
@@ -83,7 +83,7 @@ struct VN_APPFW_API ViewStyle {
      * @param other Style to compare with.
      * @return true when every field is equal (the restate is then nothing at all).
      */
-    [[nodiscard]] bool operator==(const ViewStyle& other) const = default;
+    bool operator==(const ViewStyle& other) const = default;
 };
 
 /**

@@ -94,7 +94,7 @@ struct VN_GRAPHICS_API FrameCallOutcome {
      *
      * @return true when @ref status is #Status::Ran.
      */
-    [[nodiscard]] bool ran() const noexcept
+    bool ran() const noexcept
     {
         return status == Status::Ran;
     }
@@ -104,7 +104,7 @@ struct VN_GRAPHICS_API FrameCallOutcome {
      *
      * @return true when @ref status is #Status::Submitted.
      */
-    [[nodiscard]] bool submitted() const noexcept
+    bool submitted() const noexcept
     {
         return status == Status::Submitted;
     }
@@ -114,7 +114,7 @@ struct VN_GRAPHICS_API FrameCallOutcome {
      *
      * @return true when the frame ran here or was submitted; false when the engine was not ready.
      */
-    [[nodiscard]] bool driven() const noexcept
+    bool driven() const noexcept
     {
         return status != Status::NotReady;
     }
@@ -166,7 +166,7 @@ struct VN_GRAPHICS_API FrameThreadingOutcome {
      *
      * @return true when @ref status is #Status::Applied (changed or already there).
      */
-    [[nodiscard]] bool applied() const noexcept
+    bool applied() const noexcept
     {
         return status == Status::Applied;
     }
@@ -176,7 +176,7 @@ struct VN_GRAPHICS_API FrameThreadingOutcome {
      *
      * @return true when @ref status is #Status::RefusedFromFrame or #Status::RefusedInFlight.
      */
-    [[nodiscard]] bool refused() const noexcept
+    bool refused() const noexcept
     {
         return status != Status::Applied;
     }
@@ -254,7 +254,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      * @param self The caller's own handle to this engine, kept alive for the call.
      * @return A handle over this engine's pass table.
      */
-    [[nodiscard]] PassRegistry passes(const sptr<RenderEngine>& self) noexcept;
+    PassRegistry passes(const sptr<RenderEngine>& self) noexcept;
 
     /** @brief Gets the named-output table (see OutputRegistry).
      *
@@ -265,7 +265,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      * @param self The caller's own handle to this engine, kept alive for the call.
      * @return A handle over this engine's outputs.
      */
-    [[nodiscard]] OutputRegistry outputs(const sptr<RenderEngine>& self) noexcept;
+    OutputRegistry outputs(const sptr<RenderEngine>& self) noexcept;
 
     /** @brief Gets the engine's one diagnostic route (see DiagnosticsHandle).
      *
@@ -346,14 +346,14 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return Total number of lists collected since construction.
      */
-    [[nodiscard]] std::uint64_t contentCollectCount() const noexcept;
+    std::uint64_t contentCollectCount() const noexcept;
 
     /**
      * @brief Gets how many collected lists this engine's frames answered from the per-view memo.
      *
      * @return Total number of reuses since construction.
      */
-    [[nodiscard]] std::uint64_t contentCollectReuseCount() const noexcept;
+    std::uint64_t contentCollectReuseCount() const noexcept;
 
     /** @brief Gets how many diagnostics the ENGINE and its DEVICE reported through this engine's route.
      *
@@ -368,14 +368,14 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return Total number of diagnostics the engine and its device reported.
      */
-    [[nodiscard]] std::size_t diagnosticCount() const noexcept;
+    std::size_t diagnosticCount() const noexcept;
 
     /** @brief Gets how many diagnostics of @p origin were reported through this engine's route.
      *
      * @param origin Origin to count.
      * @return Number of reported diagnostics with that origin.
      */
-    [[nodiscard]] std::size_t diagnosticCount(DiagnosticOrigin origin) const noexcept;
+    std::size_t diagnosticCount(DiagnosticOrigin origin) const noexcept;
 
     /** @brief Gets how many diagnostics of @p category the ENGINE and its DEVICE reported.
      *
@@ -386,7 +386,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      * @param category Category to count.
      * @return Number of reported diagnostics in that category.
      */
-    [[nodiscard]] std::size_t diagnosticCount(DiagnosticCategory category) const noexcept;
+    std::size_t diagnosticCount(DiagnosticCategory category) const noexcept;
 
     /** @brief Gets whether neither the engine nor its device reported anything.
      *
@@ -396,7 +396,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return true when no diagnostic was reported by the engine or its device.
      */
-    [[nodiscard]] bool diagnosticsClean() const noexcept;
+    bool diagnosticsClean() const noexcept;
 
     /** @brief Reports one problem THE HOST found: counted, and marked with origin Host.
      *
@@ -609,16 +609,22 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      */
     FrameThreadingOutcome setFrameThreading(FrameThreading mode, const sptr<RenderEngine>& self);
 
-    /** @brief Gets where the engine half of a frame runs (Inline until setFrameThreading says otherwise). */
-    [[nodiscard]] FrameThreading frameThreading() const noexcept;
+    /**
+     * @brief Gets where the engine half of a frame runs (Inline until setFrameThreading says otherwise).
+     *
+     * @return Where the engine half of a frame runs (Inline until setFrameThreading says otherwise).
+     */
+    FrameThreading frameThreading() const noexcept;
 
     /** @brief Gets the id of the last frame this engine built (0 before the first one).
      *
      * @details
      * - The number a host hands to waitForFrame: it is the same number the frame carried, so "wait for the frame I just
      *   asked for" is `waitForFrame(frameNumber())`.
+      *
+      * @return The id of the last frame this engine built (0 before the first one).
      */
-    [[nodiscard]] std::uint64_t frameNumber() const noexcept;
+    std::uint64_t frameNumber() const noexcept;
 
     /** @brief Waits until frame @p number has been answered (executed and presented, or refused by the device).
      *
@@ -671,8 +677,12 @@ class VN_GRAPHICS_API RenderEngine : public Object {
         PresentOutcome outcome{ PresentOutcome::Skipped }; ///< What became of its picture.
     };
 
-    /** @brief Gets what became of the last answered frame's picture (see PresentRecord). */
-    [[nodiscard]] PresentRecord presentRecord() const noexcept;
+    /**
+     * @brief Gets what became of the last answered frame's picture (see PresentRecord).
+     *
+     * @return What became of the last answered frame's picture (see PresentRecord).
+     */
+    PresentRecord presentRecord() const noexcept;
 
     /** @brief Gets what the last ANSWERED frame was: its picture, the world it saw, and what it cost (see FrameResult).
      *
@@ -693,7 +703,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return The last answered frame's result; an empty value (frame 0) before the first answer.
      */
-    [[nodiscard]] FrameResult frameResult() const;
+    FrameResult frameResult() const;
 
     /** @brief Gets the camera the last ANSWERED frame's picture was taken with, when something presents this area.
      *
@@ -711,7 +721,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return The snapshot, or nullopt (see above).
      */
-    [[nodiscard]] std::optional<CameraSnapshot> presentedCamera() const;
+    std::optional<CameraSnapshot> presentedCamera() const;
 
     /** @brief Gets the width the frame is laid out on, as the host announced it (see RenderArea::resize).
      *
@@ -726,7 +736,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return Width in the units the host announced (logical pixels for the Qt host; 0 until the first resize).
      */
-    [[nodiscard]] int areaWidth() const noexcept;
+    int areaWidth() const noexcept;
 
     /** @brief Gets the height the frame is laid out on (see areaWidth).
      *
@@ -735,7 +745,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return Height in the units the host announced (0 until the first resize).
      */
-    [[nodiscard]] int areaHeight() const noexcept;
+    int areaHeight() const noexcept;
 
     /** @brief Gets the context of the frame the engine is about to build (see FrameContext).
      *
@@ -757,7 +767,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      * @return The frame's context; `frame_number` is 0 before any frame ran, and the fields are empty when no host
      *         announced a surface yet.
      */
-    [[nodiscard]] FrameContext frameContext() const noexcept;
+    FrameContext frameContext() const noexcept;
 
     /** @brief Gets what the device can do, as one value (see RenderDevice::capabilities).
      *
@@ -769,7 +779,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      * @return The device's capabilities, whole; everything false when no device is set (nothing can be
      *         claimed).
      */
-    [[nodiscard]] Capabilities capabilities() const noexcept;
+    Capabilities capabilities() const noexcept;
 
     /** @brief Gets the device's own report about its frames (see RenderFrameExecutor::frameReport).
      *
@@ -780,7 +790,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return The report; all parts disengaged when no backend is set (nothing is measured).
      */
-    [[nodiscard]] FrameReport frameReport() const noexcept;
+    FrameReport frameReport() const noexcept;
 
     /** @brief Gets the order a registered pass runs at in this engine's frame.
      *
@@ -817,7 +827,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return The table, in announcement order; empty when nothing is registered.
      */
-    [[nodiscard]] FrameTable frameTable() const;
+    FrameTable frameTable() const;
 
     /** @brief Applies @p plan as this engine's session shape, diffing it by pass name.
      *
@@ -920,7 +930,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return The shape, in engine order; empty when nothing is registered.
      */
-    [[nodiscard]] Plan plan() const;
+    Plan plan() const;
 
     /**
      * @brief Answers the rows one contributor stated, as a value (the scoped inverse of applyPlan(plan, owner)).
@@ -932,7 +942,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      * @param owner The scope whose rows are answered (null: same as plan(), the whole session).
      * @return The rows that scope stated, in engine order.
      */
-    [[nodiscard]] Plan planFor(const void* owner) const;
+    Plan planFor(const void* owner) const;
 
     /** @brief Gets the frame the last compile produced, as a value (see FrameDescription).
      *
@@ -952,7 +962,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return The value, valid until the next compile and borrowed throughout; empty before the first frame.
      */
-    [[nodiscard]] const FrameDescription& frameDescription() const noexcept;
+    const FrameDescription& frameDescription() const noexcept;
 
     /** @brief Gets how many transient targets the current plan hands out (see PassDesc::target.name).
      *
@@ -964,7 +974,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      *
      * @return Number of live transient targets.
      */
-    [[nodiscard]] std::size_t transientTargetCount() const noexcept;
+    std::size_t transientTargetCount() const noexcept;
 
     /** @brief Gets the transient target a declaration asked for, by its declared identity
      * (PassDesc::target.name).
@@ -983,7 +993,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      * @return The target, or null when nothing declares that identity (including every call before the
      *         first compiled frame - a transient is the compile's product, not the build's).
      */
-    [[nodiscard]] rptr<RenderTarget> transientTarget(const String& identity) const;
+    rptr<RenderTarget> transientTarget(const String& identity) const;
 
     /** @brief Sets the DEFAULT program for content: what a drawable naming none of its own gets.
      *
@@ -1162,7 +1172,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      * @param area Area to check (null answers false).
      * @return true when @p area is this engine's own.
      */
-    [[nodiscard]] bool drivesArea(rptr<const RenderArea> area) const noexcept;
+    bool drivesArea(rptr<const RenderArea> area) const noexcept;
 
     /** @brief Records the area's size for the frame and replays it to the target once a session can honour it.
      *
@@ -1307,7 +1317,7 @@ class VN_GRAPHICS_API RenderEngine : public Object {
      * @return The first enabled pass with a non-null render target, or null when the backend supports
      *         targets or no pass asks for one.
      */
-    [[nodiscard]] rptr<const RenderPass> passNeedingAnUnsupportedTarget() const;
+    rptr<const RenderPass> passNeedingAnUnsupportedTarget() const;
 
     sptr<RenderBackend> device_;
     // THIS ENGINE'S FRAME DRIVER: borrowed from the device (RenderDevice::createFrameDriver) and returned to it

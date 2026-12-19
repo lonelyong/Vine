@@ -122,7 +122,6 @@ class WakePeerAwaiter {
         hand_off_->claim.withdraw();
     }
 
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return false;
@@ -299,7 +298,6 @@ class QueuePopAwaiter : public WaiterLink<QueuePopAwaiter<T>> {
      *
      * @return true when pop can complete without suspending.
      */
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         std::lock_guard<std::mutex> lock(state_->mutex);
@@ -376,7 +374,6 @@ class QueuePopAwaiter : public WaiterLink<QueuePopAwaiter<T>> {
      *
      * @return true when the caller must wake a pusher before it finishes.
      */
-    [[nodiscard]]
     bool hasWaitingPeer() const noexcept
     {
         return peer_waiting_;
@@ -434,7 +431,6 @@ class QueuePushAwaiter : public WaiterLink<QueuePushAwaiter<T>> {
      *
      * @return true when the queue is unbounded, false otherwise.
      */
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         std::lock_guard<std::mutex> lock(state_->mutex);
@@ -530,7 +526,6 @@ class QueuePushAwaiter : public WaiterLink<QueuePushAwaiter<T>> {
      *
      * @return true when the caller must wake a popper before it finishes.
      */
-    [[nodiscard]]
     bool hasWaitingPeer() const noexcept
     {
         return peer_waiting_;
@@ -783,7 +778,6 @@ class AsyncQueue {
      *
      * @return true if close() was called.
      */
-    [[nodiscard]]
     bool isClosed() const
     {
         std::lock_guard<std::mutex> lock(state_->mutex);

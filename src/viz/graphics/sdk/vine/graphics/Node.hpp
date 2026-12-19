@@ -97,7 +97,7 @@ class VN_GRAPHICS_API Node : public Object {
      *
      * @return The node id; never null for a constructed node.
      */
-    [[nodiscard]] NodeId id() const noexcept;
+    NodeId id() const noexcept;
 
     /** @brief Gets the node name.
      *
@@ -145,7 +145,7 @@ class VN_GRAPHICS_API Node : public Object {
      *
      * @return The declared layer set, or nullopt when this node declares none.
      */
-    [[nodiscard]] std::optional<std::uint32_t> layers() const;
+    std::optional<std::uint32_t> layers() const;
 
     /** @brief Declares which layers this subtree belongs to.
      *
@@ -170,7 +170,7 @@ class VN_GRAPHICS_API Node : public Object {
      *
      * @return The declared order, or nullopt when this node declares none.
      */
-    [[nodiscard]] std::optional<int> drawOrder() const;
+    std::optional<int> drawOrder() const;
 
     /** @brief Declares where this subtree's draws sit in the order of the pass that draws them.
      *
@@ -284,7 +284,7 @@ class VN_GRAPHICS_API Node : public Object {
      *
      * @return The placement value, or null for a view-independent placement.
      */
-    [[nodiscard]] virtual ViewPlacementPtr viewPlacement() const;
+    virtual ViewPlacementPtr viewPlacement() const;
 
     /** @brief Announces that this subtree's bound may have changed.
      *
@@ -332,7 +332,7 @@ class VN_GRAPHICS_API Node : public Object {
      *
      * @return The subtree's announcement count (starts at 0 and only grows while the node is alive).
      */
-    [[nodiscard]] std::uint64_t contentEpoch() const noexcept;
+    std::uint64_t contentEpoch() const noexcept;
 
     /** @brief Gets this subtree's box in THIS node's own frame, served from the per-node cache.
      *
@@ -351,7 +351,7 @@ class VN_GRAPHICS_API Node : public Object {
      *         (no content, no children) avoids by answering empty. A nullopt answer tells the walk to compute
      *         from scratch, which stays sound for any node class.
      */
-    [[nodiscard]] virtual std::optional<Aabbd> subtreeBounds() const;
+    virtual std::optional<Aabbd> subtreeBounds() const;
 
     /** @brief Gets the OR of every resolved layer in this subtree, served from the per-node cache.
      *
@@ -369,7 +369,7 @@ class VN_GRAPHICS_API Node : public Object {
      * @param inherited_layers Layers this node inherits from its ancestors (kDefaultLayer at the top).
      * @return OR of the resolved layers of this node and every node below it.
      */
-    [[nodiscard]] std::uint32_t subtreeLayerUnion(std::uint32_t inherited_layers) const;
+    std::uint32_t subtreeLayerUnion(std::uint32_t inherited_layers) const;
 
     /** @brief Gets the two cache-recomputation counters of this node.
      *
@@ -384,7 +384,7 @@ class VN_GRAPHICS_API Node : public Object {
      *
      * @return The counters since construction, by value.
      */
-    [[nodiscard]] NodeCacheStats cacheStats() const noexcept;
+    NodeCacheStats cacheStats() const noexcept;
 
   private:
     NodeId id_;

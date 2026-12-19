@@ -55,7 +55,7 @@ enum class Topology : std::uint8_t
  * @param topology Topology to ask about.
  * @return true for the list, the strip and the fan.
  */
-[[nodiscard]] constexpr bool isTriangleTopology(Topology topology) noexcept
+constexpr bool isTriangleTopology(Topology topology) noexcept
 {
     return topology == Topology::Triangles || topology == Topology::TriangleStrip || topology == Topology::TriangleFan;
 }

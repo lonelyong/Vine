@@ -55,12 +55,12 @@ class HeadlessBackend : public RenderBackend {
         up = false;
     }
 
-    [[nodiscard]] bool initialized() const noexcept override
+    bool initialized() const noexcept override
     {
         return up;
     }
 
-    [[nodiscard]] RenderFrameExecutor& executor() override
+    RenderFrameExecutor& executor() override
     {
         return *this;
     }
@@ -80,7 +80,7 @@ class HeadlessBackend : public RenderBackend {
     void setRenderTarget(RenderTarget*) override
     {}
 
-    [[nodiscard]] Capabilities capabilities() const noexcept override
+    Capabilities capabilities() const noexcept override
     {
         return Capabilities{ .render_targets = true };
     }

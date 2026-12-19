@@ -279,7 +279,7 @@ void main()
 /**
  * @brief A camera with identity matrices, so the triangle's clip-space positions ARE the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -292,7 +292,7 @@ void main()
 /**
  * @brief One command drawing @p geometry with @p program.
  */
-[[nodiscard]] DrawItem commandOf(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program)
+DrawItem commandOf(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program)
 {
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -303,7 +303,7 @@ void main()
 /**
  * @brief A frame with ONE pass that clears @p target (with @p clear) and issues @p commands.
  */
-[[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, const AttachmentPolicy& clear, PassRenderState state, std::vector<DrawItem> commands)
+FrameDescription drawingFrame(RenderTarget* target, const AttachmentPolicy& clear, PassRenderState state, std::vector<DrawItem> commands)
 {
     auto list = std::make_shared<std::vector<DrawItem>>(std::move(commands));
 
@@ -328,7 +328,7 @@ void main()
 /**
  * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of @p width pixels per row.
  */
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int width, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int width, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
@@ -337,7 +337,7 @@ void main()
 /**
  * @brief The packed byte a linear colour component writes (one UNORM step of rounding is allowed by callers).
  */
-[[nodiscard]] int byteOf(float value)
+int byteOf(float value)
 {
     return static_cast<int>(value * 255.0F + 0.5F);
 }

@@ -382,24 +382,24 @@ class SceneView::ToolAdapter final : public ToolContext {
     {}
 
   public:
-    [[nodiscard]] rptr<Camera> camera() const override
+    rptr<Camera> camera() const override
     {
         return view_->camera_.get();
     }
 
-    [[nodiscard]] rptr<Scene> scene() const override
+    rptr<Scene> scene() const override
     {
         return view_->scene_.get();
     }
 
-    [[nodiscard]] vn::math::Vec2i pixelExtent() const override
+    vn::math::Vec2i pixelExtent() const override
     {
         // THE EVENTS' OWN UNIT: the size this view hands its manipulator (applySurfaceGeometry) - so a pick and the
         // camera answer about one picture, and no ratio is guessed here (design `P1`).
         return vn::math::Vec2i(view_->areaWidth(), view_->areaHeight());
     }
 
-    [[nodiscard]] const CameraSnapshot& presentedCamera() const override
+    const CameraSnapshot& presentedCamera() const override
     {
         return view_->presented_camera_;
     }

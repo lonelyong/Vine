@@ -64,7 +64,6 @@ class VN_MODELS_API Material : public vn::Object, public vn::INameable {
      *
      * @return The MaterialType of this material.
      */
-    [[nodiscard]]
     MaterialType materialType() const
     {
         return material_type_;
@@ -75,7 +74,6 @@ class VN_MODELS_API Material : public vn::Object, public vn::INameable {
      *
      * @return Type name, e.g. "ColorMaterial".
      */
-    [[nodiscard]]
     virtual const char* typeName() const = 0;
 
     /**
@@ -90,7 +88,7 @@ class VN_MODELS_API Material : public vn::Object, public vn::INameable {
      *
      * @return true when the source stated either value; false when it stated nothing.
      */
-    [[nodiscard]] bool hasDoubleSided() const noexcept
+    bool hasDoubleSided() const noexcept
     {
         return double_sided_.has_value();
     }
@@ -100,7 +98,7 @@ class VN_MODELS_API Material : public vn::Object, public vn::INameable {
      *
      * @return Whether both sides are visible; false for an unstated fact (read hasDoubleSided to tell the two apart).
      */
-    [[nodiscard]] bool isDoubleSided() const noexcept
+    bool isDoubleSided() const noexcept
     {
         return double_sided_.value_or(false);
     }

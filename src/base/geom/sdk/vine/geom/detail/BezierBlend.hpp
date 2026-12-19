@@ -38,7 +38,7 @@ using DifferenceOf = std::decay_t<decltype(std::declval<const Value&>() - std::d
  * @tparam T     Floating-point scalar type.
  */
 template <typename Value, vn::math::FP T>
-[[nodiscard]] Value deCasteljau(std::vector<Value> values, T t)
+Value deCasteljau(std::vector<Value> values, T t)
 {
     for (std::size_t level = values.size(); level > 1; --level) {
         for (std::size_t index = 0; index + 1 < level; ++index) {
@@ -62,7 +62,7 @@ template <typename Value, vn::math::FP T>
  * @tparam Value Element type.
  */
 template <typename Value>
-[[nodiscard]] std::vector<DifferenceOf<Value>> differences(const std::vector<Value>& values)
+std::vector<DifferenceOf<Value>> differences(const std::vector<Value>& values)
 {
     std::vector<DifferenceOf<Value>> result;
     if (values.size() < 2) {

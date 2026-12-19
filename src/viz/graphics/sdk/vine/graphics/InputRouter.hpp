@@ -97,7 +97,7 @@ class VN_GRAPHICS_API InputRouter {
      *
      * @return The manipulator, or null (see N3).
      */
-    [[nodiscard]] rptr<CameraManipulator> manipulator() const noexcept
+    rptr<CameraManipulator> manipulator() const noexcept
     {
         return manipulator_;
     }
@@ -130,8 +130,12 @@ class VN_GRAPHICS_API InputRouter {
      */
     void deactivateTool();
 
-    /** @brief Gets the active tool, or null when this view has none (navigation only). */
-    [[nodiscard]] rptr<Tool> tool() const noexcept
+    /**
+     * @brief Gets the active tool, or null when this view has none (navigation only).
+     *
+     * @return The active tool, or null when this view has none (navigation only).
+     */
+    rptr<Tool> tool() const noexcept
     {
         return tool_;
     }
@@ -152,8 +156,12 @@ class VN_GRAPHICS_API InputRouter {
      */
     void cancelGesture(Tool::CancelReason reason = Tool::CancelReason::FocusLost);
 
-    /** @brief Gets whether a tool gesture is in flight (captured, or armed as a click). */
-    [[nodiscard]] bool isGestureRunning() const noexcept
+    /**
+     * @brief Gets whether a tool gesture is in flight (captured, or armed as a click).
+     *
+     * @return True when a tool gesture is in flight (captured, or armed as a click).
+     */
+    bool isGestureRunning() const noexcept
     {
         return toolButton() != vn::windowing::MouseButton::None;
     }
@@ -202,16 +210,16 @@ class VN_GRAPHICS_API InputRouter {
     static constexpr std::size_t kButtonSlots = static_cast<std::size_t>(vn::windowing::MouseButton::XButton2) + 1u;
 
     /** @brief Gets the owner recorded for @p button (a button the pointer is not holding answers `Up`). */
-    [[nodiscard]] ButtonOwner owner(vn::windowing::MouseButton button) const noexcept;
+    ButtonOwner owner(vn::windowing::MouseButton button) const noexcept;
 
     /** @brief Records @p owner for @p button. */
     void setOwner(vn::windowing::MouseButton button, ButtonOwner owner) noexcept;
 
     /** @brief Gets the button the tool's gesture runs on, or `MouseButton::None` when it holds no gesture. */
-    [[nodiscard]] vn::windowing::MouseButton toolButton() const noexcept;
+    vn::windowing::MouseButton toolButton() const noexcept;
 
     /** @brief Gets whether any button is held down, whoever owns it. */
-    [[nodiscard]] bool anyButtonDown() const noexcept;
+    bool anyButtonDown() const noexcept;
 
     /** @brief Arbitrates a press: the tool first (its claim decides), then the fallback manipulator. */
     void onPress(const vn::windowing::MouseEvent& event);
@@ -232,7 +240,7 @@ class VN_GRAPHICS_API InputRouter {
     void abandonPending(const vn::windowing::MouseEvent& event);
 
     /** @brief Gets whether (@p x, @p y) lies beyond #kClickSlopPixels from the press that armed the tool's gesture. */
-    [[nodiscard]] bool beyondSlop(double x, double y) const noexcept;
+    bool beyondSlop(double x, double y) const noexcept;
 
     /// The manipulator navigation's presses go to; borrowed, and it may be null (see N3).
     rptr<CameraManipulator> manipulator_ = nullptr;

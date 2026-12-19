@@ -81,14 +81,14 @@ class VN_PROGRESS_API ProgressRange {
      *
      * @return true if it is attached to an indicator and not yet completed.
      */
-    [[nodiscard]] bool isActive() const noexcept;
+    bool isActive() const noexcept;
 
     /**
      * @brief Returns whether the user requested a break.
      *
      * @return true if the operation should stop.
      */
-    [[nodiscard]] bool isCancelled() const;
+    bool isCancelled() const;
 
     /**
      * @brief Reports the portion and leaves the range empty.

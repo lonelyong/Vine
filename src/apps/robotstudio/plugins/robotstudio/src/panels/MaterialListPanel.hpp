@@ -168,10 +168,10 @@ class MaterialListPanel final : public PanelBase {
     void updateFormState();
 
     /// The library entry naming one material, or null.
-    [[nodiscard]] const vn::robotics::workcell::DeviceMaterial* selectedMaterial();
+    const vn::robotics::workcell::DeviceMaterial* selectedMaterial();
 
     /// Whether the selected entry states a base colour the four fields can carry.
-    [[nodiscard]] bool selectedIsColor();
+    bool selectedIsColor();
 
     /**
      * @brief The arguments Add and Apply share: a name (Add only) and the four channel fields.
@@ -180,7 +180,7 @@ class MaterialListPanel final : public PanelBase {
      * @param adding true for Add (the name is the new entry's), false for Apply (the name is the edited entry's).
      * @return The command arguments.
      */
-    [[nodiscard]] vn::appfw::CommandArguments colorArguments(const QString& name, bool adding) const;
+    vn::appfw::CommandArguments colorArguments(const QString& name, bool adding) const;
 
     /// The context menu: the same two edits, acting on the row under the cursor.
     void showContextMenu(const QPoint& position);

@@ -156,7 +156,7 @@ class VN_MESHIO_API MeshLoader {
      *
      * @return The options this loader was constructed with.
      */
-    [[nodiscard]] const Options& options() const noexcept;
+    const Options& options() const noexcept;
 
     /**
      * @brief Drops every cached mesh and model.

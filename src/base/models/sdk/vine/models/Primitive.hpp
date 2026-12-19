@@ -52,7 +52,7 @@ class VN_MODELS_API Primitive : public Shape {
      *
      * @return The bounds; multiply by the node transform for a world box.
      */
-    [[nodiscard]] virtual vn::geom::spatial::Aabbf bounds() const = 0;
+    virtual vn::geom::spatial::Aabbf bounds() const = 0;
 };
 
 VN_MODELS_NS_END

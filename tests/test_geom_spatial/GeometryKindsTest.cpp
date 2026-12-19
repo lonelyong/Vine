@@ -217,7 +217,7 @@ struct OffsetStub : vn::geom::spatial::OffsetCurved {
     using Base = vn::geom::spatial::OffsetCurved;
     using Base::Base;
 
-    [[nodiscard]] Base::Vector secondDerivative(double) const override
+    Base::Vector secondDerivative(double) const override
     {
         return Base::Vector(0.0, 0.0, 0.0);
     }

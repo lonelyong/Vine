@@ -73,7 +73,7 @@ class OffsetCurve : public Curve<T> {
      *
      * @return The basis' `firstParameter()`.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return basis_curve != nullptr ? basis_curve->firstParameter() : T(0);
     }
@@ -83,7 +83,7 @@ class OffsetCurve : public Curve<T> {
      *
      * @return The basis' `lastParameter()`, or 0 without a basis.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return basis_curve != nullptr ? basis_curve->lastParameter() : T(0);
     }
@@ -93,7 +93,7 @@ class OffsetCurve : public Curve<T> {
      *
      * @return The basis' `isClosed()`; false without a basis.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         return basis_curve != nullptr && basis_curve->isClosed();
     }
@@ -103,7 +103,7 @@ class OffsetCurve : public Curve<T> {
      *
      * @return The basis' `isPeriodic()`; false without a basis.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return basis_curve != nullptr && basis_curve->isPeriodic();
     }
@@ -113,7 +113,7 @@ class OffsetCurve : public Curve<T> {
      *
      * @return The basis period when `isPeriodic()`, otherwise 0.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return isPeriodic() ? basis_curve->period() : T(0);
     }
@@ -128,7 +128,7 @@ class OffsetCurve : public Curve<T> {
      *
      * @return The basis' `continuity()`; `C0` without a basis, since nothing is known to be smoother.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return basis_curve != nullptr ? basis_curve->continuity() : Continuity::C0;
     }
@@ -140,7 +140,7 @@ class OffsetCurve : public Curve<T> {
      * @return The basis' `reversedParameter(u)`; @p u unchanged without a basis, which is the one map that is an
      *         involution and needs no curve at all.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return basis_curve != nullptr ? basis_curve->reversedParameter(u) : u;
     }
@@ -156,7 +156,7 @@ class OffsetCurve : public Curve<T> {
      * @return True when the basis is present and valid, the reference direction is non-zero, and the basis reports
      *         `maxDerivativeOrder() >= 3`.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return basis_curve != nullptr && basis_curve->isValid()
             && reference_direction.length() > vn::math::EPS<T>() && basis_curve->maxDerivativeOrder() >= 3;
@@ -176,7 +176,7 @@ class OffsetCurve : public Curve<T> {
      * @return The point at distance `offset` from the basis, on the side the reference direction selects; the origin
      *         without a basis.
      */
-    [[nodiscard]] Point evaluate(T u) const override
+    Point evaluate(T u) const override
     {
         if (basis_curve == nullptr) {
             return Point();
@@ -199,7 +199,7 @@ class OffsetCurve : public Curve<T> {
      * @param u Parameter in the basis curve's units.
      * @return The velocity vector of the offset curve at @p u; the zero vector without a basis.
      */
-    [[nodiscard]] Vector derivative(T u) const override
+    Vector derivative(T u) const override
     {
         if (basis_curve == nullptr) {
             return Vector(T(0), T(0), T(0));
@@ -233,7 +233,7 @@ class OffsetCurve : public Curve<T> {
      * @return The acceleration vector of the offset at @p u; the zero vector without a basis or when the basis cannot
      *         answer a third derivative.
      */
-    [[nodiscard]] Vector secondDerivative(T u) const override
+    Vector secondDerivative(T u) const override
     {
         if (basis_curve == nullptr || basis_curve->maxDerivativeOrder() < 3) {
             return Vector(T(0), T(0), T(0));
@@ -274,7 +274,7 @@ class OffsetCurve : public Curve<T> {
      *
      * @return `min(2, basis.maxDerivativeOrder() - 1)`; 2 without a basis.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         if (basis_curve == nullptr) {
             return 2;
@@ -291,7 +291,7 @@ class OffsetCurve : public Curve<T> {
      * @param order Derivative order, at least 1.
      * @return The derivative when `1 <= order <= maxDerivativeOrder()`, otherwise `std::nullopt`.
      */
-    [[nodiscard]] std::optional<Vector> derivativeAt(T u, int order) const override
+    std::optional<Vector> derivativeAt(T u, int order) const override
     {
         if (order < 1 || order > maxDerivativeOrder()) {
             return std::nullopt;
@@ -307,7 +307,7 @@ class OffsetCurve : public Curve<T> {
      * @param u Parameter in the basis curve's units.
      * @return `normalize(reference_direction x tangent(u))`, or a zero vector at a singular point.
      */
-    [[nodiscard]] Vector offsetDirection(T u) const
+    Vector offsetDirection(T u) const
     {
         const Vector normal = reference_direction.cross(basis_curve->derivative(u));
         const T      length = normal.length();

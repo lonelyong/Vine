@@ -1040,13 +1040,13 @@ class ProgressTrace {
     }
 
     /// The run's cancellation source.
-    [[nodiscard]] std::stop_source& source() noexcept
+    std::stop_source& source() noexcept
     {
         return source_;
     }
 
     /// The positions announced by the callback, in order.
-    [[nodiscard]] const std::vector<double>& positions() const noexcept
+    const std::vector<double>& positions() const noexcept
     {
         return positions_;
     }

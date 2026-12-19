@@ -40,7 +40,7 @@ class VN_MODELS_API Cylinder final : public Primitive {
      * @brief Returns the radius.
      * @return The radius.
      */
-    [[nodiscard]] float radius() const noexcept
+    float radius() const noexcept
     {
         return radius_;
     }
@@ -49,7 +49,7 @@ class VN_MODELS_API Cylinder final : public Primitive {
      * @brief Returns the full height.
      * @return The full height.
      */
-    [[nodiscard]] float height() const noexcept
+    float height() const noexcept
     {
         return height_;
     }
@@ -76,7 +76,7 @@ class VN_MODELS_API Cylinder final : public Primitive {
      * @brief Returns the analytic solid this cylinder describes.
      * @return The cylinder solid with the stored radius and half height.
      */
-    [[nodiscard]] vn::geom::spatial::CylinderSolidf solid() const noexcept
+    vn::geom::spatial::CylinderSolidf solid() const noexcept
     {
         return vn::geom::spatial::CylinderSolidf{ radius_, height_ * 0.5f };
     }
@@ -85,7 +85,7 @@ class VN_MODELS_API Cylinder final : public Primitive {
      * @brief Returns whether the radius and height are positive.
      * @return `true` when the cylinder can be queried.
      */
-    [[nodiscard]] bool isValid() const override;
+    bool isValid() const override;
 
     /**
      * @brief Returns whether the cylinder encloses a volume larger than @p eps in every characteristic size.
@@ -93,13 +93,13 @@ class VN_MODELS_API Cylinder final : public Primitive {
      * @param eps Numerical tolerance a dimension must exceed.
      * @return `true` when the cylinder encloses a volume by that measure.
      */
-    [[nodiscard]] bool hasVolume(double eps = kVolumeEpsilon) const override;
+    bool hasVolume(double eps = kVolumeEpsilon) const override;
 
     /**
      * @brief Returns the axis-aligned bounds of the cylinder in its local space.
      * @return The box of the full diameter around the axis.
      */
-    [[nodiscard]] vn::geom::spatial::Aabbf bounds() const override;
+    vn::geom::spatial::Aabbf bounds() const override;
 
   private:
     /// Radius; 1 for the unit cylinder.

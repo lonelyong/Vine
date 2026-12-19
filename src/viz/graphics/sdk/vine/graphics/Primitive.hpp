@@ -78,7 +78,7 @@ struct VN_GRAPHICS_API Primitive {
     /** @brief Gets whether this draw has an instance stream.
      * @return true when the slice holds at least one whole instance matrix.
      */
-    [[nodiscard]] bool hasInstances() const noexcept
+    bool hasInstances() const noexcept
     {
         return instanceCapacity() != 0u;
     }
@@ -86,7 +86,7 @@ struct VN_GRAPHICS_API Primitive {
     /** @brief Gets how many instances the slice holds (its capacity).
      * @return Number of whole 16-scalar matrices.
      */
-    [[nodiscard]] std::size_t instanceCapacity() const noexcept
+    std::size_t instanceCapacity() const noexcept
     {
         return instance_transforms.size() / kInstanceMatrixScalars;
     }
@@ -94,7 +94,7 @@ struct VN_GRAPHICS_API Primitive {
     /** @brief Gets the first instance this draw reads (the slice's first scalar / 16).
      * @return The draw's firstInstance, or 0 when there is no stream.
      */
-    [[nodiscard]] std::size_t firstInstance() const noexcept
+    std::size_t firstInstance() const noexcept
     {
         return instance_transforms.values != nullptr ? instance_transforms.begin() / kInstanceMatrixScalars : 0u;
     }
@@ -107,7 +107,7 @@ struct VN_GRAPHICS_API Primitive {
      *
      * @return Instances drawn by this primitive.
      */
-    [[nodiscard]] std::size_t instanceCount() const noexcept
+    std::size_t instanceCount() const noexcept
     {
         const std::size_t capacity = instanceCapacity();
         return instance_count.has_value() ? std::min(*instance_count, capacity) : capacity;
@@ -164,7 +164,7 @@ struct VN_GRAPHICS_API Primitive {
      * @param instance Index in [0, instanceCapacity()).
      * @return The matrix, or nullopt when the index is outside the slice.
      */
-    [[nodiscard]] std::optional<vn::math::Mat4d> instanceMatrix(std::size_t instance) const
+    std::optional<vn::math::Mat4d> instanceMatrix(std::size_t instance) const
     {
         if (instance >= instanceCapacity()) {
             return std::nullopt;
@@ -187,7 +187,7 @@ struct VN_GRAPHICS_API Primitive {
     /** @brief Gets whether this draw is indexed.
      * @return true when it reads indices (a non-empty index buffer).
      */
-    [[nodiscard]] bool isIndexed() const noexcept
+    bool isIndexed() const noexcept
     {
         return !indices.empty();
     }
@@ -195,7 +195,7 @@ struct VN_GRAPHICS_API Primitive {
     /** @brief Gets how many indices this draw reads (0 for a non-indexed draw).
      * @return The resolved span length, following a growing buffer when `count` is 0.
      */
-    [[nodiscard]] std::size_t indexCount() const noexcept
+    std::size_t indexCount() const noexcept
     {
         return indices.size();
     }

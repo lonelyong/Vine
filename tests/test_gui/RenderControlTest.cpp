@@ -62,7 +62,7 @@ class StubBackend : public vn::graphics::RenderBackend {
             ++handle_calls;
         }
 
-        [[nodiscard]] vn::windowing::NativeWindowHandle nativeHandle() const override
+        vn::windowing::NativeWindowHandle nativeHandle() const override
         {
             return last_handle;
         }
@@ -110,7 +110,7 @@ class StubBackend : public vn::graphics::RenderBackend {
      * @brief Whether this device is up (see RenderDevice::initialized): the CONTROL is its creator, so the attach asks - the engine, which only borrows it,
      *   never brings it up.
      */
-    [[nodiscard]] bool initialized() const noexcept override
+    bool initialized() const noexcept override
     {
         return up;
     }
@@ -125,7 +125,7 @@ class StubBackend : public vn::graphics::RenderBackend {
      * - Everything else keeps the base answer: these cases are about a control's chain switches, not about what a
      *   device can do.
      */
-    [[nodiscard]] vn::graphics::Capabilities capabilities() const noexcept override
+    vn::graphics::Capabilities capabilities() const noexcept override
     {
         vn::graphics::Capabilities capabilities;
         capabilities.limits.max_samples           = 4;
@@ -153,7 +153,7 @@ class StubBackend : public vn::graphics::RenderBackend {
     void setRenderTarget(vn::graphics::RenderTarget*) override
     {}
 
-    [[nodiscard]] vn::graphics::RenderFrameExecutor& executor() override
+    vn::graphics::RenderFrameExecutor& executor() override
     {
         return *this;
     }

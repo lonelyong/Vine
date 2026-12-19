@@ -80,7 +80,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return `poles.size() - 1`, or -1 when the curve has no poles.
      */
-    [[nodiscard]] int degree() const
+    int degree() const
     {
         return static_cast<int>(poles.size()) - 1;
     }
@@ -90,7 +90,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return True when `weights` is non-empty.
      */
-    [[nodiscard]] bool isRational() const
+    bool isRational() const
     {
         return !weights.empty();
     }
@@ -104,7 +104,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return True when there are at least two poles and the weights are either empty or one positive weight per pole.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         if (poles.size() < 2) {
             return false;
@@ -136,7 +136,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return True when the two end poles are closer than the floating-point epsilon.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         return poles.size() >= 2 && (poles.front() - poles.back()).length() <= vn::math::EPS<T>();
     }
@@ -146,7 +146,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return 0.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return T(0);
     }
@@ -156,7 +156,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return 1.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return T(1);
     }
@@ -166,7 +166,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return false;
     }
@@ -176,7 +176,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return Always 0.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return T(0);
     }
@@ -186,7 +186,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }
@@ -197,7 +197,7 @@ class BezierCurve : public BoundedCurve<T> {
      * @param u Parameter in `[0, 1]`.
      * @return `1 - u`.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return T(1) - u;
     }
@@ -216,7 +216,7 @@ class BezierCurve : public BoundedCurve<T> {
      * @param u Parameter in `[0, 1]` for the curve itself; any value for its polynomial extension.
      * @return The point on the curve; the origin when the curve has no poles at all.
      */
-    [[nodiscard]] Point evaluate(T u) const override
+    Point evaluate(T u) const override
     {
         if (!isValid()) {
             return poles.empty() ? Point() : poles.front();
@@ -240,7 +240,7 @@ class BezierCurve : public BoundedCurve<T> {
      * @param u Parameter in `[0, 1]`.
      * @return The velocity vector at @p u; the zero vector for an unusable curve.
      */
-    [[nodiscard]] Vector derivative(T u) const override
+    Vector derivative(T u) const override
     {
         if (!isValid()) {
             return Vector(T(0), T(0), T(0));
@@ -267,7 +267,7 @@ class BezierCurve : public BoundedCurve<T> {
      * @param u Parameter in `[0, 1]`.
      * @return The acceleration vector at @p u; the zero vector for an unusable curve.
      */
-    [[nodiscard]] Vector secondDerivative(T u) const override
+    Vector secondDerivative(T u) const override
     {
         if (!isValid()) {
             return Vector(T(0), T(0), T(0));
@@ -303,7 +303,7 @@ class BezierCurve : public BoundedCurve<T> {
      * @param u Parameter in `[0, 1]`.
      * @return The jerk vector at @p u; the zero vector for an unusable curve.
      */
-    [[nodiscard]] Vector thirdDerivative(T u) const
+    Vector thirdDerivative(T u) const
     {
         if (!isValid()) {
             return Vector(T(0), T(0), T(0));
@@ -335,7 +335,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return 3.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         return 3;
     }
@@ -347,7 +347,7 @@ class BezierCurve : public BoundedCurve<T> {
      * @param order Derivative order, at least 1.
      * @return The derivative, or `std::nullopt` outside `[1, 3]`.
      */
-    [[nodiscard]] std::optional<Vector> derivativeAt(T u, int order) const override
+    std::optional<Vector> derivativeAt(T u, int order) const override
     {
         if (order == 3) {
             return thirdDerivative(u);
@@ -366,17 +366,17 @@ class BezierCurve : public BoundedCurve<T> {
         T z{ T(0) };
         T w{ T(0) };
 
-        [[nodiscard]] Homogeneous operator+(const Homogeneous& right) const
+        Homogeneous operator+(const Homogeneous& right) const
         {
             return { x + right.x, y + right.y, z + right.z, w + right.w };
         }
 
-        [[nodiscard]] Homogeneous operator-(const Homogeneous& right) const
+        Homogeneous operator-(const Homogeneous& right) const
         {
             return { x - right.x, y - right.y, z - right.z, w - right.w };
         }
 
-        [[nodiscard]] Homogeneous operator*(T scale) const
+        Homogeneous operator*(T scale) const
         {
             return { x * scale, y * scale, z * scale, w * scale };
         }
@@ -390,7 +390,7 @@ class BezierCurve : public BoundedCurve<T> {
      *
      * @return One homogeneous pole per pole.
      */
-    [[nodiscard]] std::vector<Homogeneous> homogeneousPoles() const
+    std::vector<Homogeneous> homogeneousPoles() const
     {
         std::vector<Homogeneous> homogeneous;
         homogeneous.reserve(poles.size());
@@ -413,7 +413,7 @@ class BezierCurve : public BoundedCurve<T> {
      * @param value Homogeneous value from a de Casteljau pass.
      * @return The point `(x, y, z) / w`, or `(x, y, z)` when `w` is at the floating-point epsilon.
      */
-    [[nodiscard]] static Point homogeneousToPoint(const Homogeneous& value)
+    static Point homogeneousToPoint(const Homogeneous& value)
     {
         if (std::abs(value.w) <= vn::math::EPS<T>()) {
             return Point(value.x, value.y, value.z);
@@ -429,7 +429,7 @@ class BezierCurve : public BoundedCurve<T> {
      * @param velocity Its first derivative `(A', w')` at the same parameter.
      * @return The velocity vector; the zero vector when the weight vanished.
      */
-    [[nodiscard]] static Vector quotientDerivative(const Homogeneous& value, const Homogeneous& velocity)
+    static Vector quotientDerivative(const Homogeneous& value, const Homogeneous& velocity)
     {
         if (std::abs(value.w) <= vn::math::EPS<T>()) {
             return Vector(T(0), T(0), T(0));
@@ -448,7 +448,7 @@ class BezierCurve : public BoundedCurve<T> {
      * @param acceleration Its second derivative `(A'', w'')` at the same parameter.
      * @return The acceleration vector; the zero vector when the weight vanished.
      */
-    [[nodiscard]] static Vector quotientSecondDerivative(const Homogeneous& value, const Homogeneous& velocity,
+    static Vector quotientSecondDerivative(const Homogeneous& value, const Homogeneous& velocity,
                                                          const Homogeneous& acceleration)
     {
         if (std::abs(value.w) <= vn::math::EPS<T>()) {
@@ -471,7 +471,7 @@ class BezierCurve : public BoundedCurve<T> {
      * @param jerk         Its third derivative `(A''', w''')` at the same parameter.
      * @return The jerk vector; the zero vector when the weight vanished.
      */
-    [[nodiscard]] static Vector quotientThirdDerivative(const Homogeneous& value, const Homogeneous& velocity,
+    static Vector quotientThirdDerivative(const Homogeneous& value, const Homogeneous& velocity,
                                                         const Homogeneous& acceleration, const Homogeneous& jerk)
     {
         if (std::abs(value.w) <= vn::math::EPS<T>()) {

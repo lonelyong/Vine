@@ -70,7 +70,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      * @param u Hyperbolic angle; `0` is the vertex closest to the centre.
      * @return The point on the branch; `center` when the frame has no usable direction.
      */
-    [[nodiscard]] Point pointAt(T u) const
+    Point pointAt(T u) const
     {
         const Vector y_axis = yAxis();
         return center + x_direction * (major_radius * std::cosh(u)) + y_axis * (minor_radius * std::sinh(u));
@@ -82,7 +82,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      * @param u Hyperbolic angle.
      * @return The point on the branch.
      */
-    [[nodiscard]] Point evaluate(T u) const override
+    Point evaluate(T u) const override
     {
         return pointAt(u);
     }
@@ -97,7 +97,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      * @param u Hyperbolic angle.
      * @return The velocity vector at @p u.
      */
-    [[nodiscard]] Vector derivative(T u) const override
+    Vector derivative(T u) const override
     {
         const Vector y_axis = yAxis();
         return x_direction * (major_radius * std::sinh(u)) + y_axis * (minor_radius * std::cosh(u));
@@ -113,7 +113,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      * @param u Hyperbolic angle.
      * @return The acceleration vector at @p u.
      */
-    [[nodiscard]] Vector secondDerivative(T u) const override
+    Vector secondDerivative(T u) const override
     {
         return pointAt(u) - center;
     }
@@ -127,7 +127,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      * @param u Hyperbolic angle.
      * @return `major_radius * sinh(u) * X + minor_radius * cosh(u) * Y`.
      */
-    [[nodiscard]] Vector thirdDerivative(T u) const
+    Vector thirdDerivative(T u) const
     {
         return derivative(u);
     }
@@ -137,7 +137,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      *
      * @return 3.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         return 3;
     }
@@ -149,7 +149,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      * @param order Derivative order, at least 1.
      * @return The derivative, or `std::nullopt` outside `[1, 3]`.
      */
-    [[nodiscard]] std::optional<Vector> derivativeAt(T u, int order) const override
+    std::optional<Vector> derivativeAt(T u, int order) const override
     {
         if (order == 3) {
             return thirdDerivative(u);
@@ -163,7 +163,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      *
      * @return Negative infinity.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return -std::numeric_limits<T>::infinity();
     }
@@ -173,7 +173,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      *
      * @return Positive infinity.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return std::numeric_limits<T>::infinity();
     }
@@ -183,7 +183,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      *
      * @return false always.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         return false;
     }
@@ -193,7 +193,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      *
      * @return false always.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return false;
     }
@@ -203,7 +203,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      *
      * @return 0.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return T(0);
     }
@@ -213,7 +213,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      *
      * @return True when both semi-axes and the stored direction are longer than the floating-point epsilon.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return major_radius > vn::math::EPS<T>() && minor_radius > vn::math::EPS<T>()
             && x_direction.length() > vn::math::EPS<T>();
@@ -229,7 +229,7 @@ class HyperbolaCurve : public ConicCurve<T> {
      * @param u Hyperbolic angle.
      * @return `-u`.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return -u;
     }

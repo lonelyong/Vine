@@ -66,7 +66,6 @@ class WaiterQueue {
      *
      * @return true when the queue is empty.
      */
-    [[nodiscard]]
     bool empty() const noexcept
     {
         return head_ == nullptr;
@@ -77,7 +76,6 @@ class WaiterQueue {
      *
      * @return The head node; must not be called on an empty queue.
      */
-    [[nodiscard]]
     Node* front() const noexcept
     {
         assert(head_ != nullptr);

@@ -47,7 +47,7 @@ class VN_MODELS_API Box final : public Primitive {
      * @brief Returns the extent along X.
      * @return The full extent along X.
      */
-    [[nodiscard]] float width() const noexcept
+    float width() const noexcept
     {
         return width_;
     }
@@ -56,7 +56,7 @@ class VN_MODELS_API Box final : public Primitive {
      * @brief Returns the extent along Y.
      * @return The full extent along Y.
      */
-    [[nodiscard]] float height() const noexcept
+    float height() const noexcept
     {
         return height_;
     }
@@ -65,7 +65,7 @@ class VN_MODELS_API Box final : public Primitive {
      * @brief Returns the extent along Z.
      * @return The full extent along Z.
      */
-    [[nodiscard]] float depth() const noexcept
+    float depth() const noexcept
     {
         return depth_;
     }
@@ -106,7 +106,7 @@ class VN_MODELS_API Box final : public Primitive {
      *
      * @return The box solid with half extents.
      */
-    [[nodiscard]] vn::geom::spatial::BoxSolidf solid() const noexcept
+    vn::geom::spatial::BoxSolidf solid() const noexcept
     {
         return vn::geom::spatial::BoxSolidf{ width_ * 0.5f, height_ * 0.5f, depth_ * 0.5f };
     }
@@ -115,7 +115,7 @@ class VN_MODELS_API Box final : public Primitive {
      * @brief Returns whether every extent is positive.
      * @return `true` when the box can be queried.
      */
-    [[nodiscard]] bool isValid() const override;
+    bool isValid() const override;
 
     /**
      * @brief Returns whether the box encloses a volume larger than @p eps in every characteristic size.
@@ -123,13 +123,13 @@ class VN_MODELS_API Box final : public Primitive {
      * @param eps Numerical tolerance a dimension must exceed.
      * @return `true` when the box encloses a volume by that measure.
      */
-    [[nodiscard]] bool hasVolume(double eps = kVolumeEpsilon) const override;
+    bool hasVolume(double eps = kVolumeEpsilon) const override;
 
     /**
      * @brief Returns the axis-aligned bounds of the box in its local space.
      * @return The box of half extents around the origin.
      */
-    [[nodiscard]] vn::geom::spatial::Aabbf bounds() const override;
+    vn::geom::spatial::Aabbf bounds() const override;
 
   private:
     /// Extent along X; 1 for the unit box.

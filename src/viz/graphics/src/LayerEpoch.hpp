@@ -34,7 +34,7 @@ inline void announceLayerChange() noexcept
 }
 
 /** @brief Gets the current layer epoch (see g_layer_epoch). */
-[[nodiscard]] inline std::uint64_t layerEpoch() noexcept
+inline std::uint64_t layerEpoch() noexcept
 {
     return g_layer_epoch.load(std::memory_order_relaxed);
 }

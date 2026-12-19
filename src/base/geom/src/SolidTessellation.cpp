@@ -27,7 +27,7 @@ struct TriangleBuilder {
     /**
      * @brief Appends one vertex and returns its index.
      */
-    [[nodiscard]] std::uint32_t vertex(const vn::math::Vector3<T>& position, const vn::math::Vector3<T>& normal)
+    std::uint32_t vertex(const vn::math::Vector3<T>& position, const vn::math::Vector3<T>& normal)
     {
         const auto index = static_cast<std::uint32_t>(positions.size());
         positions.push_back(position);
@@ -57,7 +57,7 @@ struct TriangleBuilder {
     /**
      * @brief Hands the accumulated arrays to the caller.
      */
-    [[nodiscard]] Triangulation<T> finish()
+    Triangulation<T> finish()
     {
         return Triangulation<T>{ std::move(positions), std::move(normals), std::move(indices) };
     }
@@ -247,7 +247,7 @@ void appendCone(TriangleBuilder<T>& out, T base_radius, T half_height, int aroun
 /**
  * @brief Clamps the quality where a value would stop describing a surface.
  */
-[[nodiscard]] TessellationQuality clamped(const TessellationQuality& quality)
+TessellationQuality clamped(const TessellationQuality& quality)
 {
     return TessellationQuality{ quality.around < 3 ? 3 : quality.around, quality.along < 2 ? 2 : quality.along };
 }

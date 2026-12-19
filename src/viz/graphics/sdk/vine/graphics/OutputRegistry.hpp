@@ -38,7 +38,7 @@ class VN_GRAPHICS_API OutputRegistry {
      *
      * @return true when the engine is there and the calls below reach it.
      */
-    [[nodiscard]] bool isValid() const noexcept;
+    bool isValid() const noexcept;
 
     /** @brief Binds a render target to a named output slot until it is replaced or withdrawn.
      *
@@ -52,7 +52,7 @@ class VN_GRAPHICS_API OutputRegistry {
      * @param name Slot name to look up.
      * @return The target published this frame, or the standing binding, or nullptr when nothing serves @p name.
      */
-    [[nodiscard]] rptr<RenderTarget> resolve(const String& name) const;
+    rptr<RenderTarget> resolve(const String& name) const;
 
     /** @brief Removes an output slot (a host binding and this frame's publication alike).
      *
@@ -65,13 +65,13 @@ class VN_GRAPHICS_API OutputRegistry {
      * @param identity Identity a pass declared as its transient (PassDesc::target.name).
      * @return The instance live now, or null when nothing declares that identity yet.
      */
-    [[nodiscard]] rptr<RenderTarget> transientTarget(const String& identity) const;
+    rptr<RenderTarget> transientTarget(const String& identity) const;
 
     /** @brief Gets how many transient targets the current plan hands out.
      *
      * @return The number of DISTINCT live transients (not the frame count).
      */
-    [[nodiscard]] std::size_t transientCount() const noexcept;
+    std::size_t transientCount() const noexcept;
 
   private:
     friend class RenderEngine;

@@ -52,7 +52,7 @@ class ProductInputForm final : public vn::appfw::gui::CommandParameterDialog {
      *
      * @return The scene's objects, or the definition's links in chain order; empty when the target names neither.
      */
-    [[nodiscard]] std::vector<vn::String> objectNames() const override;
+    std::vector<vn::String> objectNames() const override;
 
   private:
     /// What the request resolved; borrowed, and read while the constructor builds the rows.

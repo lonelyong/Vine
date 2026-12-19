@@ -38,29 +38,49 @@ class Handle {
      * @param domain     The content domain the slot belongs to.
      * @return The handle.
      */
-    [[nodiscard]] static constexpr Handle make(std::uint32_t index, std::uint32_t generation, std::uint8_t domain) noexcept
+    static constexpr Handle make(std::uint32_t index, std::uint32_t generation, std::uint8_t domain) noexcept
     {
         return Handle{ (static_cast<std::uint64_t>(generation & kGenerationMax) << 40U) |
                        (static_cast<std::uint64_t>(domain) << 32U) | static_cast<std::uint64_t>(index) };
     }
 
-    /** @brief Gets the slot index. */
-    [[nodiscard]] constexpr std::uint32_t index() const noexcept { return static_cast<std::uint32_t>(bits_ & 0xFFFFFFFFU); }
+    /**
+     * @brief Gets the slot index.
+     *
+     * @return The slot index.
+     */
+    constexpr std::uint32_t index() const noexcept { return static_cast<std::uint32_t>(bits_ & 0xFFFFFFFFU); }
 
-    /** @brief Gets the occupant of the slot; 0 means "null handle". */
-    [[nodiscard]] constexpr std::uint32_t generation() const noexcept
+    /**
+     * @brief Gets the occupant of the slot; 0 means "null handle".
+     *
+     * @return The occupant of the slot; 0 means "null handle".
+     */
+    constexpr std::uint32_t generation() const noexcept
     {
         return static_cast<std::uint32_t>((bits_ >> 40U) & kGenerationMax);
     }
 
-    /** @brief Gets the content domain the slot belongs to. */
-    [[nodiscard]] constexpr std::uint8_t domain() const noexcept { return static_cast<std::uint8_t>((bits_ >> 32U) & 0xFFU); }
+    /**
+     * @brief Gets the content domain the slot belongs to.
+     *
+     * @return The content domain the slot belongs to.
+     */
+    constexpr std::uint8_t domain() const noexcept { return static_cast<std::uint8_t>((bits_ >> 32U) & 0xFFU); }
 
-    /** @brief Returns whether this handle names nothing (generation 0). */
-    [[nodiscard]] constexpr bool isNull() const noexcept { return generation() == 0U; }
+    /**
+     * @brief Returns whether this handle names nothing (generation 0).
+     *
+     * @return True when this handle names nothing (generation 0).
+     */
+    constexpr bool isNull() const noexcept { return generation() == 0U; }
 
-    /** @brief Gets the raw bits: the key to hash by, never a value to interpret. */
-    [[nodiscard]] constexpr std::uint64_t bits() const noexcept { return bits_; }
+    /**
+     * @brief Gets the raw bits: the key to hash by, never a value to interpret.
+     *
+     * @return The raw bits: the key to hash by, never a value to interpret.
+     */
+    constexpr std::uint64_t bits() const noexcept { return bits_; }
 
     friend constexpr bool operator==(const Handle& lhs, const Handle& rhs) noexcept = default;
     friend constexpr bool operator<(const Handle& lhs, const Handle& rhs) noexcept { return lhs.bits_ < rhs.bits_; }
@@ -98,11 +118,19 @@ class Id {
       : handle_(handle)
     {}
 
-    /** @brief Gets the handle this id wraps. */
-    [[nodiscard]] constexpr Handle handle() const noexcept { return handle_; }
+    /**
+     * @brief Gets the handle this id wraps.
+     *
+     * @return The handle this id wraps.
+     */
+    constexpr Handle handle() const noexcept { return handle_; }
 
-    /** @brief Returns whether this id names nothing. */
-    [[nodiscard]] constexpr bool isNull() const noexcept { return handle_.isNull(); }
+    /**
+     * @brief Returns whether this id names nothing.
+     *
+     * @return True when this id names nothing.
+     */
+    constexpr bool isNull() const noexcept { return handle_.isNull(); }
 
     friend constexpr bool operator==(const Id& lhs, const Id& rhs) noexcept = default;
     friend constexpr bool operator<(const Id& lhs, const Id& rhs) noexcept { return lhs.handle_ < rhs.handle_; }
@@ -144,8 +172,12 @@ struct ContentRef {
     Handle        id{};
     std::uint64_t revision{ 0 }; // As wide as every SDK `revision()`: a narrowing key would wrap after 4 billion edits.
 
-    /** @brief Returns whether the ref names nothing (a null id). */
-    [[nodiscard]] bool isNull() const noexcept { return id.isNull(); }
+    /**
+     * @brief Returns whether the ref names nothing (a null id).
+     *
+     * @return True when the ref names nothing (a null id).
+     */
+    bool isNull() const noexcept { return id.isNull(); }
 
     /**
      * @brief Gets the id as one typed kind.
@@ -158,7 +190,7 @@ struct ContentRef {
      * @return The typed id.
      */
     template <class Tag>
-    [[nodiscard]] Id<Tag> as() const noexcept
+    Id<Tag> as() const noexcept
     {
         return Id<Tag>(id);
     }
@@ -181,7 +213,7 @@ struct ContentRef {
  * @return The ref.
  */
 template <class Tag>
-[[nodiscard]] ContentRef contentRefOf(Id<Tag> id, std::uint64_t revision) noexcept
+ContentRef contentRefOf(Id<Tag> id, std::uint64_t revision) noexcept
 {
     return ContentRef{ id.handle(), revision };
 }
@@ -233,7 +265,7 @@ class VN_GRAPHICS_API ContentRegistry {
      *
      * @return The registry; it lives as long as the process.
      */
-    [[nodiscard]] static ContentRegistry& instance() noexcept;
+    static ContentRegistry& instance() noexcept;
 
     /**
      * @brief Allocates an id of one kind.
@@ -242,7 +274,7 @@ class VN_GRAPHICS_API ContentRegistry {
      * @return The id; it is alive until released.
      */
     template <class Tag>
-    [[nodiscard]] Id<Tag> allocate()
+    Id<Tag> allocate()
     {
         return Id<Tag>(allocateHandle());
     }
@@ -264,14 +296,14 @@ class VN_GRAPHICS_API ContentRegistry {
      * @param handle The handle to test.
      * @return true when the slot is still occupied by that exact generation.
      */
-    [[nodiscard]] bool alive(Handle handle) const noexcept;
+    bool alive(Handle handle) const noexcept;
 
     /**
      * @brief Gets how many slots this registry has ever had to allocate (its high-water mark).
      *
      * @return The slot count; it grows when a release left no reusable slot.
      */
-    [[nodiscard]] std::size_t peakObjects() const noexcept;
+    std::size_t peakObjects() const noexcept;
 
   private:
     static constexpr std::uint32_t kNone = 0xFFFFFFFFU;
@@ -283,7 +315,7 @@ class VN_GRAPHICS_API ContentRegistry {
 
     /// Allocates a slot: NOT noexcept, because a registry that must grow may fail to - the content object's
     /// constructor then refuses (`bad_alloc` propagates) instead of the process terminating on its way there.
-    [[nodiscard]] Handle allocateHandle();
+    Handle allocateHandle();
 
     mutable std::mutex mutex_;
     std::vector<Slot>  slots_;
@@ -299,7 +331,7 @@ namespace std
 /** @brief Hashes a handle by its bits: the one value an id is (see Handle::bits). */
 template <>
 struct hash<vn::graphics::Handle> {
-    [[nodiscard]] std::size_t operator()(const vn::graphics::Handle& handle) const noexcept
+    std::size_t operator()(const vn::graphics::Handle& handle) const noexcept
     {
         return std::hash<std::uint64_t>{}(handle.bits());
     }
@@ -308,7 +340,7 @@ struct hash<vn::graphics::Handle> {
 /** @brief Hashes a typed id by the handle it wraps, so a table can be keyed by `NodeId` or `MaterialId`. */
 template <class Tag>
 struct hash<vn::graphics::Id<Tag>> {
-    [[nodiscard]] std::size_t operator()(const vn::graphics::Id<Tag>& id) const noexcept
+    std::size_t operator()(const vn::graphics::Id<Tag>& id) const noexcept
     {
         return std::hash<vn::graphics::Handle>{}(id.handle());
     }
@@ -325,7 +357,7 @@ struct hash<vn::graphics::Id<Tag>> {
  */
 template <>
 struct hash<vn::graphics::ContentRef> {
-    [[nodiscard]] std::size_t operator()(const vn::graphics::ContentRef& ref) const noexcept
+    std::size_t operator()(const vn::graphics::ContentRef& ref) const noexcept
     {
         const std::size_t id = std::hash<vn::graphics::Handle>{}(ref.id);
         return id ^ static_cast<std::size_t>(ref.revision * 0x9E3779B97F4A7C15ULL);

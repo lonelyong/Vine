@@ -76,7 +76,7 @@ class VN_APPFW_API Viewer {
      *
      * @return The pair (the construction value until one was stated).
      */
-    [[nodiscard]] ViewerOptions viewerOptions() const;
+    ViewerOptions viewerOptions() const;
 
     /**
      * @brief Re-assembles the chain for @p recipe: the one allocating verb.
@@ -150,7 +150,7 @@ class VN_APPFW_API Viewer {
      *
      * @return true when this viewer's view presents the area and no host-declared pass does.
      */
-    [[nodiscard]] bool isActive() const;
+    bool isActive() const;
 
     /**
      * @brief Whether this viewer's recipe verbs can act: the area shows this view and the view draws this viewer's chain.
@@ -165,7 +165,7 @@ class VN_APPFW_API Viewer {
      *
      * @return true when the recipe verbs may change the picture.
      */
-    [[nodiscard]] bool ownsPicture() const;
+    bool ownsPicture() const;
 
     /**
      * @brief Claims the area for this viewer's view, if no pass a host declared presents it.

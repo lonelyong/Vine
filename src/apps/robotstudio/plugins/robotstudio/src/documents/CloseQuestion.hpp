@@ -91,7 +91,7 @@ class CloseQuestion {
  *
  * @return The question, borrowed.
  */
-[[nodiscard]] const CloseQuestion& closeQuestion();
+const CloseQuestion& closeQuestion();
 
 /**
  * @brief The product's answer to a window close (a quit): may the application end now?

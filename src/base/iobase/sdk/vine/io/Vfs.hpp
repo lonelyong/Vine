@@ -49,7 +49,7 @@ struct VN_IOBASE_API VfsEntryInfo {
      *
      * @return The name, or an empty path for the virtual root.
      */
-    [[nodiscard]] std::filesystem::path name() const;
+    std::filesystem::path name() const;
 };
 
 /**
@@ -85,14 +85,14 @@ class VN_IOBASE_API VfsEntrySource : public DataSource {
      * @return IoError::Ok while the entry reads cleanly, IoError::IoFailure when the
      *         content could not be decoded or did not check out.
      */
-    [[nodiscard]] virtual IoError error() const override = 0;
+    virtual IoError error() const override = 0;
 
     /**
      * @brief Reports the uncompressed size of the entry.
      *
      * @return The size in bytes.
      */
-    [[nodiscard]] virtual std::uint64_t size() const noexcept override = 0;
+    virtual std::uint64_t size() const noexcept override = 0;
 
     /**
      * @brief Restarts the entry from its first byte.
@@ -114,7 +114,7 @@ class VN_IOBASE_API VfsEntrySource : public DataSource {
      *
      * @return true when the reader can position itself without decompressing.
      */
-    [[nodiscard]] virtual bool seekable() const noexcept = 0;
+    virtual bool seekable() const noexcept = 0;
 
     /**
      * @brief Positions the reader at an absolute offset.
@@ -167,7 +167,7 @@ class VN_IOBASE_API Vfs {
      *
      * @return true when writes, renames and directory changes are refused.
      */
-    [[nodiscard]] virtual bool isReadOnly() const noexcept = 0;
+    virtual bool isReadOnly() const noexcept = 0;
 
     /**
      * @brief Reports type and size of a virtual path.
@@ -461,7 +461,7 @@ class VN_IOBASE_API Vfs {
      * @param path The virtual path to query; empty denotes the root.
      * @return The kind of the path.
      */
-    [[nodiscard]] VfsEntryKind kindOf(const std::filesystem::path& path) const;
+    VfsEntryKind kindOf(const std::filesystem::path& path) const;
 
     /**
      * @brief Moves one entry from another tree into this one, chunk by chunk.
@@ -489,7 +489,7 @@ class VN_IOBASE_API Vfs {
      * @param path The virtual path to check.
      * @return true when path names an existing file, directory or the root.
      */
-    [[nodiscard]] bool exists(const std::filesystem::path& path) const;
+    bool exists(const std::filesystem::path& path) const;
 
     /**
      * @brief Checks whether a virtual path names a file (not a directory).
@@ -497,7 +497,7 @@ class VN_IOBASE_API Vfs {
      * @param path The virtual path to check.
      * @return true when path names an existing file.
      */
-    [[nodiscard]] bool isFile(const std::filesystem::path& path) const;
+    bool isFile(const std::filesystem::path& path) const;
 
     /**
      * @brief Checks whether a virtual path names a directory.
@@ -507,7 +507,7 @@ class VN_IOBASE_API Vfs {
      * @param path The virtual path to check.
      * @return true when path names an existing directory or the root.
      */
-    [[nodiscard]] bool isDirectory(const std::filesystem::path& path) const;
+    bool isDirectory(const std::filesystem::path& path) const;
 };
 
 VN_IO_NS_END

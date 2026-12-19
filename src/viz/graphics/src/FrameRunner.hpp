@@ -138,7 +138,7 @@ class FrameRunner {
      * @return The mode. A runner with no live thread (before start, after `stop`) reports the mode it was built with,
      *         because the mode is what the work MEANS, not which thread happens to be alive.
      */
-    [[nodiscard]] RunnerMode mode() const noexcept;
+    RunnerMode mode() const noexcept;
 
     /**
      * @brief Answers whether the CALLING thread is this runner's frame thread.
@@ -151,7 +151,7 @@ class FrameRunner {
      *
      * @return true when the frame thread is the caller.
      */
-    [[nodiscard]] bool onRunnerThread() const noexcept;
+    bool onRunnerThread() const noexcept;
 
     /** @brief Answers whether a job submitted NOW is handed to the engine thread.
      *
@@ -164,10 +164,10 @@ class FrameRunner {
      *
      * @return true when `submit` hands the job over, false when it runs it on the calling thread.
      */
-    [[nodiscard]] bool accepting() const noexcept;
+    bool accepting() const noexcept;
 
     /** @brief Gets how many jobs have finished (run on the engine thread or inline). */
-    [[nodiscard]] std::uint64_t frames() const;
+    std::uint64_t frames() const;
 
     /** @brief Gets how many jobs threw (counted in `frames()` too: a job that threw still ran).
      *
@@ -175,10 +175,10 @@ class FrameRunner {
      * - A job is not supposed to throw - the engine answers its own frame (see RenderEngine::answerEngineHalf) - so a
      *   number here is a caller's bug that the runner survived rather than a state a host acts on.
      */
-    [[nodiscard]] std::uint64_t failures() const;
+    std::uint64_t failures() const;
 
     /** @brief Whether a job is in flight right now. */
-    [[nodiscard]] bool busy() const;
+    bool busy() const;
 
   private:
     /**

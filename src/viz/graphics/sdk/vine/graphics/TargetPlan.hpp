@@ -77,7 +77,7 @@ struct VN_GRAPHICS_API TargetDesc {
     bool sampled_depth{ false };
 
     /** @brief Compares extent, shape and whether the depth is read. */
-    [[nodiscard]] bool operator==(const TargetDesc& other) const noexcept;
+    bool operator==(const TargetDesc& other) const noexcept;
 };
 
 /** @brief What the backend currently has for a target. */
@@ -107,7 +107,7 @@ struct TargetDecision {
  * @param wanted What this frame wants.
  * @return The action to take, and its reason when it is a repair.
  */
-[[nodiscard]] VN_GRAPHICS_API TargetDecision planTarget(const TargetInstance& current, const TargetDesc& wanted) noexcept;
+VN_GRAPHICS_API TargetDecision planTarget(const TargetInstance& current, const TargetDesc& wanted) noexcept;
 
 /** @brief The depth facts a target's plan is derived from. */
 struct DepthFacts {
@@ -135,6 +135,6 @@ struct DepthPlan {
  *         lender's depth and must never clear it); an own depth is sampleable only while promotion
  *         survives - any depth-preserving pass revokes it.
  */
-[[nodiscard]] VN_GRAPHICS_API DepthPlan depthPlan(const DepthFacts& facts) noexcept;
+VN_GRAPHICS_API DepthPlan depthPlan(const DepthFacts& facts) noexcept;
 
 VN_GRAPHICS_NS_END

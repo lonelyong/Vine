@@ -112,7 +112,7 @@ class LineCurve : public Curve<T>
      * @param t Multiple of `direction` from `origin`; negative values go backwards.
      * @return `origin + direction * t`.
      */
-    [[nodiscard]] constexpr math::Point3<T> pointAt(T t) const
+    constexpr math::Point3<T> pointAt(T t) const
     {
         return origin + direction * t;
     }
@@ -123,7 +123,7 @@ class LineCurve : public Curve<T>
      * @param u Multiple of `direction` from `origin`.
      * @return `origin + direction * u`.
      */
-    [[nodiscard]] math::Point3<T> evaluate(T u) const override
+    math::Point3<T> evaluate(T u) const override
     {
         return pointAt(u);
     }
@@ -133,7 +133,7 @@ class LineCurve : public Curve<T>
      *
      * @return Negative infinity.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return -std::numeric_limits<T>::infinity();
     }
@@ -143,7 +143,7 @@ class LineCurve : public Curve<T>
      *
      * @return Positive infinity.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return std::numeric_limits<T>::infinity();
     }
@@ -153,7 +153,7 @@ class LineCurve : public Curve<T>
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         return false;
     }
@@ -163,7 +163,7 @@ class LineCurve : public Curve<T>
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return false;
     }
@@ -173,7 +173,7 @@ class LineCurve : public Curve<T>
      *
      * @return Always 0.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return T(0);
     }
@@ -188,7 +188,7 @@ class LineCurve : public Curve<T>
      * @param u Parameter; ignored, the derivative of a line is constant.
      * @return `direction`, unnormalised.
      */
-    [[nodiscard]] math::Vector3<T> derivative(T u) const override
+    math::Vector3<T> derivative(T u) const override
     {
         (void)u;
         return direction;
@@ -200,7 +200,7 @@ class LineCurve : public Curve<T>
      * @param u Parameter; ignored, the second derivative of a line is zero everywhere.
      * @return `Vector3(0, 0, 0)`.
      */
-    [[nodiscard]] math::Vector3<T> secondDerivative(T u) const override
+    math::Vector3<T> secondDerivative(T u) const override
     {
         (void)u;
         return math::Vector3<T>(T(0), T(0), T(0));
@@ -212,7 +212,7 @@ class LineCurve : public Curve<T>
      * @param u Parameter; ignored.
      * @return `Vector3(0, 0, 0)`.
      */
-    [[nodiscard]] math::Vector3<T> thirdDerivative(T u) const
+    math::Vector3<T> thirdDerivative(T u) const
     {
         (void)u;
         return math::Vector3<T>(T(0), T(0), T(0));
@@ -223,7 +223,7 @@ class LineCurve : public Curve<T>
      *
      * @return 3.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         return 3;
     }
@@ -235,7 +235,7 @@ class LineCurve : public Curve<T>
      * @param order Derivative order, at least 1.
      * @return The derivative, or `std::nullopt` outside `[1, 3]`.
      */
-    [[nodiscard]] std::optional<math::Vector3<T>> derivativeAt(T u, int order) const override
+    std::optional<math::Vector3<T>> derivativeAt(T u, int order) const override
     {
         if (order == 3) {
             return thirdDerivative(u);
@@ -249,7 +249,7 @@ class LineCurve : public Curve<T>
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }
@@ -260,7 +260,7 @@ class LineCurve : public Curve<T>
      * @param u Parameter in this line's units.
      * @return `-u`.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return -u;
     }
@@ -274,7 +274,7 @@ class LineCurve : public Curve<T>
      *
      * @return True when `direction` is longer than the floating-point epsilon.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return direction.length() > math::EPS<T>();
     }
@@ -309,7 +309,6 @@ class LineCurve : public Curve<T>
      * @param eps   Numerical tolerance for zero checks.
      * @return Intersection containing flags and the closest-point pair.
      */
-    [[nodiscard]]
     Intersection intersectWith(const LineCurve& other, T eps = math::EPS<T>()) const;
 
     /**
@@ -326,7 +325,6 @@ class LineCurve : public Curve<T>
      * @param pt Point to project.
      * @return Closest point on this line.
      */
-    [[nodiscard]]
     math::Point3<T> closestPoint(const math::Point3<T>& pt) const;
 
   public:

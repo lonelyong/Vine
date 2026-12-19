@@ -39,7 +39,7 @@ class VN_MODELS_API Sphere final : public Primitive {
      * @brief Returns the radius.
      * @return The radius.
      */
-    [[nodiscard]] float radius() const noexcept
+    float radius() const noexcept
     {
         return radius_;
     }
@@ -57,7 +57,7 @@ class VN_MODELS_API Sphere final : public Primitive {
      * @brief Returns the analytic solid this sphere describes.
      * @return The sphere solid with the stored radius.
      */
-    [[nodiscard]] vn::geom::spatial::SphereSolidf solid() const noexcept
+    vn::geom::spatial::SphereSolidf solid() const noexcept
     {
         return vn::geom::spatial::SphereSolidf{ radius_ };
     }
@@ -66,7 +66,7 @@ class VN_MODELS_API Sphere final : public Primitive {
      * @brief Returns whether the radius is positive.
      * @return `true` when the sphere can be queried.
      */
-    [[nodiscard]] bool isValid() const override;
+    bool isValid() const override;
 
     /**
      * @brief Returns whether the sphere encloses a volume larger than @p eps in every characteristic size.
@@ -74,13 +74,13 @@ class VN_MODELS_API Sphere final : public Primitive {
      * @param eps Numerical tolerance a dimension must exceed.
      * @return `true` when the sphere encloses a volume by that measure.
      */
-    [[nodiscard]] bool hasVolume(double eps = kVolumeEpsilon) const override;
+    bool hasVolume(double eps = kVolumeEpsilon) const override;
 
     /**
      * @brief Returns the axis-aligned bounds of the sphere in its local space.
      * @return The cube of side `2 * radius` around the origin.
      */
-    [[nodiscard]] vn::geom::spatial::Aabbf bounds() const override;
+    vn::geom::spatial::Aabbf bounds() const override;
 
   private:
     /// Radius; 1 for the unit sphere.

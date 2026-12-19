@@ -118,7 +118,7 @@ class VN_BACKEND_VK_API ContentDraw final {
         std::size_t represented{ 0 }; ///< Of those, how many the block carries (`packLightBlock`'s count minus the ambient).
 
         /** @brief Answers whether the block leaves an announced light out. */
-        [[nodiscard]] bool dropsAny() const noexcept
+        bool dropsAny() const noexcept
         {
             return represented < announced;
         }
@@ -155,7 +155,7 @@ class VN_BACKEND_VK_API ContentDraw final {
          * @param pass     The pass being recorded (its viewport and depth band are read).
          * @return The scope, with the viewport and the scissor already resolved.
          */
-        [[nodiscard]] static DrawScope forPass(VkCommandBuffer               commands,
+        static DrawScope forPass(VkCommandBuffer               commands,
                                               VkExtent2D                    extent,
                                               const FrameHead&              head,
                                               ShadowSource                  shadow,
@@ -196,7 +196,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      *
      * @return The cumulative count (0 before the first draw).
      */
-    [[nodiscard]] std::uint64_t stateCommands() const noexcept;
+    std::uint64_t stateCommands() const noexcept;
     /**
      * @brief Records one CONTENT draw description's commands into @p commands.
      *

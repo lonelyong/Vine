@@ -116,7 +116,7 @@ struct EngineFrame {
      *
      * @return The device-pixel extent of the frame's area (non-positive when the surface has none).
      */
-    [[nodiscard]] DeviceSize deviceSize() const noexcept
+    DeviceSize deviceSize() const noexcept
     {
         return toDeviceSize(LogicalSize{ width, height }, PixelRatio{ pixel_ratio });
     }

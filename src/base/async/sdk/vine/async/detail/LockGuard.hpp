@@ -85,7 +85,6 @@ class BasicLockGuard
      *
      * @return true while the guard holds a lock.
      */
-    [[nodiscard]]
     bool owns_lock() const noexcept
     {
         return lock_ != nullptr;
@@ -96,7 +95,6 @@ class BasicLockGuard
      *
      * @return true while the guard holds a lock.
      */
-    [[nodiscard]]
     explicit operator bool() const noexcept
     {
         return owns_lock();
@@ -107,7 +105,6 @@ class BasicLockGuard
      *
      * @return The guarded lock, or null.
      */
-    [[nodiscard]]
     Lock* mutex() const noexcept
     {
         return lock_;

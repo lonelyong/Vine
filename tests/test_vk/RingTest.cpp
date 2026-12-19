@@ -118,7 +118,7 @@ void main()
     return target;
 }
 
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -160,7 +160,7 @@ void main()
 /**
  * @brief One frame with one pass clearing @p target and drawing @p commands.
  */
-[[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, std::shared_ptr<const std::vector<DrawItem>> commands)
+FrameDescription drawingFrame(RenderTarget* target, std::shared_ptr<const std::vector<DrawItem>> commands)
 {
     DrawPacket draw;
     draw.kind     = DrawKind::Scene;
@@ -180,7 +180,7 @@ void main()
     return frame;
 }
 
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };

@@ -36,7 +36,7 @@ namespace
  * @param format The texture's pixel format.
  * @return The Vulkan format, or `VK_FORMAT_UNDEFINED`.
  */
-[[nodiscard]] VkFormat formatOf(vn::imaging::PixelFormat format) noexcept
+VkFormat formatOf(vn::imaging::PixelFormat format) noexcept
 {
     using vn::imaging::PixelFormat;
     switch (format) {
@@ -64,19 +64,19 @@ namespace
 }
 
 /** @brief The Vulkan filter for an SDK filter. */
-[[nodiscard]] VkFilter filterOf(vn::graphics::Sampler::Filter filter) noexcept
+VkFilter filterOf(vn::graphics::Sampler::Filter filter) noexcept
 {
     return filter == vn::graphics::Sampler::Filter::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
 }
 
 /** @brief The Vulkan mip mode for an SDK mip mode. */
-[[nodiscard]] VkSamplerMipmapMode mipmapModeOf(vn::graphics::Sampler::MipmapMode mode) noexcept
+VkSamplerMipmapMode mipmapModeOf(vn::graphics::Sampler::MipmapMode mode) noexcept
 {
     return mode == vn::graphics::Sampler::MipmapMode::Nearest ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
 }
 
 /** @brief The Vulkan address mode for an SDK address mode. */
-[[nodiscard]] VkSamplerAddressMode addressModeOf(vn::graphics::Sampler::AddressMode mode) noexcept
+VkSamplerAddressMode addressModeOf(vn::graphics::Sampler::AddressMode mode) noexcept
 {
     using AddressMode = vn::graphics::Sampler::AddressMode;
     switch (mode) {
@@ -90,7 +90,7 @@ namespace
 }
 
 /** @brief The Vulkan border colour for an SDK border colour. */
-[[nodiscard]] VkBorderColor borderColorOf(vn::graphics::Sampler::BorderColor color) noexcept
+VkBorderColor borderColorOf(vn::graphics::Sampler::BorderColor color) noexcept
 {
     using BorderColor = vn::graphics::Sampler::BorderColor;
     switch (color) {
@@ -115,7 +115,7 @@ namespace
  * @param offset The byte offset to round.
  * @return The smallest four-byte multiple that is not below @p offset.
  */
-[[nodiscard]] constexpr VkDeviceSize alignedCopyOffset(const VkDeviceSize offset) noexcept
+constexpr VkDeviceSize alignedCopyOffset(const VkDeviceSize offset) noexcept
 {
     return (offset + 3U) & ~VkDeviceSize{ 3U };
 }
@@ -507,7 +507,7 @@ struct ContentImages::Impl {
      * @param why    Receives the reason on failure, or null.
      * @return The mapped bytes, or null when the mapping failed (the upload is already discarded).
      */
-    [[nodiscard]] std::byte* mapStaging(StagedUpload& staged, const char8_t* what, vn::String* why)
+    std::byte* mapStaging(StagedUpload& staged, const char8_t* what, vn::String* why)
     {
         auto* const mapped = static_cast<std::byte*>(allocator->map(staged.memory));
         if (mapped == nullptr) {
@@ -735,7 +735,7 @@ struct ContentImages::Impl {
     }
 
     /** @brief Gets one stand-in's view, or null before it exists (see StandIn). */
-    [[nodiscard]] VkImageView standInView(const StandInKind kind) const noexcept
+    VkImageView standInView(const StandInKind kind) const noexcept
     {
         const StandIn& stand_in = stand_ins[static_cast<std::size_t>(kind)];
         return stand_in.entry ? stand_in.entry->view : VK_NULL_HANDLE;

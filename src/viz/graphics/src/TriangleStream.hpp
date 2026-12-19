@@ -28,7 +28,6 @@ VN_GRAPHICS_NS_BEGIN
  * @param topology How those corners assemble.
  * @return Triangle count; zero for a topology that draws no triangles.
  */
-[[nodiscard]]
 constexpr std::size_t triangleCountOf(std::size_t corners, Topology topology) noexcept
 {
     switch (topology) {
@@ -86,7 +85,6 @@ class TriangleStream
      *
      * @return Borrowed vertex positions.
      */
-    [[nodiscard]]
     std::span<const vn::math::Vec3f> positions() const noexcept
     {
         return positions_;
@@ -97,7 +95,6 @@ class TriangleStream
      *
      * @return Borrowed corner indices.
      */
-    [[nodiscard]]
     std::span<const std::uint32_t> indices() const noexcept
     {
         return indices_;
@@ -108,7 +105,6 @@ class TriangleStream
      *
      * @return The topology.
      */
-    [[nodiscard]]
     Topology topology() const noexcept
     {
         return topology_;
@@ -119,7 +115,6 @@ class TriangleStream
      *
      * @return Corner count.
      */
-    [[nodiscard]]
     std::size_t cornerCount() const noexcept
     {
         return indices_.empty() ? positions_.size() : indices_.size();
@@ -134,7 +129,6 @@ class TriangleStream
      *
      * @return Triangle count; zero for a topology that draws no triangles.
      */
-    [[nodiscard]]
     std::size_t triangleCount() const noexcept
     {
         return triangleCountOf(cornerCount(), topology_);
@@ -147,7 +141,6 @@ class TriangleStream
      * @param corners  Receives the three vertex indices; untouched when the call fails.
      * @return true when the triangle exists and every corner names a stored position.
      */
-    [[nodiscard]]
     bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& corners) const noexcept
     {
         if (triangle >= triangleCount()) {
@@ -183,7 +176,6 @@ class TriangleStream
      * @param out  Receives the vertex index.
      * @return true when the slot's vertex exists.
      */
-    [[nodiscard]]
     bool resolve(std::size_t slot, std::uint32_t& out) const noexcept
     {
         const std::size_t index = indices_.empty() ? slot : static_cast<std::size_t>(indices_[slot]);
@@ -239,14 +231,12 @@ class DrawTriangleStream {
     ~DrawTriangleStream()                                    = default;
 
     /** @brief Returns whether the draw has position data to read. */
-    [[nodiscard]]
     bool valid() const noexcept
     {
         return !stream_.positions().empty();
     }
 
     /** @brief Returns the draw's stream (empty positions when the draw holds no data). */
-    [[nodiscard]]
     const TriangleStream& stream() const noexcept
     {
         return stream_;

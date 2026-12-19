@@ -184,10 +184,10 @@ class VN_BACKEND_VK_API TargetTable final {
         void release(Target target) noexcept;
 
         /** @brief Gets how many targets this set holds. */
-        [[nodiscard]] std::size_t size() const noexcept;
+        std::size_t size() const noexcept;
 
         /** @brief Answers whether this set holds at least one target. */
-        [[nodiscard]] explicit operator bool() const noexcept;
+        explicit operator bool() const noexcept;
 
       private:
         friend class TargetTable;
@@ -256,7 +256,7 @@ class VN_BACKEND_VK_API TargetTable final {
      * @param target The target's identity.
      * @return The record (shared, so a concurrent release's park keeps it alive), or null when it is not held.
      */
-    [[nodiscard]] std::shared_ptr<TargetObjects> lookup(Target target) const noexcept;
+    std::shared_ptr<TargetObjects> lookup(Target target) const noexcept;
 
     /**
      * @brief Gets what the table has for @p target as a value taken under the map lock (see Peek).
@@ -270,7 +270,7 @@ class VN_BACKEND_VK_API TargetTable final {
      * @param target The target's identity.
      * @return The facts as of now (see Peek).
      */
-    [[nodiscard]] Peek peek(Target target) const;
+    Peek peek(Target target) const;
 
     /**
      * @brief Removes @p target's entry and hands its record to the park.
@@ -304,10 +304,10 @@ class VN_BACKEND_VK_API TargetTable final {
     [[nodiscard]] Claims claim(FrameDriverId driver);
 
     /** @brief Gets which driver holds @p target, or nothing when it is free (a diagnostic view, not a reservation). */
-    [[nodiscard]] std::optional<FrameDriverId> holderOf(Target target) const;
+    std::optional<FrameDriverId> holderOf(Target target) const;
 
     /** @brief Gets the claim books (see Numbers). */
-    [[nodiscard]] Numbers claimNumbers() const noexcept;
+    Numbers claimNumbers() const noexcept;
 
   private:
     friend class Claims;

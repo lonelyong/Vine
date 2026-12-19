@@ -39,7 +39,7 @@ namespace detail
  * @return The Lagrange multiplier `lambda >= 0`.
  */
 template <vn::math::FP T>
-[[nodiscard]] T solidEllipsoidMultiplier(T radius_x, T radius_y, T radius_z, const vn::math::Point3<T>& query, T tolerance)
+T solidEllipsoidMultiplier(T radius_x, T radius_y, T radius_z, const vn::math::Point3<T>& query, T tolerance)
 {
     const T numerator_x = radius_x * query.x;
     const T numerator_y = radius_y * query.y;

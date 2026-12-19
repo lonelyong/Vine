@@ -324,7 +324,7 @@ sptr<T> const_pointer_cast(const sptr<U>& source) noexcept;
 
 ### 9.1 Current Status
 
-Implemented in `src/base/core/sdk/vine/Ptr.hpp` with `tests/test_core/SharedPtrTest.cpp` in `test_core`. The migration is complete: every in-tree shared type uses `make_shared` / `sptr` / `wptr`, the legacy `RefCounted` / `intrusive_ptr` headers and tests are deleted, and the two ABI contracts were bumped for the handle layout and signature change (`VN_RENDER_BACKEND_ABI_VERSION` 32u, `VN_APPFW_PLUGIN_ABI_VERSION` 42u).
+Implemented in `src/base/core/sdk/vine/Ptr.hpp` with `tests/test_core/SharedPtrTest.cpp` in `test_core`. The migration is complete: every in-tree shared type uses `make_shared` / `sptr` / `wptr`, the legacy `RefCounted` / `intrusive_ptr` headers and tests are deleted, and the two ABI contracts were bumped for the handle layout and signature change (`VN_RENDER_BACKEND_ABI_VERSION` 32u, `VN_APPFW_PLUGIN_ABI_VERSION` 42u); the render-backend revision moved to 33u when the mechanical `[[nodiscard]]` markers were removed from the contract declarations.
 
 ### 9.2 Known Gaps and Backlog
 

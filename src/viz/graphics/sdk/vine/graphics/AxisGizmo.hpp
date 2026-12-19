@@ -82,7 +82,7 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
      *
      * @return The style.
      */
-    [[nodiscard]] const AxesStyle& axesStyle() const;
+    const AxesStyle& axesStyle() const;
 
     /** @brief Sets the arrow length in world units.
      *
@@ -153,7 +153,7 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
      *
      * @return The box, in device pixels, top-left origin.
      */
-    [[nodiscard]] Viewport boxViewport() const;
+    Viewport boxViewport() const;
 
     /** @brief Re-anchors the gizmo viewport to the bottom-left corner for a new surface size.
      *

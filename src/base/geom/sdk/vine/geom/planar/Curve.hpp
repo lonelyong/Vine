@@ -51,7 +51,7 @@ class Curve {
      * @param u Parameter in this curve's own units (a distance for a line, an angle for a circle).
      * @return The point on the curve.
      */
-    [[nodiscard]] virtual Point evaluate(T u) const = 0;
+    virtual Point evaluate(T u) const = 0;
 
     /**
      * @brief Returns the first derivative with respect to the parameter, `dP/du`.
@@ -64,7 +64,7 @@ class Curve {
      * @param u Parameter in this curve's own units.
      * @return The velocity vector at @p u; the zero vector at a singular point of the parameterisation.
      */
-    [[nodiscard]] virtual Vector derivative(T u) const = 0;
+    virtual Vector derivative(T u) const = 0;
 
     /**
      * @brief Returns the second derivative with respect to the parameter, `d2P/du2`.
@@ -78,7 +78,7 @@ class Curve {
      * @param u Parameter in this curve's own units.
      * @return The acceleration vector at @p u.
      */
-    [[nodiscard]] virtual Vector secondDerivative(T u) const = 0;
+    virtual Vector secondDerivative(T u) const = 0;
 
     /**
      * @brief Returns the highest derivative order this curve can answer.
@@ -92,7 +92,7 @@ class Curve {
      *
      * @return The highest order `derivativeAt()` answers; 2 unless the type overrides it.
      */
-    [[nodiscard]] virtual int maxDerivativeOrder() const
+    virtual int maxDerivativeOrder() const
     {
         return 2;
     }
@@ -110,7 +110,7 @@ class Curve {
      * @param order Derivative order, at least 1.
      * @return The derivative vector, or `std::nullopt` when @p order is outside `[1, maxDerivativeOrder()]`.
      */
-    [[nodiscard]] virtual std::optional<Vector> derivativeAt(T u, int order) const
+    virtual std::optional<Vector> derivativeAt(T u, int order) const
     {
         if (order == 1) {
             return derivative(u);
@@ -127,14 +127,14 @@ class Curve {
      *
      * @return The lower bound; `-infinity` for an unbounded curve.
      */
-    [[nodiscard]] virtual T firstParameter() const = 0;
+    virtual T firstParameter() const = 0;
 
     /**
      * @brief Returns the last parameter of the natural range.
      *
      * @return The upper bound; `+infinity` for an unbounded curve.
      */
-    [[nodiscard]] virtual T lastParameter() const = 0;
+    virtual T lastParameter() const = 0;
 
     /**
      * @brief Returns whether the curve meets itself at the ends of its range.
@@ -149,21 +149,21 @@ class Curve {
      *
      * @return True when the ends meet and, for a trimmed piece, the range covers the basis' natural range.
      */
-    [[nodiscard]] virtual bool isClosed() const = 0;
+    virtual bool isClosed() const = 0;
 
     /**
      * @brief Returns whether the curve repeats with a period.
      *
      * @return True when `evaluate(u + period()) == evaluate(u)` for every u.
      */
-    [[nodiscard]] virtual bool isPeriodic() const = 0;
+    virtual bool isPeriodic() const = 0;
 
     /**
      * @brief Returns the period, meaningful only when `isPeriodic()` is true.
      *
      * @return The period in this curve's parameter units; 0 for a non-periodic curve.
      */
-    [[nodiscard]] virtual T period() const = 0;
+    virtual T period() const = 0;
 
     /**
      * @brief Returns the smoothness class inside the domain.
@@ -175,7 +175,7 @@ class Curve {
      *
      * @return The curve's continuity.
      */
-    [[nodiscard]] virtual Continuity continuity() const = 0;
+    virtual Continuity continuity() const = 0;
 
     /**
      * @brief Returns whether the curve is at least `C`-continuous of order @p order.
@@ -190,7 +190,7 @@ class Curve {
      * @param order Derivative order being asked about.
      * @return True when every derivative up to @p order is continuous inside the domain.
      */
-    [[nodiscard]] bool isCN(int order) const
+    bool isCN(int order) const
     {
         if (order < 0) {
             return false;
@@ -216,7 +216,7 @@ class Curve {
      *
      * @return True when the curve's stored state can be evaluated.
      */
-    [[nodiscard]] virtual bool isValid() const = 0;
+    virtual bool isValid() const = 0;
 
     /**
      * @brief Returns the parameter that maps to the same point when the curve is walked the other way.
@@ -231,7 +231,7 @@ class Curve {
      * @param u Parameter in this curve's own units.
      * @return The parameter of the same point under the opposite direction.
      */
-    [[nodiscard]] virtual T reversedParameter(T u) const = 0;
+    virtual T reversedParameter(T u) const = 0;
 };
 
 VN_GEOM_PLANAR_NS_END

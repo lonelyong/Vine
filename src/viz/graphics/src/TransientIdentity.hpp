@@ -22,7 +22,7 @@ namespace detail
  * @param right The other declared shape.
  * @return true when both declare the same attachment set.
  */
-[[nodiscard]] inline bool sameTransientShape(const TransientShape& left, const TransientShape& right) noexcept
+inline bool sameTransientShape(const TransientShape& left, const TransientShape& right) noexcept
 {
     return left.colors == right.colors && left.depth == right.depth && left.depth_promotion == right.depth_promotion;
 }
@@ -38,7 +38,7 @@ namespace detail
  * @param right The other declared extent.
  * @return true when both are unset or both state the same width and height.
  */
-[[nodiscard]] inline bool sameTransientExtent(const std::optional<Extent>& left, const std::optional<Extent>& right) noexcept
+inline bool sameTransientExtent(const std::optional<Extent>& left, const std::optional<Extent>& right) noexcept
 {
     if (!left.has_value() || !right.has_value()) {
         return left.has_value() == right.has_value();
@@ -58,7 +58,7 @@ namespace detail
  * @param right The other declaration.
  * @return true when both are transient declarations of one identity, shape and extent.
  */
-[[nodiscard]] inline bool sameTransientTarget(const Target& left, const Target& right) noexcept
+inline bool sameTransientTarget(const Target& left, const Target& right) noexcept
 {
     return left.isTransient() && right.isTransient() && left.name() == right.name() &&
            sameTransientShape(left.shape().value_or(TransientShape{}), right.shape().value_or(TransientShape{})) &&

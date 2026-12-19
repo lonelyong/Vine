@@ -61,7 +61,7 @@ constexpr int kFrames     = 8;
 /**
  * @brief One frame with one pass clearing @p target to @p colour and drawing nothing.
  */
-[[nodiscard]] FrameDescription clearingFrame(RenderTarget* target, const Colorf& colour)
+FrameDescription clearingFrame(RenderTarget* target, const Colorf& colour)
 {
     FrameDescription frame;
     FrameDescription::Pass entry;

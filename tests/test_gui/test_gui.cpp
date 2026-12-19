@@ -14150,7 +14150,7 @@ class RecordingForm final : public guifw::CommandInputForm {
     }
 
     /// Whether the collector asked this form for an answer.
-    [[nodiscard]] bool asked() const
+    bool asked() const
     {
         return asked_;
     }
@@ -14175,7 +14175,7 @@ class NamedObjectsDialog final : public guifw::CommandParameterDialog {
     {}
 
   protected:
-    [[nodiscard]] std::vector<vn::String> objectNames() const override
+    std::vector<vn::String> objectNames() const override
     {
         // 目标说得出哪些名字，行里就只有哪些名字：场景给对象，定义给 link，具体是宿主的事。
         return { vn::String(u8"base"), vn::String(u8"arm") };

@@ -100,7 +100,7 @@ class PublicationStore {
      * @param scene The content the frame is about to draw.
      * @return The publication to draw, or an empty handle when there is none.
      */
-    [[nodiscard]] SceneSnapshotRef publicationFor(const Scene& scene);
+    SceneSnapshotRef publicationFor(const Scene& scene);
 
     /**
      * @brief Gets the source that answers @p snapshot for @p scene, attaching one on first use.
@@ -115,7 +115,7 @@ class PublicationStore {
      * @param snapshot The publication to answer with; an empty handle answers null (nothing to draw).
      * @return The source to bind to, or null when @p snapshot is empty.
      */
-    [[nodiscard]] SnapshotSource* sourceFor(Scene& scene, const SceneSnapshotRef& snapshot);
+    SnapshotSource* sourceFor(Scene& scene, const SceneSnapshotRef& snapshot);
 
     /**
      * @brief Opens @p frame on every source, and drops what this store should not be holding any more.
@@ -132,16 +132,16 @@ class PublicationStore {
 
   public:
     /** @brief Gets how many publications this store holds a source for. */
-    [[nodiscard]] std::size_t publicationCount() const noexcept;
+    std::size_t publicationCount() const noexcept;
 
     /** @brief Gets how many overrides this store holds (see bindSnapshot; one ends with its scene or a withdrawal). */
-    [[nodiscard]] std::size_t bindingCount() const noexcept;
+    std::size_t bindingCount() const noexcept;
 
     /** @brief Gets how many lists the publications' sources answered from their memos (the per-view reuse witness). */
-    [[nodiscard]] std::uint64_t memoHits() const noexcept;
+    std::uint64_t memoHits() const noexcept;
 
     /** @brief Gets how many lists the publications' sources collected (the per-view walk witness). */
-    [[nodiscard]] std::uint64_t memoStores() const noexcept;
+    std::uint64_t memoStores() const noexcept;
 
   private:
     /**
@@ -169,17 +169,17 @@ class PublicationStore {
     /**
      * @brief The source of @p scene's @p snapshot, attaching one when this store has not seen it yet.
      */
-    [[nodiscard]] SnapshotSource* sourceForLocked(Scene& scene, const SceneSnapshotRef& snapshot);
+    SnapshotSource* sourceForLocked(Scene& scene, const SceneSnapshotRef& snapshot);
 
     /**
      * @brief The publication record of the scene @p content has at @p revision, or null.
      */
-    [[nodiscard]] Publication* publicationOfLocked(SceneId content, std::uint64_t revision) noexcept;
+    Publication* publicationOfLocked(SceneId content, std::uint64_t revision) noexcept;
 
     /**
      * @brief The override bound for the scene @p content has, or null.
      */
-    [[nodiscard]] const Binding* bindingOfLocked(SceneId content) const noexcept;
+    const Binding* bindingOfLocked(SceneId content) const noexcept;
 
   private:
     std::vector<Publication> publications_;

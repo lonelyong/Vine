@@ -126,7 +126,7 @@ struct RayBoxInterval {
  * @return `true` when the box lies in front of the origin or around it.
  */
 template <vn::math::FP T>
-[[nodiscard]] bool preparedRayBoxInterval(const PreparedRay<T>& ray,
+bool preparedRayBoxInterval(const PreparedRay<T>& ray,
                                           T                       xmin,
                                           T                       ymin,
                                           T                       zmin,

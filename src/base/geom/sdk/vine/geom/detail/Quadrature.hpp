@@ -43,7 +43,7 @@ VN_GEOM_DETAIL_NS_BEGIN
  */
 template <vn::math::FP T, typename Function>
     requires std::invocable<Function&, T>
-[[nodiscard]] std::optional<T> adaptiveSimpson(Function&& function, T lower, T upper, T tolerance, int max_depth = 20)
+std::optional<T> adaptiveSimpson(Function&& function, T lower, T upper, T tolerance, int max_depth = 20)
 {
     if (!(upper > lower)) {
         return std::nullopt;

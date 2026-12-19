@@ -117,7 +117,7 @@ class PanelBase : public vn::appfw::gui::Control {
      *
      * @return The current robot document, or null.
      */
-    [[nodiscard]] RoboticsDocument* document() const
+    RoboticsDocument* document() const
     {
         return document_;
     }
@@ -128,7 +128,7 @@ class PanelBase : public vn::appfw::gui::Control {
      * @return The view, or null when the document is not presented (no central host, another document shown, or no view
      *         registered for the type).
      */
-    [[nodiscard]] SceneRenderView* view()
+    SceneRenderView* view()
     {
         return resolveView();
     }
@@ -143,7 +143,7 @@ class PanelBase : public vn::appfw::gui::Control {
      *
      * @return The device, or null when the document has none to show.
      */
-    [[nodiscard]] const vn::robotics::workcell::Device* builderDevice();
+    const vn::robotics::workcell::Device* builderDevice();
 
     /**
      * @brief Runs one edit command synchronously with the values a panel's fields carry.
@@ -210,7 +210,7 @@ class PanelBase : public vn::appfw::gui::Control {
      * @param device The device the answer is about.
      * @return The index into `Device::links()`, or `kNoLink`.
      */
-    [[nodiscard]] std::uint32_t builderLink(const vn::robotics::workcell::Device& device);
+    std::uint32_t builderLink(const vn::robotics::workcell::Device& device);
 
   private:
     /**

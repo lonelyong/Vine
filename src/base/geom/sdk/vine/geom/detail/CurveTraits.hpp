@@ -46,7 +46,7 @@ using CurveWindow = std::optional<std::pair<CurveScalar<C>, CurveScalar<C>>>;
  * @tparam T Floating-point scalar.
  */
 template <vn::math::FP T>
-[[nodiscard]] constexpr T resolveTolerance(T tolerance)
+constexpr T resolveTolerance(T tolerance)
 {
     return (tolerance > T(0)) ? tolerance : vn::math::EPS<T>();
 }
@@ -68,7 +68,7 @@ template <vn::math::FP T>
  * @tparam C Concrete curve type.
  */
 template <vn::math::FP T, typename C>
-[[nodiscard]] std::optional<std::pair<T, T>> resolveCurveWindow(const C& curve,
+std::optional<std::pair<T, T>> resolveCurveWindow(const C& curve,
                                                                const std::optional<std::pair<T, T>>& window)
 {
     T first = curve.firstParameter();

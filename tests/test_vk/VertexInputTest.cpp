@@ -38,7 +38,7 @@ namespace
 /**
  * @brief The vertex stage of @p program (the one its text declares its inputs in), or null when it has none.
  */
-[[nodiscard]] const ShaderStage* vertexStageOf(const ShaderProgram& program)
+const ShaderStage* vertexStageOf(const ShaderProgram& program)
 {
     for (const ShaderStage& stage : program.description()->stages()) {
         if (stage.type == ShaderStageType::Vertex) {
@@ -51,7 +51,7 @@ namespace
 /**
  * @brief Compiles @p stage (with @p defines) and answers the locations it declares.
  */
-[[nodiscard]] std::vector<std::uint32_t> declaredBy(const ShaderStage& stage, const std::vector<std::string>& defines = {})
+std::vector<std::uint32_t> declaredBy(const ShaderStage& stage, const std::vector<std::string>& defines = {})
 {
     SpirvModule module;
     vn::String  why;

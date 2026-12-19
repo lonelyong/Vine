@@ -176,7 +176,7 @@ struct Content {
 /**
  * @brief A triangle in clip space, indexed, as the one command of its geometry (z = 0.5: reverse-Z's mid band).
  */
-[[nodiscard]] Content makeContent()
+Content makeContent()
 {
     Content content;
     content.program   = makeProgram();
@@ -210,7 +210,7 @@ struct Content {
 /**
  * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -223,7 +223,7 @@ struct Content {
 /**
  * @brief A scene draw of @p content under @p material (or the default material when null).
  */
-[[nodiscard]] DrawPacket sceneDraw(const Content& content, const sptr<vn::graphics::Material>& material)
+DrawPacket sceneDraw(const Content& content, const sptr<vn::graphics::Material>& material)
 {
     DrawItem command(content.geometry, material, vn::math::Mat4d{});
     command.program             = content.program;
@@ -246,7 +246,7 @@ struct Content {
 /**
  * @brief A scene packet that names no content: the pass still runs and the frame's tail still sweeps.
  */
-[[nodiscard]] DrawPacket emptyDraw()
+DrawPacket emptyDraw()
 {
     DrawPacket draw;
     draw.kind        = DrawKind::Scene;
@@ -258,7 +258,7 @@ struct Content {
 /**
  * @brief A frame with ONE pass that clears @p target and issues @p draw.
  */
-[[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
+FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
 
@@ -280,7 +280,7 @@ struct Content {
 /**
  * @brief The row @p kind of a report's ledger, or nothing when the report keeps no such row.
  */
-[[nodiscard]] std::optional<ResidencyRow> rowOf(const FrameReport& report, ResidencyKind kind)
+std::optional<ResidencyRow> rowOf(const FrameReport& report, ResidencyKind kind)
 {
     if (!report.retention.has_value() || !report.retention->residency.has_value()) {
         return std::nullopt;
@@ -296,7 +296,7 @@ struct Content {
 /**
  * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
  */
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };

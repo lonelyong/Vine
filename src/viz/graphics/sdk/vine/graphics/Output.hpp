@@ -55,7 +55,7 @@ struct VN_GRAPHICS_API Output {
      * @param name The registry key later passes consume the output by, or empty to claim without publishing a key.
      * @return The declaration.
      */
-    [[nodiscard]] static Output wholeTarget(String name)
+    static Output wholeTarget(String name)
     {
         Output output;
         output.kind_ = Kind::WholeTarget;
@@ -73,7 +73,7 @@ struct VN_GRAPHICS_API Output {
      *
      * @return The declaration.
      */
-    [[nodiscard]] static Output wholeTarget()
+    static Output wholeTarget()
     {
         Output output;
         output.kind_ = Kind::WholeTarget;
@@ -90,7 +90,7 @@ struct VN_GRAPHICS_API Output {
      * @param name The registry key later passes consume the output by (must not be empty).
      * @return The declaration, or the default when @p name is empty.
      */
-    [[nodiscard]] static Output nameOnly(String name)
+    static Output nameOnly(String name)
     {
         Output output;
         if (!name.empty()) {
@@ -106,7 +106,7 @@ struct VN_GRAPHICS_API Output {
      * @param image The one image this pass claims; a null image claims nothing, so the result is the default.
      * @return The declaration.
      */
-    [[nodiscard]] static Output oneImage(sptr<ImageRef> image)
+    static Output oneImage(sptr<ImageRef> image)
     {
         Output output;
         if (image != nullptr) {
@@ -123,7 +123,7 @@ struct VN_GRAPHICS_API Output {
      * @param image The one image this pass claims; a null image claims nothing, so the result is the default.
      * @return The declaration.
      */
-    [[nodiscard]] static Output oneImage(String name, sptr<ImageRef> image)
+    static Output oneImage(String name, sptr<ImageRef> image)
     {
         Output output;
         if (image != nullptr) {
@@ -134,20 +134,32 @@ struct VN_GRAPHICS_API Output {
         return output;
     }
 
-    /** @brief Gets which promise this name carries (see Kind). */
-    [[nodiscard]] Kind kind() const noexcept
+    /**
+     * @brief Gets which promise this name carries (see Kind).
+     *
+     * @return Which promise this name carries (see Kind).
+     */
+    Kind kind() const noexcept
     {
         return kind_;
     }
 
-    /** @brief Gets the name later passes consume the output by (empty = this pass publishes nothing). */
-    [[nodiscard]] const String& name() const noexcept
+    /**
+     * @brief Gets the name later passes consume the output by (empty = this pass publishes nothing).
+     *
+     * @return The name later passes consume the output by (empty = this pass publishes nothing).
+     */
+    const String& name() const noexcept
     {
         return name_;
     }
 
-    /** @brief Gets the ONE image this pass promises, or null for none (engaged when kind() is #Kind::Image). */
-    [[nodiscard]] rptr<ImageRef> image() const noexcept
+    /**
+     * @brief Gets the ONE image this pass promises, or null for none (engaged when kind() is #Kind::Image).
+     *
+     * @return The ONE image this pass promises, or null for none (engaged when kind() is #Kind::Image).
+     */
+    rptr<ImageRef> image() const noexcept
     {
         return image_.get();
     }
@@ -158,7 +170,7 @@ struct VN_GRAPHICS_API Output {
      * @return true when name() is not empty (which is not the same question as whether it claims images:
      *         see kind()).
      */
-    [[nodiscard]] bool publishes() const noexcept
+    bool publishes() const noexcept
     {
         return !name_.empty();
     }

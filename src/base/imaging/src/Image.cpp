@@ -180,7 +180,7 @@ struct MipPixelLayout {
 using MipTexel = std::array<float, 4>;
 
 /** @brief The layout facts of one colour format, or channels == 0 for a depth/Unknown format. */
-[[nodiscard]] constexpr MipPixelLayout mipLayoutOf(PixelFormat format) noexcept
+constexpr MipPixelLayout mipLayoutOf(PixelFormat format) noexcept
 {
     switch (format) {
     case PixelFormat::Unknown:
@@ -302,7 +302,7 @@ std::uint16_t floatToHalf(const float value) noexcept
 }
 
 /** @brief Maps a logical channel index to its stored byte order (BGRA swaps red and blue). */
-[[nodiscard]] constexpr int storedChannel(const int channel, const bool bgra) noexcept
+constexpr int storedChannel(const int channel, const bool bgra) noexcept
 {
     if (!bgra || channel >= 3) {
         return channel;

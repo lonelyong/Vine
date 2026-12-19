@@ -304,7 +304,7 @@ class VN_APPFW_API PluginManager {
      *
      * @return The built-in plugin directory.
      */
-    [[nodiscard]] static std::filesystem::path builtInPluginDirectory();
+    static std::filesystem::path builtInPluginDirectory();
 
     /**
      * @brief Sets the product id that names this product's plugin domain.
@@ -325,7 +325,7 @@ class VN_APPFW_API PluginManager {
      *
      * @return The id, borrowed; empty when this process uses only the shared domain.
      */
-    [[nodiscard]] static const String& productId();
+    static const String& productId();
 
     /**
      * @brief Returns this product's plugin directory, or an empty path when no product id is set.
@@ -337,7 +337,7 @@ class VN_APPFW_API PluginManager {
      *
      * @return `<built-in plugin directory>/<product_id>`, or an empty path.
      */
-    [[nodiscard]] static std::filesystem::path productPluginDirectory();
+    static std::filesystem::path productPluginDirectory();
 
     /**
      * @brief Sets the host's skip list: plugin names that must not be loaded.
@@ -366,7 +366,7 @@ class VN_APPFW_API PluginManager {
      *
      * @return The skip list.
      */
-    [[nodiscard]] static const std::vector<String>& skipList();
+    static const std::vector<String>& skipList();
 
     /**
      * @brief Adds a plugin name to the host's skip list.
@@ -392,7 +392,7 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return true if skipped.
      */
-    [[nodiscard]] static bool isSkipped(const String& name);
+    static bool isSkipped(const String& name);
 
     /**
      * @brief Returns the ConfigManager key holding the plugin names the user disabled for EVERY product.
@@ -437,7 +437,7 @@ class VN_APPFW_API PluginManager {
      * @param abi Build description reported by the library's vinePluginAbi().
      * @return true when the manager may read the plugin's metadata.
      */
-    [[nodiscard]] static bool isPluginAbiCompatible(const PluginAbi& abi) noexcept;
+    static bool isPluginAbiCompatible(const PluginAbi& abi) noexcept;
 
 
   public:
@@ -475,7 +475,7 @@ class VN_APPFW_API PluginManager {
      * @return The plugin instance (borrowed: it belongs to its library and lives for the rest of the process), or
      *         nullptr on failure.
      */
-    [[nodiscard]] rptr<Plugin> load(const String& name_or_path);
+    rptr<Plugin> load(const String& name_or_path);
 
     /**
      * @brief Loads every plugin library found in the configured locations.
@@ -600,7 +600,7 @@ class VN_APPFW_API PluginManager {
      * @param entries Plugin entries, as reported by pluginEntries().
      * @return The names of the loaded plugins, in unload order.
      */
-    [[nodiscard]] static std::vector<String> unloadOrder(const std::vector<PluginEntry>& entries);
+    static std::vector<String> unloadOrder(const std::vector<PluginEntry>& entries);
 
   public:
     /**
@@ -609,7 +609,7 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return The plugin instance (borrowed: it belongs to its library), or nullptr if not loaded.
      */
-    [[nodiscard]] rptr<Plugin> plugin(const String& name) const;
+    rptr<Plugin> plugin(const String& name) const;
 
     /**
      * @brief Returns whether a plugin with the given name is loaded.
@@ -617,14 +617,14 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return true if loaded.
      */
-    [[nodiscard]] bool isLoaded(const String& name) const;
+    bool isLoaded(const String& name) const;
 
     /**
      * @brief Returns the number of loaded plugins.
      *
      * @return The plugin count.
      */
-    [[nodiscard]] std::size_t loadedCount() const;
+    std::size_t loadedCount() const;
 
     /**
      * @brief Returns the library file path of the loaded plugin.
@@ -635,7 +635,7 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return The library path, or an empty path if the plugin is unknown.
      */
-    [[nodiscard]] std::filesystem::path libraryPath(const String& name) const;
+    std::filesystem::path libraryPath(const String& name) const;
 
     /**
      * @brief Returns the metadata and runtime state of every discovered plugin.
@@ -652,21 +652,21 @@ class VN_APPFW_API PluginManager {
      *
      * @return The plugin entries.
      */
-    [[nodiscard]] std::vector<PluginEntry> pluginEntries() const;
+    std::vector<PluginEntry> pluginEntries() const;
 
     /**
      * @brief Returns the names of all loaded plugins in load order.
      *
      * @return The plugin names.
      */
-    [[nodiscard]] std::vector<String> loadedNames() const;
+    std::vector<String> loadedNames() const;
 
     /**
      * @brief Returns the instances of all loaded plugins in load order.
      *
      * @return The plugin instances (borrowed: they belong to their libraries).
      */
-    [[nodiscard]] std::vector<rptr<Plugin>> loadedPlugins() const;
+    std::vector<rptr<Plugin>> loadedPlugins() const;
 
     /**
      * @brief Reports the commands registered by the given plugin.
@@ -677,7 +677,7 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return The plugin's command metadata (may be empty).
      */
-    [[nodiscard]] std::vector<CommandInfo> commandInfosForPlugin(const String& name) const;
+    std::vector<CommandInfo> commandInfosForPlugin(const String& name) const;
 
     /**
      * @brief Reports the config items registered by the given plugin.
@@ -688,7 +688,7 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return The plugin's config items (may be empty).
      */
-    [[nodiscard]] std::vector<rptr<const ConfigItem>> configItemsForPlugin(const String& name) const;
+    std::vector<rptr<const ConfigItem>> configItemsForPlugin(const String& name) const;
 
     /**
      * @brief Returns the effective enabled state of a plugin.
@@ -715,7 +715,7 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return true if the plugin may be loaded.
      */
-    [[nodiscard]] bool isPluginEnabled(const String& name) const;
+    bool isPluginEnabled(const String& name) const;
 
     /**
      * @brief Returns the effective enabled state of a plugin that would be loaded from @p library.
@@ -734,7 +734,7 @@ class VN_APPFW_API PluginManager {
      * @param library Library the plugin is loaded from, or an empty path.
      * @return true if the plugin may be loaded.
      */
-    [[nodiscard]] bool isPluginEnabled(const String& name, const std::filesystem::path& library) const;
+    bool isPluginEnabled(const String& name, const std::filesystem::path& library) const;
 
     /**
      * @brief Enables or disables a plugin and persists the user's preference.
@@ -851,7 +851,7 @@ class VN_APPFW_API PluginManager {
      *
      * @return The registrations, in precedence order.
      */
-    [[nodiscard]] std::vector<PluginRegistration> pluginRegistrations() const;
+    std::vector<PluginRegistration> pluginRegistrations() const;
 
   private:
     /**
@@ -867,7 +867,7 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return The library file, or an empty path.
      */
-    [[nodiscard]] std::filesystem::path discoverLibrary(const String& name);
+    std::filesystem::path discoverLibrary(const String& name);
 
     struct Impl;
     std::unique_ptr<Impl> d;

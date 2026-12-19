@@ -92,8 +92,10 @@ class VN_GRAPHICS_API RetirementQueue {
      * - False when the session could not learn how many frames may be in flight. A parking window guess that is too
      *   short destroys an object a submitted command buffer still names, so the honest answer to "we do not know" is
      *   to idle the device (and count it) rather than to park.
+      *
+      * @return True when parking is available; false when parking is disabled because the session could not learn the in-flight count.
      */
-    [[nodiscard]] bool parkingAvailable() const noexcept;
+    bool parkingAvailable() const noexcept;
 
     /** @brief Runs every parked release whose turn has come.
      *
@@ -118,17 +120,34 @@ class VN_GRAPHICS_API RetirementQueue {
      */
     void releaseAll();
 
-    /** @brief Gets the number of command-buffer slots the parking window is derived from. */
-    [[nodiscard]] std::uint32_t slots() const noexcept;
+    /**
+     * @brief Gets the number of command-buffer slots the parking window is derived from.
+     *
+     * @return The number of command-buffer slots the parking window is derived from.
+     */
+    std::uint32_t slots() const noexcept;
 
-    /** @brief Gets the submission a park made right now would be released at. */
-    [[nodiscard]] std::uint64_t retirePoint(const DeviceClock& clock) const noexcept;
+    /**
+     * @brief Gets the submission a park made right now would be released at.
+     *
+     * @param clock Device clock the release point is dated against.
+     * @return The submission sequence at which a park made right now would be released.
+     */
+    std::uint64_t retirePoint(const DeviceClock& clock) const noexcept;
 
-    /** @brief Gets how many objects are parked. */
-    [[nodiscard]] std::size_t pending() const noexcept;
+    /**
+     * @brief Gets how many objects are parked.
+     *
+     * @return The number of parked objects.
+     */
+    std::size_t pending() const noexcept;
 
-    /** @brief Gets how many objects have been released. */
-    [[nodiscard]] std::size_t released() const noexcept;
+    /**
+     * @brief Gets how many objects have been released.
+     *
+     * @return The number of objects released.
+     */
+    std::size_t released() const noexcept;
 
     /** @brief Gets how many counted device waits have been taken.
      *
@@ -137,8 +156,10 @@ class VN_GRAPHICS_API RetirementQueue {
      *   so a frame that raises it is doing the thing the queue was built to prevent.
      * - Host verbs that must stop the device count here too: an unreleasable object (see the file note), and a
      *   readback waiting for the frames in flight - "the host stopped the device" has one number wherever it happened.
+      *
+      * @return The number of counted device waits taken.
      */
-    [[nodiscard]] std::size_t deviceWaits() const noexcept;
+    std::size_t deviceWaits() const noexcept;
 
     /** @brief Records that the device was waited for.
      *

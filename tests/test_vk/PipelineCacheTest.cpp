@@ -67,7 +67,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief A key that names a device this machine is not (the case that must never be trusted).
  */
-[[nodiscard]] PipelineCacheKey foreignKey()
+PipelineCacheKey foreignKey()
 {
     PipelineCacheKey key;
     key.vendor_id      = 0x1234U;
@@ -78,7 +78,7 @@ constexpr int kTargetSize = 64;
     return key;
 }
 
-[[nodiscard]] std::vector<std::byte> someBlob()
+std::vector<std::byte> someBlob()
 {
     std::vector<std::byte> blob(64U, std::byte{ 0x5A });
     return blob;
@@ -112,7 +112,7 @@ struct TempDirectory {
     /**
      * @brief The directory as the SDK spells it (UTF-8 bytes, see DeviceDesc::cache_directory).
      */
-    [[nodiscard]] vn::String asDeviceDesc() const
+    vn::String asDeviceDesc() const
     {
         const std::u8string text = path.u8string();
         return vn::String::fromUtf8(std::string_view(reinterpret_cast<const char*>(text.data()), text.size()));
@@ -127,7 +127,7 @@ struct TempDirectory {
         stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
 
-    [[nodiscard]] bool hasFile() const
+    bool hasFile() const
     {
         std::error_code error;
         return std::filesystem::exists(path / PipelineCacheFile::kFileName, error);
@@ -199,7 +199,7 @@ void main()
 /**
  * @brief One frame that BUILDS A PIPELINE: a cache only becomes non-empty when a pipeline is created.
  */
-[[nodiscard]] FrameDescription pipelineFrame(RenderTarget* target)
+FrameDescription pipelineFrame(RenderTarget* target)
 {
     auto       program  = makeProgram();
     auto       geometry = makeTriangle();
@@ -254,7 +254,7 @@ struct Session {
         return true;
     }
 
-    [[nodiscard]] vn::backend_vk::Device::PipelineCacheReport report() const
+    vn::backend_vk::Device::PipelineCacheReport report() const
     {
         const auto* device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
         return device != nullptr ? device->pipelineCacheReport() : vn::backend_vk::Device::PipelineCacheReport{};

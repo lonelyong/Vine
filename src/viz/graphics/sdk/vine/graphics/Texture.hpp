@@ -99,7 +99,7 @@ class VN_GRAPHICS_API Texture : public Object {
      *
      * @return The texture id; never null for a constructed texture.
      */
-    [[nodiscard]] TextureId id() const noexcept;
+    TextureId id() const noexcept;
 
     /**
      * @brief Gets this texture's identity as `(id, revision)`: the key a residency table uses.
@@ -110,7 +110,7 @@ class VN_GRAPHICS_API Texture : public Object {
      *
      * @return The ref of the values this texture holds now.
      */
-    [[nodiscard]] ContentRef ref() const noexcept;
+    ContentRef ref() const noexcept;
 
   public:
     /**
@@ -119,7 +119,7 @@ class VN_GRAPHICS_API Texture : public Object {
      * @param kind Kind to name.
      * @return The kind's name, or `"Unknown"` for an out-of-range value.
      */
-    [[nodiscard]] static const char* kindName(Kind kind) noexcept;
+    static const char* kindName(Kind kind) noexcept;
 
     /**
      * @brief Gets the kind this texture was described with.
@@ -131,7 +131,7 @@ class VN_GRAPHICS_API Texture : public Object {
      *
      * @return The kind.
      */
-    [[nodiscard]] Kind kind() const noexcept;
+    Kind kind() const noexcept;
 
     /**
      * @brief Gets the width in pixels of every face.
@@ -140,14 +140,14 @@ class VN_GRAPHICS_API Texture : public Object {
      *
      * @return The width in pixels.
      */
-    [[nodiscard]] int width() const noexcept;
+    int width() const noexcept;
 
     /**
      * @brief Gets the height in pixels of every face.
      *
      * @return The height in pixels.
      */
-    [[nodiscard]] int height() const noexcept;
+    int height() const noexcept;
 
     /**
      * @brief Gets the byte layout of one pixel.
@@ -156,14 +156,14 @@ class VN_GRAPHICS_API Texture : public Object {
      *
      * @return The pixel format this texture was described with.
      */
-    [[nodiscard]] imaging::PixelFormat format() const noexcept;
+    imaging::PixelFormat format() const noexcept;
 
     /**
      * @brief Gets how many mip levels every face has.
      *
      * @return The mip count, always at least 1.
      */
-    [[nodiscard]] int mipCount() const noexcept;
+    int mipCount() const noexcept;
 
     /**
      * @brief Fills one layer with its source image, or clears it.
@@ -185,7 +185,7 @@ class VN_GRAPHICS_API Texture : public Object {
      * @param layer Layer index; an out-of-range index yields false.
      * @return true when the layer exists and is filled.
      */
-    [[nodiscard]] bool hasLayer(int layer) const noexcept;
+    bool hasLayer(int layer) const noexcept;
 
     /**
      * @brief States whether every face holds a source image.
@@ -195,7 +195,7 @@ class VN_GRAPHICS_API Texture : public Object {
      *
      * @return true when no face is empty.
      */
-    [[nodiscard]] bool isComplete() const noexcept;
+    bool isComplete() const noexcept;
 
     /**
      * @brief Gets the content revision.
@@ -213,7 +213,7 @@ class VN_GRAPHICS_API Texture : public Object {
      *
      * @return Monotonic revision counter (starts at 0).
      */
-    [[nodiscard]] std::uint64_t revision() const noexcept;
+    std::uint64_t revision() const noexcept;
 
     /**
      * @brief Gets how many images this texture is filled from.
@@ -224,7 +224,7 @@ class VN_GRAPHICS_API Texture : public Object {
      *
      * @return The layer count, at least 1.
      */
-    [[nodiscard]] int layerCount() const noexcept;
+    int layerCount() const noexcept;
 
     /**
      * @brief Gets one layer's source image.
@@ -237,7 +237,7 @@ class VN_GRAPHICS_API Texture : public Object {
      * @param index Layer index; an out-of-range index yields null.
      * @return The filling image, or null when the layer is empty or does not exist.
      */
-    [[nodiscard]] rptr<const imaging::Image> layer(int index) const noexcept;
+    rptr<const imaging::Image> layer(int index) const noexcept;
 
   private:
     std::vector<sptr<const imaging::Image>> sources_;
@@ -290,7 +290,7 @@ class VN_GRAPHICS_API Texture2D : public Texture {
      *
      * @return The image, or null while the texture is still empty.
      */
-    [[nodiscard]] rptr<const imaging::Image> image() const noexcept;
+    rptr<const imaging::Image> image() const noexcept;
 };
 
 /**
@@ -338,7 +338,7 @@ class VN_GRAPHICS_API CubeMap : public Texture {
      * @param face Face to name.
      * @return The face's name, or `"Unknown"` for an out-of-range value.
      */
-    [[nodiscard]] static const char* faceName(Face face) noexcept;
+    static const char* faceName(Face face) noexcept;
 
     /**
      * @brief Fills one face, or clears it.
@@ -355,7 +355,7 @@ class VN_GRAPHICS_API CubeMap : public Texture {
      * @param face Face to query.
      * @return The image filling that face, or null while it is still empty.
      */
-    [[nodiscard]] rptr<const imaging::Image> faceImage(Face face) const noexcept;
+    rptr<const imaging::Image> faceImage(Face face) const noexcept;
 };
 
 VN_GRAPHICS_NS_END

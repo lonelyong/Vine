@@ -82,23 +82,47 @@ class VN_GRAPHICS_API DiagnosticDraft {
     /** @brief Forgets any reason, so the value can be handed to another call (a recorder does this on entry). */
     void clear() noexcept;
 
-    /** @brief Answers whether a reason was recorded. */
-    [[nodiscard]] bool isRefused() const noexcept;
+    /**
+     * @brief Answers whether a reason was recorded.
+     *
+     * @return True when a reason was recorded.
+     */
+    bool isRefused() const noexcept;
 
-    /** @brief Gets the category of the recorded reason (ContentSkipped when nothing was refused). */
-    [[nodiscard]] vn::graphics::DiagnosticCategory category() const noexcept;
+    /**
+     * @brief Gets the category of the recorded reason (ContentSkipped when nothing was refused).
+     *
+     * @return The category of the recorded reason (ContentSkipped when nothing was refused).
+     */
+    vn::graphics::DiagnosticCategory category() const noexcept;
 
-    /** @brief Gets the recorded reason's stable code, or null when nothing was refused. */
-    [[nodiscard]] const char8_t* code() const noexcept;
+    /**
+     * @brief Gets the recorded reason's stable code, or null when nothing was refused.
+     *
+     * @return The recorded reason's stable code, or null when nothing was refused.
+     */
+    const char8_t* code() const noexcept;
 
-    /** @brief Gets what the refusal is about (empty when nothing was refused, or when it names no object). */
-    [[nodiscard]] const vn::String& subject() const noexcept;
+    /**
+     * @brief Gets what the refusal is about (empty when nothing was refused, or when it names no object).
+     *
+     * @return What the refusal is about (empty when nothing was refused, or when it names no object).
+     */
+    const vn::String& subject() const noexcept;
 
-    /** @brief Gets the numbers of a limit refusal, or `std::nullopt` (also when nothing was refused). */
-    [[nodiscard]] const std::optional<vn::graphics::DiagnosticLimit>& limit() const noexcept;
+    /**
+     * @brief Gets the numbers of a limit refusal, or `std::nullopt` (also when nothing was refused).
+     *
+     * @return The numbers of a limit refusal, or `std::nullopt` (also when nothing was refused).
+     */
+    const std::optional<vn::graphics::DiagnosticLimit>& limit() const noexcept;
 
-    /** @brief Gets the recorded sentence (empty when nothing was refused, or when the refusal stated only a code). */
-    [[nodiscard]] const vn::String& message() const noexcept;
+    /**
+     * @brief Gets the recorded sentence (empty when nothing was refused, or when the refusal stated only a code).
+     *
+     * @return The recorded sentence (empty when nothing was refused, or when the refusal stated only a code).
+     */
+    const vn::String& message() const noexcept;
 
     /**
      * @brief Turns the draft into the SDK value a route reports, under @p severity.
@@ -112,7 +136,7 @@ class VN_GRAPHICS_API DiagnosticDraft {
      * @param severity How bad the refusal is.
      * @return The diagnostic carrying this draft's category, code, subject, limit and sentence.
      */
-    [[nodiscard]] vn::graphics::RenderDiagnostic diagnostic(vn::graphics::DiagnosticSeverity severity) const;
+    vn::graphics::RenderDiagnostic diagnostic(vn::graphics::DiagnosticSeverity severity) const;
 
   private:
     vn::graphics::DiagnosticCategory              category_{ vn::graphics::DiagnosticCategory::ContentSkipped };

@@ -36,7 +36,6 @@ class QuadMesh : public Mesh {
      *
      * @return Number of faces.
      */
-    [[nodiscard]]
     std::size_t quadCount() const
     {
         const std::size_t corner_count = this->hasIndices() ? this->indices().size() : this->vertexCount();
@@ -48,7 +47,6 @@ class QuadMesh : public Mesh {
      *
      * @return Twice the quad count.
      */
-    [[nodiscard]]
     std::size_t triangleCount() const override
     {
         return quadCount() * 2u;
@@ -66,7 +64,6 @@ class QuadMesh : public Mesh {
      * @param corners  Receives the three vertex indices; untouched when the call fails.
      * @return true when the triangle exists and all three indices are in range.
      */
-    [[nodiscard]]
     bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& corners) const override
     {
         if (triangle >= triangleCount()) {
@@ -143,7 +140,6 @@ class QuadMesh : public Mesh {
      *
      * @return true when the mesh has at least one valid face.
      */
-    [[nodiscard]]
     bool isValid() const override
     {
         if (this->positions_->empty()) {

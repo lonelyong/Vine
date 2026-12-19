@@ -511,7 +511,7 @@ void main()
 /**
  * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -524,7 +524,7 @@ void main()
 /**
  * @brief A frame with ONE pass that clears @p target and issues @p draw.
  */
-[[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
+FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
 
@@ -546,7 +546,7 @@ void main()
 /**
  * @brief A frame with ONE pass that clears NOTHING and issues @p draw (the full-screen-pass shape).
  */
-[[nodiscard]] FrameDescription fullscreenFrame(RenderTarget* target, DrawPacket draw)
+FrameDescription fullscreenFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
 
@@ -568,7 +568,7 @@ void main()
 /**
  * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
  */
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };

@@ -156,7 +156,7 @@ class LinkListPanel final : public PanelBase {
     void showContextMenu(const QPoint& pos);
 
     /// The row behind an item, or null.
-    [[nodiscard]] const RowInfo* rowOf(const QTreeWidgetItem* item) const
+    const RowInfo* rowOf(const QTreeWidgetItem* item) const
     {
         if (item == nullptr) {
             return nullptr;
@@ -165,7 +165,7 @@ class LinkListPanel final : public PanelBase {
         return row >= 0 && row < static_cast<int>(rows_.size()) ? &rows_[static_cast<std::size_t>(row)] : nullptr;
     }
 
-    [[nodiscard]] QTreeWidgetItem* itemAt(int row) const
+    QTreeWidgetItem* itemAt(int row) const
     {
         return row >= 0 && row < static_cast<int>(rows_.size()) ? rows_[static_cast<std::size_t>(row)].item : nullptr;
     }

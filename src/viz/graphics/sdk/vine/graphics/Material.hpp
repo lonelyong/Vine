@@ -155,7 +155,7 @@ class VN_GRAPHICS_API Material : public MaterialValues {
      *
      * @return This material's own parameters.
      */
-    [[nodiscard]] const MaterialParameters& resolved() const noexcept override;
+    const MaterialParameters& resolved() const noexcept override;
 
     /** @brief Gets the revision, which moves whenever a shading value of this material changes.
      *
@@ -174,7 +174,7 @@ class VN_GRAPHICS_API Material : public MaterialValues {
      *
      * @return Monotonic revision, 0 until the first change.
      */
-    [[nodiscard]] std::uint64_t revision() const noexcept override;
+    std::uint64_t revision() const noexcept override;
 
   private:
     MaterialParameters parameters_{};

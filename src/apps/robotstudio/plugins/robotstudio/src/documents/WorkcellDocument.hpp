@@ -62,7 +62,7 @@ class WorkcellDocument final : public RoboticsDocument {
      *
      * @return The workcell; null for an empty document.
      */
-    [[nodiscard]] vn::rptr<vn::robotics::workcell::Workcell> workcell() const override
+    vn::rptr<vn::robotics::workcell::Workcell> workcell() const override
     {
         return workcell_.get();
     }
@@ -76,7 +76,7 @@ class WorkcellDocument final : public RoboticsDocument {
      *
      * @return The source; its pointers stay valid while this document lives.
      */
-    [[nodiscard]] SceneSource sceneSource() const override;
+    SceneSource sceneSource() const override;
 
     /**
      * @brief Poses one motion device: a `Commit` is ONE content edit (the package stores joint values), a `Preview` is none.
@@ -284,7 +284,7 @@ class WorkcellDocument final : public RoboticsDocument {
   protected:
     [[nodiscard]] bool writeSource(const std::filesystem::path& path) override;
 
-    [[nodiscard]] std::vector<vn::String> saveFormat() const override;
+    std::vector<vn::String> saveFormat() const override;
 
   private:
     std::shared_ptr<vn::robotics::workcell::Workcell> workcell_;

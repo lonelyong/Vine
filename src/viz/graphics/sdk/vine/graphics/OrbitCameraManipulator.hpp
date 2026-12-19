@@ -278,7 +278,7 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      * @param screenY Screen y in device pixels.
      * @return The world-space hit point, or nullopt when no model was hit.
      */
-    [[nodiscard]] std::optional<Vec3d> pickAt(double screenX, double screenY) const;
+    std::optional<Vec3d> pickAt(double screenX, double screenY) const;
 
     /** @brief Sets the orbit centre to the point under the cursor.
      *

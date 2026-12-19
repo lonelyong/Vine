@@ -85,7 +85,7 @@ void keepCheapestSeed(std::array<SurfaceProjectionSeed<T>, 3>& seeds, const Surf
  * @brief Clamps a parameter into a window, so an iteration cannot leave the piece the caller asked about.
  */
 template <vn::math::FP T>
-[[nodiscard]] T clampToWindow(T value, T lower, T upper)
+T clampToWindow(T value, T lower, T upper)
 {
     if (value < lower) {
         return lower;
@@ -108,7 +108,7 @@ template <vn::math::FP T>
  *   bad seed moves towards the minimum instead of jumping across the sheet.
  */
 template <vn::math::FP T>
-[[nodiscard]] SurfaceProjectionSeed<T> refineProjectionSeed(const Surface<T>&                surface,
+SurfaceProjectionSeed<T> refineProjectionSeed(const Surface<T>&                surface,
                                                             const vn::math::Point3<T>&       query,
                                                             const SurfaceParameterWindow<T>& window,
                                                             T                                tolerance,
@@ -174,6 +174,9 @@ template <vn::math::FP T>
 
 } // namespace detail
 
+// clang-format off
+// The declaration is kept on one line so the documentation gate can attach this block to it; LLVM style would move the
+// return type onto its own line, which the gate reads as an undocumented declaration.
 /**
  * @brief Returns the point of a surface nearest to @p query, and its distance.
  *
@@ -205,11 +208,8 @@ template <vn::math::FP T>
  * @tparam T Floating-point scalar, deduced from @p query.
  * @tparam S Concrete surface type; must derive from `Surface<T>`.
  */
-// clang-format off
-// The declaration is kept on one line so the documentation gate can attach this block to it; LLVM style would move the
-// return type onto its own line, which the gate reads as an undocumented declaration.
 template <vn::math::FP T, typename S>
-[[nodiscard]] std::optional<SurfaceProjection<T>> closestPointOnSurface(
+std::optional<SurfaceProjection<T>> closestPointOnSurface(
     const S& surface, const vn::math::Point3<T>& query, SurfaceParameterWindow<T> window = naturalSurfaceWindow<T>(),
     T tolerance = vn::math::EPS<T>(), int seed_count = 4)
     requires std::is_base_of_v<Surface<T>, S>
@@ -282,7 +282,7 @@ namespace detail
  */
 template <vn::math::FP T, typename S>
 requires std::is_base_of_v<Surface<T>, S>
-[[nodiscard]] T signedDistanceToSurface(const S&                   surface,
+T signedDistanceToSurface(const S&                   surface,
                                         const vn::math::Point3<T>& point,
                                         SurfaceParameterWindow<T>  window     = naturalSurfaceWindow<T>(),
                                         T                          tolerance  = vn::math::EPS<T>(),

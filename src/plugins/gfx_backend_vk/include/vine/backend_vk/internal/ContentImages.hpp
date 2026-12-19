@@ -244,7 +244,7 @@ class VN_BACKEND_VK_API ContentImages final {
      *
      * @param batch The driver to ask about (see @ref BatchId).
      */
-    [[nodiscard]] bool hasPendingUploads(BatchId batch) const noexcept;
+    bool hasPendingUploads(BatchId batch) const noexcept;
 
     /**
      * @brief What this cache has built, what it let go and what it holds now.
@@ -270,7 +270,7 @@ class VN_BACKEND_VK_API ContentImages final {
     };
 
     /** @brief Gets the numbers (see Progress). */
-    [[nodiscard]] Progress progress() const noexcept;
+    Progress progress() const noexcept;
 
     /**
      * @brief Drops @p texture's uploaded image, if there is one, so the next frame that samples it uploads it again.
@@ -375,17 +375,17 @@ class VN_BACKEND_VK_API ContentImages final {
      *   is NOT shared is its failure: a batch that never ran drops the stand-in so the next frame makes a fresh one
      *   (see @ref batchAbandoned), which is what keeps a black stand-in from outliving the frame that failed to fill it.
      */
-    [[nodiscard]] VkImageView fallbackView() const noexcept;
+    VkImageView fallbackView() const noexcept;
 
     /**
      * @brief Gets the 1x1x6 cube stand-in a cube-sampled BaseColor slot binds when its map is absent.
      *
      * @return The cube view, or `VK_NULL_HANDLE` before the fallback was built.
      */
-    [[nodiscard]] VkImageView fallbackCubeView() const noexcept;
+    VkImageView fallbackCubeView() const noexcept;
 
     /** @brief Gets the sampler the fallback and absent slots are read with. */
-    [[nodiscard]] VkSampler fallbackSampler() const noexcept;
+    VkSampler fallbackSampler() const noexcept;
 
   private:
     struct Impl;

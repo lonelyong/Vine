@@ -122,7 +122,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -164,7 +164,7 @@ void main()
 /**
  * @brief One scene draw that NAMES its program (no default program, so the frame is self-contained).
  */
-[[nodiscard]] DrawPacket programDraw(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program)
+DrawPacket programDraw(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -182,7 +182,7 @@ void main()
 /**
  * @brief A frame with ONE pass into @p target: a clear, then @p draw when it is engaged.
  */
-[[nodiscard]] FrameDescription passFrame(RenderTarget* target, std::optional<DrawPacket> draw)
+FrameDescription passFrame(RenderTarget* target, std::optional<DrawPacket> draw)
 {
     FrameDescription frame;
 
@@ -203,12 +203,12 @@ void main()
     return frame;
 }
 
-[[nodiscard]] FrameDescription clearingFrame(RenderTarget* target)
+FrameDescription clearingFrame(RenderTarget* target)
 {
     return passFrame(target, std::nullopt);
 }
 
-[[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
+FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     return passFrame(target, std::move(draw));
 }
@@ -216,7 +216,7 @@ void main()
 /**
  * @brief The centre pixel as RGBA bytes.
  */
-[[nodiscard]] std::array<int, 4> centreOf(const std::vector<std::uint8_t>& pixels)
+std::array<int, 4> centreOf(const std::vector<std::uint8_t>& pixels)
 {
     const std::size_t offset = (static_cast<std::size_t>(kTargetSize / 2) * kTargetSize + kTargetSize / 2) * 4U;
     return { static_cast<int>(pixels[offset]), static_cast<int>(pixels[offset + 1U]), static_cast<int>(pixels[offset + 2U]),

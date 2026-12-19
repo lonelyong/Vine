@@ -36,7 +36,7 @@ struct VN_GRAPHICS_API DepthRange {
      *
      * @return True when the band is {0, 1}.
      */
-    [[nodiscard]] bool isDefault() const noexcept
+    bool isDefault() const noexcept
     {
         return min == 0.0F && max == 1.0F;
     }
@@ -46,7 +46,7 @@ struct VN_GRAPHICS_API DepthRange {
      *
      * @return True when 0 <= @ref min <= @ref max <= 1.
      */
-    [[nodiscard]] bool isValid() const noexcept
+    bool isValid() const noexcept
     {
         return min >= 0.0F && max <= 1.0F && min <= max;
     }

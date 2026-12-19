@@ -193,7 +193,7 @@
  *      derived `RefCounted` and every member or signature holding a handle moved layout or signature.
  *      LAYOUT AND SURFACE MOVED.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 32u
+#define VN_RENDER_BACKEND_ABI_VERSION 33u
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -235,7 +235,7 @@ static_assert(offsetof(RenderBackendAbi, abi_version) == 0, "abi_version must st
  * @param abi What a module reported through `vineRenderBackendAbi()`, or null when it reported nothing.
  * @return true when the module may be used; false when it must be rebuilt against this SDK.
  */
-[[nodiscard]] inline bool isRenderBackendAbiCompatible(const RenderBackendAbi* abi) noexcept
+inline bool isRenderBackendAbiCompatible(const RenderBackendAbi* abi) noexcept
 {
     return abi != nullptr && abi->abi_version == VN_RENDER_BACKEND_ABI_VERSION;
 }

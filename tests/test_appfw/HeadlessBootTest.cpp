@@ -137,7 +137,7 @@ struct WarningCapture {
      * @param text Substring to look for.
      * @return true when some captured line contains it.
      */
-    [[nodiscard]] bool contains(const std::string& text) const
+    bool contains(const std::string& text) const
     {
         return std::any_of(lines->begin(), lines->end(), [&text](const std::string& line) { return line.find(text) != std::string::npos; });
     }
@@ -148,7 +148,7 @@ struct WarningCapture {
  *
  * @return The capture, to assert on.
  */
-[[nodiscard]] WarningCapture captureWarnings()
+WarningCapture captureWarnings()
 {
     WarningCapture capture;
     vn::logging::defaultLogger().addSink(vn::logging::LogSink::function([lines = capture.lines](vn::logging::LogLevel level, const std::string& line) {

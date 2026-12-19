@@ -122,7 +122,7 @@ class Spinner : public QWidget {
     /**
      * @brief Reports whether it is turning; a still indicator would be a picture that claims nothing is happening.
      */
-    [[nodiscard]] bool isRunning() const noexcept
+    bool isRunning() const noexcept
     {
         return timer_.isActive();
     }

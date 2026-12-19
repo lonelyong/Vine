@@ -70,7 +70,7 @@ struct PassImage {
     ImageLayout from{ ImageLayout::Undefined };
 
     /** @brief Answers whether this role names an image at all. */
-    [[nodiscard]] bool present() const noexcept
+    bool present() const noexcept
     {
         return image != VK_NULL_HANDLE;
     }
@@ -96,13 +96,13 @@ struct PassRole {
     std::span<const ImageLayout> from{};
 
     /** @brief Gets how many images this role has (the number all three spans state). */
-    [[nodiscard]] std::size_t size() const noexcept
+    std::size_t size() const noexcept
     {
         return images.size();
     }
 
     /** @brief Answers whether this role names any image. */
-    [[nodiscard]] bool empty() const noexcept
+    bool empty() const noexcept
     {
         return images.empty();
     }
@@ -117,7 +117,7 @@ struct PassRole {
      * @param index Position of the attachment (the same index in `images` and `from`).
      * @return The view, or `VK_NULL_HANDLE`.
      */
-    [[nodiscard]] VkImageView viewAt(std::size_t index) const noexcept
+    VkImageView viewAt(std::size_t index) const noexcept
     {
         return index < views.size() ? views[index] : VK_NULL_HANDLE;
     }
@@ -159,7 +159,7 @@ struct PassAttachmentSet {
  * @param last_writer Whether no later pass of this frame writes the same target.
  * @return true when this pass resolves the sample buffers into the picture.
  */
-[[nodiscard]] constexpr bool resolvesSampleBuffers(const bool multisampled, const bool last_writer) noexcept
+constexpr bool resolvesSampleBuffers(const bool multisampled, const bool last_writer) noexcept
 {
     return multisampled && last_writer;
 }
@@ -239,7 +239,7 @@ struct PassAttachmentOps {
  * @param color_count       How many colour attachments the set has (see `PassTarget::colorCount`).
  * @return The pass' per-attachment policy, with @p color_storage filled and `color` naming its prefix.
  */
-[[nodiscard]] PassAttachmentOps resolveAttachmentOps(bool                                  preserve_previous,
+PassAttachmentOps resolveAttachmentOps(bool                                  preserve_previous,
                                                              const vn::graphics::AttachmentPolicy* clear,
                                                              std::span<ResolvedAttachment>         color_storage,
                                                              std::size_t                           color_count) noexcept;

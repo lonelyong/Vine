@@ -249,7 +249,7 @@ class WatchingSource final : public DataSource {
      *
      * @return That size in bytes, 0 when nothing was ever there.
      */
-    [[nodiscard]] std::uint64_t largestOnDisk() const noexcept
+    std::uint64_t largestOnDisk() const noexcept
     {
         return largest_on_disk_;
     }

@@ -66,7 +66,7 @@ class VN_GRAPHICS_API ViewPlacement {
      *
      * @return None only for a placement that is never view-dependent; otherwise the strongest case it can produce.
      */
-    [[nodiscard]] virtual ViewDependence declaredDependence() const noexcept = 0;
+    virtual ViewDependence declaredDependence() const noexcept = 0;
 
     /**
      * @brief Gets the dependence for ONE view.
@@ -75,7 +75,7 @@ class VN_GRAPHICS_API ViewPlacement {
      * @return None when this view needs no per-view placement at all (the caller keeps the view-independent
      *         matrix); otherwise the strongest input it read.
      */
-    [[nodiscard]] virtual ViewDependence dependence(const View& view) const noexcept = 0;
+    virtual ViewDependence dependence(const View& view) const noexcept = 0;
 
     /**
      * @brief Resolves this placement for one view: the node's LOCAL matrix (the parent is applied by the caller).
@@ -84,7 +84,7 @@ class VN_GRAPHICS_API ViewPlacement {
      * @param view         The view to resolve for.
      * @return The local matrix to compose with @p parent_world.
      */
-    [[nodiscard]] virtual Mat4d localMatrix(const Mat4d& parent_world, const View& view) const = 0;
+    virtual Mat4d localMatrix(const Mat4d& parent_world, const View& view) const = 0;
 
     /**
      * @brief Bounds the subtree for EVERY view, in the PARENT frame.
@@ -100,7 +100,7 @@ class VN_GRAPHICS_API ViewPlacement {
      * @param own_box The subtree's box in the node's own frame (the box `localMatrix` consumes).
      * @return A box in the PARENT frame containing the subtree for every view (empty for an empty @p own_box).
      */
-    [[nodiscard]] virtual Aabbd conservativeParentBox(const Aabbd& own_box) const = 0;
+    virtual Aabbd conservativeParentBox(const Aabbd& own_box) const = 0;
 
     /**
      * @brief Gets whether @ref conservativeParentBox is meaningful for every view.
@@ -108,7 +108,7 @@ class VN_GRAPHICS_API ViewPlacement {
      * @return false when the placement can grow without a finite bound (screen scaling with no finite maximum), in
      *         which case a caller must not cull the row by its box.
      */
-    [[nodiscard]] virtual bool isBounded() const noexcept = 0;
+    virtual bool isBounded() const noexcept = 0;
 };
 
 using ViewPlacementPtr = sptr<const ViewPlacement>;
@@ -128,7 +128,7 @@ using ViewPlacementPtr = sptr<const ViewPlacement>;
  * @param world        Receives the node's world matrix when the return value is not None.
  * @return None when this view needs no per-view placement; otherwise the strongest input it read.
  */
-[[nodiscard]] VN_GRAPHICS_API ViewDependence localToWorldForView(const ViewPlacement& placement,
+VN_GRAPHICS_API ViewDependence localToWorldForView(const ViewPlacement& placement,
                                                                 const Mat4d&         parent_world,
                                                                 const View&   view,
                                                                 Mat4d&               world);

@@ -73,7 +73,6 @@ class ConditionVariableAwaiter : public WaiterLink<ConditionVariableAwaiter> {
      *
      * @return false.
      */
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return false;

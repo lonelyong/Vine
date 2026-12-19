@@ -200,22 +200,22 @@ class RecordingTool final : public vn::graphics::Tool {
  */
 class NullContext final : public vn::graphics::ToolContext {
   public:
-    [[nodiscard]] vn::rptr<vn::graphics::Camera> camera() const override
+    vn::rptr<vn::graphics::Camera> camera() const override
     {
         return nullptr;
     }
 
-    [[nodiscard]] vn::rptr<vn::graphics::Scene> scene() const override
+    vn::rptr<vn::graphics::Scene> scene() const override
     {
         return nullptr;
     }
 
-    [[nodiscard]] vn::math::Vec2i pixelExtent() const override
+    vn::math::Vec2i pixelExtent() const override
     {
         return vn::math::Vec2i(800, 600);
     }
 
-    [[nodiscard]] const vn::graphics::CameraSnapshot& presentedCamera() const override
+    const vn::graphics::CameraSnapshot& presentedCamera() const override
     {
         return presented_;
     }

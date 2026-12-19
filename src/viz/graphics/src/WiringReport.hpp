@@ -36,12 +36,12 @@ struct OutputIdentity {
     /// @brief The coarse form: a whole target, as a bundle declaration names it.
     static constexpr int kWholeTarget = -1;
 
-    [[nodiscard]] bool operator==(const OutputIdentity& other) const noexcept;
-    [[nodiscard]] bool operator<(const OutputIdentity& other) const noexcept;
-    [[nodiscard]] static OutputIdentity of(const ImageRef& image) noexcept;
-    [[nodiscard]] static OutputIdentity colorOf(const RenderTarget& target, int attachment) noexcept;
-    [[nodiscard]] static OutputIdentity depthOf(const RenderTarget& target) noexcept;
-    [[nodiscard]] static OutputIdentity targetOf(const RenderTarget& target) noexcept;
+    bool operator==(const OutputIdentity& other) const noexcept;
+    bool operator<(const OutputIdentity& other) const noexcept;
+    static OutputIdentity of(const ImageRef& image) noexcept;
+    static OutputIdentity colorOf(const RenderTarget& target, int attachment) noexcept;
+    static OutputIdentity depthOf(const RenderTarget& target) noexcept;
+    static OutputIdentity targetOf(const RenderTarget& target) noexcept;
 };
 
 /** @brief What one pass declared about one image or target, as the wiring checks compare it. */
@@ -93,7 +93,7 @@ struct WiringReport {
     /**
      * @brief Finds who fills @p target, or null.
      */
-    [[nodiscard]] const Declaration* findFilled(rptr<const RenderTarget> target) const noexcept;
+    const Declaration* findFilled(rptr<const RenderTarget> target) const noexcept;
 
     /**
      * @brief Records @p declaration as a filler, unless the target already has one.
@@ -103,7 +103,7 @@ struct WiringReport {
     /**
      * @brief Finds who claims @p identity, or null.
      */
-    [[nodiscard]] const Declaration* findClaimed(const OutputIdentity& identity) const noexcept;
+    const Declaration* findClaimed(const OutputIdentity& identity) const noexcept;
 
     /**
      * @brief Records @p identity as claimed by two passes, once.
@@ -113,7 +113,7 @@ struct WiringReport {
     /**
      * @brief Whether two passes already claim @p identity.
      */
-    [[nodiscard]] bool isColliding(const OutputIdentity& identity) const noexcept;
+    bool isColliding(const OutputIdentity& identity) const noexcept;
 
     /**
      * @brief Records that @p pass declared @p image without binding it to a target, once per image.
@@ -124,17 +124,17 @@ struct WiringReport {
 /**
  * @brief Names a target in a wiring message: null reads as `(no target)`, an unnamed one as `(unnamed target)`.
  */
-[[nodiscard]] String targetName(rptr<const RenderTarget> target);
+String targetName(rptr<const RenderTarget> target);
 
 /**
  * @brief Names what a pass draws into for a promise message: null is the window, a wire of its own.
  */
-[[nodiscard]] String drawnIntoName(rptr<const RenderPass> pass);
+String drawnIntoName(rptr<const RenderPass> pass);
 
 /**
  * @brief Names a claimed image for a collision message ("the images of target 'x'", "the depth of target 'x'", ...).
  */
-[[nodiscard]] String identityName(const OutputIdentity& identity);
+String identityName(const OutputIdentity& identity);
 
 } // namespace detail
 

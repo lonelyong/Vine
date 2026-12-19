@@ -119,7 +119,7 @@ class VN_IOBASE_API ZipArchive : public Vfs {
      *
      * @return true when the directory index came from a ZIP, false for an empty archive.
      */
-    [[nodiscard]] bool isOpen() const noexcept;
+    bool isOpen() const noexcept;
 
     // Vfs
     /**
@@ -127,7 +127,7 @@ class VN_IOBASE_API ZipArchive : public Vfs {
      *
      * @return true when the archive was opened with OpenMode::ReadOnly, false otherwise.
      */
-    [[nodiscard]] bool isReadOnly() const noexcept override;
+    bool isReadOnly() const noexcept override;
 
     /**
      * @brief Reports type and size of a virtual path.
@@ -378,7 +378,7 @@ class VN_IOBASE_API ZipArchive : public Vfs {
      * @param normalized A normalized virtual path; empty denotes the root.
      * @return true when the path names a directory.
      */
-    [[nodiscard]] bool isDirectoryPath(const std::filesystem::path& normalized) const;
+    bool isDirectoryPath(const std::filesystem::path& normalized) const;
 
     /**
      * @brief Reports whether a file blocks a path or one of its ancestors.
@@ -433,7 +433,7 @@ class VN_IOBASE_API ZipArchive : public Vfs {
      * @param name A stored entry name; empty denotes the root.
      * @return The kind of the name.
      */
-    [[nodiscard]] VfsEntryKind entryKindOf(const std::filesystem::path& name) const;
+    VfsEntryKind entryKindOf(const std::filesystem::path& name) const;
 
     /**
      * @brief Reports the uncompressed size of one stored entry.
@@ -441,7 +441,7 @@ class VN_IOBASE_API ZipArchive : public Vfs {
      * @param name A stored entry name.
      * @return The size in bytes, or 0 when there is no such entry.
      */
-    [[nodiscard]] std::uint64_t sizeOf(const std::filesystem::path& name) const;
+    std::uint64_t sizeOf(const std::filesystem::path& name) const;
 
     /**
      * @brief Reports the content checksum of one stored entry.
@@ -452,7 +452,7 @@ class VN_IOBASE_API ZipArchive : public Vfs {
      * @param name A stored entry name.
      * @return The checksum, or 0 when there is no such entry or none is recorded.
      */
-    [[nodiscard]] std::uint32_t crcOf(const std::filesystem::path& name) const;
+    std::uint32_t crcOf(const std::filesystem::path& name) const;
 
     /**
      * @brief Lists the direct children of one directory.
@@ -460,14 +460,14 @@ class VN_IOBASE_API ZipArchive : public Vfs {
      * @param dir A directory path; empty denotes the archive root.
      * @return The children, one segment deep and deduplicated, with full paths.
      */
-    [[nodiscard]] std::vector<VfsEntryInfo> children(const std::filesystem::path& dir) const;
+    std::vector<VfsEntryInfo> children(const std::filesystem::path& dir) const;
 
     /**
      * @brief Lists every entry this archive holds.
      *
      * @return The entry list: paths, kinds and sizes.
      */
-    [[nodiscard]] std::vector<VfsEntryInfo> index() const;
+    std::vector<VfsEntryInfo> index() const;
 
     /**
      * @brief Removes one stored entry.
@@ -549,7 +549,7 @@ class VN_IOBASE_API ZipArchive : public Vfs {
      * @param entry The entry to size.
      * @return The size in bytes.
      */
-    [[nodiscard]] std::uint64_t entrySize(const Entry& entry) const;
+    std::uint64_t entrySize(const Entry& entry) const;
 
     /**
      * @brief Adds every entry of this archive to an open target archive.

@@ -88,8 +88,12 @@ class FrameGate
             }
         }
 
-        /** @brief Answers whether this lease holds the gate (false: the entry was refused). */
-        [[nodiscard]] explicit operator bool() const noexcept
+        /**
+         * @brief Answers whether this lease holds the gate (false: the entry was refused).
+         *
+         * @return True when this lease holds the gate (false: the entry was refused).
+         */
+        explicit operator bool() const noexcept
         {
             return gate_ != nullptr;
         }
@@ -136,8 +140,12 @@ class FrameGate
             }
         }
 
-        /** @brief Answers whether this lease holds the gate (false: the entry was refused). */
-        [[nodiscard]] explicit operator bool() const noexcept
+        /**
+         * @brief Answers whether this lease holds the gate (false: the entry was refused).
+         *
+         * @return True when this lease holds the gate (false: the entry was refused).
+         */
+        explicit operator bool() const noexcept
         {
             return gate_ != nullptr;
         }
@@ -179,7 +187,7 @@ class FrameGate
      *
      * @return The lease; empty when this thread already holds this gate.
      */
-    [[nodiscard]] Shared enterShared()
+    Shared enterShared()
     {
         if (heldByThisThread()) {
             return Shared{};
@@ -208,7 +216,7 @@ class FrameGate
      *
      * @return The lease; empty when this thread already holds this gate.
      */
-    [[nodiscard]] Exclusive enterExclusive()
+    Exclusive enterExclusive()
     {
         if (heldByThisThread()) {
             return Exclusive{};
@@ -236,7 +244,7 @@ class FrameGate
      *
      * @return true while the calling thread holds a shared or an exclusive lease of this gate.
      */
-    [[nodiscard]] bool heldByThisThread() const noexcept
+    bool heldByThisThread() const noexcept
     {
         for (std::size_t index = 0; index < s_depth; ++index) {
             if (s_entries[index].gate == this) {
@@ -255,7 +263,7 @@ class FrameGate
      *
      * @return true while the calling thread holds a shared lease of this gate.
      */
-    [[nodiscard]] bool inSharedEntry() const noexcept
+    bool inSharedEntry() const noexcept
     {
         for (std::size_t index = 0; index < s_depth; ++index) {
             if (s_entries[index].gate == this && s_entries[index].shared) {
@@ -265,8 +273,12 @@ class FrameGate
         return false;
     }
 
-    /** @brief Gets what this gate has granted so far (see @ref Counters). */
-    [[nodiscard]] Counters counters() const noexcept
+    /**
+     * @brief Gets what this gate has granted so far (see @ref Counters).
+     *
+     * @return What this gate has granted so far (see @ref Counters).
+     */
+    Counters counters() const noexcept
     {
         return Counters{ acquisitions_.load(std::memory_order_relaxed), waits_.load(std::memory_order_relaxed) };
     }

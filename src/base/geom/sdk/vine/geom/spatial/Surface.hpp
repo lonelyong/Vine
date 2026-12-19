@@ -52,7 +52,7 @@ class Surface {
      * @param v Second parameter, in this surface's own units (a polar angle for a sphere).
      * @return The point on the surface.
      */
-    [[nodiscard]] virtual Point evaluate(T u, T v) const = 0;
+    virtual Point evaluate(T u, T v) const = 0;
 
     /**
      * @brief Returns the first derivative with respect to @p u, `dP/du`.
@@ -67,7 +67,7 @@ class Surface {
      * @param v Second parameter.
      * @return The velocity vector along @p u at `(u, v)`; the zero vector at a singular point.
      */
-    [[nodiscard]] virtual Vector derivativeU(T u, T v) const = 0;
+    virtual Vector derivativeU(T u, T v) const = 0;
 
     /**
      * @brief Returns the first derivative with respect to @p v, `dP/dv`.
@@ -76,35 +76,35 @@ class Surface {
      * @param v Second parameter.
      * @return The velocity vector along @p v at `(u, v)`; the zero vector at a singular point.
      */
-    [[nodiscard]] virtual Vector derivativeV(T u, T v) const = 0;
+    virtual Vector derivativeV(T u, T v) const = 0;
 
     /**
      * @brief Returns the first parameter of the natural domain along @p u.
      *
      * @return The lower bound of @p u; `-infinity` when unbounded in that direction.
      */
-    [[nodiscard]] virtual T firstUParameter() const = 0;
+    virtual T firstUParameter() const = 0;
 
     /**
      * @brief Returns the last parameter of the natural domain along @p u.
      *
      * @return The upper bound of @p u; `+infinity` when unbounded in that direction.
      */
-    [[nodiscard]] virtual T lastUParameter() const = 0;
+    virtual T lastUParameter() const = 0;
 
     /**
      * @brief Returns the first parameter of the natural domain along @p v.
      *
      * @return The lower bound of @p v; `-infinity` when unbounded in that direction.
      */
-    [[nodiscard]] virtual T firstVParameter() const = 0;
+    virtual T firstVParameter() const = 0;
 
     /**
      * @brief Returns the last parameter of the natural domain along @p v.
      *
      * @return The upper bound of @p v; `+infinity` when unbounded in that direction.
      */
-    [[nodiscard]] virtual T lastVParameter() const = 0;
+    virtual T lastVParameter() const = 0;
 
     /**
      * @brief Returns whether the surface meets itself along the @p u direction.
@@ -120,7 +120,7 @@ class Surface {
      * @return True when the two @p u edges coincide and, for a trimmed piece, its ends land on the same points of the
      *         basis.
      */
-    [[nodiscard]] virtual bool isUClosed() const = 0;
+    virtual bool isUClosed() const = 0;
 
     /**
      * @brief Returns whether the surface meets itself along the @p v direction.
@@ -131,35 +131,35 @@ class Surface {
      * @return True when the two @p v edges coincide and, for a trimmed piece, its ends land on the same points of the
      *         basis.
      */
-    [[nodiscard]] virtual bool isVClosed() const = 0;
+    virtual bool isVClosed() const = 0;
 
     /**
      * @brief Returns whether the surface repeats with a period along @p u.
      *
      * @return True when `evaluate(u + uPeriod(), v)` equals `evaluate(u, v)` for every u and v.
      */
-    [[nodiscard]] virtual bool isUPeriodic() const = 0;
+    virtual bool isUPeriodic() const = 0;
 
     /**
      * @brief Returns whether the surface repeats with a period along @p v.
      *
      * @return True when `evaluate(u, v + vPeriod())` equals `evaluate(u, v)` for every u and v.
      */
-    [[nodiscard]] virtual bool isVPeriodic() const = 0;
+    virtual bool isVPeriodic() const = 0;
 
     /**
      * @brief Returns the period along @p u, meaningful only when `isUPeriodic()` is true.
      *
      * @return The period in this surface's @p u units; 0 for a non-periodic direction.
      */
-    [[nodiscard]] virtual T uPeriod() const = 0;
+    virtual T uPeriod() const = 0;
 
     /**
      * @brief Returns the period along @p v, meaningful only when `isVPeriodic()` is true.
      *
      * @return The period in this surface's @p v units; 0 for a non-periodic direction.
      */
-    [[nodiscard]] virtual T vPeriod() const = 0;
+    virtual T vPeriod() const = 0;
 
     /**
      * @brief Returns the smoothness class inside the domain.
@@ -172,7 +172,7 @@ class Surface {
      *
      * @return The surface's continuity.
      */
-    [[nodiscard]] virtual Continuity continuity() const = 0;
+    virtual Continuity continuity() const = 0;
 
     /**
      * @brief Returns whether the surface is at least `C`-continuous of order @p order.
@@ -185,7 +185,7 @@ class Surface {
      * @param order Derivative order being asked about.
      * @return True when every derivative up to @p order is continuous inside the domain.
      */
-    [[nodiscard]] bool isCN(int order) const
+    bool isCN(int order) const
     {
         if (order < 0) {
             return false;
@@ -214,7 +214,7 @@ class Surface {
      *
      * @return True when the surface's stored state can be evaluated.
      */
-    [[nodiscard]] virtual bool isValid() const = 0;
+    virtual bool isValid() const = 0;
 };
 
 VN_GEOM_SPATIAL_NS_END

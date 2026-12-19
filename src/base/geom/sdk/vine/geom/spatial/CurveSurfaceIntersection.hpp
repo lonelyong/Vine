@@ -88,7 +88,7 @@ namespace detail
  * @return The crossings, the coincidence classification, or an empty `None` result.
  */
 template <vn::math::FP T, typename ValueAt>
-[[nodiscard]] CurveSurfaceIntersection<T>
+CurveSurfaceIntersection<T>
 scanCurveAgainstSurface(const Curve<T>& curve, std::optional<std::pair<T, T>> window, T tolerance, int interval_count, ValueAt&& value_at)
 {
     CurveSurfaceIntersection<T> result;
@@ -204,7 +204,7 @@ scanCurveAgainstSurface(const Curve<T>& curve, std::optional<std::pair<T, T>> wi
  * @tparam SurfaceLike Concrete analytic surface type providing `signedValue(surface, point)`.
  */
 template <vn::math::FP T, typename SurfaceLike>
-[[nodiscard]] CurveSurfaceIntersection<T> intersectCurveWithSurface(const Curve<T>&                curve,
+CurveSurfaceIntersection<T> intersectCurveWithSurface(const Curve<T>&                curve,
                                                                     const SurfaceLike&             surface,
                                                                     std::optional<std::pair<T, T>> window         = std::nullopt,
                                                                     T                              tolerance      = vn::math::EPS<T>(),
@@ -219,6 +219,9 @@ template <vn::math::FP T, typename SurfaceLike>
     });
 }
 
+// clang-format off
+// The declaration is kept on one line so the documentation gate can attach this block to it; LLVM style would move the
+// return type onto its own line, which the gate reads as an undocumented declaration.
 /**
  * @brief Returns crossings of a curve with **any** surface, by root-finding the signed distance a projection gives.
  *
@@ -262,11 +265,8 @@ template <vn::math::FP T, typename SurfaceLike>
  * @tparam T Floating-point scalar, deduced from @p curve.
  * @tparam S Concrete surface type; must derive from `Surface<T>`.
  */
-// clang-format off
-// The declaration is kept on one line so the documentation gate can attach this block to it; LLVM style would move the
-// return type onto its own line, which the gate reads as an undocumented declaration.
 template <vn::math::FP T, typename S>
-[[nodiscard]] CurveSurfaceIntersection<T> intersectCurveWithSurfaceByProjection(
+CurveSurfaceIntersection<T> intersectCurveWithSurfaceByProjection(
     const Curve<T>& curve, const S& surface, std::optional<std::pair<T, T>> curve_window = std::nullopt,
     SurfaceParameterWindow<T> surface_window = naturalSurfaceWindow<T>(), T tolerance = vn::math::EPS<T>(),
     int interval_count = 64)

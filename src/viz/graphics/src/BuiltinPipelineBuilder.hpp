@@ -91,7 +91,7 @@ class BuiltinPipelineBuilder {
      * @param request The build's request (its offscreen_width / offscreen_height are the first answer).
      * @return The extent in pixels.
      */
-    [[nodiscard]] OffscreenExtent offscreenExtent(const BuiltinPipelineDesc& request) const;
+    OffscreenExtent offscreenExtent(const BuiltinPipelineDesc& request) const;
 
     /**
      * @brief Answers whether the device can build the shape this build is about to bake, reporting the refusal.

@@ -40,7 +40,6 @@ class MixedMesh : public Mesh {
      *
      * @return Read-only view containing one boundary per face plus the terminal boundary.
      */
-    [[nodiscard]]
     std::span<const std::uint32_t> faceOffsets() const noexcept
     {
         return face_offsets_ != nullptr ? face_offsets_->view() : std::span<const std::uint32_t>{};
@@ -97,7 +96,6 @@ class MixedMesh : public Mesh {
      *
      * @return Number of faces.
      */
-    [[nodiscard]]
     std::size_t faceCount() const noexcept
     {
         const auto offsets = faceOffsets();
@@ -114,7 +112,6 @@ class MixedMesh : public Mesh {
      *
      * @return Triangle count; zero when the offsets do not describe the corner stream.
      */
-    [[nodiscard]]
     std::size_t triangleCount() const override
     {
         const auto        offsets = faceOffsets();
@@ -144,7 +141,6 @@ class MixedMesh : public Mesh {
      * @return true when the triangle exists and all three indices are in range; false when the offsets do not delimit
      *         faces of at least three corners.
      */
-    [[nodiscard]]
     bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& corners) const override
     {
         const auto        offsets = faceOffsets();
@@ -244,7 +240,6 @@ class MixedMesh : public Mesh {
      *
      * @return true when every face has at least three valid corners.
      */
-    [[nodiscard]]
     bool isValid() const override
     {
         const std::size_t corner_count = this->hasIndices() ? this->indices().size() : this->vertexCount();
@@ -270,7 +265,6 @@ class MixedMesh : public Mesh {
     }
 
   private:
-    [[nodiscard]]
     std::uint32_t cornerIndex(std::uint32_t corner) const
     {
         return this->hasIndices() ? this->indices()[corner] : corner;

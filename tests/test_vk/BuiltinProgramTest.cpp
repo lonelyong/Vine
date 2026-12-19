@@ -170,7 +170,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief One command of @p geometry through @p program, shaded with @p material.
  */
-[[nodiscard]] DrawItem commandOf(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program, const sptr<Material>& material)
+DrawItem commandOf(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program, const sptr<Material>& material)
 {
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program              = program;
@@ -183,7 +183,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief A frame with ONE pass: it clears @p target black and issues @p commands through the identity camera.
  */
-[[nodiscard]] FrameDescription frameWith(RenderTarget* target, const std::shared_ptr<const std::vector<DrawItem>>& commands)
+FrameDescription frameWith(RenderTarget* target, const std::shared_ptr<const std::vector<DrawItem>>& commands)
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -212,7 +212,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of the builtin target.
  */
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
@@ -235,7 +235,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief The live count of the Streams row, or 0 when the report keeps no such row.
  */
-[[nodiscard]] std::uint32_t streamsLive(const vn::graphics::FrameReport& report)
+std::uint32_t streamsLive(const vn::graphics::FrameReport& report)
 {
     if (!report.retention.has_value() || !report.retention->residency.has_value()) {
         return 0U;

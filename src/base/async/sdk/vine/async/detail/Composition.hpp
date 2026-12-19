@@ -221,7 +221,6 @@ class ParkAwaiter {
         }
     }
 
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return false;
@@ -392,7 +391,6 @@ class WhenChild {
         /// true while this child's final `await_suspend` is running; see ~WhenChild.
         std::atomic<bool> in_await_suspend{ false };
 
-        [[nodiscard]]
         WhenChild get_return_object() noexcept
         {
             return WhenChild{ std::coroutine_handle<promise_type>::from_promise(*this) };
@@ -404,7 +402,6 @@ class WhenChild {
         }
 
         struct FinalAwaiter {
-            [[nodiscard]]
             bool await_ready() const noexcept
             {
                 return false;
@@ -735,7 +732,6 @@ class WhenAnyChild {
         /// true while this child's final `await_suspend` is running; see ~WhenAnyChild.
         std::atomic<bool> in_await_suspend{ false };
 
-        [[nodiscard]]
         WhenAnyChild get_return_object() noexcept
         {
             return WhenAnyChild{ std::coroutine_handle<promise_type>::from_promise(*this) };
@@ -747,7 +743,6 @@ class WhenAnyChild {
         }
 
         struct FinalAwaiter {
-            [[nodiscard]]
             bool await_ready() const noexcept
             {
                 return false;

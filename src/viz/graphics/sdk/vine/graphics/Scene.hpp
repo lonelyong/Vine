@@ -71,7 +71,7 @@ struct VN_GRAPHICS_API ScenePublishResult {
      *
      * @return true when @ref status is `Posted`.
      */
-    [[nodiscard]] bool posted() const noexcept
+    bool posted() const noexcept
     {
         return status == ScenePublishStatus::Posted;
     }
@@ -127,7 +127,7 @@ class VN_GRAPHICS_API Scene : public Object {
      *
      * @return The scene id; never null for a constructed scene.
      */
-    [[nodiscard]] SceneId id() const noexcept;
+    SceneId id() const noexcept;
 
     /** @brief Gets the scene name.
      *
@@ -288,7 +288,7 @@ class VN_GRAPHICS_API Scene : public Object {
      *
      * @return The shared set (never null; empty when the scene has no lights).
      */
-    [[nodiscard]] std::shared_ptr<const LightSet> lightSet() const;
+    std::shared_ptr<const LightSet> lightSet() const;
 
     /** @brief Computes the bounding box of the visible scene, as the picture with @p layer_mask sees it.
      *
@@ -389,7 +389,7 @@ class VN_GRAPHICS_API Scene : public Object {
      *
      * @return The published publication, or an empty handle when nothing was posted yet.
      */
-    [[nodiscard]] SceneSnapshotRef publishedSnapshot() const;
+    SceneSnapshotRef publishedSnapshot() const;
 
     /** @brief Opens the content frame the collected-command memo belongs to (and ages what nothing asked for).
      *
@@ -483,13 +483,13 @@ class VN_GRAPHICS_API Scene : public Object {
      *
      * @return The walk count since construction.
      */
-    [[nodiscard]] std::uint64_t contentCollectCount() const noexcept;
+    std::uint64_t contentCollectCount() const noexcept;
 
     /** @brief Gets how many collected lists came from the frame's memo.
      *
      * @return The reuse count since construction.
      */
-    [[nodiscard]] std::uint64_t contentCollectReuseCount() const noexcept;
+    std::uint64_t contentCollectReuseCount() const noexcept;
 
     /** @brief Gets how many times the graph was BAKED (see detail::ScenePublisher).
      *
@@ -500,7 +500,7 @@ class VN_GRAPHICS_API Scene : public Object {
      *
      * @return The bake count since construction.
      */
-    [[nodiscard]] std::uint64_t contentBakeCount() const noexcept;
+    std::uint64_t contentBakeCount() const noexcept;
 
   private:
     /** @brief Whether this scene still has a root that is a ROOT: non-null and without a parent.
@@ -511,7 +511,7 @@ class VN_GRAPHICS_API Scene : public Object {
      *
      * @return true when the scene has a parentless root.
      */
-    [[nodiscard]] bool hasRootedRoot() const;
+    bool hasRootedRoot() const;
 
     /** @brief Ends the cached light set: the list it was built for is not the list any more (see lightSet). */
     void invalidateLightSet() noexcept;

@@ -70,7 +70,7 @@ class SphericalSurface : public ElementarySurface<T> {
      * @param polar   Angle from +Z, in radians; 0 is the +Z pole, pi/2 the equator, pi the -Z pole.
      * @return The point on the sheet.
      */
-    [[nodiscard]] Point pointAt(T azimuth, T polar) const
+    Point pointAt(T azimuth, T polar) const
     {
         const T sin_polar = std::sin(polar);
         return Point(centre.x + radius * sin_polar * std::cos(azimuth),
@@ -85,7 +85,7 @@ class SphericalSurface : public ElementarySurface<T> {
      * @param polar   Angle from +Z, in radians.
      * @return The normal pointing away from the centre, or a zero vector for a degenerate sheet.
      */
-    [[nodiscard]] Vector normalAt(T azimuth, T polar) const
+    Vector normalAt(T azimuth, T polar) const
     {
         if (radius <= vn::math::EPS<T>()) {
             return Vector(T(0), T(0), T(0));
@@ -101,7 +101,7 @@ class SphericalSurface : public ElementarySurface<T> {
      * @param v Polar angle in radians, measured from +Z.
      * @return The point on the sheet.
      */
-    [[nodiscard]] Point evaluate(T u, T v) const override
+    Point evaluate(T u, T v) const override
     {
         return pointAt(u, v);
     }
@@ -117,7 +117,7 @@ class SphericalSurface : public ElementarySurface<T> {
      * @param v Polar angle in radians.
      * @return The velocity vector along @p u.
      */
-    [[nodiscard]] Vector derivativeU(T u, T v) const override
+    Vector derivativeU(T u, T v) const override
     {
         const T speed = radius * std::sin(v);
         return Vector(-speed * std::sin(u), speed * std::cos(u), T(0));
@@ -134,7 +134,7 @@ class SphericalSurface : public ElementarySurface<T> {
      * @param v Polar angle in radians.
      * @return The velocity vector along @p v.
      */
-    [[nodiscard]] Vector derivativeV(T u, T v) const override
+    Vector derivativeV(T u, T v) const override
     {
         const T cos_polar = std::cos(v);
         return Vector(radius * cos_polar * std::cos(u), radius * cos_polar * std::sin(u), -radius * std::sin(v));
@@ -145,7 +145,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return 0 radians.
      */
-    [[nodiscard]] T firstUParameter() const override
+    T firstUParameter() const override
     {
         return T(0);
     }
@@ -155,7 +155,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return One full turn, `2 * pi` radians.
      */
-    [[nodiscard]] T lastUParameter() const override
+    T lastUParameter() const override
     {
         return T(2) * static_cast<T>(vn::math::PI);
     }
@@ -165,7 +165,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return 0 radians, the +Z pole.
      */
-    [[nodiscard]] T firstVParameter() const override
+    T firstVParameter() const override
     {
         return T(0);
     }
@@ -175,7 +175,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return `pi` radians, the -Z pole.
      */
-    [[nodiscard]] T lastVParameter() const override
+    T lastVParameter() const override
     {
         return static_cast<T>(vn::math::PI);
     }
@@ -185,7 +185,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isUClosed() const override
+    bool isUClosed() const override
     {
         return true;
     }
@@ -195,7 +195,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isVClosed() const override
+    bool isVClosed() const override
     {
         return false;
     }
@@ -205,7 +205,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isUPeriodic() const override
+    bool isUPeriodic() const override
     {
         return true;
     }
@@ -215,7 +215,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isVPeriodic() const override
+    bool isVPeriodic() const override
     {
         return false;
     }
@@ -225,7 +225,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return `2 * pi`.
      */
-    [[nodiscard]] T uPeriod() const override
+    T uPeriod() const override
     {
         return lastUParameter() - firstUParameter();
     }
@@ -235,7 +235,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return Always 0.
      */
-    [[nodiscard]] T vPeriod() const override
+    T vPeriod() const override
     {
         return T(0);
     }
@@ -246,7 +246,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }
@@ -256,7 +256,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return True when the radius is positive.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return radius > vn::math::EPS<T>();
     }
@@ -266,7 +266,7 @@ class SphericalSurface : public ElementarySurface<T> {
      *
      * @return Cube of side 2 * radius around the centre.
      */
-    [[nodiscard]] Aabb<T> bounds() const
+    Aabb<T> bounds() const
     {
         return Aabb<T>(Point(centre.x - radius, centre.y - radius, centre.z - radius),
                        Point(centre.x + radius, centre.y + radius, centre.z + radius));
@@ -295,7 +295,7 @@ using SphericalSurfaced = SphericalSurface<double>;
  * @return Signed distance to the sphere.
  */
 template <vn::math::FP T>
-[[nodiscard]] T signedValue(const SphericalSurface<T>& surface, const vn::math::Point3<T>& point)
+T signedValue(const SphericalSurface<T>& surface, const vn::math::Point3<T>& point)
 {
     return (point - surface.centre).length() - surface.radius;
 }

@@ -121,7 +121,7 @@ class OneShotSource final : public vn::io::DataSource {
       : payload_(std::move(payload))
     {}
 
-    [[nodiscard]] std::uint64_t size() const override
+    std::uint64_t size() const override
     {
         return vn::io::kUnknownSize;
     }

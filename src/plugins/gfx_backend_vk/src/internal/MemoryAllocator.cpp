@@ -25,7 +25,7 @@ constexpr VkDeviceSize kBlockAlignment = 64U * 1024U;
  * @param alignment The multiple (1 and 0 round nothing).
  * @return The rounded value.
  */
-[[nodiscard]] constexpr VkDeviceSize alignedUp(const VkDeviceSize value, const VkDeviceSize alignment) noexcept
+constexpr VkDeviceSize alignedUp(const VkDeviceSize value, const VkDeviceSize alignment) noexcept
 {
     if (alignment <= 1U) {
         return value;
@@ -47,7 +47,7 @@ constexpr VkDeviceSize kBlockAlignment = 64U * 1024U;
  * @param usage  What the memory is for.
  * @return The type index, or nullopt when the device has none.
  */
-[[nodiscard]] std::optional<std::uint32_t> findMemoryType(const VkPhysicalDeviceMemoryProperties& memory,
+std::optional<std::uint32_t> findMemoryType(const VkPhysicalDeviceMemoryProperties& memory,
                                                           const std::uint32_t                     bits,
                                                           const MemoryUsage                        usage) noexcept
 {
@@ -71,7 +71,7 @@ constexpr VkDeviceSize kBlockAlignment = 64U * 1024U;
  * @param type   The memory type index.
  * @return The heap's size, or 0.
  */
-[[nodiscard]] VkDeviceSize heapBytesOf(const VkPhysicalDeviceMemoryProperties& memory, const std::uint32_t type) noexcept
+VkDeviceSize heapBytesOf(const VkPhysicalDeviceMemoryProperties& memory, const std::uint32_t type) noexcept
 {
     if (type >= memory.memoryTypeCount) {
         return 0U;
@@ -95,7 +95,7 @@ constexpr VkDeviceSize kBlockAlignment = 64U * 1024U;
  * @param result `vkAllocateMemory`'s answer.
  * @return The class that answer belongs to.
  */
-[[nodiscard]] MemoryRefusal refusalOf(const VkResult result) noexcept
+MemoryRefusal refusalOf(const VkResult result) noexcept
 {
     switch (result) {
     case VK_SUCCESS: return MemoryRefusal::Ok;
@@ -151,7 +151,7 @@ struct MemoryAllocator::Impl {
         bool         live{ false };
 
         /** @brief Gets the first byte past this range. */
-        [[nodiscard]] VkDeviceSize end() const noexcept
+        VkDeviceSize end() const noexcept
         {
             return offset + size;
         }
@@ -182,7 +182,7 @@ struct MemoryAllocator::Impl {
     /**
      * @brief Gets the pool's numbers WITH the lock held (the caller owns it; see @c lock).
      */
-    [[nodiscard]] MemoryStats statsLocked() const noexcept
+    MemoryStats statsLocked() const noexcept
     {
         // THE ROOM NUMBERS ARE WALKED, NOT MAINTAINED: `stats` is asked by a report or a test, never per allocation, and
         // keeping a running "largest free run" correct across every split and merge would put bookkeeping on the hot
@@ -203,7 +203,7 @@ struct MemoryAllocator::Impl {
     /**
      * @brief Answers whether the pool can allocate WITH the lock held (the caller owns it).
      */
-    [[nodiscard]] bool openedLocked() const noexcept
+    bool openedLocked() const noexcept
     {
         return table != nullptr && device != VK_NULL_HANDLE;
     }
@@ -223,7 +223,7 @@ struct MemoryAllocator::Impl {
      * @param type The memory type index.
      * @return The ceiling in bytes, or 0 when neither fact names one.
      */
-    [[nodiscard]] VkDeviceSize ceilingOf(const std::uint32_t type) const noexcept
+    VkDeviceSize ceilingOf(const std::uint32_t type) const noexcept
     {
         const VkDeviceSize heap    = heapBytesOf(memory, type);
         const VkDeviceSize stated  = max_allocation;
@@ -242,7 +242,7 @@ struct MemoryAllocator::Impl {
     MemoryBlockCreator creator{};
 
     /** @brief Finds a block by the id a slice carries (null when this allocator does not own it). */
-    [[nodiscard]] Block* blockOf(const std::uint32_t id) noexcept
+    Block* blockOf(const std::uint32_t id) noexcept
     {
         for (const auto& block : blocks) {
             if (block->id == id) {
@@ -271,7 +271,7 @@ struct MemoryAllocator::Impl {
      * @param kind      The resource's kind (see MemoryKind).
      * @return The offset the resource would start at, or nullopt when the range cannot hold it.
      */
-    [[nodiscard]] std::optional<VkDeviceSize> placeAt(const Block&     block,
+    std::optional<VkDeviceSize> placeAt(const Block&     block,
                                                       const std::size_t index,
                                                       const VkDeviceSize size,
                                                       const VkDeviceSize alignment,

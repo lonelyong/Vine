@@ -123,7 +123,7 @@ struct VN_GRAPHICS_API PlanResult {
      *
      * @return true when @ref outcome is #Outcome::Applied.
      */
-    [[nodiscard]] bool applied() const noexcept
+    bool applied() const noexcept
     {
         return outcome == Outcome::Applied;
     }
@@ -133,7 +133,7 @@ struct VN_GRAPHICS_API PlanResult {
      *
      * @return true when @ref outcome is #Outcome::Invalid.
      */
-    [[nodiscard]] bool invalid() const noexcept
+    bool invalid() const noexcept
     {
         return outcome == Outcome::Invalid;
     }
@@ -143,7 +143,7 @@ struct VN_GRAPHICS_API PlanResult {
      *
      * @return true when @ref outcome is #Outcome::Refused.
      */
-    [[nodiscard]] bool refused() const noexcept
+    bool refused() const noexcept
     {
         return outcome == Outcome::Refused;
     }
@@ -216,7 +216,7 @@ struct VN_GRAPHICS_API Plan {
      *
      * @return The table, UTF-8, lines separated by '\n' (no trailing newline).
      */
-    [[nodiscard]] String describe() const;
+    String describe() const;
 };
 
 /**
@@ -241,7 +241,7 @@ struct VN_GRAPHICS_API Plan {
  *
  * @return Every problem found, empty when the plan is applicable.
  */
-[[nodiscard]] VN_GRAPHICS_API std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> external_outputs = {});
+VN_GRAPHICS_API std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> external_outputs = {});
 
 namespace detail
 {
@@ -260,7 +260,7 @@ namespace detail
  *
  * @return The token, e.g. "unknown-input".
  */
-[[nodiscard]] VN_GRAPHICS_API String planCodeText(PlanProblemCode code);
+VN_GRAPHICS_API String planCodeText(PlanProblemCode code);
 
 } // namespace detail
 

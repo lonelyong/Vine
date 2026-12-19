@@ -80,7 +80,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return `u_pole_count - 1`, or -1 when the net has no columns.
      */
-    [[nodiscard]] int degreeU() const
+    int degreeU() const
     {
         return u_pole_count - 1;
     }
@@ -90,7 +90,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return `v_pole_count - 1`, or -1 when the net has no rows.
      */
-    [[nodiscard]] int degreeV() const
+    int degreeV() const
     {
         return v_pole_count - 1;
     }
@@ -100,7 +100,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return True when `weights` is non-empty.
      */
-    [[nodiscard]] bool isRational() const
+    bool isRational() const
     {
         return !weights.empty();
     }
@@ -112,7 +112,7 @@ class BezierSurface : public BoundedSurface<T> {
      * @param iv Row index, `0` to `v_pole_count - 1`.
      * @return The pole; the last pole for an index past the net.
      */
-    [[nodiscard]] Point poleAt(int iu, int iv) const
+    Point poleAt(int iu, int iv) const
     {
         if (poles.empty()) {
             return Point();
@@ -131,7 +131,7 @@ class BezierSurface : public BoundedSurface<T> {
      * @return True when the counts are at least 2x2, the net length matches them and the weights are either absent or
      *         one positive value per pole.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         if (u_pole_count < 2 || v_pole_count < 2) {
             return false;
@@ -168,7 +168,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return True when the patch meets itself along `u`.
      */
-    [[nodiscard]] bool isUClosed() const override
+    bool isUClosed() const override
     {
         if (!isValid()) {
             return false;
@@ -188,7 +188,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return True when the patch meets itself along `v`.
      */
-    [[nodiscard]] bool isVClosed() const override
+    bool isVClosed() const override
     {
         if (!isValid()) {
             return false;
@@ -208,7 +208,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isUPeriodic() const override
+    bool isUPeriodic() const override
     {
         return false;
     }
@@ -218,7 +218,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isVPeriodic() const override
+    bool isVPeriodic() const override
     {
         return false;
     }
@@ -228,7 +228,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return 0.
      */
-    [[nodiscard]] T firstUParameter() const override
+    T firstUParameter() const override
     {
         return T(0);
     }
@@ -238,7 +238,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return 1.
      */
-    [[nodiscard]] T lastUParameter() const override
+    T lastUParameter() const override
     {
         return T(1);
     }
@@ -248,7 +248,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return 0.
      */
-    [[nodiscard]] T firstVParameter() const override
+    T firstVParameter() const override
     {
         return T(0);
     }
@@ -258,7 +258,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return 1.
      */
-    [[nodiscard]] T lastVParameter() const override
+    T lastVParameter() const override
     {
         return T(1);
     }
@@ -268,7 +268,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return Always 0.
      */
-    [[nodiscard]] T uPeriod() const override
+    T uPeriod() const override
     {
         return T(0);
     }
@@ -278,7 +278,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return Always 0.
      */
-    [[nodiscard]] T vPeriod() const override
+    T vPeriod() const override
     {
         return T(0);
     }
@@ -288,7 +288,7 @@ class BezierSurface : public BoundedSurface<T> {
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }
@@ -304,7 +304,7 @@ class BezierSurface : public BoundedSurface<T> {
      * @param v Second parameter in `[0, 1]` for the patch itself.
      * @return The point on the patch; the first pole for a patch `isValid()` refuses.
      */
-    [[nodiscard]] Point evaluate(T u, T v) const override
+    Point evaluate(T u, T v) const override
     {
         if (!isValid()) {
             return poles.empty() ? Point() : poles.front();
@@ -333,7 +333,7 @@ class BezierSurface : public BoundedSurface<T> {
      * @param v Second parameter.
      * @return The velocity vector along @p u; the zero vector for a patch `isValid()` refuses.
      */
-    [[nodiscard]] Vector derivativeU(T u, T v) const override
+    Vector derivativeU(T u, T v) const override
     {
         if (!isValid()) {
             return Vector(T(0), T(0), T(0));
@@ -357,7 +357,7 @@ class BezierSurface : public BoundedSurface<T> {
      * @param v Second parameter.
      * @return The velocity vector along @p v; the zero vector for a patch `isValid()` refuses.
      */
-    [[nodiscard]] Vector derivativeV(T u, T v) const override
+    Vector derivativeV(T u, T v) const override
     {
         if (!isValid()) {
             return Vector(T(0), T(0), T(0));
@@ -382,7 +382,7 @@ class BezierSurface : public BoundedSurface<T> {
      * @param iv Row index.
      * @return `iu + u_pole_count * iv`.
      */
-    [[nodiscard]] std::size_t offset(int iu, int iv) const
+    std::size_t offset(int iu, int iv) const
     {
         return static_cast<std::size_t>(iu + u_pole_count * iv);
     }
@@ -400,7 +400,7 @@ class BezierSurface : public BoundedSurface<T> {
      * @param iv_b Row of the second pole.
      * @return True when the two homogeneous control points are equal within the floating-point epsilon.
      */
-    [[nodiscard]] bool samePole(int iu_a, int iv_a, int iu_b, int iv_b) const
+    bool samePole(int iu_a, int iv_a, int iu_b, int iv_b) const
     {
         const std::size_t a = offset(iu_a, iv_a);
         const std::size_t b = offset(iu_b, iv_b);
@@ -429,7 +429,7 @@ class BezierSurface : public BoundedSurface<T> {
      * @return One blended value per row, in `v` order.
      */
     template <typename Value>
-    [[nodiscard]] std::vector<Value> blendRows(const std::vector<Value>& values, T u) const
+    std::vector<Value> blendRows(const std::vector<Value>& values, T u) const
     {
         std::vector<Value> blended;
         blended.reserve(static_cast<std::size_t>(v_pole_count));
@@ -451,7 +451,7 @@ class BezierSurface : public BoundedSurface<T> {
      * @return One `u`-derivative value per row, in `v` order.
      */
     template <typename Value>
-    [[nodiscard]] std::vector<geom::detail::DifferenceOf<Value>> blendRowDifferences(const std::vector<Value>& values, T u) const
+    std::vector<geom::detail::DifferenceOf<Value>> blendRowDifferences(const std::vector<Value>& values, T u) const
     {
         std::vector<geom::detail::DifferenceOf<Value>> blended;
         blended.reserve(static_cast<std::size_t>(v_pole_count));
@@ -539,7 +539,7 @@ class BezierSurface : public BoundedSurface<T> {
      * @param weight_rate      Derivative of the weight at `(u, v)`.
      * @return The velocity vector; the zero vector when the weight vanished.
      */
-    [[nodiscard]] Vector rationalDerivative(T u, T v, const Vector& numerator_rate, T weight_rate) const
+    Vector rationalDerivative(T u, T v, const Vector& numerator_rate, T weight_rate) const
     {
         Point numerator;
         T     weight = T(0);

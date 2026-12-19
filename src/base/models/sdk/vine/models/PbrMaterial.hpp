@@ -101,7 +101,6 @@ class VN_MODELS_API PbrMaterial : public Material {
      */
     void setOpacity(float opacity);
 
-    [[nodiscard]]
     const char* typeName() const override;
 
   private:

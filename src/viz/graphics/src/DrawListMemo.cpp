@@ -22,7 +22,7 @@ namespace
  * @param right Second camera value.
  * @return true when both describe the same camera.
  */
-[[nodiscard]] bool sameCamera(const CameraSnapshot& left, const CameraSnapshot& right)
+bool sameCamera(const CameraSnapshot& left, const CameraSnapshot& right)
 {
     return left.present == right.present && left.view == right.view && left.projection == right.projection && left.eye == right.eye &&
            left.target == right.target && left.up == right.up;

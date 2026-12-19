@@ -35,7 +35,7 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *
      * @return true when the engine is there and the calls below reach it.
      */
-    [[nodiscard]] bool isValid() const noexcept;
+    bool isValid() const noexcept;
 
     /** @brief Installs the host's sink, or clears it with an empty one.
      *
@@ -47,27 +47,27 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *
      * @return The total count (0 when the engine is gone).
      */
-    [[nodiscard]] std::size_t count() const noexcept;
+    std::size_t count() const noexcept;
 
     /** @brief Gets how many diagnostics of @p origin the route has seen.
      *
      * @param origin Origin to count.
      * @return The count for that origin (0 when the engine is gone).
      */
-    [[nodiscard]] std::size_t count(vn::graphics::DiagnosticOrigin origin) const noexcept;
+    std::size_t count(vn::graphics::DiagnosticOrigin origin) const noexcept;
 
     /** @brief Gets how many diagnostics of @p category the ENGINE and its DEVICE reported.
      *
      * @param category Category to count.
      * @return The count for that category (0 when the engine is gone).
      */
-    [[nodiscard]] std::size_t count(vn::graphics::DiagnosticCategory category) const noexcept;
+    std::size_t count(vn::graphics::DiagnosticCategory category) const noexcept;
 
     /** @brief Gets whether nothing has been reported.
      *
      * @return true when the count is zero (also true when the engine is gone).
      */
-    [[nodiscard]] bool isClean() const noexcept;
+    bool isClean() const noexcept;
 
     /** @brief Reports one diagnostic through the engine's route: the cause is the ENGINE's finding.
      *

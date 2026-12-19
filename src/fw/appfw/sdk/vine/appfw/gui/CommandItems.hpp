@@ -48,7 +48,7 @@ struct CommandItem {
  *
  * @return A divider entry; it is emitted only between two shown command items.
  */
-[[nodiscard]] inline CommandItem divider()
+inline CommandItem divider()
 {
     CommandItem entry;
     entry.separator = true;

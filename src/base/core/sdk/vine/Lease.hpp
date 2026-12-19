@@ -57,7 +57,7 @@ struct LeaseCell {
      *
      * @return The owner, or nullptr once announceDead ran.
      */
-    [[nodiscard]] rptr<T> target() const noexcept
+    rptr<T> target() const noexcept
     {
         return target_.load(std::memory_order_acquire);
     }
@@ -119,7 +119,7 @@ class Lease {
      *
      * @return The object while its owner lives, nullptr afterwards.
      */
-    [[nodiscard]] rptr<T> get() const noexcept
+    rptr<T> get() const noexcept
     {
         return (cell_ != nullptr) ? cell_->target() : nullptr;
     }
@@ -129,7 +129,7 @@ class Lease {
      *
      * @return true when get() returns an object.
      */
-    [[nodiscard]] explicit operator bool() const noexcept
+    explicit operator bool() const noexcept
     {
         return get() != nullptr;
     }

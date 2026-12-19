@@ -69,10 +69,10 @@ class PlacementEdit final : public QWidget {
     void setRotation(double x, double y, double z);
 
     /// The translation the offset fields state, millimetres.
-    [[nodiscard]] vn::math::Vec3d offset() const;
+    vn::math::Vec3d offset() const;
 
     /// The extrinsic-XYZ rotation the rotation fields state, degrees.
-    [[nodiscard]] vn::math::Vec3d rotation() const;
+    vn::math::Vec3d rotation() const;
 
     /**
      * @brief Lets the user edit the six fields, or makes them a read-only statement.

@@ -46,7 +46,7 @@ struct VN_GRAPHICS_API FrameContext {
      *
      * @return Width in device pixels; 0 when no area was announced.
      */
-    [[nodiscard]] int renderWidth() const noexcept
+    int renderWidth() const noexcept
     {
         return static_cast<int>(std::lround(static_cast<double>(area_width) * pixel_ratio));
     }
@@ -56,7 +56,7 @@ struct VN_GRAPHICS_API FrameContext {
      *
      * @return Height in device pixels; 0 when no area was announced.
      */
-    [[nodiscard]] int renderHeight() const noexcept
+    int renderHeight() const noexcept
     {
         return static_cast<int>(std::lround(static_cast<double>(area_height) * pixel_ratio));
     }
@@ -66,7 +66,7 @@ struct VN_GRAPHICS_API FrameContext {
      *
      * @return true when both dimensions are positive.
      */
-    [[nodiscard]] bool hasArea() const noexcept
+    bool hasArea() const noexcept
     {
         return area_width > 0 && area_height > 0;
     }

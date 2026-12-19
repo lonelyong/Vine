@@ -56,7 +56,7 @@ class VN_GRAPHICS_API ReportOnce {
      *
      * @return true on the first call of an episode, false for the rest of it.
      */
-    [[nodiscard]] bool shouldReport() noexcept;
+    bool shouldReport() noexcept;
 
     /** @brief Gets whether the episode has been reported, without changing it.
      *
@@ -65,7 +65,7 @@ class VN_GRAPHICS_API ReportOnce {
      *
      * @return true while the episode has been reported and not re-armed.
      */
-    [[nodiscard]] bool reported() const noexcept;
+    bool reported() const noexcept;
 
     /** @brief Ends the episode: the same condition reports again.
      *

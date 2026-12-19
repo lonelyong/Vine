@@ -106,7 +106,7 @@ namespace
 /**
  * @brief The vertex stage of @p program's text (the one the variant's attribute names live in).
  */
-[[nodiscard]] const ShaderStage* vertexStageOf(const vn::graphics::ShaderProgramDescription& program)
+const ShaderStage* vertexStageOf(const vn::graphics::ShaderProgramDescription& program)
 {
     for (const ShaderStage& stage : program.stages()) {
         if (stage.type == ShaderStageType::Vertex) {

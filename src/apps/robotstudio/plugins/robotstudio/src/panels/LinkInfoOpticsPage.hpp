@@ -47,7 +47,7 @@ class LinkInfoOpticsPage {
 
   public:
     /// The page's widget, which the panel adds as a tab.
-    [[nodiscard]] QWidget* widget() const
+    QWidget* widget() const
     {
         return widget_;
     }
@@ -72,16 +72,16 @@ class LinkInfoOpticsPage {
     void clear();
 
     /// The pinhole numbers the fields state right now.
-    [[nodiscard]] kit::PinholeSpec spec() const;
+    kit::PinholeSpec spec() const;
 
     /// The role the role choice shows.
-    [[nodiscard]] kit::LinkRole role() const;
+    kit::LinkRole role() const;
 
     /// How many role entries the choice offers.
-    [[nodiscard]] int roleCount() const;
+    int roleCount() const;
 
     /// The role entry the choice shows.
-    [[nodiscard]] int roleIndex() const;
+    int roleIndex() const;
 
     /**
      * @brief Selects one role and commits, the way picking an entry does.
@@ -91,7 +91,7 @@ class LinkInfoOpticsPage {
     void selectRole(int index);
 
     /// Whether the pinhole fields may be written (a part exists and the document owns the definition).
-    [[nodiscard]] bool numbersEnabled() const;
+    bool numbersEnabled() const;
 
     /**
      * @brief One pinhole number, in the order `spec()` states them.
@@ -99,7 +99,7 @@ class LinkInfoOpticsPage {
      * @param index The number's index.
      * @return The value; 0 for an index the page does not hold.
      */
-    [[nodiscard]] double number(int index) const;
+    double number(int index) const;
 
     /**
      * @brief Writes one pinhole number and commits, the way a finished field does.
@@ -146,7 +146,7 @@ class LinkInfoOpticsPage {
          * @param other The statement to compare with.
          * @return true when restating would write the same values into the same fields.
          */
-        [[nodiscard]] bool operator==(const Stated& other) const;
+        bool operator==(const Stated& other) const;
     };
 
     /**
@@ -160,7 +160,7 @@ class LinkInfoOpticsPage {
      * @param number The number to read.
      * @return Its value; 0 for `Number::Count`, which no field states.
      */
-    [[nodiscard]] double value(Number number) const;
+    double value(Number number) const;
 
     /**
      * @brief Writes one number field.

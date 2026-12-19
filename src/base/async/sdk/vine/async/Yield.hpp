@@ -21,7 +21,6 @@ class YieldAwaiter {
      *
      * @return false.
      */
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return false;

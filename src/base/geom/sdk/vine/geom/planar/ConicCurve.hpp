@@ -60,7 +60,7 @@ class ConicCurve : public Curve<T> {
      * @return `x_direction` rotated by +90 degrees: unit while the stored direction is unit, the zero vector when it
      *         is zero.
      */
-    [[nodiscard]] constexpr Vector yAxis() const
+    constexpr Vector yAxis() const
     {
         return Vector{ -x_direction.y, x_direction.x };
     }
@@ -74,7 +74,7 @@ class ConicCurve : public Curve<T> {
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }

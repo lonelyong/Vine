@@ -60,7 +60,7 @@ concept ReadWithReason = requires(const Read& read) { read.reason; };
  * @param extensions        The file extensions the picker offers, without the dot.
  * @return A default parameter set carrying one required `File` parameter named `input` at position 0.
  */
-[[nodiscard]] inline vn::appfw::CommandParameterSet fileInputParameterSet(const vn::String& description,
+inline vn::appfw::CommandParameterSet fileInputParameterSet(const vn::String& description,
                                                                          const vn::String& input_description,
                                                                          const std::vector<vn::String>& extensions)
 {

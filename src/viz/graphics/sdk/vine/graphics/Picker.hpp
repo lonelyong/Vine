@@ -69,7 +69,7 @@ class VN_GRAPHICS_API Picker {
      *                   verbatim, with no framework bits added).
      * @return The nearest hit of that ray, or a result whose `hit` is false when nothing is there.
      */
-    [[nodiscard]] RayIntersectionResult pick(double x, double y, std::uint32_t layer_mask = kAllLayers) const;
+    RayIntersectionResult pick(double x, double y, std::uint32_t layer_mask = kAllLayers) const;
 
   private:
     /// The camera a pick aims with when no presented picture is given; borrowed.

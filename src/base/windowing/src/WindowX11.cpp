@@ -201,11 +201,11 @@ class X11Window final : public Window {
     ~X11Window() override;
 
   public:
-    [[nodiscard]] NativeWindowHandle nativeHandle() const override;
-    [[nodiscard]] int                width() const override;
-    [[nodiscard]] int                height() const override;
-    [[nodiscard]] bool               isVisible() const override;
-    [[nodiscard]] String             title() const override;
+    NativeWindowHandle nativeHandle() const override;
+    int                width() const override;
+    int                height() const override;
+    bool               isVisible() const override;
+    String             title() const override;
 
     void setTitle(const String& title) override;
     void resize(int width, int height) override;
@@ -219,7 +219,7 @@ class X11Window final : public Window {
   private:
     /// Pushes the title through both spellings: `WM_NAME` (ICCCM) and `_NET_WM_NAME` (UTF-8, what a modern manager reads).
     void applyTitle();
-    [[nodiscard]] bool isValid() const noexcept
+    bool isValid() const noexcept
     {
         return display_ != nullptr && window_ != 0;
     }

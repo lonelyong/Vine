@@ -69,7 +69,7 @@ struct StateMapping {
      * @param reverses_winding Whether the draw's placement reverses the authored winding.
      * @return @ref kFrontFace, or its opposite when @p reverses_winding.
      */
-    [[nodiscard]] static constexpr VkFrontFace frontFace(bool reverses_winding) noexcept
+    static constexpr VkFrontFace frontFace(bool reverses_winding) noexcept
     {
         if (!reverses_winding) {
             return kFrontFace;
@@ -83,7 +83,7 @@ struct StateMapping {
      * @param op The SDK comparison.
      * @return The Vulkan comparison.
      */
-    [[nodiscard]] static constexpr VkCompareOp compareOp(vn::graphics::CompareOp op) noexcept
+    static constexpr VkCompareOp compareOp(vn::graphics::CompareOp op) noexcept
     {
         using vn::graphics::CompareOp;
         switch (op) {
@@ -105,7 +105,7 @@ struct StateMapping {
      * @param factor The SDK factor.
      * @return The Vulkan factor (ONE for a value the switch does not know, which is a no-op blend).
      */
-    [[nodiscard]] static constexpr VkBlendFactor blendFactor(vn::graphics::BlendFactor factor) noexcept
+    static constexpr VkBlendFactor blendFactor(vn::graphics::BlendFactor factor) noexcept
     {
         using vn::graphics::BlendFactor;
         switch (factor) {
@@ -129,7 +129,7 @@ struct StateMapping {
      * @param mode The SDK cull mode (Front means the SDK's counter-clockwise faces).
      * @return The Vulkan cull mask, paired with @ref kFrontFace.
      */
-    [[nodiscard]] static constexpr VkCullModeFlags cullMode(vn::graphics::CullMode mode) noexcept
+    static constexpr VkCullModeFlags cullMode(vn::graphics::CullMode mode) noexcept
     {
         using vn::graphics::CullMode;
         switch (mode) {
@@ -146,7 +146,7 @@ struct StateMapping {
      * @param mode The SDK polygon mode.
      * @return The Vulkan polygon mode.
      */
-    [[nodiscard]] static constexpr VkPolygonMode polygonMode(vn::graphics::PolygonMode mode) noexcept
+    static constexpr VkPolygonMode polygonMode(vn::graphics::PolygonMode mode) noexcept
     {
         using vn::graphics::PolygonMode;
         switch (mode) {
@@ -173,7 +173,7 @@ struct StateMapping {
      * @param samples Samples per pixel, as the target's shape states them.
      * @return The Vulkan sample count.
      */
-    [[nodiscard]] static constexpr VkSampleCountFlagBits sampleCount(std::uint32_t samples) noexcept
+    static constexpr VkSampleCountFlagBits sampleCount(std::uint32_t samples) noexcept
     {
         switch (samples) {
         case 2U: return VK_SAMPLE_COUNT_2_BIT;
@@ -192,7 +192,7 @@ struct StateMapping {
      * @param topology The SDK topology.
      * @return The Vulkan topology (triangles for a value this table does not know).
      */
-    [[nodiscard]] static constexpr VkPrimitiveTopology topology(vn::graphics::Topology topology) noexcept
+    static constexpr VkPrimitiveTopology topology(vn::graphics::Topology topology) noexcept
     {
         using vn::graphics::Topology;
         switch (topology) {
@@ -218,7 +218,7 @@ struct StateMapping {
      * @param range The pass' band, or nullopt when it states none.
      * @return The (minDepth, maxDepth) pair.
      */
-    [[nodiscard]] static constexpr std::pair<float, float> viewportDepth(const std::optional<vn::graphics::DepthRange>& range) noexcept
+    static constexpr std::pair<float, float> viewportDepth(const std::optional<vn::graphics::DepthRange>& range) noexcept
     {
         if (!range.has_value()) {
             return { 0.0F, 1.0F };

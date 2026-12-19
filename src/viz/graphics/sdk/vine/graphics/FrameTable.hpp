@@ -133,7 +133,7 @@ struct VN_GRAPHICS_API FrameTable {
      *
      * @return The table, UTF-8, lines separated by '\n' (no trailing newline).
      */
-    [[nodiscard]] String describe() const;
+    String describe() const;
 };
 
 VN_GRAPHICS_NS_END

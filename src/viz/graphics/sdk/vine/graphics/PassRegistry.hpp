@@ -50,7 +50,7 @@ struct VN_GRAPHICS_API ContentBindOutcome {
      *
      * @return true when @ref status is #Status::Bound.
      */
-    [[nodiscard]] bool bound() const noexcept
+    bool bound() const noexcept
     {
         return status == Status::Bound;
     }
@@ -60,7 +60,7 @@ struct VN_GRAPHICS_API ContentBindOutcome {
      *
      * @return true when @ref status is #Status::Refused.
      */
-    [[nodiscard]] bool refused() const noexcept
+    bool refused() const noexcept
     {
         return status == Status::Refused;
     }
@@ -70,7 +70,7 @@ struct VN_GRAPHICS_API ContentBindOutcome {
      *
      * @return true when @ref status is #Status::NotRegistered.
      */
-    [[nodiscard]] bool notRegistered() const noexcept
+    bool notRegistered() const noexcept
     {
         return status == Status::NotRegistered;
     }
@@ -102,7 +102,7 @@ class VN_GRAPHICS_API PassRegistry {
      *
      * @return true when the engine is there and the calls below reach it.
      */
-    [[nodiscard]] bool isValid() const noexcept;
+    bool isValid() const noexcept;
 
     /**
      * @brief Applies @p plan as @p owner's rows (see RenderEngine::applyPlan(plan, owner)).
@@ -137,14 +137,14 @@ class VN_GRAPHICS_API PassRegistry {
      *
      * @return The number of rows in the engine's table.
      */
-    [[nodiscard]] std::size_t count() const;
+    std::size_t count() const;
 
     /** @brief Gets the order a registered pass runs at.
      *
      * @param pass Pass to look up (an empty handle answers nothing).
      * @return The pass' order, or nullopt when it is not registered (which is also its liveness answer).
      */
-    [[nodiscard]] std::optional<int> orderOf(const sptr<RenderPass>& pass) const;
+    std::optional<int> orderOf(const sptr<RenderPass>& pass) const;
 
     /** @brief Rebinds which scene a registered pass renders.
      *
@@ -165,7 +165,7 @@ class VN_GRAPHICS_API PassRegistry {
      * @param pass Pass registered through this handle (an empty handle answers nullptr).
      * @return The bound content, or nullptr when the pass has none or is not registered.
      */
-    [[nodiscard]] rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
+    rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
 
   private:
     friend class RenderEngine;

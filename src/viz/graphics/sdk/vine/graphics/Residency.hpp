@@ -100,7 +100,7 @@ class VN_GRAPHICS_API ResidencyLedger {
      *
      * @return A view of the rows; it stays valid until the next `note()` or `reset()`.
      */
-    [[nodiscard]] std::span<const ResidencyRow> rows() const noexcept;
+    std::span<const ResidencyRow> rows() const noexcept;
 
     /**
      * @brief Gets how many entries are resident across every recorded row - the only figure the ledger adds.
@@ -116,7 +116,7 @@ class VN_GRAPHICS_API ResidencyLedger {
      *
      * @return The sum of every row's `live`.
      */
-    [[nodiscard]] std::uint32_t live() const noexcept;
+    std::uint32_t live() const noexcept;
 
     /**
      * @brief Gets the stable name of a kind, for a log line or a HUD label.
@@ -124,7 +124,7 @@ class VN_GRAPHICS_API ResidencyLedger {
      * @param kind The kind to name.
      * @return A null-terminated name that outlives the call ("geometry", "textures", ...).
      */
-    [[nodiscard]] static const char* nameOf(ResidencyKind kind) noexcept;
+    static const char* nameOf(ResidencyKind kind) noexcept;
 
   private:
     std::vector<ResidencyRow> rows_{};

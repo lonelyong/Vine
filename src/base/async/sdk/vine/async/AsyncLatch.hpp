@@ -106,7 +106,6 @@ class AsyncLatch {
      *
      * @return true if wait() would not suspend.
      */
-    [[nodiscard]]
     bool isReady() const
     {
         std::lock_guard<std::mutex> lock(state_->mutex);

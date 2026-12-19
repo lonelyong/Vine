@@ -240,7 +240,7 @@ class VN_GRAPHICS_API AutoTransform : public Group {
      *
      * @return The placement value, or null when neither automatic mode nor screen-space scaling is on.
      */
-    [[nodiscard]] ViewPlacementPtr viewPlacement() const override;
+    ViewPlacementPtr viewPlacement() const override;
 
     /** @brief Computes a conservative world-space box (the sphere around position covering every orientation).
      *

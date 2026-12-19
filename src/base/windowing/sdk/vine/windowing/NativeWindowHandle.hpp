@@ -44,7 +44,7 @@ struct NativeWindowHandle {
      *
      * @return true when @ref value is set and @ref api is not `None`.
      */
-    [[nodiscard]] bool isValid() const noexcept
+    bool isValid() const noexcept
     {
         return value != nullptr && api != NativeApi::None;
     }

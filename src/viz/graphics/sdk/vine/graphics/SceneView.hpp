@@ -65,7 +65,7 @@ struct VN_GRAPHICS_API SceneBindOutcome {
      *
      * @return true when @ref status is #Status::Bound.
      */
-    [[nodiscard]] bool bound() const noexcept
+    bool bound() const noexcept
     {
         return status == Status::Bound;
     }
@@ -209,8 +209,12 @@ class VN_GRAPHICS_API SceneView {
      */
     void setPresentedCamera(const CameraSnapshot& picture);
 
-    /** @brief Gets the picture this view's pointer queries aim with (empty when they use the live camera). */
-    [[nodiscard]] const CameraSnapshot& presentedCamera() const noexcept;
+    /**
+     * @brief Gets the picture this view's pointer queries aim with (empty when they use the live camera).
+     *
+     * @return The picture this view's pointer queries aim with (empty when they use the live camera).
+     */
+    const CameraSnapshot& presentedCamera() const noexcept;
 
     /** @brief Fits the content scene into the view, leaving the camera's orientation untouched.
      *
@@ -285,13 +289,21 @@ class VN_GRAPHICS_API SceneView {
      *
      * @return Surface width in logical pixels, 0 when nobody has sized anything yet.
      */
-    [[nodiscard]] int areaWidth() const noexcept;
+    int areaWidth() const noexcept;
 
-    /** @brief The surface height (logical px) this view derives its picture from (see areaWidth). */
-    [[nodiscard]] int areaHeight() const noexcept;
+    /**
+     * @brief The surface height (logical px) this view derives its picture from (see areaWidth).
+     *
+     * @return The surface height (logical px) this view derives its picture from (see areaWidth).
+     */
+    int areaHeight() const noexcept;
 
-    /** @brief The device pixel ratio this view derives its picture from (see areaWidth). */
-    [[nodiscard]] double surfacePixelRatio() const noexcept;
+    /**
+     * @brief The device pixel ratio this view derives its picture from (see areaWidth).
+     *
+     * @return The device pixel ratio this view derives its picture from (see areaWidth).
+     */
+    double surfacePixelRatio() const noexcept;
 
   public:
     /** @brief Pushes a mouse event to this view's input router (the active tool first, then the manipulator).
@@ -320,10 +332,14 @@ class VN_GRAPHICS_API SceneView {
      *
      * @return The router (borrowed: the view owns it).
      */
-    [[nodiscard]] InputRouter& inputRouter() noexcept;
+    InputRouter& inputRouter() noexcept;
 
-    /** @brief Gets the router that turns window input into the active tool's and the manipulator's calls (const). */
-    [[nodiscard]] const InputRouter& inputRouter() const noexcept;
+    /**
+     * @brief Gets the router that turns window input into the active tool's and the manipulator's calls (const).
+     *
+     * @return The router that turns window input into the active tool's and the manipulator's calls.
+     */
+    const InputRouter& inputRouter() const noexcept;
 
     /** @brief Activates @p tool on this view's router, so a press it claims is its gesture (see Tool).
      *
@@ -344,8 +360,12 @@ class VN_GRAPHICS_API SceneView {
     /** @brief Deactivates the active tool, cancelling its running gesture first (`Deactivated`). */
     void deactivateTool();
 
-    /** @brief Gets the tool this view activated, or null (see 2.9: a view that only navigates has none). */
-    [[nodiscard]] rptr<Tool> tool() const noexcept;
+    /**
+     * @brief Gets the tool this view activated, or null (see 2.9: a view that only navigates has none).
+     *
+     * @return The tool this view activated, or null (see 2.9: a view that only navigates has none).
+     */
+    rptr<Tool> tool() const noexcept;
 
     /** @brief Ends a running gesture for a cause the event vocabulary cannot state (`C12`).
      *
@@ -419,7 +439,7 @@ class VN_GRAPHICS_API SceneView {
      *
      * @return true when this view presents a surface.
      */
-    [[nodiscard]] bool hasSurface() const noexcept;
+    bool hasSurface() const noexcept;
 
   private:
     /** @brief Binds this view to the surface it presents, or unbinds it (RenderArea::present / dismiss).

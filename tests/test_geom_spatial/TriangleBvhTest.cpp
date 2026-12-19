@@ -33,11 +33,11 @@ struct CornerList {
     std::vector<Vec3f>          vertices;
     std::vector<std::uint32_t> corners;
 
-    [[nodiscard]] std::span<const Vec3f> positions() const { return vertices; }
+    std::span<const Vec3f> positions() const { return vertices; }
 
-    [[nodiscard]] std::size_t triangleCount() const { return corners.size() / 3u; }
+    std::size_t triangleCount() const { return corners.size() / 3u; }
 
-    [[nodiscard]] bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& out) const
+    bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& out) const
     {
         if (triangle >= triangleCount()) {
             return false;

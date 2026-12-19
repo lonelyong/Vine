@@ -109,10 +109,10 @@ class SessionShape {
 
   public:
     /** @brief Gets the registered passes, in engine order. */
-    [[nodiscard]] std::span<const Slot> slots() const noexcept;
+    std::span<const Slot> slots() const noexcept;
 
     /** @brief Gets the number of registered passes. */
-    [[nodiscard]] std::size_t passCount() const noexcept;
+    std::size_t passCount() const noexcept;
 
     /** @brief Finds the registered pass whose name is @p name (the first row with that name). */
     [[nodiscard]] sptr<RenderPass> pass(const String& name) const;
@@ -121,13 +121,13 @@ class SessionShape {
     [[nodiscard]] sptr<RenderPass> passFor(const String& name, const void* owner) const;
 
     /** @brief Gets the order a registered pass runs at, or nullopt when no such pass is registered. */
-    [[nodiscard]] std::optional<int> passOrder(const sptr<RenderPass>& pass) const;
+    std::optional<int> passOrder(const sptr<RenderPass>& pass) const;
 
     /** @brief Answers the session shape this table runs, as a value (the inverse of applyPlan). */
-    [[nodiscard]] Plan plan() const;
+    Plan plan() const;
 
     /** @brief Answers the rows one contributor stated (the scoped inverse of applyPlan(plan, owner)). */
-    [[nodiscard]] Plan planFor(const void* owner) const;
+    Plan planFor(const void* owner) const;
 
     /** @brief Gets what a frame of this engine consists of: the passes it runs, in order, with what each cost.
      *
@@ -141,7 +141,7 @@ class SessionShape {
      * @param answered The last answered frame's per-pass cost (borrowed for the call; empty before the first answer).
      * @return The table, in announcement order; empty when nothing is registered.
      */
-    [[nodiscard]] FrameTable frameTable(std::span<const PassCost> answered) const;
+    FrameTable frameTable(std::span<const PassCost> answered) const;
 
     /**
      * @brief Applies @p plan as this session's shape, diffing it by pass name.
@@ -167,7 +167,7 @@ class SessionShape {
     bool bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content);
 
     /** @brief Gets the content scene a registered pass renders, or null. */
-    [[nodiscard]] rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
+    rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
 
     /**
      * @brief Removes every pass whose slot is owned by @p owner (each one as removePass).
@@ -220,7 +220,7 @@ class SessionShape {
     void applyDeferredTakeBacks(RenderBackend* device);
 
     /** @brief Gets the first enabled pass that names a render target, or null (the engine's capability check). */
-    [[nodiscard]] rptr<const RenderPass> firstEnabledPassWithATarget() const noexcept;
+    rptr<const RenderPass> firstEnabledPassWithATarget() const noexcept;
 
     /**
      * @brief Compiles this frame's declarations into @p frame (the ONE place a frame is decided).
@@ -318,7 +318,7 @@ class SessionShape {
     void reportUnproducedInput(rptr<RenderPass> pass, const OutputIdentity& identity, const String& what);
 
     /** @brief Whether the structural check already spoke about this declared input. */
-    [[nodiscard]] bool unusableInputReported(rptr<const RenderPass> pass, const OutputIdentity& identity) const noexcept;
+    bool unusableInputReported(rptr<const RenderPass> pass, const OutputIdentity& identity) const noexcept;
 
     /** @brief Reports the problems the compile found, once per episode, then remembers them. */
     void reportPlanProblems();

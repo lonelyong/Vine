@@ -42,12 +42,12 @@ class Profile final : public vn::models::Primitive {
     {}
 
   public:
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return true;
     }
 
-    [[nodiscard]] vn::geom::spatial::Aabbf bounds() const override
+    vn::geom::spatial::Aabbf bounds() const override
     {
         return vn::geom::spatial::Aabbf{};
     }
@@ -68,12 +68,12 @@ class StrayPrimitive final : public vn::models::Primitive {
     {}
 
   public:
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return true;
     }
 
-    [[nodiscard]] vn::geom::spatial::Aabbf bounds() const override
+    vn::geom::spatial::Aabbf bounds() const override
     {
         return vn::geom::spatial::Aabbf{};
     }

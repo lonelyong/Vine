@@ -30,7 +30,7 @@ inline constexpr std::uint32_t kSampleCounts[] = { 64U, 32U, 16U, 8U, 4U, 2U, 1U
  * @param supported The device's `framebufferColorSampleCounts & framebufferDepthSampleCounts` flags.
  * @return true when @p samples is a power of two the @p supported flags contain.
  */
-[[nodiscard]] inline bool ensureBuildableSamples(const std::uint32_t samples, const std::uint32_t supported) noexcept
+inline bool ensureBuildableSamples(const std::uint32_t samples, const std::uint32_t supported) noexcept
 {
     if (samples == 0U || (samples & (samples - 1U)) != 0U) {
         return false;
@@ -44,7 +44,7 @@ inline constexpr std::uint32_t kSampleCounts[] = { 64U, 32U, 16U, 8U, 4U, 2U, 1U
  * @param supported The device's `framebufferColorSampleCounts & framebufferDepthSampleCounts` flags.
  * @return The largest supported count; 1 when the flags offer nothing usable.
  */
-[[nodiscard]] inline std::uint32_t largestSampleCount(const std::uint32_t supported) noexcept
+inline std::uint32_t largestSampleCount(const std::uint32_t supported) noexcept
 {
     for (const std::uint32_t count : kSampleCounts) {
         if ((supported & static_cast<std::uint32_t>(StateMapping::sampleCount(count))) != 0U) {

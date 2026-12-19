@@ -1116,7 +1116,7 @@ class VN_APPFW_API CommandManager {
      * @param name Name the format was registered under.
      * @return The format's serializer, or nullptr when no format is registered under that name.
      */
-    [[nodiscard]] rptr<const ICommandOutputSerializer> commandOutputSerializer(const String& name) const;
+    rptr<const ICommandOutputSerializer> commandOutputSerializer(const String& name) const;
 
     /**
      * @brief Returns every registered output format, sorted by name.
@@ -1250,7 +1250,7 @@ class VN_APPFW_API CommandManager {
      * @param name Command or alias name.
      * @return The snapshot, or `std::nullopt` when the name does not resolve to a registered command.
      */
-    [[nodiscard]] std::optional<RegisteredCommandSnapshot> lookupRegisteredCommand(const String& name) const;
+    std::optional<RegisteredCommandSnapshot> lookupRegisteredCommand(const String& name) const;
 
     /**
      * @brief Answers the `help [command]` host query from the registration cache.

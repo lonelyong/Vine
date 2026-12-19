@@ -26,7 +26,7 @@ class DrawListMemo;
  *
  * @return The shared empty list.
  */
-[[nodiscard]] std::shared_ptr<const std::vector<vn::graphics::DrawItem>> noCommands();
+std::shared_ptr<const std::vector<vn::graphics::DrawItem>> noCommands();
 
 /**
  * @brief THE DERIVED SIDE OF A SCENE: what a collection and a publication compute from the authored tree.
@@ -79,7 +79,7 @@ class ScenePublisher final
      * @param view The view to collect for: camera value, device-pixel area and layer mask.
      * @return The shared, immutable command list.
      */
-    [[nodiscard]] std::shared_ptr<const std::vector<vn::graphics::DrawItem>>
+    std::shared_ptr<const std::vector<vn::graphics::DrawItem>>
     collectDrawItems(const vn::graphics::View& view) const;
 
     /**
@@ -104,7 +104,7 @@ class ScenePublisher final
      *
      * @return The published handle; empty when nothing was posted yet.
      */
-    [[nodiscard]] const vn::graphics::SceneSnapshotRef& publishedSnapshot() const noexcept;
+    const vn::graphics::SceneSnapshotRef& publishedSnapshot() const noexcept;
 
     /**
      * @brief Opens @p frame on the memo (see Scene::setContentFrame).
@@ -131,17 +131,17 @@ class ScenePublisher final
      *
      * @return The immutable publication; never null (an empty one before anything moved).
      */
-    [[nodiscard]] SceneSnapshotPtr snapshot() const;
+    SceneSnapshotPtr snapshot() const;
 
   public:
     /** @brief Gets how many times the tree was walked to collect commands. */
-    [[nodiscard]] std::uint64_t collectCount() const noexcept;
+    std::uint64_t collectCount() const noexcept;
 
     /** @brief Gets how many collected lists came from the memo. */
-    [[nodiscard]] std::uint64_t reuseCount() const noexcept;
+    std::uint64_t reuseCount() const noexcept;
 
     /** @brief Gets how many times the graph was baked (the graph half of a collection). */
-    [[nodiscard]] std::uint64_t bakeCount() const noexcept;
+    std::uint64_t bakeCount() const noexcept;
 
   private:
     /**
@@ -174,7 +174,7 @@ class ScenePublisher final
      *
      * @return Whether the shape still matches, and which rows announced a change.
      */
-    [[nodiscard]] GraphScan rowsStillMatchTheGraph() const;
+    GraphScan rowsStillMatchTheGraph() const;
 
     /**
      * @brief Re-reads the rows the graph announced, and re-folds only their topmost subtrees.
@@ -191,7 +191,7 @@ class ScenePublisher final
     void rebuildRows() const;
 
     /** @brief Empties the table for a scene with no rooted root, and drops the publication built from it. */
-    [[nodiscard]] const SceneBake& resetToEmpty() const;
+    const SceneBake& resetToEmpty() const;
 
   private:
     vn::graphics::Scene& scene_;

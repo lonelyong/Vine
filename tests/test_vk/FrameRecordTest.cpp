@@ -186,7 +186,7 @@ void main()
 /**
  * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -198,7 +198,7 @@ void main()
 /**
  * @brief One collected command: @p geometry through @p program, shaded with @p material.
  */
-[[nodiscard]] DrawItem commandOf(const sptr<Geometry>& geometry,
+DrawItem commandOf(const sptr<Geometry>& geometry,
                                  const sptr<ShaderProgram>& program,
                                  const sptr<Material>& material)
 {
@@ -213,7 +213,7 @@ void main()
 /**
  * @brief The shared, immutable list a frame's draw packet carries.
  */
-[[nodiscard]] std::shared_ptr<const std::vector<DrawItem>> commandsOf(std::vector<DrawItem> commands)
+std::shared_ptr<const std::vector<DrawItem>> commandsOf(std::vector<DrawItem> commands)
 {
     return std::make_shared<const std::vector<DrawItem>>(std::move(commands));
 }
@@ -221,7 +221,7 @@ void main()
 /**
  * @brief The draw packet that renders @p commands through the identity camera.
  */
-[[nodiscard]] DrawPacket sceneDraw(std::shared_ptr<const std::vector<DrawItem>> commands)
+DrawPacket sceneDraw(std::shared_ptr<const std::vector<DrawItem>> commands)
 {
     DrawPacket draw;
     draw.kind        = DrawKind::Scene;
@@ -254,7 +254,7 @@ struct Ran {
 /**
  * @brief Runs @p frame and reads @p target's colour attachment 0 back.
  */
-[[nodiscard]] Ran run(RenderBackend& backend, const FrameDescription& frame, const sptr<RenderTarget>& target)
+Ran run(RenderBackend& backend, const FrameDescription& frame, const sptr<RenderTarget>& target)
 {
     Ran ran;
     ran.present = backend.executeFrame(frame, nullptr);
@@ -268,7 +268,7 @@ struct Ran {
 /**
  * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback of a `kSide`-square target.
  */
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kSide + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };

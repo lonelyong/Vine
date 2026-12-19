@@ -41,7 +41,7 @@ class VN_MODELS_API Ellipsoid final : public Primitive {
      * @brief Returns the semi-axis along X.
      * @return The semi-axis along X.
      */
-    [[nodiscard]] float radiusX() const noexcept
+    float radiusX() const noexcept
     {
         return radius_x_;
     }
@@ -50,7 +50,7 @@ class VN_MODELS_API Ellipsoid final : public Primitive {
      * @brief Returns the semi-axis along Y.
      * @return The semi-axis along Y.
      */
-    [[nodiscard]] float radiusY() const noexcept
+    float radiusY() const noexcept
     {
         return radius_y_;
     }
@@ -59,7 +59,7 @@ class VN_MODELS_API Ellipsoid final : public Primitive {
      * @brief Returns the semi-axis along Z.
      * @return The semi-axis along Z.
      */
-    [[nodiscard]] float radiusZ() const noexcept
+    float radiusZ() const noexcept
     {
         return radius_z_;
     }
@@ -95,7 +95,7 @@ class VN_MODELS_API Ellipsoid final : public Primitive {
      * @brief Returns the analytic solid this ellipsoid describes.
      * @return The ellipsoid solid with the stored semi-axes.
      */
-    [[nodiscard]] vn::geom::spatial::EllipsoidSolidf solid() const noexcept
+    vn::geom::spatial::EllipsoidSolidf solid() const noexcept
     {
         return vn::geom::spatial::EllipsoidSolidf{ radius_x_, radius_y_, radius_z_ };
     }
@@ -104,7 +104,7 @@ class VN_MODELS_API Ellipsoid final : public Primitive {
      * @brief Returns whether every semi-axis is positive.
      * @return `true` when the ellipsoid can be queried.
      */
-    [[nodiscard]] bool isValid() const override;
+    bool isValid() const override;
 
     /**
      * @brief Returns whether the ellipsoid encloses a volume larger than @p eps in every characteristic size.
@@ -112,13 +112,13 @@ class VN_MODELS_API Ellipsoid final : public Primitive {
      * @param eps Numerical tolerance a dimension must exceed.
      * @return `true` when the ellipsoid encloses a volume by that measure.
      */
-    [[nodiscard]] bool hasVolume(double eps = kVolumeEpsilon) const override;
+    bool hasVolume(double eps = kVolumeEpsilon) const override;
 
     /**
      * @brief Returns the axis-aligned bounds of the ellipsoid in its local space.
      * @return The box of the three semi-axes around the origin.
      */
-    [[nodiscard]] vn::geom::spatial::Aabbf bounds() const override;
+    vn::geom::spatial::Aabbf bounds() const override;
 
   private:
     /// Semi-axis along X; 1 for the unit ellipsoid.

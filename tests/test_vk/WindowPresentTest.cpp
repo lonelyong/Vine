@@ -102,7 +102,7 @@ namespace
  * @param window The fixture's window.
  * @return `window.handle()` tagged with the API that created it (`isValid()` false when there is no window).
  */
-[[nodiscard]] vn::windowing::NativeWindowHandle testHandle(const TestHostWindow& window)
+vn::windowing::NativeWindowHandle testHandle(const TestHostWindow& window)
 {
     if (window.handle() == nullptr) {
         return {};
@@ -214,7 +214,7 @@ void main()
     return geometry;
 }
 
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -237,7 +237,7 @@ void main()
  * @param clear The pass' clear colour; magenta by default, and a two-window case passes its own so the windows
  *              carry pictures that cannot be confused (see TwoWindowsOnOneDeviceKeepTheirOwnPictures).
  */
-[[nodiscard]] FrameDescription windowFrame(Colorf clear = Colorf(1.0F, 0.0F, 1.0F, 1.0F))
+FrameDescription windowFrame(Colorf clear = Colorf(1.0F, 0.0F, 1.0F, 1.0F))
 {
     const sptr<ShaderProgram> program  = makeProgram();
     const sptr<Geometry>      geometry = makeTriangle();

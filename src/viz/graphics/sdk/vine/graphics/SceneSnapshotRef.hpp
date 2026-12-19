@@ -47,21 +47,21 @@ class VN_GRAPHICS_API SceneSnapshotRef {
      *
      * @return true when the handle came from a `Posted` or `Unchanged` answer, false when it is empty.
      */
-    [[nodiscard]] bool valid() const noexcept;
+    bool valid() const noexcept;
 
     /**
      * @brief Gets the same answer as @ref valid, for a caller that tests the handle directly.
      *
      * @return true when this handle names a publication.
      */
-    [[nodiscard]] explicit operator bool() const noexcept;
+    explicit operator bool() const noexcept;
 
     /**
      * @brief Gets the publication's identity (see the class note).
      *
      * @return The revision, or 0 for an empty handle.
      */
-    [[nodiscard]] std::uint64_t revision() const noexcept;
+    std::uint64_t revision() const noexcept;
 
   private:
     friend class Scene;
@@ -81,7 +81,7 @@ class VN_GRAPHICS_API SceneSnapshotRef {
      *
      * @return The publication, or null for an empty handle.
      */
-    [[nodiscard]] const std::shared_ptr<const detail::SceneSnapshot>& published() const noexcept;
+    const std::shared_ptr<const detail::SceneSnapshot>& published() const noexcept;
 
   private:
     std::shared_ptr<const detail::SceneSnapshot> value_{}; // The publication; null when empty.

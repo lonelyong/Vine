@@ -363,7 +363,6 @@ class Matrix4x4 {
      * @param right Right-hand matrix.
      * @return true when every element is exactly equal.
      */
-    [[nodiscard]]
     constexpr bool operator==(const Matrix4x4& right) const
     {
         for (int index = 0; index < 16; ++index) {
@@ -380,7 +379,6 @@ class Matrix4x4 {
      * @param right Right-hand matrix.
      * @return true when any element differs.
      */
-    [[nodiscard]]
     constexpr bool operator!=(const Matrix4x4& right) const
     {
         return !(*this == right);
@@ -393,7 +391,6 @@ class Matrix4x4 {
      * @param col Column index.
      * @return Element value at (row, col).
      */
-    [[nodiscard]]
     T operator()(int row, int col) const
     {
         assert(row < 4);
@@ -407,7 +404,6 @@ class Matrix4x4 {
      * @param col Column index.
      * @return Mutable element reference at (row, col).
      */
-    [[nodiscard]]
     T& operator()(int row, int col)
     {
         assert(row < 4);

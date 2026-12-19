@@ -45,7 +45,7 @@ class VN_GRAPHICS_API DrawListSource {
      * @return The commands, in draw order; empty when nothing is drawn. Shared because every pass of a frame that
      *         draws this view names the same list.
      */
-    [[nodiscard]] virtual std::shared_ptr<const std::vector<DrawItem>> collectDrawItems(const View& view) const = 0;
+    virtual std::shared_ptr<const std::vector<DrawItem>> collectDrawItems(const View& view) const = 0;
 };
 
 VN_GRAPHICS_NS_END

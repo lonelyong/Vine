@@ -1025,7 +1025,7 @@ async::DetachedTask scopeJoinProbe(async::AsyncManualResetEvent& release, Cancel
 struct PostedResume {
     std::coroutine_handle<>* slot;
 
-    [[nodiscard]] bool await_ready() const noexcept
+    bool await_ready() const noexcept
     {
         return false;
     }
@@ -2220,7 +2220,6 @@ TEST(WhenLifetimeTest, AStopAndWaitWinnerAndItsLastLoserBothWakeAParkedDriver)
  */
 struct ParkProbe {
     struct promise_type {
-        [[nodiscard]]
         ParkProbe get_return_object() noexcept
         {
             return ParkProbe{ std::coroutine_handle<promise_type>::from_promise(*this) };

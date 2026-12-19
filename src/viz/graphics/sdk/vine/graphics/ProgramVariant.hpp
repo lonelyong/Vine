@@ -70,7 +70,7 @@ struct VN_GRAPHICS_API ProgramVariant {
      *
      * @return The bit combination (`PipelineKey::variant`'s value for this variant).
      */
-    [[nodiscard]] constexpr std::uint32_t bits() const noexcept
+    constexpr std::uint32_t bits() const noexcept
     {
         return (textured ? kTexturedBit : 0U) | (vertex_color ? kVertexColorBit : 0U) | (cube_texcoord ? kCubeTexcoordBit : 0U) |
                (instanced ? kInstancedBit : 0U);
@@ -86,21 +86,21 @@ struct VN_GRAPHICS_API ProgramVariant {
      *
      * @return The names, in a stable order (`VN_TEXCOORD_*` first).
      */
-    [[nodiscard]] std::vector<std::string> defines() const;
+    std::vector<std::string> defines() const;
 
     /**
      * @brief Gets a one-line description of the variant, for diagnostics and test evidence.
      *
      * @return The same names `defines()` returns, comma-separated.
      */
-    [[nodiscard]] std::string describe() const;
+    std::string describe() const;
 };
 
 /** @brief Compares two variants (the identity is all four switches). */
-[[nodiscard]] VN_GRAPHICS_API bool operator==(const ProgramVariant& left, const ProgramVariant& right) noexcept;
+VN_GRAPHICS_API bool operator==(const ProgramVariant& left, const ProgramVariant& right) noexcept;
 
 /** @brief Compares two variants. */
-[[nodiscard]] VN_GRAPHICS_API bool operator!=(const ProgramVariant& left, const ProgramVariant& right) noexcept;
+VN_GRAPHICS_API bool operator!=(const ProgramVariant& left, const ProgramVariant& right) noexcept;
 
 /**
  * @brief Gets the variant one scene draw needs: the SDK's rule (see the struct note).
@@ -116,7 +116,7 @@ struct VN_GRAPHICS_API ProgramVariant {
  * @param instanced Whether the draw reads an instance stream (`DrawItem::instance_count != 0`).
  * @return The variant.
  */
-[[nodiscard]] VN_GRAPHICS_API ProgramVariant variantOf(const GeometryDescription& geometry,
+VN_GRAPHICS_API ProgramVariant variantOf(const GeometryDescription& geometry,
                                                        rptr<const MaterialDescription> material,
                                                        bool                       instanced) noexcept;
 

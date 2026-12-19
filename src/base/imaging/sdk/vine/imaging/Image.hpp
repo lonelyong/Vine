@@ -70,21 +70,21 @@ class VN_IMAGING_API Image : public Object {
      * @param height Height of the base level in pixels.
      * @return The number of levels the size can hold, or 0 when either extent is not positive.
      */
-    [[nodiscard]] static int mipCapacity(int width, int height) noexcept;
+    static int mipCapacity(int width, int height) noexcept;
 
     /**
      * @brief Gets the width of the base level.
      *
      * @return The width in pixels.
      */
-    [[nodiscard]] int width() const noexcept;
+    int width() const noexcept;
 
     /**
      * @brief Gets the height of the base level.
      *
      * @return The height in pixels.
      */
-    [[nodiscard]] int height() const noexcept;
+    int height() const noexcept;
 
     /**
      * @brief Gets the byte layout of one pixel.
@@ -93,14 +93,14 @@ class VN_IMAGING_API Image : public Object {
      *
      * @return The pixel format this image was allocated with.
      */
-    [[nodiscard]] PixelFormat format() const noexcept;
+    PixelFormat format() const noexcept;
 
     /**
      * @brief Gets how many mip levels this image owns.
      *
      * @return The mip count, always at least 1.
      */
-    [[nodiscard]] int mipCount() const noexcept;
+    int mipCount() const noexcept;
 
     /**
      * @brief Gets the width of one mip level.
@@ -108,7 +108,7 @@ class VN_IMAGING_API Image : public Object {
      * @param mip Mip level, 0 being the base; an out-of-range index clamps to the last level.
      * @return The level's width in pixels, never below 1.
      */
-    [[nodiscard]] int mipWidth(int mip) const noexcept;
+    int mipWidth(int mip) const noexcept;
 
     /**
      * @brief Gets the height of one mip level.
@@ -116,7 +116,7 @@ class VN_IMAGING_API Image : public Object {
      * @param mip Mip level, 0 being the base; an out-of-range index clamps to the last level.
      * @return The level's height in pixels, never below 1.
      */
-    [[nodiscard]] int mipHeight(int mip) const noexcept;
+    int mipHeight(int mip) const noexcept;
 
     /**
      * @brief Gets the size of one mip level in bytes.
@@ -124,7 +124,7 @@ class VN_IMAGING_API Image : public Object {
      * @param mip Mip level, 0 being the base; an out-of-range index clamps to the last level.
      * @return The level's size in bytes.
      */
-    [[nodiscard]] std::size_t mipByteSize(int mip) const noexcept;
+    std::size_t mipByteSize(int mip) const noexcept;
 
     /**
      * @brief Gets one mip level's pixels, mutably.
@@ -132,7 +132,7 @@ class VN_IMAGING_API Image : public Object {
      * @param mip Mip level, 0 being the base; an out-of-range index clamps to the last level.
      * @return A view of the level's `mipByteSize(mip)` bytes inside this image.
      */
-    [[nodiscard]] std::span<std::byte> mipData(int mip) noexcept;
+    std::span<std::byte> mipData(int mip) noexcept;
 
     /**
      * @brief Gets one mip level's pixels.
@@ -140,7 +140,7 @@ class VN_IMAGING_API Image : public Object {
      * @param mip Mip level, 0 being the base; an out-of-range index clamps to the last level.
      * @return A view of the level's `mipByteSize(mip)` bytes inside this image.
      */
-    [[nodiscard]] std::span<const std::byte> mipData(int mip) const noexcept;
+    std::span<const std::byte> mipData(int mip) const noexcept;
 
     /**
      * @brief Gets the size of the whole chain in bytes.
@@ -150,7 +150,7 @@ class VN_IMAGING_API Image : public Object {
      *
      * @return The total size of every mip level in bytes.
      */
-    [[nodiscard]] std::size_t totalByteSize() const noexcept;
+    std::size_t totalByteSize() const noexcept;
 
   private:
     std::vector<std::size_t> mip_offsets_;

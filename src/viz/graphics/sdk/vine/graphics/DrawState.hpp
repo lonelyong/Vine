@@ -87,7 +87,7 @@ struct VN_GRAPHICS_API VertexLayoutSlot {
     std::uint32_t components{ 0 }; // Scalar components per vertex (1..4) - the attribute's FORMAT.
 
     /** @brief Compares two slots. */
-    [[nodiscard]] bool operator==(const VertexLayoutSlot& other) const noexcept
+    bool operator==(const VertexLayoutSlot& other) const noexcept
     {
         return location == other.location && components == other.components;
     }
@@ -114,7 +114,7 @@ struct VN_GRAPHICS_API VertexLayoutKey {
     std::vector<VertexLayoutSlot> attributes; // One entry per declared attribute, in binding order.
 
     /** @brief Compares the whole key. */
-    [[nodiscard]] bool operator==(const VertexLayoutKey& other) const noexcept;
+    bool operator==(const VertexLayoutKey& other) const noexcept;
 };
 
 /** @brief Hashes a VertexLayoutKey over exactly the fields @ref VertexLayoutKey::operator== reads.
@@ -127,7 +127,7 @@ struct VN_GRAPHICS_API VertexLayoutKey {
  */
 struct VN_GRAPHICS_API VertexLayoutKeyHash {
     /** @brief Hashes @p key. */
-    [[nodiscard]] std::size_t operator()(const VertexLayoutKey& key) const noexcept;
+    std::size_t operator()(const VertexLayoutKey& key) const noexcept;
 };
 
 /**
@@ -147,9 +147,9 @@ struct VN_GRAPHICS_API DeviceFormat {
     std::uint32_t code{ kUndefined }; // The device's own code.
 
     /** @brief Compares two format codes. */
-    [[nodiscard]] bool operator==(const DeviceFormat& other) const noexcept;
+    bool operator==(const DeviceFormat& other) const noexcept;
     /** @brief Orders two format codes (the pipeline cache keeps a stable map). */
-    [[nodiscard]] bool operator<(const DeviceFormat& other) const noexcept;
+    bool operator<(const DeviceFormat& other) const noexcept;
 };
 
 /**
@@ -172,9 +172,9 @@ struct VN_GRAPHICS_API RenderPassKey {
     std::uint64_t bits{ kNotStated }; // The backend's opaque compatibility identity.
 
     /** @brief Compares two keys. */
-    [[nodiscard]] bool operator==(const RenderPassKey& other) const noexcept;
+    bool operator==(const RenderPassKey& other) const noexcept;
     /** @brief Orders two keys (the pipeline cache keeps a stable map). */
-    [[nodiscard]] bool operator<(const RenderPassKey& other) const noexcept;
+    bool operator<(const RenderPassKey& other) const noexcept;
 };
 
 /**
@@ -219,7 +219,7 @@ struct VN_GRAPHICS_API RenderPassCompatibility {
     RenderPassKey                                          render_pass_key;      // The backend's compatibility class (pass structure).
 
     /** @brief Compares the whole key. */
-    [[nodiscard]] bool operator==(const RenderPassCompatibility& other) const noexcept;
+    bool operator==(const RenderPassCompatibility& other) const noexcept;
 };
 
 /**
@@ -258,7 +258,7 @@ struct VN_GRAPHICS_API PipelineKey {
     vn::graphics::Topology topology{ vn::graphics::Topology::Triangles };
 
     /** @brief Compares the whole key. */
-    [[nodiscard]] bool operator==(const PipelineKey& other) const noexcept;
+    bool operator==(const PipelineKey& other) const noexcept;
 };
 
 /** @brief Hashes a PipelineKey, for the maps that index variants by it.
@@ -271,7 +271,7 @@ struct VN_GRAPHICS_API PipelineKey {
  */
 struct VN_GRAPHICS_API PipelineKeyHash {
     /** @brief Hashes @p key. */
-    [[nodiscard]] std::size_t operator()(const PipelineKey& key) const noexcept;
+    std::size_t operator()(const PipelineKey& key) const noexcept;
 };
 
 /** @brief Per-draw state delivered with set commands: changing it must never recompile anything. */
@@ -290,7 +290,7 @@ struct VN_GRAPHICS_API DynamicState {
     vn::graphics::BlendState blend; // Blend state.
 
     /** @brief Compares the whole state. */
-    [[nodiscard]] bool operator==(const DynamicState& other) const noexcept;
+    bool operator==(const DynamicState& other) const noexcept;
 };
 
 /**
@@ -310,7 +310,7 @@ struct VN_GRAPHICS_API DynamicState {
  * @param command The command's resolved state, origins and topology.
  * @return The state to deliver with a set command (never part of an identity - see the file note).
  */
-[[nodiscard]] VN_GRAPHICS_API DynamicState resolveDynamicState(const vn::graphics::ResolvedCommandState& command) noexcept;
+VN_GRAPHICS_API DynamicState resolveDynamicState(const vn::graphics::ResolvedCommandState& command) noexcept;
 
 /**
  * @brief The per-frame data of one draw: written into a buffer, never part of an identity.
@@ -347,7 +347,7 @@ struct KeyAuditEntry {
  *
  * @return The table, borrowed for the program's lifetime.
  */
-[[nodiscard]] VN_GRAPHICS_API std::span<const KeyAuditEntry> keyAuditTable() noexcept;
+VN_GRAPHICS_API std::span<const KeyAuditEntry> keyAuditTable() noexcept;
 
 } // namespace detail
 

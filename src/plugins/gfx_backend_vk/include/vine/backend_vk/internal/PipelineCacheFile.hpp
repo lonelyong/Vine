@@ -39,7 +39,7 @@ struct PipelineCacheKey {
      * @param properties The physical device's properties (the cache is keyed by that device, not by the session).
      * @return The key.
      */
-    [[nodiscard]] static PipelineCacheKey of(const VkPhysicalDeviceProperties& properties) noexcept;
+    static PipelineCacheKey of(const VkPhysicalDeviceProperties& properties) noexcept;
 
     /**
      * @brief Compares two keys field by field (identity, not "close enough").
@@ -47,7 +47,7 @@ struct PipelineCacheKey {
      * @param other Key to compare against.
      * @return true when both name the same device and driver cache identity.
      */
-    [[nodiscard]] bool operator==(const PipelineCacheKey& other) const noexcept;
+    bool operator==(const PipelineCacheKey& other) const noexcept;
 
     /**
      * @brief The negation of @ref operator==.
@@ -55,7 +55,7 @@ struct PipelineCacheKey {
      * @param other Key to compare against.
      * @return true when the keys differ in any field.
      */
-    [[nodiscard]] bool operator!=(const PipelineCacheKey& other) const noexcept
+    bool operator!=(const PipelineCacheKey& other) const noexcept
     {
         return !(*this == other);
     }
@@ -110,7 +110,7 @@ struct VN_BACKEND_VK_API PipelineCacheFile {
      * @param blob The bytes `vkGetPipelineCacheData` answered (may be empty, which the reader refuses).
      * @return The file's bytes.
      */
-    [[nodiscard]] static std::vector<std::byte> encode(const PipelineCacheKey& key, std::span<const std::byte> blob);
+    static std::vector<std::byte> encode(const PipelineCacheKey& key, std::span<const std::byte> blob);
 
     /**
      * @brief Decodes a cache file's bytes against the key the device states NOW.
@@ -125,7 +125,7 @@ struct VN_BACKEND_VK_API PipelineCacheFile {
      * @param refusal Receives why the blob was refused (Ok when it was not).
      * @return The blob to hand to `vkCreatePipelineCache`, or empty when @p refusal is not Ok.
      */
-    [[nodiscard]] static std::vector<std::byte> decode(std::span<const std::byte> file,
+    static std::vector<std::byte> decode(std::span<const std::byte> file,
                                                         const PipelineCacheKey&    key,
                                                         PipelineCacheRefusal&      refusal);
 
@@ -137,7 +137,7 @@ struct VN_BACKEND_VK_API PipelineCacheFile {
      * @param refusal   Receives why the blob was refused (Ok when it was not).
      * @return The blob, or empty when nothing usable was there.
      */
-    [[nodiscard]] static std::vector<std::byte> read(const std::filesystem::path& directory,
+    static std::vector<std::byte> read(const std::filesystem::path& directory,
                                                       const PipelineCacheKey&      key,
                                                       PipelineCacheRefusal&        refusal);
 

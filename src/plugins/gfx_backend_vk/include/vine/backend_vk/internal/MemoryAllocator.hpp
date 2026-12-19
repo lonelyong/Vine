@@ -74,7 +74,7 @@ enum class MemoryRefusal : std::uint8_t
  * @param refusal The refusal a report carries.
  * @return The clause, or null for `Ok`.
  */
-[[nodiscard]] const char8_t* memoryRefusalClause(MemoryRefusal refusal) noexcept;
+const char8_t* memoryRefusalClause(MemoryRefusal refusal) noexcept;
 
 /** @brief The memory type a request resolved to when it resolved to none (see MemoryRefusalReport). */
 inline constexpr std::uint32_t kNoMemoryType = ~0U;
@@ -102,7 +102,7 @@ struct MemorySlice
     std::uint32_t  block{ 0 };               ///< The allocator's id of the block (see MemoryAllocator::release).
 
     /** @brief Answers whether this slice names memory (a cleared slice, or one a refused allocate returned, does not). */
-    [[nodiscard]] bool valid() const noexcept
+    bool valid() const noexcept
     {
         return memory != VK_NULL_HANDLE;
     }
@@ -299,7 +299,7 @@ class VN_BACKEND_VK_API MemoryAllocator final
     void close() noexcept;
 
     /** @brief Answers whether @ref open has succeeded and @ref close has not run since. */
-    [[nodiscard]] bool opened() const noexcept;
+    bool opened() const noexcept;
 
     /**
      * @brief Answers whether any memory type serves a host-visible, coherent allocation (no allocation, no device call).
@@ -313,7 +313,7 @@ class VN_BACKEND_VK_API MemoryAllocator final
      *
      * @return true when a memory type carries `HOST_VISIBLE | HOST_COHERENT`.
      */
-    [[nodiscard]] bool supportsHostVisible() const noexcept;
+    bool supportsHostVisible() const noexcept;
 
     /**
      * @brief Answers whether one buffer of @p bytes can be CREATED here, reporting the answer when it cannot.
@@ -335,7 +335,7 @@ class VN_BACKEND_VK_API MemoryAllocator final
      * @param refusal Receives the answer when it is not `Ok`, or null when the caller does not branch on it.
      * @return true when the size may be handed to `vkCreateBuffer`.
      */
-    [[nodiscard]] bool acceptsBufferSize(VkDeviceSize bytes, MemoryUsage usage, MemoryRefusal* refusal = nullptr) noexcept;
+    bool acceptsBufferSize(VkDeviceSize bytes, MemoryUsage usage, MemoryRefusal* refusal = nullptr) noexcept;
 
     /**
      * @brief Carves a range that satisfies @p requirements out of a block, creating a block when none fits.
@@ -392,10 +392,10 @@ class VN_BACKEND_VK_API MemoryAllocator final
      * @param slice The slice to reach (must be memory this allocator owns, of a `HOST_VISIBLE` memory type).
      * @return The address of the slice's first byte, or null when the slice is not host-visible or the map failed.
      */
-    [[nodiscard]] void* map(const MemorySlice& slice) noexcept;
+    void* map(const MemorySlice& slice) noexcept;
 
     /** @brief Gets the pool's numbers (see MemoryStats); zeros once closed. */
-    [[nodiscard]] MemoryStats stats() const noexcept;
+    MemoryStats stats() const noexcept;
 
     /**
      * @brief Installs the one consumer of every allocation's outcome: the reporting layer (see MemoryRefusalReport).

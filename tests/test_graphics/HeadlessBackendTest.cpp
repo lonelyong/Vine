@@ -34,7 +34,7 @@ namespace
  * @param marker The value a case compares back (an address, never a real window).
  * @return The marker tagged with an API value no fake looks at.
  */
-[[nodiscard]] vn::windowing::NativeWindowHandle testHandle(void* marker)
+vn::windowing::NativeWindowHandle testHandle(void* marker)
 {
     return vn::windowing::NativeWindowHandle{ marker, vn::windowing::NativeApi::Xlib };
 }
@@ -64,12 +64,12 @@ class HeadlessBackend : public RenderBackend {
      * @brief A BORROWED device is up unless a case says otherwise (see RenderDevice::initialized): an engine attaches to a device its creator brought up, and
      *   never brings one up itself.
      */
-    [[nodiscard]] bool initialized() const noexcept override
+    bool initialized() const noexcept override
     {
         return up;
     }
 
-    [[nodiscard]] RenderFrameExecutor& executor() override
+    RenderFrameExecutor& executor() override
     {
         return *this;
     }
@@ -134,7 +134,7 @@ class HeadlessBackend : public RenderBackend {
     /**
      * @brief Answers the capability the frame path is driven by: this double honours every target it is handed.
      */
-    [[nodiscard]] Capabilities capabilities() const noexcept override
+    Capabilities capabilities() const noexcept override
     {
         return Capabilities{ .render_targets = true };
     }
@@ -182,12 +182,12 @@ class WindowedBackend : public RenderBackend, public WindowPresentTarget {
     /**
      * @brief Whether this device is up (see RenderDevice::initialized): its creator brings it up, the engine borrows it.
      */
-    [[nodiscard]] bool initialized() const noexcept override
+    bool initialized() const noexcept override
     {
         return up;
     }
 
-    [[nodiscard]] RenderFrameExecutor& executor() override
+    RenderFrameExecutor& executor() override
     {
         return *this;
     }
@@ -222,7 +222,7 @@ class WindowedBackend : public RenderBackend, public WindowPresentTarget {
     /**
      * @brief This device presents (it has a window half) and honours the targets a pass names.
      */
-    [[nodiscard]] Capabilities capabilities() const noexcept override
+    Capabilities capabilities() const noexcept override
     {
         return Capabilities{ .render_targets = true, .presentation = true };
     }
@@ -232,7 +232,7 @@ class WindowedBackend : public RenderBackend, public WindowPresentTarget {
         adopted_handle = handle;
     }
 
-    [[nodiscard]] vn::windowing::NativeWindowHandle nativeHandle() const override
+    vn::windowing::NativeWindowHandle nativeHandle() const override
     {
         return adopted_handle;
     }
@@ -287,7 +287,7 @@ class FleetBackend : public RenderBackend {
             handle_ = handle;
         }
 
-        [[nodiscard]] vn::windowing::NativeWindowHandle nativeHandle() const override
+        vn::windowing::NativeWindowHandle nativeHandle() const override
         {
             return handle_;
         }
@@ -326,12 +326,12 @@ class FleetBackend : public RenderBackend {
     /**
      * @brief Whether this device is up (see RenderDevice::initialized): one device, several engines - none of them drives this.
      */
-    [[nodiscard]] bool initialized() const noexcept override
+    bool initialized() const noexcept override
     {
         return up;
     }
 
-    [[nodiscard]] RenderFrameExecutor& executor() override
+    RenderFrameExecutor& executor() override
     {
         return *this;
     }
@@ -353,7 +353,7 @@ class FleetBackend : public RenderBackend {
     void setRenderTarget(RenderTarget*) override
     {}
 
-    [[nodiscard]] Capabilities capabilities() const noexcept override
+    Capabilities capabilities() const noexcept override
     {
         return Capabilities{ .render_targets = true, .presentation = true };
     }

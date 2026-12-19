@@ -41,6 +41,9 @@ struct CurveProjection {
     T distance{ T(0) };
 };
 
+// clang-format off
+// The declaration is kept on one line so the documentation gate can attach this block to it; LLVM style would move the
+// return type onto its own line, which the gate reads as an undocumented declaration.
 /**
  * @brief Returns the point of a curve nearest to @p query, and its distance.
  *
@@ -79,11 +82,8 @@ struct CurveProjection {
  * @tparam T Floating-point scalar, deduced from @p query.
  * @tparam C Concrete curve type; must derive from `Curve<T>`.
  */
-// clang-format off
-// The declaration is kept on one line so the documentation gate can attach this block to it; LLVM style would move the
-// return type onto its own line, which the gate reads as an undocumented declaration.
 template <vn::math::FP T, typename C>
-[[nodiscard]] std::optional<CurveProjection<T>> closestPointOnCurve(
+std::optional<CurveProjection<T>> closestPointOnCurve(
     const C& curve, const vn::math::Point3<T>& query, std::optional<std::pair<T, T>> window = std::nullopt,
     T tolerance = vn::math::EPS<T>(), int sample_count = 32)
     requires std::is_base_of_v<Curve<T>, C>

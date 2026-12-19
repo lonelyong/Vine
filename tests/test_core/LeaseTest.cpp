@@ -169,7 +169,7 @@ struct Ordered
         cell_->announceDead();
     }
 
-    [[nodiscard]] Lease<Ordered> lease() noexcept
+    Lease<Ordered> lease() noexcept
     {
         return Lease<Ordered>(cell_);
     }

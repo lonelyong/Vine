@@ -42,7 +42,7 @@ class VN_APPFW_API View3D {
      * @return The viewer, borrowed; its lifetime is the view's (the view owns the area and the area owns the viewer).
      *         Never null - an implementation that had nothing to return would not derive this interface.
      */
-    [[nodiscard]] virtual rptr<Viewer> viewer() const = 0;
+    virtual rptr<Viewer> viewer() const = 0;
 
     /**
      * @brief Asks the presenting area to draw one frame.

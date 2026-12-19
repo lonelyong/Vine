@@ -69,7 +69,7 @@ class Placement {
      *
      * @return The frame's Y direction; a unit vector when the stored frame is unit.
      */
-    [[nodiscard]] Vector yAxis() const
+    Vector yAxis() const
     {
         return axis.cross(x_direction);
     }
@@ -79,7 +79,7 @@ class Placement {
      *
      * @return True when `axis` is longer than the floating-point epsilon.
      */
-    [[nodiscard]] bool hasUsableAxis() const
+    bool hasUsableAxis() const
     {
         return axis.length() > vn::math::EPS<T>();
     }

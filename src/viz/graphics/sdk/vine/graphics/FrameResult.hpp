@@ -70,7 +70,7 @@ struct VN_GRAPHICS_API FrameResult {
      *
      * @return true when @ref frame is not 0.
      */
-    [[nodiscard]] bool answered() const noexcept
+    bool answered() const noexcept
     {
         return frame != 0;
     }
@@ -81,7 +81,7 @@ struct VN_GRAPHICS_API FrameResult {
      * @return true when @ref present is #PresentOutcome::Presented (see PresentOutcome: a device that presents
      *         nothing answers `Skipped`, and `Lost` is the one answer a host must act on).
      */
-    [[nodiscard]] bool presents() const noexcept
+    bool presents() const noexcept
     {
         return present == PresentOutcome::Presented;
     }

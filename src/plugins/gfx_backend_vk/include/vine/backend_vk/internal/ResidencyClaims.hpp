@@ -101,7 +101,7 @@ class VN_BACKEND_VK_API ResidencyClaims final {
         Claim& operator=(const Claim&) = delete;
 
         /** @brief Answers whether this object still holds an unresolved claim. */
-        [[nodiscard]] explicit operator bool() const noexcept;
+        explicit operator bool() const noexcept;
 
         /**
          * @brief Publishes the fill: the key becomes `Resident` for every driver, if this token still owns it.
@@ -184,10 +184,10 @@ class VN_BACKEND_VK_API ResidencyClaims final {
      * @param session Who is asking (a frame driver's id).
      * @return The decision; `Decision::claim` is engaged only for `Build`.
      */
-    [[nodiscard]] Decision admit(Key key, FrameDriverId session);
+    Decision admit(Key key, FrameDriverId session);
 
     /** @brief Gets what the table knows about @p key right now (a diagnostic view, not a reservation). */
-    [[nodiscard]] State stateOf(Key key) const;
+    State stateOf(Key key) const;
 
     /**
      * @brief Forgets @p key: the host said this content is done, or the device is tearing down.
@@ -206,7 +206,7 @@ class VN_BACKEND_VK_API ResidencyClaims final {
     void clear() noexcept;
 
     /** @brief Gets the books (see Numbers). */
-    [[nodiscard]] Numbers numbers() const noexcept;
+    Numbers numbers() const noexcept;
 
   private:
     friend class Claim;

@@ -25,6 +25,6 @@ VN_BREP_NS_BEGIN
  *
  * @return True when a backend is built into this module.
  */
-[[nodiscard]] VN_BREP_API bool hasBackend() noexcept;
+VN_BREP_API bool hasBackend() noexcept;
 
 VN_BREP_NS_END

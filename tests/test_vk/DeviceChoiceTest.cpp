@@ -28,7 +28,7 @@ using vn::backend_vk::queueWritesTimestamps;
 /**
  * @brief The offer of a device that meets every floor (each case below changes exactly one fact).
  */
-[[nodiscard]] DeviceOffer capableOffer()
+DeviceOffer capableOffer()
 {
     DeviceOffer offer;
     offer.api_version             = VK_API_VERSION_1_3;

@@ -61,7 +61,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      *
      * @return The source; its pointers stay valid while this document lives.
      */
-    [[nodiscard]] virtual SceneSource sceneSource() const = 0;
+    virtual SceneSource sceneSource() const = 0;
 
     /**
      * @brief The device whose DEFINITION this document is, when it is one.
@@ -73,7 +73,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      *
      * @return The device; null for a document that is not a single definition.
      */
-    [[nodiscard]] virtual vn::rptr<const vn::robotics::workcell::Device> definitionDevice() const
+    virtual vn::rptr<const vn::robotics::workcell::Device> definitionDevice() const
     {
         return nullptr;
     }
@@ -88,7 +88,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      *
      * @return The workcell; null when the document is not a scene.
      */
-    [[nodiscard]] virtual vn::rptr<vn::robotics::workcell::Workcell> workcell() const
+    virtual vn::rptr<vn::robotics::workcell::Workcell> workcell() const
     {
         return nullptr;
     }
@@ -342,13 +342,13 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      *
      * @return The type id, or the display name.
      */
-    [[nodiscard]] vn::String typeId() const final
+    vn::String typeId() const final
     {
         return vn::String(type_id_);
     }
 
     /// The name a tab and the window title show.
-    [[nodiscard]] vn::String title() const final
+    vn::String title() const final
     {
         return name_;
     }
@@ -384,7 +384,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      *
      * @return The extensions, without the dot; the same list the writer and a save-as picker read.
      */
-    [[nodiscard]] std::vector<vn::String> saveExtensions() const final
+    std::vector<vn::String> saveExtensions() const final
     {
         return saveFormat();
     }
@@ -403,13 +403,13 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
     [[nodiscard]] virtual kit::EditResult reload() = 0;
 
     /// The one state that poses this document's scene; set up by the document on its own root frame.
-    [[nodiscard]] vn::robotics::kinematics::State& state()
+    vn::robotics::kinematics::State& state()
     {
         return state_;
     }
 
     /// The one state that poses this document's scene.
-    [[nodiscard]] const vn::robotics::kinematics::State& state() const
+    const vn::robotics::kinematics::State& state() const
     {
         return state_;
     }
@@ -440,7 +440,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      *
      * @return `kit::deviceSaveExtensions()` / `kit::workcellSaveExtensions()`; never the read-only loose form.
      */
-    [[nodiscard]] virtual std::vector<vn::String> saveFormat() const = 0;
+    virtual std::vector<vn::String> saveFormat() const = 0;
 
   protected:
     /// Poses the scene; one per document, set up on the document's own root frame (2.3).

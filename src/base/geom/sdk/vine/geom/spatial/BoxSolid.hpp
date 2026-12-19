@@ -60,11 +60,41 @@ class BoxSolid final : public Solid<T> {
     {}
 
   public:
-    [[nodiscard]] bool                              isValid() const noexcept override;
-    [[nodiscard]] bool                              hasVolume(T eps) const noexcept override;
-    [[nodiscard]] Aabb<T>                           bounds() const noexcept override;
-    [[nodiscard]] std::optional<SolidProjection<T>> closestPoint(const vn::math::Point3<T>& query, T tolerance = vn::math::EPS<T>()) const override;
-    [[nodiscard]] std::vector<RayHit<T>>            intersectWith(const Ray<T>& ray, T eps = vn::math::EPS<T>()) const override;
+    /**
+     * @brief Whether this solid is non-degenerate.
+     *
+     * @return True when the solid's parameters define a positive-measure region.
+     */
+    bool                              isValid() const noexcept override;
+    /**
+     * @brief Whether this solid's volume exceeds @p eps.
+     *
+     * @param eps Volume threshold.
+     * @return True when the solid has volume greater than @p eps.
+     */
+    bool                              hasVolume(T eps) const noexcept override;
+    /**
+     * @brief The axis-aligned bounding box of this solid.
+     *
+     * @return The bounding box; degenerate when the solid is not valid.
+     */
+    Aabb<T>                           bounds() const noexcept override;
+    /**
+     * @brief Projects @p query onto this solid.
+     *
+     * @param query Point to project.
+     * @param tolerance Tolerance used by the projection.
+     * @return The closest point and distance, or `std::nullopt` when the solid is not valid.
+     */
+    std::optional<SolidProjection<T>> closestPoint(const vn::math::Point3<T>& query, T tolerance = vn::math::EPS<T>()) const override;
+    /**
+     * @brief Intersects a ray with this solid.
+     *
+     * @param ray Ray to test.
+     * @param eps Tolerance for the ray parameters and hit merging.
+     * @return The hits found, sorted by ray parameter; empty when the solid is not valid or the ray misses.
+     */
+    std::vector<RayHit<T>>            intersectWith(const Ray<T>& ray, T eps = vn::math::EPS<T>()) const override;
 };
 
 template <vn::math::FP T>

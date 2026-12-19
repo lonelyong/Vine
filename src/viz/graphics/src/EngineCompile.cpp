@@ -95,7 +95,7 @@ std::string shapeText(double shape)
  * @param subject  The pass it is about, or empty when the problem spans several.
  * @return The diagnostic a report would carry.
  */
-[[nodiscard]] vn::graphics::RenderDiagnostic compileProblem(const char8_t*                        code,
+vn::graphics::RenderDiagnostic compileProblem(const char8_t*                        code,
                                                            const vn::graphics::DiagnosticCategory category,
                                                            vn::String                             message,
                                                            vn::String                             subject = {})

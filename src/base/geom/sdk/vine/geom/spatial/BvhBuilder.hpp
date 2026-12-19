@@ -122,21 +122,21 @@ class BvhBuilder
      *
      * @return The leaf size.
      */
-    [[nodiscard]] unsigned leafSize() const { return leaf_size_; }
+    unsigned leafSize() const { return leaf_size_; }
 
     /**
      * @brief Returns the height limit the build stays within.
      *
      * @return The depth limit.
      */
-    [[nodiscard]] unsigned maxDepth() const { return max_depth_; }
+    unsigned maxDepth() const { return max_depth_; }
 
     /**
      * @brief Returns which built-in algorithm `build()` would run.
      *
      * @return The selected quality.
      */
-    [[nodiscard]] BvhBuildQuality quality() const { return quality_; }
+    BvhBuildQuality quality() const { return quality_; }
 
     /**
      * @brief Builds the tree with the selected built-in algorithm.

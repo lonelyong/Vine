@@ -46,7 +46,6 @@ class VectorN {
      * @return Dot product value.
      */
 
-    [[nodiscard]]
     constexpr T dot(const VectorN<T, N>& other) const requires(Real<T>)
     {
         T sum = T(0);
@@ -61,7 +60,6 @@ class VectorN {
      *        only for floating point types.
      * @return Original vector length before normalization.
      */
-    [[nodiscard]]
     constexpr T normalize() requires(FP<T>)
     {
         T len2 = T(0);
@@ -87,7 +85,6 @@ class VectorN {
      * @brief Check whether all components are zero.
      * @return True when x/y/z/w are exactly zero.
      */
-    [[nodiscard]]
     constexpr bool isZero() const
     {
         for (size_t i = 0; i < N; ++i) {
@@ -103,7 +100,6 @@ class VectorN {
      * @param eps Tolerance used for comparison.
      * @return True when all components are within tolerance of zero.
      */
-    [[nodiscard]]
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         for (size_t i = 0; i < N; ++i) {
@@ -119,7 +115,6 @@ class VectorN {
      * @param other Vector to compare.
      * @return True when components are equal.
      */
-    [[nodiscard]]
     constexpr bool isEqual(const VectorN<T, N>& other) const
     {
         for (size_t i = 0; i < N; ++i) {
@@ -136,7 +131,6 @@ class VectorN {
      * @param eps Tolerance used for comparison.
      * @return True when components are equal within tolerance.
      */
-    [[nodiscard]]
     constexpr bool isEqual(const VectorN<T, N>& other, T eps) const requires(Real<T>)
     {
         for (size_t i = 0; i < N; ++i) {
@@ -153,7 +147,6 @@ class VectorN {
      * @param right Right-hand vector.
      * @return True when vectors are equal.
      */
-    [[nodiscard]]
     constexpr bool operator==(const VectorN<T, N>& right) const
     {
         for (size_t i = 0; i < N; ++i) {
@@ -169,7 +162,6 @@ class VectorN {
      * @param right Right-hand vector.
      * @return True when vectors are not equal.
      */
-    [[nodiscard]]
     constexpr bool operator!=(const VectorN<T, N>& right) const
     {
         return !(*this == right);
@@ -184,7 +176,6 @@ class VectorN {
      * @param right Right-hand vector.
      * @return Sum vector.
      */
-    [[nodiscard]]
     constexpr VectorN<T, N> operator+(const VectorN<T, N>& right) const
     {
         VectorN<T, N> v;
@@ -203,7 +194,6 @@ class VectorN {
      * @param right Right-hand vector.
      * @return Difference vector.
      */
-    [[nodiscard]]
     constexpr VectorN<T, N> operator-(const VectorN<T, N>& right) const
     {
         VectorN<T, N> v;
@@ -222,7 +212,6 @@ class VectorN {
      * @param scale Scalar multiplier.
      * @return Scaled vector.
      */
-    [[nodiscard]]
     constexpr VectorN<T, N> operator*(T scale) const
     {
         VectorN<T, N> v;
@@ -241,7 +230,6 @@ class VectorN {
      * @param scale Scalar divisor.
      * @return Scaled vector.
      */
-    [[nodiscard]]
     constexpr VectorN<T, N> operator/(T scale) const
     {
         VectorN<T, N> v;
@@ -327,7 +315,6 @@ class VectorN {
      *
      * @return Vector with negated components.
      */
-    [[nodiscard]]
     constexpr VectorN<T, N> operator-() const
     {
         VectorN<T, N> v;
@@ -342,7 +329,6 @@ class VectorN {
      * @param other Right-hand vector.
      * @return Dot product value.
      */
-    [[nodiscard]]
     constexpr T operator*(const VectorN<T, N>& other) const requires(Real<T>)
     {
         return dot(other);
@@ -353,7 +339,6 @@ class VectorN {
      * @param index Component index in [0, N-1].
      * @return Mutable component reference.
      */
-    [[nodiscard]]
     constexpr T& operator[](size_t index)
     {
         assert(index < N);
@@ -365,7 +350,6 @@ class VectorN {
      * @param index Component index in [0, N-1].
      * @return Const component reference.
      */
-    [[nodiscard]]
     constexpr const T& operator[](size_t index) const
     {
         assert(index < N);

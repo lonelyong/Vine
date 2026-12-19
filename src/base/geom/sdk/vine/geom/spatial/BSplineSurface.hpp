@@ -96,7 +96,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return True when `weights` is non-empty.
      */
-    [[nodiscard]] bool isRational() const
+    bool isRational() const
     {
         return !weights.empty();
     }
@@ -108,7 +108,7 @@ class BSplineSurface : public BoundedSurface<T> {
      * @param iv Row index, `0` to `v_pole_count - 1`.
      * @return The pole; the last pole for an index past the net.
      */
-    [[nodiscard]] Point poleAt(int iu, int iv) const
+    Point poleAt(int iu, int iv) const
     {
         if (poles.empty()) {
             return Point();
@@ -126,7 +126,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return True when every count agrees and both ends are clamped.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         if (degree_u < 1 || degree_v < 1 || u_pole_count < 2 || v_pole_count < 2) {
             return false;
@@ -173,7 +173,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return The continuity at the least smooth join of either direction.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         const Continuity along_u = geom::detail::knotContinuity(degree_u, std::span<const int>(u_multiplicities));
         const Continuity along_v = geom::detail::knotContinuity(degree_v, std::span<const int>(v_multiplicities));
@@ -185,7 +185,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return True when the patch meets itself along `u`.
      */
-    [[nodiscard]] bool isUClosed() const override
+    bool isUClosed() const override
     {
         if (!isValid()) {
             return false;
@@ -205,7 +205,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return True when the patch meets itself along `v`.
      */
-    [[nodiscard]] bool isVClosed() const override
+    bool isVClosed() const override
     {
         if (!isValid()) {
             return false;
@@ -225,7 +225,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isUPeriodic() const override
+    bool isUPeriodic() const override
     {
         return false;
     }
@@ -235,7 +235,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isVPeriodic() const override
+    bool isVPeriodic() const override
     {
         return false;
     }
@@ -245,7 +245,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return `u_knots.front()`, or 0 when no knots are set.
      */
-    [[nodiscard]] T firstUParameter() const override
+    T firstUParameter() const override
     {
         return u_knots.empty() ? T(0) : u_knots.front();
     }
@@ -255,7 +255,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return `u_knots.back()`, or 0 when no knots are set.
      */
-    [[nodiscard]] T lastUParameter() const override
+    T lastUParameter() const override
     {
         return u_knots.empty() ? T(0) : u_knots.back();
     }
@@ -265,7 +265,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return `v_knots.front()`, or 0 when no knots are set.
      */
-    [[nodiscard]] T firstVParameter() const override
+    T firstVParameter() const override
     {
         return v_knots.empty() ? T(0) : v_knots.front();
     }
@@ -275,7 +275,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return `v_knots.back()`, or 0 when no knots are set.
      */
-    [[nodiscard]] T lastVParameter() const override
+    T lastVParameter() const override
     {
         return v_knots.empty() ? T(0) : v_knots.back();
     }
@@ -285,7 +285,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return Always 0.
      */
-    [[nodiscard]] T uPeriod() const override
+    T uPeriod() const override
     {
         return T(0);
     }
@@ -295,7 +295,7 @@ class BSplineSurface : public BoundedSurface<T> {
      *
      * @return Always 0.
      */
-    [[nodiscard]] T vPeriod() const override
+    T vPeriod() const override
     {
         return T(0);
     }
@@ -312,7 +312,7 @@ class BSplineSurface : public BoundedSurface<T> {
      * @param v Second parameter, in the `v` knot domain.
      * @return The point on the patch; the first pole for a patch `isValid()` refuses.
      */
-    [[nodiscard]] Point evaluate(T u, T v) const override
+    Point evaluate(T u, T v) const override
     {
         if (!isValid()) {
             return poles.empty() ? Point() : poles.front();
@@ -340,7 +340,7 @@ class BSplineSurface : public BoundedSurface<T> {
      * @param v Second parameter.
      * @return The velocity vector along @p u; the zero vector for a patch `isValid()` refuses.
      */
-    [[nodiscard]] Vector derivativeU(T u, T v) const override
+    Vector derivativeU(T u, T v) const override
     {
         return directionalDerivative(u, v, true);
     }
@@ -352,7 +352,7 @@ class BSplineSurface : public BoundedSurface<T> {
      * @param v Second parameter.
      * @return The velocity vector along @p v; the zero vector for a patch `isValid()` refuses.
      */
-    [[nodiscard]] Vector derivativeV(T u, T v) const override
+    Vector derivativeV(T u, T v) const override
     {
         return directionalDerivative(u, v, false);
     }
@@ -365,7 +365,7 @@ class BSplineSurface : public BoundedSurface<T> {
      * @param iv Row index.
      * @return `iu + u_pole_count * iv`.
      */
-    [[nodiscard]] std::size_t offset(int iu, int iv) const
+    std::size_t offset(int iu, int iv) const
     {
         return static_cast<std::size_t>(iu + u_pole_count * iv);
     }
@@ -377,7 +377,7 @@ class BSplineSurface : public BoundedSurface<T> {
      * @param along_u  True for the `u` direction, false for `v`.
      * @return The parameter inside that direction's domain.
      */
-    [[nodiscard]] T clamped(T value, bool along_u) const
+    T clamped(T value, bool along_u) const
     {
         const T first = along_u ? firstUParameter() : firstVParameter();
         const T last  = along_u ? lastUParameter() : lastVParameter();
@@ -393,7 +393,7 @@ class BSplineSurface : public BoundedSurface<T> {
      * @param iv_b Row of the second pole.
      * @return True when the two homogeneous control points are equal within the floating-point epsilon.
      */
-    [[nodiscard]] bool samePole(int iu_a, int iv_a, int iu_b, int iv_b) const
+    bool samePole(int iu_a, int iv_a, int iu_b, int iv_b) const
     {
         const std::size_t a = offset(iu_a, iv_a);
         const std::size_t b = offset(iu_b, iv_b);
@@ -459,7 +459,7 @@ class BSplineSurface : public BoundedSurface<T> {
      * @param along_u  True for `d/du`, false for `d/dv`.
      * @return The velocity vector; the zero vector for a patch `isValid()` refuses.
      */
-    [[nodiscard]] Vector directionalDerivative(T u, T v, bool along_u) const
+    Vector directionalDerivative(T u, T v, bool along_u) const
     {
         if (!isValid()) {
             return Vector(T(0), T(0), T(0));

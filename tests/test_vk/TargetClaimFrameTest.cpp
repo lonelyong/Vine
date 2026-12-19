@@ -95,7 +95,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief An identity camera, so the triangle's clip-space positions are the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -108,7 +108,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief One scene draw with one command (it names a geometry and no program: the pass never gets to draw it).
  */
-[[nodiscard]] DrawPacket makeDraw()
+DrawPacket makeDraw()
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
     commands->push_back(DrawItem(makeTriangle(), nullptr, vn::math::Mat4d{}));
@@ -123,7 +123,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief A frame with ONE pass that clears @p target and issues @p draw.
  */
-[[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
+FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
 
@@ -145,7 +145,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief How many claim-conflict sentences @p reported holds.
  */
-[[nodiscard]] std::size_t conflictsIn(const std::vector<RenderDiagnostic>& reported)
+std::size_t conflictsIn(const std::vector<RenderDiagnostic>& reported)
 {
     return static_cast<std::size_t>(
         std::count_if(reported.begin(), reported.end(), [](const RenderDiagnostic& diagnostic) {

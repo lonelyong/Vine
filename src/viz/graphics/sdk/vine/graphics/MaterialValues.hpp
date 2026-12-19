@@ -51,7 +51,7 @@ enum class AlphaMode : std::uint8_t
  * @param opacity The drawable's effective opacity, in [0, 1].
  * @return true when the draw belongs in the transparent queue.
  */
-[[nodiscard]] VN_GRAPHICS_API bool alphaModeSortsTransparent(AlphaMode mode, float opacity) noexcept;
+VN_GRAPHICS_API bool alphaModeSortsTransparent(AlphaMode mode, float opacity) noexcept;
 
 /**
  * @brief The five semantic texture slots a material carries.
@@ -84,7 +84,7 @@ struct VN_GRAPHICS_API TextureSlotBinding {
     Sampler                sampler{}; // Filter / wrap / mip state (a value: equal state = one sampler).
 
     /** @brief Compares two bindings (the identity is the map and the read state). */
-    [[nodiscard]] friend bool operator==(const TextureSlotBinding&, const TextureSlotBinding&) noexcept = default;
+    friend bool operator==(const TextureSlotBinding&, const TextureSlotBinding&) noexcept = default;
 };
 
 /**
@@ -145,11 +145,19 @@ class VN_GRAPHICS_API MaterialDescription final {
      */
     MaterialDescription(std::uint64_t revision, MaterialParameters values);
 
-    /** @brief Gets the revision these values were read at (see MaterialValues::revision). */
-    [[nodiscard]] std::uint64_t revision() const noexcept;
+    /**
+     * @brief Gets the revision these values were read at (see MaterialValues::revision).
+     *
+     * @return The revision these values were read at (see MaterialValues::revision).
+     */
+    std::uint64_t revision() const noexcept;
 
-    /** @brief Gets the resolved values. */
-    [[nodiscard]] const MaterialParameters& values() const noexcept;
+    /**
+     * @brief Gets the resolved values.
+     *
+     * @return The resolved values.
+     */
+    const MaterialParameters& values() const noexcept;
 
     /**
      * @brief Returns whether these values belong in the transparent queue at @p opacity.
@@ -162,7 +170,7 @@ class VN_GRAPHICS_API MaterialDescription final {
      * @param opacity The drawable's effective opacity, in [0, 1].
      * @return true when the draw belongs in the transparent queue.
      */
-    [[nodiscard]] bool isTransparent(float opacity) const noexcept;
+    bool isTransparent(float opacity) const noexcept;
 
   private:
     std::uint64_t      revision_;
@@ -201,8 +209,13 @@ enum class MaterialItem : std::uint32_t
     DoubleSided              = 1U << 14, // `double_sided`.
 };
 
-/** @brief Gets the bit of one item (the value `overrideMask()` reports). */
-[[nodiscard]] constexpr std::uint32_t materialItemBit(MaterialItem item) noexcept
+/**
+ * @brief Gets the bit of one item (the value `overrideMask()` reports).
+ *
+ * @param item The item to name.
+ * @return The bit of one item (the value `overrideMask()` reports).
+ */
+constexpr std::uint32_t materialItemBit(MaterialItem item) noexcept
 {
     return static_cast<std::uint32_t>(item);
 }
@@ -213,7 +226,7 @@ enum class MaterialItem : std::uint32_t
  * @param slot The slot to name.
  * @return The bit that overrides that slot.
  */
-[[nodiscard]] constexpr MaterialItem materialItemOf(TextureSlot slot) noexcept
+constexpr MaterialItem materialItemOf(TextureSlot slot) noexcept
 {
     switch (slot) {
     case TextureSlot::BaseColor: return MaterialItem::BaseColorTexture;
@@ -256,7 +269,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      *
      * @return The material id; never null for a constructed material.
      */
-    [[nodiscard]] MaterialId id() const noexcept;
+    MaterialId id() const noexcept;
 
     /**
      * @brief Gets the name this material (or instance) was given.
@@ -280,7 +293,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      *
      * @return The resolved parameters; the reference stays valid until the material changes.
      */
-    [[nodiscard]] virtual const MaterialParameters& resolved() const noexcept = 0;
+    virtual const MaterialParameters& resolved() const noexcept = 0;
 
     /**
      * @brief Gets the revision of the values `resolved()` returns.
@@ -293,7 +306,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      *
      * @return A monotonic number, 0 until the values first changed.
      */
-    [[nodiscard]] virtual std::uint64_t revision() const noexcept = 0;
+    virtual std::uint64_t revision() const noexcept = 0;
 
     /**
      * @brief Gets these values as an immutable value, building it when the revision moved.
@@ -308,7 +321,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      *
      * @return The cached description for the current revision.
      */
-    [[nodiscard]] MaterialDescriptionPtr description() const;
+    MaterialDescriptionPtr description() const;
 
     /**
      * @brief Gets the cached description WITHOUT building one - null when the revision moved since it was built.
@@ -321,7 +334,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      *
      * @return The value built for the current revision, or null.
      */
-    [[nodiscard]] MaterialDescriptionPtr cachedDescription() const noexcept;
+    MaterialDescriptionPtr cachedDescription() const noexcept;
 
     /**
      * @brief Gets the resolved alpha mode, which is what the transparency sort asks for.
@@ -332,7 +345,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      *
      * @return The resolved mode (Opaque when nothing overrode it).
      */
-    [[nodiscard]] AlphaMode alphaMode() const noexcept
+    AlphaMode alphaMode() const noexcept
     {
         return resolved().alpha_mode;
     }
@@ -342,41 +355,49 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      *
      * @return Linear RGBA; alpha is the material's own alpha (see AlphaMode).
      */
-    [[nodiscard]] Colorf baseColor() const noexcept;
+    Colorf baseColor() const noexcept;
 
     /**
      * @brief Gets the resolved emissive colour and strength.
      *
      * @return Linear RGB plus the strength in A (0 = no emission).
      */
-    [[nodiscard]] Colorf emissive() const noexcept;
+    Colorf emissive() const noexcept;
 
     /**
      * @brief Gets the resolved metallic factor.
      *
      * @return Metallic in [0, 1]: 0 is a dielectric, 1 a metal.
      */
-    [[nodiscard]] float metallic() const noexcept;
+    float metallic() const noexcept;
 
     /**
      * @brief Gets the resolved perceptual roughness.
      *
      * @return Roughness in [0, 1]: 0 is a mirror, 1 fully diffuse.
      */
-    [[nodiscard]] float roughness() const noexcept;
+    float roughness() const noexcept;
 
     /**
      * @brief Gets the resolved ambient-occlusion factor.
      *
      * @return Occlusion in [0, 1] (1 = not occluded).
      */
-    [[nodiscard]] float occlusion() const noexcept;
+    float occlusion() const noexcept;
 
-    /** @brief Gets the resolved normal-map scale. */
-    [[nodiscard]] float normalScale() const noexcept;
+    /**
+     * @brief Gets the resolved normal-map scale.
+     *
+     * @return The resolved normal-map scale.
+     */
+    float normalScale() const noexcept;
 
-    /** @brief Gets the resolved occlusion-map strength. */
-    [[nodiscard]] float occlusionStrength() const noexcept;
+    /**
+     * @brief Gets the resolved occlusion-map strength.
+     *
+     * @return The resolved occlusion-map strength.
+     */
+    float occlusionStrength() const noexcept;
 
     /**
      * @brief Gets the material's two-sided statement, if it has one.
@@ -384,14 +405,14 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      * @return true for both sides, false for back-face culling, or no value when the material leaves culling to
      *         scene state (the engine default is then no culling).
      */
-    [[nodiscard]] std::optional<bool> doubleSided() const noexcept;
+    std::optional<bool> doubleSided() const noexcept;
 
     /**
      * @brief Gets the resolved Mask threshold.
      *
      * @return The cutoff in [0, 1].
      */
-    [[nodiscard]] float alphaCutoff() const noexcept;
+    float alphaCutoff() const noexcept;
 
     /**
      * @brief Gets the texture one slot samples, after resolution.
@@ -399,7 +420,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      * @param slot The slot to read.
      * @return The texture, or null when that slot is absent.
      */
-    [[nodiscard]] rptr<Texture> texture(TextureSlot slot) const noexcept;
+    rptr<Texture> texture(TextureSlot slot) const noexcept;
 
     /**
      * @brief Gets how one slot is read, after resolution.
@@ -407,7 +428,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      * @param slot The slot to read.
      * @return The sampler of that slot (the defaults when it is absent).
      */
-    [[nodiscard]] const Sampler& sampler(TextureSlot slot) const noexcept;
+    const Sampler& sampler(TextureSlot slot) const noexcept;
 
     /**
      * @brief Whether one slot has a texture, after resolution.
@@ -415,7 +436,7 @@ class VN_GRAPHICS_API MaterialValues : public Object {
      * @param slot The slot to test.
      * @return true when the slot exists.
      */
-    [[nodiscard]] bool hasTexture(TextureSlot slot) const noexcept;
+    bool hasTexture(TextureSlot slot) const noexcept;
 
   private:
     MaterialId id_;

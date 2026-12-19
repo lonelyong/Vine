@@ -118,13 +118,13 @@ class LinkInfoGeometryPage {
         bool placement{ false };
 
         /// Whether the shape the row stores has to be built again.
-        [[nodiscard]] bool shapeChanged() const noexcept
+        bool shapeChanged() const noexcept
         {
             return kind || size || file;
         }
 
         /// Whether anything at all would be written.
-        [[nodiscard]] bool any() const noexcept
+        bool any() const noexcept
         {
             return shapeChanged() || placement;
         }
@@ -147,22 +147,22 @@ class LinkInfoGeometryPage {
 
   public:
     /// Which slot this page lists.
-    [[nodiscard]] Slot slot() const noexcept
+    Slot slot() const noexcept
     {
         return slot_;
     }
 
     /// Whether the page's fields may install an edit (a scene's device is shown, never written).
-    [[nodiscard]] bool isEditable() const noexcept
+    bool isEditable() const noexcept
     {
         return editable_;
     }
 
     /// The number of rows the table carries.
-    [[nodiscard]] int rowCount() const;
+    int rowCount() const;
 
     /// The row the table selects, or -1 when none is.
-    [[nodiscard]] int selectedRow() const;
+    int selectedRow() const;
 
     /**
      * @brief Selects one row the way a click does.
@@ -172,7 +172,7 @@ class LinkInfoGeometryPage {
     void select(int row);
 
     /// The row a rebuild selects again; 0 when none was named.
-    [[nodiscard]] int keptRow() const noexcept
+    int keptRow() const noexcept
     {
         return kept_row_;
     }
@@ -215,7 +215,7 @@ class LinkInfoGeometryPage {
      *
      * @return The row's geometry; nothing when no link is shown, no row is selected, or the index is outside the list.
      */
-    [[nodiscard]] std::optional<SlotGeometry> geometry() const;
+    std::optional<SlotGeometry> geometry() const;
 
     /**
      * @brief What the fields state that the row they edit does not.
@@ -223,19 +223,19 @@ class LinkInfoGeometryPage {
      * @param slot The row the fields describe.
      * @return Which parts of the geometry moved.
      */
-    [[nodiscard]] Delta delta(const SlotGeometry& slot) const;
+    Delta delta(const SlotGeometry& slot) const;
 
     /// The source the fields state, in the kit's own vocabulary.
-    [[nodiscard]] robotstudio::kit::GeometrySource source() const;
+    robotstudio::kit::GeometrySource source() const;
 
     /// The placement the fields state, in the link's base frame.
-    [[nodiscard]] robotstudio::kit::GeometryPlacement placement() const;
+    robotstudio::kit::GeometryPlacement placement() const;
 
     /// Whether the chosen kind is a file row, whose edit the panel dispatches as the command that reads it.
-    [[nodiscard]] bool statesFile() const noexcept;
+    bool statesFile() const noexcept;
 
     /// The geometry Add appends: the table's first kind at the product's default size (a null source for an empty table).
-    [[nodiscard]] static robotstudio::kit::GeometrySource defaultSource();
+    static robotstudio::kit::GeometrySource defaultSource();
 
     /**
      * @brief States a kind in the fields without committing it.
@@ -269,7 +269,7 @@ class LinkInfoGeometryPage {
     void putPlacement(const vn::math::Vec3d& offset, const vn::math::Vec3d& degrees);
 
     /// The library entry the material combo offers; empty for a page without one.
-    [[nodiscard]] QString materialChoice() const;
+    QString materialChoice() const;
 
     /**
      * @brief Puts one library entry into the material combo.
@@ -289,10 +289,10 @@ class LinkInfoGeometryPage {
     void selectKind(const robotstudio::kit::GeometryTypeInfo* row);
 
     /// The combo index one kind occupies, or -1 (0 for the stored kind's own entry when it stated one).
-    [[nodiscard]] int menuIndex(const robotstudio::kit::GeometryTypeInfo* row) const;
+    int menuIndex(const robotstudio::kit::GeometryTypeInfo* row) const;
 
     /// The geometry one row holds, or nothing when the link has no such row.
-    [[nodiscard]] std::optional<SlotGeometry> slotAt(int row) const;
+    std::optional<SlotGeometry> slotAt(int row) const;
 
     /// A user picked a row: the fields state it and the page's verbs follow.
     void onPicked(QTreeWidgetItem* current);
@@ -301,7 +301,7 @@ class LinkInfoGeometryPage {
     void updateFields();
 
     /// Whether the model moved the selected row's geometry since the fields were filled.
-    [[nodiscard]] bool fieldsAreStale() const;
+    bool fieldsAreStale() const;
 
     /// Fills the material combo with the device's library, keeping the user's pending choice.
     std::map<QString, QColor> fillMaterialCombo(const vn::robotics::workcell::Device& device);

@@ -212,7 +212,7 @@ class AutoTransformPlacement final : public ViewPlacement {
       , maximum_scale_(maximum_scale)
     {}
 
-    [[nodiscard]] ViewDependence declaredDependence() const noexcept override
+    ViewDependence declaredDependence() const noexcept override
     {
         if (auto_scale_) {
             // Conservative: a view without a viewport resolves like None, but a bake has no view to ask.
@@ -221,7 +221,7 @@ class AutoTransformPlacement final : public ViewPlacement {
         return mode_ != AutoTransform::AutoRotateMode::NoRotation ? ViewDependence::View : ViewDependence::None;
     }
 
-    [[nodiscard]] ViewDependence dependence(const View& view) const noexcept override
+    ViewDependence dependence(const View& view) const noexcept override
     {
         const bool auto_rotate = mode_ != AutoTransform::AutoRotateMode::NoRotation;
         const bool auto_scale  = auto_scale_ && view.hasViewport();
@@ -231,7 +231,7 @@ class AutoTransformPlacement final : public ViewPlacement {
         return auto_scale ? ViewDependence::ViewAndViewport : ViewDependence::View;
     }
 
-    [[nodiscard]] Mat4d localMatrix(const Mat4d& parent_world, const View& view) const override
+    Mat4d localMatrix(const Mat4d& parent_world, const View& view) const override
     {
         // The automatic rotation is computed in THIS node's frame, exactly as OSG does: the model-view includes
         // the parent transform, so a parent rotation is cancelled by the local rotation and a parent scale is
@@ -268,7 +268,7 @@ class AutoTransformPlacement final : public ViewPlacement {
                vn::math::scale(draw_scale) * vn::math::translate(Vec3d(-pivot_.x, -pivot_.y, -pivot_.z));
     }
 
-    [[nodiscard]] Aabbd conservativeParentBox(const Aabbd& own_box) const override
+    Aabbd conservativeParentBox(const Aabbd& own_box) const override
     {
         if (!own_box.isValid()) {
             return own_box;
@@ -302,7 +302,7 @@ class AutoTransformPlacement final : public ViewPlacement {
         return box;
     }
 
-    [[nodiscard]] bool isBounded() const noexcept override
+    bool isBounded() const noexcept override
     {
         // Screen scaling has no view-independent size when no finite maximum was stated (see maximumScale).
         return !auto_scale_ || maximum_scale_ < std::numeric_limits<double>::max();

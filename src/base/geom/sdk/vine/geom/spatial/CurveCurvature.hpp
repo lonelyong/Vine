@@ -38,7 +38,7 @@ VN_GEOM_SPATIAL_NS_BEGIN
  * @tparam C Concrete curve type; must derive from `Curve<C::value_type>`.
  */
 template <typename C>
-[[nodiscard]] std::optional<geom::detail::CurveScalar<C>> curvature(const C& curve, geom::detail::CurveScalar<C> u)
+std::optional<geom::detail::CurveScalar<C>> curvature(const C& curve, geom::detail::CurveScalar<C> u)
     requires std::is_base_of_v<Curve<geom::detail::CurveScalar<C>>, C>
 {
     using T = geom::detail::CurveScalar<C>;

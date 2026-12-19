@@ -79,7 +79,6 @@ class AsyncSemaphore {
 
         ~AcquireAwaiter() noexcept;
 
-        [[nodiscard]]
         bool await_ready() const noexcept
         {
             return semaphore_.try_acquire();

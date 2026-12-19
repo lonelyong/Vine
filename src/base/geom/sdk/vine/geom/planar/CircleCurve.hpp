@@ -59,7 +59,7 @@ class CircleCurve : public Curve<T> {
      * @param angle Angle in radians, measured from the positive X axis; values outside `[0, 2*pi]` wrap by periodicity.
      * @return The point on the circle.
      */
-    [[nodiscard]] Point pointAt(T angle) const
+    Point pointAt(T angle) const
     {
         return center + Vector{ std::cos(angle), std::sin(angle) } * radius;
     }
@@ -70,7 +70,7 @@ class CircleCurve : public Curve<T> {
      * @param u Angle in radians; values outside `[0, 2*pi]` wrap by periodicity.
      * @return The point on the circle.
      */
-    [[nodiscard]] Point evaluate(T u) const override
+    Point evaluate(T u) const override
     {
         return pointAt(u);
     }
@@ -84,7 +84,7 @@ class CircleCurve : public Curve<T> {
      * @param u Angle in radians.
      * @return `radius * (-sin u, cos u)`.
      */
-    [[nodiscard]] Vector derivative(T u) const override
+    Vector derivative(T u) const override
     {
         return Vector{ -std::sin(u), std::cos(u) } * radius;
     }
@@ -98,7 +98,7 @@ class CircleCurve : public Curve<T> {
      * @param u Angle in radians.
      * @return `radius * (-cos u, -sin u)`.
      */
-    [[nodiscard]] Vector secondDerivative(T u) const override
+    Vector secondDerivative(T u) const override
     {
         return Vector{ -std::cos(u), -std::sin(u) } * radius;
     }
@@ -112,7 +112,7 @@ class CircleCurve : public Curve<T> {
      * @param u Angle in radians.
      * @return `radius * (sin u, -cos u)`.
      */
-    [[nodiscard]] Vector thirdDerivative(T u) const
+    Vector thirdDerivative(T u) const
     {
         return Vector{ std::sin(u), -std::cos(u) } * radius;
     }
@@ -122,7 +122,7 @@ class CircleCurve : public Curve<T> {
      *
      * @return 3.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         return 3;
     }
@@ -134,7 +134,7 @@ class CircleCurve : public Curve<T> {
      * @param order Derivative order, at least 1.
      * @return The derivative, or `std::nullopt` outside `[1, 3]`.
      */
-    [[nodiscard]] std::optional<Vector> derivativeAt(T u, int order) const override
+    std::optional<Vector> derivativeAt(T u, int order) const override
     {
         if (order == 3) {
             return thirdDerivative(u);
@@ -148,7 +148,7 @@ class CircleCurve : public Curve<T> {
      *
      * @return 0.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return T(0);
     }
@@ -158,7 +158,7 @@ class CircleCurve : public Curve<T> {
      *
      * @return `2*pi`.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return T(2) * static_cast<T>(vn::math::PI);
     }
@@ -168,7 +168,7 @@ class CircleCurve : public Curve<T> {
      *
      * @return true always.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         return true;
     }
@@ -178,7 +178,7 @@ class CircleCurve : public Curve<T> {
      *
      * @return true always.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return true;
     }
@@ -188,7 +188,7 @@ class CircleCurve : public Curve<T> {
      *
      * @return `2*pi`.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return lastParameter() - firstParameter();
     }
@@ -198,7 +198,7 @@ class CircleCurve : public Curve<T> {
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }
@@ -213,7 +213,7 @@ class CircleCurve : public Curve<T> {
      *
      * @return True when `radius` is greater than the floating-point epsilon.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return radius > vn::math::EPS<T>();
     }
@@ -227,7 +227,7 @@ class CircleCurve : public Curve<T> {
      * @param u Angle in radians.
      * @return `2*pi - u`.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return period() - u;
     }
@@ -237,7 +237,7 @@ class CircleCurve : public Curve<T> {
      *
      * @return `2 * pi * radius`.
      */
-    [[nodiscard]] T circumference() const
+    T circumference() const
     {
         return T(2) * static_cast<T>(vn::math::PI) * radius;
     }
@@ -251,7 +251,7 @@ class CircleCurve : public Curve<T> {
      *
      * @return Bounds of the circle; the degenerate box at `center` when the radius is zero.
      */
-    [[nodiscard]] vn::math::Rect2<T> bounds() const
+    vn::math::Rect2<T> bounds() const
     {
         const T extent = std::abs(radius);
         return vn::math::Rect2<T>(Point(center.x - extent, center.y - extent),
@@ -273,7 +273,7 @@ class CircleCurve : public Curve<T> {
      * @param last_parameter Last angle of the piece, in radians.
      * @return Bounds of the arc between the two angles.
      */
-    [[nodiscard]] vn::math::Rect2<T> bounds(T first_parameter, T last_parameter) const
+    vn::math::Rect2<T> bounds(T first_parameter, T last_parameter) const
     {
         const T first = std::min(first_parameter, last_parameter);
         const T last  = std::max(first_parameter, last_parameter);

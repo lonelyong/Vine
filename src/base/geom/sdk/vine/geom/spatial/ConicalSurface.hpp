@@ -70,7 +70,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *               apex and beyond it onto the other nappe.
      * @return The point on the sheet; the apex itself for the one @p offset that reaches it.
      */
-    [[nodiscard]] Point pointAt(T angle, T offset) const
+    Point pointAt(T angle, T offset) const
     {
         const T radial = reference_radius + offset * std::sin(semi_angle);
         return placement.origin
@@ -85,7 +85,7 @@ class ConicalSurface : public ElementarySurface<T> {
      * @param v Signed arc length along a generatrix.
      * @return The point on the sheet.
      */
-    [[nodiscard]] Point evaluate(T u, T v) const override
+    Point evaluate(T u, T v) const override
     {
         return pointAt(u, v);
     }
@@ -101,7 +101,7 @@ class ConicalSurface : public ElementarySurface<T> {
      * @param v Signed arc length along a generatrix.
      * @return The velocity along @p u.
      */
-    [[nodiscard]] Vector derivativeU(T u, T v) const override
+    Vector derivativeU(T u, T v) const override
     {
         const T radial = reference_radius + v * std::sin(semi_angle);
         return (placement.yAxis() * std::cos(u) - placement.x_direction * std::sin(u)) * radial;
@@ -118,7 +118,7 @@ class ConicalSurface : public ElementarySurface<T> {
      * @param v Signed arc length; unused, the generatrix direction does not depend on it.
      * @return The velocity along @p v, of length 1.
      */
-    [[nodiscard]] Vector derivativeV(T u, T v) const override
+    Vector derivativeV(T u, T v) const override
     {
         (void)v;
         return (placement.x_direction * std::cos(u) + placement.yAxis() * std::sin(u)) * std::sin(semi_angle)
@@ -130,7 +130,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return 0 radians.
      */
-    [[nodiscard]] T firstUParameter() const override
+    T firstUParameter() const override
     {
         return T(0);
     }
@@ -140,7 +140,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return One full turn, `2 * pi` radians.
      */
-    [[nodiscard]] T lastUParameter() const override
+    T lastUParameter() const override
     {
         return T(2) * static_cast<T>(vn::math::PI);
     }
@@ -150,7 +150,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return Negative infinity.
      */
-    [[nodiscard]] T firstVParameter() const override
+    T firstVParameter() const override
     {
         return -std::numeric_limits<T>::infinity();
     }
@@ -160,7 +160,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return Positive infinity.
      */
-    [[nodiscard]] T lastVParameter() const override
+    T lastVParameter() const override
     {
         return std::numeric_limits<T>::infinity();
     }
@@ -170,7 +170,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isUClosed() const override
+    bool isUClosed() const override
     {
         return true;
     }
@@ -180,7 +180,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isVClosed() const override
+    bool isVClosed() const override
     {
         return false;
     }
@@ -190,7 +190,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isUPeriodic() const override
+    bool isUPeriodic() const override
     {
         return true;
     }
@@ -200,7 +200,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isVPeriodic() const override
+    bool isVPeriodic() const override
     {
         return false;
     }
@@ -210,7 +210,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return `2 * pi`.
      */
-    [[nodiscard]] T uPeriod() const override
+    T uPeriod() const override
     {
         return lastUParameter() - firstUParameter();
     }
@@ -220,7 +220,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return Always 0.
      */
-    [[nodiscard]] T vPeriod() const override
+    T vPeriod() const override
     {
         return T(0);
     }
@@ -230,7 +230,7 @@ class ConicalSurface : public ElementarySurface<T> {
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }
@@ -245,7 +245,7 @@ class ConicalSurface : public ElementarySurface<T> {
      * @param angle Azimuth in radians.
      * @return The unit normal; a zero vector for an unusable surface.
      */
-    [[nodiscard]] Vector normalAt(T angle) const
+    Vector normalAt(T angle) const
     {
         if (!isValid()) {
             return Vector(T(0), T(0), T(0));
@@ -261,7 +261,7 @@ class ConicalSurface : public ElementarySurface<T> {
      * @return True when the placement's main direction is a direction, the reference radius is not negative and the
      *         absolute semi-angle is strictly inside `(0, pi / 2)`.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         const T magnitude = std::abs(semi_angle);
         return placement.hasUsableAxis() && reference_radius >= T(0) && magnitude > vn::math::EPS<T>()
@@ -296,7 +296,7 @@ using ConicalSurfaced = ConicalSurface<double>;
  * @return Signed distance to the cone.
  */
 template <vn::math::FP T>
-[[nodiscard]] T signedValue(const ConicalSurface<T>& surface, const vn::math::Point3<T>& point)
+T signedValue(const ConicalSurface<T>& surface, const vn::math::Point3<T>& point)
 {
     const auto offset = point - surface.placement.origin;
     const T    axial  = offset.dot(surface.placement.axis);

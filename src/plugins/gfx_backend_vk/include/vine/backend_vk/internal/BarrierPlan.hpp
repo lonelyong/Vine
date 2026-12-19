@@ -105,7 +105,7 @@ struct RecordingTally {
  * @param usage What the image is used for (see `ImageLayout`).
  * @return The layout, stages and access mask for @p usage.
  */
-[[nodiscard]] ImageState stateOf(ImageLayout usage) noexcept;
+ImageState stateOf(ImageLayout usage) noexcept;
 
 /**
  * @brief Answers whether moving from @p from to @p to also TRANSITIONS the layout, i.e. whether the two usages differ.
@@ -123,7 +123,7 @@ struct RecordingTally {
  * @param to   Usage the image is about to be in.
  * @return true when the two usages differ (the barrier also transitions the layout); false when they are identical.
  */
-[[nodiscard]] bool requiresTransition(ImageLayout from, ImageLayout to) noexcept;
+bool requiresTransition(ImageLayout from, ImageLayout to) noexcept;
 
 /**
  * @brief Builds the barrier that moves @p image from one usage to another.
@@ -139,7 +139,7 @@ struct RecordingTally {
  * @param aspect Aspect mask (colour or depth).
  * @return The barrier, ready to be recorded (see recordBarrier).
  */
-[[nodiscard]] VkImageMemoryBarrier2 barrierFor(VkImage           image,
+VkImageMemoryBarrier2 barrierFor(VkImage           image,
                                               ImageLayout from,
                                               ImageLayout to,
                                                VkImageAspectFlags aspect) noexcept;
@@ -154,7 +154,7 @@ struct RecordingTally {
  *
  * @return The transfer-destination state.
  */
-[[nodiscard]] ImageState transferWriteState() noexcept;
+ImageState transferWriteState() noexcept;
 
 /**
  * @brief Gets the state a copy READS from: `TRANSFER_SRC_OPTIMAL` with the transfer stage and read access.
@@ -166,7 +166,7 @@ struct RecordingTally {
  *
  * @return The transfer-source state.
  */
-[[nodiscard]] ImageState transferReadState() noexcept;
+ImageState transferReadState() noexcept;
 
 /**
  * @brief Builds a barrier between two states, each of which may come from either table.
@@ -186,7 +186,7 @@ struct RecordingTally {
  * @param aspect Aspect mask (colour or depth).
  * @return The barrier, ready to be recorded (see recordBarrier).
  */
-[[nodiscard]] VkImageMemoryBarrier2 barrierBetween(VkImage            image,
+VkImageMemoryBarrier2 barrierBetween(VkImage            image,
                                                   const ImageState&  from,
                                                   const ImageState&  to,
                                                   VkImageAspectFlags aspect) noexcept;
@@ -206,7 +206,7 @@ struct RecordingTally {
  * @param range  The subresources the transition covers.
  * @return The barrier, ready to be recorded (see recordBarrier).
  */
-[[nodiscard]] VkImageMemoryBarrier2 barrierBetween(VkImage                        image,
+VkImageMemoryBarrier2 barrierBetween(VkImage                        image,
                                                   const ImageState&              from,
                                                   const ImageState&              to,
                                                   const VkImageSubresourceRange& range) noexcept;
@@ -259,7 +259,7 @@ void recordBarrier(const VolkDeviceTable& table,
  * @param op The pass' neutral load operation (see `PassAttachmentOps`).
  * @return The Vulkan attachment load operation.
  */
-[[nodiscard]] VkAttachmentLoadOp loadOpOf(vn::graphics::LoadOp op) noexcept;
+VkAttachmentLoadOp loadOpOf(vn::graphics::LoadOp op) noexcept;
 
 /**
  * @brief Gets the attachment store operation for @p op.
@@ -267,7 +267,7 @@ void recordBarrier(const VolkDeviceTable& table,
  * @param op The pass' neutral store operation (see `PassAttachmentOps`).
  * @return The Vulkan attachment store operation.
  */
-[[nodiscard]] VkAttachmentStoreOp storeOpOf(vn::graphics::StoreOp op) noexcept;
+VkAttachmentStoreOp storeOpOf(vn::graphics::StoreOp op) noexcept;
 
 /**
  * @brief MOVES @p image to @p to, recording the barrier AND writing the record that says where it now is.
@@ -372,7 +372,7 @@ class BarrierBatch final {
     void flush() noexcept;
 
     /** @brief Gets how many barriers are waiting for the next @ref flush. */
-    [[nodiscard]] std::size_t size() const noexcept
+    std::size_t size() const noexcept
     {
         return used_;
     }

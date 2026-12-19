@@ -233,7 +233,7 @@ class MeshSceneWriter final : private SceneWriterBase {
      *
      * @return The scene; it stays valid as long as this writer lives.
      */
-    [[nodiscard]] const aiScene& scene() const noexcept
+    const aiScene& scene() const noexcept
     {
         return *scene_;
     }
@@ -289,7 +289,7 @@ class ModelSceneWriter final : private SceneWriterBase {
      *
      * @return The scene; it stays valid as long as this writer lives.
      */
-    [[nodiscard]] const aiScene& scene() const noexcept
+    const aiScene& scene() const noexcept
     {
         return *scene_;
     }
@@ -697,7 +697,7 @@ class ExportedBlobSource final : public vn::io::DataSource {
       : producer_(std::move(producer))
     {}
 
-    [[nodiscard]] std::uint64_t size() const override
+    std::uint64_t size() const override
     {
         produce();
         return static_cast<std::uint64_t>(bytes_.size());
@@ -720,7 +720,7 @@ class ExportedBlobSource final : public vn::io::DataSource {
         return count;
     }
 
-    [[nodiscard]] vn::io::IoError error() const override
+    vn::io::IoError error() const override
     {
         return error_;
     }
@@ -773,7 +773,7 @@ class RefusedSource final : public vn::io::DataSource {
       : error_(error)
     {}
 
-    [[nodiscard]] std::uint64_t size() const override
+    std::uint64_t size() const override
     {
         return 0;
     }
@@ -786,7 +786,7 @@ class RefusedSource final : public vn::io::DataSource {
         return 0;
     }
 
-    [[nodiscard]] vn::io::IoError error() const override
+    vn::io::IoError error() const override
     {
         return error_;
     }

@@ -64,7 +64,7 @@ class VN_GRAPHICS_API ImageInput {
      * @param image Image identity the producer binds (see ImageRef), or null for an empty declaration.
      * @return The declaration.
      */
-    [[nodiscard]] static ImageInput byImage(sptr<ImageRef> image)
+    static ImageInput byImage(sptr<ImageRef> image)
     {
         ImageInput input;
         if (image != nullptr) {
@@ -79,7 +79,7 @@ class VN_GRAPHICS_API ImageInput {
      * @param target The target, or null for an empty declaration.
      * @return The declaration.
      */
-    [[nodiscard]] static ImageInput byTarget(sptr<RenderTarget> target)
+    static ImageInput byTarget(sptr<RenderTarget> target)
     {
         ImageInput input;
         if (target != nullptr) {
@@ -100,7 +100,7 @@ class VN_GRAPHICS_API ImageInput {
      * @param name The published name, or an empty string for an empty declaration.
      * @return The declaration.
      */
-    [[nodiscard]] static ImageInput byName(String name)
+    static ImageInput byName(String name)
     {
         ImageInput input;
         if (!name.empty()) {
@@ -117,7 +117,7 @@ class VN_GRAPHICS_API ImageInput {
      *                own input sampler.
      * @return The declaration.
      */
-    [[nodiscard]] static ImageInput byTexture(sptr<Texture> texture, std::optional<Sampler> sampler = {})
+    static ImageInput byTexture(sptr<Texture> texture, std::optional<Sampler> sampler = {})
     {
         ImageInput input;
         if (texture != nullptr) {
@@ -133,7 +133,7 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return The kind (#Kind::None for an empty declaration).
      */
-    [[nodiscard]] Kind kind() const noexcept
+    Kind kind() const noexcept
     {
         return kind_;
     }
@@ -142,7 +142,7 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return The ImageRef, or null.
      */
-    [[nodiscard]] rptr<ImageRef> image() const noexcept
+    rptr<ImageRef> image() const noexcept
     {
         return image_.get();
     }
@@ -151,7 +151,7 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return The target, or null.
      */
-    [[nodiscard]] rptr<RenderTarget> target() const noexcept
+    rptr<RenderTarget> target() const noexcept
     {
         return target_.get();
     }
@@ -169,7 +169,7 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return The name.
      */
-    [[nodiscard]] const String& name() const noexcept
+    const String& name() const noexcept
     {
         return name_;
     }
@@ -184,7 +184,7 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return The declared state, or an empty optional.
      */
-    [[nodiscard]] const std::optional<Sampler>& sampler() const noexcept
+    const std::optional<Sampler>& sampler() const noexcept
     {
         return sampler_;
     }
@@ -193,7 +193,7 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return true when kind() is #Kind::Texture.
      */
-    [[nodiscard]] bool isTexture() const noexcept
+    bool isTexture() const noexcept
     {
         return kind_ == Kind::Texture;
     }
@@ -202,7 +202,7 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return true when kind() is not #Kind::None.
      */
-    [[nodiscard]] explicit operator bool() const noexcept
+    explicit operator bool() const noexcept
     {
         return kind_ != Kind::None;
     }
@@ -217,7 +217,7 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return The declaration as text.
      */
-    [[nodiscard]] String description() const
+    String description() const
     {
         switch (kind_) {
         case Kind::Image:
@@ -314,7 +314,7 @@ struct VN_GRAPHICS_API ImageSource {
      * @param depth      Whether the image is the target's depth attachment.
      * @return The resolved source.
      */
-    [[nodiscard]] static ImageSource producedImage(rptr<RenderTarget> target, int attachment, bool depth) noexcept
+    static ImageSource producedImage(rptr<RenderTarget> target, int attachment, bool depth) noexcept
     {
         if (target == nullptr) {
             return {}; // a kind without its target would make isProduced() a lie
@@ -332,7 +332,7 @@ struct VN_GRAPHICS_API ImageSource {
      * @param target Target the pass reads.
      * @return The resolved source.
      */
-    [[nodiscard]] static ImageSource producedTarget(rptr<RenderTarget> target) noexcept
+    static ImageSource producedTarget(rptr<RenderTarget> target) noexcept
     {
         if (target == nullptr) {
             return {}; // a kind without its target would make isProduced() a lie
@@ -355,7 +355,7 @@ struct VN_GRAPHICS_API ImageSource {
      * @param sampler Declared state, or an empty optional for the backend's input sampler.
      * @return The resolved source (the revision is read from the texture).
      */
-    [[nodiscard]] static ImageSource imported(const sptr<const Texture>& texture, std::optional<Sampler> sampler = {}) noexcept
+    static ImageSource imported(const sptr<const Texture>& texture, std::optional<Sampler> sampler = {}) noexcept
     {
         if (texture == nullptr) {
             return {}; // a kind without its texture would make isImported() a lie
@@ -372,7 +372,7 @@ struct VN_GRAPHICS_API ImageSource {
      *
      * @return true for ProducedImage / ProducedTarget.
      */
-    [[nodiscard]] bool isProduced() const noexcept
+    bool isProduced() const noexcept
     {
         return kind == Kind::ProducedImage || kind == Kind::ProducedTarget;
     }
@@ -381,7 +381,7 @@ struct VN_GRAPHICS_API ImageSource {
      *
      * @return true for ImportedTexture.
      */
-    [[nodiscard]] bool isImported() const noexcept
+    bool isImported() const noexcept
     {
         return kind == Kind::ImportedTexture;
     }
@@ -390,7 +390,7 @@ struct VN_GRAPHICS_API ImageSource {
      *
      * @return true when it is not None.
      */
-    [[nodiscard]] explicit operator bool() const noexcept
+    explicit operator bool() const noexcept
     {
         return kind != Kind::None;
     }

@@ -149,7 +149,7 @@ class OwnedFrame {
      *
      * @return The frame to hand to RenderFrameExecutor::executeFrame.
      */
-    [[nodiscard]] FrameDescription borrowed() const
+    FrameDescription borrowed() const
     {
         FrameDescription frame;
         frame.passes.reserve(passes.size());
@@ -191,7 +191,7 @@ class OwnedFrame {
 
   private:
     /** @brief Borrows one owned pass description (see borrowed). */
-    [[nodiscard]] static PassDraw borrow(const OwnedPassDraw& owned)
+    static PassDraw borrow(const OwnedPassDraw& owned)
     {
         PassDraw out;
         out.target                    = owned.target.get();

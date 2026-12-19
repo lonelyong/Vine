@@ -126,7 +126,7 @@ class Connection {
      *
      * @return true while the slot exists and has not been cancelled.
      */
-    [[nodiscard]] bool isActive() const noexcept
+    bool isActive() const noexcept
     {
         const auto state = state_.lock();
         return state != nullptr && state->alive.load(std::memory_order_acquire);
@@ -240,7 +240,7 @@ class Signal {
      * @return Handle that cancels the subscription when it is destroyed; keep it (or call
      *         detach() on it) unless the subscription is meant to be cancelled right away.
      */
-    [[nodiscard]] Connection connect(Handler handler)
+    Connection connect(Handler handler)
     {
         return Connection(addSlot(std::move(handler)));
     }
@@ -261,7 +261,7 @@ class Signal {
      *
      * @return true when trigger() does nothing.
      */
-    [[nodiscard]] bool isBlocked() const noexcept
+    bool isBlocked() const noexcept
     {
         return is_blocked_.load(std::memory_order_acquire);
     }

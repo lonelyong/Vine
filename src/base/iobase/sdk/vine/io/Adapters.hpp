@@ -98,7 +98,7 @@ class VN_IOBASE_API IstreamSource final : public DataSource {
      *         could not settle the length - error() says why, which is the only way to tell a broken setup from an
      *         empty stream.
      */
-    [[nodiscard]] std::uint64_t size() const noexcept override;
+    std::uint64_t size() const noexcept override;
 
     /**
      * @brief Seeks the stream back to its first byte and forgets the conversion state.
@@ -122,7 +122,7 @@ class VN_IOBASE_API IstreamSource final : public DataSource {
      *         not be measured (a stream that does not seek), IoError::InvalidData when the stream does not
      *         hold a whole number of elements.
      */
-    [[nodiscard]] IoError error() const override;
+    IoError error() const override;
 
   private:
     struct Impl;
@@ -136,7 +136,7 @@ class VN_IOBASE_API IstreamSource final : public DataSource {
      * @return The same conversion, taking and producing bytes.
      */
     template <typename In, typename Out>
-    [[nodiscard]] static std::function<void(std::span<const std::byte>, std::span<std::byte>)> wrap(Conversion<In, Out> conversion)
+    static std::function<void(std::span<const std::byte>, std::span<std::byte>)> wrap(Conversion<In, Out> conversion)
     {
         static_assert(std::is_trivially_copyable_v<In>, "In is read as bytes, so it has to be trivially copyable");
         static_assert(std::is_trivially_copyable_v<Out>, "Out is handed over as bytes, so it has to be trivially copyable");
@@ -244,7 +244,7 @@ class VN_IOBASE_API OstreamSink final : public DataSink {
      * @return The same conversion, taking and producing bytes.
      */
     template <typename In, typename Out>
-    [[nodiscard]] static std::function<void(std::span<const std::byte>, std::span<std::byte>)> wrap(Conversion<In, Out> conversion)
+    static std::function<void(std::span<const std::byte>, std::span<std::byte>)> wrap(Conversion<In, Out> conversion)
     {
         static_assert(std::is_trivially_copyable_v<In>, "In arrives as bytes, so it has to be trivially copyable");
         static_assert(std::is_trivially_copyable_v<Out>, "Out is handed over as bytes, so it has to be trivially copyable");
@@ -313,7 +313,7 @@ class BufferSliceSource final : public DataSource {
      *
      * @return The buffer's byte count, known exactly, or 0 when the buffer was null.
      */
-    [[nodiscard]] std::uint64_t size() const noexcept override
+    std::uint64_t size() const noexcept override
     {
         return buffer_ == nullptr ? 0 : buffer_->size() * sizeof(T);
     }
@@ -358,7 +358,7 @@ class BufferSliceSource final : public DataSource {
      * @return IoError::Ok while the buffer writes cleanly, IoError::InvalidData when it was null or was edited after it
      *         was handed over.
      */
-    [[nodiscard]] IoError error() const override
+    IoError error() const override
     {
         return error_;
     }

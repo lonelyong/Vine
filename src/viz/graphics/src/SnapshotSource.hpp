@@ -53,7 +53,7 @@ class SnapshotSource final : public vn::graphics::DrawListSource
     void setSnapshot(SceneSnapshotPtr snapshot);
 
     /** @brief Gets the snapshot this source currently answers from (null before the first publication). */
-    [[nodiscard]] SceneSnapshotPtr snapshot() const;
+    SceneSnapshotPtr snapshot() const;
 
     /**
      * @brief Opens @p frame on the memo (see DrawListMemo::beginFrame).
@@ -63,10 +63,10 @@ class SnapshotSource final : public vn::graphics::DrawListSource
     void beginFrame(std::uint64_t frame);
 
     /** @brief Gets how many lists this source has handed out of its memo. */
-    [[nodiscard]] std::uint64_t memoHits() const noexcept;
+    std::uint64_t memoHits() const noexcept;
 
     /** @brief Gets how many lists this source has collected. */
-    [[nodiscard]] std::uint64_t memoStores() const noexcept;
+    std::uint64_t memoStores() const noexcept;
 
   public:
     /**
@@ -75,7 +75,7 @@ class SnapshotSource final : public vn::graphics::DrawListSource
      * @param view The view to collect for: camera value, device-pixel area and layer mask.
      * @return The commands, in draw order; empty when no snapshot was published.
      */
-    [[nodiscard]] std::shared_ptr<const std::vector<vn::graphics::DrawItem>> collectDrawItems(
+    std::shared_ptr<const std::vector<vn::graphics::DrawItem>> collectDrawItems(
         const vn::graphics::View& view) const override;
 
   private:

@@ -361,13 +361,15 @@ void setDepthRange(float min_depth, float max_depth);
 * Use `std::span` for non-owning contiguous data access.
 * Use `constexpr` where appropriate.
 * Use `noexcept` when correctness allows.
-* Use `[[nodiscard]]` only where IGNORING the value leaves a fact the caller must handle: a failure or a refusal
-  (`std::optional` whose `nullopt` means "no", a diagnostic), a lookup a caller needs to proceed, an ownership
-  transfer, or a result consumed exactly once. A pure query or conversion a caller may legitimately ignore
-  (`commandOutputs()`, `tokenizeCommandLine()`, `splitCommandLine()`) carries none, and neither does a call whose
-  discard is merely pointless - that is dead code a reviewer sees, not a defect the compiler must report. A marker
-  on everything stops being a defect detector and teaches the reader to silence it. Not backfilled: a new
-  declaration follows this rule, an existing marker changes only when the batch already touches that declaration.
+* Use `[[nodiscard]]` ONLY as a misuse guard, never as a mechanical tag on a query. Keep it only when ignoring
+  the result would lose an ownership/resource handle or lock/guard, miss a failure or refusal from a
+  side-effecting operation (`IoError`, `Result<T>`, `EditResult`, `*Outcome`, `*Refusal`), drop a value consumed
+  exactly once (`release()`, `take()`, `tryPop()`), or skip an async operation handle (`Task`, an awaiter) whose
+  discard means the work never runs. Pure queries, accessors, getters, math/geometry computations, conversions,
+  predicates (`is*` / `has*` / `empty`), operators and diagnostic/report getters carry none: discarding them is
+  dead code a reviewer sees, not a defect the compiler must report. A marker on everything stops being a defect
+  detector and teaches the reader to silence it. The tree was cleaned under this rule; a new declaration follows
+  it and does not add the marker to a pure query to match its neighbours.
 * Consider thread safety when shared state is involved.
 
 ### Ownership Vocabulary

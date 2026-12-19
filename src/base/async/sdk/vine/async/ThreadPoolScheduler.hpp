@@ -78,7 +78,6 @@ class ThreadPoolScheduler {
             }
         }
 
-        [[nodiscard]]
         bool await_ready() const noexcept
         {
             return false;

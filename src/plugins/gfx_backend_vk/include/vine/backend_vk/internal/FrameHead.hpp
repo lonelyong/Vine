@@ -260,7 +260,7 @@ class FrameHead final {
      * @param packet_count How many draw packets the pass states (a hint; the storage only ever grows).
      * @return The slot to resolve into; valid until the next beginPass or beginFrame.
      */
-    [[nodiscard]] Pass& beginPass(const std::size_t packet_count)
+    Pass& beginPass(const std::size_t packet_count)
     {
         if (used_ == passes_.size()) {
             passes_.emplace_back();
@@ -295,13 +295,13 @@ class FrameHead final {
      *
      * @return The cumulative growth count (0 before the first frame).
      */
-    [[nodiscard]] std::uint64_t storageGrows() const noexcept
+    std::uint64_t storageGrows() const noexcept
     {
         return storage_grows_;
     }
 
     /** @brief Gets the passes resolved since beginFrame, in the frame's order. */
-    [[nodiscard]] std::span<const Pass> passes() const noexcept
+    std::span<const Pass> passes() const noexcept
     {
         return std::span<const Pass>(passes_.data(), used_);
     }
@@ -317,7 +317,7 @@ class FrameHead final {
      *
      * @return The claimed slots, in the frame's order (empty before the first beginPass).
      */
-    [[nodiscard]] std::span<Pass> passes() noexcept
+    std::span<Pass> passes() noexcept
     {
         return std::span<Pass>(passes_.data(), used_);
     }

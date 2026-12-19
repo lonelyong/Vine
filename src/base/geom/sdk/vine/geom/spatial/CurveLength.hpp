@@ -49,7 +49,7 @@ VN_GEOM_SPATIAL_NS_BEGIN
  * @tparam C Concrete curve type; must derive from `Curve<C::value_type>`.
  */
 template <typename C>
-[[nodiscard]] std::optional<geom::detail::CurveScalar<C>> arcLength(
+std::optional<geom::detail::CurveScalar<C>> arcLength(
     const C& curve, geom::detail::CurveWindow<C> window = std::nullopt,
     geom::detail::CurveScalar<C> tolerance = vn::math::EPS<geom::detail::CurveScalar<C>>(), int max_depth = 20)
     requires std::is_base_of_v<Curve<geom::detail::CurveScalar<C>>, C>
@@ -98,7 +98,7 @@ template <typename C>
  * @tparam C Concrete curve type; must derive from `Curve<C::value_type>`.
  */
 template <typename C>
-[[nodiscard]] std::optional<geom::detail::CurveScalar<C>> parameterAtLength(
+std::optional<geom::detail::CurveScalar<C>> parameterAtLength(
     const C& curve, geom::detail::CurveScalar<C> arc_length, geom::detail::CurveWindow<C> window = std::nullopt,
     geom::detail::CurveScalar<C> tolerance = vn::math::EPS<geom::detail::CurveScalar<C>>(), int max_depth = 20)
     requires std::is_base_of_v<Curve<geom::detail::CurveScalar<C>>, C>

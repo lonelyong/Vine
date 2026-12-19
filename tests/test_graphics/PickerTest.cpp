@@ -95,22 +95,22 @@ class FactsOnlyContext final : public vn::graphics::ToolContext {
     {}
 
   public:
-    [[nodiscard]] vn::rptr<vn::graphics::Camera> camera() const override
+    vn::rptr<vn::graphics::Camera> camera() const override
     {
         return camera_;
     }
 
-    [[nodiscard]] vn::rptr<vn::graphics::Scene> scene() const override
+    vn::rptr<vn::graphics::Scene> scene() const override
     {
         return scene_;
     }
 
-    [[nodiscard]] Vec2i pixelExtent() const override
+    Vec2i pixelExtent() const override
     {
         return extent_;
     }
 
-    [[nodiscard]] const vn::graphics::CameraSnapshot& presentedCamera() const override
+    const vn::graphics::CameraSnapshot& presentedCamera() const override
     {
         return presented_;
     }

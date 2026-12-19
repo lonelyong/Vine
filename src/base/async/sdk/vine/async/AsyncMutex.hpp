@@ -70,7 +70,6 @@ class AsyncMutex {
 
         ~LockAwaiter() noexcept;
 
-        [[nodiscard]]
         bool await_ready() const noexcept
         {
             return mutex_.try_lock();
@@ -165,7 +164,6 @@ class AsyncMutex::ScopedLockAwaiter {
     ScopedLockAwaiter(const ScopedLockAwaiter&)            = delete;
     ScopedLockAwaiter& operator=(const ScopedLockAwaiter&) = delete;
 
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return lock_.await_ready();
@@ -176,7 +174,6 @@ class AsyncMutex::ScopedLockAwaiter {
         return lock_.await_suspend(h);
     }
 
-    [[nodiscard]]
     AsyncLockGuard await_resume() noexcept
     {
         return AsyncLockGuard{ &mutex_ };

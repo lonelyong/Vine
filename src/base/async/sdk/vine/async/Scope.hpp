@@ -241,7 +241,6 @@ class Scope {
      *
      * @return Number of spawned children that have not completed yet.
      */
-    [[nodiscard]]
     std::size_t pendingChildren() const noexcept
     {
         std::lock_guard<std::mutex> lock(state_->mutex);

@@ -199,7 +199,7 @@ struct TexturedScene {
 /**
  * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -212,7 +212,7 @@ struct TexturedScene {
 /**
  * @brief Builds the scene both cases prepare: one off-screen target and one draw whose material samples a texture.
  */
-[[nodiscard]] TexturedScene makeTexturedScene()
+TexturedScene makeTexturedScene()
 {
     TexturedScene scene;
     scene.target   = makeTarget();
@@ -256,7 +256,7 @@ struct TexturedScene {
 /**
  * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
  */
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };

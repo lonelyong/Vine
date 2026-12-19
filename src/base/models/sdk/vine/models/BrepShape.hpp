@@ -35,7 +35,6 @@ class VN_MODELS_API BrepShape : public Shape {
      *
      * @return The borrowed pointer, or null when no shape was set.
      */
-    [[nodiscard]]
     const TopoDS_Shape* shape() const noexcept;
 
     /**
@@ -45,7 +44,6 @@ class VN_MODELS_API BrepShape : public Shape {
      */
     void setShape(std::shared_ptr<const TopoDS_Shape> shape);
 
-    [[nodiscard]]
     bool isValid() const override;
 
   private:

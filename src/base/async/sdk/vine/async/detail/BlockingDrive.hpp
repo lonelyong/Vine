@@ -66,7 +66,6 @@ template <typename T>
 class WaitTask {
   public:
     struct promise_type : detail::TaskPromiseReturn<T> {
-        [[nodiscard]]
         WaitTask get_return_object() noexcept
         {
             return WaitTask{ std::coroutine_handle<promise_type>::from_promise(*this) };
@@ -78,7 +77,6 @@ class WaitTask {
         }
 
         struct FinalAwaiter {
-            [[nodiscard]]
             bool await_ready() const noexcept
             {
                 return false;

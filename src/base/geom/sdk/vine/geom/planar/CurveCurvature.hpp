@@ -39,7 +39,7 @@ VN_GEOM_PLANAR_NS_BEGIN
  * @tparam C Concrete curve type; must derive from `Curve<C::value_type>`.
  */
 template <typename C>
-[[nodiscard]] std::optional<geom::detail::CurveScalar<C>> signedCurvature(const C& curve,
+std::optional<geom::detail::CurveScalar<C>> signedCurvature(const C& curve,
                                                                          geom::detail::CurveScalar<C> u)
     requires std::is_base_of_v<Curve<geom::detail::CurveScalar<C>>, C>
 {

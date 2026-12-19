@@ -79,7 +79,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The declaration (valid until the next adoption of a declaration).
      */
-    [[nodiscard]] const PassDesc& declaration() const noexcept
+    const PassDesc& declaration() const noexcept
     {
         return desc_;
     }
@@ -89,7 +89,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The name used by diagnostics and the frame plan (empty when never set).
      */
-    [[nodiscard]] String name() const
+    String name() const
     {
         return desc_.name;
     }
@@ -99,7 +99,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The declaration's kind (the one field that selects the node's reading).
      */
-    [[nodiscard]] DrawKind kind() const noexcept
+    DrawKind kind() const noexcept
     {
         return desc_.kind;
     }
@@ -113,7 +113,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The scene (null announces nothing).
      */
-    [[nodiscard]] rptr<Scene> content() const noexcept
+    rptr<Scene> content() const noexcept
     {
         return desc_.content.get();
     }
@@ -127,7 +127,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The target, or null for the window / the frame's own presented image.
      */
-    [[nodiscard]] rptr<RenderTarget> renderTarget() const noexcept
+    rptr<RenderTarget> renderTarget() const noexcept
     {
         return resolved_target_ != nullptr ? resolved_target_.get() : desc_.target.target();
     }
@@ -142,7 +142,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The stated view, or nullopt when the pass states none.
      */
-    [[nodiscard]] std::optional<DepthView> depthView() const noexcept
+    std::optional<DepthView> depthView() const noexcept
     {
         return desc_.depth_view;
     }
@@ -157,7 +157,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The camera (null issues no draw).
      */
-    [[nodiscard]] rptr<Camera> camera() const noexcept
+    rptr<Camera> camera() const noexcept
     {
         return desc_.camera.get();
     }
@@ -176,7 +176,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      * @param attachment Colour attachment index (0 = the first, the default).
      * @return The LINEAR colour stated for that attachment, or transparent black for an unstated one past the first.
      */
-    [[nodiscard]] Colorf clearColor(int attachment = 0) const;
+    Colorf clearColor(int attachment = 0) const;
 
     /**
      * @brief Returns whether this pass asks for a CLEARED DEPTH attachment.
@@ -191,7 +191,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return True when this pass asks for a cleared depth buffer.
      */
-    [[nodiscard]] bool shouldClearDepth() const noexcept;
+    bool shouldClearDepth() const noexcept;
 
     /**
      * @brief Returns whether this pass asks for CLEARED COLOUR attachments.
@@ -203,7 +203,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      * @return True when the pass clears its colour attachments (the default for a Scene pass, never for a Fullscreen
      *         pass: a composite draws over what is already there).
      */
-    [[nodiscard]] bool isClearEnabled() const noexcept;
+    bool isClearEnabled() const noexcept;
 
     /**
      * @brief Returns how this pass's content handles depth (the pass' own policy).
@@ -211,7 +211,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      * @return `state().depth` (DepthPolicy::TestAndWrite by default), which is what content that authored no depth
      *         state of its own gets (see resolveRenderState).
      */
-    [[nodiscard]] DepthPolicy depthPolicy() const noexcept
+    DepthPolicy depthPolicy() const noexcept
     {
         return desc_.state.depth;
     }
@@ -229,7 +229,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The pass' state for its content (borrowed: the declaration's own value).
      */
-    [[nodiscard]] const PassRenderState& state() const noexcept
+    const PassRenderState& state() const noexcept
     {
         return desc_.state;
     }
@@ -239,7 +239,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return True when enabled (the default).
      */
-    [[nodiscard]] bool isEnabled() const noexcept
+    bool isEnabled() const noexcept
     {
         return desc_.enabled;
     }
@@ -253,7 +253,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The draw rectangle in device pixels, or nullopt when the pass covers the whole target.
      */
-    [[nodiscard]] std::optional<Viewport> viewport() const noexcept
+    std::optional<Viewport> viewport() const noexcept
     {
         return desc_.viewport;
     }
@@ -263,13 +263,17 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The band, or nullopt when the pass maps into the whole depth buffer.
      */
-    [[nodiscard]] std::optional<DepthRange> depthRange() const noexcept
+    std::optional<DepthRange> depthRange() const noexcept
     {
         return desc_.depth_range;
     }
 
-    /** @brief Gets the device-pixel size of the surface this pass draws into when it has no target. */
-    [[nodiscard]] Viewport drawSize() const noexcept
+    /**
+     * @brief Gets the device-pixel size of the surface this pass draws into when it has no target.
+     *
+     * @return The device-pixel size of the surface this pass draws into when it has no target.
+     */
+    Viewport drawSize() const noexcept
     {
         return draw_size_;
     }
@@ -279,7 +283,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The mask (kAllLayers by default, which draws every layer).
      */
-    [[nodiscard]] std::uint32_t layerMask() const noexcept
+    std::uint32_t layerMask() const noexcept
     {
         return desc_.layer_mask;
     }
@@ -289,7 +293,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The output name (empty when publishing is disabled).
      */
-    [[nodiscard]] String outputName() const
+    String outputName() const
     {
         return desc_.output.name();
     }
@@ -299,7 +303,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The declared output image, or null when none was declared.
      */
-    [[nodiscard]] rptr<ImageRef> output() const noexcept
+    rptr<ImageRef> output() const noexcept
     {
         return desc_.output.image();
     }
@@ -309,7 +313,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The target the pass draws into when the whole-target claim is stated, or null.
      */
-    [[nodiscard]] rptr<RenderTarget> outputTarget() const noexcept
+    rptr<RenderTarget> outputTarget() const noexcept
     {
         return desc_.output.kind() == Output::Kind::WholeTarget ? renderTarget() : nullptr;
     }
@@ -323,7 +327,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The input declarations, as the pass states them.
      */
-    [[nodiscard]] const std::vector<ImageInput>& inputs() const noexcept
+    const std::vector<ImageInput>& inputs() const noexcept
     {
         return desc_.inputs;
     }
@@ -354,7 +358,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The source target (borrowed), or null when the pass has none / is not full-screen.
      */
-    [[nodiscard]] rptr<RenderTarget> sourceTarget() const noexcept
+    rptr<RenderTarget> sourceTarget() const noexcept
     {
         return source_;
     }
@@ -369,7 +373,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The program (borrowed), or null for the kind's default (per-geometry programs / no draw).
      */
-    [[nodiscard]] rptr<ShaderProgram> program() const noexcept
+    rptr<ShaderProgram> program() const noexcept
     {
         return desc_.program.get();
     }
@@ -379,7 +383,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The mode, or nullopt when each command keeps its own (see state()).
      */
-    [[nodiscard]] std::optional<PolygonMode> polygonModeOverride() const noexcept
+    std::optional<PolygonMode> polygonModeOverride() const noexcept
     {
         return desc_.state.polygonMode;
     }
@@ -389,7 +393,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The size in framebuffer pixels, or nullopt when each command keeps its own (see state()).
      */
-    [[nodiscard]] std::optional<float> pointSizeOverride() const noexcept
+    std::optional<float> pointSizeOverride() const noexcept
     {
         return desc_.state.pointSize;
     }
@@ -399,7 +403,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The width in framebuffer pixels, or nullopt when each command keeps its own (see state()).
      */
-    [[nodiscard]] std::optional<float> lineWidthOverride() const noexcept
+    std::optional<float> lineWidthOverride() const noexcept
     {
         return desc_.state.lineWidth;
     }
@@ -429,7 +433,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return true when the pass' announcement changes the target (it draws, or its policy touches the attachments).
      */
-    [[nodiscard]] bool writesTarget() const noexcept;
+    bool writesTarget() const noexcept;
 
     /**
      * @brief Describes what this pass issues this frame: its target, its state and its draw packets.
@@ -497,7 +501,7 @@ class VN_GRAPHICS_API RenderPass final : public Object {
      *
      * @return The policy, or nullopt when this pass clears nothing and states no per-attachment op.
      */
-    [[nodiscard]] std::optional<AttachmentPolicy> attachmentPolicy() const;
+    std::optional<AttachmentPolicy> attachmentPolicy() const;
 
     /// The declaration this pass IS: one storage for every fact the pass states.
     PassDesc desc_;

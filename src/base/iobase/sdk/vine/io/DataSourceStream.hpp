@@ -54,7 +54,7 @@ class VN_IOBASE_API DataSourceStreamBuf final : public std::streambuf {
      *
      * @return The source's own byte count, or kUnknownSize when the source cannot state one.
      */
-    [[nodiscard]] std::uint64_t size() const noexcept;
+    std::uint64_t size() const noexcept;
 
     /**
      * @brief Reports why the content stopped, when it did not simply end.
@@ -64,7 +64,7 @@ class VN_IOBASE_API DataSourceStreamBuf final : public std::streambuf {
      *
      * @return IoError::Ok while the source delivers what it promised, or the source's own failure.
      */
-    [[nodiscard]] IoError error() const noexcept;
+    IoError error() const noexcept;
 
   protected:
     int_type        underflow() override;
@@ -111,7 +111,7 @@ class VN_IOBASE_API DataSourceStream final : public std::istream {
      *
      * @return The source's own byte count, or kUnknownSize when the source cannot state one.
      */
-    [[nodiscard]] std::uint64_t size() const noexcept;
+    std::uint64_t size() const noexcept;
 
     /**
      * @brief Reports why the content stopped, when it did not simply end.
@@ -119,7 +119,7 @@ class VN_IOBASE_API DataSourceStream final : public std::istream {
      * @return IoError::Ok while the source delivers what it promised, or the source's own failure - which is the
      *         only way to tell a broken source from a clean end of the stream.
      */
-    [[nodiscard]] IoError error() const;
+    IoError error() const;
 
   private:
     DataSourceStreamBuf buf_;

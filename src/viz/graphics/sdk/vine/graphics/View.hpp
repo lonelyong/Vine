@@ -46,7 +46,7 @@ struct VN_GRAPHICS_API View {
      *
      * @return The combined matrix; meaningless when @ref camera is not present.
      */
-    [[nodiscard]] Mat4d viewProjection() const
+    Mat4d viewProjection() const
     {
         return camera.projection * camera.view;
     }
@@ -56,7 +56,7 @@ struct VN_GRAPHICS_API View {
      *
      * @return true when the camera half is engaged (see CameraSnapshot::present).
      */
-    [[nodiscard]] bool present() const noexcept
+    bool present() const noexcept
     {
         return camera.present;
     }
@@ -66,7 +66,7 @@ struct VN_GRAPHICS_API View {
      *
      * @return true when @ref viewport describes a positive area.
      */
-    [[nodiscard]] bool hasViewport() const noexcept
+    bool hasViewport() const noexcept
     {
         return viewport.isValid();
     }

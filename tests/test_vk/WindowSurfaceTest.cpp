@@ -36,7 +36,7 @@ using vn::backend_vk::SurfaceSwapchain;
 /**
  * @brief A capability block that allows a window target (`VkSurfaceCapabilitiesKHR` as every desktop states it).
  */
-[[nodiscard]] VkSurfaceCapabilitiesKHR allowedCapabilities() noexcept
+VkSurfaceCapabilitiesKHR allowedCapabilities() noexcept
 {
     VkSurfaceCapabilitiesKHR capabilities{};
     capabilities.minImageCount           = 2U;
@@ -54,7 +54,7 @@ using vn::backend_vk::SurfaceSwapchain;
 /**
  * @brief The 8-bit sRGB pair every desktop surface lists first.
  */
-[[nodiscard]] VkSurfaceFormatKHR sRGBPair() noexcept
+VkSurfaceFormatKHR sRGBPair() noexcept
 {
     return VkSurfaceFormatKHR{ VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
 }

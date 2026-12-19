@@ -272,7 +272,7 @@ class VN_GRAPHICS_API RenderTarget : public Object {
      * @param index Color attachment index in [0, colorCount()).
      * @return The attachment's format, or nullopt when @p index names no configured attachment.
      */
-    [[nodiscard]] std::optional<ColorFormat> colorFormat(int index = 0) const noexcept;
+    std::optional<ColorFormat> colorFormat(int index = 0) const noexcept;
 
     /** @brief Gets the configured depth attachment format.
      *
@@ -282,7 +282,7 @@ class VN_GRAPHICS_API RenderTarget : public Object {
      *
      * @return The own depth format, or nullopt when this target owns no depth attachment.
      */
-    [[nodiscard]] std::optional<DepthFormat> depthFormat() const noexcept;
+    std::optional<DepthFormat> depthFormat() const noexcept;
 
     /** @brief Returns whether this is a usable off-screen buffer.
      *
@@ -321,7 +321,7 @@ class VN_GRAPHICS_API RenderTarget : public Object {
      *
      * @return The producer's projection * view matrix, or nullopt when none was stated.
      */
-    [[nodiscard]] const std::optional<Mat4d>& producerViewProjection() const noexcept;
+    const std::optional<Mat4d>& producerViewProjection() const noexcept;
 
     /** @brief States that this target IS the shadow map of @p light; gets whose map it is.
      *

@@ -74,7 +74,7 @@ struct VN_GRAPHICS_API FrameProgress {
      *
      * @return Frames in flight, never negative (a backend may report completion first).
      */
-    [[nodiscard]] std::uint64_t inFlight() const noexcept
+    std::uint64_t inFlight() const noexcept
     {
         return submitted > completed ? submitted - completed : 0;
     }

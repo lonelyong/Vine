@@ -131,7 +131,7 @@ class VN_BACKEND_VK_API ContentCaches final {
          * @param location The geometry channel's location.
          * @return true when the stage reads it, or when that is unknown.
          */
-        [[nodiscard]] bool vertexStageReads(std::uint32_t location) const
+        bool vertexStageReads(std::uint32_t location) const
         {
             return !vertex_locations_known || std::binary_search(vertex_locations.begin(), vertex_locations.end(), location);
         }
@@ -188,13 +188,13 @@ class VN_BACKEND_VK_API ContentCaches final {
         bool          failed{ false };
 
         /** @brief Gets the address of the buffer these bytes came from (its key's source). */
-        [[nodiscard]] const void* sourceAddress() const noexcept
+        const void* sourceAddress() const noexcept
         {
             return source_address;
         }
 
         /** @brief Gets whether nothing can ask for these bytes again - the buffer ended, or it moved past this revision. */
-        [[nodiscard]] bool sourceIsStale() const noexcept
+        bool sourceIsStale() const noexcept
         {
             return std::visit(
                 [this](const auto& leased) {
@@ -205,7 +205,7 @@ class VN_BACKEND_VK_API ContentCaches final {
         }
 
         /** @brief Gets the identity these bytes were uploaded for (see `StreamKey`). */
-        [[nodiscard]] StreamKey key() const noexcept
+        StreamKey key() const noexcept
         {
             return StreamKey{ sourceAddress(), revision };
         }
@@ -300,7 +300,7 @@ class VN_BACKEND_VK_API ContentCaches final {
         Lock& operator=(const Lock&) = delete;
 
         /** @brief Answers whether this object is holding the cache. */
-        [[nodiscard]] explicit operator bool() const noexcept
+        explicit operator bool() const noexcept
         {
             return held_.owns_lock();
         }
@@ -390,10 +390,10 @@ class VN_BACKEND_VK_API ContentCaches final {
 
       public:
         /** @brief Gets the id this frame asks the residence table in (see `ResidencyClaims::FrameDriverId`). */
-        [[nodiscard]] ResidencyClaims::FrameDriverId session() const noexcept;
+        ResidencyClaims::FrameDriverId session() const noexcept;
 
         /** @brief Gets what this frame already resolved for @p ref, or null (no second table ask). */
-        [[nodiscard]] GeometryEntry* entryOf(const vn::graphics::ContentRef& ref) const noexcept;
+        GeometryEntry* entryOf(const vn::graphics::ContentRef& ref) const noexcept;
 
         /** @brief Remembers a `Use` answer: @p entry is the cache's resident entry for @p ref. */
         void noteUsed(const vn::graphics::ContentRef& ref, GeometryEntry& entry);
@@ -412,7 +412,7 @@ class VN_BACKEND_VK_API ContentCaches final {
          * @param copy The detached entry (its `source` names the shape; the frame's own value keeps it alive).
          * @return The entry this frame names; owned by this object until it is destroyed.
          */
-        [[nodiscard]] GeometryEntry* noteCopy(const vn::graphics::ContentRef& ref, GeometryEntry copy);
+        GeometryEntry* noteCopy(const vn::graphics::ContentRef& ref, GeometryEntry copy);
 
         /**
          * @brief Keeps @p entry alive until this frame ends: the frame resolved it, so a release may not destroy it.
@@ -515,14 +515,14 @@ class VN_BACKEND_VK_API ContentCaches final {
     void destroy() noexcept;
 
     /** @brief Answers whether the caches are up (a device and its entry points exist). */
-    [[nodiscard]] bool ready() const noexcept;
+    bool ready() const noexcept;
 
     /**
      * @brief Gets the device's entry points, for a caller that records commands against the same device.
      *
      * @return The table `create` was given (all null before @ref create).
      */
-    [[nodiscard]] const VolkDeviceTable& table() const noexcept;
+    const VolkDeviceTable& table() const noexcept;
 
     /**
      * @brief Hands these caches the device's park seam, so a release can be deferred.
@@ -564,21 +564,21 @@ class VN_BACKEND_VK_API ContentCaches final {
     void setLineWidthLimit(float max_line_width) noexcept;
 
     /** @brief Gets the widest line the device accepts, in pixels (see @ref setLineWidthLimit). */
-    [[nodiscard]] float lineWidthLimit() const noexcept;
+    float lineWidthLimit() const noexcept;
 
     /** @brief Gets `minUniformBufferOffsetAlignment` as `create` received it (0 became 256). */
-    [[nodiscard]] std::uint32_t uniformAlignment() const noexcept;
+    std::uint32_t uniformAlignment() const noexcept;
 
     /** @brief Gets set 0's layout of a content program (borrowed by the frame scratch, which allocates against it). */
-    [[nodiscard]] VkDescriptorSetLayout contentSetLayout() const noexcept;
+    VkDescriptorSetLayout contentSetLayout() const noexcept;
     /** @brief Gets set 1's layout of a content program. */
-    [[nodiscard]] VkDescriptorSetLayout drawSetLayout() const noexcept;
+    VkDescriptorSetLayout drawSetLayout() const noexcept;
     /** @brief Gets set 0's layout of a full-screen program. */
-    [[nodiscard]] VkDescriptorSetLayout fullscreenSetLayout() const noexcept;
+    VkDescriptorSetLayout fullscreenSetLayout() const noexcept;
     /** @brief Gets the two-set pipeline layout every content pipeline is built with. */
-    [[nodiscard]] VkPipelineLayout contentPipelineLayout() const noexcept;
+    VkPipelineLayout contentPipelineLayout() const noexcept;
     /** @brief Gets the one-set pipeline layout every full-screen pipeline is built with. */
-    [[nodiscard]] VkPipelineLayout fullscreenPipelineLayout() const noexcept;
+    VkPipelineLayout fullscreenPipelineLayout() const noexcept;
 
     /**
      * @brief Gets how many `VkPipeline` objects these caches built over their lifetime.
@@ -590,16 +590,16 @@ class VN_BACKEND_VK_API ContentCaches final {
      *
      * @return Pipelines created since @ref create (0 after a failure that built none).
      */
-    [[nodiscard]] std::uint64_t pipelinesCreated() const noexcept;
+    std::uint64_t pipelinesCreated() const noexcept;
 
     /** @brief Gets how many pipelines the driver reported as served from the cache (see @ref setCreationFeedback). */
-    [[nodiscard]] std::uint64_t pipelineCacheHits() const noexcept;
+    std::uint64_t pipelineCacheHits() const noexcept;
 
     /** @brief Answers whether the driver REFUSED the cache a previous session left (see @ref create). */
-    [[nodiscard]] bool pipelineCachePreloadRefused() const noexcept;
+    bool pipelineCachePreloadRefused() const noexcept;
 
     /** @brief Answers whether a previous session's cache was HANDED to the driver (`pInitialData` was set). */
-    [[nodiscard]] bool pipelineCachePreloadHanded() const noexcept;
+    bool pipelineCachePreloadHanded() const noexcept;
 
     /**
      * @brief Gets the pipeline cache's bytes as the device's driver would reload them (empty when there is no cache).
@@ -611,13 +611,13 @@ class VN_BACKEND_VK_API ContentCaches final {
      *
      * @return The blob (`vkGetPipelineCacheData`'s bytes), or empty when the cache could not be created or is empty.
      */
-    [[nodiscard]] std::vector<std::byte> pipelineCacheBytes() const;
+    std::vector<std::byte> pipelineCacheBytes() const;
 
     /** @brief Gets the numbers (see Progress). */
-    [[nodiscard]] Progress progress() const;
+    Progress progress() const;
 
     /** @brief Gets the sampled-image cache's numbers (see ContentImages::Progress). */
-    [[nodiscard]] ContentImages::Progress imageProgress() const;
+    ContentImages::Progress imageProgress() const;
 
     /**
      * @brief Both halves of the content numbers, read under ONE hold (what a frame's books ask for).
@@ -632,7 +632,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      *
      * @return The numbers; `content` and `images` describe the same instant.
      */
-    [[nodiscard]] Numbers numbers() const;
+    Numbers numbers() const;
 
     /**
      * @brief Sets the largest anisotropy factor the device honours (see ContentImages::setMaxAnisotropy).
@@ -664,7 +664,7 @@ class VN_BACKEND_VK_API ContentCaches final {
     void setMaxSamplerCount(std::uint32_t max_samplers) noexcept;
 
     /** @brief Gets how many times the cache lock was acquired over this device's lifetime (see @ref Lock). */
-    [[nodiscard]] std::uint64_t lockAcquisitions() const noexcept;
+    std::uint64_t lockAcquisitions() const noexcept;
 
     /**
      * @brief Gets how many of those acquisitions had to WAIT for another holder (see @ref Lock and FrameLocking).
@@ -676,7 +676,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      *
      * @return The waits, cumulative (atomic; reading it takes no lock).
      */
-    [[nodiscard]] std::uint64_t lockWaits() const noexcept;
+    std::uint64_t lockWaits() const noexcept;
 
     /**
      * @brief Gets the device's RESIDENCE TABLE: who may build a geometry, who may use it, and who has to copy it.
@@ -689,9 +689,9 @@ class VN_BACKEND_VK_API ContentCaches final {
      *
      * @return The table (empty before `create`, cleared by `destroy`).
      */
-    [[nodiscard]] ResidencyClaims& residence() noexcept;
+    ResidencyClaims& residence() noexcept;
     /** @brief Gets the residence table for a reader that only reports on it (see the mutable overload). */
-    [[nodiscard]] const ResidencyClaims& residence() const noexcept;
+    const ResidencyClaims& residence() const noexcept;
 
     /**
      * @brief Takes the cache's one lock (see @ref Lock): the frame head holds it while it resolves its content.
@@ -816,7 +816,7 @@ class VN_BACKEND_VK_API ContentCaches final {
                         RecordingTally*                              tally = nullptr);
 
     /** @brief Gets whether @p batch recorded a texture copy into a command buffer that has not been waited for yet. */
-    [[nodiscard]] bool hasPendingUploads(ContentImages::BatchId batch) const;
+    bool hasPendingUploads(ContentImages::BatchId batch) const;
 
     /**
      * @brief Drops @p texture's uploaded image (see ContentImages::releaseTexture).

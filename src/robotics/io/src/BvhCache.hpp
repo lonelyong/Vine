@@ -26,7 +26,7 @@ namespace detail
  * @param mesh_path The mesh file inside the package ("geoms/mesh0.vmesh", "geoms/mesh0.stl", ...).
  * @return The cache path for it ("geoms/mesh0.vbtp").
  */
-[[nodiscard]] inline std::filesystem::path bvhCachePath(const std::filesystem::path& mesh_path)
+inline std::filesystem::path bvhCachePath(const std::filesystem::path& mesh_path)
 {
     std::filesystem::path cache_path = mesh_path;
     cache_path.replace_extension(".vbtp");

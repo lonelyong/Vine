@@ -61,7 +61,7 @@ class Plane : public ElementarySurface<T>
      * @param v Distance along `yAxis()` from `origin`.
      * @return The point on the plane.
      */
-    [[nodiscard]] math::Point3<T> evaluate(T u, T v) const override
+    math::Point3<T> evaluate(T u, T v) const override
     {
         return origin + xAxis() * u + yAxis() * v;
     }
@@ -73,7 +73,7 @@ class Plane : public ElementarySurface<T>
      * @param v Parameter; ignored, a plane's parameterisation is linear.
      * @return `xAxis()`, a unit in-plane vector.
      */
-    [[nodiscard]] math::Vector3<T> derivativeU(T u, T v) const override
+    math::Vector3<T> derivativeU(T u, T v) const override
     {
         (void)u;
         (void)v;
@@ -87,7 +87,7 @@ class Plane : public ElementarySurface<T>
      * @param v Parameter; ignored, a plane's parameterisation is linear.
      * @return `yAxis()`, a unit in-plane vector.
      */
-    [[nodiscard]] math::Vector3<T> derivativeV(T u, T v) const override
+    math::Vector3<T> derivativeV(T u, T v) const override
     {
         (void)u;
         (void)v;
@@ -99,7 +99,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return Negative infinity.
      */
-    [[nodiscard]] T firstUParameter() const override
+    T firstUParameter() const override
     {
         return -std::numeric_limits<T>::infinity();
     }
@@ -109,7 +109,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return Positive infinity.
      */
-    [[nodiscard]] T lastUParameter() const override
+    T lastUParameter() const override
     {
         return std::numeric_limits<T>::infinity();
     }
@@ -119,7 +119,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return Negative infinity.
      */
-    [[nodiscard]] T firstVParameter() const override
+    T firstVParameter() const override
     {
         return -std::numeric_limits<T>::infinity();
     }
@@ -129,7 +129,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return Positive infinity.
      */
-    [[nodiscard]] T lastVParameter() const override
+    T lastVParameter() const override
     {
         return std::numeric_limits<T>::infinity();
     }
@@ -139,7 +139,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isUClosed() const override
+    bool isUClosed() const override
     {
         return false;
     }
@@ -149,7 +149,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isVClosed() const override
+    bool isVClosed() const override
     {
         return false;
     }
@@ -159,7 +159,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isUPeriodic() const override
+    bool isUPeriodic() const override
     {
         return false;
     }
@@ -169,7 +169,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return Always false.
      */
-    [[nodiscard]] bool isVPeriodic() const override
+    bool isVPeriodic() const override
     {
         return false;
     }
@@ -179,7 +179,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return Always 0.
      */
-    [[nodiscard]] T uPeriod() const override
+    T uPeriod() const override
     {
         return T(0);
     }
@@ -189,7 +189,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return Always 0.
      */
-    [[nodiscard]] T vPeriod() const override
+    T vPeriod() const override
     {
         return T(0);
     }
@@ -199,7 +199,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }
@@ -216,7 +216,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return True when `normal` has a non-zero length.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return normal.length() > math::EPS<T>();
     }
@@ -229,7 +229,6 @@ class Plane : public ElementarySurface<T>
      * @param eps Numerical tolerance.
      * @return True when intersection exists.
      */
-    [[nodiscard]]
     bool intersectWith(const LineCurve<T>& line, math::Point3<T>& intersection_pt, T eps = math::EPS<T>()) const;
     /**
      * @brief Intersect this plane with another plane.
@@ -238,7 +237,6 @@ class Plane : public ElementarySurface<T>
      * @param eps Numerical tolerance.
      * @return True when intersection line exists.
      */
-    [[nodiscard]]
     bool intersectWith(const Plane<T>& plane, LineCurve<T>& intersection_line, T eps = math::EPS<T>()) const;
 
     /**
@@ -253,7 +251,6 @@ class Plane : public ElementarySurface<T>
      * @param eps Tolerance for the direction being parallel to the plane.
      * @return True when the ray crosses the plane at t >= 0.
      */
-    [[nodiscard]]
     bool intersectWith(const Ray<T>& ray, RayHit<T>& hit, T eps = math::EPS<T>()) const;
 
   private:
@@ -266,7 +263,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return A unit vector in the plane; `(1, 0, 0)` when the normal is degenerate.
      */
-    [[nodiscard]] math::Vector3<T> xAxis() const
+    math::Vector3<T> xAxis() const
     {
         return inPlaneAxis(math::Vector3<T>(T(0), T(0), T(0)), normal);
     }
@@ -276,7 +273,7 @@ class Plane : public ElementarySurface<T>
      *
      * @return A unit vector in the plane; `(0, 1, 0)` when the normal is degenerate.
      */
-    [[nodiscard]] math::Vector3<T> yAxis() const
+    math::Vector3<T> yAxis() const
     {
         if (normal.length() <= math::EPS<T>()) {
             return math::Vector3<T>(T(0), T(1), T(0));
@@ -367,7 +364,7 @@ using Planed = Plane<double>;
  * @return Signed distance; 0 for a degenerate plane.
  */
 template <vn::math::FP T>
-[[nodiscard]] T signedValue(const Plane<T>& plane, const vn::math::Point3<T>& point)
+T signedValue(const Plane<T>& plane, const vn::math::Point3<T>& point)
 {
     const T length = plane.normal.length();
     if (length <= vn::math::EPS<T>()) {

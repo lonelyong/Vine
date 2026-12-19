@@ -229,7 +229,6 @@ class VN_CORE_API Type final {
      * @param interfaces Descriptors of the interfaces a class implements or an interface extends.
      * @return The process-wide descriptor of @p ti (never null).
      */
-    [[nodiscard]]
     static const Type* obtain(const std::type_info& ti, const Type* parent, TypeKind kind = TypeKind::Class, std::vector<const Type*> interfaces = {});
 
     /**

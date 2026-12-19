@@ -54,7 +54,7 @@ struct StreamKeyHash {
      * @param key The identity to hash.
      * @return A stable hash of (address, revision).
      */
-    [[nodiscard]] std::size_t operator()(const StreamKey& key) const noexcept
+    std::size_t operator()(const StreamKey& key) const noexcept
     {
         // THE ADDRESS IS ALREADY WELL SPREAD; the revision is folded in with the odd golden-ratio constant, so a byte
         // edit changes the bucket instead of extending one chain.
@@ -78,7 +78,7 @@ struct StreamKeyHash {
  * @return The identity of those bytes (see the type's note).
  */
 template <typename T>
-[[nodiscard]] StreamKey streamKeyOf(const vn::Buffer<T>* buffer) noexcept
+StreamKey streamKeyOf(const vn::Buffer<T>* buffer) noexcept
 {
     return buffer == nullptr ? StreamKey{} : StreamKey{ buffer, buffer->revision() };
 }

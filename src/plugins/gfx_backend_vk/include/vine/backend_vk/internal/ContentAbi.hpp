@@ -174,7 +174,7 @@ static_assert(sizeof(vn::graphics::VineMaterialBlock) <= 16384U && sizeof(vn::gr
  * @param alignment Multiple to round to (0 is treated as 1).
  * @return The rounded value.
  */
-[[nodiscard]] inline VkDeviceSize alignedUp(VkDeviceSize value, VkDeviceSize alignment) noexcept
+inline VkDeviceSize alignedUp(VkDeviceSize value, VkDeviceSize alignment) noexcept
 {
     const VkDeviceSize step = alignment != 0U ? alignment : 1U;
     return ((value + step - 1U) / step) * step;
@@ -186,7 +186,7 @@ static_assert(sizeof(vn::graphics::VineMaterialBlock) <= 16384U && sizeof(vn::gr
  * @param components Scalars per vertex (1..4).
  * @return The `VkFormat`, or `VK_FORMAT_UNDEFINED` for a count this backend cannot serve.
  */
-[[nodiscard]] inline VkFormat vertexFormatOf(std::uint32_t components) noexcept
+inline VkFormat vertexFormatOf(std::uint32_t components) noexcept
 {
     switch (components) {
     case 1: return VK_FORMAT_R32_SFLOAT;

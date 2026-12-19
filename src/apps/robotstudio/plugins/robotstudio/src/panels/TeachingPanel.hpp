@@ -189,7 +189,7 @@ class TeachingPanel final : public PanelBase {
     void setJointValue(int slider, double value);
 
     /// Whether the panel is in end-effector teaching mode.
-    [[nodiscard]] bool isEndEffectorMode() const
+    bool isEndEffectorMode() const
     {
         return mode_ == Mode::EndEffector;
     }
@@ -337,7 +337,7 @@ class TeachingPanel final : public PanelBase {
      * @param dof The degree of freedom.
      * @return The row's range, in the model's unit.
      */
-    [[nodiscard]] static Bounds teachingRange(const vn::robotics::kinematics::DofInfo& dof);
+    static Bounds teachingRange(const vn::robotics::kinematics::DofInfo& dof);
 
     /**
      * @brief Whether the rows on screen are exactly the ones a refresh found.
@@ -350,7 +350,7 @@ class TeachingPanel final : public PanelBase {
      * @param devices The devices a rebuild would show.
      * @return true when the rows already show them.
      */
-    [[nodiscard]] bool showsDevices(const std::vector<const vn::robotics::workcell::MotionDevice*>& devices) const;
+    bool showsDevices(const std::vector<const vn::robotics::workcell::MotionDevice*>& devices) const;
 
     /// Drops every row; the widgets go once the event loop gets a turn, so a handler that started this cannot die here.
     void clearRows();
@@ -465,7 +465,7 @@ class TeachingPanel final : public PanelBase {
      * @param movable  Those that state at least one degree of freedom.
      * @return The sentence to show, or an empty string when the rows speak for themselves.
      */
-    [[nodiscard]] static vn::String noRowsReason(const RoboticsDocument* document, bool is_scene,
+    static vn::String noRowsReason(const RoboticsDocument* document, bool is_scene,
                                                  const std::vector<const vn::robotics::workcell::MotionDevice*>& devices,
                                                  const std::vector<const vn::robotics::workcell::MotionDevice*>& movable);
 
@@ -476,7 +476,7 @@ class TeachingPanel final : public PanelBase {
     void updateHomeButtons();
 
     /// The selected motion device of this document's scene, or null when the picture selects none.
-    [[nodiscard]] const vn::robotics::workcell::MotionDevice* selectedMotionDevice();
+    const vn::robotics::workcell::MotionDevice* selectedMotionDevice();
 
     /**
      * @brief The device one group shows.
@@ -484,7 +484,7 @@ class TeachingPanel final : public PanelBase {
      * @param device Index into `groups_`.
      * @return The device, or null for an index a rebuild has already dropped.
      */
-    [[nodiscard]] const vn::robotics::workcell::MotionDevice* groupDevice(int device) const
+    const vn::robotics::workcell::MotionDevice* groupDevice(int device) const
     {
         return device >= 0 && device < static_cast<int>(groups_.size()) ? groups_[static_cast<std::size_t>(device)].device
                                                                        : nullptr;
@@ -496,7 +496,7 @@ class TeachingPanel final : public PanelBase {
      * @param slider The row index.
      * @return The row; borrowed.
      */
-    [[nodiscard]] const RowInfo* rowInfo(int slider) const
+    const RowInfo* rowInfo(int slider) const
     {
         return slider >= 0 && slider < static_cast<int>(rows_shown_.size())
                  ? &rows_shown_[static_cast<std::size_t>(slider)]
@@ -509,7 +509,7 @@ class TeachingPanel final : public PanelBase {
      * @param slider The row index.
      * @return The row, or null for an index a rebuild has already dropped.
      */
-    [[nodiscard]] RowInfo* rowInfoMutable(int slider)
+    RowInfo* rowInfoMutable(int slider)
     {
         return slider >= 0 && slider < static_cast<int>(rows_shown_.size())
                  ? &rows_shown_[static_cast<std::size_t>(slider)]
@@ -518,10 +518,10 @@ class TeachingPanel final : public PanelBase {
 
   private:
     /// The mode one picker entry states.
-    [[nodiscard]] static Mode modeAt(int index);
+    static Mode modeAt(int index);
 
     /// The picker entry one mode occupies.
-    [[nodiscard]] static int modeIndex(Mode mode);
+    static int modeIndex(Mode mode);
 
     /// Switches the rows between joint and end-effector teaching.
     void modeChanged(int index);

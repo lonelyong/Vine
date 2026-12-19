@@ -42,7 +42,7 @@ struct SpirvModule {
      * @param location The location to ask about.
      * @return true when the stage reads that location, or when the answer is unknown.
      */
-    [[nodiscard]] bool declaresInput(std::uint32_t location) const
+    bool declaresInput(std::uint32_t location) const
     {
         return !input_locations_known || std::binary_search(input_locations.begin(), input_locations.end(), location);
     }
@@ -52,7 +52,7 @@ struct SpirvModule {
      *
      * @return true when the words are empty.
      */
-    [[nodiscard]] bool empty() const noexcept
+    bool empty() const noexcept
     {
         return words.empty();
     }

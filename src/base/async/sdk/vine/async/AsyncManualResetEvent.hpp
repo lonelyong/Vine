@@ -83,7 +83,6 @@ class AsyncManualResetEvent {
      *
      * @return true if the event is set.
      */
-    [[nodiscard]]
     bool isSet() const noexcept;
 
     /**
@@ -111,7 +110,6 @@ class AsyncManualResetEvent {
          *
          * @return false.
          */
-        [[nodiscard]]
         bool await_ready() const noexcept
         {
             return false;
@@ -154,7 +152,6 @@ class AsyncManualResetEvent {
      *
      * @return An awaiter to be co_awaited immediately.
      */
-    [[nodiscard]]
     Awaiter operator co_await() noexcept
     {
         return Awaiter{ *this };

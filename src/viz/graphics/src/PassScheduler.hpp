@@ -20,13 +20,13 @@ struct PassSchedule {
     std::vector<std::uint32_t>              skipped{}; // Every member of every cycle, flattened.
 
     /** @brief Gets whether the whole frame could be ordered. */
-    [[nodiscard]] bool valid() const noexcept
+    bool valid() const noexcept
     {
         return cycles.empty();
     }
 
     /** @brief Gets how many cyclic components were found (two independent cycles are two problems). */
-    [[nodiscard]] std::size_t cycleCount() const noexcept
+    std::size_t cycleCount() const noexcept
     {
         return cycles.size();
     }
@@ -79,23 +79,23 @@ class PassScheduler {
      *
      * @return The schedule: what runs, in what order, and which components could not be ordered.
      */
-    [[nodiscard]] const PassSchedule& schedule();
+    const PassSchedule& schedule();
 
     /** @brief Gets the number of nodes (one per pass of the last reset()). */
-    [[nodiscard]] std::size_t nodeCount() const noexcept;
+    std::size_t nodeCount() const noexcept;
 
     /** @brief Gets how many nodes were excluded this frame. */
-    [[nodiscard]] std::size_t excludedCount() const noexcept;
+    std::size_t excludedCount() const noexcept;
 
     /** @brief Gets how many edges were added this frame (duplicates not counted). */
-    [[nodiscard]] std::size_t edgeCount() const noexcept;
+    std::size_t edgeCount() const noexcept;
 
   private:
     /** @brief Gets whether @p node has an edge to itself (only a cyclic declaration means that). */
-    [[nodiscard]] bool selfLoop(std::uint32_t node) const noexcept;
+    bool selfLoop(std::uint32_t node) const noexcept;
 
     /** @brief Gets whether @p node is a member of a cyclic component. */
-    [[nodiscard]] bool isSkipped(std::uint32_t node) const noexcept;
+    bool isSkipped(std::uint32_t node) const noexcept;
 
     /** @brief Finds the strongly connected components and records the cyclic ones. */
     void findCycles();

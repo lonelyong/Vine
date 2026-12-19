@@ -119,7 +119,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief A camera whose matrices are identities, so the triangle's clip-space positions ARE the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -177,7 +177,7 @@ void main()
 /**
  * @brief One scene draw with one command that names NO program: the driver's default is what shades it.
  */
-[[nodiscard]] DrawPacket programlessDraw(const sptr<Geometry>& geometry)
+DrawPacket programlessDraw(const sptr<Geometry>& geometry)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
     commands->push_back(DrawItem(geometry, nullptr, vn::math::Mat4d{}));
@@ -192,7 +192,7 @@ void main()
 /**
  * @brief One scene draw whose command names @p material (and no program: the driver's default shades it).
  */
-[[nodiscard]] DrawPacket materialDraw(const sptr<Geometry>& geometry, const sptr<Material>& material)
+DrawPacket materialDraw(const sptr<Geometry>& geometry, const sptr<Material>& material)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -231,7 +231,7 @@ void main()
 /**
  * @brief A frame with ONE pass whose draw packets are issued in order (a good draw, then a refusing one).
  */
-[[nodiscard]] FrameDescription drawingFrameWith(RenderTarget* target, std::vector<DrawPacket> draws)
+FrameDescription drawingFrameWith(RenderTarget* target, std::vector<DrawPacket> draws)
 {
     FrameDescription frame;
 
@@ -253,7 +253,7 @@ void main()
 /**
  * @brief One frame with ONE pass that clears @p target to @p colour and draws nothing.
  */
-[[nodiscard]] FrameDescription clearingFrame(RenderTarget* target, const Colorf& colour)
+FrameDescription clearingFrame(RenderTarget* target, const Colorf& colour)
 {
     FrameDescription frame;
 
@@ -274,7 +274,7 @@ void main()
 /**
  * @brief One scene draw that NAMES its program (so the frame records it without a default program).
  */
-[[nodiscard]] DrawPacket programDraw(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program)
+DrawPacket programDraw(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -292,7 +292,7 @@ void main()
 /**
  * @brief A frame with ONE pass that clears @p target and issues @p draw.
  */
-[[nodiscard]] FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
+FrameDescription drawingFrame(RenderTarget* target, DrawPacket draw)
 {
     FrameDescription frame;
 
@@ -314,7 +314,7 @@ void main()
 /**
  * @brief The centre pixel as RGBA bytes.
  */
-[[nodiscard]] std::array<int, 4> centreOf(const std::vector<std::uint8_t>& pixels)
+std::array<int, 4> centreOf(const std::vector<std::uint8_t>& pixels)
 {
     const std::size_t offset = (static_cast<std::size_t>(kTargetSize / 2) * kTargetSize + kTargetSize / 2) * 4U;
     return { static_cast<int>(pixels[offset]), static_cast<int>(pixels[offset + 1U]), static_cast<int>(pixels[offset + 2U]),
@@ -324,7 +324,7 @@ void main()
 /**
  * @brief The row @p kind of a report's ledger, or nothing when the report keeps no such row.
  */
-[[nodiscard]] std::optional<vn::graphics::ResidencyRow> rowOf(const vn::graphics::FrameReport& report, const vn::graphics::ResidencyKind kind)
+std::optional<vn::graphics::ResidencyRow> rowOf(const vn::graphics::FrameReport& report, const vn::graphics::ResidencyKind kind)
 {
     if (!report.retention.has_value() || !report.retention->residency.has_value()) {
         return std::nullopt;

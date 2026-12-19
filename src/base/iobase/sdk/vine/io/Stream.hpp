@@ -59,7 +59,7 @@ class VN_IOBASE_API DataSource {
      *         stated up front (then only one sequential pull is possible); a save
      *         fails when it disagrees with what read() produces.
      */
-    [[nodiscard]] virtual std::uint64_t size() const = 0;
+    virtual std::uint64_t size() const = 0;
 
     /**
      * @brief Restarts the content from the beginning.
@@ -89,7 +89,7 @@ class VN_IOBASE_API DataSource {
      * @return IoError::Ok while the content reads cleanly, IoError::IoFailure when
      *         it could not be produced; the default is a clean source.
      */
-    [[nodiscard]] virtual IoError error() const
+    virtual IoError error() const
     {
         return IoError::Ok;
     }

@@ -66,7 +66,7 @@ class DeviceDocument final : public RoboticsDocument {
      *
      * @return The device; null for an empty document.
      */
-    [[nodiscard]] vn::rptr<vn::robotics::workcell::Device> device() const
+    vn::rptr<vn::robotics::workcell::Device> device() const
     {
         return device_.get();
     }
@@ -76,7 +76,7 @@ class DeviceDocument final : public RoboticsDocument {
      *
      * @return The device; null for an empty document.
      */
-    [[nodiscard]] vn::rptr<const vn::robotics::workcell::Device> definitionDevice() const override
+    vn::rptr<const vn::robotics::workcell::Device> definitionDevice() const override
     {
         return device_.get();
     }
@@ -90,7 +90,7 @@ class DeviceDocument final : public RoboticsDocument {
      *
      * @return The device as the single object, posed by this document's state; empty when the device is null.
      */
-    [[nodiscard]] SceneSource sceneSource() const override;
+    SceneSource sceneSource() const override;
 
     /**
      * @brief Poses the device and announces a POSE change only: the definition is untouched (2.7).
@@ -305,7 +305,7 @@ class DeviceDocument final : public RoboticsDocument {
   protected:
     [[nodiscard]] bool writeSource(const std::filesystem::path& path) override;
 
-    [[nodiscard]] std::vector<vn::String> saveFormat() const override;
+    std::vector<vn::String> saveFormat() const override;
 
   private:
     std::shared_ptr<vn::robotics::workcell::Device> device_;

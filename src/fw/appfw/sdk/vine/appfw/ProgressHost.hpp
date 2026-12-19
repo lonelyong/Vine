@@ -111,7 +111,7 @@ class VN_APPFW_API ProgressHost {
          *
          * @return active.size() - foreground.size(), never negative.
          */
-        [[nodiscard]] std::size_t backgroundCount() const noexcept
+        std::size_t backgroundCount() const noexcept
         {
             return active.size() >= foreground.size() ? active.size() - foreground.size() : 0;
         }

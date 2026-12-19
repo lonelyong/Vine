@@ -58,7 +58,6 @@ constexpr double DEG_TO_RAD = PI / 180.0;
  * @brief Check if a value is zero within a given epsilon.
  */
 template <Real T>
-[[nodiscard]]
 constexpr bool isZero(T val, T eps)
 {
     if constexpr (FP<T>) {
@@ -83,7 +82,6 @@ constexpr bool isZero(T val, T eps)
  * @brief Check if two values are equal within a given epsilon.
  */
 template <Real T>
-[[nodiscard]]
 constexpr bool isEqual(T a, T b, T eps)
 {
     if constexpr (FP<T>) {
@@ -109,7 +107,6 @@ constexpr bool isEqual(T a, T b, T eps)
  * - For integer types: promoted to double first, then multiplied.
  */
 template <Real T>
-[[nodiscard]]
 constexpr TypeF<T> safeMultiply(T first, T second)
 {
     if constexpr (FP<T>) {
@@ -129,7 +126,6 @@ constexpr TypeF<T> safeMultiply(T first, T second)
  * - For integer types: promoted to double first, then calculated.
  */
 template <Arithmetic T, Arithmetic... Rest>
-[[nodiscard]]
 constexpr TypeF<T> safeLengthSquared(T first, Rest... rest)
 {
     // static_assert((std::is_same_v<T, Rest> && ...), "All parameters must have type T");
@@ -152,7 +148,6 @@ constexpr TypeF<T> safeLengthSquared(T first, Rest... rest)
  * - For integer types: promoted to double first, then calculated.
  */
 template <Arithmetic T, Arithmetic... Rest>
-[[nodiscard]]
 constexpr TypeF<T> safeLength(T first, Rest... rest)
 {
     return std::sqrt(safeLengthSquared(first, rest...));
@@ -165,7 +160,6 @@ constexpr TypeF<T> safeLength(T first, Rest... rest)
  * - For other types: normal addition.
  */
 template <Arithmetic T>
-[[nodiscard]]
 constexpr T arithmeticAdd(T left, T right)
 {
     if constexpr (std::is_same_v<T, bool>) {
@@ -183,7 +177,6 @@ constexpr T arithmeticAdd(T left, T right)
  * - For other types: normal subtraction.
  */
 template <Arithmetic T>
-[[nodiscard]]
 constexpr T arithmeticSub(T left, T right)
 {
     if constexpr (std::is_same_v<T, bool>) {
@@ -201,7 +194,6 @@ constexpr T arithmeticSub(T left, T right)
  * - For other types: normal multiplication.
  */
 template <Arithmetic T>
-[[nodiscard]]
 constexpr T arithmeticMultiply(T left, T right)
 {
     if constexpr (std::is_same_v<T, bool>) {
@@ -219,7 +211,6 @@ constexpr T arithmeticMultiply(T left, T right)
  * - For other types: normal division.
  */
 template <Arithmetic T>
-[[nodiscard]]
 constexpr T arithmeticDivision(T left, T right)
 {
     if constexpr (std::is_same_v<T, bool>) {
@@ -237,7 +228,6 @@ constexpr T arithmeticDivision(T left, T right)
  * - For other types: normal negation.
  */
 template <Arithmetic T>
-[[nodiscard]]
 constexpr T arithmeticNagate(T left)
 {
     if constexpr (std::is_same_v<T, bool>) {
@@ -252,7 +242,6 @@ constexpr T arithmeticNagate(T left)
  * @brief Normalize angle to [-π, π].
  */
 template <FP T>
-[[nodiscard]]
 constexpr T normalizeAngle(T angle)
 {
     constexpr T pi     = static_cast<T>(PI);
@@ -269,7 +258,6 @@ constexpr T normalizeAngle(T angle)
  * @brief Normalize angle to [0, 2π).
  */
 template <FP T>
-[[nodiscard]]
 constexpr T normalizeAnglePositive(T angle)
 {
     constexpr T two_pi = static_cast<T>(PI_TWO);

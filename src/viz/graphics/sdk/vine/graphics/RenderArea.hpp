@@ -126,7 +126,7 @@ class VN_GRAPHICS_API RenderArea {
      *
      * @return true when a presentation is in the frame.
      */
-    [[nodiscard]] bool hasPresentation() const noexcept;
+    bool hasPresentation() const noexcept;
 
     /** @brief Gets the pass that draws this area now, or null when nothing presents it.
      *
@@ -148,7 +148,7 @@ class VN_GRAPHICS_API RenderArea {
      *
      * @return The presented view, or null.
      */
-    [[nodiscard]] rptr<SceneView> presentedView() const noexcept;
+    rptr<SceneView> presentedView() const noexcept;
 
     /** @brief Records the size of this area and gives it to the view that presents it.
      *
@@ -177,7 +177,7 @@ class VN_GRAPHICS_API RenderArea {
      *
      * @return Device pixels per logical pixel; 1.0 until a host reports one.
      */
-    [[nodiscard]] double pixelRatio() const noexcept;
+    double pixelRatio() const noexcept;
 
     /** @brief Binds the target this area is presented through (its window), or unbinds it with nullptr.
      *
@@ -211,13 +211,13 @@ class VN_GRAPHICS_API RenderArea {
      *
      * @return The bound target, or nullptr.
      */
-    [[nodiscard]] rptr<WindowPresentTarget> target() const noexcept;
+    rptr<WindowPresentTarget> target() const noexcept;
 
     /** @brief Whether this area is bound to a window (see bindTarget).
      *
      * @return true when a target is bound to this area.
      */
-    [[nodiscard]] bool hasTarget() const noexcept;
+    bool hasTarget() const noexcept;
 
   private:
     friend class SceneView; // reads the size it lays its geometry out with (see resize)

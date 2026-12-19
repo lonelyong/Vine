@@ -111,7 +111,7 @@ class LinkInfoPanel final : public PanelBase {
      * @param caption The English source caption (`"Name"`, `"Parent joint"`, ...).
      * @return The value's text; empty when the row is hidden or the caption is unknown.
      */
-    [[nodiscard]] QString valueText(const char* caption) const;
+    QString valueText(const char* caption) const;
 
     /**
      * @brief Whether one row carries a fact right now.
@@ -119,10 +119,10 @@ class LinkInfoPanel final : public PanelBase {
      * @param caption The English source caption.
      * @return true when the row is shown.
      */
-    [[nodiscard]] bool fieldVisible(const char* caption) const;
+    bool fieldVisible(const char* caption) const;
 
     /// The sentence shown instead of the pages when no link is shown; empty while a link is shown.
-    [[nodiscard]] QString emptyText() const;
+    QString emptyText() const;
 
     /**
      * @brief Renames the shown link through `rename_link`, as committing the name field does.
@@ -132,7 +132,7 @@ class LinkInfoPanel final : public PanelBase {
     void renameTo(const QString& name);
 
     /// The name the field currently holds; a draft the user has not committed counts.
-    [[nodiscard]] QString nameField() const;
+    QString nameField() const;
 
     /**
      * @brief Puts a name into the field without committing it (a case drives the draft a user types).
@@ -145,7 +145,7 @@ class LinkInfoPanel final : public PanelBase {
     void applyJointEdit();
 
     /// Whether the Joint page is offered for the shown link (a link that hangs on no joint has none).
-    [[nodiscard]] bool jointPageVisible() const;
+    bool jointPageVisible() const;
 
     /**
      * @brief Puts the joint's limits into the fields without committing them; `applyJointEdit()` commits.
@@ -180,7 +180,7 @@ class LinkInfoPanel final : public PanelBase {
 
   public:
     /// The Visual page's row count: the shown link's visuals (0 when no link is shown).
-    [[nodiscard]] int visualRowCount() const;
+    int visualRowCount() const;
 
     /**
      * @brief One Visual page cell.
@@ -189,7 +189,7 @@ class LinkInfoPanel final : public PanelBase {
      * @param column 0 = index, 1 = shape, 2 = material.
      * @return The cell's text; empty for a row or column that does not exist.
      */
-    [[nodiscard]] QString visualRowText(int row, int column) const;
+    QString visualRowText(int row, int column) const;
 
     /// Selects a visual row the way a click does.
     void selectVisualRow(int row);
@@ -198,10 +198,10 @@ class LinkInfoPanel final : public PanelBase {
     void setVisualMaterialChoice(const QString& name);
 
     /// The library entry the combo currently offers for assignment.
-    [[nodiscard]] QString visualMaterialChoice() const;
+    QString visualMaterialChoice() const;
 
     /// Whether this document is the definition the visual edits may install.
-    [[nodiscard]] bool visualEditable() const;
+    bool visualEditable() const;
 
     /// The material combo's action: `assign_visual_material` for the selected row and the picked entry.
     bool applyVisualMaterial();
@@ -261,7 +261,7 @@ class LinkInfoPanel final : public PanelBase {
 
   public:
     /// The Collision page's row count: the shown link's bodies (0 when no link is shown).
-    [[nodiscard]] int collisionRowCount() const;
+    int collisionRowCount() const;
 
     /**
      * @brief One collision table cell.
@@ -270,7 +270,7 @@ class LinkInfoPanel final : public PanelBase {
      * @param column 0 = index, 1 = shape, 2 = size, 3 = offset, 4 = rotation.
      * @return The cell's text; empty for a row or column that does not exist.
      */
-    [[nodiscard]] QString collisionRowText(int row, int column) const;
+    QString collisionRowText(int row, int column) const;
 
     /// Selects a collision row the way a click does.
     void selectCollisionRow(int row);
@@ -311,7 +311,7 @@ class LinkInfoPanel final : public PanelBase {
     void applyCollisionPose(double ox, double oy, double oz, double rx, double ry, double rz);
 
     /// Whether this document is the definition the collision edits may install.
-    [[nodiscard]] bool collisionEditable() const;
+    bool collisionEditable() const;
 
     /// The Collision page's Add action: appends the default geometry and selects it.
     bool addCollision();
@@ -320,13 +320,13 @@ class LinkInfoPanel final : public PanelBase {
     bool removeSelectedCollision();
 
     /// Whether the Optics page is offered for the shown subject (a scanner definition only).
-    [[nodiscard]] bool opticsPageVisible() const;
+    bool opticsPageVisible() const;
 
     /// The role entry the Optics page shows.
-    [[nodiscard]] int opticsRoleIndex() const;
+    int opticsRoleIndex() const;
 
     /// How many role entries the Optics page offers.
-    [[nodiscard]] int opticsRoleCount() const;
+    int opticsRoleCount() const;
 
     /**
      * @brief Selects one role in the Optics page and commits, the way picking an entry does.
@@ -336,7 +336,7 @@ class LinkInfoPanel final : public PanelBase {
     void selectOpticsRole(int index);
 
     /// Whether the Optics page's pinhole fields may be written.
-    [[nodiscard]] bool opticsNumbersEnabled() const;
+    bool opticsNumbersEnabled() const;
 
     /**
      * @brief One pinhole number of the Optics page, in the order the page lists them.
@@ -344,7 +344,7 @@ class LinkInfoPanel final : public PanelBase {
      * @param index The number's index.
      * @return The value the field shows.
      */
-    [[nodiscard]] double opticsNumber(int index) const;
+    double opticsNumber(int index) const;
 
     /**
      * @brief Writes one pinhole number and commits, the way a finished field does.
@@ -387,7 +387,7 @@ class LinkInfoPanel final : public PanelBase {
          * @param other The resolution to compare with.
          * @return true when the pages would state the same subject.
          */
-        [[nodiscard]] bool operator==(const Subject& other) const
+        bool operator==(const Subject& other) const
         {
             return shown == other.shown && device == other.device && link_name == other.link_name &&
                    editable == other.editable;
@@ -416,7 +416,7 @@ class LinkInfoPanel final : public PanelBase {
      * @param slot Which page.
      * @return The page; both exist once the .ui file's widgets have been handed over.
      */
-    [[nodiscard]] GeometryPage& page(GeometryPage::Slot slot);
+    GeometryPage& page(GeometryPage::Slot slot);
 
     /**
      * @brief One geometry page, by slot, read-only.
@@ -424,13 +424,13 @@ class LinkInfoPanel final : public PanelBase {
      * @param slot Which page.
      * @return The page.
      */
-    [[nodiscard]] const GeometryPage& page(GeometryPage::Slot slot) const;
+    const GeometryPage& page(GeometryPage::Slot slot) const;
 
     /// The Joint page.
-    [[nodiscard]] JointPage& jointPage();
+    JointPage& jointPage();
 
     /// The Joint page, read-only.
-    [[nodiscard]] const JointPage& jointPage() const;
+    const JointPage& jointPage() const;
 
     /**
      * @brief Writes every word the pages show and mutes the sentences that explain a field.
@@ -541,7 +541,7 @@ class LinkInfoPanel final : public PanelBase {
      *
      * @return The resolved subject; `shown` is false when there is nothing to show.
      */
-    [[nodiscard]] Subject resolveSubject();
+    Subject resolveSubject();
 
     /// Commits the name field as `rename_link`; a refusal puts the shown name back.
     /**
@@ -620,7 +620,7 @@ class LinkInfoPanel final : public PanelBase {
      * @param slot Which page asks.
      * @return true when the page's verbs may install an edit.
      */
-    [[nodiscard]] bool geometryEditable(GeometryPage::Slot slot) const;
+    bool geometryEditable(GeometryPage::Slot slot) const;
 
     /**
      * @brief The translated caption of one row.

@@ -67,7 +67,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      * @param section_angle Angle around the tube, measured from the equatorial plane towards `axis`.
      * @return The point on the sheet.
      */
-    [[nodiscard]] Point pointAt(T angle, T section_angle) const
+    Point pointAt(T angle, T section_angle) const
     {
         const T radial = major_radius + minor_radius * std::cos(section_angle);
         return placement.origin
@@ -82,7 +82,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      * @param v Tube angle in radians.
      * @return The point on the sheet.
      */
-    [[nodiscard]] Point evaluate(T u, T v) const override
+    Point evaluate(T u, T v) const override
     {
         return pointAt(u, v);
     }
@@ -98,7 +98,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      * @param v Tube angle in radians.
      * @return The velocity along @p u.
      */
-    [[nodiscard]] Vector derivativeU(T u, T v) const override
+    Vector derivativeU(T u, T v) const override
     {
         const T radial = major_radius + minor_radius * std::cos(v);
         return (placement.yAxis() * std::cos(u) - placement.x_direction * std::sin(u)) * radial;
@@ -115,7 +115,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      * @param v Tube angle in radians.
      * @return The velocity along @p v, of length `minor_radius`.
      */
-    [[nodiscard]] Vector derivativeV(T u, T v) const override
+    Vector derivativeV(T u, T v) const override
     {
         return (placement.x_direction * std::cos(u) + placement.yAxis() * std::sin(u))
                  * (-minor_radius * std::sin(v))
@@ -127,7 +127,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return 0 radians.
      */
-    [[nodiscard]] T firstUParameter() const override
+    T firstUParameter() const override
     {
         return T(0);
     }
@@ -137,7 +137,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return One full turn, `2 * pi` radians.
      */
-    [[nodiscard]] T lastUParameter() const override
+    T lastUParameter() const override
     {
         return T(2) * static_cast<T>(vn::math::PI);
     }
@@ -147,7 +147,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return 0 radians, on the outer side of the equatorial plane.
      */
-    [[nodiscard]] T firstVParameter() const override
+    T firstVParameter() const override
     {
         return T(0);
     }
@@ -157,7 +157,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return One full turn, `2 * pi` radians.
      */
-    [[nodiscard]] T lastVParameter() const override
+    T lastVParameter() const override
     {
         return T(2) * static_cast<T>(vn::math::PI);
     }
@@ -167,7 +167,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isUClosed() const override
+    bool isUClosed() const override
     {
         return true;
     }
@@ -177,7 +177,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isVClosed() const override
+    bool isVClosed() const override
     {
         return true;
     }
@@ -187,7 +187,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isUPeriodic() const override
+    bool isUPeriodic() const override
     {
         return true;
     }
@@ -197,7 +197,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isVPeriodic() const override
+    bool isVPeriodic() const override
     {
         return true;
     }
@@ -207,7 +207,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return `2 * pi`.
      */
-    [[nodiscard]] T uPeriod() const override
+    T uPeriod() const override
     {
         return lastUParameter() - firstUParameter();
     }
@@ -217,7 +217,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return `2 * pi`.
      */
-    [[nodiscard]] T vPeriod() const override
+    T vPeriod() const override
     {
         return lastVParameter() - firstVParameter();
     }
@@ -227,7 +227,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      *
      * @return `Continuity::CN`.
      */
-    [[nodiscard]] Continuity continuity() const override
+    Continuity continuity() const override
     {
         return Continuity::CN;
     }
@@ -243,7 +243,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      * @param section_angle Tube angle in radians.
      * @return The unit normal pointing away from the tube's centre circle; a zero vector for an unusable surface.
      */
-    [[nodiscard]] Vector normalAt(T angle, T section_angle) const
+    Vector normalAt(T angle, T section_angle) const
     {
         if (!isValid()) {
             return Vector(T(0), T(0), T(0));
@@ -260,7 +260,7 @@ class ToroidalSurface : public ElementarySurface<T> {
      * @return True when the placement's main direction is a direction, the tube radius is positive and the major radius
      *         exceeds it.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return placement.hasUsableAxis() && minor_radius > vn::math::EPS<T>()
             && major_radius > minor_radius + vn::math::EPS<T>();
@@ -294,7 +294,7 @@ using ToroidalSurfaced = ToroidalSurface<double>;
  * @return Signed distance to the torus.
  */
 template <vn::math::FP T>
-[[nodiscard]] T signedValue(const ToroidalSurface<T>& surface, const vn::math::Point3<T>& point)
+T signedValue(const ToroidalSurface<T>& surface, const vn::math::Point3<T>& point)
 {
     const auto offset = point - surface.placement.origin;
     const T    axial  = offset.dot(surface.placement.axis);

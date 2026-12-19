@@ -154,7 +154,7 @@ constexpr int kProbeWindowHeight = 360;
  * @param type The physical device's reported type.
  * @return The preference rank.
  */
-[[nodiscard]] int deviceTypeRank(const VkPhysicalDeviceType type) noexcept
+int deviceTypeRank(const VkPhysicalDeviceType type) noexcept
 {
     switch (type) {
         case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 4;
@@ -172,7 +172,7 @@ constexpr int kProbeWindowHeight = 360;
  * @param text The driver's `const char*`, or null.
  * @return The message, empty when @p text is null.
  */
-[[nodiscard]] vn::String messageOf(const char* text)
+vn::String messageOf(const char* text)
 {
     return vn::String(reinterpret_cast<const char8_t*>(text != nullptr ? text : ""));
 }
@@ -187,7 +187,7 @@ constexpr int kProbeWindowHeight = 360;
  * @param bytes The count to spell.
  * @return The count as text.
  */
-[[nodiscard]] vn::String bytesText(const VkDeviceSize bytes)
+vn::String bytesText(const VkDeviceSize bytes)
 {
     constexpr VkDeviceSize kKiB = 1024U;
     constexpr VkDeviceSize kMiB = 1024U * 1024U;
@@ -214,7 +214,7 @@ constexpr int kProbeWindowHeight = 360;
  * @param result The result to spell.
  * @return The result's Vulkan spelling, or a statement that it is not in this list.
  */
-[[nodiscard]] const char8_t* resultText(const VkResult result) noexcept
+const char8_t* resultText(const VkResult result) noexcept
 {
     switch (result) {
     case VK_SUCCESS: return u8"VK_SUCCESS";
@@ -243,7 +243,7 @@ constexpr int kProbeWindowHeight = 360;
  * @param report The pool's account of the refusal.
  * @return The sentence.
  */
-[[nodiscard]] vn::String memoryRefusalSentence(const char8_t* what, const MemoryRefusalReport& report)
+vn::String memoryRefusalSentence(const char8_t* what, const MemoryRefusalReport& report)
 {
     // A REFUSAL ABOUT A BUFFER SPEAKS IN BUFFERS (see MemoryRefusal::BeyondBufferLimit): its bytes are a buffer's size,
     // not a slice of memory, and the ceiling it names is the buffer ceiling.
@@ -300,7 +300,7 @@ constexpr int kProbeWindowHeight = 360;
  * @param message  The human sentence (with the numbers in it).
  * @return The diagnostic, ready to hand to reportDiagnostic.
  */
-[[nodiscard]] vn::graphics::RenderDiagnostic deviceDiagnostic(const DiagnosticSeverity severity,
+vn::graphics::RenderDiagnostic deviceDiagnostic(const DiagnosticSeverity severity,
                                                              const DiagnosticCategory category,
                                                              const char8_t*           code,
                                                              vn::String               message)
@@ -488,7 +488,7 @@ struct FrameRecording {
      *
      * @return #PresentOutcome::Lost or #PresentOutcome::Skipped, per the frame's own promise.
      */
-    [[nodiscard]] vn::graphics::PresentOutcome unrunOutcome() const noexcept
+    vn::graphics::PresentOutcome unrunOutcome() const noexcept
     {
         return picture_owed ? vn::graphics::PresentOutcome::Lost : vn::graphics::PresentOutcome::Skipped;
     }
@@ -617,7 +617,7 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
      *
      * @return `clock_window + 1`, so a driver's batch is never 0 ("nobody") and two drivers never share one.
      */
-    [[nodiscard]] ContentImages::BatchId uploadBatch() const noexcept
+    ContentImages::BatchId uploadBatch() const noexcept
     {
         return static_cast<ContentImages::BatchId>(clock_window) + 1U;
     }
@@ -673,7 +673,7 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
      * @param recording  Receives the frame's own state (window, counters, refusals).
      * @return @ref PassWalk::Ready with at least one pass claimed, @ref PassWalk::Nothing, or @ref PassWalk::DeviceLost.
      */
-    [[nodiscard]] PassWalk claimPasses(const vn::graphics::FrameDescription& frame,
+    PassWalk claimPasses(const vn::graphics::FrameDescription& frame,
                                        WindowTarget* const                   window,
                                        PassMode                              mode,
                                        TargetTable::Claims&                   claims,
@@ -1313,7 +1313,7 @@ struct Device::Impl {
     }
 
     /** @brief Reads the content path's cumulative numbers (see ContentTotals). */
-    [[nodiscard]] ContentTotals contentNumbers() const noexcept
+    ContentTotals contentNumbers() const noexcept
     {
         const ContentCaches::Numbers numbers = caches.numbers();
         ContentTotals                 totals;
@@ -1354,7 +1354,7 @@ struct Device::Impl {
      * @param out    Receives the binding; empty (`view == VK_NULL_HANDLE`) when the pass samples no readable map.
      * @return true when a map was resolved.
      */
-    [[nodiscard]] bool resolveShadowSource(std::span<const ImageSource>    inputs,
+    bool resolveShadowSource(std::span<const ImageSource>    inputs,
                                            std::span<const RenderTarget*>  lent,
                                            std::shared_ptr<TargetObjects>& record,
                                            ShadowSource&                   out) const

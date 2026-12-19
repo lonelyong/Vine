@@ -84,7 +84,7 @@ class EllipseCurve : public ConicCurve<T> {
      * @return The point on the ellipse; with a degenerate frame the parameterisation collapses onto `x_direction`
      *         (see `ConicCurve`).
      */
-    [[nodiscard]] Point pointAt(T angle) const
+    Point pointAt(T angle) const
     {
         const Vector y_axis = yAxis();
         return center + x_direction * (major_radius * std::cos(angle)) + y_axis * (minor_radius * std::sin(angle));
@@ -96,7 +96,7 @@ class EllipseCurve : public ConicCurve<T> {
      * @param u Eccentric angle in radians.
      * @return The point on the ellipse.
      */
-    [[nodiscard]] Point evaluate(T u) const override
+    Point evaluate(T u) const override
     {
         return pointAt(u);
     }
@@ -111,7 +111,7 @@ class EllipseCurve : public ConicCurve<T> {
      * @param u Eccentric angle in radians.
      * @return The velocity vector at @p u.
      */
-    [[nodiscard]] Vector derivative(T u) const override
+    Vector derivative(T u) const override
     {
         const Vector y_axis = yAxis();
         return x_direction * (-major_radius * std::sin(u)) + y_axis * (minor_radius * std::cos(u));
@@ -127,7 +127,7 @@ class EllipseCurve : public ConicCurve<T> {
      * @param u Eccentric angle in radians.
      * @return The acceleration vector at @p u.
      */
-    [[nodiscard]] Vector secondDerivative(T u) const override
+    Vector secondDerivative(T u) const override
     {
         return center - pointAt(u);
     }
@@ -142,7 +142,7 @@ class EllipseCurve : public ConicCurve<T> {
      * @param u Eccentric angle in radians.
      * @return The jerk vector at @p u, equal to `-derivative(u)`.
      */
-    [[nodiscard]] Vector thirdDerivative(T u) const
+    Vector thirdDerivative(T u) const
     {
         return -derivative(u);
     }
@@ -152,7 +152,7 @@ class EllipseCurve : public ConicCurve<T> {
      *
      * @return 3.
      */
-    [[nodiscard]] int maxDerivativeOrder() const override
+    int maxDerivativeOrder() const override
     {
         return 3;
     }
@@ -164,7 +164,7 @@ class EllipseCurve : public ConicCurve<T> {
      * @param order Derivative order, at least 1.
      * @return The derivative, or `std::nullopt` outside `[1, 3]`.
      */
-    [[nodiscard]] std::optional<Vector> derivativeAt(T u, int order) const override
+    std::optional<Vector> derivativeAt(T u, int order) const override
     {
         if (order == 3) {
             return thirdDerivative(u);
@@ -178,7 +178,7 @@ class EllipseCurve : public ConicCurve<T> {
      *
      * @return 0 radians, at the major axis.
      */
-    [[nodiscard]] T firstParameter() const override
+    T firstParameter() const override
     {
         return T(0);
     }
@@ -188,7 +188,7 @@ class EllipseCurve : public ConicCurve<T> {
      *
      * @return One full turn, `2 * pi` radians.
      */
-    [[nodiscard]] T lastParameter() const override
+    T lastParameter() const override
     {
         return T(2) * static_cast<T>(vn::math::PI);
     }
@@ -198,7 +198,7 @@ class EllipseCurve : public ConicCurve<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isClosed() const override
+    bool isClosed() const override
     {
         return true;
     }
@@ -208,7 +208,7 @@ class EllipseCurve : public ConicCurve<T> {
      *
      * @return Always true.
      */
-    [[nodiscard]] bool isPeriodic() const override
+    bool isPeriodic() const override
     {
         return true;
     }
@@ -218,7 +218,7 @@ class EllipseCurve : public ConicCurve<T> {
      *
      * @return `2 * pi`.
      */
-    [[nodiscard]] T period() const override
+    T period() const override
     {
         return lastParameter() - firstParameter();
     }
@@ -229,7 +229,7 @@ class EllipseCurve : public ConicCurve<T> {
      * @param u Eccentric angle in radians.
      * @return `period - u`, which mirrors within `[0, period)`.
      */
-    [[nodiscard]] T reversedParameter(T u) const override
+    T reversedParameter(T u) const override
     {
         return period() - u;
     }
@@ -239,7 +239,7 @@ class EllipseCurve : public ConicCurve<T> {
      *
      * @return True when both semi-axes are positive and the normal is non-zero.
      */
-    [[nodiscard]] bool isValid() const override
+    bool isValid() const override
     {
         return major_radius > vn::math::EPS<T>() && minor_radius > vn::math::EPS<T>()
             && normal.length() > vn::math::EPS<T>();
@@ -254,7 +254,7 @@ class EllipseCurve : public ConicCurve<T> {
      *
      * @return Bounds spanning the ellipse; the segment along `x_direction` when the frame is degenerate.
      */
-    [[nodiscard]] Aabb<T> bounds() const
+    Aabb<T> bounds() const
     {
         const Vector y_axis = yAxis();
         const T      half_x = std::sqrt(major_radius * x_direction.x * major_radius * x_direction.x

@@ -29,7 +29,6 @@ VN_ASYNC_NS_BEGIN
  *
  * @return An operand for co_await that the promise turns into its environment token.
  */
-[[nodiscard]]
 inline detail::StopTokenRequest currentStopToken() noexcept
 {
     return {};

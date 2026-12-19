@@ -98,7 +98,6 @@ class Mesh : public Shape {
      *
      * @return View over positions; invalidated if the mesh storage grows or is replaced.
      */
-    [[nodiscard]]
     std::span<const Vec3> positions() const
     {
         return asVec3(positions_->view());
@@ -109,7 +108,6 @@ class Mesh : public Shape {
      *
      * @return View over normals, empty when unset.
      */
-    [[nodiscard]]
     std::span<const Vec3> normals() const
     {
         return asVec3(normals_->view());
@@ -120,7 +118,6 @@ class Mesh : public Shape {
      *
      * @return View over texture coordinates, empty when unset.
      */
-    [[nodiscard]]
     std::span<const Vec2> texcoords() const
     {
         return asVec2(texcoords_->view());
@@ -131,7 +128,6 @@ class Mesh : public Shape {
      *
      * @return View over colours, empty when unset.
      */
-    [[nodiscard]]
     std::span<const Vec4> colors() const
     {
         return asVec4(colors_->view());
@@ -186,7 +182,6 @@ class Mesh : public Shape {
      *
      * @return Index view; empty when the mesh uses sequential vertices.
      */
-    [[nodiscard]]
     std::span<const std::uint32_t> indices() const
     {
         return indices_->view();
@@ -208,7 +203,6 @@ class Mesh : public Shape {
      *
      * @return true when the index buffer is non-empty.
      */
-    [[nodiscard]]
     bool hasIndices() const noexcept
     {
         return !indices_->empty();
@@ -347,7 +341,6 @@ class Mesh : public Shape {
      *
      * @return Vertex count.
      */
-    [[nodiscard]]
     std::size_t vertexCount() const
     {
         return positions_->size() / kVec3Components;
@@ -366,7 +359,6 @@ class Mesh : public Shape {
      *
      * @return Triangle count; zero for a mesh that states no face topology.
      */
-    [[nodiscard]]
     virtual std::size_t triangleCount() const
     {
         return 0u;
@@ -385,7 +377,6 @@ class Mesh : public Shape {
      * @param corners  Receives the three vertex indices; untouched when the call fails.
      * @return true when the triangle exists and its corners are in range.
      */
-    [[nodiscard]]
     virtual bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& corners) const
     {
         (void)triangle;
@@ -402,7 +393,6 @@ class Mesh : public Shape {
      *
      * @return Cached box, empty until set or computed.
      */
-    [[nodiscard]]
     const Aabb& aabb() const
     {
         return aabb_;
@@ -423,7 +413,6 @@ class Mesh : public Shape {
      *
      * @return Computed box; an empty position set yields the zero box.
      */
-    [[nodiscard]]
     Aabb computeAabb()
     {
         aabb_ = Aabb::compute(positions());
@@ -445,7 +434,6 @@ class Mesh : public Shape {
      *
      * @return Cached tree; an empty one when nothing was built or stored (see hasBvh()).
      */
-    [[nodiscard]]
     const Bvh& bvh() const
     {
         static const Bvh kUnbuilt{};
@@ -463,7 +451,6 @@ class Mesh : public Shape {
      *
      * @return The tree, or null when nothing was built or stored.
      */
-    [[nodiscard]]
     std::shared_ptr<const Bvh> sharedBvh() const
     {
         return bvh_;
@@ -474,7 +461,6 @@ class Mesh : public Shape {
      *
      * @return true when bvh() answers queries for the stored triangles.
      */
-    [[nodiscard]]
     bool hasBvh() const
     {
         return bvh_ != nullptr && bvh_->isBuilt();
@@ -637,7 +623,6 @@ class Mesh : public Shape {
     sptr<const Buffer<std::uint32_t>> indices_; ///< Optional face-corner indices; empty selects sequential vertices.
 
   private:
-    [[nodiscard]]
     static std::span<const Vec3> asVec3(std::span<const float> scalars)
     {
         static_assert(sizeof(Vec3) == kVec3Components * sizeof(float));
@@ -645,7 +630,6 @@ class Mesh : public Shape {
         return { reinterpret_cast<const Vec3*>(scalars.data()), scalars.size() / kVec3Components };
     }
 
-    [[nodiscard]]
     static std::span<const Vec2> asVec2(std::span<const float> scalars)
     {
         static_assert(sizeof(Vec2) == kVec2Components * sizeof(float));
@@ -653,7 +637,6 @@ class Mesh : public Shape {
         return { reinterpret_cast<const Vec2*>(scalars.data()), scalars.size() / kVec2Components };
     }
 
-    [[nodiscard]]
     static std::span<const Vec4> asVec4(std::span<const float> scalars)
     {
         static_assert(sizeof(Vec4) == kVec4Components * sizeof(float));
@@ -661,19 +644,16 @@ class Mesh : public Shape {
         return { reinterpret_cast<const Vec4*>(scalars.data()), scalars.size() / kVec4Components };
     }
 
-    [[nodiscard]]
     static std::vector<float> packVec3(Vec3fArray values)
     {
         return packScalars<kVec3Components>(std::move(values));
     }
 
-    [[nodiscard]]
     static std::vector<float> packVec2(Vec2fArray values)
     {
         return packScalars<kVec2Components>(std::move(values));
     }
 
-    [[nodiscard]]
     static std::vector<float> packVec4(Vec4fArray values)
     {
         return packScalars<kVec4Components>(std::move(values));
@@ -689,7 +669,6 @@ class Mesh : public Shape {
      * @return The packed scalars, Components per element.
      */
     template <std::size_t Components, typename V>
-    [[nodiscard]]
     static std::vector<float> packScalars(std::vector<V> values)
     {
         static_assert(std::is_trivially_copyable_v<V>, "packScalars copies the elements' bytes, so V must be trivially copyable");

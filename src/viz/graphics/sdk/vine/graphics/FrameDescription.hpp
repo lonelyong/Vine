@@ -238,7 +238,7 @@ FrameDescription VN_GRAPHICS_API singlePassFrame(rptr<const RenderPass> pass,
  * @param description The draw packet as a frame describes it.
  * @return true when @p description is a packet a recorder issues.
  */
-[[nodiscard]] inline bool packetDraws(const DrawPacket& description) noexcept
+inline bool packetDraws(const DrawPacket& description) noexcept
 {
     if (!description.view.present()) {
         return false;
@@ -262,7 +262,7 @@ FrameDescription VN_GRAPHICS_API singlePassFrame(rptr<const RenderPass> pass,
  * @param draw The pass' description.
  * @return true when the pass draws something or clears something.
  */
-[[nodiscard]] inline bool passHasEffect(const PassDraw& draw) noexcept
+inline bool passHasEffect(const PassDraw& draw) noexcept
 {
     if (draw.attachment_policy.has_value()) {
         return true;
@@ -307,7 +307,7 @@ struct VN_GRAPHICS_API FrameCounts {
  * @param description The draw packet as a frame describes it.
  * @return The draws it submits.
  */
-[[nodiscard]] inline std::uint64_t drawItemsOf(const DrawPacket& description) noexcept
+inline std::uint64_t drawItemsOf(const DrawPacket& description) noexcept
 {
     if (!packetDraws(description)) {
         return 0U;
@@ -324,7 +324,7 @@ struct VN_GRAPHICS_API FrameCounts {
  * @param frame The frame value a backend is handed.
  * @return The passes with an effect, their draw packets and their draws.
  */
-[[nodiscard]] inline FrameCounts frameCountsOf(const FrameDescription& frame) noexcept
+inline FrameCounts frameCountsOf(const FrameDescription& frame) noexcept
 {
     FrameCounts counts;
     for (const FrameDescription::Pass& entry : frame.passes) {

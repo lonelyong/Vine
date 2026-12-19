@@ -63,7 +63,6 @@ class Point3 {
      * @brief View this point as a 2D point without copying.
      * @return Const reference to the x/y part.
      */
-    [[nodiscard]]
     constexpr const Point2<T>& asPoint2() const
     {
         return reinterpret_cast<const Point2<T>&>(*this);
@@ -73,7 +72,6 @@ class Point3 {
      * @brief View this point as a 3D vector without copying.
      * @return Const reference to the same memory as a vector.
      */
-    [[nodiscard]]
     constexpr const Vector3<T>& asVector() const
     {
         return reinterpret_cast<const Vector3<T>&>(*this);
@@ -83,7 +81,6 @@ class Point3 {
      * @brief Convert this point to a 3D vector.
      * @return Converted vector.
      */
-    [[nodiscard]]
     Vector3<T> toVector() const
     {
         return Vector3<T>(x, y, z);
@@ -93,7 +90,6 @@ class Point3 {
      * @brief Check whether all coordinates are zero.
      * @return True when x, y and z are exactly zero.
      */
-    [[nodiscard]]
     constexpr bool isZero() const
     {
         return x == T() && y == T() && z == T();
@@ -104,7 +100,6 @@ class Point3 {
      * @param eps Tolerance used for comparison.
      * @return True when all coordinates are within tolerance of zero.
      */
-    [[nodiscard]]
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         return math::isZero<T>(x, eps) && math::isZero<T>(y, eps) && math::isZero<T>(z, eps);
@@ -115,7 +110,6 @@ class Point3 {
      * @param other Point to compare.
      * @return True when coordinates are equal.
      */
-    [[nodiscard]]
     constexpr bool isEqual(const Point3<T>& other) const
     {
         return *this == other;
@@ -127,7 +121,6 @@ class Point3 {
      * @param eps Tolerance used for coordinate comparison.
      * @return True when coordinates are equal within tolerance.
      */
-    [[nodiscard]]
     constexpr bool isEqual(const Point3<T>& other, T eps) const requires(Real<T>)
     {
         return math::isEqual<T>(x, other.x, eps) && math::isEqual<T>(y, other.y, eps) && math::isEqual<T>(z, other.z, eps);
@@ -139,7 +132,6 @@ class Point3 {
      * @param right Right-hand point.
      * @return True when coordinates are equal.
      */
-    [[nodiscard]]
     constexpr bool operator==(const Point3<T>& right) const
     {
         return x == right.x && y == right.y && z == right.z;
@@ -150,7 +142,6 @@ class Point3 {
      * @param right Right-hand point.
      * @return True when points are not equal.
      */
-    [[nodiscard]]
     constexpr bool operator!=(const Point3<T>& right) const
     {
         return !(*this == right);
@@ -165,7 +156,6 @@ class Point3 {
      * @param right Right-hand point.
      * @return Vector from right to this point.
      */
-    [[nodiscard]]
     constexpr Vector3<T> operator-(const Point3<T>& right) const
     {
         return Vector3<T>(arithmeticSub(x, right.x), arithmeticSub(y, right.y), arithmeticSub(z, right.z));
@@ -180,7 +170,6 @@ class Point3 {
      * @param right Translation vector.
      * @return Translated point.
      */
-    [[nodiscard]]
     constexpr Point3<T> operator+(const Vector3<T>& right) const
     {
         return Point3<T>(arithmeticAdd(x, right.x), arithmeticAdd(y, right.y), arithmeticAdd(z, right.z));
@@ -230,7 +219,6 @@ class Point3 {
      *
      * @return Point with negated coordinates.
      */
-    [[nodiscard]]
     constexpr Point3<T> operator-() const
     {
         return Point3<T>(arithmeticNagate(x), arithmeticNagate(y), arithmeticNagate(z));
@@ -241,7 +229,6 @@ class Point3 {
      * @param index Coordinate index (0 for x, 1 for y, 2 for z).
      * @return Mutable coordinate reference.
      */
-    [[nodiscard]]
     constexpr T& operator[](size_t index)
     {
         assert(index < 3);
@@ -253,7 +240,6 @@ class Point3 {
      * @param index Coordinate index (0 for x, 1 for y, 2 for z).
      * @return Const coordinate reference.
      */
-    [[nodiscard]]
     constexpr const T& operator[](size_t index) const
     {
         assert(index < 3);

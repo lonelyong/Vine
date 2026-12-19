@@ -36,19 +36,16 @@ class VN_CORE_API Exception : public std::exception {
     {}
 
   public:
-    [[nodiscard]]
     int code() const noexcept
     {
         return code_;
     }
 
-    [[nodiscard]]
     const String& msg() const noexcept
     {
         return msg_;
     }
 
-    [[nodiscard]]
     const char* what() const noexcept override
     {
         return reinterpret_cast<const char*>(msg_.data());

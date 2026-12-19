@@ -60,7 +60,6 @@ class VN_MODELS_API PointCloud : public Shape {
      *
      * @return View over the positions; empty when the cloud holds no point.
      */
-    [[nodiscard]]
     std::span<const Vec3> positions() const;
 
     /**
@@ -76,7 +75,6 @@ class VN_MODELS_API PointCloud : public Shape {
      *
      * @return View over the normals; empty when unset, and meaningful only when it holds one normal per point.
      */
-    [[nodiscard]]
     std::span<const Vec3> normals() const;
 
     /**
@@ -92,7 +90,6 @@ class VN_MODELS_API PointCloud : public Shape {
      *
      * @return View over the colours; empty when unset, and meaningful only when it holds one colour per point.
      */
-    [[nodiscard]]
     std::span<const Vec4> colors() const;
 
     /**
@@ -115,7 +112,6 @@ class VN_MODELS_API PointCloud : public Shape {
      *
      * @return Point count.
      */
-    [[nodiscard]]
     std::size_t pointCount() const;
 
     /**
@@ -141,7 +137,6 @@ class VN_MODELS_API PointCloud : public Shape {
      *
      * @return Cached box, empty until set or computed.
      */
-    [[nodiscard]]
     const Aabb& aabb() const;
 
     /**
@@ -156,7 +151,6 @@ class VN_MODELS_API PointCloud : public Shape {
      *
      * @return Computed box; a cloud with no point yields the zero box.
      */
-    [[nodiscard]]
     Aabb computeAabb();
 
     /**
@@ -168,7 +162,6 @@ class VN_MODELS_API PointCloud : public Shape {
      *
      * @return true when at least one point is stored.
      */
-    [[nodiscard]]
     bool isValid() const override;
 
   private:

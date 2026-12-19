@@ -71,7 +71,7 @@ class VN_CORE_API Color {
      * @param argb Packed colour; the most significant byte is alpha, the least significant is blue.
      * @return The colour.
      */
-    [[nodiscard]] static constexpr Color fromArgb(std::uint32_t argb) noexcept
+    static constexpr Color fromArgb(std::uint32_t argb) noexcept
     {
         return Color{ static_cast<std::uint8_t>((argb >> 16) & 0xFFU),
                       static_cast<std::uint8_t>((argb >> 8) & 0xFFU),
@@ -90,7 +90,7 @@ class VN_CORE_API Color {
      * @param bgr Packed colour; red in the low byte, blue in bits 16..23; the high byte is ignored.
      * @return The opaque colour.
      */
-    [[nodiscard]] static constexpr Color fromBgr(std::uint32_t bgr) noexcept
+    static constexpr Color fromBgr(std::uint32_t bgr) noexcept
     {
         return Color{ static_cast<std::uint8_t>(bgr & 0xFFU),
                       static_cast<std::uint8_t>((bgr >> 8) & 0xFFU),
@@ -130,7 +130,7 @@ class VN_CORE_API Color {
      *
      * @return The inverted color.
      */
-    [[nodiscard]] Color inverted() const noexcept;
+    Color inverted() const noexcept;
 
     /**
      * @brief Converts to linear light: decodes r, g and b from sRGB and scales alpha.
@@ -143,7 +143,7 @@ class VN_CORE_API Color {
      *
      * @return The same colour as a linear-light value, 0..1 per channel.
      */
-    [[nodiscard]] Colorf toLinear() const noexcept;
+    Colorf toLinear() const noexcept;
 
     /**
      * @brief Returns the canonical `#rrggbb` / `#rrggbbaa` text of the colour.
@@ -159,7 +159,7 @@ class VN_CORE_API Color {
      *
      * @return The text, 7 or 9 characters long.
      */
-    [[nodiscard]] String toString() const;
+    String toString() const;
 
     /**
      * @brief Parses the `#rrggbb` / `#rrggbbaa` text and its short forms; anything else is a refusal, not a guess.
@@ -175,7 +175,7 @@ class VN_CORE_API Color {
      * @param text The text to parse.
      * @return The colour, or an empty optional when @p text is not that grammar.
      */
-    [[nodiscard]] static std::optional<Color> parse(const String& text);
+    static std::optional<Color> parse(const String& text);
 
     constexpr bool operator==(const Color& other) const
     {

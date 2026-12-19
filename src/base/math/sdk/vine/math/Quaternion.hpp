@@ -87,7 +87,6 @@ class Quaternion {
      * @brief Convert quaternion to 4D vector.
      * @return Vector containing x/y/z/w.
      */
-    [[nodiscard]]
     constexpr Vector4<T> toVector() const
     {
         return Vector4<T>(x, y, z, w);
@@ -97,7 +96,6 @@ class Quaternion {
      * @brief View quaternion as a 4D vector without copying.
      * @return Const reference to same memory as vector.
      */
-    [[nodiscard]]
     constexpr const Vector4<T>& asVector() const
     {
         static_assert(sizeof(Quaternion<T>) == sizeof(Vector4<T>));
@@ -111,7 +109,6 @@ class Quaternion {
      * @brief Check if this quaternion is an identity rotation.
      * @param eps Tolerance used for comparison.
      */
-    [[nodiscard]]
     constexpr bool isIdentity(T eps = EPS<T>()) const
     {
         return math::isZero(x, eps) && math::isZero(y, eps) && math::isZero(z, eps) && math::isEqual(w, T(1), eps);
@@ -121,7 +118,6 @@ class Quaternion {
      * @brief Compute quaternion length.
      * @return Euclidean length.
      */
-    [[nodiscard]]
     constexpr T length() const
     {
         return safeLength(x, y, z, w);
@@ -131,7 +127,6 @@ class Quaternion {
      * @brief Compute squared quaternion length.
      * @return Squared length.
      */
-    [[nodiscard]]
     constexpr T length2() const
     {
         return safeLengthSquared(x, y, z, w);
@@ -144,7 +139,6 @@ class Quaternion {
      *
      * @return Conjugated quaternion.
      */
-    [[nodiscard]]
     constexpr Quaternion<T> conj() const
     {
         return Quaternion<T>(-x, -y, -z, w);
@@ -179,7 +173,6 @@ class Quaternion {
      *
      * @return Inverted quaternion.
      */
-    [[nodiscard]]
     constexpr Quaternion<T> inverted() const
     {
         const auto len2 = length2();
@@ -213,7 +206,6 @@ class Quaternion {
      *
      * @return Normalised unit quaternion.
      */
-    [[nodiscard]]
     constexpr Quaternion<T> normalized() const
     {
         const auto len = length();
@@ -269,7 +261,6 @@ class Quaternion {
      * @param right Right-hand quaternion.
      * @return True when components are equal.
      */
-    [[nodiscard]]
     constexpr bool operator==(const Quaternion& right) const
     {
         return x == right.x && y == right.y && z == right.z && w == right.w;
@@ -280,7 +271,6 @@ class Quaternion {
      * @param right Right-hand quaternion.
      * @return True when any component differs.
      */
-    [[nodiscard]]
     constexpr bool operator!=(const Quaternion& right) const
     {
         return !(*this == right);
@@ -333,7 +323,6 @@ class Quaternion {
      * @param right Scalar divisor.
      * @return Scaled quaternion.
      */
-    [[nodiscard]]
     constexpr Quaternion<T> operator/(T right) const
     {
         auto          rcp = T(1) / right;
@@ -373,7 +362,6 @@ class Quaternion {
      * @param right Right-hand quaternion.
      * @return Sum quaternion.
      */
-    [[nodiscard]]
     constexpr Quaternion<T> operator+(const Quaternion& right) const
     {
         Quaternion<T> q;
@@ -410,7 +398,6 @@ class Quaternion {
      * @param right Right-hand quaternion.
      * @return Difference quaternion.
      */
-    [[nodiscard]]
     constexpr Quaternion<T> operator-(const Quaternion& right) const
     {
         Quaternion<T> q;
@@ -447,7 +434,6 @@ class Quaternion {
      * @param right Right-hand quaternion (applied first).
      * @return Product quaternion.
      */
-    [[nodiscard]]
     Quaternion<T> operator*(const Quaternion& right) const;
     /**
      * @brief Quaternion multiplication in place: q = q * r.
@@ -468,7 +454,6 @@ class Quaternion {
      * @param right Divisor quaternion.
      * @return Quotient quaternion.
      */
-    [[nodiscard]]
     Quaternion<T> operator/(const Quaternion& right) const;
     /**
      * @brief Quaternion division assignment: q /= r  →  q = q * r⁻¹.
@@ -493,7 +478,6 @@ class Quaternion {
      *
      * @return Negated quaternion.
      */
-    [[nodiscard]]
     constexpr Quaternion<T> operator-() const
     {
         return Quaternion<T>(-x, -y, -z, -w);
@@ -504,7 +488,6 @@ class Quaternion {
      * @param i Component index in [0, 3].
      * @return Mutable component reference.
      */
-    [[nodiscard]]
     constexpr T& operator[](size_t i)
     {
         assert(i < 4);
@@ -516,7 +499,6 @@ class Quaternion {
      * @param i Component index in [0, 3].
      * @return Component value.
      */
-    [[nodiscard]]
     constexpr T operator[](size_t i) const
     {
         assert(i < 4);

@@ -70,37 +70,37 @@ class JointSlider final : public QWidget {
     void setJoint(const QString& label, const UnitSpec& units, double lower, double upper);
 
     /// The model value the row stands for.
-    [[nodiscard]] double value() const
+    double value() const
     {
         return value_;
     }
 
     /// What the number field reads, unit included.
-    [[nodiscard]] QString valueText() const
+    QString valueText() const
     {
         return number_->text();
     }
 
     /// The caption the row states: its degree of freedom's name.
-    [[nodiscard]] QString caption() const
+    QString caption() const
     {
         return name_->text();
     }
 
     /// The slider handle: what a case sends the events a hand and a wheel would.
-    [[nodiscard]] QSlider* sliderHandle() const
+    QSlider* sliderHandle() const
     {
         return slider_;
     }
 
     /// Whether the hand still holds the groove: the row states its own value until it is released.
-    [[nodiscard]] bool isDragging() const
+    bool isDragging() const
     {
         return slider_->isSliderDown();
     }
 
     /// The width the value field occupies: what its own range needs, or the wider column the panel shares.
-    [[nodiscard]] int valueWidth() const;
+    int valueWidth() const;
 
     /**
      * @brief Widens the value field to the width every row of the panel states its value in.
@@ -165,16 +165,16 @@ class JointSlider final : public QWidget {
     void step(int direction);
 
     /// Keeps a value inside the row's range.
-    [[nodiscard]] double clamp(double model) const
+    double clamp(double model) const
     {
         return std::clamp(model, lower_, upper_);
     }
 
     /// The slider position one model value stands for.
-    [[nodiscard]] int positionOf(double model) const;
+    int positionOf(double model) const;
 
     /// The model value one slider position stands for.
-    [[nodiscard]] double modelOf(int position) const;
+    double modelOf(int position) const;
 
   private:
     UnitSpec units_;

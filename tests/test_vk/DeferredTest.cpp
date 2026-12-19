@@ -94,7 +94,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief The camera both passes draw through: identities, so clip space IS the picture.
  */
-[[nodiscard]] CameraSnapshot identityCamera()
+CameraSnapshot identityCamera()
 {
     CameraSnapshot camera;
     camera.present    = true;
@@ -171,7 +171,7 @@ struct Scene {
 /**
  * @brief Builds the scene.
  */
-[[nodiscard]] Scene makeScene()
+Scene makeScene()
 {
     Scene scene;
     scene.gbuffer         = vn::graphics::defaultGbufferTarget(kTargetSize, kTargetSize);
@@ -186,7 +186,7 @@ struct Scene {
 /**
  * @brief One scene draw packet: the triangle through the G-buffer program, shaded with the scene's material.
  */
-[[nodiscard]] DrawPacket gbufferDraw(const Scene& scene)
+DrawPacket gbufferDraw(const Scene& scene)
 {
     DrawItem command(scene.geometry, nullptr, vn::math::Mat4d{});
     command.program              = scene.gbuffer_program;
@@ -211,7 +211,7 @@ struct Scene {
  * cleared to transparent black, which is the G-buffer's own "nothing was drawn here" (attachment 3's alpha is the
  * lighting program's write mask, so the default is part of the contract rather than an omission).
  */
-[[nodiscard]] FrameDescription::Pass gbufferEntry(const Scene& scene)
+FrameDescription::Pass gbufferEntry(const Scene& scene)
 {
     FrameDescription::Pass entry;
     entry.pass  = vn::test::framePassForTest();
@@ -232,7 +232,7 @@ struct Scene {
 /**
  * @brief The one ambient light the lighting call announces (the analytic fill the deferred program multiplies by).
  */
-[[nodiscard]] LightValue ambientLight()
+LightValue ambientLight()
 {
     LightValue light;
     light.enabled   = true;
@@ -248,7 +248,7 @@ struct Scene {
  * The lighting pass DECLARES the G-buffer as an input (`FrameDescription::Pass::inputs`) and names it as the full-screen
  * draw's source - the two halves of one statement, and the one this backend reads the sampled attachments from.
  */
-[[nodiscard]] FrameDescription deferredFrame(const Scene& scene)
+FrameDescription deferredFrame(const Scene& scene)
 {
     FrameDescription frame;
     frame.passes.push_back(gbufferEntry(scene));
@@ -282,7 +282,7 @@ struct Scene {
 /**
  * @brief A frame with ONE pass that clears @p destination and copies one attachment of @p source into it.
  */
-[[nodiscard]] FrameDescription copyFrame(RenderTarget* source, RenderTarget* destination, const sptr<ShaderProgram>& program)
+FrameDescription copyFrame(RenderTarget* source, RenderTarget* destination, const sptr<ShaderProgram>& program)
 {
     FrameDescription frame;
 
@@ -312,7 +312,7 @@ struct Scene {
 /**
  * @brief The RGBA8 pixel at (@p x, @p y) of a packed readback.
  */
-[[nodiscard]] std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
+std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y)
 {
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
@@ -321,7 +321,7 @@ struct Scene {
 /**
  * @brief The packed byte a linear colour component writes (one UNORM step of rounding is allowed by the caller).
  */
-[[nodiscard]] int byteOf(float value)
+int byteOf(float value)
 {
     return static_cast<int>(value * 255.0F + 0.5F);
 }
@@ -421,7 +421,7 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
  * @brief The scene pass that BUILDS a full-screen source: it clears the target and draws one depth-writing triangle into it (a target no pass has drawn
  *   into has no picture set to sample).
  */
-[[nodiscard]] FrameDescription::Pass writerEntry(RenderTarget* source)
+FrameDescription::Pass writerEntry(RenderTarget* source)
 {
     auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_deferred_plain_program");
@@ -458,7 +458,7 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
  * @brief ONE full-screen pass copying a sampler binding of @p source into @p destination, with @p texture DECLARED as an imported input - the resolved
  *   form `ImageInput::byTexture` becomes for a frame.
  */
-[[nodiscard]] FrameDescription::Pass importCopyPass(RenderTarget*                       source,
+FrameDescription::Pass importCopyPass(RenderTarget*                       source,
                                                     RenderTarget*                       destination,
                                                     const sptr<ShaderProgram>& program,
                                                     const sptr<const vn::graphics::Texture>& texture,
@@ -503,7 +503,7 @@ void main() { out_color = texture(vn_import_map, vec2(1.25, 1.25)); }
  * the SDK's own plain-copy program with the binding stated in its text - the full-screen ABI's "binding N reads the
  * source's attachment N".
  */
-[[nodiscard]] FrameDescription depthCopyFrame(RenderTarget* source, RenderTarget* destination, int binding)
+FrameDescription depthCopyFrame(RenderTarget* source, RenderTarget* destination, int binding)
 {
     FrameDescription frame;
     frame.passes.push_back(writerEntry(source));

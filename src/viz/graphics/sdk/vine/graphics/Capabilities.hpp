@@ -59,7 +59,7 @@ struct VN_GRAPHICS_API Features {
      * @param feature Feature to ask about.
      * @return true when this backend reports it.
      */
-    [[nodiscard]] bool supports(Feature feature) const noexcept
+    bool supports(Feature feature) const noexcept
     {
         return (bits & bit(feature)) != 0U;
     }
@@ -70,7 +70,7 @@ struct VN_GRAPHICS_API Features {
      * @param feature Feature to spell.
      * @return The bit a backend sets to answer true.
      */
-    [[nodiscard]] static constexpr std::uint32_t bit(Feature feature) noexcept
+    static constexpr std::uint32_t bit(Feature feature) noexcept
     {
         return std::uint32_t{ 1 } << static_cast<std::uint32_t>(feature);
     }

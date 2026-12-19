@@ -32,8 +32,12 @@ VN_GRAPHICS_NS_BEGIN
 struct FrameToken {
     std::uint64_t frame{ 0 }; // 1-based frame number; 0 means "no frame".
 
-    /** @brief Whether this token names a frame. */
-    [[nodiscard]] constexpr explicit operator bool() const noexcept
+    /**
+     * @brief Whether this token names a frame.
+     *
+     * @return True when this token names a frame.
+     */
+    constexpr explicit operator bool() const noexcept
     {
         return frame != 0;
     }
@@ -55,7 +59,7 @@ class VN_GRAPHICS_API FrameTimeline {
      *
      * @return The token of the frame now open. It stays open until `submitted` or `abandoned` closes it.
      */
-    [[nodiscard]] FrameToken begin() noexcept;
+    FrameToken begin() noexcept;
 
     /**
      * @brief Spends the frame @p token names: it was handed to a queue and its number is never handed out again.
@@ -80,14 +84,27 @@ class VN_GRAPHICS_API FrameTimeline {
      */
     void abandoned(FrameToken token) noexcept;
 
-    /** @brief Gets the most recently opened frame that is still open, or an empty token when none is. */
-    [[nodiscard]] FrameToken current() const noexcept;
+    /**
+     * @brief Gets the most recently opened frame that is still open, or an empty token when none is.
+     *
+     * @return The most recently opened frame that is still open, or an empty token when none is.
+     */
+    FrameToken current() const noexcept;
 
-    /** @brief Gets whether at least one frame is open (between begin() and submitted()/abandoned()). */
-    [[nodiscard]] bool hasOpenFrame() const noexcept;
+    /**
+     * @brief Gets whether at least one frame is open (between begin() and submitted()/abandoned()).
+     *
+     * @return True when at least one frame is open (between begin() and submitted()/abandoned()).
+     */
+    bool hasOpenFrame() const noexcept;
 
-    /** @brief Gets whether @p token names a frame that is still open. */
-    [[nodiscard]] bool isOpenFrame(FrameToken token) const noexcept;
+    /**
+     * @brief Gets whether @p token names a frame that is still open.
+     *
+     * @param token Frame token to test.
+     * @return True when @p token names a frame that is still open.
+     */
+    bool isOpenFrame(FrameToken token) const noexcept;
 
 
   private:

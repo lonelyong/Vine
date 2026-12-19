@@ -41,7 +41,7 @@ namespace detail
  * @param pass Pass to name (may be null).
  * @return The pass' name, or `(unnamed)` when it has none.
  */
-[[nodiscard]] inline String reportedPassName(rptr<const RenderPass> pass)
+inline String reportedPassName(rptr<const RenderPass> pass)
 {
     if (pass == nullptr || pass->name().empty()) {
         return String(u8"(unnamed)");
@@ -59,7 +59,7 @@ namespace detail
  * @param limit    The numbers, when the report is about a device limit.
  * @return The diagnostic a report call carries.
  */
-[[nodiscard]] inline RenderDiagnostic engineProblem(const char8_t*                 code,
+inline RenderDiagnostic engineProblem(const char8_t*                 code,
                                                     const DiagnosticCategory      category,
                                                     String                        message,
                                                     String                        subject = {},

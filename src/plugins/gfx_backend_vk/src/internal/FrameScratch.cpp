@@ -79,7 +79,7 @@ struct FrameScratch::Impl {
         VkImageView                              shadow{ VK_NULL_HANDLE };
         VkSampler                                shadow_sampler{ VK_NULL_HANDLE };
 
-        [[nodiscard]] bool operator<(const SetKey& other) const
+        bool operator<(const SetKey& other) const
         {
             if (fullscreen != other.fullscreen) {
                 return fullscreen < other.fullscreen;
@@ -110,25 +110,25 @@ struct FrameScratch::Impl {
     std::uint64_t set_builds_{ 0 };
 
     /** @brief Byte offset of the light block inside one draw's uniform buffer (material starts at 0). */
-    [[nodiscard]] VkDeviceSize lightsOffset() const noexcept
+    VkDeviceSize lightsOffset() const noexcept
     {
         return detail::alignedUp(sizeof(vn::graphics::VineMaterialBlock), uniform_alignment);
     }
 
     /** @brief Byte offset of the draw block inside one draw's uniform buffer. */
-    [[nodiscard]] VkDeviceSize drawOffset() const noexcept
+    VkDeviceSize drawOffset() const noexcept
     {
         return detail::alignedUp(lightsOffset() + sizeof(vn::graphics::VineLightsBlock), uniform_alignment);
     }
 
     /** @brief Byte offset of the shadow block inside one draw's uniform buffer. */
-    [[nodiscard]] VkDeviceSize shadowOffset() const noexcept
+    VkDeviceSize shadowOffset() const noexcept
     {
         return detail::alignedUp(drawOffset() + sizeof(vn::graphics::VineDrawBlock), uniform_alignment);
     }
 
     /** @brief Size of one draw's uniform buffer: material, lights, draw and the shadow block. */
-    [[nodiscard]] VkDeviceSize uniformSize() const noexcept
+    VkDeviceSize uniformSize() const noexcept
     {
         return shadowOffset() + sizeof(vn::graphics::VineShadowBlock);
     }
@@ -353,7 +353,7 @@ struct FrameScratch::Impl {
     }
 
     /** @brief Bytes one draw's slice occupies: the four blocks, padded so the next slice stays aligned. */
-    [[nodiscard]] VkDeviceSize sliceSize() const noexcept
+    VkDeviceSize sliceSize() const noexcept
     {
         return detail::alignedUp(uniformSize(), uniform_alignment);
     }
@@ -465,7 +465,7 @@ struct FrameScratch::Impl {
 
     /** @brief The key a set is cached under (see SetKey). */
     template <std::size_t N>
-    [[nodiscard]] static SetKey keyOf(const bool                                 fullscreen,
+    static SetKey keyOf(const bool                                 fullscreen,
                                       const std::array<VkDescriptorImageInfo, N>& slots,
                                       const VkImageView                            shadow,
                                       const VkSampler                              shadow_sampler) noexcept

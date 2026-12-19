@@ -90,13 +90,13 @@ class FramePump {
         ~Build();
 
         /** @brief Answers whether this build OWNS the interval; false means the entry was refused. */
-        [[nodiscard]] explicit operator bool() const noexcept
+        explicit operator bool() const noexcept
         {
             return pump_ != nullptr;
         }
 
         /** @brief Gets why the entry was refused (#None when this build owns the interval). */
-        [[nodiscard]] Refusal refusal() const noexcept
+        Refusal refusal() const noexcept
         {
             return pump_ != nullptr ? Refusal::None : refusal_;
         }
@@ -105,7 +105,7 @@ class FramePump {
          *
          * @pre `*this` - a refused build names no value (call it only where the guard is true).
          */
-        [[nodiscard]] EngineFrame& frame() const noexcept;
+        EngineFrame& frame() const noexcept;
 
       private:
         friend class FramePump;
@@ -172,13 +172,13 @@ class FramePump {
      *
      * @return The current frame value.
      */
-    [[nodiscard]] EngineFrame& currentFrame() noexcept;
+    EngineFrame& currentFrame() noexcept;
 
     /** @brief Gets the frame value the last compile filled (see currentFrame).
      *
      * @return The current frame value.
      */
-    [[nodiscard]] const EngineFrame& currentFrame() const noexcept;
+    const EngineFrame& currentFrame() const noexcept;
 
     /** @brief Hands the engine half over (threaded), or runs it here (inline).
      *
@@ -198,7 +198,7 @@ class FramePump {
     bool wait(std::uint64_t number, std::chrono::milliseconds timeout);
 
     /** @brief Gets the id of the last frame this pump handed out (0 before the first one). */
-    [[nodiscard]] std::uint64_t lastNumber() const noexcept;
+    std::uint64_t lastNumber() const noexcept;
 
     /** @brief Gets whether a job handed over now runs on the engine thread (false: it runs on the caller's).
      *
@@ -210,7 +210,7 @@ class FramePump {
      *
      * @return true when the thread exists and no stop was asked for.
      */
-    [[nodiscard]] bool threaded() const noexcept;
+    bool threaded() const noexcept;
 
     /**
      * @brief Answers whether the CALLING thread is the engine thread (false inline, and false on every other thread).
@@ -222,7 +222,7 @@ class FramePump {
      *
      * @return true when the frame thread is the caller.
      */
-    [[nodiscard]] bool onEngineThread() const noexcept;
+    bool onEngineThread() const noexcept;
 
     /**
      * @brief Answers whether a frame or a prepare is being BUILT or ANSWERED: the interval the session's shape is fixed in.
@@ -240,7 +240,7 @@ class FramePump {
      *
      * @return true while a build or an answer is outstanding.
      */
-    [[nodiscard]] bool recording() const;
+    bool recording() const;
 
     /**
      * @brief Takes the gate a SHAPE CHANGE holds while it decides and applies (see recording).
@@ -296,7 +296,7 @@ class FramePump {
     void publishAnswer(std::uint64_t number, PresentOutcome outcome, FrameResult result, std::span<const PassCost> pass_costs);
 
     /** @brief Gets the last answered frame's whole answer. */
-    [[nodiscard]] FrameResult result() const;
+    FrameResult result() const;
 
     /** @brief Gets the last answered frame's per-pass cost, in slot order (empty before the first answer).
      *
@@ -306,10 +306,10 @@ class FramePump {
      *
      * @return The answered frame's costs (see detail::PassCost).
      */
-    [[nodiscard]] std::vector<PassCost> answeredPassCosts() const;
+    std::vector<PassCost> answeredPassCosts() const;
 
     /** @brief Gets the last answered frame's outcome word (`frame << 8 | outcome`). */
-    [[nodiscard]] std::uint64_t packedPresent() const noexcept;
+    std::uint64_t packedPresent() const noexcept;
 
     /** @brief Stops the thread and joins it (idempotent; the pump becomes inline).
      *

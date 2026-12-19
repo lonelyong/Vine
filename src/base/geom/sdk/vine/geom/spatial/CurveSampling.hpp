@@ -134,7 +134,7 @@ class CurveSampler {
      *
      * @return The points and their parameters; empty before the first successful run and after a failure.
      */
-    [[nodiscard]] const CurvePolyline<T>& polyline() const noexcept
+    const CurvePolyline<T>& polyline() const noexcept
     {
         return result_;
     }
@@ -144,7 +144,7 @@ class CurveSampler {
      *
      * @return The point count; 0 before the first successful run and after a failure.
      */
-    [[nodiscard]] std::size_t pointCount() const noexcept
+    std::size_t pointCount() const noexcept
     {
         return result_.points.size();
     }
@@ -168,7 +168,7 @@ class CurveSampler {
      *
      * @return The bound curve.
      */
-    [[nodiscard]] const Curve<T>& curveRef() const noexcept
+    const Curve<T>& curveRef() const noexcept
     {
         return *curve_;
     }
@@ -178,7 +178,7 @@ class CurveSampler {
      *
      * @return The result buffer.
      */
-    [[nodiscard]] CurvePolyline<T>& resultBuffer() noexcept
+    CurvePolyline<T>& resultBuffer() noexcept
     {
         return result_;
     }
@@ -234,7 +234,7 @@ class UniformParameterSampler final : public CurveSampler<T> {
      *
      * @return The configured chord count.
      */
-    [[nodiscard]] int segments() const noexcept
+    int segments() const noexcept
     {
         return segments_;
     }
@@ -308,7 +308,7 @@ class UniformLengthSampler final : public CurveSampler<T> {
      *
      * @return The configured chord length.
      */
-    [[nodiscard]] T step() const noexcept
+    T step() const noexcept
     {
         return step_;
     }
@@ -318,7 +318,7 @@ class UniformLengthSampler final : public CurveSampler<T> {
      *
      * @return The configured tolerance; 0 means `EPS<T>()`.
      */
-    [[nodiscard]] T tolerance() const noexcept
+    T tolerance() const noexcept
     {
         return tolerance_;
     }
@@ -328,7 +328,7 @@ class UniformLengthSampler final : public CurveSampler<T> {
      *
      * @return The configured maximum point count.
      */
-    [[nodiscard]] int maxPoints() const noexcept
+    int maxPoints() const noexcept
     {
         return max_points_;
     }
@@ -399,7 +399,7 @@ class MaxDeflectionSampler final : public CurveSampler<T> {
      *
      * @return The configured deviation.
      */
-    [[nodiscard]] T deviation() const noexcept
+    T deviation() const noexcept
     {
         return deviation_;
     }
@@ -409,7 +409,7 @@ class MaxDeflectionSampler final : public CurveSampler<T> {
      *
      * @return The configured maximum point count.
      */
-    [[nodiscard]] int maxPoints() const noexcept
+    int maxPoints() const noexcept
     {
         return max_points_;
     }

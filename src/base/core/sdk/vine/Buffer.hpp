@@ -99,7 +99,7 @@ class Buffer {
      *
      * @return Number of elements.
      */
-    [[nodiscard]] size_type size() const noexcept
+    size_type size() const noexcept
     {
         return data_.size();
     }
@@ -109,7 +109,7 @@ class Buffer {
      *
      * @return true when the count is 0.
      */
-    [[nodiscard]] bool empty() const noexcept
+    bool empty() const noexcept
     {
         return data_.empty();
     }
@@ -123,7 +123,7 @@ class Buffer {
      *
      * @return Pointer to the first element, or null when empty.
      */
-    [[nodiscard]] const T* data() const noexcept
+    const T* data() const noexcept
     {
         return data_.data();
     }
@@ -134,7 +134,7 @@ class Buffer {
      * @param index Element index; must be below `size()`.
      * @return The element.
      */
-    [[nodiscard]] const T& operator[](size_type index) const noexcept
+    const T& operator[](size_type index) const noexcept
     {
         return data_[index];
     }
@@ -148,7 +148,7 @@ class Buffer {
      *
      * @return View over every element.
      */
-    [[nodiscard]] std::span<const T> view() const noexcept
+    std::span<const T> view() const noexcept
     {
         return std::span<const T>(data_.data(), data_.size());
     }
@@ -162,7 +162,7 @@ class Buffer {
      *
      * @return The elements as raw bytes.
      */
-    [[nodiscard]] std::span<const std::byte> bytes() const noexcept
+    std::span<const std::byte> bytes() const noexcept
     {
         static_assert(std::is_trivially_copyable_v<T>, "Buffer::bytes() reinterprets the elements; a non-trivial type has no byte view");
 
@@ -188,7 +188,7 @@ class Buffer {
      *
      * @return Monotonic revision counter (starts at 0).
      */
-    [[nodiscard]] std::uint64_t revision() const noexcept
+    std::uint64_t revision() const noexcept
     {
         return revision_.load(std::memory_order_acquire);
     }
@@ -250,7 +250,7 @@ class Buffer {
          *
          * @return Pointer to the first element, or null when empty.
          */
-        [[nodiscard]] T* data() noexcept
+        T* data() noexcept
         {
             return buffer_.data_.data();
         }
@@ -260,7 +260,7 @@ class Buffer {
          *
          * @return View over every element.
          */
-        [[nodiscard]] std::span<T> view() noexcept
+        std::span<T> view() noexcept
         {
             return std::span<T>(buffer_.data_.data(), buffer_.data_.size());
         }
@@ -271,7 +271,7 @@ class Buffer {
          * @param index Element index; must be below `size()`.
          * @return The element.
          */
-        [[nodiscard]] T& operator[](size_type index) noexcept
+        T& operator[](size_type index) noexcept
         {
             return buffer_.data_[index];
         }
@@ -281,7 +281,7 @@ class Buffer {
          *
          * @return Number of elements.
          */
-        [[nodiscard]] size_type size() const noexcept
+        size_type size() const noexcept
         {
             return buffer_.data_.size();
         }
@@ -342,7 +342,7 @@ class Buffer {
      *
      * @return The writer; the change is announced when it goes out of scope.
      */
-    [[nodiscard]] Edit edit() noexcept
+    Edit edit() noexcept
     {
         return Edit(*this);
     }
@@ -429,7 +429,7 @@ struct BufferSlice {
      * @param count       Elements the segment states, or 0 for the rest.
      * @return Elements readable from @p first (0 when @p first is at or past the end).
      */
-    [[nodiscard]] static std::size_t resolvedLength(std::size_t buffer_size, std::size_t first, std::size_t count) noexcept
+    static std::size_t resolvedLength(std::size_t buffer_size, std::size_t first, std::size_t count) noexcept
     {
         const std::size_t begin     = first > buffer_size ? buffer_size : first;
         const std::size_t available = buffer_size - begin;
@@ -442,7 +442,7 @@ struct BufferSlice {
      * @param buffer Buffer to read, or null for an empty segment.
      * @return The segment.
      */
-    [[nodiscard]] static BufferSlice whole(sptr<const Buffer<Element>> buffer)
+    static BufferSlice whole(sptr<const Buffer<Element>> buffer)
     {
         BufferSlice out;
         out.values = std::move(buffer);
@@ -460,7 +460,7 @@ struct BufferSlice {
      * @param count  Elements the segment covers, or 0 for the rest of @p buffer from @p first.
      * @return The segment.
      */
-    [[nodiscard]] static BufferSlice slice(sptr<const Buffer<Element>> buffer, std::size_t first, std::size_t count)
+    static BufferSlice slice(sptr<const Buffer<Element>> buffer, std::size_t first, std::size_t count)
     {
         BufferSlice out;
         out.values = std::move(buffer);
@@ -469,27 +469,43 @@ struct BufferSlice {
         return out;
     }
 
-    /** @brief Returns the buffer's element count (0 when the segment holds nothing). */
-    [[nodiscard]] std::size_t bufferSize() const noexcept
+    /**
+     * @brief Returns the buffer's element count (0 when the segment holds nothing).
+     *
+     * @return The buffer's element count (0 when the segment holds nothing).
+     */
+    std::size_t bufferSize() const noexcept
     {
         return values != nullptr ? values->size() : 0u;
     }
 
-    /** @brief Returns the first element this segment reads, clamped to the buffer's current end. */
-    [[nodiscard]] std::size_t begin() const noexcept
+    /**
+     * @brief Returns the first element this segment reads, clamped to the buffer's current end.
+     *
+     * @return The first element this segment reads, clamped to the buffer's current end.
+     */
+    std::size_t begin() const noexcept
     {
         const std::size_t size = bufferSize();
         return first > size ? size : first;
     }
 
-    /** @brief Returns how many elements this segment covers (see resolvedLength). */
-    [[nodiscard]] std::size_t size() const noexcept
+    /**
+     * @brief Returns how many elements this segment covers (see resolvedLength).
+     *
+     * @return The number of elements this segment covers (see resolvedLength).
+     */
+    std::size_t size() const noexcept
     {
         return resolvedLength(bufferSize(), first, count);
     }
 
-    /** @brief Returns whether the segment covers no elements (a null buffer counts as empty). */
-    [[nodiscard]] bool empty() const noexcept
+    /**
+     * @brief Returns whether the segment covers no elements (a null buffer counts as empty).
+     *
+     * @return True when the segment covers no elements (a null buffer counts as empty).
+     */
+    bool empty() const noexcept
     {
         return size() == 0u;
     }
@@ -504,7 +520,7 @@ struct BufferSlice {
      * @param other Segment to compare against.
      * @return true when both name the same buffer and the same first/count.
      */
-    [[nodiscard]] bool operator==(const BufferSlice& other) const noexcept
+    bool operator==(const BufferSlice& other) const noexcept
     {
         return values == other.values && first == other.first && count == other.count;
     }
@@ -515,7 +531,7 @@ struct BufferSlice {
      * @param other Segment to compare against.
      * @return true when the buffer, first or count differs.
      */
-    [[nodiscard]] bool operator!=(const BufferSlice& other) const noexcept
+    bool operator!=(const BufferSlice& other) const noexcept
     {
         return !(*this == other);
     }
@@ -526,7 +542,7 @@ struct BufferSlice {
      * @return The segment's elements, empty when it holds none. It is a view over the buffer, so it
      *         must not outlive it.
      */
-    [[nodiscard]] std::span<const Element> span() const
+    std::span<const Element> span() const
     {
         if (values == nullptr) {
             return {};

@@ -159,7 +159,6 @@ class SharedTaskAwaiter : public WaiterLink<SharedTaskAwaiter<T>> {
      *
      * @return true when the result is available without suspending.
      */
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         std::lock_guard<std::mutex> lock(state_->mutex);
@@ -294,7 +293,6 @@ class SharedTask {
      * @return true once the cached outcome is available to value() (and to co_await); false
      *         before completion and for an empty task.
      */
-    [[nodiscard]]
     bool isCompleted() const noexcept
     {
         if (!state_) {
@@ -309,7 +307,6 @@ class SharedTask {
      *
      * @return true if the SharedTask was created from a source task.
      */
-    [[nodiscard]]
     explicit operator bool() const noexcept
     {
         return static_cast<bool>(state_);
@@ -332,7 +329,6 @@ class SharedTask {
      * @return The shared result (const reference), valid as long as a SharedTask for this
      *         computation is alive.
      */
-    [[nodiscard]]
     decltype(auto) value() const requires(!std::is_void_v<T>)
     {
         if (!state_) {
@@ -359,7 +355,6 @@ class SharedTask {
      *
      * @return An awaiter yielding the cached result.
      */
-    [[nodiscard]]
     detail::SharedTaskAwaiter<T> operator co_await() const
     {
         if (!state_) {

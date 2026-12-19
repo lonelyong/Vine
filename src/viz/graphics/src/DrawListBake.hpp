@@ -60,7 +60,7 @@ struct ResolvedDraw {
     std::uint32_t      instance_count{ 0 };                  ///< 0 for a plain draw (see DrawItem).
     bool               drawn{ true };
 
-    [[nodiscard]] bool operator==(const ResolvedDraw& other) const = default;
+    bool operator==(const ResolvedDraw& other) const = default;
 };
 
 /**
@@ -126,7 +126,7 @@ struct ResolvedRow {
      * @param other The value to compare against.
      * @return true when every field is equal.
      */
-    [[nodiscard]] bool operator==(const ResolvedRow& other) const = default;
+    bool operator==(const ResolvedRow& other) const = default;
 };
 
 /**
@@ -147,7 +147,7 @@ struct RowLinks {
     std::uint32_t end{ 0 };         ///< One past this row's subtree: the index a walk continues at after it.
     std::uint32_t child_count{ 0 }; ///< How many child rows this row has (an invisible child states none).
 
-    [[nodiscard]] bool operator==(const RowLinks& other) const = default;
+    bool operator==(const RowLinks& other) const = default;
 };
 
 /**
@@ -185,7 +185,7 @@ struct RowOwn {
         /// two placements can fold to the same box.
         ViewPlacementPtr placement{};
 
-        [[nodiscard]] bool operator==(const Fold& other) const = default;
+        bool operator==(const Fold& other) const = default;
     };
 
     /**
@@ -223,13 +223,13 @@ struct RowOwn {
         /// ONE entry per primitive, resolved at read time (see ResolvedDraw): what the select emits, with no arithmetic.
         std::vector<ResolvedDraw> draws{};
 
-        [[nodiscard]] bool operator==(const Body& other) const = default;
+        bool operator==(const Body& other) const = default;
     };
 
     Fold fold{};
     Body body{};
 
-    [[nodiscard]] bool operator==(const RowOwn& other) const = default;
+    bool operator==(const RowOwn& other) const = default;
 };
 
 /**
@@ -535,7 +535,7 @@ struct Selection {
  * @return The commands, in draw order, and whether the viewport took part (see Selection).
  */
 template <class RowAt>
-[[nodiscard]] Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frustum, const View& view)
+Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frustum, const View& view)
 {
     // The rows are in walk order, so the rows currently being resolved form the ancestor chain, deepest last. A row
     // whose placement was resolved for THIS view hands its world down; every other row is already placed by the fold.

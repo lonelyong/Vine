@@ -38,7 +38,7 @@ VN_GEOM_DETAIL_NS_BEGIN
  * @tparam Function Callable answering a scalar from a parameter.
  */
 template <typename C, typename Function>
-[[nodiscard]] std::optional<CurveScalar<C>> narrowCrossing(const C& curve, Function&& value, CurveScalar<C> previous,
+std::optional<CurveScalar<C>> narrowCrossing(const C& curve, Function&& value, CurveScalar<C> previous,
                                                            CurveScalar<C> current, CurveScalar<C> value_tolerance,
                                                            CurveScalar<C> fallback_tolerance)
 {

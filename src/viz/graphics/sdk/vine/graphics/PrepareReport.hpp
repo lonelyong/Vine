@@ -68,7 +68,7 @@ struct VN_GRAPHICS_API PrepareReport {
      *
      * @return true when @ref outcome is #Outcome::Prepared.
      */
-    [[nodiscard]] bool prepared() const noexcept
+    bool prepared() const noexcept
     {
         return outcome == Outcome::Prepared;
     }
@@ -77,7 +77,7 @@ struct VN_GRAPHICS_API PrepareReport {
      *
      * @return true when a backend prepared the frame.
      */
-    [[nodiscard]] explicit operator bool() const noexcept
+    explicit operator bool() const noexcept
     {
         return prepared();
     }

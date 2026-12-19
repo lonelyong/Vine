@@ -75,11 +75,19 @@ class VN_GRAPHICS_API ShaderProgramDescription final {
     /** @brief Destroys the description; the weak monitor block outlives it until the last weak handle drops. */
     ~ShaderProgramDescription();
 
-    /** @brief Gets the program identity. */
-    [[nodiscard]] ProgramId id() const noexcept;
+    /**
+     * @brief Gets the program identity.
+     *
+     * @return The program identity.
+     */
+    ProgramId id() const noexcept;
 
-    /** @brief Gets the revision the text was read at. */
-    [[nodiscard]] std::uint64_t revision() const noexcept;
+    /**
+     * @brief Gets the revision the text was read at.
+     *
+     * @return The revision the text was read at.
+     */
+    std::uint64_t revision() const noexcept;
 
     /**
      * @brief Gets this value's identity: the program's id and the revision the text was read at.
@@ -91,13 +99,21 @@ class VN_GRAPHICS_API ShaderProgramDescription final {
      *
      * @return The ref the value was built for.
      */
-    [[nodiscard]] ContentRef ref() const noexcept;
+    ContentRef ref() const noexcept;
 
-    /** @brief Gets the program name at that revision (diagnostics only). */
-    [[nodiscard]] const String& name() const noexcept;
+    /**
+     * @brief Gets the program name at that revision (diagnostics only).
+     *
+     * @return The program name at that revision (diagnostics only).
+     */
+    const String& name() const noexcept;
 
-    /** @brief Gets the stages, in addition order. */
-    [[nodiscard]] std::span<const ShaderStage> stages() const noexcept;
+    /**
+     * @brief Gets the stages, in addition order.
+     *
+     * @return The stages, in addition order.
+     */
+    std::span<const ShaderStage> stages() const noexcept;
 
   private:
     ProgramId                id_;
@@ -138,7 +154,7 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
      *
      * @return The program id; never null for a constructed program.
      */
-    [[nodiscard]] ProgramId id() const noexcept;
+    ProgramId id() const noexcept;
 
     /** @brief Gets the program name.
      *
@@ -230,7 +246,7 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
      *
      * @return The cached description for the current revision.
      */
-    [[nodiscard]] ShaderProgramDescriptionPtr description() const;
+    ShaderProgramDescriptionPtr description() const;
 
     /**
      * @brief Gets the text this program already published, WITHOUT building one - null when the revision moved since
@@ -245,7 +261,7 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
      *
      * @return The value built for the current revision, or null when the revision moved since it was built.
      */
-    [[nodiscard]] ShaderProgramDescriptionPtr cachedDescription() const noexcept;
+    ShaderProgramDescriptionPtr cachedDescription() const noexcept;
 
   private:
     ProgramId                id_;

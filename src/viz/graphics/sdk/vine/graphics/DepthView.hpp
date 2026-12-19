@@ -47,7 +47,7 @@ class VN_GRAPHICS_API DepthView {
      *
      * @return true when a target is named.
      */
-    [[nodiscard]] bool isValid() const noexcept
+    bool isValid() const noexcept
     {
         return target_ != nullptr;
     }
@@ -56,13 +56,17 @@ class VN_GRAPHICS_API DepthView {
      *
      * @return The target, or null when this view names nothing.
      */
-    [[nodiscard]] rptr<RenderTarget> target() const noexcept
+    rptr<RenderTarget> target() const noexcept
     {
         return target_.get();
     }
 
-    /** @brief Gets which layer of the depth image this view names (0 = the whole image). */
-    [[nodiscard]] int layer() const noexcept
+    /**
+     * @brief Gets which layer of the depth image this view names (0 = the whole image).
+     *
+     * @return Which layer of the depth image this view names (0 = the whole image).
+     */
+    int layer() const noexcept
     {
         return layer_;
     }
@@ -79,7 +83,7 @@ class VN_GRAPHICS_API DepthView {
  * @param layer  Layer index (0 = the whole image; see DepthView).
  * @return The view.
  */
-[[nodiscard]] inline DepthView depthViewOf(sptr<RenderTarget> target, int layer = 0)
+inline DepthView depthViewOf(sptr<RenderTarget> target, int layer = 0)
 {
     return DepthView(std::move(target), layer);
 }

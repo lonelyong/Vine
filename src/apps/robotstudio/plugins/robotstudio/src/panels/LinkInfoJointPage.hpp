@@ -87,7 +87,7 @@ class LinkInfoJointPage {
         bool acceleration{ false };
 
         /// Whether any group would be stated.
-        [[nodiscard]] bool any() const noexcept
+        bool any() const noexcept
         {
             return axis || offset || rotation || lower || upper || velocity || acceleration;
         }
@@ -130,22 +130,22 @@ class LinkInfoJointPage {
     void clear();
 
     /// The joint the fields state; null when there is none.
-    [[nodiscard]] const vn::robotics::workcell::Joint* joint() const noexcept
+    const vn::robotics::workcell::Joint* joint() const noexcept
     {
         return joint_;
     }
 
     /// Whether the fields may install an edit (a scene, a multi-degree-of-freedom joint and no joint state no).
-    [[nodiscard]] bool isEditable() const noexcept
+    bool isEditable() const noexcept
     {
         return editable_;
     }
 
     /// The fields as a complete spec, the limits converted back into the model's unit.
-    [[nodiscard]] robotstudio::kit::JointSpec spec() const;
+    robotstudio::kit::JointSpec spec() const;
 
     /// Which groups the fields state that the definition does not.
-    [[nodiscard]] Delta delta() const;
+    Delta delta() const;
 
     /**
      * @brief The disabled choice one caption names.
@@ -153,7 +153,7 @@ class LinkInfoJointPage {
      * @param caption The English source caption (`"Type"`, `"Parent link"`).
      * @return The field, or null when no choice row carries that caption.
      */
-    [[nodiscard]] const QComboBox* choice(const char* caption) const;
+    const QComboBox* choice(const char* caption) const;
 
     /**
      * @brief The value one caption's choice states.
@@ -161,7 +161,7 @@ class LinkInfoJointPage {
      * @param caption The English source caption.
      * @return The entry's text; empty when no choice row carries that caption.
      */
-    [[nodiscard]] QString choiceText(const char* caption) const;
+    QString choiceText(const char* caption) const;
 
     /**
      * @brief Whether one caption's choice is shown right now.
@@ -169,7 +169,7 @@ class LinkInfoJointPage {
      * @param caption The English source caption.
      * @return true when the choice row is shown.
      */
-    [[nodiscard]] bool choiceVisible(const char* caption) const;
+    bool choiceVisible(const char* caption) const;
 
     /**
      * @brief Puts the travel limits into the fields without committing them.
@@ -218,7 +218,7 @@ class LinkInfoJointPage {
     };
 
     /// Reads which fields hold a draft against the baseline they were filled from, in the unit they will be stated in.
-    [[nodiscard]] Draft draft(const UnitSpec& units) const;
+    Draft draft(const UnitSpec& units) const;
 
     /// Enables the fields the subject allows and states their unit, precision and suffixes.
     void stateEnablement();
@@ -235,10 +235,10 @@ class LinkInfoJointPage {
      * @param index 0, 1 or 2.
      * @return The field; the three are fixed by the .ui file, so any valid index names one.
      */
-    [[nodiscard]] QDoubleSpinBox* axisAt(int index) const;
+    QDoubleSpinBox* axisAt(int index) const;
 
     /// The axis the three fields state.
-    [[nodiscard]] vn::math::Vec3d typedAxis() const;
+    vn::math::Vec3d typedAxis() const;
 
   private:
     /// The widgets the panel handed over; borrowed, owned by the panel's widget tree.

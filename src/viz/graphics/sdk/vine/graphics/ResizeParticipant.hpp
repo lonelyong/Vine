@@ -48,26 +48,42 @@ class VN_GRAPHICS_API ResizeParticipant {
      */
     void resize(int width, int height, double pixel_ratio);
 
-    /** @brief Gets the recorded width in logical pixels (0 before anything was announced). */
-    [[nodiscard]] int width() const noexcept
+    /**
+     * @brief Gets the recorded width in logical pixels (0 before anything was announced).
+     *
+     * @return The recorded width in logical pixels (0 before anything was announced).
+     */
+    int width() const noexcept
     {
         return width_;
     }
 
-    /** @brief Gets the recorded height in logical pixels (0 before anything was announced). */
-    [[nodiscard]] int height() const noexcept
+    /**
+     * @brief Gets the recorded height in logical pixels (0 before anything was announced).
+     *
+     * @return The recorded height in logical pixels (0 before anything was announced).
+     */
+    int height() const noexcept
     {
         return height_;
     }
 
-    /** @brief Gets the recorded device pixel ratio (1.0 before anything was announced). */
-    [[nodiscard]] double pixelRatio() const noexcept
+    /**
+     * @brief Gets the recorded device pixel ratio (1.0 before anything was announced).
+     *
+     * @return The recorded device pixel ratio (1.0 before anything was announced).
+     */
+    double pixelRatio() const noexcept
     {
         return pixel_ratio_;
     }
 
-    /** @brief Gets whether a usable size has been announced. */
-    [[nodiscard]] bool hasSize() const noexcept
+    /**
+     * @brief Gets whether a usable size has been announced.
+     *
+     * @return True when a usable size has been announced.
+     */
+    bool hasSize() const noexcept
     {
         return width_ > 0 && height_ > 0;
     }

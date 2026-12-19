@@ -84,7 +84,7 @@ struct AttachmentPolicy {
      *
      * @return A policy that clears depth and keeps the colour.
      */
-    [[nodiscard]] static AttachmentPolicy depthOnly() noexcept
+    static AttachmentPolicy depthOnly() noexcept
     {
         AttachmentPolicy policy;
         policy.clear_color = false;
@@ -103,7 +103,7 @@ struct AttachmentPolicy {
      * @param in_color What attachment 0 is cleared to, or unset for the module's default (see defaultClearColor).
      * @return A policy that clears colour and keeps the depth.
      */
-    [[nodiscard]] static AttachmentPolicy colorOnly(const Colorf& in_color = defaultClearColor()) noexcept
+    static AttachmentPolicy colorOnly(const Colorf& in_color = defaultClearColor()) noexcept
     {
         AttachmentPolicy policy;
         policy.clear_depth = false;
@@ -122,7 +122,7 @@ struct AttachmentPolicy {
      *
      * @return A policy with both dimensions off and no per-attachment op.
      */
-    [[nodiscard]] static AttachmentPolicy drawOver() noexcept
+    static AttachmentPolicy drawOver() noexcept
     {
         AttachmentPolicy policy;
         policy.clear_color = false;
@@ -146,7 +146,7 @@ struct AttachmentPolicy {
      *
      * @return The linear grey (0.0331, 0.0331, 0.0331, 1.0).
      */
-    [[nodiscard]] static const Colorf& defaultClearColor() noexcept
+    static const Colorf& defaultClearColor() noexcept
     {
         static const Colorf grey = Color(51, 51, 51, 255).toLinear();
         return grey;
@@ -165,7 +165,7 @@ struct AttachmentPolicy {
      *
      * @return true when either dimension clears, or a per-attachment op is stated.
      */
-    [[nodiscard]] bool statesAnything() const noexcept
+    bool statesAnything() const noexcept
     {
         return clear_color || clear_depth || !color_ops.empty() || depth_op.has_value();
     }
