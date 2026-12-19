@@ -1,7 +1,7 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/geom/spatial/Aabb.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "CameraManipulator.hpp"
 
@@ -61,7 +61,7 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      * @param scene  Optional scene used for ray picking, anchor fallback and fitToScreen(). May be null
      *               (no picking / scene centre).
      */
-    explicit OrbitCameraManipulator(raw_ptr<Camera> camera, raw_ptr<Scene> scene = nullptr);
+    explicit OrbitCameraManipulator(rptr<Camera> camera, rptr<Scene> scene = nullptr);
 
     /** @brief Destroys the manipulator. */
     ~OrbitCameraManipulator() override;
@@ -258,10 +258,10 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      *
      * @param scene Scene, or null to disable scene features.
      */
-    void setScene(raw_ptr<Scene> scene);
+    void setScene(rptr<Scene> scene);
 
     /** @brief Gets the bound scene (may be null). */
-    raw_ptr<Scene> scene() const;
+    rptr<Scene> scene() const;
 
     /** @brief Ray-picks the scene under a screen point.
      *
@@ -421,7 +421,7 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
 
   private:
     /// The scene ray picking, anchor fallback and fitToScreen() read; BORROWED, and null when the host gave none.
-    raw_ptr<Scene> scene_ = nullptr;
+    rptr<Scene> scene_ = nullptr;
 
     Vec3d  center_{ 0.0, 0.0, 0.0 };
     double distance_ = 10.0;

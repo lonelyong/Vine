@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
@@ -6,7 +6,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "BackendAbi.hpp"
 #include "Diagnostics.hpp"
@@ -112,7 +112,7 @@ class VN_GRAPHICS_API RenderBackendFactory {
      * @param desc How the device reaches the display (see DeviceDesc).
      * @return Newly created backend; the caller owns the returned reference.
      */
-    virtual vn::intrusive_ptr<RenderBackend> create(const DeviceDesc& desc = {}) = 0;
+    virtual vn::sptr<RenderBackend> create(const DeviceDesc& desc = {}) = 0;
 };
 
 /**
@@ -153,7 +153,7 @@ class VN_GRAPHICS_API RenderBackendRegistry {
     /** @brief Read-only snapshot of a registered backend factory. */
     struct Entry {
         RenderBackendInfo             info;    // Backend metadata (name, description, ...).
-        raw_ptr<RenderBackendFactory> factory; // Registered factory (not owned by the registry).
+        rptr<RenderBackendFactory> factory; // Registered factory (not owned by the registry).
     };
 
     /** @brief Gets the process-wide registry singleton. */
@@ -181,7 +181,7 @@ class VN_GRAPHICS_API RenderBackendRegistry {
      * @param abi     The module's handshake, i.e. `vineRenderBackendAbi()` from the module being registered.
      * @return Ok when the factory now owns its name; otherwise why it was refused (see BackendRegistrationResult).
      */
-    [[nodiscard]] BackendRegistrationResult registerFactory(raw_ptr<RenderBackendFactory> factory, const RenderBackendAbi* abi);
+    [[nodiscard]] BackendRegistrationResult registerFactory(rptr<RenderBackendFactory> factory, const RenderBackendAbi* abi);
 
     /** @brief Registers a factory that states no SDK revision: REFUSED, and reported.
      *
@@ -197,7 +197,7 @@ class VN_GRAPHICS_API RenderBackendRegistry {
      * @param factory Factory to register; not read (the module cannot say what it was built against).
      * @return AbiMissing, always.
      */
-    [[nodiscard]] BackendRegistrationResult registerFactory(raw_ptr<RenderBackendFactory> factory);
+    [[nodiscard]] BackendRegistrationResult registerFactory(rptr<RenderBackendFactory> factory);
 
     /** @brief Creates a backend by name, told how its device presents.
      *
@@ -205,7 +205,7 @@ class VN_GRAPHICS_API RenderBackendRegistry {
      * @param desc How the device reaches the display (see DeviceDesc).
      * @return New backend, or null when no factory with that name is registered.
      */
-    vn::intrusive_ptr<RenderBackend> create(const String& name, const DeviceDesc& desc = {}) const;
+    vn::sptr<RenderBackend> create(const String& name, const DeviceDesc& desc = {}) const;
 
     /** @brief Gets the names of all registered backends. */
     std::vector<String> names() const;

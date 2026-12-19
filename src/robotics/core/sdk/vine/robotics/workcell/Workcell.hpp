@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
@@ -6,7 +6,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 
@@ -76,7 +76,7 @@ class VN_ROBOTICS_CORE_API Workcell final {
      *
      * @return The world frame.
      */
-    raw_ptr<kinematics::Frame> worldFrame() const
+    rptr<kinematics::Frame> worldFrame() const
     {
         return world_frame_.get();
     }
@@ -96,7 +96,7 @@ class VN_ROBOTICS_CORE_API Workcell final {
      *         (null object, already owned, duplicate name, a parent frame that
      *         belongs to another workcell, or would create a frame cycle).
      */
-    raw_ptr<SceneObject> addObject(std::unique_ptr<SceneObject> object, raw_ptr<kinematics::Frame> parent_frame = nullptr);
+    rptr<SceneObject> addObject(std::unique_ptr<SceneObject> object, rptr<kinematics::Frame> parent_frame = nullptr);
 
     /**
      * @brief Removes and destroys a scene object by name.
@@ -115,7 +115,7 @@ class VN_ROBOTICS_CORE_API Workcell final {
      * @param name The object name.
      * @return The object, or null when not found.
      */
-    raw_ptr<SceneObject> findObject(const String& name) const;
+    rptr<SceneObject> findObject(const String& name) const;
 
     /**
      * @brief Finds the scene object that owns the given frame.
@@ -124,14 +124,14 @@ class VN_ROBOTICS_CORE_API Workcell final {
      * @return The owning object, or null when the frame is the world frame or
      *         does not belong to this workcell.
      */
-    raw_ptr<SceneObject> findObject(raw_ptr<const kinematics::Frame> frame) const;
+    rptr<SceneObject> findObject(rptr<const kinematics::Frame> frame) const;
 
     /**
      * @brief Returns all owned scene objects (non-owning handles).
      *
      * @return The scene objects.
      */
-    std::vector<raw_ptr<SceneObject>> objects() const;
+    std::vector<rptr<SceneObject>> objects() const;
 
     /**
      * @brief Returns every object whose base frame hangs transitively from the
@@ -140,7 +140,7 @@ class VN_ROBOTICS_CORE_API Workcell final {
      * @param object The object to inspect.
      * @return The descendant objects.
      */
-    std::vector<raw_ptr<SceneObject>> descendantsOf(raw_ptr<const SceneObject> object) const;
+    std::vector<rptr<SceneObject>> descendantsOf(rptr<const SceneObject> object) const;
 
     /**
      * @brief Returns every frame of the workcell (world frame included), in
@@ -148,7 +148,7 @@ class VN_ROBOTICS_CORE_API Workcell final {
      *
      * @return The frames.
      */
-    std::vector<raw_ptr<kinematics::Frame>> allFrames() const;
+    std::vector<rptr<kinematics::Frame>> allFrames() const;
 
     /**
      * @brief Re-parents an object onto a new frame.
@@ -159,7 +159,7 @@ class VN_ROBOTICS_CORE_API Workcell final {
      * @return false on invalid arguments or when the frame belongs to the
      *         object itself / its descendants; true on success.
      */
-    bool changeObjectParent(raw_ptr<SceneObject> object, raw_ptr<kinematics::Frame> new_parent_frame);
+    bool changeObjectParent(rptr<SceneObject> object, rptr<kinematics::Frame> new_parent_frame);
 
     /**
      * @brief Renames an object, keeping names unique within the workcell.
@@ -168,7 +168,7 @@ class VN_ROBOTICS_CORE_API Workcell final {
      * @param new_name The new name; must be non-empty and unused.
      * @return true when the object was renamed.
      */
-    bool changeObjectName(raw_ptr<SceneObject> object, const String& new_name);
+    bool changeObjectName(rptr<SceneObject> object, const String& new_name);
 
   private:
     /**
@@ -183,7 +183,7 @@ class VN_ROBOTICS_CORE_API Workcell final {
      * @param frame The candidate parent frame.
      * @return true when the frame is a valid mount parent for object.
      */
-    bool isMountableOn(raw_ptr<const SceneObject> object, raw_ptr<const kinematics::Frame> frame) const;
+    bool isMountableOn(rptr<const SceneObject> object, rptr<const kinematics::Frame> frame) const;
 
   private:
     String                                    name_;

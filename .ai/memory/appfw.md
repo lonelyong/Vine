@@ -909,7 +909,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `CommandArguments::empty()` means "no token in this carrier" (a declared command always carries its canonical record,
   defaults included).
 - **Borrowed answers say so**: `DocumentManager`'s open-set views, `StartupProgress::current()`, the config tree's nodes
-  and `PluginLoadContext`'s host pointers are spelled `raw_ptr<T>`; a raw `T*` would read as a fifth ownership spelling.
+  and `PluginLoadContext`'s host pointers are spelled `rptr<T>`; a raw `T*` would read as a fifth ownership spelling.
   `DocumentTypeRegistration::create` / `DocumentOpenerRegistration::open` still return a raw pointer because ownership
   passes to the manager; converting them to `unique_ptr` is an API batch of its own.
 - **Contract-first cleanup**: the borrowed command entries no longer tolerate a null instance (the owning entry and the
@@ -945,7 +945,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   (the "call step() last" note is gone); `range()` changes bounds only.
 - **Concrete, not a base**: `ConfigManager`'s virtual destructor is gone - the class has no virtual member and no
   override point, and the class doc says it is composed, not derived from. `CommandExecutionContext::application()`
-  answers `raw_ptr<Application>`.
+  answers `rptr<Application>`.
 - `Plugin.hpp` gained the `40u` history entry. The `[drift-ok]` hatch went on the lines naming removed members
   (`EventBus::isShutDown()`, and - pre-existing, the gate had been red since 38u - `Command::effectiveRequirements()`
   and the 38u renames): the ABI history exists to name what no longer exists, which is exactly what the hatch is for.
@@ -979,7 +979,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   empty-String-for-optional rule stays).
 - **`Application::createUserIO()` answers `std::unique_ptr<UserIO>`**; `setupUserIO()` assigns it. The three leaves
   (base, CLI, GUI) answer `std::make_unique`.
-- **The raw_ptr rule, now stated**: an appfw public signature spells a borrowed object `raw_ptr` when it OUTLIVES THE
+- **The rptr rule, now stated**: an appfw public signature spells a borrowed object `rptr` when it OUTLIVES THE
   CALL or is an ANSWER (`EventBus`'s dispatcher, `CommandTarget` / `CommandAvailabilityContext`, `CommandManager`'s
   command entries and event arguments, `UserIO::setCommandManager()`, `OperationProgress`'s host,
   `ProgressHost::foregroundHost()`, `Plugin::configItems()`, `PluginManager::configItemsForPlugin()`). A call-scoped

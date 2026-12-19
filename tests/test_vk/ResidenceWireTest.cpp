@@ -49,7 +49,7 @@ namespace
 {
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -80,7 +80,7 @@ constexpr int kTargetSize = 32;
  * @param vertex_count How many vec3 positions the buffer holds; the first three are the triangle (the index span
  *                     reads those, so a bigger stream only makes the upload bigger - see the refused-build case).
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle(const std::size_t vertex_count = 3U)
+[[nodiscard]] sptr<Geometry> makeTriangle(const std::size_t vertex_count = 3U)
 {
     std::vector<float> positions((vertex_count < 3U ? 3U : vertex_count) * 3U, 0.0F);
     positions[0] = -0.75F;
@@ -94,13 +94,13 @@ constexpr int kTargetSize = 32;
     positions[8] = 0.5F;
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     vn::graphics::Primitive primitive;
     primitive.topology = Topology::Triangles;
     primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(
-        intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+        vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -110,9 +110,9 @@ constexpr int kTargetSize = 32;
 /**
  * @brief A 32x32 RGBA8 target (no depth: these cases are about streams, not about the depth policy).
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const char8_t* name)
+[[nodiscard]] sptr<RenderTarget> makeTarget(const char8_t* name)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(name));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(kTargetSize, kTargetSize);
@@ -135,7 +135,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief A program that ignores every block and writes red: the picture says "this frame drew" and nothing else.
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> redProgram()
+[[nodiscard]] sptr<ShaderProgram> redProgram()
 {
     constexpr const char8_t* kVertex = u8R"(
 #version 450
@@ -154,7 +154,7 @@ void main()
 }
 )";
 
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"residence_red");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertex), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(kFragment), String(u8"main") });
@@ -164,7 +164,7 @@ void main()
 /**
  * @brief One scene draw that NAMES its program (no default program, so the frame is self-contained).
  */
-[[nodiscard]] DrawPacket programDraw(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program)
+[[nodiscard]] DrawPacket programDraw(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -246,10 +246,10 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr) << "the registry hands out the vk backend this case is about";
 
-    const intrusive_ptr<RenderTarget>  target    = makeTarget(u8"residence_copy");
-    const intrusive_ptr<ShaderProgram> program   = redProgram();
-    const intrusive_ptr<Geometry>      warmup    = makeTriangle();
-    const intrusive_ptr<Geometry>      geometry  = makeTriangle();
+    const sptr<RenderTarget>  target    = makeTarget(u8"residence_copy");
+    const sptr<ShaderProgram> program   = redProgram();
+    const sptr<Geometry>      warmup    = makeTriangle();
+    const sptr<Geometry>      geometry  = makeTriangle();
 
     // THE RING, THE TARGET AND THE 1x1 STAND-IN ARE NOT THE GEOMETRY'S COST: a first drawing frame builds them, so the
     // frames this case measures pay for the geometry's two streams alone (F4's "at most two uploads" is about those).
@@ -267,7 +267,7 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     // FRAME ONE: the picture must be right although the cache holds no entry for the key - the frame was given a
     // temporary copy, not the other driver's half fill and not a wait for its frame.
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     expectRed(read.values, "the frame that met an Uploading key");
 
@@ -304,7 +304,7 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     // PUBLISHING NAMES THE BYTES THE COPIES ALREADY UPLOADED - it does not copy them again (see `ensureStream`). That the
     // published entry really is resident is what frame four proves: a USED key allocates nothing.
     EXPECT_EQ(device->memoryStats().used_bytes, before.used_bytes) << "publishing uploaded bytes that were already resident";
-    const ColorReadback published_read = backend->readColorImage(target.get(), 0);
+    const ColorReadback published_read = backend->readColorImage(target, 0);
     ASSERT_TRUE(published_read.ok());
     expectRed(published_read.values, "the frame that built the shared entry");
 
@@ -333,10 +333,10 @@ TEST(VkResidenceWireTest, TwoDriversFirstDrawingOneGeometryShareOneEntryAndAtMos
     RenderFrameExecutor* const second = device->createFrameDriver();
     ASSERT_NE(second, nullptr) << "the device handed out no second driver";
 
-    const intrusive_ptr<ShaderProgram> program  = redProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<RenderTarget>  target_a = makeTarget(u8"residence_race_a");
-    const intrusive_ptr<RenderTarget>  target_b = makeTarget(u8"residence_race_b");
+    const sptr<ShaderProgram> program  = redProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target_a = makeTarget(u8"residence_race_a");
+    const sptr<RenderTarget>  target_b = makeTarget(u8"residence_race_b");
 
     // THE TARGETS COME FIRST: a clear-only pass builds the attachments without drawing, so the drawing frames below
     // are the only frames that can build the geometry.
@@ -371,10 +371,10 @@ TEST(VkResidenceWireTest, TwoDriversFirstDrawingOneGeometryShareOneEntryAndAtMos
 
     // BOTH PICTURES ARE RIGHT: a copy and a shared entry are equally valid sources, and neither ever reads the other
     // driver's half fill (that would be a picture that is not red, or a validation fault).
-    const ColorReadback first_read = backend->readColorImage(target_a.get(), 0);
+    const ColorReadback first_read = backend->readColorImage(target_a, 0);
     ASSERT_TRUE(first_read.ok());
     expectRed(first_read.values, "the first driver");
-    const ColorReadback second_read = backend->readColorImage(target_b.get(), 0);
+    const ColorReadback second_read = backend->readColorImage(target_b, 0);
     ASSERT_TRUE(second_read.ok());
     expectRed(second_read.values, "the second driver");
 
@@ -414,19 +414,19 @@ TEST(VkResidenceWireTest, ARefusedBuildIsWithdrawnInsteadOfPublished)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<ShaderProgram> program = redProgram();
-    const intrusive_ptr<RenderTarget>  target  = makeTarget(u8"residence_refused");
+    const sptr<ShaderProgram> program = redProgram();
+    const sptr<RenderTarget>  target  = makeTarget(u8"residence_refused");
 
     // A GEOMETRY WHOSE STREAMS NEED A NEW POOL BLOCK: `vkAllocateMemory` runs when the pool creates a BLOCK, not when
     // it carves a slice, so the injected refusal has to ask for something the open host-visible block cannot hold
     // (the same lever `VkMemoryFailureTest` uses for a target). 20 MiB is above the pool's 16 MiB first fill.
     constexpr std::size_t         kBigVertexCount = (20U * 1024U * 1024U) / (3U * sizeof(float));
-    const intrusive_ptr<Geometry> big_geometry    = makeTriangle(kBigVertexCount);
+    const sptr<Geometry> big_geometry    = makeTriangle(kBigVertexCount);
 
     // THE RING, THE TARGET AND THE STAND-IN COME FIRST, so the refusal below is the geometry's own and nothing else.
     // THIS first geometry is HELD BY THE CASE (not a temporary): the assertion below counts the keys that are resident,
     // and a geometry the host no longer holds leaves residency at the frame's end (review 21's sweep).
-    const intrusive_ptr<Geometry> small = makeTriangle();
+    const sptr<Geometry> small = makeTriangle();
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(small, program)), nullptr);
     ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
 
@@ -471,9 +471,9 @@ TEST(VkResidenceWireTest, AReleasedGeometryIsForgottenSoTheNextFrameMayBuildItAg
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<ShaderProgram> program  = redProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(u8"residence_release");
+    const sptr<ShaderProgram> program  = redProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget(u8"residence_release");
     const vn::graphics::GeometryDescriptionPtr description = geometry->description();
 
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
@@ -492,7 +492,7 @@ TEST(VkResidenceWireTest, AReleasedGeometryIsForgottenSoTheNextFrameMayBuildItAg
     EXPECT_EQ(numbers.published, 2U) << "the rebuilt key was not published";
     EXPECT_EQ(numbers.resident, 1U);
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     expectRed(read.values, "the frame after the release");
 
@@ -518,24 +518,24 @@ TEST(VkResidenceWireTest, AVertexBufferThatAnnouncesANewRevisionIsUploadedAgain)
     ASSERT_NE(device, nullptr);
 
     // THE BYTES ARE THE TEST'S OWN HANDLE (the geometry borrows them), which is what lets the case edit them in place.
-    auto position_buffer = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
-        -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F }));
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
+    auto position_buffer = vn::make_shared<vn::Buffer<float>>(std::vector<float>{
+        -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
+    auto geometry = vn::make_shared<Geometry>();
     geometry->setPositions(position_buffer);
     vn::graphics::Primitive primitive;
     primitive.topology = Topology::Triangles;
     primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(
-        intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::vector<std::uint32_t>{ 0U, 1U, 2U })));
+        vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision(); // the SHAPE announcement, once, before any frame
 
-    const intrusive_ptr<ShaderProgram> program = redProgram();
-    const intrusive_ptr<RenderTarget>  target  = makeTarget(u8"residence_revision");
+    const sptr<ShaderProgram> program = redProgram();
+    const sptr<RenderTarget>  target  = makeTarget(u8"residence_revision");
     const vn::graphics::GeometryDescriptionPtr description = geometry->description();
 
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
-    const ColorReadback before = backend->readColorImage(target.get(), 0);
+    const ColorReadback before = backend->readColorImage(target, 0);
     ASSERT_TRUE(before.ok());
     expectRed(before.values, "the frame before the edit");
 
@@ -551,7 +551,7 @@ TEST(VkResidenceWireTest, AVertexBufferThatAnnouncesANewRevisionIsUploadedAgain)
     EXPECT_EQ(geometry->revision(), description->revision()) << "a byte edit must not need a shape announcement";
 
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
-    const ColorReadback after = backend->readColorImage(target.get(), 0);
+    const ColorReadback after = backend->readColorImage(target, 0);
     ASSERT_TRUE(after.ok());
     const std::array<int, 4> centre = centreOf(after.values);
     EXPECT_LE(centre[0], 1) << "the frame after the edit still drew the bytes uploaded first (red at the centre)";
@@ -582,11 +582,11 @@ TEST(VkResidenceWireTest, ARefusedInstanceUploadIsRememberedInsteadOfRetriedEver
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(u8"instance_refused");
-    const intrusive_ptr<ShaderProgram> program  = redProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget(u8"instance_refused");
+    const sptr<ShaderProgram> program  = redProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
 
-    const auto instancedFrame = [&](const intrusive_ptr<vn::Buffer<float>>& instances, const std::uint32_t instance_count) {
+    const auto instancedFrame = [&](const sptr<vn::Buffer<float>>& instances, const std::uint32_t instance_count) {
         DrawItem command(geometry, nullptr, vn::math::Mat4d{});
         command.program             = program;
         command.program_description = program->description();
@@ -603,14 +603,14 @@ TEST(VkResidenceWireTest, ARefusedInstanceUploadIsRememberedInsteadOfRetriedEver
 
     // THE RING, THE TARGET, THE PROGRAM AND THE INSTANCED VARIANT COME FIRST: one small instanced frame builds all of
     // them, so what the frames below measure is the instance stream's own allocation and nothing else.
-    const auto warmup = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>(16U, 0.0F)));
+    const auto warmup = vn::make_shared<vn::Buffer<float>>(std::vector<float>(16U, 0.0F));
     (void)backend->executeFrame(instancedFrame(warmup, 1U), nullptr);
     ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
 
     // A STREAM BIGGER THAN THE POOL'S FIRST FILL, so its upload really asks the device for a block the injected creator
     // can refuse (the same 20 MiB lever the refused-geometry case above uses).
     constexpr std::size_t kBigBytes = 20U * 1024U * 1024U;
-    const auto big = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>(kBigBytes / sizeof(float), 0.0F)));
+    const auto big = vn::make_shared<vn::Buffer<float>>(std::vector<float>(kBigBytes / sizeof(float), 0.0F));
     const std::uint32_t big_count = static_cast<std::uint32_t>(kBigBytes / (16U * sizeof(float)));
 
     int refusals = 0;

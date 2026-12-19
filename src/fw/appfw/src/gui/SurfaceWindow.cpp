@@ -22,6 +22,7 @@
 #include <QWidget>
 #include <QWindow>
 
+#include <vine/Ptr.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/Viewer.hpp>
 #include <vine/graphics/RenderArea.hpp>
@@ -29,7 +30,6 @@
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/RenderEngine.hpp>
 #include <vine/graphics/SceneView.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/windowing/KeyCode.hpp>
 #include <vine/windowing/MouseButton.hpp>
@@ -242,14 +242,14 @@ String targetRefusalReason(vn::graphics::SurfaceTargetStatus status)
 struct SurfaceWindow::Impl {
     /// The widget the surface is embedded in (the control's own); parent of the context menu.
     QWidget*                                      host = nullptr;
-    vn::intrusive_ptr<vn::graphics::RenderEngine> engine;
+    vn::sptr<vn::graphics::RenderEngine> engine;
     /// This surface's own view: one control holds one session (see appfw-document-model.md §9).
-    vn::intrusive_ptr<vn::graphics::SceneView> view;
+    vn::sptr<vn::graphics::SceneView> view;
     /// Which passes draw into this surface, and in which order (see RenderArea). The AREA belongs to the engine
     /// (RenderEngine::createArea) and this is the host's handle to the same object, so the member order here only
     /// says when the host stops looking at it - the area cannot outlive the engine, and dropping this handle early
     /// leaves the engine driving an area nobody presents into, which is a legal state.
-    vn::intrusive_ptr<vn::graphics::RenderArea> surface;
+    vn::sptr<vn::graphics::RenderArea> surface;
     /// The request this area's picture is built from (see Viewer). Declared after the engine, the view and
     /// the surface so it is destroyed before them: it borrows all three.
     std::unique_ptr<Viewer> viewer;
@@ -292,7 +292,7 @@ struct SurfaceWindow::Impl {
     /// The view each HELD button's drag belongs to, by MouseButton index - one entry per button, so a second
     /// button pressed elsewhere starts its own drag instead of taking the first one's, and releasing it cannot end
     /// the other drag (see routedView).
-    vn::intrusive_ptr<vn::graphics::SceneView> captured_views[kMouseButtonCount];
+    vn::sptr<vn::graphics::SceneView> captured_views[kMouseButtonCount];
     /// Buttons currently held on this surface, one bit per button (see bitFor): "a button is down" is what makes a
     /// pointer move repaint, and what a key event belongs to (a modifier pressed during a drag is that drag's).
     unsigned held_buttons              = 0;
@@ -356,7 +356,7 @@ SurfaceWindow::SurfaceWindow(QWidget* host)
     // screen.
 
     d->created_at = std::chrono::steady_clock::now();
-    d->engine     = vn::intrusive_ptr<vn::graphics::RenderEngine>(new vn::graphics::RenderEngine());
+    d->engine     = vn::make_shared<vn::graphics::RenderEngine>();
     // THE HOST RUNS THE ENGINE HALF ON ITS OWN THREAD, and this is the default from here on: a GUI thread that pays
     // the O(drawables) expansion and the device wait per frame is a GUI thread that stutters, which is the whole
     // reason the two halves exist (design graphics-threading.md 2.12). The price is stated where it is paid - the
@@ -364,20 +364,20 @@ SurfaceWindow::SurfaceWindow(QWidget* host)
     // respects it: an attach waits for the frame in flight, the first picture of a session is waited for so the area
     // is only shown with a picture in it, and `Presenting` is published on an ANSWERED frame, not a submitted one.
     // A host that wants the whole frame on its own thread says so: control->setFrameThreading(Inline).
-    d->engine->setFrameThreading(vn::graphics::FrameThreading::EngineThread);
+    d->engine->setFrameThreading(vn::graphics::FrameThreading::EngineThread, d->engine);
     // The engine is a pure scheduler (no passes, camera-agnostic); the view owns the camera, the content scene
     // and the orbit manipulator, and the pipeline it has adopted owns the passes that present them.
-    d->view       = vn::intrusive_ptr<vn::graphics::SceneView>(new vn::graphics::SceneView());
-    d->view->setEngine(d->engine.get());
+    d->view       = vn::make_shared<vn::graphics::SceneView>();
+    d->view->setEngine(d->engine);
     // The one thing that knows which passes draw into THIS surface: the control falls back to its own view (see
     // init()), and a host that brought a main pass of its own declares it here (RenderArea::present). The AREA is
     // the engine's (createArea): this handle is the host's view of the same object, so the window can be torn down
     // in any order without leaving a surface that names a dead engine.
-    d->surface = d->engine->createArea();
+    d->surface = d->engine->createArea(d->engine);
     // The area's picture (see Viewer): the control's own view, registered with the default request but neither a
     // chain nor a declaration - the first attach is where that becomes a picture, so a host that never touches the
     // viewer pays no build until there is an area to draw into.
-    d->viewer  = std::make_unique<Viewer>(d->engine.get(), d->surface.get(), d->view);
+    d->viewer  = std::make_unique<Viewer>(d->engine, d->surface, d->view);
 
     // Backend diagnostics become log records: a windowed app never shows stderr, and a rejected geometry, a
     // fallback shader or an off-screen target that could not be built would otherwise go unseen.
@@ -411,19 +411,19 @@ SurfaceWindow::~SurfaceWindow()
     delete d;
 }
 
-vn::graphics::RenderEngine* SurfaceWindow::engine() const
+vn::sptr<vn::graphics::RenderEngine> SurfaceWindow::engine() const
 {
-    return d->engine.get();
+    return d->engine;
 }
 
-vn::graphics::SceneView* SurfaceWindow::view() const
+vn::sptr<vn::graphics::SceneView> SurfaceWindow::view() const
 {
-    return d->view.get();
+    return d->view;
 }
 
-vn::graphics::RenderArea* SurfaceWindow::area() const
+vn::sptr<vn::graphics::RenderArea> SurfaceWindow::area() const
 {
-    return d->surface.get();
+    return d->surface;
 }
 
 Viewer* SurfaceWindow::viewer() const
@@ -499,8 +499,8 @@ String SurfaceWindow::useDefaultBackend()
     // into Qt's window (`windowing-design.md` 2.6). The handle is the creation input, so it is read here rather
     // than left for createSurfaceTarget() to contradict.
     const vn::graphics::DeviceDesc desc{ vn::graphics::DevicePresentation::Handle, nativeHandle() };
-    if (vn::intrusive_ptr<vn::graphics::RenderBackend> backend = registry.create(choice.name, desc); backend != nullptr) {
-        d->engine->setDevice(std::move(backend));
+    if (vn::sptr<vn::graphics::RenderBackend> backend = registry.create(choice.name, desc); backend != nullptr) {
+        d->engine->setDevice(std::move(backend), d->engine);
         return {};
     }
 
@@ -608,7 +608,7 @@ void SurfaceWindow::handleMouse(const vn::windowing::MouseEvent& event)
         const auto index = static_cast<std::size_t>(event.button);
         d->held_buttons |= Impl::bitFor(event.button);
         d->last_press            = event.button;
-        d->captured_views[index] = vn::intrusive_ptr<vn::graphics::SceneView>(d->view.get(), true);
+        d->captured_views[index] = d->view;
     }
 
     // Where this event goes: the view a held button captured (so a release lands on the view that STARTED that
@@ -965,14 +965,14 @@ void SurfaceWindow::renderFrame()
     //
     // THE OVERLAYS' OWN WORK RUNS FIRST (see FrameUpdate): a gizmo mirrors, a readout repaints, and what they publish
     // is what this frame draws - so update, then publish, then build.
-    if (vn::graphics::SceneView* const primary = view(); primary != nullptr) {
+    if (const vn::sptr<vn::graphics::SceneView> primary = view(); primary != nullptr) {
         // ONE CONTEXT FOR THE WHOLE FRAME (see FrameContext): the engine states the frame id, the interval and the
         // surface, and every overlay of this frame is handed that same value.
         primary->update(d->engine->frameContext());
         primary->publishContent();
     }
 
-    d->engine->frame();
+    d->engine->frame(d->engine);
     if (d->state != SurfaceState::Presenting) {
         // THE FIRST PICTURE OF A SESSION is what lets the control SHOW the area, so this one is waited for: it is the
         // attach's own frame (that is where a session's first picture comes from), and a host that shows an area
@@ -1001,7 +1001,7 @@ void SurfaceWindow::observePresentRecord()
     // THE PICTURE THE USER CAN SEE is now this frame, so the view's pointer queries aim with THAT camera instead of the
     // live one (design N17): at low frame rate a press would otherwise resolve a pivot or a selection against a pose
     // that has not been shown yet. Empty (nothing presents the area) clears it, and a query falls back to the camera.
-    if (vn::raw_ptr<vn::graphics::SceneView> presented = d->surface->presentedView(); presented != nullptr) {
+    if (vn::rptr<vn::graphics::SceneView> presented = d->surface->presentedView(); presented != nullptr) {
         presented->setPresentedCamera(d->engine->presentedCamera().value_or(vn::graphics::CameraSnapshot{}));
     }
     // THE TWO WAYS A PICTURE MISSES THE SURFACE ARE NOT THE SAME EVENT, and only one of them is worth a line.
@@ -1087,7 +1087,7 @@ void SurfaceWindow::setState(SurfaceState next)
 
 vn::windowing::NativeWindowHandle SurfaceWindow::nativeTargetHandle() const
 {
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = d->surface->target();
+    const vn::rptr<vn::graphics::WindowPresentTarget> target = d->surface->target();
     return target != nullptr ? target->nativeHandle() : vn::windowing::NativeWindowHandle{};
 }
 

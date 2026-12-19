@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/Scene.hpp>
+#include <vine/graphics/Scene.hpp>
 
 #include "LayerEpoch.hpp"
 #include "ScenePublisher.hpp"
@@ -31,17 +31,17 @@ namespace detail
  * @param name Name to find.
  * @return Matching node, or null.
  */
-NodePtr findNodeRecursive(const Node* node, const String& name)
+NodePtr findNodeRecursive(const NodePtr& node, const String& name)
 {
     if (node == nullptr) {
         return NodePtr();
     }
     if (node->name() == name) {
-        return NodePtr(const_cast<Node*>(node));
+        return node;
     }
-    if (const auto* group = obj_cast<Group>(node)) {
+    if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            NodePtr found = findNodeRecursive(child.get(), name);
+            NodePtr found = findNodeRecursive(child, name);
             if (found != nullptr) {
                 return found;
             }
@@ -171,7 +171,7 @@ NodePtr Scene::root() const
     return root_;
 }
 
-void Scene::setRoot(intrusive_ptr<Node> root)
+void Scene::setRoot(sptr<Node> root)
 {
     if (root_ == root) {
         return; // no content change: keep the frame's memo usable
@@ -200,7 +200,7 @@ bool Scene::hasRootedRoot() const
 NodePtr Scene::findNode(const String& name) const
 {
     if (root_ != nullptr) {
-        return detail::findNodeRecursive(root_.get(), name);
+        return detail::findNodeRecursive(root_, name);
     }
     return NodePtr();
 }
@@ -225,7 +225,7 @@ void Scene::invalidateLightSet() noexcept
     light_key_.clear();
 }
 
-void Scene::addLight(intrusive_ptr<Light> light)
+void Scene::addLight(sptr<Light> light)
 {
     if (light == nullptr) {
         return;
@@ -234,7 +234,7 @@ void Scene::addLight(intrusive_ptr<Light> light)
     invalidateLightSet();
 }
 
-void Scene::removeLight(raw_ptr<Light> light)
+void Scene::removeLight(rptr<Light> light)
 {
     if (light == nullptr) {
         return;
@@ -312,7 +312,7 @@ Aabbd Scene::boundingBox(std::uint32_t layer_mask) const
 }
 
 std::shared_ptr<const std::vector<DrawItem>>
-Scene::collectDrawItems(raw_ptr<const Camera> camera, std::uint32_t layer_mask, const Viewport* viewport) const
+Scene::collectDrawItems(rptr<const Camera> camera, std::uint32_t layer_mask, const Viewport* viewport) const
 {
     if (camera == nullptr) {
         // The empty answer, shared rather than built: a caller with no camera asks for nothing.

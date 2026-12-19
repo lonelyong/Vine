@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/Colorf.hpp>
 #include <vine/Object.hpp>
 #include <vine/models/ColorMaterial.hpp>
@@ -20,7 +21,6 @@
 #include <vine/models/Model.hpp>
 #include <vine/models/PbrMaterial.hpp>
 #include <vine/models/PhongMaterial.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Vector2.hpp>
 #include <vine/math/Vector3.hpp>
@@ -261,9 +261,9 @@ void stripColors(std::vector<Triangle>& triangles)
  *
  * @return The cube: 8 vertices, 12 triangles.
  */
-vn::intrusive_ptr<TriangleMesh> makeRichCube()
+vn::sptr<TriangleMesh> makeRichCube()
 {
-    auto cube = vn::make_intrusive<TriangleMesh>();
+    auto cube = vn::make_shared<TriangleMesh>();
     cube->setName(vn::String::fromUtf8("rich cube"));
 
     // Corners of a cube spanning [-1, 1]^3, ordered so the winding below can be checked by hand.
@@ -317,11 +317,11 @@ vn::intrusive_ptr<TriangleMesh> makeRichCube()
  *
  * @return The soup: 36 vertices, 12 triangles, with the attributes of the cube above.
  */
-vn::intrusive_ptr<TriangleMesh> makeRichTriangleSoup()
+vn::sptr<TriangleMesh> makeRichTriangleSoup()
 {
-    const vn::intrusive_ptr<TriangleMesh> cube = makeRichCube();
+    const vn::sptr<TriangleMesh> cube = makeRichCube();
 
-    auto soup = vn::make_intrusive<TriangleMesh>();
+    auto soup = vn::make_shared<TriangleMesh>();
     soup->setName(vn::String::fromUtf8("rich soup"));
 
     const std::span<const Vec3f> corners   = cube->positions();
@@ -483,7 +483,7 @@ TEST(MeshFidelityTest, TheModelEntryKeepsNodesMaterialsAndGeometry)
     const auto                  cube          = makeRichCube();
     const std::vector<Triangle> cube_expected = trianglesOf(*cube);
 
-    auto flat_mesh = vn::make_intrusive<TriangleMesh>();
+    auto flat_mesh = vn::make_shared<TriangleMesh>();
     flat_mesh->setName(vn::String::fromUtf8("tri"));
     flat_mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(4, 0, 0), Vec3f(0, 4, 0) });
     flat_mesh->setIndices({ 0u, 1u, 2u });
@@ -492,9 +492,9 @@ TEST(MeshFidelityTest, TheModelEntryKeepsNodesMaterialsAndGeometry)
     flat_mesh->setNormals({ Vec3f(0, 0, 1), Vec3f(0, 0, 1), Vec3f(0, 0, 1) });
     const std::vector<Triangle> flat_expected = trianglesOf(*flat_mesh);
 
-    auto shiny = vn::make_intrusive<PhongMaterial>(vn::Colorf(0.25f, 0.25f, 0.25f), vn::Colorf(0.5f, 0.25f, 0.125f), vn::Colorf(1.0f, 1.0f, 1.0f), 64.0f);
+    auto shiny = vn::make_shared<PhongMaterial>(vn::Colorf(0.25f, 0.25f, 0.25f), vn::Colorf(0.5f, 0.25f, 0.125f), vn::Colorf(1.0f, 1.0f, 1.0f), 64.0f);
     shiny->setName(vn::String::fromUtf8("shiny"));
-    auto flat = vn::make_intrusive<ColorMaterial>(vn::Colorf(0.25f, 0.5f, 0.75f));
+    auto flat = vn::make_shared<ColorMaterial>(vn::Colorf(0.25f, 0.5f, 0.75f));
     flat->setName(vn::String::fromUtf8("flat"));
 
     Model::Entry cube_entry;
@@ -504,7 +504,7 @@ TEST(MeshFidelityTest, TheModelEntryKeepsNodesMaterialsAndGeometry)
     flat_entry.mesh     = flat_mesh;
     flat_entry.material = flat;
 
-    auto model = vn::make_intrusive<Model>();
+    auto model = vn::make_shared<Model>();
     model->setMeshes({ cube_entry, flat_entry });
 
     Model::Node child;

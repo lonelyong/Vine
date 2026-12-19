@@ -119,7 +119,7 @@ lease names the value, so a reused address cannot serve a dead entry".
   of one counted object. `G14` - "who may ask whether I ended" is a fact of the object, and the cell is the object's.
   `G8` - no new vocabulary: the four values gain three lines each and the entries one field.
 - **Boundary**: `Lease` never keeps the owner alive (it touches no reference count), the cell answers liveness only, and
-  `Object` / `intrusive_ptr` / `raw_ptr` keep their meanings.
+  `Object` / `intrusive_ptr` / `rptr` keep their meanings.
 - **Note on the name**: `Lease` / `detail::LeaseCell` are the names the tree already uses, and the pair reads like the
   one beside it - `CancellationSource` mints, `CancellationToken` is held; `owner.lease()` mints, `Lease<T>` is held. The
   owner-side mixin that would remove the three lines is priced and rejected in `§7 D16`.
@@ -364,7 +364,7 @@ Buffer<T>::~Buffer                     body: announceDead()       -> then data_,
 
 | Where | What changes | What does NOT change |
 |---|---|---|
-| `base/core`: `Lease` + `detail::LeaseCell` | the cell's target is `std::atomic<T*>`, with the owner-side verbs `announceAlive(raw_ptr<T>)` / `announceDead()` and the reader `target()`; `Lease::get()` reads it with acquire | `Lease`'s surface (`get`, `operator bool`, the private mint), its ownership rule (never counts the target), `detail::LeaseCell`'s `detail` status |
+| `base/core`: `Lease` + `detail::LeaseCell` | the cell's target is `std::atomic<T*>`, with the owner-side verbs `announceAlive(rptr<T>)` / `announceDead()` and the reader `target()`; `Lease::get()` reads it with acquire | `Lease`'s surface (`get`, `operator bool`, the private mint), its ownership rule (never counts the target), `detail::LeaseCell`'s `detail` status |
 | `Buffer` (`base/core`) | one cell member, `announceAlive`/`announceDead`, `lease()` | its fields, its API, `Edit`, `BufferSlice`, its value semantics |
 | `GeometryDescription`, `ShaderProgramDescription` (`graphics`) | the same three lines and one member | their fields, constructors, value semantics |
 | `Texture` (`graphics`) | the same | its fields and API |

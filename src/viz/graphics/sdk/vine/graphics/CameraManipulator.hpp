@@ -1,13 +1,12 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
 #include <optional>
 
-#include <vine/RefCounted.hpp>
 #include <vine/Signal.hpp>
 #include <vine/math/Vector3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/windowing/InputEvent.hpp>
 #include <vine/windowing/KeyCode.hpp>
 #include <vine/windowing/MouseButton.hpp>
@@ -29,11 +28,11 @@ class Camera;
  *   a specific camera control scheme and are driven either directly through their motion methods or
  *   through the window input callbacks (onMousePress/onMouseMove/onScroll/onKeyDown...). A SceneView
  *   typically forwards vn::windowing events to these callbacks.
- * - CameraManipulator is reference counted (RefCounted<CameraManipulator>): the SceneView that drives
- *   it keeps an intrusive_ptr so the manipulator stays alive as long as it is attached. The camera
+ * - CameraManipulator is shared through `sptr<CameraManipulator>`: the SceneView that drives
+ *   it keeps an sptr so the manipulator stays alive as long as it is attached. The camera
  *   must outlive the manipulator.
  */
-class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
+class VN_GRAPHICS_API CameraManipulator {
   public:
     /**
      * @brief The navigation METAPHOR a manipulator is in: which way a drag moves the view, never which button pans.
@@ -74,7 +73,7 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
     virtual ~CameraManipulator();
 
     /** @brief Gets the camera being manipulated. */
-    raw_ptr<Camera> camera() const;
+    rptr<Camera> camera() const;
 
     /**
      * @brief The mode this manipulator is in right now: its own value, which follows the preference.
@@ -235,10 +234,10 @@ class VN_GRAPHICS_API CameraManipulator : public RefCounted<CameraManipulator> {
      *
      * @param camera Camera to manipulate. Must outlive the manipulator.
      */
-    explicit CameraManipulator(raw_ptr<Camera> camera);
+    explicit CameraManipulator(rptr<Camera> camera);
 
     /// The camera this manipulator drives; BORROWED, and it outlives the manipulator (see the constructor).
-    raw_ptr<Camera> camera_ = nullptr;
+    rptr<Camera> camera_ = nullptr;
     /// The metaphor a gesture is read with; the constructor takes it from the preference (see preferredMode).
     Mode mode_;
     /// The process-wide navigation preference this manipulator follows; disconnects when the manipulator dies.

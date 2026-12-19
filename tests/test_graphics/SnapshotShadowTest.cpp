@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/Buffer.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Transform3.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -36,7 +36,7 @@ using vn::graphics::detail::DrawListDiff;
 using vn::graphics::detail::SceneRows;
 using vn::graphics::detail::selectSnapshot;
 using vn::graphics::detail::SnapshotSource;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::math::Vec3d;
 using vn::math::Vec3f;
 
@@ -58,7 +58,7 @@ View clipBoxView()
  */
 GeometryPtr triangle()
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.5F, 0.0F, 0.0F), Vec3f(0.0F, 0.5F, 0.0F) });
     mesh->bumpRevision();
     return vn::graphics::geometryFromShape(*mesh);
@@ -67,9 +67,9 @@ GeometryPtr triangle()
 /**
  * @brief A transform node at @p x, @p y, @p z.
  */
-intrusive_ptr<MatrixTransform> placed(double x, double y, double z)
+sptr<MatrixTransform> placed(double x, double y, double z)
 {
-    auto node = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto node = vn::make_shared<MatrixTransform>();
     node->setMatrix(vn::math::translate(x, y, z));
     return node;
 }
@@ -78,10 +78,10 @@ intrusive_ptr<MatrixTransform> placed(double x, double y, double z)
  * @brief A small articulated assembly whose edits cover every shadow-relevant row field.
  */
 struct Assembly {
-    intrusive_ptr<Group>           root;
-    intrusive_ptr<MatrixTransform> arm;
-    intrusive_ptr<MatrixTransform> link;
-    intrusive_ptr<MatrixTransform> loose;
+    sptr<Group>           root;
+    sptr<MatrixTransform> arm;
+    sptr<MatrixTransform> link;
+    sptr<MatrixTransform> loose;
     GeometryPtr                    link_geometry;
     MaterialPtr                    material;
 };
@@ -89,12 +89,12 @@ struct Assembly {
 Assembly makeAssembly()
 {
     Assembly assembly;
-    assembly.root          = intrusive_ptr<Group>(new Group());
+    assembly.root          = vn::make_shared<Group>();
     assembly.arm           = placed(0.2, 0.0, 0.0);
     assembly.link          = placed(0.1, 0.0, 0.0);
     assembly.loose         = placed(-0.6, 0.1, 0.0);
     assembly.link_geometry = triangle();
-    assembly.material      = MaterialPtr(new vn::graphics::Material());
+    assembly.material      = vn::make_shared<vn::graphics::Material>();
     assembly.material->setMetallic(0.0F);
     assembly.link_geometry->setMaterial(assembly.material);
     assembly.root->addChild(assembly.arm);
@@ -192,10 +192,10 @@ TEST(SnapshotSourceTest, AnOlderSnapshotKeepsTheShapeAndProgramItWasPublishedWit
     // T17 ON THE SNAPSHOT SIDE. A frame in flight must keep the material VALUES, the geometry DESCRIPTION and the
     // resolved PROGRAM it was published with, even though all three are edited through live objects. The old snapshot
     // holds immutable values; the fresh one must carry the new pointers.
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     auto leaf = triangle();
 
-    auto material = MaterialPtr(new vn::graphics::Material());
+    auto material = vn::make_shared<vn::graphics::Material>();
     material->setMetallic(0.0F);
     leaf->setMaterial(material);
     root->addChild(leaf);
@@ -217,9 +217,9 @@ TEST(SnapshotSourceTest, AnOlderSnapshotKeepsTheShapeAndProgramItWasPublishedWit
     // Three edits through live objects: a material value, a geometry buffer, and the leaf's program.
     material->setMetallic(0.75F);
     std::vector<float> positions{ 0.0F, 0.0F, 0.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.5F, 0.0F };
-    leaf->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    leaf->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
     leaf->bumpRevision();
-    auto program = intrusive_ptr<vn::graphics::ShaderProgram>(new vn::graphics::ShaderProgram());
+    auto program = vn::make_shared<vn::graphics::ShaderProgram>();
     program->setName(u8"snapshot-t17");
     leaf->setProgram(program);
 
@@ -242,10 +242,10 @@ TEST(SnapshotSourceTest, AnOlderSnapshotKeepsTheShapeAndProgramItWasPublishedWit
 TEST(SnapshotSourceTest, SelectingAnOlderSnapshotDoesNotDescribeLiveContent)
 {
     auto leaf     = triangle();
-    auto material = MaterialPtr(new vn::graphics::Material());
+    auto material = vn::make_shared<vn::graphics::Material>();
     material->setMetallic(0.0F);
     leaf->setMaterial(material);
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(leaf);
 
     Scene scene;

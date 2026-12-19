@@ -1,12 +1,12 @@
-﻿#pragma once
+#pragma once
 
 #include <optional>
 
+#include <vine/Ptr.hpp>
 #include <vine/models/models_global.hpp>
 
 #include <vine/INameable.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 
 VN_MODELS_NS_BEGIN
 
@@ -32,7 +32,7 @@ enum class MaterialType
  * material that came out of a file keeps the identity it was declared with.
  * The name is free-form and may be empty.
  */
-class VN_MODELS_API Material : public vn::Object, public vn::RefCounted<Material>, public vn::INameable {
+class VN_MODELS_API Material : public vn::Object, public vn::INameable {
     VN_OBJECT_META_DECL;
 
   public:

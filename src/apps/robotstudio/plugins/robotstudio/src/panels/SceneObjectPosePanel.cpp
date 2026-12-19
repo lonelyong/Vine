@@ -117,7 +117,7 @@ void SceneObjectPosePanel::acceptPlacement()
     commitFields();
 
     RoboticsDocument*                    document = this->document();
-    const vn::raw_ptr<vn::robotics::workcell::Workcell> cell = document != nullptr ? document->workcell() : nullptr;
+    const vn::rptr<vn::robotics::workcell::Workcell> cell = document != nullptr ? document->workcell() : nullptr;
     if (document == nullptr || cell == nullptr || shown_object_ == nullptr) {
         return;
     }
@@ -159,8 +159,8 @@ void SceneObjectPosePanel::onViewStateChanged()
 void SceneObjectPosePanel::refreshSubject()
 {
     RoboticsDocument*                                    document = this->document();
-    const vn::raw_ptr<vn::robotics::workcell::Workcell> cell     = document != nullptr ? document->workcell() : nullptr;
-    const vn::raw_ptr<const vn::robotics::workcell::SceneObject> selected =
+    const vn::rptr<vn::robotics::workcell::Workcell> cell     = document != nullptr ? document->workcell() : nullptr;
+    const vn::rptr<const vn::robotics::workcell::SceneObject> selected =
       cell != nullptr && view() != nullptr ? view()->selectedObject() : nullptr;
 
     // The subject decides the sentence AND whether the fields can write; nothing is remembered between refreshes.

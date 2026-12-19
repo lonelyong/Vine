@@ -5,8 +5,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Node.hpp>
@@ -54,17 +53,17 @@ struct SceneBuild {
     /// One node whose pose the document's state answers, with the two frames the pose is asked between.
     struct PosableEntry {
         /// The transform node to pose; owned by `root`, so it lives exactly as long as the tree does.
-        vn::raw_ptr<vn::graphics::PositionAttitudeTransform> node;
+        vn::rptr<vn::graphics::PositionAttitudeTransform> node;
         /// The frame the node's pose is asked for.
-        vn::raw_ptr<const vn::robotics::kinematics::Frame> frame;
+        vn::rptr<const vn::robotics::kinematics::Frame> frame;
         /// The frame the pose is relative to.
-        vn::raw_ptr<const vn::robotics::kinematics::Frame> reference;
+        vn::rptr<const vn::robotics::kinematics::Frame> reference;
     };
 
     /// The object tree as scene nodes; null when there was nothing to draw.
-    vn::intrusive_ptr<vn::graphics::Group> root;
+    vn::sptr<vn::graphics::Group> root;
     /// One node per source object, parallel to `SceneSource::objects`; null where nothing was built.
-    std::vector<vn::intrusive_ptr<vn::graphics::Node>> object_nodes;
+    std::vector<vn::sptr<vn::graphics::Node>> object_nodes;
     /// Geometry leaf -> the document address it was built from.
     std::unordered_map<const vn::graphics::Geometry*, LeafEntry> leaves;
     /// Every node whose pose comes from the state, in build order; `reposeScene` re-applies them.

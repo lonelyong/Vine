@@ -39,7 +39,7 @@ readback path. `ImageRef.hpp`'s own comment admitted the hole ("a material textu
   `bytesPerPixel` / `isDepthFormat` / `isSrgbFormat` / `formatName`), so a new format teaches one place;
   the implementation is a `switch` **covering every enumerator** (no `default:`), so `-Wswitch` forces a
   new format to be handled; an out-of-range cast reads as `Unknown`.
-- `Image`: `Object` + `RefCounted`; one allocation holds the whole mip chain (`mip_offsets_` has N+1
+- `Image`: `Object` shared through `sptr`; one allocation holds the whole mip chain (`mip_offsets_` has N+1
   entries, the last a sentinel); mip level N is `max(1, w>>N) x max(1, h>>N)`; pixels are
   **zero-initialised**; accessors **clamp** an out-of-range mip (`noexcept`: a size query is not where a
   bug is discovered); the constructor **throws `std::invalid_argument`** for a non-positive size, a
@@ -63,9 +63,9 @@ reference - a dead API, exactly the hole `ImageRef.hpp`'s comment described (*"a
 file PATH"*).
 
 **Landed**:
-- A new `graphics::Texture` (`Object` + `RefCounted`, the same family as `Material`/`ImageRef`):
+- A new `graphics::Texture` (`Object` shared through `sptr`, the same family as `Material`/`ImageRef`):
   `Shape{D2,Cube}`, `layerCount()` (D2=1 / Cube=6), `width/height/format/mipCount`,
-  `setLayer(layer, intrusive_ptr<const imaging::Image>)` / `layer(index)` / `hasLayer(layer)` /
+  `setLayer(layer, sptr<const imaging::Image>)` / `layer(index)` / `hasLayer(layer)` /
   `isComplete()`.
 - **The same pattern as `RenderTarget`**: the SDK type is a **logical description**, holds no GPU object,
   and a backend materialises it.
@@ -76,7 +76,7 @@ file PATH"*).
 - The mip cap **reuses** `imaging::Image::mipCapacity` instead of restating the rule.
 - `graphics` now **depends PUBLICly on `vn::Imaging`**.
 - `Material`: `textureFile()`/`setTextureFile()` deleted (the dead API) and replaced by
-  `texture()`/`setTexture(intrusive_ptr<Texture>)`.
+  `texture()`/`setTexture(sptr<Texture>)`.
 
 **Criteria**: `test_graphics` **191 → 200** (+9 = 8 `TextureTest` cases + 1 `MaterialTest`);
 a full `ninja` with zero errors / zero warnings; `vsg_selftest_evidence.sh` → PASS (**45 lines

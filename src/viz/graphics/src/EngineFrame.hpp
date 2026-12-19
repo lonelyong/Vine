@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <vector>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/FrameDescription.hpp>
@@ -67,7 +67,7 @@ struct EngineFrame {
     FrameDescription description;
     /// The target this frame resolves to: the area's window, or the one the device made for itself (null when the
     /// device presents nothing - a first-class state, not an error).
-    raw_ptr<PresentTarget> target = nullptr;
+    rptr<PresentTarget> target = nullptr;
     /// Surface width in LOGICAL pixels, as the frame was laid out on it (see RenderArea::resize).
     int width = 0;
     /// Surface height in logical pixels, as the frame was laid out on it.

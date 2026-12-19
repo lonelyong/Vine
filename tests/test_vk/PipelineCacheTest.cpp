@@ -46,7 +46,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::backend_vk::PipelineCacheFile;
 using vn::backend_vk::PipelineCacheKey;
@@ -134,9 +134,9 @@ struct TempDirectory {
     }
 };
 
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
+[[nodiscard]] sptr<RenderTarget> makeTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_cache_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(kTargetSize, kTargetSize);
@@ -166,16 +166,16 @@ void main()
 }
 )";
 
-[[nodiscard]] intrusive_ptr<vn::graphics::ShaderProgram> makeProgram()
+[[nodiscard]] sptr<vn::graphics::ShaderProgram> makeProgram()
 {
-    auto program = intrusive_ptr<vn::graphics::ShaderProgram>(new vn::graphics::ShaderProgram());
+    auto program = vn::make_shared<vn::graphics::ShaderProgram>();
     program->setName(u8"vk_cache_program");
     program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Fragment, String(kFragmentStage), String(u8"main") });
     return program;
 }
 
-[[nodiscard]] intrusive_ptr<vn::graphics::Geometry> makeTriangle()
+[[nodiscard]] sptr<vn::graphics::Geometry> makeTriangle()
 {
     std::vector<float> positions{
         -0.75F, -0.75F, 0.5F,
@@ -184,12 +184,12 @@ void main()
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<vn::graphics::Geometry>(new vn::graphics::Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<vn::graphics::Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
     vn::graphics::Primitive primitive;
     primitive.topology = vn::graphics::Topology::Triangles;
     primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(
-        intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+        vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -203,7 +203,7 @@ void main()
 {
     auto       program  = makeProgram();
     auto       geometry = makeTriangle();
-    auto       material = intrusive_ptr<vn::graphics::Material>(new vn::graphics::Material());
+    auto       material = vn::make_shared<vn::graphics::Material>();
     material->setBaseColor(Colorf(0.25F, 0.5F, 0.75F, 1.0F));
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -235,8 +235,8 @@ void main()
  * @brief One device session over @p directory: initialize, one pipeline-building frame, answer the pixels, shut down.
  */
 struct Session {
-    intrusive_ptr<vn::graphics::RenderBackend> backend;
-    intrusive_ptr<RenderTarget>                target;
+    sptr<vn::graphics::RenderBackend> backend;
+    sptr<RenderTarget>                target;
     std::vector<std::uint8_t>                  pixels;
 
     [[nodiscard]] bool run(const vn::String& cache_directory)
@@ -248,7 +248,7 @@ struct Session {
         target = makeTarget();
         const FrameDescription frame = pipelineFrame(target.get());
         (void)backend->executeFrame(frame, nullptr);
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         pixels                   = read.values;
         backend->shutdown();
         return true;

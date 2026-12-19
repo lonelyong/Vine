@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/FpsOverlay.hpp>
+#include <vine/graphics/FpsOverlay.hpp>
 
 #include <cstdint>
 #include <utility>
@@ -49,7 +49,7 @@ FpsOverlay::FpsOverlay()
     // Camera) and is the shape of the box the readout draws into, so it is pushed whenever that box is laid out
     // (see onSurfaceResized) - the box is fitted and scaled there, and a picture projected for a shape the box
     // does not have is a stretched readout.
-    camera_ = make_intrusive<Camera>();
+    camera_ = vn::make_shared<Camera>();
     camera_->lookAt(vn::math::Vec3d(0.0, 0.0, 1.6), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
     camera_->setPerspective(45.0, 0.05, 20.0);
     rebuild();
@@ -57,9 +57,9 @@ FpsOverlay::FpsOverlay()
 
 FpsOverlay::~FpsOverlay() = default;
 
-raw_ptr<Camera> FpsOverlay::camera() const
+sptr<Camera> FpsOverlay::camera() const
 {
-    return camera_.get();
+    return camera_;
 }
 
 Viewport FpsOverlay::boxViewport() const
@@ -84,9 +84,9 @@ void FpsOverlay::setSize(int width, int height)
     }
 }
 
-raw_ptr<Scene> FpsOverlay::content() const
+sptr<Scene> FpsOverlay::content() const
 {
-    return content_.get();
+    return content_;
 }
 
 FpsOverlay::RateWindow& FpsOverlay::rateWindow() noexcept
@@ -299,13 +299,13 @@ void FpsOverlay::rebuild()
         }
     }
 
-    auto geometry = make_intrusive<Geometry>();
+    auto geometry = vn::make_shared<Geometry>();
     geometry->setPositions(packAttribute(positions));
     geometry->setNormals(packAttribute(normals));
 
     // ONE material for the whole row: the bar colour lives here, not per segment, because the row is one
     // draw -- an off segment is expressed by GEOMETRY (no area), never by a colour.
-    auto material = make_intrusive<Material>();
+    auto material = vn::make_shared<Material>();
     // On-top HUD content is lit by a pure ambient light, so base_colour * ambient is the bar colour and
     // this IS the readout's on-screen colour whatever the view direction; no highlight is evaluated at all.
     material->setBaseColor(kLit);
@@ -319,9 +319,9 @@ void FpsOverlay::rebuild()
     // writePattern), so it starts blank rather than showing a dark three-eights behind the number.
     geometry->setVisible(false);
 
-    auto root = make_intrusive<Group>();
+    auto root = vn::make_shared<Group>();
     root->addChild(geometry);
-    auto scene = make_intrusive<Scene>();
+    auto scene = vn::make_shared<Scene>();
     scene->setRoot(root);
     content_ = std::move(scene);
 

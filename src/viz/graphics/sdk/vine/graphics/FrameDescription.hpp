@@ -7,8 +7,7 @@
 #include <vector>
 
 #include <vine/Colorf.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "AttachmentPolicy.hpp"
 #include "CameraSnapshot.hpp"
@@ -78,7 +77,7 @@ struct VN_GRAPHICS_API DrawPacket {
     ///
     /// The frame's expansion asks it for the list behind @ref view, so a host that hands a view does not also have to
     /// collect. Null (or a description that already carries @ref commands) means nothing is collected.
-    raw_ptr<const DrawListSource> content = nullptr;
+    rptr<const DrawListSource> content = nullptr;
     /// Scene packet: the commands this packet issues, collected for THIS frame's picture shape.
     ///
     /// FILLED BY THE EXPANSION from @ref content (or carried by a hand-built description). Shared rather than copied:
@@ -86,7 +85,7 @@ struct VN_GRAPHICS_API DrawPacket {
     /// DrawListSource), so one description per pass holds a handle to the same list.
     std::shared_ptr<const std::vector<DrawItem>> commands;
     /// Fullscreen packet: the target whose colour attachments the full-screen program samples.
-    raw_ptr<RenderTarget> source = nullptr;
+    rptr<RenderTarget> source = nullptr;
     /// Fullscreen packet: the fragment program to draw the source through, as the ONE value it is
     /// (see ShaderProgramDescription); null means no draw.
     ///
@@ -121,7 +120,7 @@ struct VN_GRAPHICS_API DrawPacket {
  */
 struct VN_GRAPHICS_API PassDraw {
     /// The off-screen target this pass draws into; null = the presenting surface (the default framebuffer).
-    raw_ptr<RenderTarget> target = nullptr;
+    rptr<RenderTarget> target = nullptr;
     /// The sub-rectangle of the target it draws into, or nullopt for the whole of it.
     std::optional<Viewport> viewport;
     /// The depth band this pass' draws are mapped into, or nullopt for the whole buffer (see DepthRange).
@@ -188,7 +187,7 @@ struct VN_GRAPHICS_API FrameDescription {
     struct Pass {
         /// The pass (its identity: what a backend keys retained per-pass state by - the one object two passes never
         /// share, whatever else they have in common).
-        raw_ptr<const RenderPass> pass = nullptr;
+        rptr<const RenderPass> pass = nullptr;
         /// Where this pass stacks in its target (the explicit pipeline order its declaration gave).
         int order                      = 0;
         /// What its declared inputs resolved to this frame, in declaration order (ImageSource::Kind::None where
@@ -219,7 +218,7 @@ struct VN_GRAPHICS_API FrameDescription {
  * @param description What the pass issues, or nullopt when it issues nothing at all (see Pass).
  * @return The frame to hand to RenderFrameExecutor::executeFrame.
  */
-FrameDescription VN_GRAPHICS_API singlePassFrame(raw_ptr<const RenderPass> pass,
+FrameDescription VN_GRAPHICS_API singlePassFrame(rptr<const RenderPass> pass,
                                                  int                       order,
                                                  std::vector<ImageSource>  inputs,
                                                  std::optional<PassDraw>   description);

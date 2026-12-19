@@ -45,9 +45,9 @@ namespace
 /**
  * @brief One triangle, named, ready to be put in a model entry.
  */
-vn::intrusive_ptr<TriangleMesh> makeTriangle(const char8_t* name)
+vn::sptr<TriangleMesh> makeTriangle(const char8_t* name)
 {
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f{ 0.0F, 0.0F, 0.0F }, vn::math::Vec3f{ 1.0F, 0.0F, 0.0F }, vn::math::Vec3f{ 0.0F, 1.0F, 0.0F } });
     mesh->setIndices({ 0u, 1u, 2u });
     mesh->setName(name);
@@ -215,12 +215,12 @@ TEST(SceneBuildTest, AMeshUsedTwiceIsOneAllocationBehindTwoLeaves)
 
 TEST(SceneBuildTest, TheThreeSourceMaterialsBecomePbrFactorsAndPbrOpacityBecomesLeafOpacity)
 {
-    auto color_material = vn::make_intrusive<ColorMaterial>(vn::Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    auto color_material = vn::make_shared<ColorMaterial>(vn::Colorf(1.0F, 0.0F, 0.0F, 1.0F));
     color_material->setName(u8"red");
     auto phong_material =
-        vn::make_intrusive<PhongMaterial>(vn::Colorf(0.1F, 0.1F, 0.1F, 1.0F), vn::Colorf(0.2F, 0.4F, 0.6F, 1.0F), vn::Colorf(0.9F, 0.9F, 0.9F, 1.0F), 64.0F);
+        vn::make_shared<PhongMaterial>(vn::Colorf(0.1F, 0.1F, 0.1F, 1.0F), vn::Colorf(0.2F, 0.4F, 0.6F, 1.0F), vn::Colorf(0.9F, 0.9F, 0.9F, 1.0F), 64.0F);
     phong_material->setName(u8"phong");
-    auto pbr_material = vn::make_intrusive<PbrMaterial>(vn::Colorf(0.8F, 0.8F, 0.8F, 1.0F), 1.0F, 0.25F, 0.4F);
+    auto pbr_material = vn::make_shared<PbrMaterial>(vn::Colorf(0.8F, 0.8F, 0.8F, 1.0F), 1.0F, 0.25F, 0.4F);
     pbr_material->setName(u8"pbr");
 
     Model       model;
@@ -334,9 +334,9 @@ TEST(SceneBuildTest, ASourceThatStatesItsSidesCullsTheOtherOne)
     // and the importer carries the statement (models::Material) to the one place that turns it into render state.
     // THREE ANSWERS, and "nothing" is not "false": true -> both sides, false -> back faces gone, unstated -> the engine
     // default (no culling), which is what a tessellated sheet needs and what an unstated MTL keeps.
-    auto two_sided = vn::make_intrusive<ColorMaterial>(vn::Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    auto one_sided  = vn::make_intrusive<ColorMaterial>(vn::Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    auto unstated   = vn::make_intrusive<ColorMaterial>(vn::Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    auto two_sided = vn::make_shared<ColorMaterial>(vn::Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    auto one_sided  = vn::make_shared<ColorMaterial>(vn::Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    auto unstated   = vn::make_shared<ColorMaterial>(vn::Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     ASSERT_FALSE(two_sided->hasDoubleSided()) << "a material states nothing until a source says so";
     two_sided->setDoubleSided(true);
     one_sided->setDoubleSided(false);
@@ -388,7 +388,7 @@ TEST(SceneBuildTest, OneSourceMaterialIsOneGraphicsMaterial)
     // A material referenced by two entries must reach the backend as ONE object: two objects would each get their
     // own material slot, and the draws that share a material would stop being one batch. The cache is keyed by the
     // source object, not by its values.
-    auto shared = vn::make_intrusive<ColorMaterial>(vn::Colorf(0.2F, 0.4F, 0.8F, 1.0F));
+    auto shared = vn::make_shared<ColorMaterial>(vn::Colorf(0.2F, 0.4F, 0.8F, 1.0F));
     shared->setName(u8"shared");
 
     Model       model;

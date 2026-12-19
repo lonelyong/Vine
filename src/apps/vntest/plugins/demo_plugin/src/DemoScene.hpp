@@ -4,12 +4,12 @@
 #include <memory>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/async/Task.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/Texture.hpp>
 #include <vine/imaging/Image.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 namespace vn::appfw::gui
 {
@@ -38,9 +38,9 @@ class DemoScene;
  */
 struct DemoCubeImages {
     /// The BOX map's faces (256^2): what `env_box` samples.
-    std::array<vn::intrusive_ptr<vn::imaging::Image>, 6> box;
+    std::array<vn::sptr<vn::imaging::Image>, 6> box;
     /// The SKY map's faces (512^2): what the chain's background samples (see BuiltinPipelineDesc::background).
-    std::array<vn::intrusive_ptr<vn::imaging::Image>, 6> sky;
+    std::array<vn::sptr<vn::imaging::Image>, 6> sky;
     /// Whether all six faces of each map were read (a group with a missing face is skipped, already reported).
     bool box_complete = false;
     bool sky_complete = false;
@@ -174,7 +174,7 @@ class DemoScene {
      *                 showcase + blended pair).
      * @return The overlay scene the pipeline draws after the path's own result (never null).
      */
-    vn::intrusive_ptr<vn::graphics::Scene> buildScene(bool deferred);
+    vn::sptr<vn::graphics::Scene> buildScene(bool deferred);
 
     /**
      * @brief Dev switch (`VN_BENCH_FRAMES`): drives that many frames and logs what they cost.
@@ -208,7 +208,7 @@ class DemoScene {
     vn::appfw::gui::RenderControl* control_;
 
     /// Content scene root the cube-mapped box is hung on later (see installContent()); owned by the scene.
-    vn::intrusive_ptr<vn::graphics::Group> content_root_;
+    vn::sptr<vn::graphics::Group> content_root_;
 };
 
 } // namespace vn::demo

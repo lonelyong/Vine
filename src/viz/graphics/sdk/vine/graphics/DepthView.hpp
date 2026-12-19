@@ -3,8 +3,7 @@
 
 #include <utility>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -39,7 +38,7 @@ class VN_GRAPHICS_API DepthView {
      * @param target Target whose depth image this view names (held: the view keeps it alive).
      * @param layer  Layer index; 0 is the whole image until layered targets exist (see the class note).
      */
-    DepthView(intrusive_ptr<RenderTarget> target, int layer = 0)
+    DepthView(sptr<RenderTarget> target, int layer = 0)
       : target_(std::move(target))
       , layer_(layer)
     {}
@@ -57,7 +56,7 @@ class VN_GRAPHICS_API DepthView {
      *
      * @return The target, or null when this view names nothing.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> target() const noexcept
+    [[nodiscard]] rptr<RenderTarget> target() const noexcept
     {
         return target_.get();
     }
@@ -69,7 +68,7 @@ class VN_GRAPHICS_API DepthView {
     }
 
   private:
-    intrusive_ptr<RenderTarget> target_;
+    sptr<RenderTarget> target_;
     int                         layer_ = 0;
 };
 
@@ -80,7 +79,7 @@ class VN_GRAPHICS_API DepthView {
  * @param layer  Layer index (0 = the whole image; see DepthView).
  * @return The view.
  */
-[[nodiscard]] inline DepthView depthViewOf(intrusive_ptr<RenderTarget> target, int layer = 0)
+[[nodiscard]] inline DepthView depthViewOf(sptr<RenderTarget> target, int layer = 0)
 {
     return DepthView(std::move(target), layer);
 }

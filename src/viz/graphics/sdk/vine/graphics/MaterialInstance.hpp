@@ -3,8 +3,7 @@
 
 #include <cstdint>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Material.hpp"
 #include "MaterialValues.hpp"
@@ -41,7 +40,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      *
      * @param parent The asset this instance starts by inheriting everything from.
      */
-    explicit MaterialInstance(intrusive_ptr<Material> parent = nullptr);
+    explicit MaterialInstance(sptr<Material> parent = nullptr);
 
   public:
     /**
@@ -49,7 +48,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      *
      * @return The parent, or null (the instance then starts from the engine's default material).
      */
-    raw_ptr<Material> parent() const;
+    rptr<Material> parent() const;
 
     /**
      * @brief Points this instance at another asset.
@@ -60,7 +59,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      *
      * @param parent The new asset, or nullptr for the engine's default material.
      */
-    void setParent(intrusive_ptr<Material> parent);
+    void setParent(sptr<Material> parent);
 
     /**
      * @brief States a base colour for this instance (the parent's stops applying to it).
@@ -143,7 +142,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      * @param texture The map, or null to state that the slot is absent for this instance.
      * @param sampler How the map is read (defaults when omitted).
      */
-    void setTexture(TextureSlot slot, intrusive_ptr<Texture> texture, const Sampler& sampler = {});
+    void setTexture(TextureSlot slot, sptr<Texture> texture, const Sampler& sampler = {});
 
     /**
      * @brief Gets whether this instance states one item itself.
@@ -203,7 +202,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
     void markOverridden(MaterialItem item);
 
   private:
-    intrusive_ptr<Material> parent_;
+    sptr<Material> parent_;
     /// Only the items whose bit is set in `overrides_mask_` are meaningful (a sparse overlay, see the class note).
     MaterialParameters overrides_{};
     std::uint32_t      overrides_mask_ = 0;
@@ -217,6 +216,6 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
     mutable std::uint64_t      resolved_revision_        = 0;
 };
 
-using MaterialInstancePtr = intrusive_ptr<MaterialInstance>;
+using MaterialInstancePtr = sptr<MaterialInstance>;
 
 VN_GRAPHICS_NS_END

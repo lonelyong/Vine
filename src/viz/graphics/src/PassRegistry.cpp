@@ -7,7 +7,7 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-PassRegistry::PassRegistry(weak_intrusive_ptr<RenderEngine> engine) noexcept
+PassRegistry::PassRegistry(wptr<RenderEngine> engine) noexcept
   : engine_(engine)
 {}
 
@@ -18,8 +18,8 @@ bool PassRegistry::isValid() const noexcept
 
 PlanResult PassRegistry::apply(const Plan& plan, const void* owner, PlanScope scope)
 {
-    if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
-        return engine->applyPlan(plan, owner, scope);
+    if (const sptr<RenderEngine> engine = engine_.lock()) {
+        return engine->applyPlan(plan, owner, scope, engine);
     }
     PlanResult refused;
     refused.outcome = PlanResult::Outcome::Refused;
@@ -27,56 +27,56 @@ PlanResult PassRegistry::apply(const Plan& plan, const void* owner, PlanScope sc
     return refused;
 }
 
-raw_ptr<RenderPass> PassRegistry::find(const String& name) const
+sptr<RenderPass> PassRegistry::find(const String& name) const
 {
-    const intrusive_ptr<RenderEngine> engine = engine_.lock();
-    return engine != nullptr ? engine->pass(name) : nullptr;
+    const sptr<RenderEngine> engine = engine_.lock();
+    return engine != nullptr ? engine->pass(name) : sptr<RenderPass>();
 }
 
-raw_ptr<RenderPass> PassRegistry::findFor(const String& name, const void* owner) const
+sptr<RenderPass> PassRegistry::findFor(const String& name, const void* owner) const
 {
-    const intrusive_ptr<RenderEngine> engine = engine_.lock();
-    return engine != nullptr ? engine->passFor(name, owner) : nullptr;
+    const sptr<RenderEngine> engine = engine_.lock();
+    return engine != nullptr ? engine->passFor(name, owner) : sptr<RenderPass>();
 }
 
 std::size_t PassRegistry::count() const
 {
-    const intrusive_ptr<RenderEngine> engine = engine_.lock();
+    const sptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->passCount() : 0;
 }
 
-std::optional<int> PassRegistry::orderOf(raw_ptr<RenderPass> pass) const
+std::optional<int> PassRegistry::orderOf(const sptr<RenderPass>& pass) const
 {
-    const intrusive_ptr<RenderEngine> engine = engine_.lock();
+    const sptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->passOrder(pass) : std::nullopt;
 }
 
-ContentBindOutcome PassRegistry::bindContent(raw_ptr<RenderPass> pass, intrusive_ptr<Scene> content)
+ContentBindOutcome PassRegistry::bindContent(const sptr<RenderPass>& pass, sptr<Scene> content)
 {
-    if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
-        return engine->bindPassContent(pass, std::move(content));
+    if (const sptr<RenderEngine> engine = engine_.lock()) {
+        return engine->bindPassContent(pass, std::move(content), engine);
     }
     // A GONE ENGINE KNOWS NO SUCH PASS: the same answer `find` / `contentOf` give (null), and the honest one - the
     // pass is not in a table this handle can reach, so nothing changed.
     return ContentBindOutcome{};
 }
 
-raw_ptr<Scene> PassRegistry::contentOf(raw_ptr<RenderPass> pass) const
+rptr<Scene> PassRegistry::contentOf(const sptr<RenderPass>& pass) const
 {
-    const intrusive_ptr<RenderEngine> engine = engine_.lock();
+    const sptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->contentOf(pass) : nullptr;
 }
 
 void PassRegistry::clearOwnedBy(const void* owner) noexcept
 {
-    if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
-        engine->removePassesOwnedBy(owner);
+    if (const sptr<RenderEngine> engine = engine_.lock()) {
+        engine->removePassesOwnedBy(owner, engine);
     }
 }
 
-PassRegistry RenderEngine::passes() noexcept
+PassRegistry RenderEngine::passes(const sptr<RenderEngine>& self) noexcept
 {
-    return PassRegistry(weakRef());
+    return PassRegistry(wptr<RenderEngine>(self));
 }
 
 VN_GRAPHICS_NS_END

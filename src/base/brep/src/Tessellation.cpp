@@ -126,7 +126,7 @@ void appendFaceNormals(const TopoDS_Face&                     face,
 
 #endif // defined(VN_BREP_HAS_OCCT)
 
-vn::intrusive_ptr<vn::models::TriangleMesh>
+vn::sptr<vn::models::TriangleMesh>
 tessellate(const vn::models::BrepShape& shape, const TessellationOptions& options)
 {
 #if defined(VN_BREP_HAS_OCCT)
@@ -195,7 +195,7 @@ tessellate(const vn::models::BrepShape& shape, const TessellationOptions& option
             return {};
         }
 
-        auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
         mesh->setPositions(std::move(positions));
         mesh->setIndices(std::move(indices));
         if (options.compute_normals) {

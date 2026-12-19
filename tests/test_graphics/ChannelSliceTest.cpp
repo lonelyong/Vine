@@ -30,7 +30,7 @@
 #include <vector>
 
 using namespace vn::graphics;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::math::Mat4d;
 using vn::math::Vec3d;
 
@@ -46,14 +46,14 @@ namespace
  * @param segments Segments to lay out.
  * @return Buffer holding every segment's three vertices.
  */
-intrusive_ptr<vn::Buffer<float>> arenaBuffer(std::size_t segments)
+sptr<vn::Buffer<float>> arenaBuffer(std::size_t segments)
 {
     std::vector<float> floats;
     for (std::size_t i = 0; i < segments; ++i) {
         const float y = static_cast<float>(i) * 10.0f;
         floats.insert(floats.end(), { 0.0f, y, 0.0f, 1.0f, y, 0.0f, 0.0f, y + 1.0f, 0.0f });
     }
-    return intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::move(floats)));
+    return vn::make_shared<vn::Buffer<float>>(std::move(floats));
 }
 
 /**
@@ -66,9 +66,9 @@ intrusive_ptr<vn::Buffer<float>> arenaBuffer(std::size_t segments)
  * @param first_vertex First vertex of the segment.
  * @return Geometry reading that segment.
  */
-intrusive_ptr<Geometry> segmentGeometry(const intrusive_ptr<const vn::Buffer<float>>& arena, std::size_t first_vertex)
+sptr<Geometry> segmentGeometry(const sptr<const vn::Buffer<float>>& arena, std::size_t first_vertex)
 {
-    auto geom = intrusive_ptr<Geometry>(new Geometry());
+    auto geom = vn::make_shared<Geometry>();
     geom->addBuffer(0u, AttributeChannel::slice(arena, 3u, first_vertex, 3u));
     return geom;
 }
@@ -146,9 +146,9 @@ TEST(AttributeChannelTest, TheWholeBufferAndTheSegmentSpellingsAgree)
     const auto loc    = vn::graphics::attributeLocation(VertexAttribute::Position);
     const auto uv_loc = Geometry::kTexCoordLocation;
 
-    auto whole = intrusive_ptr<Geometry>(new Geometry());
+    auto whole = vn::make_shared<Geometry>();
     whole->setPositions(arena);
-    auto segment = intrusive_ptr<Geometry>(new Geometry());
+    auto segment = vn::make_shared<Geometry>();
     segment->setPositions(arena, 0u, 6u); // the same data, stated as a segment of six vertices
 
     const AttributeChannel* a = whole->buffer(loc);
@@ -174,14 +174,14 @@ TEST(AttributeChannelTest, TheWholeBufferAndTheSegmentSpellingsAgree)
     EXPECT_EQ(b->floatCount(), 18u) << "the segment stayed the segment";
 
     // And it is the SAME channel the general door builds, byte for byte.
-    auto via_general = intrusive_ptr<Geometry>(new Geometry());
+    auto via_general = vn::make_shared<Geometry>();
     via_general->addBuffer(loc, AttributeChannel::slice(arena, 3u, 0u, 6u));
     EXPECT_EQ(via_general->buffer(loc)->offset, b->offset);
     EXPECT_EQ(via_general->buffer(loc)->scalarCount, b->scalarCount);
 
     // The unit is VERTICES, not scalars: three vertices of a three-component channel are nine scalars, and
     // the segment is what the geometry reports (count, bounds) — the arena tests cover the rest.
-    auto part = intrusive_ptr<Geometry>(new Geometry());
+    auto part = vn::make_shared<Geometry>();
     part->setPositions(arena, 3u, 3u);
     EXPECT_EQ(part->positionCount(), 3u);
     EXPECT_EQ(part->buffer(loc)->scalarCount, 9u);
@@ -189,13 +189,13 @@ TEST(AttributeChannelTest, TheWholeBufferAndTheSegmentSpellingsAgree)
 
     // A count of 0 means "the rest of the buffer", NOT an empty channel: that is the growing-arena case,
     // and it is the same rule the index stream and BufferSlice follow.
-    auto rest = intrusive_ptr<Geometry>(new Geometry());
+    auto rest = vn::make_shared<Geometry>();
     rest->setPositions(arena, 3u, 0u);
     EXPECT_EQ(rest->positionCount(), 4u) << "from vertex 3 to the end of the buffer as it is now (seven vertices after the growth)";
 
     // Each role keeps ITS OWN stride: a texcoord segment of three vertices is six scalars, not nine. A
     // copy-pasted overload that reused the position stride would pass the test above and fail here.
-    auto uvs = intrusive_ptr<Geometry>(new Geometry());
+    auto uvs = vn::make_shared<Geometry>();
     uvs->setTexcoords2(arena, 3u, 3u);
     ASSERT_NE(uvs->buffer(uv_loc), nullptr);
     EXPECT_EQ(uvs->buffer(uv_loc)->components, 2u);
@@ -203,7 +203,7 @@ TEST(AttributeChannelTest, TheWholeBufferAndTheSegmentSpellingsAgree)
     EXPECT_EQ(uvs->texcoordCount(), 3u);
 
     // Normals take a segment too (a geometry that authors them from an arena), with the same stride rule.
-    auto normals = intrusive_ptr<Geometry>(new Geometry());
+    auto normals = vn::make_shared<Geometry>();
     normals->setNormals(arena, 0u, 3u);
     ASSERT_NE(normals->buffer(vn::graphics::attributeLocation(VertexAttribute::Normal)), nullptr);
     EXPECT_EQ(normals->normalCount(), 3u);
@@ -243,7 +243,7 @@ TEST(GeometryTest, TheIndexStreamIsTheSameKindOfSegment)
     // buffer" and "an offset past the end" mean the same for both, resolved by the same function, so a
     // consumer that walks a geometry's streams has no per-stream arithmetic to get wrong. IndexSliceExposes
     // ItsSpan pins the numbers; this pins that the numbers come from the shared rule and the shared type.
-    const auto indices = intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::vector<std::uint32_t>{ 0u, 1u, 2u, 0u, 1u, 2u }));
+    const auto indices = vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0u, 1u, 2u, 0u, 1u, 2u });
     const Primitive::IndexSpan rest = Primitive::IndexSpan::slice(indices, 4u, 0u); // "the rest of the arena"
     EXPECT_EQ(rest.size(), 2u);
     EXPECT_EQ(rest.begin(), 4u);
@@ -279,11 +279,11 @@ TEST(GeometryTest, TheTexcoordSlotSpellsTwoWidthsAtOneLocation)
     // — the width is what a consumer reads to know which sampler the data is shaped for, which is why the
     // channel's components are queryable without reaching into the channel itself.
     const auto directions =
-        intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{ 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1 }));
+        vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1 });
 
-    auto whole = intrusive_ptr<Geometry>(new Geometry());
+    auto whole = vn::make_shared<Geometry>();
     whole->setTexcoords3(directions);
-    auto segment = intrusive_ptr<Geometry>(new Geometry());
+    auto segment = vn::make_shared<Geometry>();
     segment->setTexcoords3(directions, 0u, 6u);
 
     ASSERT_NE(whole->buffer(Geometry::kTexCoordLocation), nullptr);
@@ -296,8 +296,8 @@ TEST(GeometryTest, TheTexcoordSlotSpellsTwoWidthsAtOneLocation)
 
     // The OTHER width of the same slot — which is what keeps a mesh's UVs a UV pair, and what the renderer
     // reads to pick the sampler2D variant instead.
-    const auto uv          = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{ 0.0f, 0.0f, 1.0f, 1.0f, 0.5f, 0.5f }));
-    auto       uv_geometry = intrusive_ptr<Geometry>(new Geometry());
+    const auto uv          = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0f, 0.0f, 1.0f, 1.0f, 0.5f, 0.5f });
+    auto       uv_geometry = vn::make_shared<Geometry>();
     uv_geometry->setTexcoords2(uv);
     ASSERT_NE(uv_geometry->buffer(Geometry::kTexCoordLocation), nullptr);
     EXPECT_EQ(uv_geometry->buffer(Geometry::kTexCoordLocation)->components, 2u);
@@ -305,7 +305,7 @@ TEST(GeometryTest, TheTexcoordSlotSpellsTwoWidthsAtOneLocation)
     EXPECT_EQ(uv_geometry->texcoordComponents(), 2u);
 
     // An empty slot has no width at all, which is what "no channel" has to look like to a reader that asks.
-    auto empty = intrusive_ptr<Geometry>(new Geometry());
+    auto empty = vn::make_shared<Geometry>();
     EXPECT_FALSE(empty->hasTexcoords());
     EXPECT_EQ(empty->texcoordComponents(), 0u);
 }
@@ -314,7 +314,7 @@ TEST(GeometryTest, TheIndexStreamsTwoSpellingsShareOneSegment)
 {
     // The index stream states the same two cases as the vertex roles (a whole buffer, or a segment), and
     // the views the draw uses read that ONE segment: nothing here can disagree with anything else.
-    const auto arena = intrusive_ptr<vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::vector<std::uint32_t>{ 0u, 1u, 2u, 2u, 1u, 0u }));
+    const auto arena = vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0u, 1u, 2u, 2u, 1u, 0u });
 
     Primitive whole;
     whole.indices = Primitive::IndexSpan::whole(arena);
@@ -348,7 +348,7 @@ TEST(GeometryTest, TheIndexStreamsTwoSpellingsShareOneSegment)
 
 TEST(GeometryTest, IndexSliceExposesItsSpan)
 {
-    const auto indices = intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::vector<std::uint32_t>{ 0u, 1u, 2u, 0u, 1u, 2u }));
+    const auto indices = vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0u, 1u, 2u, 0u, 1u, 2u });
     Primitive  draw;
 
     draw.indices = Primitive::IndexSpan::slice(indices, 3u, 3u);
@@ -381,12 +381,12 @@ TEST(RayIntersectionTest, HitsTheSegmentNotTheArena)
     // the point decides which one is hit: (0.25, 10.5) is inside segment 1 and far outside segment 2.
     const vn::geom::spatial::Rayd ray(vn::math::Point3d(0.25, 10.5, 40.0), Vec3d(0.0, 0.0, -1.0));
 
-    const auto hit = RayIntersection::intersect(ray, segmentGeometry(arena, 3u).get(), Mat4d());
+    const auto hit = RayIntersection::intersect(ray, segmentGeometry(arena, 3u), Mat4d());
     ASSERT_TRUE(hit.hit);
     EXPECT_NEAR(hit.point.y, 10.5, 1e-6) << "the hit must be on the segment the channel reads";
     EXPECT_NEAR(hit.point.z, 0.0, 1e-6);
 
     // The third segment of the same arena: the ray passes over it and misses, so a slice that were ignored
     // (segment 0 bound for every geometry) would have been hit instead.
-    EXPECT_FALSE(RayIntersection::intersect(ray, segmentGeometry(arena, 6u).get(), Mat4d()).hit);
+    EXPECT_FALSE(RayIntersection::intersect(ray, segmentGeometry(arena, 6u), Mat4d()).hit);
 }

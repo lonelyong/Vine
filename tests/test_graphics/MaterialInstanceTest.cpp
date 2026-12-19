@@ -14,7 +14,7 @@
 #include <vine/graphics/DrawItem.hpp>
 
 using namespace vn::graphics;
-using vn::intrusive_ptr;
+using vn::sptr;
 
 namespace
 {
@@ -22,9 +22,9 @@ namespace
 /**
  * @brief A material with every value stated, so "inherited" and "overridden" are distinguishable.
  */
-intrusive_ptr<Material> makeStatedMaterial()
+sptr<Material> makeStatedMaterial()
 {
-    auto material = vn::make_intrusive<Material>();
+    auto material = vn::make_shared<Material>();
     material->setBaseColor(vn::Colorf(0.25f, 0.5f, 0.75f, 1.0f));
     material->setEmissive(vn::Colorf(0.1f, 0.2f, 0.3f, 0.5f));
     material->setMetallic(0.75f);
@@ -40,8 +40,8 @@ intrusive_ptr<Material> makeStatedMaterial()
 TEST(MaterialInstanceTest, AnInstanceInheritsWhatItDoesNotState)
 {
     // T1: the parent's hue with the instance's roughness - one object, both facts, and no copy of the asset.
-    const intrusive_ptr<Material> asset    = makeStatedMaterial();
-    auto                          instance = vn::make_intrusive<MaterialInstance>(asset);
+    const sptr<Material> asset    = makeStatedMaterial();
+    auto                          instance = vn::make_shared<MaterialInstance>(asset);
     instance->setRoughness(0.9f);
 
     EXPECT_EQ(instance->roughness(), 0.9f) << "the stated item is the instance's";
@@ -58,9 +58,9 @@ TEST(MaterialInstanceTest, EditingTheAssetReachesEveryInstanceThatDoesNotOverrid
 {
     // R1/P3: the resolution cache is keyed on (parent revision, own revision), so an asset edit invalidates
     // every instance's cache WITHOUT the asset knowing which instances exist.
-    const intrusive_ptr<Material> asset    = makeStatedMaterial();
-    auto                          stated   = vn::make_intrusive<MaterialInstance>(asset);
-    auto                          follower = vn::make_intrusive<MaterialInstance>(asset);
+    const sptr<Material> asset    = makeStatedMaterial();
+    auto                          stated   = vn::make_shared<MaterialInstance>(asset);
+    auto                          follower = vn::make_shared<MaterialInstance>(asset);
     stated->setBaseColor(vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
 
     const std::uint64_t follower_before = follower->revision();
@@ -78,8 +78,8 @@ TEST(MaterialInstanceTest, EditingTheAssetReachesEveryInstanceThatDoesNotOverrid
 
 TEST(MaterialInstanceTest, ClearingAnOverrideInheritsAgain)
 {
-    const intrusive_ptr<Material> asset    = makeStatedMaterial();
-    auto                          instance = vn::make_intrusive<MaterialInstance>(asset);
+    const sptr<Material> asset    = makeStatedMaterial();
+    auto                          instance = vn::make_shared<MaterialInstance>(asset);
     instance->setMetallic(1.0f);
     ASSERT_EQ(instance->metallic(), 1.0f);
 
@@ -100,16 +100,16 @@ TEST(MaterialInstanceTest, ATextureSlotIsOneItem)
 {
     // A slot is (map, read state): stating one must take BOTH from the instance, or a swapped map would be
     // filtered with the asset's sampler.
-    const intrusive_ptr<Material> asset     = makeStatedMaterial();
-    auto                          asset_map = intrusive_ptr<Texture>(new Texture2D(4, 4, vn::imaging::PixelFormat::Rgba8Unorm));
+    const sptr<Material> asset     = makeStatedMaterial();
+    auto                          asset_map = vn::make_shared<Texture2D>(4, 4, vn::imaging::PixelFormat::Rgba8Unorm);
     vn::graphics::Sampler         asset_sampler;
     asset_sampler.address_u = vn::graphics::Sampler::AddressMode::Repeat;
     asset->setTexture(TextureSlot::Normal, asset_map, asset_sampler);
 
-    auto instance = vn::make_intrusive<MaterialInstance>(asset);
+    auto instance = vn::make_shared<MaterialInstance>(asset);
     EXPECT_EQ(instance->texture(TextureSlot::Normal), asset_map.get()) << "an absent override inherits";
 
-    auto                  own_map = intrusive_ptr<Texture>(new Texture2D(4, 4, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto                  own_map = vn::make_shared<Texture2D>(4, 4, vn::imaging::PixelFormat::Rgba8Unorm);
     vn::graphics::Sampler own_sampler;
     own_sampler.address_u = vn::graphics::Sampler::AddressMode::ClampToEdge;
     instance->setTexture(TextureSlot::Normal, own_map, own_sampler);
@@ -134,10 +134,10 @@ TEST(MaterialInstanceTest, TheTransparencySortReadsTheResolvedMode)
     // 2.7 / C4: Blend is transparent whatever the opacity, Mask is opaque to the sort whatever the opacity, and
     // everything else is transparent exactly when the drawable's opacity says so. An instance must classify by
     // the mode it RESOLVES, not by having no asset of its own.
-    const intrusive_ptr<Material> asset    = makeStatedMaterial();
-    auto                          instance = vn::make_intrusive<MaterialInstance>(asset);
+    const sptr<Material> asset    = makeStatedMaterial();
+    auto                          instance = vn::make_shared<MaterialInstance>(asset);
 
-    DrawItem command(vn::intrusive_ptr<Geometry>(), MaterialValuesPtr(instance), vn::math::Mat4d{});
+    DrawItem command(vn::sptr<Geometry>(), MaterialValuesPtr(instance), vn::math::Mat4d{});
     command.opacity = 1.0f;
     EXPECT_FALSE(command.isTransparent()) << "an opaque instance at full opacity is opaque";
 
@@ -158,11 +158,11 @@ TEST(MaterialInstanceTest, TheTransparencySortReadsTheResolvedMode)
 
 TEST(MaterialInstanceTest, MapScalarsAndTwoSidednessOverrideAsItems)
 {
-    const intrusive_ptr<Material> asset = makeStatedMaterial();
+    const sptr<Material> asset = makeStatedMaterial();
     asset->setNormalScale(0.5f);
     asset->setOcclusionStrength(0.25f);
     asset->setDoubleSided(false);
-    auto instance = vn::make_intrusive<MaterialInstance>(asset);
+    auto instance = vn::make_shared<MaterialInstance>(asset);
 
     EXPECT_FLOAT_EQ(instance->normalScale(), 0.5f);
     EXPECT_FLOAT_EQ(instance->occlusionStrength(), 0.25f);
@@ -180,7 +180,7 @@ TEST(MaterialInstanceTest, MapScalarsAndTwoSidednessOverrideAsItems)
               materialItemBit(MaterialItem::NormalScale) | materialItemBit(MaterialItem::OcclusionStrength)
                   | materialItemBit(MaterialItem::DoubleSided));
 
-    const DrawItem live(vn::intrusive_ptr<Geometry>(), MaterialValuesPtr(instance), vn::math::Mat4d{});
+    const DrawItem live(vn::sptr<Geometry>(), MaterialValuesPtr(instance), vn::math::Mat4d{});
     ASSERT_TRUE(live.authored_state.cullMode.has_value());
     EXPECT_EQ(*live.authored_state.cullMode, CullMode::None) << "the instance's two-sided override reaches the draw";
 
@@ -188,7 +188,7 @@ TEST(MaterialInstanceTest, MapScalarsAndTwoSidednessOverrideAsItems)
     ASSERT_TRUE(instance->doubleSided().has_value());
     EXPECT_FALSE(*instance->doubleSided()) << "clearing restores the asset's statement";
 
-    DrawItem published(vn::intrusive_ptr<Geometry>(), MaterialValuesPtr(), vn::math::Mat4d{});
+    DrawItem published(vn::sptr<Geometry>(), MaterialValuesPtr(), vn::math::Mat4d{});
     published.material             = instance;
     published.material_description = instance->description();
     published.applyMaterialSides();
@@ -199,11 +199,11 @@ TEST(MaterialInstanceTest, MapScalarsAndTwoSidednessOverrideAsItems)
 
 TEST(MaterialInstanceTest, ASwapOfParentIsAnEdit)
 {
-    const intrusive_ptr<Material> first  = makeStatedMaterial();
-    const intrusive_ptr<Material> second = makeStatedMaterial();
+    const sptr<Material> first  = makeStatedMaterial();
+    const sptr<Material> second = makeStatedMaterial();
     second->setRoughness(0.875f);
 
-    auto instance = vn::make_intrusive<MaterialInstance>(first);
+    auto instance = vn::make_shared<MaterialInstance>(first);
     ASSERT_EQ(instance->roughness(), first->roughness());
     const std::uint64_t before = instance->revision();
 

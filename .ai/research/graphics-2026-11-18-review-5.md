@@ -241,7 +241,7 @@ changed, so no demo run was owed.
    an overlay registered on a `chain` the block never declared (the variable is `pipeline`), the
    default content program set on the ENGINE (`engine.setDefaultContentProgram`) although it belongs to
    the device's frame half (`engine->device()->executor().setDefaultContentProgram`), `&engine` passed
-   where the parameter is already a `raw_ptr`, an ignored `[[nodiscard]]` (`addOffscreenToScreen`), and
+   where the parameter is already a `rptr`, an ignored `[[nodiscard]]` (`addOffscreenToScreen`), and
    two root-namespace `intrusive_ptr`s spelled as if they were `vn::graphics` names. The remaining 20
    blocks are fragments, not programs, so they stay unguarded on purpose - a fragment has no compiled
    counterpart to compare against.

@@ -8,8 +8,7 @@
 #include <vine/Buffer.hpp>
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/windowing/NativeWindowHandle.hpp>
 
 #include "Capabilities.hpp"
@@ -77,7 +76,7 @@ struct VN_GRAPHICS_API SurfaceTargetResult {
      * @param status What the ask answered (see SurfaceTargetStatus).
      * @param target The window target, or null on every answer but #SurfaceTargetStatus::Ok.
      */
-    SurfaceTargetResult(SurfaceTargetStatus status, raw_ptr<WindowPresentTarget> target) noexcept
+    SurfaceTargetResult(SurfaceTargetStatus status, rptr<WindowPresentTarget> target) noexcept
       : status(status)
       , target(target)
     {}
@@ -85,7 +84,7 @@ struct VN_GRAPHICS_API SurfaceTargetResult {
     /// The classification: #SurfaceTargetStatus::Ok exactly when @ref target is non-null.
     SurfaceTargetStatus status;
     /// The borrowed window target (see the struct's own note); null on every answer but #SurfaceTargetStatus::Ok.
-    raw_ptr<WindowPresentTarget> target;
+    rptr<WindowPresentTarget> target;
 
     /**
      * @brief Gets whether the device handed out a target.
@@ -311,7 +310,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @return The borrowed executor, or null when the device cannot hand one out (not initialized, or exhausted).
      */
-    [[nodiscard]] virtual raw_ptr<RenderFrameExecutor> createFrameDriver()
+    [[nodiscard]] virtual rptr<RenderFrameExecutor> createFrameDriver()
     {
         return &executor();
     }
@@ -380,7 +379,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @param target Render target the host will use, or nullptr for the default framebuffer.
      */
-    virtual void setRenderTarget(raw_ptr<RenderTarget> target) = 0;
+    virtual void setRenderTarget(rptr<RenderTarget> target) = 0;
 
     /** @brief Forgets every piece of state the device keyed by this pass' identity.
      *
@@ -400,7 +399,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @param pass The pass being removed (borrowed for the call; the RenderPass object stays the caller's).
      */
-    virtual void releasePass(raw_ptr<const RenderPass> pass)
+    virtual void releasePass(rptr<const RenderPass> pass)
     {
         (void)pass;
     }
@@ -428,7 +427,7 @@ class VN_GRAPHICS_API RenderDevice {
      *
      * @param target The target being removed (borrowed for the call).
      */
-    virtual void releaseRenderTarget(raw_ptr<RenderTarget> target)
+    virtual void releaseRenderTarget(rptr<RenderTarget> target)
     {
         (void)target;
     }
@@ -457,7 +456,7 @@ class VN_GRAPHICS_API RenderDevice {
      *         resident); false when it is not content, the device is not up, or the release cannot be parked
      *         safely (the session has not learned its in-flight count).
      */
-    virtual bool releaseContent(raw_ptr<const Object> content)
+    virtual bool releaseContent(rptr<const Object> content)
     {
         (void)content;
         return false;
@@ -573,22 +572,22 @@ class VN_GRAPHICS_API RenderDevice {
      * - A null @p target builds an unbound image, which the backend answers as `Invalid` - the answer the previous
      *   `(target, index)` spelling gave, because a caller with no target has nothing to read either way.
      *
-     * @param target     Off-screen target whose colour attachment to read (borrowed; null answers Invalid).
+     * @param target     Off-screen target whose colour attachment to read (an empty hande answers Invalid).
      * @param attachment Colour attachment index in [0, target->colorCount()); 0 is the attachment a pass with one
      *                   colour output writes.
      * @return The answer (see readColorImage(const ImageRef&)).
      */
-    [[nodiscard]] ColorReadback readColorImage(raw_ptr<const RenderTarget> target, int attachment = 0)
+    [[nodiscard]] ColorReadback readColorImage(const sptr<RenderTarget>& target, int attachment = 0)
     {
         return readColorImage(*makeReadbackImage(target, attachment, ImageRef::Kind::Color));
     }
 
     /** @brief Reads the depth attachment of @p target: the short spelling of the image verb above.
      *
-     * @param target Off-screen target whose depth buffer to read (borrowed; null answers Invalid).
+     * @param target Off-screen target whose depth buffer to read (an empty handle answers Invalid).
      * @return The answer (see readDepthImage(const ImageRef&)).
      */
-    [[nodiscard]] DepthReadback readDepthImage(raw_ptr<const RenderTarget> target)
+    [[nodiscard]] DepthReadback readDepthImage(const sptr<RenderTarget>& target)
     {
         return readDepthImage(*makeReadbackImage(target, 0, ImageRef::Kind::Depth));
     }
@@ -736,15 +735,15 @@ class VN_GRAPHICS_API RenderDevice {
      * - A DERIVATION, NOT A MIGRATION SHIM: the short overloads (see readColorImage / readDepthImage) name an image for
      *   the length of the call, so the object exists only inside it and the two spellings cannot diverge - "attachment
      *   N of that target" is a convenience over "this declared image", and the one implementation is the virtual verb.
-     * - A null target stays UNBOUND, which the backend answers as Invalid - the same answer the spelling with an
+     * - An empty target stays UNBOUND, which the backend answers as Invalid - the same answer the spelling with an
      *   explicit ImageRef gives for an image nothing bound.
      *
-     * @param target     Target to name (borrowed; null builds an unbound image).
+     * @param target     Target to name (an empty handle builds an unbound image).
      * @param attachment Attachment index inside @p target.
      * @param kind       Which image of the target this is.
-     * @return The image, bound when @p target is not null.
+     * @return The image, bound when @p target is not empty.
      */
-    [[nodiscard]] static intrusive_ptr<ImageRef> makeReadbackImage(raw_ptr<const RenderTarget> target, int attachment, ImageRef::Kind kind);
+    [[nodiscard]] static sptr<ImageRef> makeReadbackImage(const sptr<RenderTarget>& target, int attachment, ImageRef::Kind kind);
 
     RenderDevice() = default;
 

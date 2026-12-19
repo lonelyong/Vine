@@ -5,10 +5,8 @@
 #include <optional>
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Plan.hpp"
 
@@ -90,7 +88,7 @@ struct VN_GRAPHICS_API ContentBindOutcome {
  *   way a table row appears is the same value-shaped diff a host uses (see RenderEngine::applyPlan). A `PassChain`
  *   builds its plan and hands it over through this handle, which is what lets a recipe depend on the registry instead
  *   of the whole engine.
- * - THE ENGINE MAY OUTLIVE OR PRECEDE THE HANDLE, and the handle knows it (a `weak_intrusive_ptr`): once the engine is
+ * - THE ENGINE MAY OUTLIVE OR PRECEDE THE HANDLE, and the handle knows it (a `wptr`): once the engine is
  *   destroyed `isValid()` answers false and every call is a no-op (a lookup answers null) instead of reaching into
  *   freed memory. That is what lets a chain outlive its engine safely.
  */
@@ -122,18 +120,18 @@ class VN_GRAPHICS_API PassRegistry {
      * @brief Finds the registered pass whose name is @p name.
      *
      * @param name Pass name (a plan's identity).
-     * @return The registered node, or null when no row carries that name.
+     * @return The registered node, or an empty handle when no row carries that name.
      */
-    [[nodiscard]] raw_ptr<RenderPass> find(const String& name) const;
+    [[nodiscard]] sptr<RenderPass> find(const String& name) const;
 
     /**
      * @brief Finds the pass @p owner stated under @p name (see RenderEngine::passFor).
      *
      * @param name  Pass name.
      * @param owner The scope that stated it.
-     * @return The node, or null.
+     * @return The node, or an empty handle.
      */
-    [[nodiscard]] raw_ptr<RenderPass> findFor(const String& name, const void* owner) const;
+    [[nodiscard]] sptr<RenderPass> findFor(const String& name, const void* owner) const;
 
     /** @brief Gets how many passes are registered.
      *
@@ -143,10 +141,10 @@ class VN_GRAPHICS_API PassRegistry {
 
     /** @brief Gets the order a registered pass runs at.
      *
-     * @param pass Pass to look up (null answers nothing).
+     * @param pass Pass to look up (an empty handle answers nothing).
      * @return The pass' order, or nullopt when it is not registered (which is also its liveness answer).
      */
-    [[nodiscard]] std::optional<int> orderOf(raw_ptr<RenderPass> pass) const;
+    [[nodiscard]] std::optional<int> orderOf(const sptr<RenderPass>& pass) const;
 
     /** @brief Rebinds which scene a registered pass renders.
      *
@@ -155,19 +153,19 @@ class VN_GRAPHICS_API PassRegistry {
      * - A SHAPE CHANGE, so it is refused while a frame is being built or answered (see ContentBindOutcome and C20): the
      *   declaration is what a compile walks, and the same call is accepted between frames.
      *
-     * @param pass    Pass registered through this handle (by pointer).
+     * @param pass    Pass registered through this handle (an empty handle answers NotRegistered).
      * @param content New content scene; null clears the binding.
      * @return Which of the three answers this call got: the declaration changed, no such pass here, or a frame
      *         refused the change.
      */
-    [[nodiscard]] ContentBindOutcome bindContent(raw_ptr<RenderPass> pass, intrusive_ptr<Scene> content);
+    [[nodiscard]] ContentBindOutcome bindContent(const sptr<RenderPass>& pass, sptr<Scene> content);
 
     /** @brief Gets the content scene a registered pass renders.
      *
-     * @param pass Pass registered through this handle (by pointer).
+     * @param pass Pass registered through this handle (an empty handle answers nullptr).
      * @return The bound content, or nullptr when the pass has none or is not registered.
      */
-    [[nodiscard]] raw_ptr<Scene> contentOf(raw_ptr<RenderPass> pass) const;
+    [[nodiscard]] rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
 
   private:
     friend class RenderEngine;
@@ -177,7 +175,7 @@ class VN_GRAPHICS_API PassRegistry {
      *
      * @param engine Engine whose table this handle reads.
      */
-    explicit PassRegistry(weak_intrusive_ptr<RenderEngine> engine) noexcept;
+    explicit PassRegistry(wptr<RenderEngine> engine) noexcept;
 
   public:
     /**
@@ -199,7 +197,7 @@ class VN_GRAPHICS_API PassRegistry {
   private:
 
   private:
-    weak_intrusive_ptr<RenderEngine> engine_;
+    wptr<RenderEngine> engine_;
 };
 
 VN_GRAPHICS_NS_END

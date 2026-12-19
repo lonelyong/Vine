@@ -1,12 +1,10 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
 #include <vine/INameable.hpp>
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Isometry3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
 #include "CollisionGeometry.hpp"
@@ -23,7 +21,7 @@ VN_ROBOTICS_PROXIMITY_NS_BEGIN
  *
  * @note The owner and frame are non-owning; the caller must keep them alive.
  */
-class CollisionObject : public vn::RefCounted<CollisionObject> {
+class CollisionObject {
   protected:
     /**
      * @brief Constructs a collision object.
@@ -31,7 +29,7 @@ class CollisionObject : public vn::RefCounted<CollisionObject> {
      * @param geometry The collision geometry.
      * @param local_transform The pose of the geometry in the owner/frame space.
      */
-    explicit CollisionObject(const vn::intrusive_ptr<CollisionGeometry>& geometry, const math::Isometry3d& local_transform = {})
+    explicit CollisionObject(const vn::sptr<CollisionGeometry>& geometry, const math::Isometry3d& local_transform = {})
       : geometry_(geometry)
       , local_transform_(local_transform)
     {}
@@ -67,7 +65,7 @@ class CollisionObject : public vn::RefCounted<CollisionObject> {
      *
      * @param frame The frame, or nullptr.
      */
-    void setFrame(raw_ptr<const kinematics::Frame> frame)
+    void setFrame(rptr<const kinematics::Frame> frame)
     {
         frame_ = frame;
     }
@@ -77,7 +75,7 @@ class CollisionObject : public vn::RefCounted<CollisionObject> {
      *
      * @return The frame, or nullptr when not set.
      */
-    raw_ptr<const kinematics::Frame> frame() const
+    rptr<const kinematics::Frame> frame() const
     {
         return frame_;
     }
@@ -107,7 +105,7 @@ class CollisionObject : public vn::RefCounted<CollisionObject> {
      *
      * @return The geometry.
      */
-    const vn::intrusive_ptr<CollisionGeometry>& geometry() const
+    const vn::sptr<CollisionGeometry>& geometry() const
     {
         return geometry_;
     }
@@ -146,13 +144,13 @@ class CollisionObject : public vn::RefCounted<CollisionObject> {
     /// Owner used for collision-matrix lookups; not owned.
     const vn::INamed* object_{ nullptr };
     /// Kinematic frame the body is attached to; not owned.
-    raw_ptr<const kinematics::Frame> frame_{ nullptr };
+    rptr<const kinematics::Frame> frame_{ nullptr };
     /// Pose of the geometry in the owner/frame space.
     math::Isometry3d local_transform_;
     /// World pose, updated by computeWorldTransform().
     math::Isometry3d world_transform_;
     /// The collision geometry (shared, immutable).
-    vn::intrusive_ptr<CollisionGeometry> geometry_;
+    vn::sptr<CollisionGeometry> geometry_;
 };
 
 VN_ROBOTICS_PROXIMITY_NS_END

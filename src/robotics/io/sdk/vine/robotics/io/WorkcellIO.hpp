@@ -169,7 +169,7 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
      * @param parent The parent object, or null for a top-level object.
      * @param xe The <obj> element.
      */
-    void parseObject(ParseContext& ctx, raw_ptr<workcell::SceneObject> parent, tinyxml2::XMLElement* xe);
+    void parseObject(ParseContext& ctx, rptr<workcell::SceneObject> parent, tinyxml2::XMLElement* xe);
 
     /**
      * @brief Parses the common <obj> attributes (name / origin / parent frame).

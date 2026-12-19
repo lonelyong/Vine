@@ -7,9 +7,9 @@
 #include <optional>
 #include <span>
 
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/Type.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/Shape.hpp>
 #include <vine/progress/ProgressRange.hpp>
@@ -102,7 +102,7 @@ struct ROBOTSTUDIO_KIT_API GeometrySpec {
  */
 struct ROBOTSTUDIO_KIT_API ShapeBuildResult {
     /// The built shape; null when the build refused.
-    vn::intrusive_ptr<vn::models::Shape> shape;
+    vn::sptr<vn::models::Shape> shape;
     /// Why the build refused; empty on success.
     vn::String reason;
 
@@ -271,7 +271,7 @@ ROBOTSTUDIO_KIT_API GeometryPlacement geometryPlacement(const vn::math::Isometry
  * @return An empty sentence on success, or why the body cannot take it (the body is then unchanged).
  */
 ROBOTSTUDIO_KIT_API vn::String addCollisionBody(vn::robotics::workcell::IRigidBody& body,
-                                                const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                const vn::sptr<vn::models::Shape>& shape,
                                                 const GeometryPlacement& placement);
 
 /**
@@ -288,7 +288,7 @@ ROBOTSTUDIO_KIT_API vn::String addCollisionBody(vn::robotics::workcell::IRigidBo
  * @return An empty sentence on success, or why the body cannot take it (the body is then unchanged).
  */
 ROBOTSTUDIO_KIT_API vn::String addVisualBody(vn::robotics::workcell::IRigidBody& body,
-                                            const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                            const vn::sptr<vn::models::Shape>& shape,
                                             const GeometryPlacement& placement);
 
 /**
@@ -335,7 +335,7 @@ ROBOTSTUDIO_KIT_API vn::String removeVisualBody(vn::robotics::workcell::IRigidBo
  * @return An empty sentence on success, or why the body cannot take it (the body is then unchanged).
  */
 ROBOTSTUDIO_KIT_API vn::String setCollisionBody(vn::robotics::workcell::IRigidBody& body, std::size_t collision_index,
-                                                const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                const vn::sptr<vn::models::Shape>& shape,
                                                 const GeometryPlacement& placement);
 
 /**
@@ -354,7 +354,7 @@ ROBOTSTUDIO_KIT_API vn::String setCollisionBody(vn::robotics::workcell::IRigidBo
  * @return An empty sentence on success, or why the body cannot take it (the body is then unchanged).
  */
 ROBOTSTUDIO_KIT_API vn::String setVisualBody(vn::robotics::workcell::IRigidBody& body, std::size_t visual_index,
-                                            const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                            const vn::sptr<vn::models::Shape>& shape,
                                             const GeometryPlacement& placement);
 
 } // namespace robotstudio::kit

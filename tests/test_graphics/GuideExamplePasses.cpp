@@ -4,16 +4,17 @@
 //
 // WHY, same as `GuideExample.cpp`: a snippet nothing compiles is a snippet that rots. These three are the
 // blocks a host copies when it stops using the default chain, and two of them had already drifted - §3.3
-// named `make_intrusive` unqualified (it lives in `vn`, not in `vn::graphics`), and §3.5 set the default
+// named `make_shared` unqualified (it lives in `vn`, not in `vn::graphics`), and §3.5 set the default
 // content program on the ENGINE (`engine.setDefaultContentProgram`) although that setting belongs to the
 // device's frame half, and registered its overlay on a `chain` that the same block never declared. The
-// builder block also passed `&engine` where the parameter is already a `raw_ptr`.
+// builder block also passed `&engine` where the parameter is already a `rptr`.
 //
 // WHAT RUNS AND WHAT ONLY COMPILES: nothing here is executed - each function needs a device, a window and
 // a chain, which is a host's business. They are compiled so the guide's three answers to "how do I build my
 // own picture?" are type-checked, and `scripts/check_doc_symbols.py` requires every statement the guide's
 // blocks carry to appear here.
 
+#include <vine/Ptr.hpp>
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/AxisGizmo.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
@@ -33,7 +34,6 @@
 
 #include <vine/Color.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 /// The guide's three pass-building examples, statement for statement.
 namespace guide_example
@@ -48,7 +48,7 @@ using namespace vn::graphics;
  *   carries the target as an object - the two forms meet at the same address.
  * - The composite pass leaves `target` default, which is what makes it the window pass.
  *
- * @param engine     Engine the plan is applied to (borrowed).
+ * @param engine     Engine the plan is applied to.
  * @param camera     Camera both passes are taken with.
  * @param scene      Content the offscreen pass draws.
  * @param surface_w  Surface width in device pixels.
@@ -56,14 +56,14 @@ using namespace vn::graphics;
  * @param owner      Registration scope (see RenderEngine::applyPlan(plan, owner)).
  * @return The plan's answer, so a caller can report a refusal.
  */
-PlanResult twoPassOffscreenToWindow(vn::raw_ptr<RenderEngine> engine,
+PlanResult twoPassOffscreenToWindow(const vn::sptr<RenderEngine>& engine,
                                     CameraPtr             camera,
                                     ScenePtr              scene,
                                     int                   surface_w,
                                     int                   surface_h,
                                     const void*           owner)
 {
-    auto scene_rt = vn::make_intrusive<RenderTarget>();
+    auto scene_rt = vn::make_shared<RenderTarget>();
     scene_rt->setName(u8"scene_rt");
     scene_rt->attachColor(RenderTarget::ColorFormat::RGBA8);
     scene_rt->attachDepth(RenderTarget::DepthFormat::D24);
@@ -89,7 +89,7 @@ PlanResult twoPassOffscreenToWindow(vn::raw_ptr<RenderEngine> engine,
     // The wire is the object the two rows share: the compose row samples the target the scene row renders into.
     compose_pass.inputs        = { ImageInput::byTarget(scene_rt) };
 
-    const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, owner);
+    const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, owner, PlanScope::Merge, engine);
     return applied;
 }
 
@@ -102,7 +102,7 @@ PlanResult twoPassOffscreenToWindow(vn::raw_ptr<RenderEngine> engine,
  * - The composite borrows the G-buffer's depth, which is what lets the forward pass be occluded by the
  *   opaque pass without rasterising the scene twice.
  *
- * @param engine            Engine the plan is applied to (borrowed).
+ * @param engine            Engine the plan is applied to.
  * @param camera            Camera every pass is taken with.
  * @param scene             Opaque content (the G-buffer pass draws it).
  * @param transparent_scene Translucent content drawn over the lit image.
@@ -111,7 +111,7 @@ PlanResult twoPassOffscreenToWindow(vn::raw_ptr<RenderEngine> engine,
  * @param owner             Registration scope.
  * @return The plan's answer.
  */
-PlanResult deferredFourPass(vn::raw_ptr<RenderEngine> engine,
+PlanResult deferredFourPass(const vn::sptr<RenderEngine>& engine,
                             CameraPtr             camera,
                             ScenePtr              scene,
                             ScenePtr              transparent_scene,
@@ -133,7 +133,7 @@ PlanResult deferredFourPass(vn::raw_ptr<RenderEngine> engine,
     gbuffer_pass.output          = Output::wholeTarget(u8"GBuffer");
 
     gbuffer->setDepthPromotion(false);
-    auto composite = vn::make_intrusive<RenderTarget>();
+    auto composite = vn::make_shared<RenderTarget>();
     composite->setName(u8"composite");
     composite->setSize(width, height);
     composite->attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -168,7 +168,7 @@ PlanResult deferredFourPass(vn::raw_ptr<RenderEngine> engine,
     present_pass.program       = fullscreenCopyProgram();
     present_pass.inputs        = { ImageInput::byTarget(composite) };
 
-    const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, owner);
+    const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, owner, PlanScope::Merge, engine);
     return applied;
 }
 
@@ -181,7 +181,7 @@ PlanResult deferredFourPass(vn::raw_ptr<RenderEngine> engine,
  * - The default content program is a setting of the DEVICE's frame half, not of the engine: a device may
  *   drive more than one engine, and the program is the device's.
  *
- * @param engine              Engine the chain is built on (borrowed).
+ * @param engine              Engine the chain is built on.
  * @param camera              Camera the picture is taken with.
  * @param scene               Content the chain draws.
  * @param surface_w           Surface width in logical pixels.
@@ -191,7 +191,7 @@ PlanResult deferredFourPass(vn::raw_ptr<RenderEngine> engine,
  * @param viewport_y          PiP rectangle origin, device pixels.
  * @return The chain, or null when the recipe was refused.
  */
-vn::intrusive_ptr<PassChain> builderChain(vn::raw_ptr<RenderEngine> engine,
+vn::sptr<PassChain> builderChain(const vn::sptr<RenderEngine>& engine,
                                       CameraPtr             camera,
                                       ScenePtr              scene,
                                       int                   surface_w,
@@ -202,7 +202,7 @@ vn::intrusive_ptr<PassChain> builderChain(vn::raw_ptr<RenderEngine> engine,
 {
     BuiltinPipelineDesc options;
     options.content = scene;
-    options.camera  = camera.get();
+    options.camera  = camera;
 
     options.path = ShadingPath::Deferred;
     options.offscreen_width  = 0;
@@ -216,20 +216,20 @@ vn::intrusive_ptr<PassChain> builderChain(vn::raw_ptr<RenderEngine> engine,
     engine->device()->executor().setDefaultContentProgram(flatForwardProgram());
     engine->device()->executor().setDefaultContentProgram(forwardProgram());
 
-    if (!addOffscreenToScreen(*pipeline, *camera, scene, u8"preview", 512, 288,
+    if (!addOffscreenToScreen(*pipeline, camera, scene, u8"preview", 512, 288,
                               RenderTarget::ColorFormat::RGBA8,
                               RenderTarget::DepthFormat::D24,
                               Viewport{ viewport_x, viewport_y, 320, 180 })) {
         return nullptr;
     }
 
-    auto gizmo = vn::make_intrusive<AxisGizmo>();
-    gizmo->setSourceCamera(camera.get());
+    auto gizmo = vn::make_shared<AxisGizmo>();
+    gizmo->setSourceCamera(camera);
     gizmo->onSurfaceResized(surface_w, surface_h);
     PassDesc hud;
     hud.name = u8"axis_gizmo"; hud.stage = PassStage::Overlay; hud.order = 10;
-    hud.camera = vn::intrusive_ptr<Camera>(gizmo->camera());
-    hud.content = vn::intrusive_ptr<Scene>(gizmo->content());
+    hud.camera = vn::sptr<Camera>(gizmo->camera());
+    hud.content = vn::sptr<Scene>(gizmo->content());
     hud.viewport = gizmo->boxViewport();
     hud.attachments = AttachmentPolicy::depthOnly(); // keep the picture it is drawn over, own the depth in the box
     hud.state.depth = DepthPolicy::TestAndWrite;     // so the marker's arrows occlude each other

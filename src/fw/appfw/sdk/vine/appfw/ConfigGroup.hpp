@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "appfw_global.hpp"
 
@@ -6,7 +6,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ConfigItem.hpp"
 
@@ -53,14 +53,14 @@ class VN_APPFW_API ConfigGroup {
      *
      * @return Borrowed views of the items; the caller must not keep them past the node's removal.
      */
-    std::vector<raw_ptr<const ConfigItem>> items() const;
+    std::vector<rptr<const ConfigItem>> items() const;
     /**
      * @brief Looks up an item by key.
      *
      * @param key Item key.
      * @return The item (borrowed), or nullptr if not found.
      */
-    raw_ptr<const ConfigItem> item(const String& key) const;
+    rptr<const ConfigItem> item(const String& key) const;
 
     /**
      * @brief Unique name (given at addGroup time).
@@ -102,7 +102,7 @@ class VN_APPFW_API ConfigGroup {
     ConfigGroup& order(int v);
 
   private:
-    ConfigGroup(String name, raw_ptr<ConfigRegistry> owner);
+    ConfigGroup(String name, rptr<ConfigRegistry> owner);
     friend class ConfigCategory;
 
     struct Impl;

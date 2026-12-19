@@ -43,7 +43,7 @@ Three facts made that a boundary defect rather than a convenience:
 ```cpp
 class View3D {
 public:
-    [[nodiscard]] virtual raw_ptr<Viewer> viewer() const = 0;
+    [[nodiscard]] virtual rptr<Viewer> viewer() const = 0;
     virtual void requestFrame() = 0;
 };
 ```

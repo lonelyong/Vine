@@ -5,7 +5,7 @@
 #include <vine/INameable.hpp>
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
 VN_ROBOTICS_WORKCELL_NS_BEGIN
@@ -58,7 +58,7 @@ class VN_ROBOTICS_CORE_API FramedObject : public vn::Object, public vn::INameabl
      *
      * @return The base frame, or null before the owner attaches it.
      */
-    raw_ptr<kinematics::Frame> baseFrame()
+    rptr<kinematics::Frame> baseFrame()
     {
         return base_frame_;
     }
@@ -68,7 +68,7 @@ class VN_ROBOTICS_CORE_API FramedObject : public vn::Object, public vn::INameabl
      *
      * @return The base frame, or null before the owner attaches it.
      */
-    raw_ptr<const kinematics::Frame> baseFrame() const
+    rptr<const kinematics::Frame> baseFrame() const
     {
         return base_frame_;
     }
@@ -83,7 +83,7 @@ class VN_ROBOTICS_CORE_API FramedObject : public vn::Object, public vn::INameabl
      *
      * @param frame The base frame; null detaches the member.
      */
-    void setBaseFrame(raw_ptr<kinematics::Frame> frame)
+    void setBaseFrame(rptr<kinematics::Frame> frame)
     {
         base_frame_ = frame;
     }
@@ -102,7 +102,7 @@ class VN_ROBOTICS_CORE_API FramedObject : public vn::Object, public vn::INameabl
 
   private:
     String                     name_;
-    raw_ptr<kinematics::Frame> base_frame_{ nullptr };
+    rptr<kinematics::Frame> base_frame_{ nullptr };
 };
 
 VN_ROBOTICS_WORKCELL_NS_END

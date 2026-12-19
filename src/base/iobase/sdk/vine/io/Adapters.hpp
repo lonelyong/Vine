@@ -11,8 +11,8 @@
 #include <span>
 #include <type_traits>
 
+#include <vine/Ptr.hpp>
 #include <vine/Buffer.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/io/Stream.hpp>
 #include <vine/io/io_global.hpp>
@@ -297,7 +297,7 @@ class BufferSliceSource final : public DataSource {
      * @param buffer The buffer to write; the source holds it. A null buffer is reported through error() like every other
      *        defect of a source, so the caller sees it where all of them surface instead of crashing here.
      */
-    explicit BufferSliceSource(vn::intrusive_ptr<const vn::Buffer<T>> buffer)
+    explicit BufferSliceSource(vn::sptr<const vn::Buffer<T>> buffer)
       : buffer_(std::move(buffer))
     {
         static_assert(std::is_trivially_copyable_v<T>, "the bytes of a buffer are its elements, so it has to be a plain type");
@@ -364,7 +364,7 @@ class BufferSliceSource final : public DataSource {
     }
 
   private:
-    vn::intrusive_ptr<const vn::Buffer<T>> buffer_;
+    vn::sptr<const vn::Buffer<T>> buffer_;
     std::uint64_t                          revision_{ 0 };
     std::size_t                            cursor_{ 0 };
     IoError                                error_{ IoError::Ok };

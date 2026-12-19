@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/appfw/appfw_global.hpp>
 
@@ -6,7 +6,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Gui.hpp"
 
@@ -49,16 +49,16 @@ class VN_APPFW_API DockPanelManager final {
      *
      * @return The window, borrowed; nullptr while setWindow() has not succeeded.
      */
-    raw_ptr<MainWindow> window() const;
+    rptr<MainWindow> window() const;
 
     /** Set the central working-area widget (replaces the default placeholder) */
     void setCentralWidget(UIElement* widget);
 
     /** Get the element currently installed as the central widget, or nullptr when none was set. */
-    raw_ptr<UIElement> centralWidget() const;
+    rptr<UIElement> centralWidget() const;
 
     /** Get the root widget to embed in a window's central area */
-    raw_ptr<UIElement> root() const;
+    rptr<UIElement> root() const;
 
     /**
      * @brief Creates and docks a panel: the one factory.

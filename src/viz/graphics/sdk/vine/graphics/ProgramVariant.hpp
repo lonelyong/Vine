@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -117,7 +117,7 @@ struct VN_GRAPHICS_API ProgramVariant {
  * @return The variant.
  */
 [[nodiscard]] VN_GRAPHICS_API ProgramVariant variantOf(const GeometryDescription& geometry,
-                                                       raw_ptr<const MaterialDescription> material,
+                                                       rptr<const MaterialDescription> material,
                                                        bool                       instanced) noexcept;
 
 VN_GRAPHICS_NS_END

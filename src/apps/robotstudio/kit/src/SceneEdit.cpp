@@ -76,7 +76,7 @@ vn::robotics::workcell::RigidObject* rigidObjectOf(vn::robotics::workcell::Workc
 } // namespace
 
 EditResult addRigidObject(vn::robotics::workcell::Workcell& cell, std::unique_ptr<vn::robotics::workcell::RigidObject> object,
-                          vn::raw_ptr<vn::robotics::kinematics::Frame> parent)
+                          vn::rptr<vn::robotics::kinematics::Frame> parent)
 {
     if (object == nullptr) {
         return { false, false, vn::String(u8"no object was given") };
@@ -89,7 +89,7 @@ EditResult addRigidObject(vn::robotics::workcell::Workcell& cell, std::unique_pt
 }
 
 EditResult addDevice(vn::robotics::workcell::Workcell& cell, std::unique_ptr<vn::robotics::workcell::Device> device,
-                     vn::raw_ptr<vn::robotics::kinematics::Frame> parent)
+                     vn::rptr<vn::robotics::kinematics::Frame> parent)
 {
     if (device == nullptr) {
         return { false, false, vn::String(u8"no device was given") };
@@ -105,7 +105,7 @@ EditResult addDevice(vn::robotics::workcell::Workcell& cell, std::unique_ptr<vn:
 }
 
 EditResult addCoordinate(vn::robotics::workcell::Workcell& cell, const vn::String& name,
-                         vn::raw_ptr<vn::robotics::kinematics::Frame> parent)
+                         vn::rptr<vn::robotics::kinematics::Frame> parent)
 {
     // A coordinate's name is its whole identity, and the workcell would accept an unnamed object: refusing here is what
     // keeps a scene free of an object that cannot be selected, saved or created again.
@@ -143,7 +143,7 @@ RigidObjectReadResult readRigidObject(const std::filesystem::path& path, const v
 }
 
 EditResult addRigidObjectFromFile(vn::robotics::workcell::Workcell& cell, const std::filesystem::path& path, const vn::String& name,
-                                  vn::raw_ptr<vn::robotics::kinematics::Frame> parent, vn::progress::ProgressRange progress)
+                                  vn::rptr<vn::robotics::kinematics::Frame> parent, vn::progress::ProgressRange progress)
 {
     RigidObjectReadResult read = readRigidObject(path, name, std::move(progress));
     if (read.object == nullptr) {
@@ -173,11 +173,11 @@ EditResult renameObject(vn::robotics::workcell::Workcell& cell, vn::robotics::wo
 }
 
 EditResult mountObject(vn::robotics::workcell::Workcell& cell, vn::robotics::workcell::SceneObject& object,
-                       vn::raw_ptr<vn::robotics::kinematics::Frame> parent)
+                       vn::rptr<vn::robotics::kinematics::Frame> parent)
 {
     // The world frame is what a null parent names, exactly as `Workcell::addObject` reads it; passing the null through
     // would be refused by `changeObjectParent`, which requires a frame of this workcell.
-    vn::raw_ptr<vn::robotics::kinematics::Frame> target = parent != nullptr ? parent : cell.worldFrame();
+    vn::rptr<vn::robotics::kinematics::Frame> target = parent != nullptr ? parent : cell.worldFrame();
     if (object.baseFrame() != nullptr && object.baseFrame()->parent() == target) {
         return { true, false, vn::String(u8"the object is already mounted there") };
     }
@@ -188,7 +188,7 @@ EditResult mountObject(vn::robotics::workcell::Workcell& cell, vn::robotics::wor
 }
 
 ObjectPose objectPose(const vn::robotics::workcell::SceneObject& object,
-                      vn::raw_ptr<const vn::robotics::kinematics::Frame> reference,
+                      vn::rptr<const vn::robotics::kinematics::Frame> reference,
                       const vn::robotics::kinematics::State& state)
 {
     ObjectPose pose;
@@ -218,7 +218,7 @@ EditResult setObjectPose(vn::robotics::workcell::Workcell& cell, const vn::Strin
         return { false, false, vn::String(u8"the reference frame is not part of this workcell") };
     }
 
-    const vn::raw_ptr<vn::robotics::kinematics::Frame> parent = object->baseFrame()->parent();
+    const vn::rptr<vn::robotics::kinematics::Frame> parent = object->baseFrame()->parent();
     if (parent == nullptr) {
         return { false, false, vn::String(u8"the object has no parent frame to be placed in") };
     }
@@ -278,7 +278,7 @@ EditResult setHome(vn::robotics::workcell::MotionDevice& device, const vn::robot
 }
 
 EditResult addObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
-                              const vn::intrusive_ptr<vn::models::Shape>& shape,
+                              const vn::sptr<vn::models::Shape>& shape,
                               const GeometryPlacement& placement)
 {
     vn::String                      reason;
@@ -295,7 +295,7 @@ EditResult addObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::
 }
 
 EditResult addObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
-                           const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
+                           const vn::sptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
 {
     vn::String                      reason;
     vn::robotics::workcell::RigidObject* const rigid = rigidObjectOf(cell, object_name, reason);
@@ -342,7 +342,7 @@ EditResult removeObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::
 }
 
 EditResult setObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
-                              std::size_t collision_index, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                              std::size_t collision_index, const vn::sptr<vn::models::Shape>& shape,
                               const GeometryPlacement& placement)
 {
     vn::String                                 reason;
@@ -360,7 +360,7 @@ EditResult setObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::
 
     // The stored geometry is compared with the stated one before the body rule runs: the same numbers again is a no-op
     // the document must not commit (`G4`).
-    const vn::intrusive_ptr<vn::models::Shape>& current = collisions[collision_index].shape();
+    const vn::sptr<vn::models::Shape>& current = collisions[collision_index].shape();
     if (shape != nullptr && current != nullptr &&
         detail::statesSameGeometry(*current, collisions[collision_index].tf(), *shape, placement)) {
         return { true, false, {} };
@@ -373,7 +373,7 @@ EditResult setObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::
 }
 
 EditResult setObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
-                           std::size_t visual_index, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                           std::size_t visual_index, const vn::sptr<vn::models::Shape>& shape,
                            const GeometryPlacement& placement)
 {
     vn::String                                 reason;
@@ -389,7 +389,7 @@ EditResult setObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::Str
                    vn::String::number(static_cast<long long>(visual_index)) };
     }
 
-    const vn::intrusive_ptr<vn::models::Shape>& current = visuals[visual_index].shape();
+    const vn::sptr<vn::models::Shape>& current = visuals[visual_index].shape();
     if (shape != nullptr && current != nullptr &&
         detail::statesSameGeometry(*current, visuals[visual_index].tf(), *shape, placement)) {
         return { true, false, {} };

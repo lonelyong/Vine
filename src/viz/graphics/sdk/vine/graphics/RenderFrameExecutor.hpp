@@ -1,7 +1,7 @@
 #pragma once
 #include "graphics_global.hpp"
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "FrameDescription.hpp"
 #include "FrameReport.hpp"
@@ -50,7 +50,7 @@ VN_GRAPHICS_NS_BEGIN
  *     own storage for them (a pass' resolved input vector, a scene's command list) as soon as it returns - so a
  *     backend that needs the data later copies what it keeps, at the moment it is called.
  *   - OWNED, and these three members are the whole list: `DrawPacket::commands` (a `shared_ptr`),
- *     `DrawPacket::program_description` and `PassDraw::program_override_description` (both `intrusive_ptr`). They
+ *     `DrawPacket::program_description` and `PassDraw::program_override_description` (both `sptr`). They
  *     keep what they name alive for as long as the value that holds them lives - which is what lets a described frame
  *     outlive the edit that produced it - so a backend MAY keep them across the call without copying, and doing so is
  *     not a leak: the reference is the value's.
@@ -106,7 +106,7 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      *         failure - and #Lost when a surface was named and the picture did not reach it. A host acts on #Lost (it
      *         re-attaches); a caller that does not look at it is saying the frame's picture is not its business.
      */
-    virtual PresentOutcome executeFrame(const FrameDescription& frame, raw_ptr<PresentTarget> present_to = nullptr) = 0;
+    virtual PresentOutcome executeFrame(const FrameDescription& frame, rptr<PresentTarget> present_to = nullptr) = 0;
 
     /** @brief Prepares a frame's CONTENT ahead of time: builds what executeFrame() would have to build, without
      *         submitting anything.
@@ -153,7 +153,7 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      * @return What the request did (see PrepareReport) - the counts are what THIS call built, so a second prepare of
      *         an unchanged frame answers zeros.
      */
-    [[nodiscard]] virtual PrepareReport prepareFrame(const FrameDescription& frame, raw_ptr<PresentTarget> present_to = nullptr)
+    [[nodiscard]] virtual PrepareReport prepareFrame(const FrameDescription& frame, rptr<PresentTarget> present_to = nullptr)
     {
         (void)frame;
         (void)present_to;
@@ -194,7 +194,7 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      * @param program Program to shade program-less content with, or null for "none" (such content is then reported
      *                and skipped).
      */
-    virtual void setDefaultContentProgram(intrusive_ptr<const ShaderProgram> program)
+    virtual void setDefaultContentProgram(sptr<const ShaderProgram> program)
     {
         (void)program;
     }

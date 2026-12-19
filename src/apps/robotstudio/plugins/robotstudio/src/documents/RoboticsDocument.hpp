@@ -7,7 +7,7 @@
 
 #include <vine/Signal.hpp>
 #include <vine/appfw/ContentDocument.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
 #include <vine/robotics/kinematics/State.hpp>
@@ -73,7 +73,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      *
      * @return The device; null for a document that is not a single definition.
      */
-    [[nodiscard]] virtual vn::raw_ptr<const vn::robotics::workcell::Device> definitionDevice() const
+    [[nodiscard]] virtual vn::rptr<const vn::robotics::workcell::Device> definitionDevice() const
     {
         return nullptr;
     }
@@ -88,7 +88,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      *
      * @return The workcell; null when the document is not a scene.
      */
-    [[nodiscard]] virtual vn::raw_ptr<vn::robotics::workcell::Workcell> workcell() const
+    [[nodiscard]] virtual vn::rptr<vn::robotics::workcell::Workcell> workcell() const
     {
         return nullptr;
     }
@@ -156,7 +156,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      * @return Whether the geometry was appended, and the sentence to show when it was not.
      */
     [[nodiscard]] virtual kit::EditResult addCollision(const vn::String& owner,
-                                                       const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                       const vn::sptr<vn::models::Shape>& shape,
                                                        const kit::GeometryPlacement& placement) = 0;
 
     /**
@@ -173,7 +173,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      * @return Whether the geometry was appended, and the sentence to show when it was not.
      */
     [[nodiscard]] virtual kit::EditResult addVisual(const vn::String& owner,
-                                                   const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                   const vn::sptr<vn::models::Shape>& shape,
                                                    const kit::GeometryPlacement& placement) = 0;
 
     /**
@@ -217,7 +217,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      * @return Whether the geometry was replaced, and the sentence to show when it was not.
      */
     [[nodiscard]] virtual kit::EditResult setCollision(const vn::String& owner, std::size_t collision_index,
-                                                       const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                       const vn::sptr<vn::models::Shape>& shape,
                                                        const kit::GeometryPlacement& placement) = 0;
 
     /**
@@ -234,7 +234,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      * @return Whether the geometry was replaced, and the sentence to show when it was not.
      */
     [[nodiscard]] virtual kit::EditResult setVisual(const vn::String& owner, std::size_t visual_index,
-                                                  const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                  const vn::sptr<vn::models::Shape>& shape,
                                                   const kit::GeometryPlacement& placement) = 0;
 
     /**

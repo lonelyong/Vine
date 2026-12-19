@@ -211,7 +211,7 @@ TEST(TargetTableTest, EnsureWithoutASessionAnswersNoRecord)
     // a NULL record rather than a second fact (a boolean) a caller has to carry beside it. A table that was never
     // opened has no device to build against, and says exactly that.
     TargetTable                                         table;
-    const vn::intrusive_ptr<vn::graphics::RenderTarget> target = vn::intrusive_ptr<vn::graphics::RenderTarget>(new vn::graphics::RenderTarget());
+    const vn::sptr<vn::graphics::RenderTarget> target = vn::make_shared<vn::graphics::RenderTarget>();
     target->setName(vn::String(u8"no_session"));
     target->attachColor(vn::graphics::RenderTarget::ColorFormat::RGBA8);
     target->setSize(8, 8);

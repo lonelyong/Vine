@@ -55,7 +55,7 @@ struct DisplayMeshPayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
     vn::String                                  name;
-    vn::intrusive_ptr<vn::models::TriangleMesh> mesh;
+    vn::sptr<vn::models::TriangleMesh> mesh;
 };
 
 VN_OBJECT_META_IMPL(DisplayMeshPayload, vn::Object)
@@ -79,7 +79,7 @@ bool registerModelOpener(vn::appfw::DocumentManager& documents)
     });
 }
 
-vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String name, vn::intrusive_ptr<vn::models::TriangleMesh> mesh)
+vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String name, vn::sptr<vn::models::TriangleMesh> mesh)
 {
     DisplayMeshPayload payload;
     payload.name = std::move(name);
@@ -161,9 +161,9 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
     ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
     auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(scene_view, nullptr);
     ASSERT_NE(scene_view->chain(), nullptr) << "a shown view has its default chain";
 
@@ -281,9 +281,9 @@ TEST(AppShellDisplayTest, ARecipeButtonIsGreyedWhileTheHostOwnsThePicture)
     ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
     auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(scene_view, nullptr);
     ASSERT_NE(scene_view->chain(), nullptr) << "a shown view has its default chain";
 
@@ -324,7 +324,7 @@ TEST(AppShellDisplayTest, ARecipeButtonIsGreyedWhileTheHostOwnsThePicture)
     }
 
     // A direct caller gets the greyed answer, not a failed rebuild, and the host's chain is untouched.
-    auto* const chain_before = scene_view->chain();
+    const auto chain_before = scene_view->chain();
     const auto  forward =
         commands.executeCommandAndWait(vn::String(vn::app_shell::kPipelineForwardCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(forward.status(), vn::appfw::CommandStatus::NotApplicable);
@@ -372,9 +372,9 @@ TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
     ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
     auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(scene_view, nullptr);
     ASSERT_NE(scene_view->chain(), nullptr) << "a shown view has its default chain";
 
@@ -398,7 +398,7 @@ TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
 
     // A DEFERRED PICTURE CANNOT CARRY A NON-LIT MODE: the request is REFUSED (nothing changes), so the picture never
     // becomes a request that disagrees with what is drawn - the class the `effectivePath` repair used to hide.
-    auto* const chain_before     = scene_view->chain();
+    const auto chain_before     = scene_view->chain();
     const auto  refused_deferred = commands.executeCommandAndWait(vn::String(vn::app_shell::kPipelineDeferredCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(refused_deferred.status(), vn::appfw::CommandStatus::Failed) << "the pair is refused, not repaired";
     EXPECT_EQ(control->viewerOptions().recipe.path, vn::graphics::ShadingPath::Forward) << "nothing changed";

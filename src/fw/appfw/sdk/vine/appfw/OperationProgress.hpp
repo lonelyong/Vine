@@ -5,7 +5,7 @@
 #include <vine/String.hpp>
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -52,7 +52,7 @@ class VN_APPFW_API OperationProgress {
      *
      * @param host Host of this execution; nullptr means "no observation".
      */
-    explicit OperationProgress(raw_ptr<ProgressHost> host) noexcept
+    explicit OperationProgress(rptr<ProgressHost> host) noexcept
       : host_(host)
     {}
 
@@ -69,7 +69,7 @@ class VN_APPFW_API OperationProgress {
      *                observation", which is what an unobserved parent hands down.
      * @param portion Cell holding the portion to report into; nullptr for a surface that owns its scale.
      */
-    OperationProgress(raw_ptr<ProgressHost> owner, progress::ProgressRange* portion) noexcept
+    OperationProgress(rptr<ProgressHost> owner, progress::ProgressRange* portion) noexcept
       : host_(owner)
       , portion_(portion)
     {}
@@ -120,7 +120,7 @@ class VN_APPFW_API OperationProgress {
     void setLabel(const String& label) const;
 
   private:
-    raw_ptr<ProgressHost>    host_{ nullptr };
+    rptr<ProgressHost>    host_{ nullptr };
     progress::ProgressRange* portion_{ nullptr };
 };
 

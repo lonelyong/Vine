@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
@@ -7,7 +7,7 @@
 #include <vector>
 
 #include <vine/INameable.hpp>
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "CollisionMatrix.hpp"
 #include "CollisionObject.hpp"
@@ -110,14 +110,14 @@ class CollisionDetector {
      * @param objects The owner's collision bodies; references are added.
      * @warning No change is made when the owner is already registered.
      */
-    void addObject(const vn::INamed* object, const std::vector<vn::intrusive_ptr<CollisionObject>>& objects)
+    void addObject(const vn::INamed* object, const std::vector<vn::sptr<CollisionObject>>& objects)
     {
         if (object == nullptr || object_objects_map_.contains(object)) {
             return;
         }
 
         // The record lands first: an accepted object has exactly one place to land, and the failure path is what removes it.
-        auto        entry    = object_objects_map_.emplace(object, std::vector<vn::intrusive_ptr<CollisionObject>>{});
+        auto        entry    = object_objects_map_.emplace(object, std::vector<vn::sptr<CollisionObject>>{});
         auto&       accepted = entry.first->second;
         try {
             accepted.reserve(objects.size());
@@ -287,7 +287,7 @@ class CollisionDetector {
     /// beginUpdate() nesting depth; structures are rebuilt when it reaches zero.
     std::size_t update_depth_{ 0 };
     /// Registered owners and their collision bodies.
-    std::map<const vn::INamed*, std::vector<vn::intrusive_ptr<CollisionObject>>> object_objects_map_;
+    std::map<const vn::INamed*, std::vector<vn::sptr<CollisionObject>>> object_objects_map_;
 };
 
 VN_ROBOTICS_PROXIMITY_NS_END

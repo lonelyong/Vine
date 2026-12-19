@@ -18,7 +18,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/Translation.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Link.hpp>
 #include <robotstudio/kit/Chain.hpp>
@@ -89,7 +89,7 @@ void LinkListPanel::rebuild()
     // The chain is the kit's walk, the same one the scene tree shows (2.25): the base link first, then each link's
     // subtree. A link hangs under its parent link's row, and the joint that carries it IS that edge rather than a row
     // of its own (3.13); `ChainLink::joint` stays the kit's answer for a surface that names it (3.14).
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
+    const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device->links();
     std::vector<QTreeWidgetItem*> link_rows(links.size(), nullptr);
     for (const kit::ChainLink& node : kit::deviceChain(*device)) {
         if (node.link_index >= links.size() || links[node.link_index] == nullptr) {
@@ -207,7 +207,7 @@ void LinkListPanel::showContextMenu(const QPoint& pos)
         if (device == nullptr) {
             return;
         }
-        const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
+        const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device->links();
         if (row->link >= links.size() || links[row->link] == nullptr) {
             return;
         }

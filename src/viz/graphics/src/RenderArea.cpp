@@ -9,8 +9,8 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-RenderArea::RenderArea(RenderEngine& engine)
-  : engine_(engine.weakRef())
+RenderArea::RenderArea(const sptr<RenderEngine>& engine)
+  : engine_(wptr<RenderEngine>(engine))
 {
     // Built only by RenderEngine::createArea, which keeps the result: the 1:1 relation (one engine, one area) is
     // OWNED by the engine, so there is nothing to register here and no way to create a second one. The lease records
@@ -30,20 +30,20 @@ RenderArea::~RenderArea()
     // engine is already gone - a host that kept a handle: no call reaches the destroyed engine.
 }
 
-raw_ptr<RenderPass> RenderArea::passOf(raw_ptr<SceneView> view) const
+sptr<RenderPass> RenderArea::passOf(rptr<SceneView> view) const
 {
     if (view == nullptr) {
-        return nullptr;
+        return sptr<RenderPass>();
     }
     // Resolved on every read, never remembered: a view's window pass is a NEW pass each time a recipe change
     // rebuilds its pipeline, and the area has to name the one that is in the frame.
-    const raw_ptr<PassChain> pipeline = view->chain();
-    return pipeline != nullptr ? pipeline->presentingPass() : nullptr;
+    const sptr<PassChain> pipeline = view->chain();
+    return pipeline != nullptr ? pipeline->presentingPass() : sptr<RenderPass>();
 }
 
 void RenderArea::reportSecondPresentation()
 {
-    if (const intrusive_ptr<RenderEngine> engine = engine_.lock(); engine != nullptr && refused_.shouldReport()) {
+    if (const sptr<RenderEngine> engine = engine_.lock(); engine != nullptr && refused_.shouldReport()) {
         // ONE condition, not a per-call event: a host that tries every frame must not be flooded, and the moment
         // it stops trying (or takes the first presentation away) is what arms the next report.
         engine->reportEngineProblem(detail::engineProblem(u8"engine.area.picture_already_declared",
@@ -57,7 +57,7 @@ void RenderArea::reportSecondPresentation()
 
 bool RenderArea::present(SceneView& view)
 {
-    const intrusive_ptr<RenderEngine> engine = engine_.lock();
+    const sptr<RenderEngine> engine = engine_.lock();
     if (engine == nullptr) {
         // An area that outlived its engine has no frame to put a picture in; there is also nobody left to report
         // it to (the route went with the engine), so this is a plain "no".
@@ -85,7 +85,7 @@ bool RenderArea::present(SceneView& view)
     // A presentation is a statement about THIS engine's frame: the pass is registered there, and the order comes
     // from there. A view bound to another engine (or to none) could present this area never, and "declared, but
     // nothing is drawn" is exactly the silence this area exists to end - so it is refused out loud.
-    if (view.engine() != engine.get()) {
+    if (view.engine() != engine) {
         engine->reportEngineProblem(detail::engineProblem(u8"engine.present.view_foreign",
                                                           DiagnosticCategory::PassProtocolViolation,
                                                           u8"RenderArea::present: this view is not bound to the engine of this area, so its window pass "
@@ -130,12 +130,12 @@ bool RenderArea::present(SceneView& view)
     return true;
 }
 
-bool RenderArea::present(raw_ptr<RenderPass> pass)
+bool RenderArea::present(sptr<RenderPass> pass)
 {
     if (pass == nullptr) {
         return false;
     }
-    const intrusive_ptr<RenderEngine> engine = engine_.lock();
+    const sptr<RenderEngine> engine = engine_.lock();
     if (engine == nullptr) {
         return false; // see present(SceneView&): no frame, no picture
     }
@@ -166,28 +166,31 @@ bool RenderArea::present(raw_ptr<RenderPass> pass)
         reportSecondPresentation();
         return false;
     }
-    pass_ = intrusive_ptr<RenderPass>(pass);
+    pass_ = std::move(pass);
     refused_.rearm();
     return true;
 }
 
-bool RenderArea::dismiss(raw_ptr<SceneView> view)
+bool RenderArea::dismiss(const sptr<SceneView>& view)
 {
-    if (view_ != view) {
+    return dismiss(view.get());
+}
+
+bool RenderArea::dismiss(rptr<SceneView> view)
+{
+    if (view == nullptr || view_ != view) {
         return false;
     }
     view_ = nullptr;
     // Called from ~SceneView as well: the view stops naming this area. Nothing here touches it beyond this
     // pointer, so a half-destroyed view is safe to pass.
-    if (view != nullptr) {
-        view->setSurface(nullptr);
-    }
+    view->setSurface(nullptr);
     return true;
 }
 
-bool RenderArea::dismiss(raw_ptr<RenderPass> pass)
+bool RenderArea::dismiss(const sptr<RenderPass>& pass)
 {
-    if (pass_ == nullptr || pass_.get() != pass) {
+    if (pass_ == nullptr || pass_ != pass) {
         return false;
     }
     pass_ = nullptr;
@@ -202,20 +205,20 @@ bool RenderArea::hasPresentation() const noexcept
     if (view_ != nullptr) {
         return true;
     }
-    const intrusive_ptr<RenderEngine> engine = engine_.lock();
-    return pass_ != nullptr && engine != nullptr && engine->passOrder(pass_.get()).has_value();
+    const sptr<RenderEngine> engine = engine_.lock();
+    return pass_ != nullptr && engine != nullptr && engine->passOrder(pass_).has_value();
 }
 
-raw_ptr<RenderPass> RenderArea::presentingPass() const
+sptr<RenderPass> RenderArea::presentingPass() const
 {
     if (pass_ != nullptr) {
-        const intrusive_ptr<RenderEngine> engine = engine_.lock();
-        return (engine != nullptr && engine->passOrder(pass_.get()).has_value()) ? pass_.get() : nullptr;
+        const sptr<RenderEngine> engine = engine_.lock();
+        return (engine != nullptr && engine->passOrder(pass_).has_value()) ? pass_ : sptr<RenderPass>();
     }
     return passOf(view_);
 }
 
-raw_ptr<SceneView> RenderArea::presentedView() const noexcept
+rptr<SceneView> RenderArea::presentedView() const noexcept
 {
     return view_;
 }
@@ -233,7 +236,7 @@ void RenderArea::resize(int width, int height, double pixel_ratio)
     // The frame hears the same ONE announcement: the engine records it, and its frame context is what passes lay
     // themselves out on (the engine owns no size of its own - see RenderEngine). An area its engine does not drive
     // is NOT heard (see createArea): its size is not what this frame lays out on.
-    if (const intrusive_ptr<RenderEngine> engine = engine_.lock(); engine != nullptr) {
+    if (const sptr<RenderEngine> engine = engine_.lock(); engine != nullptr) {
         engine->announceAreaSize(this, width, height);
     }
     // The WINDOW's own half of it is NOT told here: that is the swapchain, the one place a frame waits on the device,
@@ -253,7 +256,7 @@ double RenderArea::pixelRatio() const noexcept
     return pixel_ratio_;
 }
 
-void RenderArea::bindTarget(raw_ptr<WindowPresentTarget> target)
+void RenderArea::bindTarget(rptr<WindowPresentTarget> target)
 {
     // The area holds the object its device made (see RenderDevice::createSurfaceTarget): nothing has to be handed
     // on, refused or reported here - a device that presents nothing never made one, and said so where it was
@@ -261,7 +264,7 @@ void RenderArea::bindTarget(raw_ptr<WindowPresentTarget> target)
     target_ = target;
 }
 
-raw_ptr<WindowPresentTarget> RenderArea::target() const noexcept
+rptr<WindowPresentTarget> RenderArea::target() const noexcept
 {
     return target_;
 }

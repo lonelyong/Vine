@@ -6,7 +6,7 @@
 
 #include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/appfw_global.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -89,7 +89,7 @@ class VN_APPFW_API VisualUserIO : public UserIO {
      */
     void setCommandInputFormRegistry(CommandInputFormRegistry* registry);
 
-    void setCommandManager(raw_ptr<vn::appfw::CommandManager> manager) override;
+    void setCommandManager(rptr<vn::appfw::CommandManager> manager) override;
 
   public:
     virtual void putString(const String& str) override;

@@ -5,7 +5,7 @@
 #include <utility>
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/meshio/MeshLoader.hpp>
 #include <vine/models/Box.hpp>
@@ -52,7 +52,7 @@ ShapeBuildResult buildBox(const GeometrySource& source, vn::progress::ProgressRa
     if (!detail::dimensionsPositive(source.size_mm, kDimensionX | kDimensionY | kDimensionZ)) {
         return { {}, vn::String(u8"a box needs positive width, height and depth") };
     }
-    return { vn::make_intrusive<vn::models::Box>(static_cast<float>(source.size_mm.x),
+    return { vn::make_shared<vn::models::Box>(static_cast<float>(source.size_mm.x),
                                                  static_cast<float>(source.size_mm.y),
                                                  static_cast<float>(source.size_mm.z)),
              {} };
@@ -71,7 +71,7 @@ ShapeBuildResult buildCylinder(const GeometrySource& source, vn::progress::Progr
     if (!detail::dimensionsPositive(source.size_mm, kDimensionX | kDimensionY)) {
         return { {}, vn::String(u8"a cylinder needs a positive radius and height") };
     }
-    return { vn::make_intrusive<vn::models::Cylinder>(static_cast<float>(source.size_mm.x),
+    return { vn::make_shared<vn::models::Cylinder>(static_cast<float>(source.size_mm.x),
                                                       static_cast<float>(source.size_mm.y)),
              {} };
 }
@@ -89,7 +89,7 @@ ShapeBuildResult buildSphere(const GeometrySource& source, vn::progress::Progres
     if (!detail::dimensionsPositive(source.size_mm, kDimensionX)) {
         return { {}, vn::String(u8"a sphere needs a positive radius") };
     }
-    return { vn::make_intrusive<vn::models::Sphere>(static_cast<float>(source.size_mm.x)), {} };
+    return { vn::make_shared<vn::models::Sphere>(static_cast<float>(source.size_mm.x)), {} };
 }
 
 /**
@@ -105,7 +105,7 @@ ShapeBuildResult buildCone(const GeometrySource& source, vn::progress::ProgressR
     if (!detail::dimensionsPositive(source.size_mm, kDimensionX | kDimensionY)) {
         return { {}, vn::String(u8"a cone needs a positive radius and height") };
     }
-    return { vn::make_intrusive<vn::models::Cone>(static_cast<float>(source.size_mm.x),
+    return { vn::make_shared<vn::models::Cone>(static_cast<float>(source.size_mm.x),
                                                   static_cast<float>(source.size_mm.y)),
              {} };
 }
@@ -123,7 +123,7 @@ ShapeBuildResult buildEllipsoid(const GeometrySource& source, vn::progress::Prog
     if (!detail::dimensionsPositive(source.size_mm, kDimensionX | kDimensionY | kDimensionZ)) {
         return { {}, vn::String(u8"an ellipsoid needs positive radii") };
     }
-    return { vn::make_intrusive<vn::models::Ellipsoid>(static_cast<float>(source.size_mm.x),
+    return { vn::make_shared<vn::models::Ellipsoid>(static_cast<float>(source.size_mm.x),
                                                        static_cast<float>(source.size_mm.y),
                                                        static_cast<float>(source.size_mm.z)),
              {} };
@@ -324,7 +324,7 @@ GeometryPlacement geometryPlacement(const vn::math::Isometry3d& tf)
 }
 
 vn::String addCollisionBody(vn::robotics::workcell::IRigidBody& body,
-                            const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
+                            const vn::sptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
 {
     if (shape == nullptr) {
         return vn::String(u8"a geometry needs a shape");
@@ -341,7 +341,7 @@ vn::String addCollisionBody(vn::robotics::workcell::IRigidBody& body,
 }
 
 vn::String addVisualBody(vn::robotics::workcell::IRigidBody& body,
-                         const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
+                         const vn::sptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
 {
     if (shape == nullptr) {
         return vn::String(u8"a geometry needs a shape");
@@ -382,7 +382,7 @@ vn::String removeVisualBody(vn::robotics::workcell::IRigidBody& body, std::size_
 }
 
 vn::String setCollisionBody(vn::robotics::workcell::IRigidBody& body, std::size_t collision_index,
-                            const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
+                            const vn::sptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
 {
     std::vector<vn::robotics::workcell::Collision>& collisions = body.collisions();
     if (collision_index >= collisions.size()) {
@@ -403,7 +403,7 @@ vn::String setCollisionBody(vn::robotics::workcell::IRigidBody& body, std::size_
 }
 
 vn::String setVisualBody(vn::robotics::workcell::IRigidBody& body, std::size_t visual_index,
-                         const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
+                         const vn::sptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
 {
     std::vector<vn::robotics::workcell::Visual>& visuals = body.visuals();
     if (visual_index >= visuals.size()) {

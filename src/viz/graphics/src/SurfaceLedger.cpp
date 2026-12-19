@@ -19,7 +19,7 @@ SurfaceLedger::SurfaceLedger(Diagnostics& diagnostics) noexcept
 
 SurfaceLedger::~SurfaceLedger() = default;
 
-intrusive_ptr<RenderArea> SurfaceLedger::createArea(RenderEngine& engine)
+sptr<RenderArea> SurfaceLedger::createArea(const sptr<RenderEngine>& engine)
 {
     // ONE engine drives ONE area, and the ledger owns it (see the class note): the relation has an owner instead of a
     // paragraph of documentation, so "the area must die first" and "a second area is refused" stop being conventions.
@@ -36,12 +36,12 @@ intrusive_ptr<RenderArea> SurfaceLedger::createArea(RenderEngine& engine)
         }
         return nullptr;
     }
-    auto area = intrusive_ptr<RenderArea>(new RenderArea(engine));
+    auto area = vn::make_shared<RenderArea>(engine);
     area_     = area;
     return area;
 }
 
-void SurfaceLedger::announce(raw_ptr<const RenderArea> from, int width, int height)
+void SurfaceLedger::announce(rptr<const RenderArea> from, int width, int height)
 {
     if (width <= 0 || height <= 0) {
         return;
@@ -89,7 +89,7 @@ void SurfaceLedger::detach()
     applied_height_ = 0;
 }
 
-raw_ptr<RenderArea> SurfaceLedger::area() const noexcept
+rptr<RenderArea> SurfaceLedger::area() const noexcept
 {
     return area_.get();
 }
@@ -99,17 +99,17 @@ bool SurfaceLedger::hasArea() const noexcept
     return area_ != nullptr;
 }
 
-raw_ptr<PresentTarget> SurfaceLedger::frameTarget() const noexcept
+rptr<PresentTarget> SurfaceLedger::frameTarget() const noexcept
 {
     if (area_ != nullptr) {
-        if (raw_ptr<WindowPresentTarget> bound = area_->target(); bound != nullptr) {
+        if (rptr<WindowPresentTarget> bound = area_->target(); bound != nullptr) {
             return bound;
         }
     }
     return own_target_;
 }
 
-void SurfaceLedger::applyFrameSize(raw_ptr<PresentTarget> target, int width, int height)
+void SurfaceLedger::applyFrameSize(rptr<PresentTarget> target, int width, int height)
 {
     // THE WINDOW HALF OF THE SIZE FOLLOWS THE FRAME (design 2.12): the size is the FRAME's (taken when it started, see
     // EngineFrame), so a host resizing while this frame is answered costs the NEXT frame its resize and leaves this

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "appfw_global.hpp"
 
@@ -6,7 +6,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ConfigGroup.hpp"
 
@@ -40,7 +40,7 @@ class VN_APPFW_API ConfigCategory {
      * @param name Unique group name.
      * @return The new group (borrowed; owned by this category), or nullptr if a group with the same name exists.
      */
-    raw_ptr<ConfigGroup> addGroup(String name);
+    rptr<ConfigGroup> addGroup(String name);
 
     /**
      * @brief Returns the group with the given name, creating it if absent.
@@ -51,7 +51,7 @@ class VN_APPFW_API ConfigCategory {
      * @param name Group name.
      * @return The existing or newly created group (borrowed; owned by this category).
      */
-    raw_ptr<ConfigGroup> ensureGroup(String name);
+    rptr<ConfigGroup> ensureGroup(String name);
     /**
      * @brief Removes the group with the given name.
      *
@@ -64,14 +64,14 @@ class VN_APPFW_API ConfigCategory {
      *
      * @return Borrowed views of the groups; the caller must not keep them past the node's removal.
      */
-    std::vector<raw_ptr<ConfigGroup>> groups() const;
+    std::vector<rptr<ConfigGroup>> groups() const;
     /**
      * @brief Looks up a group by name.
      *
      * @param name Group name.
      * @return The group (borrowed), or nullptr if not found.
      */
-    raw_ptr<ConfigGroup> group(const String& name) const;
+    rptr<ConfigGroup> group(const String& name) const;
 
     /**
      * @brief Unique name (given at addGroup time).
@@ -113,7 +113,7 @@ class VN_APPFW_API ConfigCategory {
     ConfigCategory& order(int v);
 
   private:
-    ConfigCategory(String name, raw_ptr<ConfigRegistry> owner);
+    ConfigCategory(String name, rptr<ConfigRegistry> owner);
     friend class ConfigRegistry;
 
     struct Impl;

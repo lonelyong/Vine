@@ -6,6 +6,7 @@
 
 ## 1. Layering and one frame
 
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `VN_RENDER_BACKEND_ABI_VERSION` is 32u; appfw plugin ABI is 42u.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - `RenderEngine`: lifetime / `frame()` / device borrowing / size / capabilities and reports; the three facades are `PassRegistry`, `OutputRegistry`, `DiagnosticsRoute`.
 - **The host reads memory through two values (2026-11-23)**: `Features::MemoryUsage` says the device reports what its pool holds, and `FrameReport::memory`
@@ -177,7 +178,7 @@
 > Entries that name the retired backend are its record (`../design/vsg-pitfalls.md` has the catalogue); a rule that still binds is written against the shipped backend.
 
 - `vn::String` wraps `std::u8string`; write literals as `u8"..."`, and printf/gtest use `reinterpret_cast<const char*>(s.data()), s.size()`.
-- `PassDesc::camera` is an **owning** `intrusive_ptr<Camera>`; passing a stack camera's address double-frees.
+- `PassDesc::camera` is an **owning** `sptr<Camera>`; it must come from `vn::make_shared`, never the address of a stack camera.
 - Under dynamic rendering the implicit `initialLayout` a render pass used to give is the RECORDER's job: an attachment that is not transitioned into the layout
   its `VkRenderingAttachmentInfo` states fails `VUID-vkCmdBeginRendering-pRenderingInfo-09592` (seventeen `test_vk` cases cite it).
 - A borrowed depth is always LOADed, never cleared (`TargetObjects::beginPass`): another target's image may not be wiped by its borrower.
@@ -615,7 +616,7 @@
   is **not** a `Material`; the old concrete-class `obj_cast` made every instance fall through to the end of the dispatch and return false (rows and arena slots never released).
   `VsgBackendTest.ReleasingAMaterialInstanceDropsItsResidency` verifies it the other way: changing it back to `Material` goes red.
 - **buffer dispatch**: `Buffer<T>` is not an `Object` (design 2.6 deliberately keeps it outside the content-object system), so
-  `releaseContent(raw_ptr<const Object>)` cannot receive it at all — what was added is **two reference-parameter overloads**
+  `releaseContent(rptr<const Object>)` cannot receive it at all — what was added is **two reference-parameter overloads**
   (`const vn::Buffer<float>&` / `const vn::Buffer<std::uint32_t>&`), one layer each through `RenderDevice` → `RenderEngine` →
   `VsgBackend`. **References**, not pointers: `releaseContent(nullptr)` still resolves to the Object overload (three pointer overloads would make
   that null assertion in `HeadlessBackendTest` ambiguous outright), and “a buffer that does not exist has no residency to drop” is not an input in the first place.
@@ -1276,7 +1277,7 @@
 
 ## 2026-11-13 —— W9c: the light live-pointer channel is deleted
 
-- `DrawDescription::lights` (a `raw_ptr<const Light>` array) and `FrameRecorder::setLights(std::span<const Light* const>)`
+- `DrawDescription::lights` (a `rptr<const Light>` array) and `FrameRecorder::setLights(std::span<const Light* const>)`
   / `snapshotLights(Light*...)` are deleted; `light_values` is the only channel, `Light::value()` is called on the content side only.
 - The old `FrameRecorder::render(..., const ShaderProgram*)` overload that read a live program is deleted along the way (only the description version remains).
 - Tests: `MockBackend` reads `light_values` (`last_light` becomes `std::optional<LightValue>`), `OwnedFrame` copies
@@ -1348,7 +1349,7 @@
 - **Test**: `SelectTest.SameInputSameList` — a 40-node scene (drawOrder / layer / transparency / depth all present) snapshot: repeating with the same view,
   interleaving another view, and after `scene.setRoot(nullptr)`, all match the serial reference `diffDrawLists` item by item; 8 threads × 32 rounds share one snapshot,
   each producing output, item by item equal to the serial answer. Assertions on the main thread only, workers count with `std::atomic` and record the first failing thread.
-- **Why concurrency is legal (evidence)**: `intrusive_ptr` counters are atomic (`RefCounted`); snapshot chunks are read-only; `AutoTransformPlacement`
+- **Why concurrency is legal (evidence)**: `sptr` counters are atomic; snapshot chunks are read-only; `AutoTransformPlacement`
   holds numbers only; `selectRows`/`Frustum`/`SortKey` have no static state. So a red is a real bug.
 - **Boundary**: the test calls `detail::selectSnapshot` directly, **not** through `SnapshotSource` (the memo belongs to the engine thread alone); `R15` (fold once)
   reuses `GraphicsTest`'s `contentCollect*` cases, no new counter.
@@ -1994,7 +1995,7 @@
   the block never declared (it is `pipeline`); `engine.setDefaultContentProgram` - wrong object AND
   wrong syntax, the setting lives on the device's frame half
   (`engine->device()->executor().setDefaultContentProgram`); `PassChain::build(&engine, ...)` where the
-  parameter is already a `raw_ptr`; `addOffscreenToScreen`'s `[[nodiscard]]` ignored (now captured and
+  parameter is already a `rptr`; `addOffscreenToScreen`'s `[[nodiscard]]` ignored (now captured and
   checked, which also teaches that the answer says whether the PiP was built); and `intrusive_ptr<
   Camera>` / `<Scene>` spelled as if they were `vn::graphics` names - they are `vn`'s, and that only
   resolves inside the SDK's own namespace, never in a host translation unit.
@@ -3152,7 +3153,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   reverse; the drain holds it only across the swap and releases backend state after it.
 - **What it costs nobody.** A frame already built keeps the shape it compiled (a pass holds camera/content/program/
   target by `intrusive_ptr`), so the dead owner's pass is drawn once more at most; the drain runs after `beginFrame`'s
-  `waitIdle`, so no compiled frame still holds a `raw_ptr` to a removed row. Cost: one vector append per dead owner
+  `waitIdle`, so no compiled frame still holds a `rptr` to a removed row. Cost: one vector append per dead owner
   (2.8 ns plain mutex) + one `swap` per frame.
 - **Caveat, stated.** A row the SAME address updates IN PLACE after asking is still older than the ask and goes with it
   (a live owner that asks to be taken back and then re-declares is a contradiction, not a case).
@@ -4494,7 +4495,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   is "two forms at once" (`InvalidTarget` used to report it); what survives is a MISSING PAYLOAD, and
   `explicitTarget(nullptr)` deliberately KEEPS the null explicit form so the plan refuses it - folding it into the
   window would draw a bake into the surface (`validatePlan` now names both arms in one sentence).
-  **`target()` is a borrowed `raw_ptr`** (the declaration's owner keeps the target alive), so a reader that outlives
+  **`target()` is a borrowed `rptr`** (the declaration's owner keeps the target alive), so a reader that outlives
   the pass takes its own `intrusive_ptr`: `PlanTest`'s orphan-target case does exactly that and would dangle otherwise.
   Witnesses: `PlanTest.AnExplicitTargetThatNamesNothingIsRefused` (mutation `isValid() -> true` reddens it) and
   `PlanTest.ThePlanReadsBackTheFormEachPassWasDeclaredWith` (mutation `SessionShape::plan()` rewriting `desc.target =
@@ -4528,13 +4529,13 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 ## 2026-12-15 - a surface target answer is one value (`SurfaceTargetStatus` + target)
 
 - **What was wrong**: `RenderDevice::createSurfaceTarget` answered one question with two values - the returned
-  `raw_ptr<WindowPresentTarget>` and an optional out-parameter `SurfaceTargetResult* why`. Every caller declared and
+  `rptr<WindowPresentTarget>` and an optional out-parameter `SurfaceTargetResult* why`. Every caller declared and
   pre-initialized a `why`, passed `&why`, and then matched the pointer against the code; a caller that passed null got
   no reason, and an implementation could hand out a target with a status that disagreed. It was the last graphics
   verb still violating the readback family's rule (`graphics-rendering.md` 2.9): a verb with a product returns ONE
   `*Result` carrying its `Status`; `createSurfaceTarget` HAS a product yet used the no-product spelling.
 - **What landed**: `SurfaceTargetStatus : std::uint8_t { Ok, NoPresentation, UnsupportedSurface, WindowOccupied }` is
-  the code, and `SurfaceTargetResult { SurfaceTargetStatus status; raw_ptr<WindowPresentTarget> target; ok(); explicit
+  the code, and `SurfaceTargetResult { SurfaceTargetStatus status; rptr<WindowPresentTarget> target; ok(); explicit
   operator bool(); }` is the answer `createSurfaceTarget()` returns. The constructor takes both, so there is no
   default-constructed answer and the target is non-null exactly on `Ok`. The out-parameter is deleted; the vk device,
   `SurfaceLedger`, appfw's `SurfaceWindow`, test doubles and guide snippets migrated (`answer.ok()` /
@@ -4652,16 +4653,16 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `DeviceDesc::presentation`, `Camera::projection_type_`), so the following members move; baseline line appended.
 - **Tests**: `test_graphics` / `test_vk` green; static gates green (`backend_abi` 21u).
 
-## 2026-12-15 - borrowed graphics references are spelled raw_ptr in the public API
+## 2026-12-15 - borrowed graphics references are spelled rptr in the public API
 
 - **What was wrong**: the public graphics signatures mixed bare object pointers with the ownership vocabulary: newer
-  headers said `raw_ptr<T>` while `RenderDevice` (`createFrameDriver` / `setRenderTarget` / `releaseRenderTarget` /
+  headers said `rptr<T>` while `RenderDevice` (`createFrameDriver` / `setRenderTarget` / `releaseRenderTarget` /
   `readColorImage` / `readDepthImage` / `makeReadbackImage`), `RenderFrameExecutor` (`executeFrame` / `prepareFrame`),
   `Scene::collectDrawItems`, `Geometry::buffer` / `primitive` / `bvh`, `DrawItem::primitive`,
   `ShaderProgram::stage` and `variantOf` spelled a borrowed reference `T*` - so a reader could not tell borrowed
-  from owned from the declaration alone (`graphics_global.hpp` names `raw_ptr` as the one borrowed spelling).
-- **What landed**: those signatures spell `raw_ptr<T>` / `raw_ptr<const T>` (no type, layout or vtable slot changed -
-  `raw_ptr` is a `T*` alias); headers that lacked `<vine/raw_ptr.hpp>` include it. Added the missing `[drift-ok]`
+  from owned from the declaration alone (`graphics_global.hpp` names `rptr` as the one borrowed spelling).
+- **What landed**: those signatures spell `rptr<T>` / `rptr<const T>` (no type, layout or vtable slot changed -
+  `rptr` is a `T*` alias); headers that lacked `<vine/rptr.hpp>` include it. Added the missing `[drift-ok]`
   hatch on the 18u `DrawPacket::program` / `PassDraw::program_override` names in `BackendAbi.hpp` (a pre-existing
   `check_header_symbols` finding).
 - **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 21u -> 22u: no layout or vtable slot moved, the frozen declaration text

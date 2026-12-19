@@ -165,7 +165,7 @@ entry ends at the frame end where the texture has ended (`ContentImages::sweepUn
 
 | Interface | Purpose |
 |---|---|
-| `RenderDevice::releaseContent(raw_ptr<const Object>)` | Releases GPU residency of the value the object has **cached** (never one built to find a key); any thread, including during a frame (2.4) |
+| `RenderDevice::releaseContent(rptr<const Object>)` | Releases GPU residency of the value the object has **cached** (never one built to find a key); any thread, including during a frame (2.4) |
 | `RenderEngine::releaseContent(...)` | The engine forwards it - the same contract, stated once at each layer |
 
 Upload staging **has no entry point**: it reclaims itself at the frame boundary (F16–F19). The observation is the per-frame `FrameReport::uploads` (`FrameUploads`); the device-level numbers are `contentCacheCounters()` (streams / images) and `retirementNumbers()` (what the park queue holds), and none of them reports staging occupancy (F21).

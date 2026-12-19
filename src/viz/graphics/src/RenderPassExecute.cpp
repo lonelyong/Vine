@@ -11,7 +11,7 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-void RenderPass::execute(raw_ptr<Scene> scene, raw_ptr<RenderBackend> backend, raw_ptr<PresentTarget> present_to)
+void RenderPass::execute(rptr<Scene> scene, rptr<RenderBackend> backend, rptr<PresentTarget> present_to)
 {
     if (backend == nullptr) {
         return;

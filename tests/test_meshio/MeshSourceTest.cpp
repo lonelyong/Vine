@@ -5,8 +5,8 @@
 #include <sstream>
 #include <string>
 
+#include <vine/Ptr.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/io/Stream.hpp>
 #include <vine/math/Vector3.hpp>
@@ -28,9 +28,9 @@ namespace
  *
  * @return The mesh.
  */
-vn::intrusive_ptr<TriangleMesh> makeTriangle()
+vn::sptr<TriangleMesh> makeTriangle()
 {
-    auto mesh = vn::intrusive_ptr<TriangleMesh>(new TriangleMesh());
+    auto mesh = vn::make_shared<TriangleMesh>();
 
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
     mesh->setIndices({ 0u, 1u, 2u });
@@ -101,7 +101,7 @@ TEST(MeshSourceTest, MatchesTheStreamEntry)
 TEST(MeshSourceTest, RefusesANullMesh)
 {
     MeshExporter exporter;
-    auto         source = exporter.createSource(vn::intrusive_ptr<const vn::models::Mesh>{}, MeshFormat::Stl);
+    auto         source = exporter.createSource(vn::sptr<const vn::models::Mesh>{}, MeshFormat::Stl);
     ASSERT_NE(source, nullptr) << "the source contract is never-null; the refusal is a classified error";
     EXPECT_EQ(source->size(), 0u);
     EXPECT_EQ(source->error(), IoError::InvalidData);

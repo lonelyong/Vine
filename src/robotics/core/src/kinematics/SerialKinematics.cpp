@@ -8,14 +8,14 @@
 
 VN_ROBOTICS_KINEMATICS_NS_BEGIN
 
-SerialKinematics::SerialKinematics(raw_ptr<Frame> base, raw_ptr<Frame> end)
+SerialKinematics::SerialKinematics(rptr<Frame> base, rptr<Frame> end)
 {
     init(base, end);
 }
 
 SerialKinematics::~SerialKinematics() = default;
 
-void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
+void SerialKinematics::init(rptr<Frame> base, rptr<Frame> end)
 {
     if (!base) {
         throw std::invalid_argument("SerialKinematics::init, the base is null.");
@@ -39,9 +39,9 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
     }
 
     // Walk the kinematic chain and collect every frame (moving joints plus fixed frames), in chain order (base -> end).
-    std::vector<raw_ptr<Frame>> chain;
+    std::vector<rptr<Frame>> chain;
     std::size_t                 total_dof = 0;
-    raw_ptr<Frame>              f         = end;
+    rptr<Frame>              f         = end;
     while (f) {
         chain.push_back(f);
         total_dof += f->dofInfos().size();

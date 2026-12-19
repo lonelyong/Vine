@@ -49,7 +49,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -137,18 +137,18 @@ void main()
  * @brief Everything one drawn frame needs, held so a test can release any piece of it by name.
  */
 struct Content {
-    intrusive_ptr<ShaderProgram>                  program;
-    intrusive_ptr<Geometry>                       geometry;
-    intrusive_ptr<const vn::Buffer<float>>        positions; // Kept to release ONE stream's buffer.
-    intrusive_ptr<const vn::Buffer<std::uint32_t>> indices;  // The primitive's index stream.
+    sptr<ShaderProgram>                  program;
+    sptr<Geometry>                       geometry;
+    sptr<const vn::Buffer<float>>        positions; // Kept to release ONE stream's buffer.
+    sptr<const vn::Buffer<std::uint32_t>> indices;  // The primitive's index stream.
 };
 
 /**
  * @brief Builds the two-stage program every content case shades with.
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source)
+[[nodiscard]] sptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source)
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_m6_program");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(fragment_source), String(u8"main") });
@@ -158,7 +158,7 @@ struct Content {
 /**
  * @brief Builds the material-base-colour program.
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
+[[nodiscard]] sptr<ShaderProgram> makeProgram()
 {
     return makeProgramWith(kFragmentStage);
 }
@@ -166,9 +166,9 @@ struct Content {
 /**
  * @brief An opaque material of one colour.
  */
-[[nodiscard]] intrusive_ptr<vn::graphics::Material> makeMaterial(const Colorf& color)
+[[nodiscard]] sptr<vn::graphics::Material> makeMaterial(const Colorf& color)
 {
-    auto material = intrusive_ptr<vn::graphics::Material>(new vn::graphics::Material());
+    auto material = vn::make_shared<vn::graphics::Material>();
     material->setBaseColor(color);
     return material;
 }
@@ -180,12 +180,10 @@ struct Content {
 {
     Content content;
     content.program   = makeProgram();
-    content.positions = intrusive_ptr<const vn::Buffer<float>>(
-        new vn::Buffer<float>(std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F }));
-    content.indices = intrusive_ptr<const vn::Buffer<std::uint32_t>>(
-        new vn::Buffer<std::uint32_t>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
+    content.positions = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
+    content.indices = vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U });
 
-    content.geometry = intrusive_ptr<Geometry>(new Geometry());
+    content.geometry = vn::make_shared<Geometry>();
     content.geometry->setPositions(content.positions);
     Primitive primitive;
     primitive.topology = Topology::Triangles;
@@ -199,9 +197,9 @@ struct Content {
 /**
  * @brief A 64x64 RGBA8 + D24 target.
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
+[[nodiscard]] sptr<RenderTarget> makeTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_m6_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -225,7 +223,7 @@ struct Content {
 /**
  * @brief A scene draw of @p content under @p material (or the default material when null).
  */
-[[nodiscard]] DrawPacket sceneDraw(const Content& content, const intrusive_ptr<vn::graphics::Material>& material)
+[[nodiscard]] DrawPacket sceneDraw(const Content& content, const sptr<vn::graphics::Material>& material)
 {
     DrawItem command(content.geometry, material, vn::math::Mat4d{});
     command.program             = content.program;
@@ -317,8 +315,8 @@ TEST(VkResidencyTest, TheSecondFrameOfTheSameContentBuildsNothing)
     ASSERT_NE(device, nullptr);
 
     const Content                       content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>   target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>   target   = makeTarget();
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
 
@@ -364,7 +362,7 @@ TEST(VkResidencyTest, TheSecondFrameOfTheSameContentBuildsNothing)
     EXPECT_EQ(second.progress->presented, 0U) << "an off-screen device presents nothing";
 
     // THE PICTURE IS STILL THE TRIANGLE: "nothing happened" must not mean "nothing was drawn".
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
@@ -383,8 +381,8 @@ TEST(VkResidencyTest, PrepareBuildsWhatTheFrameNeedsAndSubmitsNothing)
     ASSERT_NE(device, nullptr);
 
     const Content                       content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>   target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>   target   = makeTarget();
     const FrameDescription              frame    = drawingFrame(target.get(), sceneDraw(content, material));
 
     const PrepareReport prepared = backend->prepareFrame(frame);
@@ -420,7 +418,7 @@ TEST(VkResidencyTest, PrepareBuildsWhatTheFrameNeedsAndSubmitsNothing)
     EXPECT_EQ(ran.progress->submitted, 1U);
 
     // THE PICTURE FOLLOWS THE WARM-UP: preparation must not be a different frame.
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
@@ -437,8 +435,8 @@ TEST(VkResidencyTest, ReleasingAGeometryLowersResidencyAndTheNextFrameUploadsItA
     }
 
     const Content                       content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>   target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>   target   = makeTarget();
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
 
     const std::optional<ResidencyRow> before = rowOf(backend->frameReport(), ResidencyKind::Geometry);
@@ -466,7 +464,7 @@ TEST(VkResidencyTest, ReleasingAGeometryLowersResidencyAndTheNextFrameUploadsItA
     ASSERT_TRUE(rerun.uploads.has_value());
     EXPECT_EQ(rerun.uploads->stream_uploads, 2U);
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }))
         << "releasing and re-uploading must draw the same picture";
@@ -491,8 +489,8 @@ TEST(VkResidencyTest, AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCo
     ASSERT_NE(device, nullptr);
 
     const Content                       content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>   target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>   target   = makeTarget();
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
 
     const vn::backend_vk::Device::RetirementNumbers before = device->retirementNumbers();
@@ -540,8 +538,8 @@ TEST(VkResidencyTest, ReleasingAProgramLowersTheCompiledHalvesAndKeepsTheStreams
     ASSERT_NE(device, nullptr);
 
     const Content                       content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>   target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>   target   = makeTarget();
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
 
     const std::optional<ResidencyRow> programs_before = rowOf(backend->frameReport(), ResidencyKind::Programs);
@@ -584,18 +582,18 @@ TEST(VkResidencyTest, ReleasingATextureLowersTheImageResidency)
     // THE PROGRAM SAMPLES THE TEXTURE (binding 1), so the pixel below proves the re-upload, not only the count.
     Content sampled = makeContent();
     sampled.program = makeProgramWith(kTextureFragment);
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    auto image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte> texel = image->mipData(0);
     texel[0] = std::byte{ 0U };
     texel[1] = std::byte{ 0U };
     texel[2] = std::byte{ 255U };
     texel[3] = std::byte{ 255U };
-    const auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    const auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     texture->setImage(image);
     material->setTexture(TextureSlot::BaseColor, texture);
 
-    const intrusive_ptr<RenderTarget> target = makeTarget();
+    const sptr<RenderTarget> target = makeTarget();
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(sampled, material))), PresentOutcome::Skipped);
 
     const FrameReport first = backend->frameReport();
@@ -621,7 +619,7 @@ TEST(VkResidencyTest, ReleasingATextureLowersTheImageResidency)
     const FrameReport rerun = backend->frameReport();
     EXPECT_EQ(rerun.uploads->texture_uploads, 1U);
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 0, 255, 255 }));
 
@@ -644,11 +642,11 @@ TEST(VkResidencyTest, ARecycledTextureAddressDoesNotServeThePreviousPixels)
     // THE PROGRAM SAMPLES THE TEXTURE (binding 1), so the pixel below is exactly the uploaded texel.
     Content sampled = makeContent();
     sampled.program = makeProgramWith(kTextureFragment);
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const sptr<RenderTarget>           target   = makeTarget();
 
     const auto imageIn = [](const std::uint8_t red, const std::uint8_t green, const std::uint8_t blue) {
-        auto                       image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+        auto                       image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
         const std::span<std::byte> texel = image->mipData(0);
         texel[0]                         = static_cast<std::byte>(red);
         texel[1]                         = static_cast<std::byte>(green);
@@ -657,12 +655,12 @@ TEST(VkResidencyTest, ARecycledTextureAddressDoesNotServeThePreviousPixels)
         return image;
     };
 
-    intrusive_ptr<Texture2D> first = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    sptr<Texture2D> first = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     first->setImage(imageIn(0U, 0U, 255U));
     material->setTexture(TextureSlot::BaseColor, first);
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(sampled, material))), PresentOutcome::Skipped);
-    const ColorReadback before = backend->readColorImage(target.get(), 0);
+    const ColorReadback before = backend->readColorImage(target, 0);
     ASSERT_TRUE(before.ok());
     ASSERT_EQ(pixelAt(before.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 0, 255, 255 }))
         << "the first texture's texel did not reach the target";
@@ -676,10 +674,10 @@ TEST(VkResidencyTest, ARecycledTextureAddressDoesNotServeThePreviousPixels)
     (void)material->description();
     first.reset();
 
-    intrusive_ptr<Texture2D>              second;
-    std::vector<intrusive_ptr<Texture2D>> candidates;
+    sptr<Texture2D>              second;
+    std::vector<sptr<Texture2D>> candidates;
     for (int ask = 0; ask < 64 && second == nullptr; ++ask) {
-        candidates.push_back(intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb)));
+        candidates.push_back(vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
         if (candidates.back().get() == first_address) {
             second = candidates.back();
         }
@@ -692,7 +690,7 @@ TEST(VkResidencyTest, ARecycledTextureAddressDoesNotServeThePreviousPixels)
     material->setTexture(TextureSlot::BaseColor, second);
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(sampled, material))), PresentOutcome::Skipped);
-    const ColorReadback after = backend->readColorImage(target.get(), 0);
+    const ColorReadback after = backend->readColorImage(target, 0);
     ASSERT_TRUE(after.ok());
     EXPECT_EQ(pixelAt(after.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 255, 0, 255 }))
         << "a fresh texture at a withdrawn row's address was served the previous object's pixels";
@@ -726,8 +724,8 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
 
     Content content = makeContent();
     content.program = makeProgramWith(kTextureFragment);
-    const intrusive_ptr<vn::graphics::Material> textured = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(kTexels, kTexels, vn::imaging::PixelFormat::Rgba8Srgb));
+    const sptr<vn::graphics::Material> textured = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    auto image = vn::make_shared<vn::imaging::Image>(kTexels, kTexels, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte> texels = image->mipData(0);
     for (std::size_t texel = 0; texel < texels.size(); texel += 4U) {
         texels[texel + 0U] = std::byte{ 0U };
@@ -735,11 +733,11 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
         texels[texel + 2U] = std::byte{ 255U };
         texels[texel + 3U] = std::byte{ 255U };
     }
-    const auto texture = intrusive_ptr<Texture2D>(new Texture2D(kTexels, kTexels, vn::imaging::PixelFormat::Rgba8Srgb));
+    const auto texture = vn::make_shared<Texture2D>(kTexels, kTexels, vn::imaging::PixelFormat::Rgba8Srgb);
     texture->setImage(image);
     textured->setTexture(TextureSlot::BaseColor, texture);
 
-    const intrusive_ptr<RenderTarget> target = makeTarget();
+    const sptr<RenderTarget> target = makeTarget();
 
     // THE TWO NUMBERS THIS CASE READS, as the frame path has spent them so far (see `Device::RecordingNumbers`).
     const auto recorded = [device]() {
@@ -750,7 +748,7 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
     // THE WARM-UP FRAME OWNS EVERYTHING THIS CASE IS NOT ABOUT: the target's attachments, the program's pipeline, the
     // geometry's streams and the 1x1 stand-in all exist before the frames below, so their barriers do not move the
     // numbers this case reads.
-    const intrusive_ptr<vn::graphics::Material> plain = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
+    const sptr<vn::graphics::Material> plain = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, plain))), PresentOutcome::Skipped);
 
     // THE BASELINE: the same pass and the same program, but a material that names no texture, so this frame uploads
@@ -778,7 +776,7 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
     ASSERT_TRUE(rejected.uploads.has_value());
     EXPECT_EQ(rejected.uploads->texture_uploads, 0U) << "a refused upload published an entry";
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 1U) << "the refused upload was not reported";
-    const ColorReadback skipped = backend->readColorImage(target.get(), 0);
+    const ColorReadback skipped = backend->readColorImage(target, 0);
     ASSERT_TRUE(skipped.ok());
     EXPECT_EQ(pixelAt(skipped.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 255, 255, 255 }))
         << "the slot a refused upload could not fill must sample the stand-in, not a picture nobody wrote";
@@ -805,7 +803,7 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
     const FrameReport rerun = backend->frameReport();
     ASSERT_TRUE(rerun.uploads.has_value());
     EXPECT_EQ(rerun.uploads->texture_uploads, 1U) << "the refused upload was remembered as done";
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 0, 255, 255 }))
         << "the frame after the refusal did not upload and sample the texture";
@@ -824,30 +822,30 @@ TEST(VkResidencyTest, ReleasingATargetFreesItsAttachmentsAndTheNextFrameBuildsTh
     ASSERT_NE(device, nullptr);
 
     const Content                       content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>   target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>   target   = makeTarget();
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
     // THE RELEASE IS THE HOST'S STATEMENT, and the answer is that this device holds no attachments for the target:
     // a readback has nothing to read rather than stale pixels (the SDK's ReadbackResult states the difference).
     device->releaseRenderTarget(target.get());
-    const ColorReadback after_release = backend->readColorImage(target.get(), 0);
+    const ColorReadback after_release = backend->readColorImage(target, 0);
     EXPECT_EQ(after_release.status, ReadbackStatus::NotReady);
     EXPECT_TRUE(after_release.values.empty()) << "a refused read must not hand out the previous pixels";
 
     // THE OBJECT STAYS A DESCRIPTION: the next frame that names it builds the attachments again, and the picture is
     // the one the content draws - a release changes what is resident, never what the target means.
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
-    const ColorReadback rebuilt = backend->readColorImage(target.get(), 0);
+    const ColorReadback rebuilt = backend->readColorImage(target, 0);
     ASSERT_TRUE(rebuilt.ok());
     EXPECT_EQ(pixelAt(rebuilt.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
     // AND RELEASING WHAT WAS NEVER BUILT (OR NOTHING) IS NOT AN ERROR: the statement is already true.
-    const intrusive_ptr<RenderTarget> never_drawn = makeTarget();
+    const sptr<RenderTarget> never_drawn = makeTarget();
     device->releaseRenderTarget(never_drawn.get());
     device->releaseRenderTarget(nullptr);
 
@@ -864,8 +862,8 @@ TEST(VkResidencyTest, ReleasingOneBufferLowersOnlyTheStreamsThatReadIt)
     }
 
     const Content                       content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>   target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>   target   = makeTarget();
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
 
     const std::optional<ResidencyRow> before = rowOf(backend->frameReport(), ResidencyKind::Geometry);
@@ -886,7 +884,7 @@ TEST(VkResidencyTest, ReleasingOneBufferLowersOnlyTheStreamsThatReadIt)
     ASSERT_TRUE(rerun.uploads.has_value());
     EXPECT_EQ(rerun.uploads->stream_uploads, 1U);
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
@@ -944,12 +942,12 @@ TEST(VkResidencyTest, WhatThisDeviceDidNotMeasureItDoesNotClaim)
     EXPECT_EQ(*materials->bytes, 0U);
 
     // A MATERIAL IS CONTENT WITH NOTHING RESIDENT: accepted, and nothing is claimed as released.
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     EXPECT_TRUE(backend->releaseContent(material.get()));
     EXPECT_EQ(backend->frameReport().retention->released_nodes, 0U);
 
     // NOT CONTENT IS REFUSED, not silently ignored.
-    const intrusive_ptr<RenderTarget> target = makeTarget();
+    const sptr<RenderTarget> target = makeTarget();
     EXPECT_FALSE(backend->releaseContent(target.get()));
     EXPECT_FALSE(backend->releaseContent(nullptr));
 
@@ -981,8 +979,8 @@ TEST(VkResidencyTest, ASupersededShapeLeavesTheResidencyItReplaced)
     }
 
     Content                                     content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>           target   = makeTarget();
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
     const std::optional<ResidencyRow> before = rowOf(backend->frameReport(), ResidencyKind::Geometry);
@@ -995,8 +993,7 @@ TEST(VkResidencyTest, ASupersededShapeLeavesTheResidencyItReplaced)
 
     // THE SHAPE MOVES: a NEW buffer (a regenerated mesh may not keep its vertex count, so the bytes cannot be edited in
     // place) and the announcement that goes with it.
-    content.geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(
-        new vn::Buffer<float>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F })));
+    content.geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F }));
     content.geometry->bumpRevision();
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
@@ -1023,7 +1020,7 @@ TEST(VkResidencyTest, ASupersededShapeLeavesTheResidencyItReplaced)
     EXPECT_LT(after->bytes.value_or(0U), both->bytes.value_or(0U)) << "the superseded streams' bytes went with them";
 
     // AND THE PICTURE IS STILL THE TRIANGLE THE CURRENT SHAPE STATES.
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }))
         << "the frame after the sweep draws the geometry that is still there";
@@ -1047,18 +1044,18 @@ TEST(VkResidencyTest, ContentTheHostNoLongerHoldsLeavesResidencyBehind)
     // The first document: its own program, geometry and a sampled texture.
     Content first            = makeContent();
     first.program            = makeProgramWith(kTextureFragment);
-    intrusive_ptr<vn::graphics::Material> first_material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    auto                                  image          = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    sptr<vn::graphics::Material> first_material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    auto                                  image          = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte>            texel          = image->mipData(0);
     texel[0] = std::byte{ 200U };
     texel[1] = std::byte{ 0U };
     texel[2] = std::byte{ 0U };
     texel[3] = std::byte{ 255U };
-    auto first_texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto first_texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     first_texture->setImage(image);
     first_material->setTexture(TextureSlot::BaseColor, first_texture);
 
-    const intrusive_ptr<RenderTarget> target = makeTarget();
+    const sptr<RenderTarget> target = makeTarget();
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(first, first_material))), PresentOutcome::Skipped);
     const FrameReport opened = backend->frameReport();
     ASSERT_TRUE(opened.uploads.has_value());
@@ -1072,7 +1069,7 @@ TEST(VkResidencyTest, ContentTheHostNoLongerHoldsLeavesResidencyBehind)
     // THE SECOND DOCUMENT, and then the first document is destroyed - which is the only announcement such a host makes
     // (there is no object left to hand `releaseContent`).
     Content                                     second = makeContent();
-    const intrusive_ptr<vn::graphics::Material> plain  = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
+    const sptr<vn::graphics::Material> plain  = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
 
     first_texture  = nullptr;
     first_material = nullptr;
@@ -1100,7 +1097,7 @@ TEST(VkResidencyTest, ContentTheHostNoLongerHoldsLeavesResidencyBehind)
     EXPECT_EQ(programs->retired.value_or(0U), 1U) << "the closed document's pipeline left with its program";
 
     // THE SECOND DOCUMENT STILL DRAWS: a sweep that empties the cache would pass the counts above and lose the picture.
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 255, 0, 255 }));
 
@@ -1120,8 +1117,8 @@ TEST(VkResidencyTest, AReleaseReadsTheCachedValueAndNeverDescribesTheContent)
     }
 
     Content                                     content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>           target   = makeTarget();
 
     // NOTHING IS RESIDENT AND NOTHING HAS BEEN DESCRIBED: the answer is "accepted, nothing was resident" - and the read
     // itself must not leave a description behind, which is the whole point of the cached-value face.
@@ -1143,8 +1140,7 @@ TEST(VkResidencyTest, AReleaseReadsTheCachedValueAndNeverDescribesTheContent)
 
     // A SHAPE THE HOST EDITS WITHOUT DRAWING HAS NOTHING RESIDENT OF ITS OWN: the current revision was never described,
     // so the release finds no value to name - and it must not describe one to find out.
-    content.geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(
-        new vn::Buffer<float>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F })));
+    content.geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F }));
     content.geometry->bumpRevision();
     EXPECT_EQ(content.geometry->cachedDescription(), nullptr) << "the revision moved past the cached value";
     ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
@@ -1167,8 +1163,8 @@ TEST(VkResidencyTest, AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameE
     }
 
     Content                                     content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>           target   = makeTarget();
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
     ASSERT_EQ(rowOf(backend->frameReport(), ResidencyKind::Geometry)->live, 2U);
@@ -1176,8 +1172,7 @@ TEST(VkResidencyTest, AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameE
     // THE EDIT AND THE ANNOUNCEMENT, AND NO FRAME IN BETWEEN. The host drops the buffer it replaced, as a geometry that
     // regenerates its vertices does: an upload is resident while a reader binds it OR the host still holds its bytes
     // (`F9`), so the replaced bytes have to leave the host's hands for the frame end to collect them.
-    content.geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(
-        new vn::Buffer<float>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F })));
+    content.geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F }));
     content.geometry->bumpRevision();
     content.positions = nullptr;
 
@@ -1201,7 +1196,7 @@ TEST(VkResidencyTest, AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameE
     ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
     EXPECT_EQ(rowOf(backend->frameReport(), ResidencyKind::Geometry)->live, 0U);
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
@@ -1222,12 +1217,12 @@ TEST(VkResidencyTest, ReleasingAGeometryLeavesTheInstanceStreamToItsBuffer)
     }
 
     Content                                     content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>           target   = makeTarget();
 
     // ONE identity matrix: this case is about which table entry the bytes live in, not where the triangle lands.
-    auto instances = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
-        1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F }));
+    auto instances = vn::make_shared<vn::Buffer<float>>(std::vector<float>{
+        1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F });
 
     const auto instancedFrame = [&]() {
         DrawPacket draw = sceneDraw(content, material);
@@ -1267,7 +1262,7 @@ TEST(VkResidencyTest, ReleasingAGeometryLeavesTheInstanceStreamToItsBuffer)
     EXPECT_EQ(edited.uploads->stream_uploads, 1U) << "only the instance bytes moved, so only they were uploaded";
     EXPECT_EQ(rowOf(edited, ResidencyKind::Geometry)->live, 3U) << "the previous revision's upload stayed resident";
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
@@ -1288,12 +1283,11 @@ TEST(VkResidencyTest, AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce)
     }
 
     Content                                     content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>           target   = makeTarget();
 
     // THE BYTES ARE THIS CASE'S OWN HANDLE (the geometry borrows them), which is what lets it edit them in place.
-    auto positions = intrusive_ptr<vn::Buffer<float>>(
-        new vn::Buffer<float>(std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F }));
+    auto positions = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
     content.geometry->setPositions(positions);
     content.geometry->bumpRevision();
     content.positions = positions;
@@ -1325,7 +1319,7 @@ TEST(VkResidencyTest, AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce)
     EXPECT_EQ(rebuilt.uploads->stream_uploads, 1U) << "the edited bytes were not uploaded after their entry left";
     EXPECT_EQ(rowOf(rebuilt, ResidencyKind::Geometry)->live, 2U);
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
@@ -1345,11 +1339,11 @@ TEST(VkResidencyTest, ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclar
     }
 
     Content                                     content  = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>           target   = makeTarget();
 
-    auto instances = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
-        1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F }));
+    auto instances = vn::make_shared<vn::Buffer<float>>(std::vector<float>{
+        1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F });
     Primitive primitive;
     primitive.topology            = Topology::Triangles;
     primitive.indices             = Primitive::IndexSpan::whole(content.indices);
@@ -1405,9 +1399,9 @@ TEST(VkResidencyTest, TwoDevicesEndTheirOwnEntryForOneSharedValue)
     }
 
     Content                                     content       = makeContent();
-    const intrusive_ptr<vn::graphics::Material> material      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>           first_target  = makeTarget();
-    const intrusive_ptr<RenderTarget>           second_target = makeTarget();
+    const sptr<vn::graphics::Material> material      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>           first_target  = makeTarget();
+    const sptr<RenderTarget>           second_target = makeTarget();
 
     // BOTH DEVICES CACHE THE SAME VALUE: one geometry revision, one program revision, one pair of buffers.
     ASSERT_EQ(first->executeFrame(drawingFrame(first_target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
@@ -1474,10 +1468,10 @@ TEST(VkResidencyTest, TwoDevicesEndTheirOwnEntryForOneSharedValue)
     Content fresh = makeContent();
     ASSERT_EQ(first->executeFrame(drawingFrame(first_target.get(), sceneDraw(fresh, material))), PresentOutcome::Skipped);
     ASSERT_EQ(second->executeFrame(drawingFrame(second_target.get(), sceneDraw(fresh, material))), PresentOutcome::Skipped);
-    const ColorReadback first_read = first->readColorImage(first_target.get(), 0);
+    const ColorReadback first_read = first->readColorImage(first_target, 0);
     ASSERT_TRUE(first_read.ok());
     EXPECT_EQ(pixelAt(first_read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
-    const ColorReadback second_read = second->readColorImage(second_target.get(), 0);
+    const ColorReadback second_read = second->readColorImage(second_target, 0);
     ASSERT_TRUE(second_read.ok());
     EXPECT_EQ(pixelAt(second_read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 

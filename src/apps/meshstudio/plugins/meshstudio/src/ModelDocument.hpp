@@ -6,12 +6,11 @@
 #include <vine/String.hpp>
 #include <vine/appfw/ContentDocument.hpp>
 #include <vine/appfw/Document.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 namespace meshstudio
 {
@@ -70,7 +69,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
      * @param name 显示名（面板与将来的标签页用它；真实场景是文件名或包内路径）。
      * @param model 解析好的模型；可以为空（"空模型"，三个数都会是 0）。
      */
-    ModelDocument(vn::String name, vn::intrusive_ptr<vn::models::Model> model)
+    ModelDocument(vn::String name, vn::sptr<vn::models::Model> model)
       : name_(std::move(name))
       , model_(std::move(model))
     {
@@ -88,7 +87,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
      * @param source 来源；无效的来源（空 scheme）表示“没有东西可以写回”，也就是一份无来源文档。
      * @param model  解析好的模型；可以为空（“空模型”）。
      */
-    ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::intrusive_ptr<vn::models::Model> model)
+    ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::sptr<vn::models::Model> model)
       : ModelDocument(std::move(name), std::move(model))
     {
         setSource(std::move(source));
@@ -103,11 +102,11 @@ class ModelDocument : public vn::appfw::ContentDocument {
      * @param name 显示名。
      * @param mesh 解析好的网格；可以为空（空模型）。
      */
-    ModelDocument(vn::String name, vn::intrusive_ptr<vn::models::TriangleMesh> mesh)
+    ModelDocument(vn::String name, vn::sptr<vn::models::TriangleMesh> mesh)
       : name_(std::move(name))
     {
         if (mesh != nullptr) {
-            auto                    model = vn::make_intrusive<vn::models::Model>();
+            auto                    model = vn::make_shared<vn::models::Model>();
             vn::models::Model::Node node;
             node.name   = name_;
             node.meshes = { 0U };
@@ -189,7 +188,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
      *
      * @return 借用的模型，随文档一起消失；没有模型时是空指针。
      */
-    vn::raw_ptr<vn::models::Model> model()
+    vn::rptr<vn::models::Model> model()
     {
         return model_.get();
     }
@@ -199,7 +198,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
      *
      * @return 借用的模型，随文档一起消失；没有模型时是空指针。
      */
-    vn::raw_ptr<const vn::models::Model> model() const
+    vn::rptr<const vn::models::Model> model() const
     {
         return model_.get();
     }
@@ -223,7 +222,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
      *
      * @param model 新模型；可以为空（“空模型”）。
      */
-    void replaceModel(vn::intrusive_ptr<vn::models::Model> model)
+    void replaceModel(vn::sptr<vn::models::Model> model)
     {
         model_ = std::move(model);
         commitChange();
@@ -239,7 +238,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
      *
      * @param model 来源读出来的模型；可以为空（“来源现在读出来是空模型”）。
      */
-    void adoptSourceModel(vn::intrusive_ptr<vn::models::Model> model)
+    void adoptSourceModel(vn::sptr<vn::models::Model> model)
     {
         model_ = std::move(model);
         count(model_.get(), vertices_, triangles_, parts_);
@@ -280,7 +279,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
 
   private:
     vn::String                           name_;
-    vn::intrusive_ptr<vn::models::Model> model_;
+    vn::sptr<vn::models::Model> model_;
     std::size_t                          vertices_{ 0 };
     std::size_t                          triangles_{ 0 };
     std::size_t                          parts_{ 0 };

@@ -12,7 +12,7 @@
 
 #include <volk.h>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/imaging/Image.hpp>
 #include <vine/imaging/PixelFormat.hpp>
 
@@ -134,7 +134,7 @@ struct ContentImages::Impl {
      * the identity it was built for, never by an address the allocator may have handed to a later texture.
      */
     struct Entry {
-        vn::weak_intrusive_ptr<const vn::graphics::Texture> source;
+        vn::wptr<const vn::graphics::Texture> source;
         vn::graphics::ContentRef         key{};
         std::uint64_t                    bytes{ 0 }; // Bytes this image was uploaded from (its residency weight).
         VkImage                          image{ VK_NULL_HANDLE };
@@ -544,7 +544,7 @@ struct ContentImages::Impl {
         // copy-aligned boundary.
         VkDeviceSize total = 0;
         for (int layer = 0; layer < texture.layerCount(); ++layer) {
-            const raw_ptr<const vn::imaging::Image> image = texture.layer(layer);
+            const rptr<const vn::imaging::Image> image = texture.layer(layer);
             if (image == nullptr) {
                 if (why != nullptr) {
                     *why = vn::String(u8"vk: a complete texture reported an empty layer");
@@ -575,7 +575,7 @@ struct ContentImages::Impl {
         const auto mips   = static_cast<std::uint32_t>(texture.mipCount());
         VkDeviceSize base = 0;
         for (std::uint32_t layer = 0U; layer < layers; ++layer) {
-            const raw_ptr<const vn::imaging::Image> image = texture.layer(static_cast<int>(layer));
+            const rptr<const vn::imaging::Image> image = texture.layer(static_cast<int>(layer));
             // THE IMAGE'S OWN MIP COUNT, the same walk the sizing above took: a chain that disagreed with the texture's
             // would otherwise state regions for levels it does not hold.
             for (int mip = 0; mip < image->mipCount(); ++mip) {
@@ -1036,12 +1036,12 @@ bool ContentImages::hasPendingUploads(const BatchId batch) const noexcept
     return found != impl->batches.end() && (!found->second.staging.empty() || !found->second.pending.empty());
 }
 
-ContentImages::TextureView ContentImages::viewFor(const vn::graphics::Texture& texture, const VkCommandBuffer commands, const BatchId batch, vn::String* why, RecordingTally* tally)
+ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graphics::Texture>& texture, const VkCommandBuffer commands, const BatchId batch, vn::String* why, RecordingTally* tally)
 {
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
         return {};
     }
-    if (!texture.isComplete()) {
+    if (!texture->isComplete()) {
         if (why != nullptr) {
             *why = vn::String(u8"vk: a material texture is still being filled (an incomplete texture is not sampled)");
         }
@@ -1051,7 +1051,7 @@ ContentImages::TextureView ContentImages::viewFor(const vn::graphics::Texture& t
     // ITS IDENTITY IS THE KEY (`C8`): `(id, revision)` is what this texture IS, the registry never hands the id to a
     // later object, so a row found under this ref is this revision's image - there is no address and no revision left
     // to compare, which is what deletes the guard this lookup used to carry.
-    const vn::graphics::ContentRef ref   = texture.ref();
+    const vn::graphics::ContentRef ref   = texture->ref();
     const auto                     found = impl->textures.find(ref);
     if (found != impl->textures.end()) {
         return TextureView{ found->second->view, found->second };
@@ -1075,17 +1075,17 @@ ContentImages::TextureView ContentImages::viewFor(const vn::graphics::Texture& t
     }
 
     auto entry    = std::make_shared<Impl::Entry>();
-    entry->source = texture.weakRef();
+    entry->source = texture;
     entry->key    = ref;
     // PREPARE, THEN RECORD (see the class note). The image and the bytes it will be filled from are built FIRST, so a
     // refusal releases objects no command names yet - and the recording half, which runs only once everything exists,
     // has nothing left to refuse (review 19 `Z15`: a mid-record failure used to destroy an image the command buffer
     // already held a barrier and copies for, and the frame then submitted that command buffer).
-    if (!impl->createTextureImage(texture, *entry, why)) {
+    if (!impl->createTextureImage(*texture, *entry, why)) {
         return {};
     }
     Impl::StagedUpload staged;
-    if (!impl->prepareUpload(texture, staged, why)) {
+    if (!impl->prepareUpload(*texture, staged, why)) {
         impl->destroyEntry(*entry);
         return {};
     }

@@ -6,8 +6,8 @@
 #include <memory>
 #include <ostream>
 
+#include <vine/Ptr.hpp>
 #include <vine/models/BrepShape.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/io/Stream.hpp>
 
@@ -62,7 +62,7 @@ class VN_BREPIO_API BrepExporter {
      * @param format The target format.
      * @return The source; never null. A refusal surfaces through the source's error(), not here.
      */
-    std::shared_ptr<vn::io::DataSource> createSource(vn::intrusive_ptr<const vn::models::BrepShape> shape, BrepFormat format) const;
+    std::shared_ptr<vn::io::DataSource> createSource(vn::sptr<const vn::models::BrepShape> shape, BrepFormat format) const;
 };
 
 VN_BREPIO_NS_END

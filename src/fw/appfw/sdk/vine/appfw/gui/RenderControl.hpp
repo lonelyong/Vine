@@ -3,9 +3,9 @@
 #include <cstdint>
 #include <functional>
 
+#include <vine/Ptr.hpp>
 #include <vine/Signal.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 #include <vine/async/Task.hpp>
 
@@ -112,9 +112,9 @@ class VN_APPFW_API RenderControl : public Control {
      * The caller attaches a render backend to it (engine()->setDevice(...))
      * before calling init().
      *
-     * @return The engine, or nullptr when creation failed.
+     * @return The engine, or an empty handle when creation failed.
      */
-    vn::graphics::RenderEngine* engine() const;
+    vn::sptr<vn::graphics::RenderEngine> engine() const;
 
     /** @brief Gets the backend name an attach brings up when its engine has no device of its own.
      *
@@ -185,9 +185,9 @@ class VN_APPFW_API RenderControl : public Control {
      * One control holds one session and one view: a document that renders brings its OWN control (and with it
      * its own surface, device and pipelines - see appfw-document-model.md §9).
      *
-     * @return The view (never null while the control is alive).
+     * @return The view (shared with this control), or an empty handle when there is none.
      */
-    vn::graphics::SceneView* view() const;
+    vn::sptr<vn::graphics::SceneView> view() const;
 
     /** @brief Gets the viewer that draws this control's render area (see Viewer).
      *
@@ -260,9 +260,9 @@ class VN_APPFW_API RenderControl : public Control {
      * The control keeps the same fallback it always had: with nothing declared, the viewer's view presents the
      * surface.
      *
-     * @return The control's render surface (never null while the control is alive).
+     * @return The control's render surface (shared with this control), or an empty handle when there is none.
      */
-    vn::graphics::RenderArea* area() const;
+    vn::sptr<vn::graphics::RenderArea> area() const;
 
     /** @brief Attaches the backend to the native surface and initializes it.
      *

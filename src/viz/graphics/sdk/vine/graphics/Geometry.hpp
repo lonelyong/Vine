@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <array>
@@ -12,13 +12,11 @@
 #include <vector>
 
 #include <vine/Buffer.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/geom/spatial/Bvh.hpp>
 #include <vine/geom/spatial/BvhBuilder.hpp>
 #include <vine/models/Array.hpp>
 #include <vine/models/Shape.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ContentId.hpp"
 #include "DescriptionCache.hpp"
@@ -29,7 +27,7 @@
 VN_GRAPHICS_NS_BEGIN
 
 class ShaderProgram;
-using ShaderProgramPtr = intrusive_ptr<ShaderProgram>;
+using ShaderProgramPtr = sptr<ShaderProgram>;
 
 /**
  * @brief Primitives per leaf the engine builds its own pick trees with.
@@ -89,7 +87,7 @@ inline constexpr unsigned kPickTreeLeafSize = 64u;
  */
 struct VN_GRAPHICS_API AttributeChannel {
     /// The scalars, or null when the channel holds nothing. Not snapshotted: every accessor reads through it.
-    intrusive_ptr<const vn::Buffer<float>> values;
+    sptr<const vn::Buffer<float>> values;
     /// Scalar components per vertex (1..4).
     std::uint32_t components{ 0 };
     /// First scalar of this channel inside @ref values (0 = the buffer's start).
@@ -111,7 +109,7 @@ struct VN_GRAPHICS_API AttributeChannel {
     [[nodiscard]] static AttributeChannel packed(std::vector<float> values, std::uint32_t components)
     {
         AttributeChannel out;
-        out.values     = intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(values)));
+        out.values     = vn::make_shared<vn::Buffer<float>>(std::move(values));
         out.components = components;
         return out;
     }
@@ -131,7 +129,7 @@ struct VN_GRAPHICS_API AttributeChannel {
      * @return The channel, reading that buffer's scalars.
      */
     [[nodiscard]] static AttributeChannel
-    shared(intrusive_ptr<const vn::Buffer<float>> values, std::uint32_t components, std::size_t offset = 0u, std::size_t scalar_count = 0u)
+    shared(sptr<const vn::Buffer<float>> values, std::uint32_t components, std::size_t offset = 0u, std::size_t scalar_count = 0u)
     {
         AttributeChannel out;
         out.values      = std::move(values);
@@ -159,7 +157,7 @@ struct VN_GRAPHICS_API AttributeChannel {
      * @return The channel, reading that segment.
      */
     [[nodiscard]] static AttributeChannel
-    slice(intrusive_ptr<const vn::Buffer<float>> values, std::uint32_t components, std::size_t first_vertex, std::size_t vertex_count)
+    slice(sptr<const vn::Buffer<float>> values, std::uint32_t components, std::size_t first_vertex, std::size_t vertex_count)
     {
         return shared(std::move(values), components, first_vertex * components, vertex_count == 0u ? 0u : vertex_count * components);
     }
@@ -334,13 +332,13 @@ struct VN_GRAPHICS_API GeometryChannel {
  * - IT CARRIES ITS OWN IDENTITY (`G1` / `G4`). @ref ref is `(the geometry's NodeId, the revision this shape was read
  *   at)`, taken when the value was built: a backend table keys a row by it, so "which value is this" travels with the
  *   value and never has to be read off the live geometry on the thread that records (`ContentId.hpp`).
- * - IT NAMES ITS OWN END. A cache that keys a row by this value's IDENTITY (@ref ref) holds a `weak_intrusive_ptr` of
+ * - IT NAMES ITS OWN END. A cache that keys a row by this value's IDENTITY (@ref ref) holds a `wptr` of
  *   it, never a share: a weak handle keeps nothing alive, so a cache can learn that the value ended, while the key
  *   itself never changes meaning - a later value the allocator places at the same address is a different key rather
  *   than a row that has to be re-validated.
  * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
  */
-class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDescription> {
+class VN_GRAPHICS_API GeometryDescription final {
   public:
     /**
      * @brief Constructs a description.
@@ -380,7 +378,7 @@ class VN_GRAPHICS_API GeometryDescription final : public RefCounted<GeometryDesc
     std::vector<Primitive>       primitives_;
 };
 
-using GeometryDescriptionPtr = intrusive_ptr<const GeometryDescription>;
+using GeometryDescriptionPtr = sptr<const GeometryDescription>;
 
 /**
  * @brief Leaf scene-graph node holding vertex data to render.
@@ -453,7 +451,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param location Shader attribute location to query.
      * @return The channel, or null when unset.
      */
-    raw_ptr<const AttributeChannel> buffer(std::uint32_t location) const;
+    rptr<const AttributeChannel> buffer(std::uint32_t location) const;
 
     /** @brief Gets the number of distinct attribute buffers present.
      *
@@ -490,7 +488,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param first_vertex First vertex of this geometry's segment.
      * @param vertex_count Vertices in the segment, or 0 for the rest of @p positions from @p first_vertex.
      */
-    void setPositions(intrusive_ptr<const vn::Buffer<float>> positions, std::size_t first_vertex = 0u, std::size_t vertex_count = 0u);
+    void setPositions(sptr<const vn::Buffer<float>> positions, std::size_t first_vertex = 0u, std::size_t vertex_count = 0u);
 
     /** @brief Returns whether positions (location 0) are present.
      *
@@ -518,7 +516,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param first_vertex First vertex of this geometry's segment.
      * @param vertex_count Vertices in the segment, or 0 for the rest of @p normals from @p first_vertex.
      */
-    void setNormals(intrusive_ptr<const vn::Buffer<float>> normals, std::size_t first_vertex = 0u, std::size_t vertex_count = 0u);
+    void setNormals(sptr<const vn::Buffer<float>> normals, std::size_t first_vertex = 0u, std::size_t vertex_count = 0u);
 
     /** @brief Returns whether normals (location 1) are present.
      *
@@ -548,7 +546,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param first_vertex First vertex of this geometry's segment.
      * @param vertex_count Vertices in the segment, or 0 for the rest of @p texcoords from @p first_vertex.
      */
-    void setTexcoords2(intrusive_ptr<const vn::Buffer<float>> texcoords, std::size_t first_vertex = 0u, std::size_t vertex_count = 0u);
+    void setTexcoords2(sptr<const vn::Buffer<float>> texcoords, std::size_t first_vertex = 0u, std::size_t vertex_count = 0u);
 
     /** @brief Sets the texture coordinates (location kTexCoordLocation) made of THREE scalars per vertex.
      *
@@ -565,7 +563,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param first_vertex First vertex of this geometry's segment.
      * @param vertex_count Vertices in the segment, or 0 for the rest of @p texcoords from @p first_vertex.
      */
-    void setTexcoords3(intrusive_ptr<const vn::Buffer<float>> texcoords, std::size_t first_vertex = 0u, std::size_t vertex_count = 0u);
+    void setTexcoords3(sptr<const vn::Buffer<float>> texcoords, std::size_t first_vertex = 0u, std::size_t vertex_count = 0u);
 
     /** @brief Returns whether the texcoord slot (location kTexCoordLocation) holds a channel.
      *
@@ -602,7 +600,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param first_vertex First vertex of this geometry's segment.
      * @param vertex_count Vertices in the segment, or 0 for the rest of @p colors from @p first_vertex.
      */
-    void setColors(intrusive_ptr<const vn::Buffer<float>> colors, std::size_t first_vertex = 0u, std::size_t vertex_count = 0u);
+    void setColors(sptr<const vn::Buffer<float>> colors, std::size_t first_vertex = 0u, std::size_t vertex_count = 0u);
 
     /** @brief Returns whether the colour slot (location kColorLocation) holds a channel.
      *
@@ -661,7 +659,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @param index Primitive index.
      * @return The primitive, or null when @p index is out of range.
      */
-    [[nodiscard]] raw_ptr<const Primitive> primitive(std::size_t index) const;
+    [[nodiscard]] rptr<const Primitive> primitive(std::size_t index) const;
 
     /** @brief Gets how many draws this geometry is.
      *
@@ -746,9 +744,9 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   material of its own uses this one. A primitive's own material (Primitive::material) overrides it.
      * - Null means the geometry states none, so its primitives inherit the nearest StateNode's.
      *
-     * @return The default material, or null when this geometry inherits.
+     * @return The default material, or an empty handle when this geometry inherits.
      */
-    raw_ptr<MaterialValues> material() const;
+    MaterialValuesPtr material() const;
 
     /** @brief Sets this geometry's default material (the one primitives without their own use).
      *
@@ -765,9 +763,9 @@ class VN_GRAPHICS_API Geometry : public Node {
 
     /** @brief Gets this geometry's default program (a primitive's own program overrides it).
      *
-     * @return The default program, or null when this geometry inherits (StateNode, then the pass).
+     * @return The default program, or an empty handle when this geometry inherits (StateNode, then the pass).
      */
-    raw_ptr<ShaderProgram> program() const;
+    ShaderProgramPtr program() const;
 
     /** @brief Sets this geometry's default program (the one primitives without their own use).
      *
@@ -778,7 +776,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @param program Program to use as the default, or nullptr to inherit again.
      */
-    void setProgram(intrusive_ptr<ShaderProgram> program);
+    void setProgram(sptr<ShaderProgram> program);
 
     /** @brief Gets the revision of this geometry's DESCRIPTION (which channels it feeds, and where each reads).
      *
@@ -985,7 +983,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @return The tree, or null when none is prepared for the current stream.
      */
     [[nodiscard]]
-    raw_ptr<const Bvh> bvh(std::size_t draw = 0) const;
+    rptr<const Bvh> bvh(std::size_t draw = 0) const;
 
     /** @brief Gets whether draw @p draw has a tree for the bytes it draws now.
      *
@@ -1205,7 +1203,7 @@ class VN_GRAPHICS_API Geometry : public Node {
     mutable detail::DescriptionCache<GeometryDescription> description_;
 };
 
-using GeometryPtr = intrusive_ptr<Geometry>;
+using GeometryPtr = sptr<Geometry>;
 
 /**
  * @brief Packs a typed Vec3 run into the scalar buffer a geometry attribute reads.
@@ -1218,7 +1216,7 @@ using GeometryPtr = intrusive_ptr<Geometry>;
  * @param vertices Vertices to pack (xyz per element).
  * @return Buffer owning the packed scalars (three per vertex).
  */
-VN_GRAPHICS_API intrusive_ptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec3f> vertices);
+VN_GRAPHICS_API sptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec3f> vertices);
 
 /**
  * @brief Packs a typed Vec2 run into the scalar buffer a geometry attribute reads.
@@ -1228,7 +1226,7 @@ VN_GRAPHICS_API intrusive_ptr<Buffer<float>> packAttribute(std::span<const vn::m
  * @param vertices Vertices to pack (uv per element).
  * @return Buffer owning the packed scalars (two per vertex).
  */
-VN_GRAPHICS_API intrusive_ptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec2f> vertices);
+VN_GRAPHICS_API sptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec2f> vertices);
 
 /**
  * @brief Packs an index run into the buffer a geometry's index stream reads.
@@ -1238,7 +1236,7 @@ VN_GRAPHICS_API intrusive_ptr<Buffer<float>> packAttribute(std::span<const vn::m
  * @param indices Index values to pack (three per triangle).
  * @return Buffer owning the copied indices.
  */
-VN_GRAPHICS_API intrusive_ptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uint32_t> indices);
+VN_GRAPHICS_API sptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uint32_t> indices);
 
 /**
  * @brief Builds a Geometry from a triangle-mesh shape, or from an analytic primitive.

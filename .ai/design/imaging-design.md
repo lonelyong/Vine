@@ -97,7 +97,7 @@ A module below `graphics` cannot meaningfully talk about a GPU texture.
 
 ### 3.1.2 F2 `Image`
 
-- **Behaviour**: `Object` + `RefCounted<Image>`; `Image(width, height, format, mip_count = 1)`;
+- **Behaviour**: `Object` shared through `sptr<Image>`; `Image(width, height, format, mip_count = 1)`;
   `mipCapacity(width, height)`.
 - **Constraints** (C2): a non-positive size, a format whose pixel size is 0 and a mip count outside `[1, mipCapacity]` all raise
   `std::invalid_argument`; the pixels are zero-initialised.

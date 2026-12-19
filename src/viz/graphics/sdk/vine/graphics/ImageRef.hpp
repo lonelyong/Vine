@@ -4,10 +4,8 @@
 #include <cstdint>
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "RenderTarget.hpp"
 
@@ -48,7 +46,7 @@ VN_GRAPHICS_NS_BEGIN
  *   which of the two it got. Both texture kinds are accepted there - the backend builds the image view from
  *   the texture's kind, so a cube map reaches a `samplerCube` declaration.
  */
-class VN_GRAPHICS_API ImageRef : public Object, public RefCounted<ImageRef> {
+class VN_GRAPHICS_API ImageRef : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -97,13 +95,13 @@ class VN_GRAPHICS_API ImageRef : public Object, public RefCounted<ImageRef> {
      * @param target     Target whose attachment this image is (null unbinds it).
      * @param attachment Attachment index inside @p target.
      */
-    void bind(intrusive_ptr<RenderTarget> target, int attachment = 0);
+    void bind(sptr<RenderTarget> target, int attachment = 0);
 
     /** @brief Gets the bound target.
      *
      * @return The target this image belongs to, or null when it is unbound.
      */
-    raw_ptr<RenderTarget> target() const noexcept;
+    rptr<RenderTarget> target() const noexcept;
 
     /** @brief Gets the attachment index inside the bound target.
      *
@@ -120,7 +118,7 @@ class VN_GRAPHICS_API ImageRef : public Object, public RefCounted<ImageRef> {
   private:
     String                      label_;
     Kind                        kind_ = Kind::Color;
-    intrusive_ptr<RenderTarget> target_;
+    sptr<RenderTarget> target_;
     int                         attachment_ = 0;
 };
 

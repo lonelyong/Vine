@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <array>
@@ -6,10 +6,8 @@
 
 #include <vine/Colorf.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "MaterialValues.hpp"
 #include "Sampler.hpp"
@@ -145,7 +143,7 @@ class VN_GRAPHICS_API Material : public MaterialValues {
      * @param texture The map, or null to clear the slot.
      * @param sampler How the map is read (defaults when omitted).
      */
-    void setTexture(TextureSlot slot, intrusive_ptr<Texture> texture, const Sampler& sampler = {});
+    void setTexture(TextureSlot slot, sptr<Texture> texture, const Sampler& sampler = {});
 
     /** @brief Clears one slot (its texture is released; the sampler value is kept).
      *
@@ -184,6 +182,6 @@ class VN_GRAPHICS_API Material : public MaterialValues {
     std::uint64_t revision_ = 0;
 };
 
-using MaterialPtr = intrusive_ptr<Material>;
+using MaterialPtr = sptr<Material>;
 
 VN_GRAPHICS_NS_END

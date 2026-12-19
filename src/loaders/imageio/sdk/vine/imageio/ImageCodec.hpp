@@ -9,10 +9,10 @@
 #include <span>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/imaging/Image.hpp>
 #include <vine/imaging/PixelFormat.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
 
 VN_IMAGEIO_NS_BEGIN
@@ -137,7 +137,7 @@ VN_IMAGEIO_API const std::set<vn::String>& supportedExtensions();
  *         readable image, `IoError::CapacityExceeded` when the buffer is larger than the decoder can
  *         address.
  */
-[[nodiscard]] VN_IMAGEIO_API vn::io::Result<vn::intrusive_ptr<imaging::Image>> decodeImage(std::span<const std::byte> bytes, imaging::PixelFormat format);
+[[nodiscard]] VN_IMAGEIO_API vn::io::Result<vn::sptr<imaging::Image>> decodeImage(std::span<const std::byte> bytes, imaging::PixelFormat format);
 
 /**
  * @brief Decodes an image from a file.
@@ -148,7 +148,7 @@ VN_IMAGEIO_API const std::set<vn::String>& supportedExtensions();
  *         when it exists but cannot be read, and `decodeImage()`'s failures for the content (an empty file
  *         is `IoError::InvalidData`).
  */
-[[nodiscard]] VN_IMAGEIO_API vn::io::Result<vn::intrusive_ptr<imaging::Image>> loadImage(const std::filesystem::path& path, imaging::PixelFormat format);
+[[nodiscard]] VN_IMAGEIO_API vn::io::Result<vn::sptr<imaging::Image>> loadImage(const std::filesystem::path& path, imaging::PixelFormat format);
 
 /**
  * @brief Encodes an image into bytes in the given container.

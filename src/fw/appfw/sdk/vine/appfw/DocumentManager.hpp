@@ -14,7 +14,7 @@
 #include <vine/appfw/CloseAnswer.hpp>
 #include <vine/appfw/CloseResult.hpp>
 #include <vine/appfw/Command.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -62,17 +62,17 @@ class VN_APPFW_API DocumentEventArgs : public EventArgs {
      *
      * @param document Document the event is about; null means "no current document" for current_changed.
      */
-    explicit DocumentEventArgs(raw_ptr<Document> document);
+    explicit DocumentEventArgs(rptr<Document> document);
 
     /**
      * @brief Returns the document the event is about.
      *
      * @return The document, borrowed; nullptr for a current_changed that means "none".
      */
-    raw_ptr<Document> document() const;
+    rptr<Document> document() const;
 
   private:
-    raw_ptr<Document> document_;
+    rptr<Document> document_;
 };
 
 /**
@@ -168,7 +168,7 @@ struct VN_APPFW_API DocumentCreation {
  */
 struct VN_APPFW_API CreationResult {
     /// The new document (owned by the manager, borrowed here), or null when nothing was created.
-    raw_ptr<Document> document{ nullptr };
+    rptr<Document> document{ nullptr };
     /// Why nothing was created; empty on success.
     String reason;
 };
@@ -229,7 +229,7 @@ class VN_APPFW_API DocumentManager {
      *              is used for one thing: reading the current registration owner tag so a type records which plugin
      *              registered it.
      */
-    explicit DocumentManager(raw_ptr<Application> owner = nullptr);
+    explicit DocumentManager(rptr<Application> owner = nullptr);
     virtual ~DocumentManager();
 
   public:
@@ -322,17 +322,17 @@ class VN_APPFW_API DocumentManager {
             registration.type_id,
             registration.priority,
             registration.source_scheme,
-            [open = registration.open](raw_ptr<const Object> payload) -> std::unique_ptr<Document> {
+            [open = registration.open](rptr<const Object> payload) -> std::unique_ptr<Document> {
                 // The key is Payload::desc() and open() matched the runtime type against it first, so this cast cannot
                 // fail - it is the checked way of giving the opener back the type it registered for.
                 const Payload* typed = obj_cast<Payload>(payload);
                 return typed != nullptr ? open(*typed) : nullptr;
             },
-            registration.refine ? std::function<int(raw_ptr<const Object>)>([refine = registration.refine](raw_ptr<const Object> payload) {
+            registration.refine ? std::function<int(rptr<const Object>)>([refine = registration.refine](rptr<const Object> payload) {
                 const Payload* typed = obj_cast<Payload>(payload);
                 return typed != nullptr ? refine(*typed) : 0;
             })
-                                : std::function<int(raw_ptr<const Object>)>());
+                                : std::function<int(rptr<const Object>)>());
     }
 
     /**
@@ -370,7 +370,7 @@ class VN_APPFW_API DocumentManager {
      *         every candidate refused, when the document a candidate built does not report the type it was registered
      *         as, or when a handler of `opened` closed that document again before this call returned.
      */
-    raw_ptr<Document> open(raw_ptr<const Object> payload);
+    rptr<Document> open(rptr<const Object> payload);
 
   public:
     /**
@@ -405,7 +405,7 @@ class VN_APPFW_API DocumentManager {
      *         has no create factory, the factory failed, the instance it returned does not report the type it was
      *         registered as, or a handler of `opened` closed it again before this call returned.
      */
-    raw_ptr<Document> create(const String& type_id);
+    rptr<Document> create(const String& type_id);
 
   public:
     /**
@@ -413,7 +413,7 @@ class VN_APPFW_API DocumentManager {
      *
      * @return Borrowed pointers, one per open document; the caller must not keep them past the document's close.
      */
-    std::vector<raw_ptr<Document>> documents() const;
+    std::vector<rptr<Document>> documents() const;
 
     /**
      * @brief Returns the current document.
@@ -423,7 +423,7 @@ class VN_APPFW_API DocumentManager {
      *
      * @return The current document, borrowed, or nullptr when none was selected.
      */
-    raw_ptr<Document> current() const;
+    rptr<Document> current() const;
 
     /**
      * @brief Finds the open documents a user-facing name refers to: exact title first, else exact type id.
@@ -440,7 +440,7 @@ class VN_APPFW_API DocumentManager {
      * @param title_or_type_id Text to look up; an empty text matches nothing.
      * @return The matching documents; empty when none. Borrowed - each is valid until that document closes.
      */
-    std::vector<raw_ptr<Document>> findByTitleOrTypeId(const String& title_or_type_id) const;
+    std::vector<rptr<Document>> findByTitleOrTypeId(const String& title_or_type_id) const;
 
   public:
     /**
@@ -450,7 +450,7 @@ class VN_APPFW_API DocumentManager {
      * @return true when current() now is @p document, false when it is not a document of this manager (the selection
      *         is left untouched). Selecting what is already current is a no-op and fires nothing.
      */
-    bool setCurrent(raw_ptr<Document> document);
+    bool setCurrent(rptr<Document> document);
 
     /**
      * @brief Closes a document: asks it first, removes it, and destroys it.
@@ -494,7 +494,7 @@ class VN_APPFW_API DocumentManager {
      *         `canClose()` carries no reason - that judgement belongs to the document's product. A pointer this manager
      *         does not hold answers `NotOpen` and acts on nothing.
      */
-    CloseResult close(raw_ptr<Document> document);
+    CloseResult close(rptr<Document> document);
 
     /**
      * @brief Closes the open document with this id.
@@ -523,7 +523,7 @@ class VN_APPFW_API DocumentManager {
      * @param document Document to look up; may be nullptr.
      * @return Its id, or `0` when this manager does not hold it.
      */
-    DocumentId documentId(raw_ptr<const Document> document) const;
+    DocumentId documentId(rptr<const Document> document) const;
 
     /**
      * @brief The rule checked before a document may close: whether anything OUTSIDE the document forbids its close.
@@ -536,7 +536,7 @@ class VN_APPFW_API DocumentManager {
      *   what lets the user act on the refusal, and an unexplained "nothing happened" is the failure mode this seam
      *   exists to remove.
      */
-    using CloseGate = std::function<CloseAnswer(raw_ptr<const Document>)>;
+    using CloseGate = std::function<CloseAnswer(rptr<const Document>)>;
 
     /**
      * @brief Installs the rule asked before a document closes.
@@ -606,8 +606,8 @@ class VN_APPFW_API DocumentManager {
                    const String&                                  type_id,
                    int                                            priority,
                    String                                         source_scheme,
-                   std::function<std::unique_ptr<Document>(raw_ptr<const Object>)> open,
-                   std::function<int(raw_ptr<const Object>)>      refine);
+                   std::function<std::unique_ptr<Document>(rptr<const Object>)> open,
+                   std::function<int(rptr<const Object>)>      refine);
 
     struct Impl;
     std::unique_ptr<Impl> d;

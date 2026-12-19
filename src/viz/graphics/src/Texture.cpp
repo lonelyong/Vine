@@ -105,7 +105,7 @@ int Texture::mipCount() const noexcept
     return mip_count_;
 }
 
-void Texture::setLayer(int layer, intrusive_ptr<const imaging::Image> image)
+void Texture::setLayer(int layer, sptr<const imaging::Image> image)
 {
     if (layer < 0 || layer >= layerCount()) {
         throw std::out_of_range("Texture: layer index is outside this kind");
@@ -127,7 +127,7 @@ void Texture::setLayer(int layer, intrusive_ptr<const imaging::Image> image)
     revision_.fetch_add(1U, std::memory_order_release);
 }
 
-raw_ptr<const imaging::Image> Texture::layer(int index) const noexcept
+rptr<const imaging::Image> Texture::layer(int index) const noexcept
 {
     if (index < 0 || index >= layerCount()) {
         return nullptr;
@@ -143,7 +143,7 @@ bool Texture::hasLayer(int layer) const noexcept
 
 bool Texture::isComplete() const noexcept
 {
-    for (const intrusive_ptr<const imaging::Image>& source : sources_) {
+    for (const sptr<const imaging::Image>& source : sources_) {
         if (source == nullptr) {
             return false;
         }
@@ -168,12 +168,12 @@ Texture2D::Texture2D(int width, int height, imaging::PixelFormat format, int mip
   : Texture(Kind::D2, width, height, format, mip_count)
 {}
 
-void Texture2D::setImage(intrusive_ptr<const imaging::Image> image)
+void Texture2D::setImage(sptr<const imaging::Image> image)
 {
     setLayer(0, image);
 }
 
-raw_ptr<const imaging::Image> Texture2D::image() const noexcept
+rptr<const imaging::Image> Texture2D::image() const noexcept
 {
     return layer(0);
 }
@@ -198,13 +198,13 @@ CubeMap::CubeMap(int size, imaging::PixelFormat format, int mip_count)
   : Texture(Kind::Cube, size, size, format, mip_count)
 {}
 
-void CubeMap::setFaceImage(Face face, intrusive_ptr<const imaging::Image> image)
+void CubeMap::setFaceImage(Face face, sptr<const imaging::Image> image)
 {
     // The named face is sugar over the numbered layer: one storage, one rule (see Texture::setLayer).
     setLayer(static_cast<int>(face), image);
 }
 
-raw_ptr<const imaging::Image> CubeMap::faceImage(Face face) const noexcept
+rptr<const imaging::Image> CubeMap::faceImage(Face face) const noexcept
 {
     return layer(static_cast<int>(face));
 }

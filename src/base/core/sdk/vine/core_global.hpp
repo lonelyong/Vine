@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/vn_global.hpp>
 
@@ -61,8 +61,8 @@
 // pimpl模式中，将v_ptr转换为派生类具体类型指针，类似于Qt中的Q_Q宏
 #define VN_V(ClassName) auto* const v = getVPtr();
 
-// 定义类的侵入式指针类型，并前向声明类（需先包含 <vine/intrusive_ptr.hpp>）
+// 定义类的侵入式指针类型，并前向声明类（需先包含 <vine/sptr.hpp>）
 #define VN_DEFINE_PTR(ClassName)                                                                                                                               \
     class ClassName;                                                                                                                                           \
-    using ClassName##SharedPtr = intrusive_ptr<ClassName>;                                                                                                     \
+    using ClassName##SharedPtr = sptr<ClassName>;                                                                                                     \
     // using ClassName##WeakPtr   = std::weak_ptr<ClassName>;

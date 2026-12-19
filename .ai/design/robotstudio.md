@@ -128,7 +128,7 @@ flowchart LR
 
 ### 2.9 Selection is view state addressed by object identity (G4, G11)
 
-- **What**: `SceneRenderView` keeps the selected `raw_ptr<const SceneObject>` (and, when a leaf is picked, the link/visual pair inside it). The pick tool returns the graphics hit; the view translates it through the build's leaf table. A rebuild clears a selection whose object disappeared; `frame_selection` frames it.
+- **What**: `SceneRenderView` keeps the selected `rptr<const SceneObject>` (and, when a leaf is picked, the link/visual pair inside it). The pick tool returns the graphics hit; the view translates it through the build's leaf table. A rebuild clears a selection whose object disappeared; `frame_selection` frames it.
 - **Why**: selection is not saved, not dirty and not part of the document, so putting it on the document would make a view concern a content concern (`G4`); and the object pointer is the identity the workcell already has, so no second id space is introduced (`G1`).
 - **Boundary**: the panels read the selection from the view, the view reads nothing from the panels. Multi-selection and gizmo editing are backlog (`RS2`).
 
@@ -204,7 +204,7 @@ flowchart LR
 ### 2.20 A material edit copies the shared material and rebinds its visuals (G1, G10, G11)
 
 - **What**: `kit::addMaterial` / `removeMaterial` / `setMaterialColor` edit the device's named library through the same `Draft` as every other definition edit, and `kit::materialUseCount` answers how many link visuals reference an entry. Removing an entry a visual references is refused (the sentence names the link); recolouring copies the `ColorMaterial` into a new object and rebinds every visual that referenced the old one; `MaterialListPanel` lists the library, the usage count, a colour swatch and the Add / Apply colour / Remove verbs.
-- **Why**: `DeviceData::clone()` copies the material `intrusive_ptr`, so the cloned definition and the live one SHARE each material object. Mutating it in place would change the live device with no commit and leave the two definitions aliasing one value. Copying the object and rebinding the references keeps "the installed definition is the whole truth" true for a material too (`P11`, `G10`). One usage predicate serves both the refusal and the panel's count, so they cannot disagree (`G1`). The no-op comparison is at the 8-bit precision the form states: the panel quantizes a float package colour into its fields, and applying them unchanged must not dirty the document.
+- **Why**: `DeviceData::clone()` copies the material `sptr`, so the cloned definition and the live one SHARE each material object. Mutating it in place would change the live device with no commit and leave the two definitions aliasing one value. Copying the object and rebinding the references keeps "the installed definition is the whole truth" true for a material too (`P11`, `G10`). One usage predicate serves both the refusal and the panel's count, so they cannot disagree (`G1`). The no-op comparison is at the 8-bit precision the form states: the panel quantizes a float package colour into its fields, and applying them unchanged must not dirty the document.
 - **Boundary**: assignment - which material a link's visual draws - is not this edit: it changes a visual, not the library, so it is `assignVisualMaterial` (2.21) and the two edits stay apart (`G1`). A non-colour material is read-only in the form, because one RGBA value cannot state a Phong or PBR surface (`P12`). Material edits act on a device document; a scene instance has no definition to install, so the panel shows the selected device's library read-only.
 
 ### 2.21 A visual assignment writes both halves a visual states (G1, G4)
@@ -1401,7 +1401,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 
 ### 6.11 P11 A material mutated through the clone's shared object
 
-- **How it fails**: `DeviceData::clone()` copies the material `intrusive_ptr`, so the draft and the live definition point at ONE `ColorMaterial`. Writing the new colour into that object changes the device the user is looking at, with no `commitChange()` and no dirty flag; a refused edit leaves the colour changed anyway, and the old and new definitions alias one value.
+- **How it fails**: `DeviceData::clone()` copies the material `sptr`, so the draft and the live definition point at ONE `ColorMaterial`. Writing the new colour into that object changes the device the user is looking at, with no `commitChange()` and no dirty flag; a refused edit leaves the colour changed anyway, and the old and new definitions alias one value.
 - **How to detect it**: recolour a material and check `isDirty()`; if the document stays clean while the picture changes, the shared object was mutated. Comparing the live device's material colour before and after the edit shows the same leak.
 - **How to prevent it**: `kit::setMaterialColor` copies the material into a new object, replaces the library entry and rebinds every visual that referenced the old one (`N10`, 2.20). The draft never mutates a `Material` it did not create.
 

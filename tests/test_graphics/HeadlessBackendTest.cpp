@@ -11,7 +11,7 @@
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/WindowPresentTarget.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <gtest/gtest.h>
 
@@ -22,8 +22,8 @@
 #include "PlanTestSupport.hpp"
 
 using namespace vn::graphics;
-using vn::intrusive_ptr;
-using vn::raw_ptr;
+using vn::sptr;
+using vn::rptr;
 
 namespace
 {
@@ -121,7 +121,7 @@ class HeadlessBackend : public RenderBackend {
     /**
      * @brief A content release is a device announcement: this double records it like the real backend dispatches it.
      */
-    bool releaseContent(raw_ptr<const vn::Object> content) override
+    bool releaseContent(rptr<const vn::Object> content) override
     {
         if (content == nullptr) {
             return false;
@@ -145,7 +145,7 @@ class HeadlessBackend : public RenderBackend {
     int  frames                                      = 0;
     /// How many times the device was asked for a window half (see createSurfaceTarget).
     int                                targets_asked = 0;
-    std::vector<raw_ptr<RenderTarget>> targets;
+    std::vector<rptr<RenderTarget>> targets;
     std::vector<PresentTarget*>        present_targets; // What each frame named (see executeFrame).
     std::size_t                        draws    = 0;
     /// How many warm-ups the engine asked for, and the frame each one handed over (see RenderEngine::prepare).
@@ -156,7 +156,7 @@ class HeadlessBackend : public RenderBackend {
     std::uint32_t executed_passes           = 0;
     /// What releaseContent() was asked to drop (see RenderDevice::releaseContent).
     std::size_t               released      = 0;
-    raw_ptr<const vn::Object> last_released = nullptr;
+    rptr<const vn::Object> last_released = nullptr;
 };
 
 /**
@@ -377,10 +377,10 @@ class FleetBackend : public RenderBackend {
  */
 TEST(HeadlessBackendTest, AFrameIsCompleteWithoutATarget)
 {
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
-    auto area = engine->createArea();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    auto area = engine->createArea(engine);
 
     area->resize(320, 240); // a size the passes lay themselves out on - not a surface to follow
     const int asks_before_attach = backend->targets_asked;
@@ -389,21 +389,21 @@ TEST(HeadlessBackendTest, AFrameIsCompleteWithoutATarget)
     EXPECT_FALSE(area->hasTarget()) << "this device makes none, so the area has nothing to present through";
     EXPECT_EQ(engine->areaWidth(), 320) << "the size stays in the frame context: there is no window half to take it";
 
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(320, 240);
 
-    auto scene  = intrusive_ptr<Scene>(new Scene());
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto scene  = vn::make_shared<Scene>();
+    auto camera = vn::make_shared<Camera>();
     camera->setAspect(320.0 / 240.0); // shaped for the rectangle it draws into: nothing to report about the picture
     vn::graphics::PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.target  = vn::graphics::Target::explicitTarget(target);
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
 
     EXPECT_EQ(backend->frames, 1);
     ASSERT_EQ(backend->targets.size(), 1u);
@@ -427,29 +427,29 @@ TEST(HeadlessBackendTest, AFrameIsCompleteWithoutATarget)
  */
 TEST(HeadlessBackendTest, PrepareHandsOverTheSameFrameTheNextFrameRunsAndRunsNothing)
 {
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
-    auto area = engine->createArea();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    auto area = engine->createArea(engine);
     area->resize(320, 240);
     ASSERT_TRUE(engine->initialize());
 
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(320, 240);
 
-    auto scene  = intrusive_ptr<Scene>(new Scene());
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto scene  = vn::make_shared<Scene>();
+    auto camera = vn::make_shared<Camera>();
     camera->setAspect(320.0 / 240.0);
     vn::graphics::PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.target  = vn::graphics::Target::explicitTarget(target);
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish(); // the host's verb (see Scene::publish): a warm-up compiles what a frame would draw
 
     // THE WARM-UP: the value the next frame would build, compiled and collected - and nothing else.
-    const PrepareReport warmed = engine->prepare();
+    const PrepareReport warmed = engine->prepare(engine);
     EXPECT_EQ(warmed.outcome, PrepareReport::Outcome::Prepared);
     EXPECT_EQ(warmed.passes, 1u) << "the one pass the next frame would run";
     EXPECT_EQ(backend->prepares, 1);
@@ -463,7 +463,7 @@ TEST(HeadlessBackendTest, PrepareHandsOverTheSameFrameTheNextFrameRunsAndRunsNot
     EXPECT_EQ(engine->presentRecord().frame, 0u) << "and it answers nothing about a picture";
 
     // THE FRAME: the same shape the warm-up saw, this time executed.
-    EXPECT_TRUE(engine->frame().ran());
+    EXPECT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(backend->frames, 1);
     EXPECT_EQ(backend->draws, 1u);
     EXPECT_EQ(backend->prepared_passes, backend->executed_passes) << "the warm-up saw the frame the engine then ran";
@@ -505,9 +505,9 @@ TEST(HeadlessBackendTest, APresenterThatIsNotAWindowIsNamedByTheFrameItsHostDriv
         int presents = 0;
     };
 
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    auto scene   = intrusive_ptr<Scene>(new Scene());
-    auto camera  = intrusive_ptr<Camera>(new Camera());
+    auto backend = vn::make_shared<HeadlessBackend>();
+    auto scene   = vn::make_shared<Scene>();
+    auto camera  = vn::make_shared<Camera>();
     camera->setAspect(16.0 / 9.0);
     vn::graphics::PassDesc pass_desc;
     pass_desc.camera = camera;
@@ -534,9 +534,9 @@ TEST(HeadlessBackendTest, APresenterThatIsNotAWindowIsNamedByTheFrameItsHostDriv
  */
 TEST(HeadlessBackendTest, ADeviceThatPresentsNothingAnswersNoTargetSilently)
 {
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<HeadlessBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -553,7 +553,7 @@ TEST(HeadlessBackendTest, ADeviceThatPresentsNothingAnswersNoTargetSilently)
     EXPECT_TRUE(reported.empty());
 
     ASSERT_TRUE(engine->initialize());
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(backend->frames, 1) << "the frame is what the device is for: the window was never part of it";
     EXPECT_EQ(engine->diagnosticCount(), 0u);
 }
@@ -567,9 +567,9 @@ TEST(HeadlessBackendTest, ADeviceThatPresentsNothingAnswersNoTargetSilently)
  */
 TEST(HeadlessBackendTest, AWindowAlreadyServedIsRefusedWithItsReasonOnce)
 {
-    auto backend = intrusive_ptr<WindowedBackend>(new WindowedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<WindowedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -608,18 +608,18 @@ TEST(HeadlessBackendTest, AWindowAlreadyServedIsRefusedWithItsReasonOnce)
  */
 TEST(HeadlessBackendTest, ATargetTheHostMadeReachesTheFrameUnreported)
 {
-    auto backend = intrusive_ptr<WindowedBackend>(new WindowedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<WindowedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
-    auto  area   = engine->createArea();
+    auto  area   = engine->createArea(engine);
     int   marker = 0;
     const vn::windowing::NativeWindowHandle handle = testHandle(&marker);
 
     const SurfaceTargetResult answer = backend->createSurfaceTarget(handle);
     ASSERT_TRUE(answer.ok());
     EXPECT_EQ(answer.status, SurfaceTargetStatus::Ok);
-    raw_ptr<WindowPresentTarget> target = answer.target;
+    rptr<WindowPresentTarget> target = answer.target;
     ASSERT_NE(target, nullptr);
     area->bindTarget(target);
     area->resize(640, 480);
@@ -636,11 +636,11 @@ TEST(HeadlessBackendTest, ATargetTheHostMadeReachesTheFrameUnreported)
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(engine->capabilities().presentation) << "this device CAN present: the value says so";
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(backend->resize_calls, 1) << "the first frame hands over the size it was laid out on";
     EXPECT_EQ(backend->last_width, 640);
     EXPECT_EQ(backend->last_height, 480);
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(backend->resize_calls, 1) << "and a frame whose size did not change costs no device wait";
     EXPECT_EQ(backend->frames, 2);
     EXPECT_EQ(backend->presents, 2) << "one present per frame, through the area's target";
@@ -659,24 +659,24 @@ TEST(HeadlessBackendTest, ATargetTheHostMadeReachesTheFrameUnreported)
  */
 TEST(HeadlessBackendTest, AStoppedEngineUnbindsTheAreasTargetFirst)
 {
-    auto backend = intrusive_ptr<WindowedBackend>(new WindowedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<WindowedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
-    auto area = engine->createArea();
+    auto area = engine->createArea(engine);
     ASSERT_TRUE(engine->initialize());
     ASSERT_TRUE(area->hasTarget()) << "the engine asked its device for the area's window target";
 
     area->resize(320, 240);
-    engine->frame(); // the frame is what hands the size to the window half (design 2.12)
+    engine->frame(engine); // the frame is what hands the size to the window half (design 2.12)
     const int resize_calls_before = backend->resize_calls;
     ASSERT_EQ(resize_calls_before, 1) << "the area feeds the target while it is bound";
 
-    engine->shutdown();
+    engine->shutdown(engine);
 
     EXPECT_FALSE(area->hasTarget()) << "the area does not name an object the device may destroy";
     area->resize(640, 480);
-    engine->frame(); // ... and with no target there is nobody to hand it to
+    engine->frame(engine); // ... and with no target there is nobody to hand it to
     EXPECT_EQ(backend->resize_calls, resize_calls_before) << "and a later resize does not reach the target";
     EXPECT_EQ(engine->areaWidth(), 640) << "the frame size is still the area's to announce: the device was never this engine's to take down";
 
@@ -698,13 +698,13 @@ TEST(HeadlessBackendTest, AStoppedEngineUnbindsTheAreasTargetFirst)
  */
 TEST(HeadlessBackendTest, AReAnnouncedWindowMovesTheTargetAndTheDeviceStays)
 {
-    auto backend = intrusive_ptr<WindowedBackend>(new WindowedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
-    auto area = engine->createArea();
+    auto backend = vn::make_shared<WindowedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    auto area = engine->createArea(engine);
     area->resize(320, 240);
 
-    const auto pass = vn::test::applyPassForTest(*engine, vn::graphics::PassDesc{}, 42);
+    const auto pass = vn::test::applyPassForTest(engine, vn::graphics::PassDesc{}, 42);
 
     int first  = 0;
     int second = 0;
@@ -713,7 +713,7 @@ TEST(HeadlessBackendTest, AReAnnouncedWindowMovesTheTargetAndTheDeviceStays)
     area->bindTarget(first_answer.target);
     ASSERT_TRUE(backend->initialize()); // the creator brings the device up (RenderDevice::initialize)
     ASSERT_TRUE(engine->initialize());
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(backend->presents, 1);
 
     // The window the platform shows now is another one: the same target is re-announced (rule 5 of the axis).
@@ -722,7 +722,7 @@ TEST(HeadlessBackendTest, AReAnnouncedWindowMovesTheTargetAndTheDeviceStays)
     // is what follows the re-announced window, and the engine - which only borrows it - attaches afterwards.
     ASSERT_TRUE(backend->initialize());
     ASSERT_TRUE(engine->initialize());
-    engine->frame();
+    engine->frame(engine);
 
     EXPECT_EQ(backend->nativeHandle(), testHandle(&second)) << "the target moved onto the new window";
     EXPECT_EQ(backend->target_creations, 1) << "a re-announced window is not a second target";
@@ -743,16 +743,16 @@ TEST(HeadlessBackendTest, AReAnnouncedWindowMovesTheTargetAndTheDeviceStays)
  */
 TEST(HeadlessBackendTest, OneDeviceServesSeveralAreasWithoutCrossingThem)
 {
-    auto device = intrusive_ptr<FleetBackend>(new FleetBackend());
+    auto device = vn::make_shared<FleetBackend>();
     ASSERT_TRUE(device->initialize()) << "the device's CREATOR brings it up (RenderDevice::initialize)";
 
-    auto engine_a = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto engine_b = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine_a->setDevice(device);
-    engine_b->setDevice(device);
+    auto engine_a = vn::make_shared<RenderEngine>();
+    auto engine_b = vn::make_shared<RenderEngine>();
+    engine_a->setDevice(device, engine_a);
+    engine_b->setDevice(device, engine_b);
 
-    auto area_a = engine_a->createArea();
-    auto area_b = engine_b->createArea();
+    auto area_a = engine_a->createArea(engine_a);
+    auto area_b = engine_b->createArea(engine_b);
 
     int handle_a = 0;
     int handle_b = 0;
@@ -771,8 +771,8 @@ TEST(HeadlessBackendTest, OneDeviceServesSeveralAreasWithoutCrossingThem)
     area_a->resize(320, 200);
     area_b->resize(640, 400);
 
-    engine_a->frame();
-    engine_b->frame();
+    engine_a->frame(engine_a);
+    engine_b->frame(engine_b);
 
     EXPECT_EQ(device->targets.size(), 2u) << "the device made both targets and owns them (Device : Target = 1 : N)";
     ASSERT_EQ(device->present_targets.size(), 2u);
@@ -794,11 +794,11 @@ TEST(HeadlessBackendTest, OneDeviceServesSeveralAreasWithoutCrossingThem)
  */
 TEST(HeadlessBackendTest, TheEngineForwardsAContentReleaseToItsDevice)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto device = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(device);
+    auto engine = vn::make_shared<RenderEngine>();
+    auto device = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(device, engine);
 
-    const auto material = intrusive_ptr<Material>(new Material());
+    const auto material = vn::make_shared<Material>();
     EXPECT_TRUE(engine->releaseContent(material.get()));
     EXPECT_EQ(device->released, 1U) << "the engine's entry is the device's entry, not a second cache";
     EXPECT_EQ(device->last_released, material.get());
@@ -809,12 +809,12 @@ TEST(HeadlessBackendTest, TheEngineForwardsAContentReleaseToItsDevice)
 
 TEST(HeadlessBackendTest, TheDeviceIsAskedForItsOwnTargetOnlyWhenTheAreaHoldsNone)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto area   = engine->createArea();
+    auto engine = vn::make_shared<RenderEngine>();
+    auto area   = engine->createArea(engine);
     area->resize(800, 600);
 
-    auto backend = intrusive_ptr<WindowedBackend>(new WindowedBackend());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<WindowedBackend>();
+    engine->setDevice(backend, engine);
 
     int first  = 0;
     int second = 0;
@@ -828,7 +828,7 @@ TEST(HeadlessBackendTest, TheDeviceIsAskedForItsOwnTargetOnlyWhenTheAreaHoldsNon
     EXPECT_EQ(backend->target_creations, 1) << "the area held a target: the device was not asked for another";
     EXPECT_EQ(backend->nativeHandle(), testHandle(&second)) << "the attach hands over what the TARGET says now, never a copy of the engine's";
     // Whatever target the frame ends up naming gets the size the frame was laid out on, at its head (design 2.12).
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(backend->last_width, 800);
     EXPECT_EQ(backend->last_height, 600);
 }

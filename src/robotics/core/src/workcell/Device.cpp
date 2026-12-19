@@ -44,10 +44,10 @@ void Device::initDevice(std::unique_ptr<DeviceData> data)
 {
     // Validate the new definition read-only first: a rejected definition leaves the device as it was, and the frames
     // the subclass caches (kinematics_, cameras_) never point at released joint frames.
-    std::vector<raw_ptr<Link>>  new_links;
-    std::vector<raw_ptr<Joint>> new_joints;
-    std::vector<raw_ptr<Link>>  new_end_links;
-    raw_ptr<Link>               new_base_link{ nullptr };
+    std::vector<rptr<Link>>  new_links;
+    std::vector<rptr<Joint>> new_joints;
+    std::vector<rptr<Link>>  new_end_links;
+    rptr<Link>               new_base_link{ nullptr };
 
     if (data) {
         // Every link is a node of the graph: incoming_count finds the base and refuses a second parent, and

@@ -7,8 +7,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "RenderTarget.hpp"
 
@@ -118,7 +117,7 @@ class VN_GRAPHICS_API Target {
      * @param target The target the pass draws into (see RenderTarget).
      * @return The explicit form naming @p target.
      */
-    [[nodiscard]] static Target explicitTarget(intrusive_ptr<RenderTarget> target)
+    [[nodiscard]] static Target explicitTarget(sptr<RenderTarget> target)
     {
         Target value;
         value.kind_   = Kind::Explicit;
@@ -180,7 +179,7 @@ class VN_GRAPHICS_API Target {
      *
      * @return The target, or null when this is not the explicit form.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> target() const noexcept
+    [[nodiscard]] rptr<RenderTarget> target() const noexcept
     {
         return target_.get();
     }
@@ -230,7 +229,7 @@ class VN_GRAPHICS_API Target {
     /// The form this target states.
     Kind kind_{ Kind::Window };
     /// Explicit: the target the host owns (null for the other forms).
-    intrusive_ptr<RenderTarget> target_{};
+    sptr<RenderTarget> target_{};
     /// Transient: the stable identity the compile keys the target by (empty for the other forms).
     String name_{};
     /// Transient: the DEVICE-pixel extent to build at, or unset for the frame's area (empty for the other forms).

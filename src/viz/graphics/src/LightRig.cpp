@@ -1,8 +1,8 @@
+#include <vine/Ptr.hpp>
 #include <vine/graphics/LightRig.hpp>
 
 #include <vine/graphics/Light.hpp>
 #include <vine/graphics/Scene.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -71,7 +71,7 @@ LightRig& LightRig::castShadow(bool cast)
 void LightRig::addTo(Scene& scene) const
 {
     for (const Entry& entry : lights_) {
-        intrusive_ptr<Light> light = entry.directional ? Light::createDirectional(entry.direction) : Light::createAmbient();
+        sptr<Light> light = entry.directional ? Light::createDirectional(entry.direction) : Light::createAmbient();
         if (light == nullptr) {
             continue;
         }

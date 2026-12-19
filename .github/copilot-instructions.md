@@ -372,24 +372,28 @@ void setDepthRange(float min_depth, float max_depth);
 
 ### Ownership Vocabulary
 
-A signature says who owns what by WHICH spelling it uses. The four spellings below are the whole vocabulary; a
+A signature says who owns what by WHICH spelling it uses. The spellings below are the whole vocabulary; a
 type that means one of them is written with the one that means it, so a reader does not have to find the
 implementation to learn the lifetime.
 
 | Spelling | Meaning | What the caller may assume |
 |---|---|---|
-| `intrusive_ptr<T>` / `intrusive_ptr<const T>` | Shared ownership | It keeps what it names alive; the value may be handed across threads as a stable identity. |
-| `raw_ptr<T>` | Borrowed | Valid only for the call or the documented scope; a returning function's `@return` says "borrowed". |
+| `sptr<T>` / `sptr<const T>` | Shared ownership, factory-created | It keeps what it names alive; the value may be handed across threads as a stable identity. It comes only from `vn::make_shared<T>`, a copy/move or a compatible conversion/cast - never from a `T*`. |
+| `wptr<T>` | Weak observer of an `sptr`-managed object | It does not keep the object alive; `lock()` answers an owning `sptr<T>` or an empty handle. |
+| `rptr<T>` | Borrowed | Valid only for the call or the documented scope; a returning function's `@return` says "borrowed". |
 | `std::shared_ptr<const T>` | Immutable shared value | Nobody mutates it after publication; the holder may keep it and read it from another thread. |
 | `std::span<const T>` / `std::span<T>` | Non-owning contiguous data | Valid for the call; nothing about its size changes under the call. |
 
-* **A public signature uses these four spellings**; inventing a fifth is how a reader ends up opening the
+* **A public signature uses these spellings**; inventing a sixth is how a reader ends up opening the
   implementation to learn a lifetime. A mutable `std::shared_ptr<T>` in a public signature is the signal that a
   boundary is missing: shared AND mutable means two holders can disagree, and a caller cannot assume the value it
   reads on another thread. Inside an implementation (a device's cache table, a PImpl block) a mutable
   `shared_ptr` is ordinary bookkeeping under that unit's own lock and is not part of this vocabulary.
-* `@return` on a function returning a pointer or a reference states which of the four it is ("borrowed", "owned"),
-  because a return value has no parameter list to carry the promise.
+* `@return` on a function returning a pointer or a reference states which of the spellings it is ("borrowed",
+  "owned"), because a return value has no parameter list to carry the promise.
+* **A self-keep guard takes the caller's handle.** A method that must keep `this` alive for its call takes the
+  caller's own `const sptr<T>& self` parameter (or constructs a `wptr<T>` from an `sptr<T>` it is given); a `T*`
+  cannot be promoted to a handle, and a plain stack/member/`new` object never has a control block.
 
 ### Callback Lifetime
 

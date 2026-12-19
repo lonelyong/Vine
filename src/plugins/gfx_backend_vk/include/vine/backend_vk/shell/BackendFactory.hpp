@@ -39,7 +39,7 @@ class VN_BACKEND_VK_API BackendFactory final : public vn::graphics::RenderBacken
      * @param desc How the device is meant to present, and where it may persist state.
      * @return The new backend; the caller owns the reference.
      */
-    vn::intrusive_ptr<vn::graphics::RenderBackend> create(const vn::graphics::DeviceDesc& desc) override;
+    vn::sptr<vn::graphics::RenderBackend> create(const vn::graphics::DeviceDesc& desc) override;
 
     /**
      * @brief States the directory a device without one of its own may persist state in.

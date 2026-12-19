@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/StateNode.hpp>
+#include <vine/graphics/StateNode.hpp>
 
 #include <vector>
 
@@ -148,7 +148,7 @@ void StateNode::clearRenderState()
     state_ = RenderState();
 }
 
-void StateNode::setProgram(intrusive_ptr<ShaderProgram> program)
+void StateNode::setProgram(sptr<ShaderProgram> program)
 {
     announceContentChange();
     program_ = std::move(program);
@@ -160,9 +160,9 @@ void StateNode::clearProgram()
     program_.reset();
 }
 
-raw_ptr<ShaderProgram> StateNode::program() const
+ShaderProgramPtr StateNode::program() const
 {
-    return program_.get();
+    return program_;
 }
 
 void StateNode::setMaterial(MaterialValuesPtr material)
@@ -177,12 +177,12 @@ void StateNode::clearMaterial()
     material_.reset();
 }
 
-raw_ptr<MaterialValues> StateNode::material() const
+MaterialValuesPtr StateNode::material() const
 {
-    return material_.get();
+    return material_;
 }
 
-RenderState collectRenderState(raw_ptr<const Node> node)
+RenderState collectRenderState(rptr<const Node> node)
 {
     RenderState result;
 
@@ -200,12 +200,12 @@ RenderState collectRenderState(raw_ptr<const Node> node)
     return result;
 }
 
-ResolvedRenderState effectiveRenderState(raw_ptr<const Node> node)
+ResolvedRenderState effectiveRenderState(rptr<const Node> node)
 {
     return applyStateDefaults(collectRenderState(node));
 }
 
-ShaderProgramPtr effectiveProgram(raw_ptr<const Node> node)
+ShaderProgramPtr effectiveProgram(rptr<const Node> node)
 {
     // A leaf Geometry's own program wins; otherwise the nearest ancestor
     // StateNode program applies (deeper beats shallower); otherwise the
@@ -219,23 +219,23 @@ ShaderProgramPtr effectiveProgram(raw_ptr<const Node> node)
     // means a specific draw reads `DrawItem::program`, which the collection already resolved per primitive.
     if (const auto* geometry = obj_cast<Geometry>(node)) {
         if (const Primitive* draw = geometry->primitive(0); draw != nullptr && draw->program != nullptr) {
-            return ShaderProgramPtr(draw->program);
+            return draw->program;
         }
-        if (raw_ptr<ShaderProgram> own = geometry->program()) {
-            return ShaderProgramPtr(own);
+        if (ShaderProgramPtr own = geometry->program()) {
+            return own;
         }
     }
     for (const Node* current = node->parent(); current != nullptr; current = current->parent()) {
         if (const auto* state_node = obj_cast<StateNode>(current)) {
-            if (raw_ptr<ShaderProgram> ancestor = state_node->program()) {
-                return ShaderProgramPtr(ancestor);
+            if (ShaderProgramPtr ancestor = state_node->program()) {
+                return ancestor;
             }
         }
     }
     return ShaderProgramPtr();
 }
 
-MaterialValuesPtr effectiveMaterial(raw_ptr<const Node> node)
+MaterialValuesPtr effectiveMaterial(rptr<const Node> node)
 {
     // A leaf Geometry's own material wins; otherwise the nearest ancestor StateNode material applies; otherwise
     // the engine default (null). Deliberately the SAME shape as effectiveProgram() above: both are
@@ -247,16 +247,16 @@ MaterialValuesPtr effectiveMaterial(raw_ptr<const Node> node)
     // Same rule as effectiveProgram: the first primitive's own material, then the geometry's default.
     if (const auto* geometry = obj_cast<Geometry>(node)) {
         if (const Primitive* draw = geometry->primitive(0); draw != nullptr && draw->material != nullptr) {
-            return MaterialValuesPtr(draw->material);
+            return draw->material;
         }
-        if (raw_ptr<MaterialValues> own = geometry->material()) {
-            return MaterialValuesPtr(own);
+        if (MaterialValuesPtr own = geometry->material()) {
+            return own;
         }
     }
     for (const Node* current = node->parent(); current != nullptr; current = current->parent()) {
         if (const auto* state_node = obj_cast<StateNode>(current)) {
-            if (raw_ptr<MaterialValues> ancestor = state_node->material()) {
-                return MaterialValuesPtr(ancestor);
+            if (MaterialValuesPtr ancestor = state_node->material()) {
+                return ancestor;
             }
         }
     }

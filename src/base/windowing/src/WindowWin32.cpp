@@ -80,9 +80,8 @@ class Win32Window final : public Window {
      * @param why     Receives the reason when no window came up.
      * @return The window, or null.
      */
-    [[nodiscard]] static intrusive_ptr<Win32Window> create(const WindowOptions& options, String* why);
+    [[nodiscard]] static sptr<Win32Window> create(const WindowOptions& options, String* why);
 
-  private:
     explicit Win32Window(const WindowOptions& options);
     ~Win32Window() override;
 
@@ -136,9 +135,9 @@ Win32Window::~Win32Window()
     }
 }
 
-intrusive_ptr<Win32Window> Win32Window::create(const WindowOptions& options, String* why)
+sptr<Win32Window> Win32Window::create(const WindowOptions& options, String* why)
 {
-    intrusive_ptr<Win32Window> window(new Win32Window(options));
+    sptr<Win32Window> window = vn::make_shared<Win32Window>(options);
     if (!window->open(options, why)) {
         return {};
     }
@@ -312,7 +311,7 @@ void Win32Window::dispatchPlatformEvents()
 WindowCreateResult createPlatformWindow(const WindowOptions& options)
 {
     String                    why;
-    intrusive_ptr<Win32Window> window = Win32Window::create(options, &why);
+    sptr<Win32Window> window = Win32Window::create(options, &why);
     if (!window) {
         return { {}, why };
     }

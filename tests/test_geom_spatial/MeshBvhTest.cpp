@@ -9,11 +9,11 @@
 #include <utility>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/geom/spatial/Bvh.hpp>
 #include <vine/geom/spatial/BvhTopology.hpp>
 #include <vine/geom/spatial/Ray.hpp>
 #include <vine/geom/spatial/RayHit.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/MixedMesh.hpp>
@@ -35,7 +35,7 @@ namespace {
  * @param side Cells per axis.
  * @return Indexed triangle mesh with `2 * side * side` triangles.
  */
-vn::intrusive_ptr<TriangleMesh> gridMesh(std::size_t side)
+vn::sptr<TriangleMesh> gridMesh(std::size_t side)
 {
     vn::models::Vec3fArray positions;
     positions.reserve((side + 1u) * (side + 1u));
@@ -58,7 +58,7 @@ vn::intrusive_ptr<TriangleMesh> gridMesh(std::size_t side)
         }
     }
 
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     mesh->setPositions(std::move(positions));
     mesh->setIndices(std::move(indices));
     return mesh;
@@ -121,7 +121,7 @@ Pick pickClosest(const Mesh& mesh, const vn::geom::spatial::Rayd& ray)
 
 TEST(MeshBvhTest, TriangleCornersFollowTheTriangleOrdinal)
 {
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     const Vec3f a(0.0f, 0.0f, 0.0f);
     const Vec3f b(1.0f, 0.0f, 0.0f);
     const Vec3f c(0.0f, 1.0f, 0.0f);
@@ -154,7 +154,7 @@ TEST(MeshBvhTest, TriangleCornersFollowTheTriangleOrdinal)
 
 TEST(MeshBvhTest, EveryMeshTypeKeepsTheConvertedTriangleOrder)
 {
-    auto quad = vn::make_intrusive<QuadMesh>();
+    auto quad = vn::make_shared<QuadMesh>();
     quad->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0), Vec3f(2, 1, 0),
                          Vec3f(2, 0, 0) });
     quad->setIndices({ 0u, 1u, 2u, 3u, 3u, 2u, 4u, 5u });
@@ -172,7 +172,7 @@ TEST(MeshBvhTest, EveryMeshTypeKeepsTheConvertedTriangleOrder)
         }
     }
 
-    auto mixed = vn::make_intrusive<MixedMesh>();
+    auto mixed = vn::make_shared<MixedMesh>();
     vn::models::Vec3fArray positions;
     for (int index = 0; index < 12; ++index) {
         positions.push_back(Vec3f(static_cast<float>(index % 4), static_cast<float>(index / 4), 0.0f));
@@ -243,7 +243,7 @@ TEST(MeshBvhTest, ASetterThatMovesGeometryDropsTheTreeAndASetterThatDoesNotKeeps
     mesh->setIndices(vn::models::UInt32Array{ 0u, 1u, 2u });
     EXPECT_FALSE(mesh->hasBvh()) << "new indices re-name the corners the leaves were built from";
 
-    auto mixed = vn::make_intrusive<MixedMesh>();
+    auto mixed = vn::make_shared<MixedMesh>();
     mixed->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
     mixed->setFaceOffsets({ 0u, 3u });
     ASSERT_TRUE(mixed->isValid());
@@ -255,11 +255,11 @@ TEST(MeshBvhTest, ASetterThatMovesGeometryDropsTheTreeAndASetterThatDoesNotKeeps
 
 TEST(MeshBvhTest, AnInvalidMeshIsNotBuilt)
 {
-    auto empty = vn::make_intrusive<TriangleMesh>();
+    auto empty = vn::make_shared<TriangleMesh>();
     EXPECT_FALSE(empty->buildBvh());
     EXPECT_FALSE(empty->hasBvh());
 
-    auto broken = vn::make_intrusive<TriangleMesh>();
+    auto broken = vn::make_shared<TriangleMesh>();
     broken->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
     broken->setIndices({ 0u, 1u, 7u });
     ASSERT_FALSE(broken->isValid());
@@ -269,7 +269,7 @@ TEST(MeshBvhTest, AnInvalidMeshIsNotBuilt)
 
 TEST(MeshBvhTest, AnAdoptedTreeIsUsedAsIs)
 {
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
     ASSERT_TRUE(mesh->isValid());
 

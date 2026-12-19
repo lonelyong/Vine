@@ -7,7 +7,7 @@
 
 #include <vine/Colorf.hpp>
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "DepthRange.hpp"
 #include "Node.hpp"
@@ -33,15 +33,15 @@ class Scene;
  */
 struct VN_GRAPHICS_API PassRow {
     /// The registered pass this describes (identity: two tables of the same pass compare equal here).
-    raw_ptr<const RenderPass> pass = nullptr;
+    rptr<const RenderPass> pass = nullptr;
     /// The order the engine runs it at (see PassDesc::order / PassStage): what decides where it sits in the frame.
     int order                      = 0;
     /// The pass' name (empty when it has none - a name is what makes a row grepable, see RenderPass::name).
     String name;
     /// The content it draws, or null (a content-agnostic pass: a full-screen pass, a HUD).
-    raw_ptr<const Scene> content       = nullptr;
+    rptr<const Scene> content       = nullptr;
     /// The camera it draws through, or null (a fullscreen / screen-space pass).
-    raw_ptr<const Camera> camera       = nullptr;
+    rptr<const Camera> camera       = nullptr;
     /// Which layers of the content it draws (see PassDesc::layer_mask), kAllLayers by default.
     ///
     /// Per pass rather than per frame, because it is the pass that decides what it draws: a frame with a
@@ -54,7 +54,7 @@ struct VN_GRAPHICS_API PassRow {
     /// class of surface — so a frame table states why a blended leaf appears in the picture and casts nothing.
     PassSelection selection{ PassSelection::All };
     /// The off-screen target it draws into, or null: the WINDOW (the default framebuffer).
-    raw_ptr<const RenderTarget> target = nullptr;
+    rptr<const RenderTarget> target = nullptr;
     /// Whether it runs this frame. A disabled pass is LISTED (its row is part of the picture) and skipped.
     bool enabled                       = true;
     /// Whether it clears its target's COLOUR attachments before it draws (see AttachmentPolicy: the pass' own clear, not

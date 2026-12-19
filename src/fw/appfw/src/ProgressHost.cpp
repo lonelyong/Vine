@@ -141,7 +141,7 @@ ProgressHost::Snapshot ProgressHost::snapshotLocked() const
     return snapshot;
 }
 
-raw_ptr<ProgressHost> ProgressHost::foregroundHost()
+rptr<ProgressHost> ProgressHost::foregroundHost()
 {
     Registry&       value = registry();
     std::lock_guard lock(value.mutex);

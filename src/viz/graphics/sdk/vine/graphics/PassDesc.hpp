@@ -6,8 +6,7 @@
 #include <optional>
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "AttachmentPolicy.hpp"
 #include "Camera.hpp"
@@ -59,7 +58,7 @@ struct VN_GRAPHICS_API PassDesc {
 
     /// View the pass draws through (held; null issues NO DRAW - a Scene pass with content then announces its clear and
     /// nothing else, so it is a clear-only pass, not a pass that does nothing - see RenderPass::writesTarget).
-    intrusive_ptr<Camera> camera{ nullptr };
+    sptr<Camera> camera{ nullptr };
     /// Content a Scene pass draws (held). Null announces nothing at all, not even the target (see RenderPass::describe);
     /// an overlay pass may own its own scene.
     ///
@@ -69,7 +68,7 @@ struct VN_GRAPHICS_API PassDesc {
     /// (and `presentedCamera()` its camera half)
     /// from the pass a `RenderArea` presents with, so a baked picture whose window pass is a copy has to state what the
     /// copy shows or a query against "what the user sees" has nothing to aim with.
-    intrusive_ptr<Scene> content{ nullptr };
+    sptr<Scene> content{ nullptr };
 
     /// WHERE this pass draws: the window, an explicit target, or a transient declared by identity (see Target).
     ///
@@ -138,7 +137,7 @@ struct VN_GRAPHICS_API PassDesc {
     /// this program (null draws nothing, reported once). The frame-side split follows the execution: a
     /// Scene pass states it as the pass-wide override (`PassDraw::program_override_description`), a full-screen pass
     /// as its packet's program value (`DrawPacket::program_description`).
-    intrusive_ptr<ShaderProgram> program{ nullptr };
+    sptr<ShaderProgram> program{ nullptr };
 
     /// What this pass says about the state of the content it draws - the PASS SIDE of the state priority table
     /// (see PassRenderState and resolveRenderState), or defaults for a pass that says nothing.

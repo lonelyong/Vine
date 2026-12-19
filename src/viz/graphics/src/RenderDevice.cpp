@@ -4,14 +4,14 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-intrusive_ptr<ImageRef> RenderDevice::makeReadbackImage(const RenderTarget* target, int attachment, ImageRef::Kind kind)
+sptr<ImageRef> RenderDevice::makeReadbackImage(const sptr<RenderTarget>& target, int attachment, ImageRef::Kind kind)
 {
     // A DERIVATION of the image verb, not a second readback path: the short spelling names the same image a pass input
-    // does, for the length of one call. A null target stays unbound, which the backend answers as Invalid - the answer
+    // does, for the length of one call. An empty target stays unbound, which the backend answers as Invalid - the answer
     // a caller with no target needs either way.
-    auto image = make_intrusive<ImageRef>(String(u8"(readback)"), kind);
+    auto image = vn::make_shared<ImageRef>(String(u8"(readback)"), kind);
     if (target != nullptr) {
-        image->bind(intrusive_ptr<RenderTarget>(const_cast<RenderTarget*>(target)), attachment);
+        image->bind(target, attachment);
     }
     return image;
 }

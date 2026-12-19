@@ -25,9 +25,8 @@
 #include <thread>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/Colorf.hpp>
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
@@ -37,7 +36,7 @@
 #include <vine/graphics/ShaderProgram.hpp>
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::graphics::detail::DescriptionCache;
 using vn::graphics::geometryFromShape;
 using vn::graphics::Geometry;
@@ -53,7 +52,7 @@ namespace
 /**
  * @brief The smallest cached value there is: a revision, so a case can tell two values apart.
  */
-class Probe final : public vn::RefCounted<Probe> {
+class Probe final {
   public:
     explicit Probe(const std::uint64_t revision) noexcept
       : revision_(revision)
@@ -74,9 +73,9 @@ class Probe final : public vn::RefCounted<Probe> {
 /**
  * @brief One triangle, so the geometry case describes a real shape rather than an empty one.
  */
-intrusive_ptr<Geometry> oneTriangle()
+sptr<Geometry> oneTriangle()
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.5F, 0.0F, 0.0F), Vec3f(0.0F, 0.5F, 0.0F) });
     mesh->bumpRevision();
     return geometryFromShape(*mesh);
@@ -95,7 +94,7 @@ TEST(DescriptionCacheTest, OneBuilderAnswersEveryConcurrentReaderTheSameValue)
     DescriptionCache<Probe>               cache;
     std::atomic<std::uint32_t>            built{ 0 };
     std::barrier                           rendezvous(static_cast<std::ptrdiff_t>(kThreads));
-    std::vector<intrusive_ptr<const Probe>> answers(kThreads);
+    std::vector<sptr<const Probe>> answers(kThreads);
 
     std::vector<std::thread> workers;
     workers.reserve(kThreads);
@@ -108,7 +107,7 @@ TEST(DescriptionCacheTest, OneBuilderAnswersEveryConcurrentReaderTheSameValue)
                     built.fetch_add(1U);
                     // Hold the critical section open long enough that an unguarded cache would build twice.
                     std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                    return new Probe(revision);
+                    return vn::make_shared<Probe>(revision);
                 });
         });
     }
@@ -133,13 +132,13 @@ TEST(DescriptionCacheTest, ANewRevisionIsANewValueAndTheOldOneKeepsItsRevision)
     DescriptionCache<Probe>       cache;
     const auto                    measure = [&revision] { return revision; };
 
-    const intrusive_ptr<const Probe> first  = cache.get(measure, [](const std::uint64_t at) { return new Probe(at); });
-    const intrusive_ptr<const Probe> again  = cache.get(measure, [](const std::uint64_t at) { return new Probe(at); });
+    const sptr<const Probe> first  = cache.get(measure, [](const std::uint64_t at) { return vn::make_shared<Probe>(at); });
+    const sptr<const Probe> again  = cache.get(measure, [](const std::uint64_t at) { return vn::make_shared<Probe>(at); });
     ASSERT_NE(first, nullptr);
     EXPECT_EQ(first.get(), again.get()) << "a steady revision is an integer compare, not a second value";
 
     revision = 4;
-    const intrusive_ptr<const Probe> moved = cache.get(measure, [](const std::uint64_t at) { return new Probe(at); });
+    const sptr<const Probe> moved = cache.get(measure, [](const std::uint64_t at) { return vn::make_shared<Probe>(at); });
     ASSERT_NE(moved, nullptr);
     EXPECT_NE(moved.get(), first.get());
     EXPECT_EQ(moved->revision(), 4U);
@@ -154,11 +153,11 @@ TEST(DescriptionCacheTest, PeekNeverBuildsAndAnswersNullForAMovedRevision)
     std::uint64_t           revision = 5;
     DescriptionCache<Probe> cache;
     const auto              measure = [&revision] { return revision; };
-    const auto              build   = [](const std::uint64_t at) { return new Probe(at); };
+    const auto              build   = [](const std::uint64_t at) { return vn::make_shared<Probe>(at); };
 
     EXPECT_EQ(cache.peek(measure), nullptr) << "nothing was described yet, and a peek must not describe";
 
-    const intrusive_ptr<const Probe> held = cache.get(measure, build);
+    const sptr<const Probe> held = cache.get(measure, build);
     ASSERT_NE(held, nullptr);
     EXPECT_EQ(cache.peek(measure).get(), held.get()) << "the revision the cache holds is answered without building";
 
@@ -175,10 +174,10 @@ TEST(DescriptionCacheTest, PeekNeverBuildsAndAnswersNullForAMovedRevision)
  */
 TEST(DescriptionCacheTest, ThreadsDescribingOneProgramOneMaterialAndOneGeometryShareOneValue)
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->replaceStages({ ShaderStage{ ShaderStageType::Vertex, vn::String(u8"void main() {}"), vn::String(u8"main") },
                              ShaderStage{ ShaderStageType::Fragment, vn::String(u8"void main() {}"), vn::String(u8"main") } });
-    auto material = intrusive_ptr<Material>(new Material());
+    auto material = vn::make_shared<Material>();
     material->setBaseColor(Colorf{ 0.25F, 0.5F, 0.75F, 1.0F });
     auto geometry = oneTriangle();
 

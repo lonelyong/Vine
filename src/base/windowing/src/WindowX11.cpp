@@ -195,9 +195,8 @@ class X11Window final : public Window {
      * @param why     Receives the reason when no window came up.
      * @return The window, or null.
      */
-    [[nodiscard]] static intrusive_ptr<X11Window> create(const WindowOptions& options, String* why);
+    [[nodiscard]] static sptr<X11Window> create(const WindowOptions& options, String* why);
 
-  private:
     explicit X11Window(const WindowOptions& options);
     ~X11Window() override;
 
@@ -259,9 +258,9 @@ X11Window::~X11Window()
     }
 }
 
-intrusive_ptr<X11Window> X11Window::create(const WindowOptions& options, String* why)
+sptr<X11Window> X11Window::create(const WindowOptions& options, String* why)
 {
-    intrusive_ptr<X11Window> window(new X11Window(options));
+    sptr<X11Window> window = vn::make_shared<X11Window>(options);
 
     if (!openXlib(window->xlib_, why)) {
         return {};
@@ -448,7 +447,7 @@ void X11Window::dispatchPlatformEvents()
 WindowCreateResult createPlatformWindow(const WindowOptions& options)
 {
     String          why;
-    intrusive_ptr<X11Window> window = X11Window::create(options, &why);
+    sptr<X11Window> window = X11Window::create(options, &why);
     if (!window) {
         return { {}, why };
     }

@@ -9,7 +9,7 @@ namespace robotstudio::kit
 
 std::vector<ChainLink> deviceChain(const vn::robotics::workcell::Device& device)
 {
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
+    const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device.links();
     if (links.empty() || links.front() == nullptr) {
         return {};
     }
@@ -25,7 +25,7 @@ std::vector<ChainLink> deviceChain(const vn::robotics::workcell::Device& device)
 
     std::vector<std::vector<std::size_t>>             children(links.size());
     std::vector<const vn::robotics::workcell::Joint*> carriers(links.size(), nullptr);
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device.joints()) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> joint : device.joints()) {
         if (joint == nullptr || joint->childLink() == nullptr) {
             continue;
         }
@@ -63,10 +63,10 @@ std::vector<ChainLink> deviceChain(const vn::robotics::workcell::Device& device)
     return chain;
 }
 
-vn::raw_ptr<const vn::robotics::workcell::Joint> carrierJoint(const vn::robotics::workcell::Device& device,
+vn::rptr<const vn::robotics::workcell::Joint> carrierJoint(const vn::robotics::workcell::Device& device,
                                                               const vn::robotics::workcell::Link& link)
 {
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device.joints()) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> joint : device.joints()) {
         if (joint != nullptr && joint->childLink() == &link) {
             return joint;
         }

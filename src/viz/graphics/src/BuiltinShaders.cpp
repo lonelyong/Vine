@@ -47,9 +47,9 @@ std::u8string withDefine(std::u8string_view source, std::u8string_view define)
  * @param fragment_source Fragment stage source.
  * @return The program.
  */
-intrusive_ptr<ShaderProgram> makeProgram(const char8_t* name, std::u8string_view vertex_source, std::u8string_view fragment_source)
+sptr<ShaderProgram> makeProgram(const char8_t* name, std::u8string_view vertex_source, std::u8string_view fragment_source)
 {
-    auto program = make_intrusive<ShaderProgram>();
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(String(name));
     ShaderStage vertex;
     vertex.type   = ShaderStageType::Vertex;
@@ -245,7 +245,7 @@ std::u8string forwardFragmentSource()
     return source;
 }
 
-intrusive_ptr<ShaderProgram> forwardProgram()
+sptr<ShaderProgram> forwardProgram()
 {
     // The forward content program carries the shadow ABI UNCONDITIONALLY (see the .frag: the content
     // set is shared per (target, depth policy) and a session picks the content program once, so a
@@ -255,11 +255,11 @@ intrusive_ptr<ShaderProgram> forwardProgram()
     //
     // ONE OBJECT FOR THE PROCESS (T93): a per-call object gave the backend a new description pointer on every build,
     // so "rebuild the chain" and "switch the mode twice" recompiled this same text every time.
-    static const intrusive_ptr<ShaderProgram> kProgram = makeProgram(u8"builtin_forward", shaders::kBuiltinForwardVert, forwardFragmentSource());
+    static const sptr<ShaderProgram> kProgram = makeProgram(u8"builtin_forward", shaders::kBuiltinForwardVert, forwardFragmentSource());
     return kProgram;
 }
 
-intrusive_ptr<ShaderProgram> flatForwardProgram()
+sptr<ShaderProgram> flatForwardProgram()
 {
     // Flat shading is the SAME program with one define: the face normal comes from the screen-space
     // derivatives of the view position instead of the interpolated vertex normal (see the fragment
@@ -269,35 +269,35 @@ intrusive_ptr<ShaderProgram> flatForwardProgram()
     // The define goes into the SOURCE (withDefine) rather than through a backend's compile settings:
     // it is a different program text, which is what a program IS, and it keeps this program's identity
     // independent of any backend's define plumbing.
-    static const intrusive_ptr<ShaderProgram> kProgram = makeProgram(u8"builtin_forward_flat", shaders::kBuiltinForwardVert, withDefine(forwardFragmentSource(), u8"#define VN_FLAT 1"));
+    static const sptr<ShaderProgram> kProgram = makeProgram(u8"builtin_forward_flat", shaders::kBuiltinForwardVert, withDefine(forwardFragmentSource(), u8"#define VN_FLAT 1"));
     return kProgram;
 }
 
-intrusive_ptr<ShaderProgram> gbufferGeometryProgram()
+sptr<ShaderProgram> gbufferGeometryProgram()
 {
-    static const intrusive_ptr<ShaderProgram> kProgram = makeProgram(u8"builtin_gbuffer", shaders::kBuiltinGbufferVert, shaders::kBuiltinGbufferFrag);
+    static const sptr<ShaderProgram> kProgram = makeProgram(u8"builtin_gbuffer", shaders::kBuiltinGbufferVert, shaders::kBuiltinGbufferFrag);
     return kProgram;
 }
 
-intrusive_ptr<ShaderProgram> unlitForwardProgram()
+sptr<ShaderProgram> unlitForwardProgram()
 {
     // One define on the same text, like the flat preset: the material / map / vertex-colour inputs are the same
     // expressions, so "unlit" cannot drift from "lit" about what the surface COLOUR is - it only skips the sum.
-    static const intrusive_ptr<ShaderProgram> kProgram = makeProgram(u8"builtin_forward_unlit", shaders::kBuiltinForwardVert, withDefine(forwardFragmentSource(), u8"#define VN_UNLIT 1"));
+    static const sptr<ShaderProgram> kProgram = makeProgram(u8"builtin_forward_unlit", shaders::kBuiltinForwardVert, withDefine(forwardFragmentSource(), u8"#define VN_UNLIT 1"));
     return kProgram;
 }
 
-intrusive_ptr<ShaderProgram> normalsForwardProgram()
+sptr<ShaderProgram> normalsForwardProgram()
 {
     // Same text again: the normal this writes is the very one the lit path shades with, which is what makes the
     // readout trustworthy (a separate normal pass could disagree with the lighting and nobody would notice).
-    static const intrusive_ptr<ShaderProgram> kProgram = makeProgram(u8"builtin_forward_normals", shaders::kBuiltinForwardVert, withDefine(forwardFragmentSource(), u8"#define VN_NORMALS 1"));
+    static const sptr<ShaderProgram> kProgram = makeProgram(u8"builtin_forward_normals", shaders::kBuiltinForwardVert, withDefine(forwardFragmentSource(), u8"#define VN_NORMALS 1"));
     return kProgram;
 }
 
-intrusive_ptr<ShaderProgram> skyboxProgram()
+sptr<ShaderProgram> skyboxProgram()
 {
-    static const intrusive_ptr<ShaderProgram> kProgram = makeProgram(u8"builtin_skybox", shaders::kBuiltinSkyboxVert, shaders::kBuiltinSkyboxFrag);
+    static const sptr<ShaderProgram> kProgram = makeProgram(u8"builtin_skybox", shaders::kBuiltinSkyboxVert, shaders::kBuiltinSkyboxFrag);
     return kProgram;
 }
 
@@ -314,7 +314,7 @@ RenderState skyboxRenderState()
     return state;
 }
 
-intrusive_ptr<ShaderProgram> depthOnlyProgram()
+sptr<ShaderProgram> depthOnlyProgram()
 {
     // A pass with no colour attachment still needs a fragment stage to rasterise, and the only one that tells the truth
     // about such a pass declares no output (see the shipped fragment). It applies the material's alpha rule there,
@@ -322,16 +322,16 @@ intrusive_ptr<ShaderProgram> depthOnlyProgram()
     // leaf. The vertex stage is the content's, so this program places geometry exactly where every colour pass of the
     // same drawable places it - the reason it is not a position-only stage is in the header: that one would declare
     // inputs the geometry need not carry.
-    static const intrusive_ptr<ShaderProgram> kProgram = makeProgram(u8"builtin_depth", shaders::kBuiltinForwardVert, shaders::kBuiltinDepthFrag);
+    static const sptr<ShaderProgram> kProgram = makeProgram(u8"builtin_depth", shaders::kBuiltinForwardVert, shaders::kBuiltinDepthFrag);
     return kProgram;
 }
 
-intrusive_ptr<ShaderProgram> fullscreenVertexProgram()
+sptr<ShaderProgram> fullscreenVertexProgram()
 {
     // ONE OBJECT FOR THE PROCESS (T93): every fullscreen program composes this stage, so a fresh vertex program per
     // call would give the backend a new identity for text that never changes.
-    static const intrusive_ptr<ShaderProgram> kVertex = [] {
-        auto program = make_intrusive<ShaderProgram>();
+    static const sptr<ShaderProgram> kVertex = [] {
+        auto program = vn::make_shared<ShaderProgram>();
         program->setName(u8"builtin_fullscreen");
         ShaderStage vertex;
         vertex.type   = ShaderStageType::Vertex;
@@ -342,12 +342,12 @@ intrusive_ptr<ShaderProgram> fullscreenVertexProgram()
     return kVertex;
 }
 
-intrusive_ptr<ShaderProgram> fullscreenCopyProgram(int attachment, FullscreenCopyChannels channels)
+sptr<ShaderProgram> fullscreenCopyProgram(int attachment, FullscreenCopyChannels channels)
 {
     // ONE OBJECT PER (attachment, channels) FOR THE PROCESS (T93): a chain that presents a baked picture asks for
     // this program on every build, so a fresh object per call meant a compile per build.
     static std::mutex                                                                   s_lock;
-    static std::map<std::pair<int, int>, intrusive_ptr<ShaderProgram>>                  s_programs;
+    static std::map<std::pair<int, int>, sptr<ShaderProgram>>                  s_programs;
     const auto                                                                          key = std::make_pair(attachment, static_cast<int>(channels));
     {
         const std::lock_guard lock(s_lock);
@@ -385,7 +385,7 @@ intrusive_ptr<ShaderProgram> fullscreenCopyProgram(int attachment, FullscreenCop
     }
 
     const String suffix  = channels == FullscreenCopyChannels::Alpha ? String(u8"_alpha") : String(u8"");
-    auto         program = make_intrusive<ShaderProgram>();
+    auto         program = vn::make_shared<ShaderProgram>();
     program->setName(attachment == 0 ? String(u8"builtin_fullscreen_copy") + suffix
                                      : String(u8"builtin_fullscreen_copy") + suffix + String(u8"_") + String(attachment_text));
     ShaderStage fragment;
@@ -408,9 +408,9 @@ namespace
  * the switch here means neither public name can drift from the other (see BuiltinShaders.hpp for why the two
  * are named separately rather than selected by a boolean at the call site).
  */
-intrusive_ptr<ShaderProgram> makeDeferredLightingProgram(bool with_shadow)
+sptr<ShaderProgram> makeDeferredLightingProgram(bool with_shadow)
 {
-    auto program = make_intrusive<ShaderProgram>();
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(with_shadow ? u8"builtin_deferred_lighting_shadowed" : u8"builtin_deferred_lighting");
     // The unshadowed variant inserts NOTHING where the shadowed one inserts its bindings and its
     // term: both go through the same substitution, so neither program text carries scaffolding —
@@ -440,15 +440,15 @@ intrusive_ptr<ShaderProgram> makeDeferredLightingProgram(bool with_shadow)
 
 } // namespace
 
-intrusive_ptr<ShaderProgram> deferredLightProgram()
+sptr<ShaderProgram> deferredLightProgram()
 {
-    static const intrusive_ptr<ShaderProgram> kProgram = makeDeferredLightingProgram(false);
+    static const sptr<ShaderProgram> kProgram = makeDeferredLightingProgram(false);
     return kProgram;
 }
 
-intrusive_ptr<ShaderProgram> shadowedDeferredLightProgram()
+sptr<ShaderProgram> shadowedDeferredLightProgram()
 {
-    static const intrusive_ptr<ShaderProgram> kProgram = makeDeferredLightingProgram(true);
+    static const sptr<ShaderProgram> kProgram = makeDeferredLightingProgram(true);
     return kProgram;
 }
 

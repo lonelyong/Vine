@@ -34,7 +34,7 @@ struct Vec3 {
 
 TEST(BufferTest, ValueInitialisesItsElements)
 {
-    auto buffer = intrusive_ptr<Buffer<int>>(new Buffer<int>(4));
+    auto buffer = vn::make_shared<Buffer<int>>(4);
 
     EXPECT_EQ(buffer->size(), 4u);
     EXPECT_FALSE(buffer->empty());
@@ -48,7 +48,7 @@ TEST(BufferTest, AdoptsAVectorInsteadOfCopyingIt)
     std::vector<int> values{ 1, 2, 3 };
     const int* const storage = values.data();
 
-    auto buffer = intrusive_ptr<Buffer<int>>(new Buffer<int>(std::move(values)));
+    auto buffer = vn::make_shared<Buffer<int>>(std::move(values));
 
     // Identity, not equality: the entire point is that the caller hands its storage over. A copy would show
     // up as a different address while the contents still matched.
@@ -58,7 +58,7 @@ TEST(BufferTest, AdoptsAVectorInsteadOfCopyingIt)
 
 TEST(BufferTest, TheByteViewIsTheTypedElementsThemselves)
 {
-    auto buffer = intrusive_ptr<Buffer<Vec3>>(new Buffer<Vec3>(2));
+    auto buffer = vn::make_shared<Buffer<Vec3>>(2);
     {
         auto edit = buffer->edit();
         edit[0]   = Vec3{ 1.0f, 2.0f, 3.0f };
@@ -81,24 +81,24 @@ TEST(BufferTest, TheByteViewIsTheTypedElementsThemselves)
 
 TEST(BufferTest, IsSharedRatherThanCopied)
 {
-    auto first = intrusive_ptr<Buffer<int>>(new Buffer<int>(2));
+    auto first = vn::make_shared<Buffer<int>>(2);
     {
         auto edit = first->edit();
         edit[0]   = 7;
     }
 
     auto second = first;
-    EXPECT_EQ(second->useCount(), 2u);
+    EXPECT_EQ(second.useCount(), 2u);
     EXPECT_EQ((*second)[0], 7) << "one allocation, seen through two owners";
 
     first = nullptr;
-    EXPECT_EQ(second->useCount(), 1u);
+    EXPECT_EQ(second.useCount(), 1u);
     EXPECT_EQ((*second)[0], 7) << "the data outlives the owner that let go";
 }
 
 TEST(BufferTest, AnEmptyBufferHasNoStorage)
 {
-    auto buffer = intrusive_ptr<Buffer<int>>(new Buffer<int>(0));
+    auto buffer = vn::make_shared<Buffer<int>>(0);
 
     EXPECT_TRUE(buffer->empty());
     EXPECT_EQ(buffer->size(), 0u);
@@ -110,7 +110,7 @@ TEST(BufferTest, WriteAccessReachesTheElements)
 {
     // Writing contents is what lets a loader or a mesh builder fill a buffer it just created - and the scope
     // is what makes the buffer hear about it, which a raw pointer never could (see the class note).
-    auto buffer = intrusive_ptr<Buffer<Vec3>>(new Buffer<Vec3>(1));
+    auto buffer = vn::make_shared<Buffer<Vec3>>(1);
     {
         auto edit = buffer->edit();
         auto span = edit.view();
@@ -126,7 +126,7 @@ TEST(BufferTest, AnEditAnnouncesItselfExactlyOnce)
     // The alternative this replaced was "no write announces, the writer says so afterwards": a rule that is
     // correct only if nobody forgets, and forgetting is invisible. The scope is the missing fact - where the
     // edit ends - so the announcement is the scope's, and it happens once whatever the edit did.
-    auto buffer = intrusive_ptr<Buffer<int>>(new Buffer<int>());
+    auto buffer = vn::make_shared<Buffer<int>>();
     ASSERT_EQ(buffer->revision(), 0u);
 
     {
@@ -154,7 +154,7 @@ TEST(BufferTest, ASecondWriterCannotOpenWhileOneIsLive)
 {
     // Two live writers would each announce the end of "the" edit, and the second one's end would tell a
     // consumer nothing. It is a call-site bug, so it asserts where it is made.
-    auto buffer = intrusive_ptr<Buffer<int>>(new Buffer<int>(1));
+    auto buffer = vn::make_shared<Buffer<int>>(1);
 
     auto outer = buffer->edit();
     EXPECT_DEATH(
@@ -171,7 +171,7 @@ TEST(BufferTest, SetRevisionStaysForBytesWrittenOutsideTheBuffer)
 {
     // The escape hatch, not the ordinary path: a file mapped elsewhere, a device write, a producer with its own
     // version number. It moves the counter like an edit does, so a cached consumer sees "new contents".
-    auto buffer = intrusive_ptr<Buffer<int>>(new Buffer<int>(1));
+    auto buffer = vn::make_shared<Buffer<int>>(1);
     {
         auto edit = buffer->edit();
         edit[0]   = 5;
@@ -192,8 +192,8 @@ TEST(BufferTest, ASliceEqualsTheSameSegmentOfTheSameBuffer)
 {
     // Segment IDENTITY, not content: this is the comparison a fact table asks when it needs to know "is this still
     // the stream I recorded", so editing the buffer's values must not make two holders of the same segment differ.
-    auto buffer = intrusive_ptr<Buffer<int>>(new Buffer<int>(8));
-    auto other  = intrusive_ptr<Buffer<int>>(new Buffer<int>(8));
+    auto buffer = vn::make_shared<Buffer<int>>(8);
+    auto other  = vn::make_shared<Buffer<int>>(8);
 
     const auto whole = BufferSlice<int>::whole(buffer);
     const auto tail  = BufferSlice<int>::slice(buffer, 4u, 0u);

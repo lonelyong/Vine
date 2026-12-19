@@ -34,7 +34,7 @@ The types the edit has to work with are the opposite of MeshLab's editing kernel
   adjacency, no half-edge, no per-element flags and no explicit element ids.
 - `MeshLoader` deliberately does not weld vertices (`aiProcess_JoinIdenticalVertices` is left out, with the
   measured OOM reason recorded beside the flag list), so a source may be a per-corner soup.
-- `graphics::Geometry` shares the mesh's `intrusive_ptr<const Buffer<T>>` channels without copying
+- `graphics::Geometry` shares the mesh's `sptr<const Buffer<T>>` channels without copying
   (`geometryFromMesh`), so the picture and the document are the same bytes.
 - `sceneFromModel` records the scene node of every model node (`SceneBuild::nodes`) but not which entry a
   `Geometry` leaf draws.
@@ -260,10 +260,10 @@ struct LeafEntry { std::uint32_t node; std::uint32_t entry; };
 // SceneBuild::leaf_entries: one row per geometry leaf, in creation order.
 
 // vn::models  (Mesh.hpp)  - adopt a published channel, mirroring positionsBuffer() etc.
-bool setPositionsBuffer(intrusive_ptr<const Buffer<float>> values);
-bool setNormalsBuffer(intrusive_ptr<const Buffer<float>> values);
-bool setTexcoordsBuffer(intrusive_ptr<const Buffer<float>> values);
-bool setColorsBuffer(intrusive_ptr<const Buffer<float>> values);
+bool setPositionsBuffer(sptr<const Buffer<float>> values);
+bool setNormalsBuffer(sptr<const Buffer<float>> values);
+bool setTexcoordsBuffer(sptr<const Buffer<float>> values);
+bool setColorsBuffer(sptr<const Buffer<float>> values);
 
 // meshstudio::ModelRenderView
 using TriangleSelection = std::vector<TriangleRef>;

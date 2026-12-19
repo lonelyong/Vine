@@ -1,8 +1,8 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/appfw/appfw_global.hpp>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 namespace vn::appfw
 {
@@ -73,6 +73,6 @@ void buildAppShellBackstage(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Co
  * @return The console panel, borrowed (the dock manager owns it); null when the host has no visual user I/O (a console
  *         that cannot prompt is not docked) or the dock refused the id/area.
  */
-raw_ptr<vn::appfw::gui::ConsolePanel> installAppShellConsole(vn::appfw::gui::MainWindow* wnd);
+rptr<vn::appfw::gui::ConsolePanel> installAppShellConsole(vn::appfw::gui::MainWindow* wnd);
 
 } // namespace vn::app_shell

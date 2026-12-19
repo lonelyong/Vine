@@ -77,7 +77,7 @@ float MaterialValues::alphaCutoff() const noexcept
     return resolved().alpha_cutoff;
 }
 
-raw_ptr<Texture> MaterialValues::texture(TextureSlot slot) const noexcept
+rptr<Texture> MaterialValues::texture(TextureSlot slot) const noexcept
 {
     return resolved().textures[static_cast<std::size_t>(slot)].texture.get();
 }

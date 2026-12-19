@@ -98,7 +98,7 @@
  * 13u - `Target` closed its five form fields (private storage, the factories `window()` / `explicitTarget()` /
  *      `transient()` and read-only accessors). The frozen set reaches it through `RenderDevice.hpp` -> `RenderPass.hpp` ->
  *      `PassDesc.hpp` -> `Target.hpp`, so the hash moved although NO LAYOUT DID: no backend reads a `Target` at all (it is
- *      handed `PassDraw::target`, a `raw_ptr<RenderTarget>`), and the object a module never names cannot break one.
+ *      handed `PassDraw::target`, a `rptr<RenderTarget>`), and the object a module never names cannot break one.
  * 14u - `PassDesc` states the state it imposes on its content as ONE value (`PassRenderState state`, the type the frame
  *      already carried as `PassDraw::state`) instead of four loose fields (`depth_policy` plus a polygon-mode, point-size
  *      and line-width override), so the fact has one home and the pass hands the recorder what the host wrote. THIS ONE
@@ -114,7 +114,7 @@
  *      the `FieldUnusedByKind` refusal for `program` on a Scene pass is deleted because the field is now the
  *      Scene kind's override as well.
  * 16u - `RenderDevice::createSurfaceTarget` answers with ONE value (`SurfaceTargetResult`, carrying
- *      `SurfaceTargetStatus status` and a borrowed `raw_ptr<WindowPresentTarget> target`) instead of returning the
+ *      `SurfaceTargetStatus status` and a borrowed `rptr<WindowPresentTarget> target`) instead of returning the
  *      target and writing the reason through an optional `SurfaceTargetResult* why`. THE VIRTUAL'S SIGNATURE
  *      CHANGED and the old `SurfaceTargetResult` enum became `SurfaceTargetStatus` inside the new by-value
  *      answer, so a module compiled against 15u has a different vtable slot and reads a different return layout -
@@ -148,12 +148,12 @@
  *      after them sits at a new offset - a module compiled against 20u reads a shorter value. The rule itself is
  *      the one `graphics_global.hpp` and the repository instructions state: a public enum's width is part of the
  *      layout, so the implementation never picks it.
- * 22u - borrowed object references in the graphics SDK's public signatures are spelled `raw_ptr<T>` /
- *      `raw_ptr<const T>` instead of a bare `T*` (`RenderDevice::createFrameDriver`, `setRenderTarget`,
+ * 22u - borrowed object references in the graphics SDK's public signatures are spelled `rptr<T>` /
+ *      `rptr<const T>` instead of a bare `T*` (`RenderDevice::createFrameDriver`, `setRenderTarget`,
  *      `releaseRenderTarget`, `readColorImage`, `readDepthImage`, `makeReadbackImage`,
  *      `RenderFrameExecutor::executeFrame` / `prepareFrame`, `Scene::collectDrawItems`,
  *      `Geometry::buffer` / `primitive` / `bvh`, `DrawItem::primitive`, `ShaderProgram::stage`
- *      and `variantOf`). NO LAYOUT MOVED and no vtable slot changed: `raw_ptr<T>` is a plain `T*` alias.
+ *      and `variantOf`). NO LAYOUT MOVED and no vtable slot changed: `rptr<T>` is a plain `T*` alias.
  *      The contract surface text moved (the gate freezes declarations), so the number moves with it.
  * 23u - three query verbs answer ONE value instead of `bool` + an out-parameter:
  *      `CameraSnapshot::screenRay(screen01)` returns `std::optional<Rayd>`,
@@ -187,8 +187,13 @@
  *      in-object counter and `WeakRefCounted` is removed), so every graphics type deriving `RefCounted` moves its
  *      layout and gains `weakRef()`, and the five watched types move from `WeakRefCounted` to `RefCounted`.
  *      LAYOUT AND SURFACE MOVED.
+ * 32u - shared ownership is the factory control-block handle: `intrusive_ptr` / `weak_intrusive_ptr` and the
+ *      `RefCounted` base are gone, `sptr` / `wptr` (16-byte `{block, T*}`) take their place everywhere, and
+ *      self-keep takes the caller's own handle (`const sptr<T>& self`) rather than `weakRef()`. Every type that
+ *      derived `RefCounted` and every member or signature holding a handle moved layout or signature.
+ *      LAYOUT AND SURFACE MOVED.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 31u
+#define VN_RENDER_BACKEND_ABI_VERSION 32u
 
 VN_GRAPHICS_NS_BEGIN
 

@@ -164,7 +164,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @param program Program to shade program-less content with, or null for "none".
      */
-    void setDefaultContentProgram(vn::intrusive_ptr<const vn::graphics::ShaderProgram> program) override;
+    void setDefaultContentProgram(vn::sptr<const vn::graphics::ShaderProgram> program) override;
 
     /**
      * @brief Builds the target a host announced, before any frame names it.
@@ -252,7 +252,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @return true when @p content was recognized (a texture with no uploaded image is already released), false when
      *         it is not content or the device is not up.
      */
-    bool releaseContent(vn::raw_ptr<const vn::Object> content) override;
+    bool releaseContent(vn::rptr<const vn::Object> content) override;
 
     /**
      * @brief Releases the streams uploaded from @p buffer (its identity, not its bytes).

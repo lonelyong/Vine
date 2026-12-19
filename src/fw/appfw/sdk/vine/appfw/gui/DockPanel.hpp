@@ -1,8 +1,8 @@
-﻿#pragma once
+#pragma once
 
 #include <cstdint>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Control.hpp"
 #include "Gui.hpp"
@@ -135,7 +135,7 @@ class VN_APPFW_API DockPanel : public Control {
      *       its impl. The pane's own destructor takes the current content with it.
      */
     void               setContent(UIElement* c);
-    raw_ptr<UIElement> content() const;
+    rptr<UIElement> content() const;
 
     /**
      * @brief The panel's presence, stated once: every `isX()` below answers one case of it.

@@ -9,7 +9,7 @@
 #include <thread>
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/math/Transform3.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -29,7 +29,7 @@
 #include "PublicationStore.hpp"
 #include "SnapshotSource.hpp"
 
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::graphics::CameraSnapshot;
 using vn::graphics::DrawItem;
 using vn::graphics::DrawKind;
@@ -84,18 +84,18 @@ FrameDescription onePassFrame(const vn::graphics::DrawListSource& content){
 /**
  * @brief Two triangles, one of them under a transform: enough that a wrong fold shows up in a matrix.
  */
-intrusive_ptr<Group> twoLeafAssembly()
+sptr<Group> twoLeafAssembly()
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.5F, 0.0F, 0.0F), Vec3f(0.0F, 0.5F, 0.0F) });
     mesh->bumpRevision();
 
-    auto root = intrusive_ptr<Group>(new Group());
-    auto arm  = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto root = vn::make_shared<Group>();
+    auto arm  = vn::make_shared<MatrixTransform>();
     arm->setMatrix(vn::math::translate(0.2, 0.1, 0.0));
     arm->addChild(vn::graphics::geometryFromShape(*mesh));
     root->addChild(arm);
-    auto other = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto other = vn::make_shared<vn::models::TriangleMesh>();
     other->setPositions({ Vec3f(-0.6F, 0.0F, 0.0F), Vec3f(-0.1F, 0.0F, 0.0F), Vec3f(-0.6F, 0.5F, 0.0F) });
     other->bumpRevision();
     root->addChild(vn::graphics::geometryFromShape(*other));

@@ -7,8 +7,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/graphics/PassDesc.hpp>
 #include <vine/graphics/RenderTarget.hpp>
@@ -30,8 +29,8 @@ namespace detail
  *   for at least as long as the frame, so the pointer is valid for the compile's lifetime.
  */
 struct FramePublication {
-    raw_ptr<const RenderPass> pass{ nullptr };   // The pass that published (borrowed; its `outputName()` is the key).
-    raw_ptr<RenderTarget>     target{ nullptr }; // The target the name serves this frame.
+    rptr<const RenderPass> pass{ nullptr };   // The pass that published (borrowed; its `outputName()` is the key).
+    rptr<RenderTarget>     target{ nullptr }; // The target the name serves this frame.
 };
 
 /**
@@ -79,7 +78,7 @@ class FrameResources {
      * @param target Target to bind, or null to report that the name serves nothing.
      * @return The message to report, or an empty string when the binding was stored or the episode was already said.
      */
-    String publish(const String& name, intrusive_ptr<RenderTarget> target);
+    String publish(const String& name, sptr<RenderTarget> target);
 
     /** @brief Removes a host binding and re-arms the "cannot serve it" episode for that name.
      *
@@ -96,7 +95,7 @@ class FrameResources {
      *
      * @return The bindings this frame started with; a binding with a null target is never stored.
      */
-    [[nodiscard]] const std::map<String, intrusive_ptr<RenderTarget>>& frameBindings() const noexcept;
+    [[nodiscard]] const std::map<String, sptr<RenderTarget>>& frameBindings() const noexcept;
 
     /** @brief Gets the names the host serves RIGHT NOW, as a copy taken under the lock.
      *
@@ -131,13 +130,13 @@ class FrameResources {
      * @param target Target to look up.
      * @return true when a pass (or the host) filled it before the current row.
      */
-    [[nodiscard]] bool wasProduced(raw_ptr<const RenderTarget> target) const noexcept;
+    [[nodiscard]] bool wasProduced(rptr<const RenderTarget> target) const noexcept;
 
     /** @brief Records that a target is filled, ignoring a duplicate (one target is one production fact).
      *
      * @param target Target that was filled.
      */
-    void recordProduced(raw_ptr<const RenderTarget> target);
+    void recordProduced(rptr<const RenderTarget> target);
 
     /** @brief Records a pass' publication, answering the target the name served before it.
      *
@@ -152,7 +151,7 @@ class FrameResources {
      * @return The different target the name already served this frame, or null when this is the name's first
      *         publication (or it serves the same target again).
      */
-    [[nodiscard]] raw_ptr<RenderTarget> recordPublication(raw_ptr<const RenderPass> pass, raw_ptr<RenderTarget> target);
+    [[nodiscard]] rptr<RenderTarget> recordPublication(rptr<const RenderPass> pass, rptr<RenderTarget> target);
 
     /** @brief Resolves a name as the HOST asks it now: a pass' publication, else the live standing binding.
      *
@@ -164,7 +163,7 @@ class FrameResources {
      * @param name Name to resolve.
      * @return The target the name serves now, or null when nothing serves it.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> resolve(const String& name) const noexcept;
+    [[nodiscard]] rptr<RenderTarget> resolve(const String& name) const noexcept;
 
     /** @brief Resolves a name as THIS FRAME asked it at its head: a pass' publication, else the binding it took.
      *
@@ -176,7 +175,7 @@ class FrameResources {
      * @param name Name to resolve.
      * @return The target this frame resolves the name to (borrowed), or null when nothing served it.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> resolveForFrame(const String& name) const noexcept;
+    [[nodiscard]] rptr<RenderTarget> resolveForFrame(const String& name) const noexcept;
 
     /** @brief Marks every transient as undeclared, ready for this compile's declarations. */
     void beginTransientCompile();
@@ -195,7 +194,7 @@ class FrameResources {
      * @param device   Device to tell about a replaced target, or null before a device is set.
      * @return The target the declaration now owns.
      */
-    [[nodiscard]] intrusive_ptr<RenderTarget>
+    [[nodiscard]] sptr<RenderTarget>
     resolveTransient(const String& identity, const TransientShape& shape, int width, int height, RenderDevice* device);
 
     /** @brief Releases every transient no declaration named this compile, then forgets it.
@@ -224,14 +223,14 @@ class FrameResources {
      * @param identity Declared identity.
      * @return The target, or null when no declaration names it.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> transient(const String& identity) const noexcept;
+    [[nodiscard]] rptr<RenderTarget> transient(const String& identity) const noexcept;
 
     /** @brief Gets whether this table owns @p target as a transient (the engine uses it to avoid releasing one twice).
      *
      * @param target Target to look up.
      * @return true when the target is one of this table's transients.
      */
-    [[nodiscard]] bool owns(raw_ptr<const RenderTarget> target) const noexcept;
+    [[nodiscard]] bool owns(rptr<const RenderTarget> target) const noexcept;
 
     /** @brief Releases every transient and forgets them (the pass list is going away).
      *
@@ -243,7 +242,7 @@ class FrameResources {
     struct TransientTarget {
         String                      identity;              // The declared identity (`PassDesc::target.name`).
         TransientShape              shape;                 // The shape it was built at.
-        intrusive_ptr<RenderTarget> target;                // The target itself.
+        sptr<RenderTarget> target;                // The target itself.
         bool                        declared_now{ false }; // Whether this compile saw the declaration.
     };
 
@@ -255,29 +254,29 @@ class FrameResources {
      * @param shape    Attachment set the declaration asked for.
      * @return The target, configured but not yet built.
      */
-    [[nodiscard]] intrusive_ptr<RenderTarget> makeTransientTarget(const String& identity, int width, int height, const TransientShape& shape);
+    [[nodiscard]] sptr<RenderTarget> makeTransientTarget(const String& identity, int width, int height, const TransientShape& shape);
 
     /** @brief Tells @p device a target is done with, when there is a device to tell.
      *
      * @param target Target to release.
      * @param device Device to tell, or null.
      */
-    static void release(raw_ptr<RenderTarget> target, RenderDevice* device);
+    static void release(rptr<RenderTarget> target, RenderDevice* device);
 
   private:
     /// Guards every table a host verb can reach (see the class note): the lock is taken per verb, never across a
     /// device call.
     mutable std::mutex tables_mutex_;
 
-    std::map<String, intrusive_ptr<RenderTarget>> host_outputs_;
+    std::map<String, sptr<RenderTarget>> host_outputs_;
     std::set<String>                              unpublishable_host_names_;
     std::vector<FramePublication>                 publications_;
     std::vector<TransientTarget>                  transients_;
 
     /// The host bindings THIS frame took: written once by `beginFrame`, then the compile's alone (no lock).
-    std::map<String, intrusive_ptr<RenderTarget>> frame_bindings_;
+    std::map<String, sptr<RenderTarget>> frame_bindings_;
     /// What this frame has filled so far: the compile's alone (no lock).
-    std::vector<raw_ptr<const RenderTarget>>      produced_;
+    std::vector<rptr<const RenderTarget>>      produced_;
 };
 
 } // namespace detail

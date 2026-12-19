@@ -8,10 +8,8 @@
 #include <vector>
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "DiagnosticsHandle.hpp"
 #include "FrameContext.hpp"
@@ -142,7 +140,7 @@ struct VN_GRAPHICS_API ChainOutcome {
  *   here. The name follows the FrameGraph / RDG sense: a compiled chain of passes (the industry term, not
  *   the retired backend type).
  */
-class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
+class VN_GRAPHICS_API PassChain : public Object {
   public:
     /** @brief Constructs an empty chain that registers its passes through @p registry and reports through @p diagnostics.
      *
@@ -265,9 +263,9 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * - Resolved from the stated NAME on every call, like picturePass(): the node is the engine's, so caching the
      *   pointer here would be a second answer that a later apply() has to keep in step.
      *
-     * @return The presenting pass, or null when none is stated or nothing was built.
+     * @return The presenting pass, or an empty handle when none is stated or nothing was built.
      */
-    raw_ptr<RenderPass> presentingPass() const;
+    sptr<RenderPass> presentingPass() const;
 
     /**
      * @brief States which pass turns geometry into the picture, by NAME (see picturePass).
@@ -289,9 +287,9 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   setShadingMode).
      * - Unset means the presenting pass, so a chain that draws into the window answers it here.
      *
-     * @return The picture pass, or null when neither it nor the presenting pass exists.
+     * @return The picture pass, or an empty handle when neither it nor the presenting pass exists.
      */
-    raw_ptr<RenderPass> picturePass() const;
+    sptr<RenderPass> picturePass() const;
 
     /**
      * @brief Registers a NAMED target this chain owns, sized by resize().
@@ -305,14 +303,14 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * @param name   Name the target is looked up by (see target).
      * @param target Target to own and size (null removes the name).
      */
-    void addTarget(const String& name, intrusive_ptr<RenderTarget> target);
+    void addTarget(const String& name, sptr<RenderTarget> target);
 
     /** @brief Gets a named target this chain registered (see addTarget).
      *
      * @param name Name it was registered under.
-     * @return The target - owned by this chain - or null when it registered none under that name.
+     * @return The target (shared with this chain), or an empty handle when it registered none under that name.
      */
-    raw_ptr<RenderTarget> target(const String& name) const noexcept;
+    sptr<RenderTarget> target(const String& name) const noexcept;
 
     /**
      * @brief Makes this chain the owner (and publisher) of a scene nobody else keeps alive.
@@ -325,7 +323,7 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *
      * @param scene Scene to own (null is ignored).
      */
-    void addOwnedScene(intrusive_ptr<Scene> scene);
+    void addOwnedScene(sptr<Scene> scene);
 
     /**
      * @brief Rebinds every PASS OF THIS CHAIN that draws @p previous to draw @p replacement instead.
@@ -338,13 +336,13 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   restate(), so a refusal changes nothing at all - the rows keep the declarations the engine holds.
      * - A null @p previous is refused: nothing identifies the rows, and a full-screen pass carries no content either.
      *
-     * @param previous    The content the rows draw now (borrowed; must be the value they were declared with).
+     * @param previous    The content the rows draw now (must be the value they were declared with).
      * @param replacement What they draw from now on (null clears the binding).
      * @return What the commit did (see ChainOutcome): `Applied` when the rows now name @p replacement - including
      *         "no row named @p previous", which is nothing to do rather than a failure; `NotStated` when @p previous
-     *         is null; otherwise the engine's answer (a frame being recorded, or an invalid shape).
+     *         is empty; otherwise the engine's answer (a frame being recorded, or an invalid shape).
      */
-    [[nodiscard]] ChainOutcome rebindContent(raw_ptr<const Scene> previous, intrusive_ptr<Scene> replacement);
+    [[nodiscard]] ChainOutcome rebindContent(const sptr<Scene>& previous, sptr<Scene> replacement);
 
     /**
      * @brief Publishes the scenes this chain owns (see addOwnedScene).
@@ -364,10 +362,10 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   scene and adopted by a view holding another draws nothing the view has, and nothing downstream can see it
      *   (each pass is individually legal).
      *
-     * @param scene Content scene to look for (null draws nothing, so the answer is false).
+     * @param scene Content scene to look for (an empty handle draws nothing, so the answer is false).
      * @return true when at least one registered pass of this chain has @p scene as its content.
      */
-    [[nodiscard]] bool draws(raw_ptr<const Scene> scene) const noexcept;
+    [[nodiscard]] bool draws(const sptr<const Scene>& scene) const noexcept;
     /** @brief Gets whether the engine this chain registered on is still alive.
      *
      * @details
@@ -415,7 +413,7 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * @param layout  Lays the overlay out for a surface size (see OverlayPlacement).
      * @return true when the overlay is now a row of this chain (see addPass for the two refusals).
      */
-    bool addOverlay(const String& role, raw_ptr<Object> content, const PassDesc& desc, OverlayPlacement layout = {});
+    bool addOverlay(const String& role, rptr<Object> content, const PassDesc& desc, OverlayPlacement layout = {});
 
     /** @brief Names the object that does an overlay's per-frame work, instead of taking it from the content.
      *
@@ -436,7 +434,7 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * @param updater The object that does the overlay's per-frame work, or null to make the overlay static.
      * @return true when this chain HAS that row (its worker is now @p updater); false when it has none.
      */
-    bool setOverlayUpdater(const String& role, raw_ptr<FrameUpdate> updater);
+    bool setOverlayUpdater(const String& role, rptr<FrameUpdate> updater);
 
     /** @brief Does the per-frame work of this chain's overlays, in registration order.
      *
@@ -462,9 +460,9 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      *   is bookkeeping of this chain's, the row itself is the engine's.
      *
      * @param role Role the pass was added under.
-     * @return The pass, or null when this chain has no row under that role.
+     * @return The pass, or an empty handle when this chain has no row under that role.
      */
-    [[nodiscard]] raw_ptr<RenderPass> pass(const String& role) const noexcept;
+    [[nodiscard]] sptr<RenderPass> pass(const String& role) const noexcept;
 
     /** @brief Gets an overlay's CONTENT object (see addOverlay).
      *
@@ -478,7 +476,7 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
      * @return The content object, or null when this chain has no row under that role (or that row states no content
      *         half, which is what addPass alone leaves).
      */
-    [[nodiscard]] raw_ptr<Object> overlayContent(const String& role) const noexcept;
+    [[nodiscard]] rptr<Object> overlayContent(const String& role) const noexcept;
 
     /**
      * @brief Shows or hides ONE pass of this chain by role (a switch, never a rebuild).
@@ -609,15 +607,15 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
     struct StatedPass {
         PassDesc             declaration;        ///< What apply() hands over; `declaration.name` is the row's identity.
         String               role;               ///< What pass(role) finds it by; empty for a pass nothing asks for.
-        raw_ptr<Object>      content{ nullptr }; ///< The overlay's content object, BORROWED (see addOverlay).
-        raw_ptr<FrameUpdate> worker{ nullptr };  ///< The overlay's per-frame worker, BORROWED (see update).
+        rptr<Object>      content{ nullptr }; ///< The overlay's content object, BORROWED (see addOverlay).
+        rptr<FrameUpdate> worker{ nullptr };  ///< The overlay's per-frame worker, BORROWED (see update).
         OverlayPlacement     layout;             ///< Lays the overlay out on a surface change (empty: it does not).
     };
 
     /** @brief One named target (see addTarget). */
     struct NamedTarget {
         String                      name;
-        intrusive_ptr<RenderTarget> target;
+        sptr<RenderTarget> target;
     };
 
     /** @brief Finds this chain's row stated under @p name (null when it states none). */
@@ -659,7 +657,7 @@ class VN_GRAPHICS_API PassChain : public Object, public RefCounted<PassChain> {
     /// are the recipe's constants.
     std::vector<NamedTarget> named_targets_;
     /// The scenes this chain owns and publishes (see addOwnedScene), in registration order.
-    std::vector<intrusive_ptr<Scene>> owned_scenes_;
+    std::vector<sptr<Scene>> owned_scenes_;
     /// The scope the rows belong to (see the constructor): `this` unless the host named one.
     const void* scope_{ nullptr };
     /// Whether this chain owns its scope (the default): only then does its destructor take the rows back.

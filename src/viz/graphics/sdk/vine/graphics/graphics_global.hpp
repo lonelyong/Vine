@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/vn_global.hpp>
 
@@ -8,9 +8,9 @@
  * @details
  * - FOUR SPELLINGS, and a signature that means one of them is written with the one that means it - so a reader
  *   learns a lifetime from the declaration instead of from the implementation:
- *   - `intrusive_ptr<T>` / `intrusive_ptr<const T>`: SHARED OWNERSHIP. It keeps what it names alive, and the
+ *   - `sptr<T>` / `sptr<const T>`: SHARED OWNERSHIP. It keeps what it names alive, and the
  *     identity is stable enough to hand across threads (a `Geometry`, a `ShaderProgram`, a published snapshot).
- *   - `raw_ptr<T>`: BORROWED. Valid for the call or the documented scope, and a returning function's `@return`
+ *   - `rptr<T>`: BORROWED. Valid for the call or the documented scope, and a returning function's `@return`
  *     says "borrowed" (a frame's draws borrow their content; a device hands out a window target it owns).
  *   - `std::shared_ptr<const T>`: IMMUTABLE SHARED VALUE. Nobody mutates it after publication, so the holder may
  *     keep it and read it from another thread (a command list, a scene snapshot).

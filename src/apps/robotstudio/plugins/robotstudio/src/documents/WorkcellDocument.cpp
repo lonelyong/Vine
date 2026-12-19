@@ -8,7 +8,7 @@
 
 #include <vine/String.hpp>
 #include <vine/logging/Log.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/Load.hpp>
@@ -44,9 +44,9 @@ SceneSource WorkcellDocument::sceneSource() const
     SceneSource source;
     if (workcell_ != nullptr) {
         source.root = workcell_->worldFrame();
-        const std::vector<vn::raw_ptr<vn::robotics::workcell::SceneObject>> objects = workcell_->objects();
+        const std::vector<vn::rptr<vn::robotics::workcell::SceneObject>> objects = workcell_->objects();
         source.objects.reserve(objects.size());
-        for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : objects) {
+        for (const vn::rptr<vn::robotics::workcell::SceneObject> object : objects) {
             source.objects.push_back(object);
         }
     }
@@ -58,7 +58,7 @@ kit::EditResult WorkcellDocument::applyJointValues(const vn::robotics::workcell:
                                                    const vn::robotics::kinematics::Q& q, JointWrite write)
 {
     if (workcell_ != nullptr) {
-        for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : workcell_->objects()) {
+        for (const vn::rptr<vn::robotics::workcell::SceneObject> object : workcell_->objects()) {
             if (object != &device) {
                 continue;
             }
@@ -97,7 +97,7 @@ kit::EditResult WorkcellDocument::setObjectPose(const vn::String& owner, const k
 }
 
 kit::EditResult WorkcellDocument::addCollision(const vn::String& owner,
-                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const vn::sptr<vn::models::Shape>& shape,
                                                const kit::GeometryPlacement& placement)
 {
     return applyContentEdit([this, &owner, &shape, &placement](vn::robotics::workcell::Workcell& cell) {
@@ -105,7 +105,7 @@ kit::EditResult WorkcellDocument::addCollision(const vn::String& owner,
     });
 }
 
-kit::EditResult WorkcellDocument::addVisual(const vn::String& owner, const vn::intrusive_ptr<vn::models::Shape>& shape,
+kit::EditResult WorkcellDocument::addVisual(const vn::String& owner, const vn::sptr<vn::models::Shape>& shape,
                                             const kit::GeometryPlacement& placement)
 {
     return applyContentEdit([this, &owner, &shape, &placement](vn::robotics::workcell::Workcell& cell) {
@@ -128,7 +128,7 @@ kit::EditResult WorkcellDocument::removeVisual(const vn::String& owner, std::siz
 }
 
 kit::EditResult WorkcellDocument::setCollision(const vn::String& owner, std::size_t collision_index,
-                                              const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                              const vn::sptr<vn::models::Shape>& shape,
                                               const kit::GeometryPlacement& placement)
 {
     return applyContentEdit([this, &owner, collision_index, &shape, &placement](vn::robotics::workcell::Workcell& cell) {
@@ -137,7 +137,7 @@ kit::EditResult WorkcellDocument::setCollision(const vn::String& owner, std::siz
 }
 
 kit::EditResult WorkcellDocument::setVisual(const vn::String& owner, std::size_t visual_index,
-                                            const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                            const vn::sptr<vn::models::Shape>& shape,
                                             const kit::GeometryPlacement& placement)
 {
     return applyContentEdit([this, &owner, visual_index, &shape, &placement](vn::robotics::workcell::Workcell& cell) {

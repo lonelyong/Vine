@@ -25,7 +25,7 @@ namespace detail
 
 /// One material's share of a merge: the material object and the global corner indices its triangles use.
 struct MergeGroup {
-    vn::intrusive_ptr<vn::models::Material> material;
+    vn::sptr<vn::models::Material> material;
     vn::String                              name;
     std::vector<std::uint32_t>              corners;
 };
@@ -443,7 +443,7 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
             indices.push_back(local);
         }
 
-        auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
         mesh->setPositions(std::move(positions));
         mesh->setIndices(std::move(indices));
         if (carry_normals) {

@@ -200,12 +200,12 @@ class RecordingTool final : public vn::graphics::Tool {
  */
 class NullContext final : public vn::graphics::ToolContext {
   public:
-    [[nodiscard]] vn::raw_ptr<vn::graphics::Camera> camera() const override
+    [[nodiscard]] vn::rptr<vn::graphics::Camera> camera() const override
     {
         return nullptr;
     }
 
-    [[nodiscard]] vn::raw_ptr<vn::graphics::Scene> scene() const override
+    [[nodiscard]] vn::rptr<vn::graphics::Scene> scene() const override
     {
         return nullptr;
     }

@@ -7,12 +7,12 @@
 #include <utility>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandProgress.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/Translation.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/models/Shape.hpp>
 #include <vine/robotics/workcell/Device.hpp>
@@ -48,9 +48,9 @@ std::optional<vn::String> geometryOwnerOf(vn::appfw::CommandExecutionContext* co
         return std::nullopt;
     }
 
-    if (const vn::raw_ptr<const vn::robotics::workcell::Device> device = document.definitionDevice();
+    if (const vn::rptr<const vn::robotics::workcell::Device> device = document.definitionDevice();
         device != nullptr) {
-        const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
+        const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device->links();
         if (links.empty()) {
             return std::nullopt;
         }
@@ -61,15 +61,15 @@ std::optional<vn::String> geometryOwnerOf(vn::appfw::CommandExecutionContext* co
         return device->baseLink() != nullptr ? std::optional<vn::String>(device->baseLink()->name()) : std::nullopt;
     }
 
-    const vn::raw_ptr<vn::robotics::workcell::Workcell>           cell = document.workcell();
-    const vn::raw_ptr<const vn::robotics::workcell::SceneObject> selected =
+    const vn::rptr<vn::robotics::workcell::Workcell>           cell = document.workcell();
+    const vn::rptr<const vn::robotics::workcell::SceneObject> selected =
       cell != nullptr ? view->selectedObject() : nullptr;
     if (selected == nullptr) {
         return std::nullopt;
     }
     // ANY selected object of this workcell is the owner; whether it can carry a body is the EDIT's answer, with the
     // sentence that says what a device's bodies are instead of a silent "nothing selected" (`G4`).
-    for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : cell->objects()) {
+    for (const vn::rptr<vn::robotics::workcell::SceneObject> object : cell->objects()) {
         if (object == selected) {
             return object->name();
         }
@@ -204,7 +204,7 @@ namespace
  */
 struct GeometryRequest {
     /// The built shape; null when the call was refused.
-    vn::intrusive_ptr<vn::models::Shape> shape;
+    vn::sptr<vn::models::Shape> shape;
     /// Where it sits in the owner's base frame.
     robotstudio::kit::GeometryPlacement placement;
     /// Set when the call cannot proceed.

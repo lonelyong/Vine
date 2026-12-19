@@ -58,7 +58,7 @@
 
 using vn::BufferSlice;
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AlphaMode;
 using vn::graphics::AttachmentPolicy;
@@ -106,9 +106,9 @@ constexpr int kTargetSize = 64;
 /**
  * @brief The 64x64 RGBA8 + D24 target the picture is read from.
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeColorTarget()
+[[nodiscard]] sptr<RenderTarget> makeColorTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_shadow_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -119,9 +119,9 @@ constexpr int kTargetSize = 64;
 /**
  * @brief A 64x64 DEPTH-ONLY target that states whose map it is and how to read it (the engine's shadow-map shape).
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeShadowMap(const intrusive_ptr<Light>& light)
+[[nodiscard]] sptr<RenderTarget> makeShadowMap(const sptr<Light>& light)
 {
-    auto map = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto map = vn::make_shared<RenderTarget>();
     map->setName(String(u8"vk_shadow_map"));
     map->attachDepth(RenderTarget::DepthFormat::D24);
     map->setSize(kTargetSize, kTargetSize);
@@ -140,7 +140,7 @@ constexpr int kTargetSize = 64;
  *       measured now (`VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace`), so this fixture is back to the content
  *       a well-formed author would write.
  */
-[[nodiscard]] intrusive_ptr<Light> makeCastingLight()
+[[nodiscard]] sptr<Light> makeCastingLight()
 {
     auto light = Light::createDirectional(vn::math::Vec3d(0.0, 0.0, -1.0));
     light->setColor(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
@@ -150,27 +150,27 @@ constexpr int kTargetSize = 64;
 }
 
 /// @brief An axis-aligned quad at depth @p z, spanning [x0, x1] on x and the whole height, facing +z.
-[[nodiscard]] intrusive_ptr<Geometry>
+[[nodiscard]] sptr<Geometry>
 makeQuad(float x0, float x1, float z)
 {
     // Two triangles, six vertices, no index buffer (a vertex-only draw is a shape this backend states explicitly).
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         x0, -1.0F, z,
         x1, -1.0F, z,
         x1,  1.0F, z,
         x0, -1.0F, z,
         x1,  1.0F, z,
         x0,  1.0F, z,
-    })));
-    geometry->setNormals(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    }));
+    geometry->setNormals(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
-    })));
+    }));
     geometry->bumpRevision();
     return geometry;
 }
@@ -178,9 +178,9 @@ makeQuad(float x0, float x1, float z)
 /**
  * @brief One command: @p geometry through @p program, shaded with @p material.
  */
-[[nodiscard]] DrawItem commandOf(const intrusive_ptr<Geometry>& geometry,
-                                      const intrusive_ptr<ShaderProgram>& program,
-                                      const intrusive_ptr<Material>& material)
+[[nodiscard]] DrawItem commandOf(const sptr<Geometry>& geometry,
+                                      const sptr<ShaderProgram>& program,
+                                      const sptr<Material>& material)
 {
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program              = program;
@@ -207,10 +207,10 @@ makeQuad(float x0, float x1, float z)
 /**
  * @brief A full-screen quad at depth @p z that CARRIES UVs: a Mask material's silhouette is read through them.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeUvQuad(float z)
+[[nodiscard]] sptr<Geometry> makeUvQuad(float z)
 {
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
       -1.0F,
       -1.0F,
       z,
@@ -229,10 +229,10 @@ makeQuad(float x0, float x1, float z)
       -1.0F,
       1.0F,
       z,
-    })));
+    }));
     // The engine's forward vertex stage declares normals unconditionally, so a geometry without them draws undefined
     // values (and validation says so).
-    geometry->setNormals(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    geometry->setNormals(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
       0.0F,
       0.0F,
       1.0F,
@@ -251,9 +251,9 @@ makeQuad(float x0, float x1, float z)
       0.0F,
       0.0F,
       1.0F,
-    })));
+    }));
     // One UV set spanning the quad left to right, so u < 0.5 is the quad's left half.
-    geometry->setTexcoords2(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    geometry->setTexcoords2(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
       0.0F,
       0.0F,
       1.0F,
@@ -266,7 +266,7 @@ makeQuad(float x0, float x1, float z)
       1.0F,
       0.0F,
       1.0F,
-    })));
+    }));
     geometry->bumpRevision();
     return geometry;
 }
@@ -274,9 +274,9 @@ makeQuad(float x0, float x1, float z)
 /**
  * @brief A 4x1 base-colour map whose ALPHA is opaque on the left half and clear on the right (a cut-out's shape).
  */
-[[nodiscard]] intrusive_ptr<Texture2D> makeCutOutMap()
+[[nodiscard]] sptr<Texture2D> makeCutOutMap()
 {
-    auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(4, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto                       image  = vn::make_shared<vn::imaging::Image>(4, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte> texels = image->mipData(0);
     for (int texel = 0; texel < 4; ++texel) {
         const std::size_t at = static_cast<std::size_t>(texel) * 4U;
@@ -285,7 +285,7 @@ makeQuad(float x0, float x1, float z)
         texels[at + 2U]      = std::byte{ 255U };
         texels[at + 3U]      = texel < 2 ? std::byte{ 255U } : std::byte{ 0U };
     }
-    auto map = intrusive_ptr<Texture2D>(new Texture2D(4, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto map = vn::make_shared<Texture2D>(4, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     map->setImage(image);
     return map;
 }
@@ -296,9 +296,9 @@ makeQuad(float x0, float x1, float z)
  * @note D24 is combined depth/stencil - the backend refuses to copy it as plain depth (see
  *       `VkContentTargetTest`), so a case that judges the map by its texels states a format it can read.
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeReadableMap()
+[[nodiscard]] sptr<RenderTarget> makeReadableMap()
 {
-    auto map = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto map = vn::make_shared<RenderTarget>();
     map->setName(String(u8"vk_caster_map"));
     map->attachDepth(RenderTarget::DepthFormat::D32F);
     map->setSize(kTargetSize, kTargetSize);
@@ -321,7 +321,7 @@ makeQuad(float x0, float x1, float z)
  */
 void useDepthProgram(PassDraw& pass)
 {
-    const intrusive_ptr<ShaderProgram> depth_program = vn::graphics::depthOnlyProgram();
+    const sptr<ShaderProgram> depth_program = vn::graphics::depthOnlyProgram();
     pass.program_override_description                = depth_program->description();
 }
 
@@ -353,15 +353,15 @@ void useDepthProgram(PassDraw& pass)
  * @brief What a case's two-pass frame is made of.
  */
 struct Scene {
-    intrusive_ptr<RenderTarget>   target;    // The picture that is read back.
-    intrusive_ptr<RenderTarget>   map;       // The shadow map (built here, but only DECLARED when `declared` is true).
-    intrusive_ptr<ShaderProgram>  program;   // The engine's forward (lit) program.
-    intrusive_ptr<Material>       material;  // White, so the light terms are the only thing that moves a pixel.
-    intrusive_ptr<Light>          light;     // The caster.
-    intrusive_ptr<Geometry>       ground;    // The receiving surface: the whole screen at z = 0.5.
-    intrusive_ptr<Geometry>       occluder;  // The caster: the left strip at z = 0.0.
-    intrusive_ptr<vn::graphics::RenderPass> shadow_pass; // Pass identity of the depth-only pass.
-    intrusive_ptr<vn::graphics::RenderPass> main_pass;   // Pass identity of the shading pass.
+    sptr<RenderTarget>   target;    // The picture that is read back.
+    sptr<RenderTarget>   map;       // The shadow map (built here, but only DECLARED when `declared` is true).
+    sptr<ShaderProgram>  program;   // The engine's forward (lit) program.
+    sptr<Material>       material;  // White, so the light terms are the only thing that moves a pixel.
+    sptr<Light>          light;     // The caster.
+    sptr<Geometry>       ground;    // The receiving surface: the whole screen at z = 0.5.
+    sptr<Geometry>       occluder;  // The caster: the left strip at z = 0.0.
+    sptr<vn::graphics::RenderPass> shadow_pass; // Pass identity of the depth-only pass.
+    sptr<vn::graphics::RenderPass> main_pass;   // Pass identity of the shading pass.
 };
 
 /**
@@ -374,14 +374,14 @@ struct Scene {
     scene.light    = makeCastingLight();
     scene.map      = makeShadowMap(scene.light);
     scene.program  = vn::graphics::forwardProgram();
-    scene.material = intrusive_ptr<Material>(new Material());
+    scene.material = vn::make_shared<Material>();
     scene.material->setBaseColor(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     // The receiver sits BEHIND the caster along the light (-z travels from the camera into the screen), so the strip the
     // caster covers must come out of shadow.
     scene.ground    = makeQuad(-1.0F, 1.0F, 0.5F);
     scene.occluder  = makeQuad(-1.0F, -0.25F, 0.0F);
-    scene.shadow_pass = intrusive_ptr<vn::graphics::RenderPass>(new vn::graphics::RenderPass());
-    scene.main_pass   = intrusive_ptr<vn::graphics::RenderPass>(new vn::graphics::RenderPass());
+    scene.shadow_pass = vn::make_shared<vn::graphics::RenderPass>();
+    scene.main_pass   = vn::make_shared<vn::graphics::RenderPass>();
     return scene;
 }
 
@@ -404,7 +404,7 @@ struct Scene {
     receivers.push_back(commandOf(scene.ground, scene.program, scene.material));
     const auto receiver_list = std::make_shared<const std::vector<DrawItem>>(std::move(receivers));
 
-    const intrusive_ptr<Light> light = scene.light;
+    const sptr<Light> light = scene.light;
     light->setCastShadow(casting);
     std::vector<LightValue> lights{ light->value() };
     light->setCastShadow(true);
@@ -464,7 +464,7 @@ struct Scene {
 /**
  * @brief Runs @p frame and reads the scene's colour attachment 0 back.
  */
-[[nodiscard]] std::vector<std::uint8_t> runAndRead(vn::graphics::RenderBackend& backend, const FrameDescription& frame, RenderTarget* target)
+[[nodiscard]] std::vector<std::uint8_t> runAndRead(vn::graphics::RenderBackend& backend, const FrameDescription& frame, const sptr<RenderTarget>& target)
 {
     (void)backend.executeFrame(frame, nullptr);
     const ColorReadback read = backend.readColorImage(target, 0);
@@ -493,7 +493,7 @@ TEST(VkShadowTest, TheMapDarkensWhatTheCasterBlocks)
         driver_messages.push_back(diagnostic);
     });
 
-    const std::vector<std::uint8_t> pixels = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target.get());
+    const std::vector<std::uint8_t> pixels = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target);
 
     // The left strip is behind the caster (z = 0 is in front of z = 0.5 along the light) and the right strip is not.
     const int shadowed = lumAt(pixels, 16, kTargetSize / 2);
@@ -537,9 +537,9 @@ TEST(VkShadowTest, WithoutACastingLightThePictureIsTheOneWithNoMapAtAll)
 
     // THE THREE FRAMES THAT MUST AGREE: the switch off with a map declared, the switch off with no map declared at all,
     // and the switch ON (which has to differ - otherwise "no difference" would prove nothing).
-    const std::vector<std::uint8_t> switched_off  = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ false), scene.target.get());
-    const std::vector<std::uint8_t> no_map        = runAndRead(*backend, shadowFrame(scene, /*declare*/ false, /*casting*/ false), scene.target.get());
-    const std::vector<std::uint8_t> switched_on   = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target.get());
+    const std::vector<std::uint8_t> switched_off  = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ false), scene.target);
+    const std::vector<std::uint8_t> no_map        = runAndRead(*backend, shadowFrame(scene, /*declare*/ false, /*casting*/ false), scene.target);
+    const std::vector<std::uint8_t> switched_on   = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target);
 
     ASSERT_EQ(switched_off.size(), no_map.size());
     EXPECT_EQ(switched_off, no_map)
@@ -572,10 +572,10 @@ TEST(VkShadowTest, ADeclaredMapThatWasNeverDrawnShadesNothingInsteadOfReadingGar
     // Drop the producing pass: the shading pass keeps its declaration, so the input resolves to a target this device
     // never built.
     frame.passes.erase(frame.passes.begin());
-    const std::vector<std::uint8_t> unbuilt = runAndRead(*backend, frame, scene.target.get());
+    const std::vector<std::uint8_t> unbuilt = runAndRead(*backend, frame, scene.target);
 
     Scene control = makeScene();
-    const std::vector<std::uint8_t> none = runAndRead(*backend, shadowFrame(control, /*declare*/ false, /*casting*/ true), control.target.get());
+    const std::vector<std::uint8_t> none = runAndRead(*backend, shadowFrame(control, /*declare*/ false, /*casting*/ true), control.target);
 
     EXPECT_EQ(unbuilt, none) << "a declared map with no producer changed the picture: shading read an image nobody wrote";
 
@@ -619,19 +619,19 @@ void main()
     Scene scene = makeScene();
     ASSERT_NE(scene.program, nullptr);
 
-    auto read_program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto read_program = vn::make_shared<ShaderProgram>();
     read_program->setName(u8"vk_shadow_read");
     read_program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Vertex, String(kFullscreenVertex), String(u8"main") });
     read_program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Fragment, String(kMapReadFragment), String(u8"main") });
 
     // The picture: casters into the map (the same first pass every case here builds), then a source target that only
     // has to EXIST (the full-screen ABI needs a source; this program does not sample it), then the full-screen pass itself.
-    const intrusive_ptr<RenderTarget> destination = makeColorTarget();
-    const intrusive_ptr<RenderTarget> source      = makeColorTarget();
+    const sptr<RenderTarget> destination = makeColorTarget();
+    const sptr<RenderTarget> source      = makeColorTarget();
 
     // The map's content is stated directly, so the sampled numbers are unambiguous: a strip at z = 0.5 covers the
     // LEFT half and the clear leaves the right half at 0. Reverse-Z's GREATER keeps the strip's larger depth.
-    const intrusive_ptr<Geometry> strip = makeQuad(-1.0F, 0.0F, 0.5F);
+    const sptr<Geometry> strip = makeQuad(-1.0F, 0.0F, 0.5F);
     std::vector<DrawItem>    casters;
     casters.push_back(commandOf(strip, scene.program, scene.material));
     const auto caster_list = std::make_shared<const std::vector<DrawItem>>(std::move(casters));
@@ -653,7 +653,7 @@ void main()
     // A pass identity of its own: two entries naming ONE pass would describe a frame the engine never
     // produces (it announces one entry per registered pass), and a case should not rely on the backend
     // tolerating a shape the frame value's contract does not allow.
-    const intrusive_ptr<vn::graphics::RenderPass> source_pass_identity(new vn::graphics::RenderPass());
+    const sptr<vn::graphics::RenderPass> source_pass_identity = vn::make_shared<vn::graphics::RenderPass>();
     FrameDescription::Pass source_entry;
     source_entry.pass  = source_pass_identity.get();
     source_entry.order = 1;
@@ -670,7 +670,7 @@ void main()
     fullscreen_draw.source              = source.get();
     fullscreen_draw.program_description = read_program->description();
 
-    const intrusive_ptr<vn::graphics::RenderPass> fullscreen_pass_identity(new vn::graphics::RenderPass());
+    const sptr<vn::graphics::RenderPass> fullscreen_pass_identity = vn::make_shared<vn::graphics::RenderPass>();
     FrameDescription::Pass                        fullscreen_entry;
     fullscreen_entry.pass  = fullscreen_pass_identity.get();
     fullscreen_entry.order = 2;
@@ -681,7 +681,7 @@ void main()
     fullscreen_entry.draw = std::move(fullscreen_pass);
     frame.passes.push_back(std::move(fullscreen_entry));
 
-    const std::vector<std::uint8_t> pixels = runAndRead(*backend, frame, destination.get());
+    const std::vector<std::uint8_t> pixels = runAndRead(*backend, frame, destination);
 
     // The strip's own depth over the left half, the clear's (0) over the right. The number is the DEVICE depth the
     // content stage wrote: the stated clip z = 0.5 goes through the backend's reverse-Z camera fold (0.5 - 0.5 * z),
@@ -722,14 +722,14 @@ TEST(VkShadowTest, AMultisampledMapCastsTheSameShadow)
 
     Scene sharp = makeScene();
     ASSERT_NE(sharp.program, nullptr);
-    const std::vector<std::uint8_t> single_sampled_map = runAndRead(*backend, shadowFrame(sharp, /*declare*/ true, /*casting*/ true), sharp.target.get());
+    const std::vector<std::uint8_t> single_sampled_map = runAndRead(*backend, shadowFrame(sharp, /*declare*/ true, /*casting*/ true), sharp.target);
 
     Scene smooth = makeScene();
     ASSERT_NE(smooth.program, nullptr);
     // The SDK default already lets a shader sample the map's depth; the sample count is the one thing that changes.
     ASSERT_TRUE(smooth.map->isDepthPromoted());
     smooth.map->setSamples(std::min<std::uint32_t>(4U, capabilities.limits.max_samples));
-    const std::vector<std::uint8_t> multisampled_map = runAndRead(*backend, shadowFrame(smooth, /*declare*/ true, /*casting*/ true), smooth.target.get());
+    const std::vector<std::uint8_t> multisampled_map = runAndRead(*backend, shadowFrame(smooth, /*declare*/ true, /*casting*/ true), smooth.target);
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::UnsupportedRequest), reported_before)
         << "a multisampled map is served now (see TargetObjects::resolvesDepth)";
@@ -770,8 +770,8 @@ TEST(VkShadowTest, ASingleSampledMapDrawnAgainStatesItsDepthAgain)
     Scene scene = makeScene();
     ASSERT_NE(scene.program, nullptr);
 
-    const std::vector<std::uint8_t> first = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target.get());
-    const std::vector<std::uint8_t> second = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target.get());
+    const std::vector<std::uint8_t> first = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target);
+    const std::vector<std::uint8_t> second = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target);
 
     EXPECT_EQ(second, first) << "the second frame's map is not the picture the first one resolved";
     EXPECT_LT(lumAt(second, 16, kTargetSize / 2), lumAt(second, 48, kTargetSize / 2)) << "the second frame lost its shadow";
@@ -809,10 +809,10 @@ TEST(VkShadowTest, AMultisampledMapDrawnAgainStatesBothDepthImages)
     ASSERT_TRUE(scene.map->isDepthPromoted());
     scene.map->setSamples(std::min<std::uint32_t>(4U, capabilities.limits.max_samples));
 
-    const std::vector<std::uint8_t> first = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target.get());
+    const std::vector<std::uint8_t> first = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target);
     // THE MAP'S DEPTH PICTURE IS SHADER_READ_ONLY NOW: the next pass into the map must move IT back, and must not claim
     // the same about the sample buffer, which nothing has ever sampled.
-    const std::vector<std::uint8_t> second = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target.get());
+    const std::vector<std::uint8_t> second = runAndRead(*backend, shadowFrame(scene, /*declare*/ true, /*casting*/ true), scene.target);
 
     EXPECT_EQ(second, first) << "the second frame's map resolved a different picture than the first";
     EXPECT_LT(lumAt(second, 16, kTargetSize / 2), lumAt(second, 48, kTargetSize / 2)) << "the second frame lost its shadow";
@@ -845,15 +845,15 @@ TEST(VkShadowTest, AMaskedCastersSilhouetteIsTheShapeTheMapHolds)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  map     = makeReadableMap();
-    const intrusive_ptr<ShaderProgram> program = vn::graphics::depthOnlyProgram();
+    const sptr<RenderTarget>  map     = makeReadableMap();
+    const sptr<ShaderProgram> program = vn::graphics::depthOnlyProgram();
     ASSERT_NE(program, nullptr) << "the engine ships its depth-only program";
-    const intrusive_ptr<Geometry>  caster  = makeUvQuad(0.0F);
-    const intrusive_ptr<Texture2D> cut_out = makeCutOutMap();
-    auto                           pass    = intrusive_ptr<vn::graphics::RenderPass>(new vn::graphics::RenderPass());
+    const sptr<Geometry>  caster  = makeUvQuad(0.0F);
+    const sptr<Texture2D> cut_out = makeCutOutMap();
+    auto                           pass    = vn::make_shared<vn::graphics::RenderPass>();
 
     // The caster: a Mask material whose base map's alpha is zero over the quad's right half.
-    auto masked = intrusive_ptr<Material>(new Material());
+    auto masked = vn::make_shared<Material>();
     masked->setBaseColor(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     masked->setTexture(TextureSlot::BaseColor, cut_out);
     masked->setAlphaMode(AlphaMode::Mask);
@@ -862,7 +862,7 @@ TEST(VkShadowTest, AMaskedCastersSilhouetteIsTheShapeTheMapHolds)
     EXPECT_EQ(backend->executeFrame(depthFrame(pass.get(), map.get(), { commandOf(caster, program, masked) }, PassSelection::Opaque), nullptr),
               vn::graphics::PresentOutcome::Skipped);
 
-    vn::graphics::DepthReadback read = backend->readDepthImage(map.get());
+    vn::graphics::DepthReadback read = backend->readDepthImage(map);
     ASSERT_TRUE(read.ok()) << "the map's depth must read back: " << static_cast<int>(read.status);
     ASSERT_EQ(read.values.size(), std::size_t{ kTargetSize * kTargetSize }) << "one value per texel";
     const auto depthAt = [&read](int x, int y) { return read.values[static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)]; };
@@ -871,13 +871,13 @@ TEST(VkShadowTest, AMaskedCastersSilhouetteIsTheShapeTheMapHolds)
 
     // THE CONTROL: the SAME map, the SAME quad, an OPAQUE material (its alpha is ignored). Both halves are written, so
     // the hole above is the alpha MODE's rule and not a draw that never happened.
-    auto opaque = intrusive_ptr<Material>(new Material());
+    auto opaque = vn::make_shared<Material>();
     opaque->setBaseColor(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     opaque->setTexture(TextureSlot::BaseColor, cut_out);
 
     EXPECT_EQ(backend->executeFrame(depthFrame(pass.get(), map.get(), { commandOf(caster, program, opaque) }, PassSelection::Opaque), nullptr),
               vn::graphics::PresentOutcome::Skipped);
-    read = backend->readDepthImage(map.get());
+    read = backend->readDepthImage(map);
     ASSERT_TRUE(read.ok());
     EXPECT_NEAR(depthAt(56, kTargetSize / 2), 0.5F, 0.002F)
         << "an Opaque material's map alpha still cut the map: the cut-out is the Mask mode's rule, not the map's value";
@@ -905,20 +905,20 @@ TEST(VkShadowTest, ADepthPassRecordsOnlyWhatCanOcclude)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  map     = makeReadableMap();
-    const intrusive_ptr<ShaderProgram> program = vn::graphics::depthOnlyProgram();
+    const sptr<RenderTarget>  map     = makeReadableMap();
+    const sptr<ShaderProgram> program = vn::graphics::depthOnlyProgram();
     ASSERT_NE(program, nullptr);
-    const intrusive_ptr<Geometry> caster = makeUvQuad(0.0F);
-    auto                          pass   = intrusive_ptr<vn::graphics::RenderPass>(new vn::graphics::RenderPass());
+    const sptr<Geometry> caster = makeUvQuad(0.0F);
+    auto                          pass   = vn::make_shared<vn::graphics::RenderPass>();
 
-    auto blended = intrusive_ptr<Material>(new Material());
+    auto blended = vn::make_shared<Material>();
     blended->setBaseColor(Colorf(1.0F, 1.0F, 1.0F, 0.25F));
     blended->setAlphaMode(AlphaMode::Blend);
     ASSERT_TRUE(commandOf(caster, program, blended).isTransparent()) << "the fixture must be a transparent command";
 
     EXPECT_EQ(backend->executeFrame(depthFrame(pass.get(), map.get(), { commandOf(caster, program, blended) }, PassSelection::Opaque), nullptr),
               vn::graphics::PresentOutcome::Skipped);
-    vn::graphics::DepthReadback read = backend->readDepthImage(map.get());
+    vn::graphics::DepthReadback read = backend->readDepthImage(map);
     ASSERT_TRUE(read.ok()) << "the map's depth must read back: " << static_cast<int>(read.status);
     for (const float value : read.values) {
         EXPECT_FLOAT_EQ(value, 0.0F) << "a blended drawable wrote a distance into the map: it would shadow what it only tints";
@@ -928,7 +928,7 @@ TEST(VkShadowTest, ADepthPassRecordsOnlyWhatCanOcclude)
     // is the selection's answer and not a program, a pipeline or a stream that could not be built.
     EXPECT_EQ(backend->executeFrame(depthFrame(pass.get(), map.get(), { commandOf(caster, program, blended) }, PassSelection::All), nullptr),
               vn::graphics::PresentOutcome::Skipped);
-    read = backend->readDepthImage(map.get());
+    read = backend->readDepthImage(map);
     ASSERT_TRUE(read.ok());
     EXPECT_NEAR(read.values[static_cast<std::size_t>(kTargetSize / 2) * kTargetSize + kTargetSize / 2], 0.5F, 0.002F)
         << "with every command selected the caster must reach the map: the case above would then prove nothing";

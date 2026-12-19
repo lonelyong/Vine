@@ -3,9 +3,8 @@
 
 #include <cstdint>
 
-#include <vine/RefCounted.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
 
 VN_GRAPHICS_NS_BEGIN
@@ -54,7 +53,7 @@ enum class ViewDependence : std::uint8_t
  *
  * @note Not copyable: it has identity (it is shared), and it never changes.
  */
-class VN_GRAPHICS_API ViewPlacement : public RefCounted<ViewPlacement> {
+class VN_GRAPHICS_API ViewPlacement {
   public:
     ViewPlacement() = default;
     virtual ~ViewPlacement();
@@ -112,7 +111,7 @@ class VN_GRAPHICS_API ViewPlacement : public RefCounted<ViewPlacement> {
     [[nodiscard]] virtual bool isBounded() const noexcept = 0;
 };
 
-using ViewPlacementPtr = intrusive_ptr<const ViewPlacement>;
+using ViewPlacementPtr = sptr<const ViewPlacement>;
 
 /**
  * @brief Resolves one placement for one view: the world matrix a row draws with, and what deciding it costs.

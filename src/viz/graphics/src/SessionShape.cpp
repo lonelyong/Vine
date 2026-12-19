@@ -41,33 +41,33 @@ std::size_t SessionShape::passCount() const noexcept
     return slots_.size();
 }
 
-raw_ptr<RenderPass> SessionShape::pass(const String& name) const
+sptr<RenderPass> SessionShape::pass(const String& name) const
 {
     for (const Slot& slot : slots_) {
         if (slot.pass != nullptr && slot.pass->name() == name) {
-            return slot.pass.get();
+            return slot.pass;
         }
     }
-    return nullptr;
+    return sptr<RenderPass>();
 }
 
-raw_ptr<RenderPass> SessionShape::passFor(const String& name, const void* owner) const
+sptr<RenderPass> SessionShape::passFor(const String& name, const void* owner) const
 {
     if (owner == nullptr) {
         return pass(name);
     }
     for (const Slot& slot : slots_) {
         if (slot.pass != nullptr && slot.owner == owner && slot.pass->name() == name) {
-            return slot.pass.get();
+            return slot.pass;
         }
     }
-    return nullptr;
+    return sptr<RenderPass>();
 }
 
-std::optional<int> SessionShape::passOrder(raw_ptr<RenderPass> pass) const
+std::optional<int> SessionShape::passOrder(const sptr<RenderPass>& pass) const
 {
     for (const auto& slot : slots_) {
-        if (slot.pass == pass) {
+        if (slot.pass != nullptr && slot.pass == pass) {
             return slot.order;
         }
     }
@@ -202,7 +202,7 @@ void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope 
     // WHOSE ROWS ARE SPEAKING: the whole-session form speaks for every row and always replaces; a scoped plan speaks
     // for its owner's rows only, and removes them only when it states a REPLACE - a MERGE plan's "not in my plan"
     // means "not mine", never "gone" (see PlanScope).
-    std::vector<raw_ptr<RenderPass>> doomed;
+    std::vector<sptr<RenderPass>> doomed;
     for (const Slot& slot : slots_) {
         if (slot.pass == nullptr) {
             continue;
@@ -213,11 +213,15 @@ void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope 
         const String name  = slot.pass->name();
         const bool   named = std::any_of(plan.passes.begin(), plan.passes.end(), [&name](const PassDesc& desc) { return desc.name == name; });
         if (!named) {
-            doomed.push_back(slot.pass.get());
+            doomed.push_back(slot.pass);
         }
     }
-    for (raw_ptr<RenderPass> pass : doomed) {
+    // RESET RIGHT AFTER THE REMOVAL: the entry's share is the one that kept the node alive past removePass (which
+    // already lets go of its own copy on return), so dropping it here ends the node before phase 2 allocates the
+    // replacement - the same lifetime the borrowed-pointer list had.
+    for (sptr<RenderPass>& pass : doomed) {
         removePass(pass, device);
+        pass.reset();
     }
 
     // PHASE 2 - UPDATE the names both shapes state, ADD the ones only the plan states.
@@ -249,7 +253,7 @@ void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope 
         const void* existing_owner = nullptr;
         if (existing != nullptr) {
             existing_owner = existing->owner;
-            removePass(existing->pass.get(), device);
+            removePass(existing->pass, device);
         }
 
         Slot slot;
@@ -263,10 +267,10 @@ void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope 
     std::stable_sort(slots_.begin(), slots_.end(), [](const Slot& left, const Slot& right) { return left.order < right.order; });
 }
 
-bool SessionShape::bindPassContent(raw_ptr<RenderPass> pass, intrusive_ptr<Scene> content)
+bool SessionShape::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content)
 {
     for (auto& slot : slots_) {
-        if (slot.pass.get() == pass) {
+        if (slot.pass != nullptr && slot.pass == pass) {
             // The declaration owns it (PassDesc::content), so there is one storage and the compile reads the same
             // scene this call bound. A CONTENT BINDING IS ONE DECLARATION DIFF, not a setter: the node adopts the
             // declaration it already stated with the content field replaced.
@@ -281,10 +285,10 @@ bool SessionShape::bindPassContent(raw_ptr<RenderPass> pass, intrusive_ptr<Scene
     return false;
 }
 
-raw_ptr<Scene> SessionShape::contentOf(raw_ptr<RenderPass> pass) const
+rptr<Scene> SessionShape::contentOf(const sptr<RenderPass>& pass) const
 {
     for (const auto& slot : slots_) {
-        if (slot.pass.get() == pass) {
+        if (slot.pass != nullptr && slot.pass == pass) {
             return slot.pass->content();
         }
     }
@@ -331,18 +335,19 @@ void SessionShape::removeOwnedRows(const void* owner, std::uint64_t before, Rend
     }
     // Collected first: removePass() mutates the table, and the release path it takes (backend state, an owned
     // target) must run once per pass - which is exactly what removePass does for a handle.
-    std::vector<raw_ptr<RenderPass>> doomed;
+    std::vector<sptr<RenderPass>> doomed;
     for (const Slot& slot : slots_) {
         if (slot.owner == owner && slot.pass != nullptr && slot.registration < before) {
-            doomed.push_back(slot.pass.get());
+            doomed.push_back(slot.pass);
         }
     }
-    for (raw_ptr<RenderPass> pass : doomed) {
+    for (sptr<RenderPass>& pass : doomed) {
         removePass(pass, device);
+        pass.reset();
     }
 }
 
-raw_ptr<const RenderPass> SessionShape::firstEnabledPassWithATarget() const noexcept
+rptr<const RenderPass> SessionShape::firstEnabledPassWithATarget() const noexcept
 {
     for (const Slot& slot : slots_) {
         if (slot.pass != nullptr && slot.pass->isEnabled() && slot.pass->renderTarget() != nullptr) {
@@ -352,7 +357,7 @@ raw_ptr<const RenderPass> SessionShape::firstEnabledPassWithATarget() const noex
     return nullptr;
 }
 
-intrusive_ptr<RenderPass> SessionShape::insertSlot(Slot slot)
+sptr<RenderPass> SessionShape::insertSlot(Slot slot)
 {
     if (slot.pass == nullptr) {
         return nullptr;
@@ -375,12 +380,12 @@ intrusive_ptr<RenderPass> SessionShape::insertSlot(Slot slot)
     return registered->pass;
 }
 
-intrusive_ptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
+sptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
 {
     // The declaration is turned into the engine's ONE node type ONCE, and the node then IS the declaration
     // (RenderPass::declaration): a descriptor-declared pass and a hand-built one cannot drift apart, because by the
     // time the engine holds it, it is a hand-built pass whose kind is the declaration's own (see RenderPass).
-    intrusive_ptr<RenderPass> node = make_intrusive<RenderPass>();
+    sptr<RenderPass> node = vn::make_shared<RenderPass>();
 
     // The depth edge comes with the pass that states it (see PassDesc::depth_view). Three answers, in the order a
     // host can act on them:
@@ -421,24 +426,25 @@ intrusive_ptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
     return node;
 }
 
-void SessionShape::removePass(raw_ptr<RenderPass> pass, RenderBackend* device)
+void SessionShape::removePass(const sptr<RenderPass>& pass, RenderBackend* device)
 {
     // THE INVOCATION MAY BE THE PASS' LAST REFERENCE (its slot is one, and a host that just added a pass and forgot
     // its handle has nothing else), so hold it for the length of this call: the erase below can drop the last count,
     // and everything after it reads the pass - the same rule clearPasses states for the same reason (measured: a
     // heap-use-after-free of the pass' render target, found by the thread sanitizer because it checks liveness too).
-    const intrusive_ptr<RenderPass> keep_alive{ pass };
-    const auto                      old_size = slots_.size();
+    // The copy happens BEFORE the erase, so even a caller that passed the slot's own handle stays valid below.
+    const sptr<RenderPass> keep_alive = pass;
+    const auto             old_size   = slots_.size();
     // The order the pass ran at is not kept anywhere: the slot list IS the answer (see passOrder), and a pass
     // that is gone has none.
-    raw_ptr<RenderTarget> transient_owned = nullptr;
+    rptr<RenderTarget> transient_owned = nullptr;
     for (const Slot& slot : slots_) {
-        if (slot.pass.get() == pass) {
+        if (slot.pass == keep_alive) {
             transient_owned = slot.transient.get();
             break;
         }
     }
-    slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [pass](const Slot& slot) { return slot.pass.get() == pass; }), slots_.end());
+    slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&keep_alive](const Slot& slot) { return slot.pass == keep_alive; }), slots_.end());
 
     // A pass is registered at most once, so any removal drops its only user:
     // release the backend state it retained — keyed by the pass itself (see
@@ -446,9 +452,9 @@ void SessionShape::removePass(raw_ptr<RenderPass> pass, RenderBackend* device)
     // TRANSIENT it declared is not its own (this engine owns it, and the next compile lets it go when nothing
     // declares it any more), so it is not released here: that would hand the backend a target the engine still
     // holds for another pass declaring the same one.
-    if (device != nullptr && pass != nullptr && slots_.size() != old_size) {
-        device->releasePass(pass);
-        if (raw_ptr<RenderTarget> target = pass->renderTarget(); target != nullptr && target != transient_owned) {
+    if (device != nullptr && keep_alive != nullptr && slots_.size() != old_size) {
+        device->releasePass(keep_alive.get());
+        if (rptr<RenderTarget> target = keep_alive->renderTarget(); target != nullptr && target != transient_owned) {
             device->releaseRenderTarget(target);
         }
     }

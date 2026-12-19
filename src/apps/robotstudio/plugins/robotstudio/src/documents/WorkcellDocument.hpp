@@ -11,7 +11,7 @@
 #include <vine/logging/Log.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <robotstudio/kit/Load.hpp>
 
 #include "RoboticsDocument.hpp"
@@ -62,7 +62,7 @@ class WorkcellDocument final : public RoboticsDocument {
      *
      * @return The workcell; null for an empty document.
      */
-    [[nodiscard]] vn::raw_ptr<vn::robotics::workcell::Workcell> workcell() const override
+    [[nodiscard]] vn::rptr<vn::robotics::workcell::Workcell> workcell() const override
     {
         return workcell_.get();
     }
@@ -125,7 +125,7 @@ class WorkcellDocument final : public RoboticsDocument {
      * @return The kit's answer; a change commits once.
      */
     [[nodiscard]] kit::EditResult addCollision(const vn::String& owner,
-                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const vn::sptr<vn::models::Shape>& shape,
                                                const kit::GeometryPlacement& placement) override;
 
     /**
@@ -137,7 +137,7 @@ class WorkcellDocument final : public RoboticsDocument {
      * @return The kit's answer; a change commits once.
      */
     [[nodiscard]] kit::EditResult addVisual(const vn::String& owner,
-                                           const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                           const vn::sptr<vn::models::Shape>& shape,
                                            const kit::GeometryPlacement& placement) override;
 
     /**
@@ -172,7 +172,7 @@ class WorkcellDocument final : public RoboticsDocument {
      * @return The kit's answer; a change commits once.
      */
     [[nodiscard]] kit::EditResult setCollision(const vn::String& owner, std::size_t collision_index,
-                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const vn::sptr<vn::models::Shape>& shape,
                                                const kit::GeometryPlacement& placement) override;
 
     /**
@@ -185,7 +185,7 @@ class WorkcellDocument final : public RoboticsDocument {
      * @return The kit's answer; a change commits once.
      */
     [[nodiscard]] kit::EditResult setVisual(const vn::String& owner, std::size_t visual_index,
-                                           const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                           const vn::sptr<vn::models::Shape>& shape,
                                            const kit::GeometryPlacement& placement) override;
 
     /**
@@ -243,7 +243,7 @@ class WorkcellDocument final : public RoboticsDocument {
             vn::robotics::kinematics::Q q;
         };
         std::vector<PosedDevice> posed;
-        for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : workcell_->objects()) {
+        for (const vn::rptr<vn::robotics::workcell::SceneObject> object : workcell_->objects()) {
             if (auto* motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(object); motion != nullptr) {
                 posed.push_back(PosedDevice{ .name = motion->name(), .q = motion->getQ(state_) });
             }

@@ -5,8 +5,7 @@
 #include <utility>
 
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ImageRef.hpp"
 
@@ -107,7 +106,7 @@ struct VN_GRAPHICS_API Output {
      * @param image The one image this pass claims; a null image claims nothing, so the result is the default.
      * @return The declaration.
      */
-    [[nodiscard]] static Output oneImage(intrusive_ptr<ImageRef> image)
+    [[nodiscard]] static Output oneImage(sptr<ImageRef> image)
     {
         Output output;
         if (image != nullptr) {
@@ -124,7 +123,7 @@ struct VN_GRAPHICS_API Output {
      * @param image The one image this pass claims; a null image claims nothing, so the result is the default.
      * @return The declaration.
      */
-    [[nodiscard]] static Output oneImage(String name, intrusive_ptr<ImageRef> image)
+    [[nodiscard]] static Output oneImage(String name, sptr<ImageRef> image)
     {
         Output output;
         if (image != nullptr) {
@@ -148,7 +147,7 @@ struct VN_GRAPHICS_API Output {
     }
 
     /** @brief Gets the ONE image this pass promises, or null for none (engaged when kind() is #Kind::Image). */
-    [[nodiscard]] raw_ptr<ImageRef> image() const noexcept
+    [[nodiscard]] rptr<ImageRef> image() const noexcept
     {
         return image_.get();
     }
@@ -167,7 +166,7 @@ struct VN_GRAPHICS_API Output {
   private:
     Kind                    kind_{ Kind::None }; // Which promise this name carries.
     String                  name_{};              // The name later passes consume the output by.
-    intrusive_ptr<ImageRef> image_{};             // The ONE image this pass promises (see Kind::Image).
+    sptr<ImageRef> image_{};             // The ONE image this pass promises (see Kind::Image).
 };
 
 VN_GRAPHICS_NS_END

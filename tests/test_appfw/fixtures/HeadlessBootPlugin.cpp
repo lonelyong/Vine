@@ -57,7 +57,7 @@ namespace
 
 vn::async::Task<void> HeadlessBootPlugin::load(PluginLoadContext* context)
 {
-    raw_ptr<Application> app = context != nullptr ? context->application() : nullptr;
+    rptr<Application> app = context != nullptr ? context->application() : nullptr;
 
     // 钩子必须在应用线程上跑（插件正是在这里建窗口、建图形对象）。夹具自己断言这条，用例就量得到它：
     // 不在应用线程上就把加载变成失败。

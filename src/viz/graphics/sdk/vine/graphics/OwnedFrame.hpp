@@ -6,8 +6,7 @@
 #include <utility>
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Camera.hpp"
 #include "DepthRange.hpp"
@@ -45,7 +44,7 @@ struct OwnedDrawPacket {
     /// Scene kind: the commands this draw issues (held; the collection owns its geometry and materials).
     std::shared_ptr<const std::vector<DrawItem>> commands;
     /// Fullscreen packet: the target whose colour attachments the program samples (held).
-    intrusive_ptr<RenderTarget> source;
+    sptr<RenderTarget> source;
     /// Fullscreen packet: the fragment program to draw the source through, as the value the frame carries (held).
     ShaderProgramDescriptionPtr program_description;
     /// The lights this draw announces, as values, or null for NONE (see DrawPacket::light_values).
@@ -62,7 +61,7 @@ struct OwnedDrawPacket {
  */
 struct OwnedPassDraw {
     /// The off-screen target this pass draws into (held; null = the presenting surface).
-    intrusive_ptr<RenderTarget> target;
+    sptr<RenderTarget> target;
     /// The sub-rectangle it draws into, or nullopt for the whole of it.
     std::optional<Viewport> viewport;
     /// The depth band its draws are mapped into, or nullopt for the whole depth buffer (see DepthRange).
@@ -94,7 +93,7 @@ struct OwnedPassDraw {
  */
 struct OwnedPass {
     /// The pass (its identity; held).
-    intrusive_ptr<const RenderPass> pass;
+    sptr<const RenderPass> pass;
     /// Where the pass stacks in its target (see FrameDescription::Pass::order).
     int order{ 0 };
     /// What its inputs are, in declaration order (owning declarations).
@@ -171,7 +170,7 @@ class OwnedFrame {
                     break;
                 case ImageInput::Kind::Target: entry.inputs.push_back(ImageSource::producedTarget(input.target())); break;
                 case ImageInput::Kind::Texture:
-                    if (const Texture* texture = input.texture()) {
+                    if (const sptr<Texture> texture = input.texture()) {
                         entry.inputs.push_back(ImageSource::imported(texture, input.sampler()));
                     }
                     else {

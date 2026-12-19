@@ -88,7 +88,7 @@ primitive carries, and these sentences say what it deliberately does not.
 |---|---|---|
 | F1 | Canonical channels | positions / normals / texcoords / colour; locations are defined by `ShaderAbi`. |
 | F2 | Custom channels | From location 3 up, `addBuffer(location, AttributeChannel)`. |
-| F3 | Shared buffers | `setPositions` / `setNormals` / `setTexcoords2/3` / `setColors` take an `intrusive_ptr<const Buffer<float>>`. |
+| F3 | Shared buffers | `setPositions` / `setNormals` / `setTexcoords2/3` / `setColors` take an `sptr<const Buffer<float>>`. |
 | F4 | Arena slices | `first_vertex` / `vertex_count`; one buffer holds the vertices of several geometries. |
 | F5 | View access | `scalars()` / `xyz()` / `vec3View()` / `vertexCount()` / `stride()`. |
 
@@ -127,7 +127,7 @@ primitive carries, and these sentences say what it deliberately does not.
 
 | # | Feature | Notes |
 |---|---|---|
-| F22 | `core::Buffer<T>` | `RefCounted`, internally holding a `std::vector<T>`; not an `Object`, no vptr. |
+| F22 | `core::Buffer<T>` | shared through `sptr` (factory control block), internally holding a `std::vector<T>`; not an `Object`, no vptr. |
 | F23 | Uniform float | `Mesh` attributes are stored in `Buffer<float>`, indices in `Buffer<std::uint32_t>`; no precision template and no `Meshf` / `Meshd` aliases. |
 | F24 | The rendering boundary | `geometryFromShape()` hands only `TriangleMesh` to the converter and shares the attribute buffers as they are; `QuadMesh` / `MixedMesh` are converted to `TriangleMesh` at this boundary first, an analytic `Primitive` is tessellated (`vn::geom::spatial::tessellateSolid()`, see `geometry-tessellation.md` 9.1) and assembled with `meshFromTriangulation()`, and an invalid mesh yields empty geometry rather than throwing. |
 | F25 | Manual announcement | Nobody bumps `Shape` / `Geometry` automatically: a writer advances `Shape::revision()` itself after finishing an edit; `Buffer` writes happen inside the `edit()` scope (announced once automatically); only bytes changed from outside the object use `Buffer::setRevision()`; the draw layout is `Geometry::setRevision()`'s job. |

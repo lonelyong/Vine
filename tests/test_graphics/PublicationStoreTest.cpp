@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
@@ -20,7 +20,7 @@ using vn::graphics::ScenePublishStatus;
 using vn::graphics::SceneSnapshotRef;
 using vn::graphics::detail::PublicationStore;
 using vn::graphics::detail::SnapshotSource;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::math::Vec3f;
 
 namespace
@@ -31,7 +31,7 @@ namespace
  */
 GeometryPtr triangleAt(double x)
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(static_cast<float>(x), 0.0F, 0.0F),
                          Vec3f(static_cast<float>(x) + 0.5F, 0.0F, 0.0F),
                          Vec3f(static_cast<float>(x), 0.5F, 0.0F) });
@@ -47,7 +47,7 @@ TEST(PublicationStoreTest, PublishAnswersPostedUnchangedAndInsideBatch)
     // changed reuses it, and a batch holds the previous snapshot until it closes. THE ANSWER CARRIES THE PUBLICATION
     // (see ScenePublishResult::snapshot), so each status also says WHICH picture is the scene's answer - and that value
     // is exactly what a frame built next takes (Scene::publishedSnapshot).
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(triangleAt(0.0));
 
     Scene scene;
@@ -83,7 +83,7 @@ TEST(PublicationStoreTest, OneSourcePerPublicationAndTheSameValueIsTheSameSource
     // A source is the DrawListSource face of ONE immutable value: the same publication answers through the same
     // source (so a static scene's per-view memo survives), and a new publication gets its own (so a frame that already
     // took the old one cannot be changed by the new one).
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(triangleAt(0.0));
 
     Scene scene;
@@ -113,7 +113,7 @@ TEST(PublicationStoreTest, APublicationNoFrameNamesAnyMoreIsDropped)
 {
     // The store is bounded by the frames in flight, not by the publications ever posted: a source nothing named for a
     // couple of frames is a picture nothing draws, and it goes with its memo.
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(triangleAt(0.0));
 
     Scene scene;
@@ -137,7 +137,7 @@ TEST(PublicationStoreTest, ABindingOverridesTheScenesLatestPublication)
 {
     // THE OVERRIDE (see RenderEngine::bindSnapshot): without a bind a frame takes the scene's latest publication, and a
     // bind makes it take the named one instead - an editor view and an offscreen bake can be one publication apart.
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(triangleAt(0.0));
 
     Scene scene;
@@ -188,9 +188,9 @@ TEST(PublicationStoreTest, ASceneAtARecycledAddressDoesNotInheritAnOverride)
     // next scene is a different key and takes its own latest publication, never the destroyed scene's picture.
     PublicationStore store;
 
-    intrusive_ptr<Scene> first(new Scene());
+    sptr<Scene> first = vn::make_shared<Scene>();
     {
-        auto first_root = intrusive_ptr<Group>(new Group());
+        auto first_root = vn::make_shared<Group>();
         first_root->addChild(triangleAt(0.0));
         first->setRoot(first_root);
     }
@@ -199,9 +199,9 @@ TEST(PublicationStoreTest, ASceneAtARecycledAddressDoesNotInheritAnOverride)
     store.bindSnapshot(*first, bound);
     first.reset(); // destroys the scene and frees its monitor-headed allocation
 
-    intrusive_ptr<Scene> second(new Scene());
+    sptr<Scene> second = vn::make_shared<Scene>();
     {
-        auto second_root = intrusive_ptr<Group>(new Group());
+        auto second_root = vn::make_shared<Group>();
         second_root->addChild(triangleAt(2.0));
         second->setRoot(second_root);
     }

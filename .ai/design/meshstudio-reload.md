@@ -239,12 +239,12 @@ The surface this design adds:
 
 ```
 // meshstudio::ModelDocument  (the plugin's own header, ModelDocument.hpp)
-ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::intrusive_ptr<vn::models::Model> model);
-void adoptSourceModel(vn::intrusive_ptr<vn::models::Model> model);  // content = the source's; clean; one changed()
+ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::sptr<vn::models::Model> model);
+void adoptSourceModel(vn::sptr<vn::models::Model> model);  // content = the source's; clean; one changed()
 
 // meshstudio  (the product plugin, MeshFileOpener.hpp)
 struct ModelFileReadResult {
-    vn::intrusive_ptr<vn::models::Model> model;   // null when the read was refused
+    vn::sptr<vn::models::Model> model;   // null when the read was refused
     vn::String                           reason;  // why it was refused; empty when model is set
 };
 ModelFileReadResult readModelFile(const std::filesystem::path& path);

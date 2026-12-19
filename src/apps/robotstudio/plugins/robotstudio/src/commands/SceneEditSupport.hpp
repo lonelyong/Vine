@@ -39,7 +39,7 @@ WorkcellDocument* sceneDocumentOf(vn::appfw::CommandExecutionContext* context);
  * @param argument The optional `object` argument the caller supplied.
  * @return The object, or null when neither the argument nor the selection names one of `cell`.
  */
-vn::raw_ptr<vn::robotics::workcell::SceneObject> sceneObjectOf(vn::appfw::CommandExecutionContext* context,
+vn::rptr<vn::robotics::workcell::SceneObject> sceneObjectOf(vn::appfw::CommandExecutionContext* context,
                                                               const vn::robotics::workcell::Workcell& cell,
                                                               const std::optional<vn::String>& argument);
 
@@ -48,7 +48,7 @@ vn::raw_ptr<vn::robotics::workcell::SceneObject> sceneObjectOf(vn::appfw::Comman
  */
 struct ParentFrame {
     /// The mount frame; null means the workcell's world frame.
-    vn::raw_ptr<vn::robotics::kinematics::Frame> frame;
+    vn::rptr<vn::robotics::kinematics::Frame> frame;
     /// Why the name could not be resolved; empty on success.
     vn::String reason;
 };

@@ -126,7 +126,7 @@ TopoDS_Shape buildSolid(const vn::models::Primitive& primitive)
 
 #endif
 
-vn::intrusive_ptr<vn::models::BrepShape> makeBrep(const vn::models::Primitive& primitive)
+vn::sptr<vn::models::BrepShape> makeBrep(const vn::models::Primitive& primitive)
 {
     if (!primitive.isValid()) {
         return {}; // an invalid primitive is an input-level cause, not a build-level one
@@ -139,7 +139,7 @@ vn::intrusive_ptr<vn::models::BrepShape> makeBrep(const vn::models::Primitive& p
             return {};
         }
 
-        auto result = vn::make_intrusive<vn::models::BrepShape>();
+        auto result = vn::make_shared<vn::models::BrepShape>();
         result->setShape(std::make_shared<const TopoDS_Shape>(std::move(solid)));
         result->setName(primitive.name());
         return result;

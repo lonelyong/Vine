@@ -1,7 +1,7 @@
 // The compiled copy of the module guide's FIRST example (`docs/guides/graphics.md`, section 3.1).
 //
 // WHY A TRANSLATION UNIT AND NOT A SNIPPET: the first example a host reads was the one piece of the
-// guide nothing compiled, and it had rotted by three public-API changes - it named `make_intrusive`
+// guide nothing compiled, and it had rotted by three public-API changes - it named `make_shared`
 // unqualified (it lives in `vn`, not in `vn::graphics`), it constructed a `RenderArea` directly (the
 // constructor is private: `RenderEngine::createArea` is the only way to get one), and it passed a
 // delta time to a `frame()` that takes none. A snippet is cheap to leave behind; a file the build
@@ -59,21 +59,21 @@ ScenePtr guideScene()
         vn::math::Vec3f(1.0f, 0.0f, 0.0f),
         vn::math::Vec3f(0.0f, 1.0f, 0.0f),
     };
-    GeometryPtr geometry(new Geometry());
+    auto geometry = vn::make_shared<Geometry>();
     geometry->setPositions(packAttribute(positions));
 
-    MaterialPtr material(new Material());
+    auto material = vn::make_shared<Material>();
     material->setBaseColor(vn::Colorf(0.8f, 0.4f, 0.2f, 1.0f));
 
-    auto state = StateNodePtr(new StateNode());
+    auto state = vn::make_shared<StateNode>();
     state->setMaterial(material);
     state->addChild(geometry);
 
-    auto transform = MatrixTransformPtr(new MatrixTransform());
+    auto transform = vn::make_shared<MatrixTransform>();
     transform->setMatrix(Mat4d());
     transform->addChild(state);
 
-    auto scene = vn::make_intrusive<Scene>();
+    auto scene = vn::make_shared<Scene>();
     scene->setRoot(transform);
     scene->addLight(Light::createAmbient());
     scene->addLight(Light::createDirectional({ 0.0, 0.0, -1.0 }));
@@ -92,7 +92,7 @@ ScenePtr guideScene()
  */
 CameraPtr guideCamera()
 {
-    CameraPtr camera(new Camera());
+    auto camera = vn::make_shared<Camera>();
     camera->lookAt({ 0.0, 0.0, 3.0 }, { 0.0, 0.0, 0.0 }, { 0.0, 1.0, 0.0 });
     camera->setPerspective(45.0, 0.1, 100.0);
     camera->setAspect(16.0 / 9.0);
@@ -114,12 +114,12 @@ CameraPtr guideCamera()
  */
 std::pair<GeometryPtr, GeometryPtr> guideQuickGeometry()
 {
-    auto quad = vn::make_intrusive<vn::models::QuadMesh>();
+    auto quad = vn::make_shared<vn::models::QuadMesh>();
     quad->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 1.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     quad->setIndices({ 0u, 1u, 2u, 3u });
     const GeometryPtr quad_geometry = geometryFromShape(*quad);
 
-    auto box = vn::make_intrusive<vn::models::Box>(2.0f, 2.0f, 2.0f);
+    auto box = vn::make_shared<vn::models::Box>(2.0f, 2.0f, 2.0f);
     const GeometryPtr box_geometry = geometryFromShape(*box);
     return { quad_geometry, box_geometry };
 }
@@ -145,10 +145,10 @@ bool guideHelloTriangle(vn::windowing::NativeWindowHandle window_handle, int wid
     auto scene  = guideScene();
     auto camera = guideCamera();
 
-    auto engine = vn::make_intrusive<RenderEngine>();
-    engine->setDevice(RenderBackendRegistry::instance().create(u8"vk"));
+    auto engine = vn::make_shared<RenderEngine>();
+    engine->setDevice(RenderBackendRegistry::instance().create(u8"vk"), engine);
 
-    auto area = engine->createArea();
+    auto area = engine->createArea(engine);
     if (area == nullptr) { return false; }
     const vn::graphics::SurfaceTargetResult answer = engine->device()->createSurfaceTarget(window_handle);
     if (!answer.ok()) { return false; }
@@ -160,14 +160,14 @@ bool guideHelloTriangle(vn::windowing::NativeWindowHandle window_handle, int wid
 
     BuiltinPipelineDesc options;
     options.content = scene;
-    options.camera  = camera.get();
-    auto pipeline = BuiltinPipeline::build(engine.get(), options);
+    options.camera  = camera;
+    auto pipeline = BuiltinPipeline::build(engine, options);
     if (pipeline == nullptr) { return false; }
 
     pipeline->resize(width, height, dpr);
-    engine->frame();
+    engine->frame(engine);
 
-    engine->shutdown();
+    engine->shutdown(engine);
     return true;
 }
 

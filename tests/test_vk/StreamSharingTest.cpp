@@ -41,7 +41,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -108,9 +108,9 @@ void main()
 )";
 
 /// @brief Builds the two-stage program every case shades with.
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
+[[nodiscard]] sptr<ShaderProgram> makeProgram()
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_share_program");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(kFragmentStage), String(u8"main") });
@@ -118,9 +118,9 @@ void main()
 }
 
 /// @brief An opaque material of one colour.
-[[nodiscard]] intrusive_ptr<vn::graphics::Material> makeMaterial(const Colorf& color)
+[[nodiscard]] sptr<vn::graphics::Material> makeMaterial(const Colorf& color)
 {
-    auto material = intrusive_ptr<vn::graphics::Material>(new vn::graphics::Material());
+    auto material = vn::make_shared<vn::graphics::Material>();
     material->setBaseColor(color);
     return material;
 }
@@ -133,12 +133,12 @@ void main()
  *   owns, and the backend turns that into a BIND OFFSET on one upload (see `ContentCaches::fillStreams`).
  * - The indices are absolute vertex indices INTO THE BOUND SEGMENT, so one index buffer serves every segment.
  */
-[[nodiscard]] intrusive_ptr<Geometry> triangleOver(const intrusive_ptr<const vn::Buffer<float>>&        positions,
-                                                   const intrusive_ptr<const vn::Buffer<std::uint32_t>>& indices,
+[[nodiscard]] sptr<Geometry> triangleOver(const sptr<const vn::Buffer<float>>&        positions,
+                                                   const sptr<const vn::Buffer<std::uint32_t>>& indices,
                                                    const std::size_t                                     first_vertex  = 0U,
                                                    const std::size_t                                     vertex_count  = 0U)
 {
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
+    auto geometry = vn::make_shared<Geometry>();
     geometry->setPositions(positions, first_vertex, vertex_count);
     Primitive primitive;
     primitive.topology = Topology::Triangles;
@@ -150,9 +150,9 @@ void main()
 }
 
 /// @brief A 64x64 RGBA8 + D24 target.
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
+[[nodiscard]] sptr<RenderTarget> makeTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_share_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -172,12 +172,12 @@ void main()
 }
 
 /// @brief A scene packet drawing @p geometries, in order, under @p program and @p material.
-[[nodiscard]] DrawPacket geometryPacket(const std::vector<intrusive_ptr<Geometry>>&         geometries,
-                                        const intrusive_ptr<ShaderProgram>&                  program,
-                                        const intrusive_ptr<vn::graphics::Material>&          material)
+[[nodiscard]] DrawPacket geometryPacket(const std::vector<sptr<Geometry>>&         geometries,
+                                        const sptr<ShaderProgram>&                  program,
+                                        const sptr<vn::graphics::Material>&          material)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
-    for (const intrusive_ptr<Geometry>& geometry : geometries) {
+    for (const sptr<Geometry>& geometry : geometries) {
         DrawItem command(geometry, material, vn::math::Mat4d{});
         command.program             = program;
         command.program_description = program->description();
@@ -252,17 +252,16 @@ TEST(VkResidencyTest, TwoGeometriesReadingOneBufferShareOneUpload)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<const vn::Buffer<float>> positions = intrusive_ptr<const vn::Buffer<float>>(
-        new vn::Buffer<float>(std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F }));
-    const intrusive_ptr<const vn::Buffer<std::uint32_t>> indices =
-        intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
+    const sptr<const vn::Buffer<float>> positions = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
+    const sptr<const vn::Buffer<std::uint32_t>> indices =
+        vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U });
 
     // TWO DIFFERENT GEOMETRY IDENTITIES over the same two buffers.
-    const intrusive_ptr<Geometry> first  = triangleOver(positions, indices);
-    const intrusive_ptr<Geometry> second = triangleOver(positions, indices);
-    const intrusive_ptr<ShaderProgram> program = makeProgram();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget> target = makeTarget();
+    const sptr<Geometry> first  = triangleOver(positions, indices);
+    const sptr<Geometry> second = triangleOver(positions, indices);
+    const sptr<ShaderProgram> program = makeProgram();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget> target = makeTarget();
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), geometryPacket({ first, second }, program, material))), PresentOutcome::Skipped);
     const FrameReport built = backend->frameReport();
@@ -282,7 +281,7 @@ TEST(VkResidencyTest, TwoGeometriesReadingOneBufferShareOneUpload)
     EXPECT_EQ(steady.uploads->stream_uploads, 0U) << "a steady frame uploaded bytes it already had";
 
     // AND THE PICTURE IS THE TRIANGLE, twice drawn: sharing is an ownership change, never a different read.
-    const vn::graphics::ColorReadback read = backend->readColorImage(target.get(), 0);
+    const vn::graphics::ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), kRed);
 
@@ -301,19 +300,19 @@ TEST(VkResidencyTest, AnArenaSlicesOneUpload)
     }
 
     // LEFT TRIANGLE (x in [-0.8, -0.2]) THEN RIGHT TRIANGLE (x in [0.2, 0.8]), both spanning y in [-0.5, 0.5].
-    const intrusive_ptr<const vn::Buffer<float>> arena = intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    const sptr<const vn::Buffer<float>> arena = vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         -0.8F, -0.5F, 0.5F, -0.2F, -0.5F, 0.5F, -0.5F, 0.5F, 0.5F,
         0.8F,  -0.5F, 0.5F, 0.2F,  -0.5F, 0.5F, 0.5F,  0.5F, 0.5F,
-    }));
-    const intrusive_ptr<const vn::Buffer<std::uint32_t>> indices =
-        intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
+    });
+    const sptr<const vn::Buffer<std::uint32_t>> indices =
+        vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U });
 
     // ONE INDEX BUFFER, TWO SEGMENTS: an index is relative to the BOUND segment, so { 0, 1, 2 } is right for both.
-    const intrusive_ptr<Geometry> left  = triangleOver(arena, indices, 0U, 3U);
-    const intrusive_ptr<Geometry> right = triangleOver(arena, indices, 3U, 3U);
-    const intrusive_ptr<ShaderProgram> program = makeProgram();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget> target = makeTarget();
+    const sptr<Geometry> left  = triangleOver(arena, indices, 0U, 3U);
+    const sptr<Geometry> right = triangleOver(arena, indices, 3U, 3U);
+    const sptr<ShaderProgram> program = makeProgram();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget> target = makeTarget();
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), geometryPacket({ left }, program, material))), PresentOutcome::Skipped);
     const FrameReport built = backend->frameReport();
@@ -321,7 +320,7 @@ TEST(VkResidencyTest, AnArenaSlicesOneUpload)
     EXPECT_EQ(built.uploads->stream_uploads, 2U) << "the arena and the index buffer are two uploads";
     EXPECT_EQ(built.uploads->stream_bytes, 72U + 12U) << "the arena was copied once, whole";
     {
-        const vn::graphics::ColorReadback read = backend->readColorImage(target.get(), 0);
+        const vn::graphics::ColorReadback read = backend->readColorImage(target, 0);
         ASSERT_TRUE(read.ok());
         EXPECT_EQ(pixelAt(read.values, 16, 32), kRed) << "the first segment's triangle is not where it states";
         EXPECT_EQ(pixelAt(read.values, 48, 32), kClear) << "the first segment drew the second segment's vertices";
@@ -333,7 +332,7 @@ TEST(VkResidencyTest, AnArenaSlicesOneUpload)
     const FrameReport sliced = backend->frameReport();
     ASSERT_TRUE(sliced.uploads.has_value());
     EXPECT_EQ(sliced.uploads->stream_uploads, 0U) << "the second segment uploaded the arena again";
-    const vn::graphics::ColorReadback read = backend->readColorImage(target.get(), 0);
+    const vn::graphics::ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, 48, 32), kRed) << "the second segment's triangle is not where it states";
     EXPECT_EQ(pixelAt(read.values, 16, 32), kClear) << "the second segment drew the first segment's vertices";
@@ -360,18 +359,18 @@ TEST(VkResidencyTest, AShapeEditPaysOnlyForTheBufferThatChanged)
         for (std::size_t vertex = 0U; vertex < kVertexCount; ++vertex) {
             values[vertex * 3U + 0U] = x;
         }
-        return intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(values)));
+        return vn::make_shared<vn::Buffer<float>>(std::move(values));
     };
-    const intrusive_ptr<const vn::Buffer<float>> normals =
-        intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>(kVertexCount * 3U, 0.0F)));
+    const sptr<const vn::Buffer<float>> normals =
+        vn::make_shared<vn::Buffer<float>>(std::vector<float>(kVertexCount * 3U, 0.0F));
     std::vector<std::uint32_t> index_values(kIndexCount);
     for (std::size_t index = 0U; index < kIndexCount; ++index) {
         index_values[index] = static_cast<std::uint32_t>(index % kVertexCount);
     }
-    const intrusive_ptr<const vn::Buffer<std::uint32_t>> indices =
-        intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(index_values)));
+    const sptr<const vn::Buffer<std::uint32_t>> indices =
+        vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(index_values));
 
-    auto readout = intrusive_ptr<Geometry>(new Geometry());
+    auto readout = vn::make_shared<Geometry>();
     readout->setPositions(makePositions(-0.75F));
     readout->setNormals(normals);
     Primitive primitive;
@@ -381,9 +380,9 @@ TEST(VkResidencyTest, AShapeEditPaysOnlyForTheBufferThatChanged)
     readout->addPrimitive(primitive);
     readout->bumpRevision();
 
-    const intrusive_ptr<ShaderProgram> program = makeProgram();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget> target = makeTarget();
+    const sptr<ShaderProgram> program = makeProgram();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget> target = makeTarget();
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), geometryPacket({ readout }, program, material))), PresentOutcome::Skipped);
     const FrameReport opened = backend->frameReport();
@@ -426,14 +425,14 @@ TEST(VkResidencyTest, AnInstanceBufferEditedEveryFrameLeavesOneUpload)
 
     // The engine's own unlit program declares the instance matrix (locations 12-15) under its instanced variant, so a
     // command that carries `instance_transforms` compiles the shape this case measures.
-    const intrusive_ptr<ShaderProgram> program = vn::graphics::unlitForwardProgram();
+    const sptr<ShaderProgram> program = vn::graphics::unlitForwardProgram();
     ASSERT_NE(program, nullptr);
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<RenderTarget>           target   = makeTarget();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>           target   = makeTarget();
 
     // A TRIANGLE WITH POSITIONS AND NORMALS: the forward vertex stage reads both, so both are streamed.
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
       -0.5F,
       -0.5F,
       0.5F,
@@ -443,19 +442,19 @@ TEST(VkResidencyTest, AnInstanceBufferEditedEveryFrameLeavesOneUpload)
       0.0F,
       0.5F,
       0.5F,
-    })));
-    geometry->setNormals(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>(9U, 0.0F))));
+    }));
+    geometry->setNormals(vn::make_shared<vn::Buffer<float>>(std::vector<float>(9U, 0.0F)));
     Primitive primitive;
     primitive.topology = Topology::Triangles;
     primitive.indices =
-        Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::vector<std::uint32_t>{ 0U, 1U, 2U })));
+        Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
 
     // ONE INSTANCE MATRIX, and the command that reads it. `first_instance` / `instance_count` are draw arguments, so the
     // upload serves every draw that names the buffer.
-    auto       instances      = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto       instances      = vn::make_shared<vn::Buffer<float>>(std::vector<float>{
       1.0F,
       0.0F,
       0.0F,
@@ -472,7 +471,7 @@ TEST(VkResidencyTest, AnInstanceBufferEditedEveryFrameLeavesOneUpload)
       0.0F,
       0.0F,
       1.0F,
-    }));
+    });
     const auto instancedFrame = [&]() {
         DrawItem command(geometry, material, vn::math::Mat4d{});
         command.program              = program;

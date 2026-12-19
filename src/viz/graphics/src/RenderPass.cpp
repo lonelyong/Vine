@@ -51,7 +51,7 @@ Colorf RenderPass::clearColor(int attachment) const
     // ONE SOURCE: the policy the pass states, or the module's defaults for a pass that states none. `AttachmentPolicy{}`
     // IS the default clear, so "this pass says nothing" and "this pass states the default" answer the same colour
     // (see AttachmentPolicy::defaultClearColor).
-    const raw_ptr<const AttachmentPolicy> stated = desc_.attachments.has_value() ? &*desc_.attachments : nullptr;
+    const rptr<const AttachmentPolicy> stated = desc_.attachments.has_value() ? &*desc_.attachments : nullptr;
     if (attachment <= 0) {
         return stated != nullptr ? stated->color : AttachmentPolicy::defaultClearColor();
     }
@@ -176,7 +176,7 @@ bool RenderPass::writesTarget() const noexcept
     return desc_.camera != nullptr || attachmentPolicy().has_value();
 }
 
-bool RenderPass::describe(raw_ptr<Scene> scene, PassDraw& out)
+bool RenderPass::describe(rptr<Scene> scene, PassDraw& out)
 {
     if (desc_.kind == DrawKind::Fullscreen) {
         if (source_ == nullptr) {
@@ -233,7 +233,7 @@ bool RenderPass::describe(raw_ptr<Scene> scene, PassDraw& out)
     // view-dependent features (AutoTransform screen-space scaling), not for the backend's own viewport.
     Viewport viewport = desc_.viewport.value_or(Viewport{});
     if (!viewport.isValid()) {
-        if (raw_ptr<RenderTarget> target = renderTarget(); target != nullptr) {
+        if (rptr<RenderTarget> target = renderTarget(); target != nullptr) {
             viewport = Viewport{ 0, 0, target->width(), target->height() };
         }
         else {
@@ -262,7 +262,7 @@ void PassNode::adopt(RenderPass& pass, PassDesc desc)
     pass.adoptDesc(std::move(desc));
 }
 
-void PassNode::resolveTarget(RenderPass& pass, intrusive_ptr<RenderTarget> target) noexcept
+void PassNode::resolveTarget(RenderPass& pass, sptr<RenderTarget> target) noexcept
 {
     pass.resolveTarget(std::move(target));
 }

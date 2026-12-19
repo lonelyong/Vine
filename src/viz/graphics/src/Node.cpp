@@ -196,7 +196,7 @@ void Node::setOpacity(float opacity)
     announceContentChange();
 }
 
-raw_ptr<Node> Node::parent() const
+rptr<Node> Node::parent() const
 {
     return parent_;
 }

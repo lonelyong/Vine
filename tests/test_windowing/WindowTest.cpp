@@ -22,7 +22,7 @@ namespace
 {
 
 using vn::String;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::windowing::createWindow;
 using vn::windowing::NativeApi;
 using vn::windowing::Window;
@@ -49,7 +49,7 @@ class WindowTest : public ::testing::Test {
         window = created.window;
     }
 
-    intrusive_ptr<Window> window;
+    sptr<Window> window;
 };
 
 /**
@@ -65,11 +65,11 @@ class WindowTest : public ::testing::Test {
  * @param timeout How long to wait, in milliseconds.
  * @return true when @p done answered true before the deadline.
  */
-bool pumpUntil(const intrusive_ptr<Window>& window, const std::function<bool()>& done, int timeout_ms = 2000)
+bool pumpUntil(const sptr<Window>& window, const std::function<bool()>& done, int timeout_ms = 2000)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     for (;;) {
-        window->processEvents();
+        window->processEvents(window);
         if (done()) {
             return true;
         }
@@ -175,7 +175,7 @@ TEST_F(WindowTest, ANonPositiveResizeIsIgnored)
  */
 TEST_F(WindowTest, TheOwnerMayReleaseTheWindowFromASignalHandler)
 {
-    intrusive_ptr<Window> released = window;
+    sptr<Window> released = window;
     window.reset();
     ASSERT_TRUE(released != nullptr);
 
@@ -188,7 +188,7 @@ TEST_F(WindowTest, TheOwnerMayReleaseTheWindowFromASignalHandler)
     released->requestClose();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
     while (requests == 0 && std::chrono::steady_clock::now() < deadline) {
-        released->processEvents();
+        released->processEvents(released);
         if (requests == 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }

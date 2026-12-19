@@ -12,7 +12,7 @@ The documentation says the pointer "is valid only while the command runs", but a
 
 ## Root cause
 
-The mutex protects the pointer read only; it does not extend the lifetime of the command instance. `raw_ptr` is an ordinary non-owning pointer and provides neither concurrency safety nor lifetime management.
+The mutex protects the pointer read only; it does not extend the lifetime of the command instance. `rptr` is an ordinary non-owning pointer and provides neither concurrency safety nor lifetime management.
 
 ## Suggested fix
 

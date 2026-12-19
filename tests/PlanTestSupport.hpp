@@ -10,8 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/Plan.hpp>
@@ -58,9 +57,9 @@ inline vn::String nextTestPassName()
  *
  * @return A pass that outlives every frame of the process.
  */
-inline vn::raw_ptr<const vn::graphics::RenderPass> framePassForTest()
+inline vn::rptr<const vn::graphics::RenderPass> framePassForTest()
 {
-    static const vn::intrusive_ptr<vn::graphics::RenderPass> s_pass(new vn::graphics::RenderPass());
+    static const vn::sptr<vn::graphics::RenderPass> s_pass = vn::make_shared<vn::graphics::RenderPass>();
     return s_pass.get();
 }
 
@@ -77,10 +76,10 @@ inline vn::raw_ptr<const vn::graphics::RenderPass> framePassForTest()
  *
  * @return The scene (shared; it outlives every case).
  */
-inline vn::intrusive_ptr<vn::graphics::Scene> emptySceneForTest()
+inline vn::sptr<vn::graphics::Scene> emptySceneForTest()
 {
-    static const vn::intrusive_ptr<vn::graphics::Scene> s_scene = [] {
-        vn::intrusive_ptr<vn::graphics::Scene> scene(new vn::graphics::Scene());
+    static const vn::sptr<vn::graphics::Scene> s_scene = [] {
+        vn::sptr<vn::graphics::Scene> scene = vn::make_shared<vn::graphics::Scene>();
         scene->publish(); // a frame draws only from a publication (see Scene::publish)
         return scene;
     }();
@@ -100,13 +99,13 @@ inline vn::intrusive_ptr<vn::graphics::Scene> emptySceneForTest()
  * @param desc   The pass to state (its name is its identity; an unnamed one gets a test name).
  * @return The registered node, or null when the plan was refused.
  */
-inline vn::intrusive_ptr<vn::graphics::RenderPass> applyPassForTest(vn::graphics::RenderEngine& engine, vn::graphics::PassDesc desc)
+inline vn::sptr<vn::graphics::RenderPass> applyPassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine, vn::graphics::PassDesc desc)
 {
     if (desc.name.empty()) {
         desc.name = detail::nextTestPassName();
     }
     const vn::String name = desc.name; // the plan takes the declaration by value
-    vn::graphics::Plan plan = engine.planFor(&engine);
+    vn::graphics::Plan plan = engine->planFor(engine.get());
     // Same name, same row: the restatement REPLACES the declaration the plan already carries (the engine updates the
     // node in place, which is what keeps the backend state keyed by it).
     plan.passes.erase(std::remove_if(plan.passes.begin(),
@@ -114,27 +113,27 @@ inline vn::intrusive_ptr<vn::graphics::RenderPass> applyPassForTest(vn::graphics
                                      [&name](const vn::graphics::PassDesc& existing) { return existing.name == name; }),
                       plan.passes.end());
     plan.passes.push_back(std::move(desc));
-    if (!engine.applyPlan(plan, &engine).applied()) {
+    if (!engine->applyPlan(plan, engine.get(), vn::graphics::PlanScope::Merge, engine).applied()) {
         return nullptr;
     }
-    return vn::intrusive_ptr<vn::graphics::RenderPass>(engine.passFor(name, &engine));
+    return engine->passFor(name, engine.get());
 }
 
 /** @brief States @p desc at @p order and answers the registered node. */
-inline vn::intrusive_ptr<vn::graphics::RenderPass> applyPassForTest(vn::graphics::RenderEngine& engine, vn::graphics::PassDesc desc, int order)
+inline vn::sptr<vn::graphics::RenderPass> applyPassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine, vn::graphics::PassDesc desc, int order)
 {
     desc.order = order;
     return applyPassForTest(engine, std::move(desc));
 }
 
 /** @brief States @p desc at @p order and keeps no node (the `addPass(desc)` spelling). */
-inline void registerPassForTest(vn::graphics::RenderEngine& engine, vn::graphics::PassDesc desc, int order)
+inline void registerPassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine, vn::graphics::PassDesc desc, int order)
 {
     (void)applyPassForTest(engine, std::move(desc), order);
 }
 
 /** @brief States @p desc and keeps no node (the declaration carries its own order). */
-inline void registerPassForTest(vn::graphics::RenderEngine& engine, vn::graphics::PassDesc desc)
+inline void registerPassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine, vn::graphics::PassDesc desc)
 {
     (void)applyPassForTest(engine, std::move(desc));
 }
@@ -153,7 +152,7 @@ inline void registerPassForTest(vn::graphics::RenderEngine& engine, vn::graphics
  * @return The same node (its declaration now states the edit), or null when the plan was refused.
  */
 template <typename Edit>
-inline vn::intrusive_ptr<vn::graphics::RenderPass> updatePassForTest(vn::graphics::RenderEngine& engine, vn::raw_ptr<vn::graphics::RenderPass> pass, Edit&& edit)
+inline vn::sptr<vn::graphics::RenderPass> updatePassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine, vn::rptr<vn::graphics::RenderPass> pass, Edit&& edit)
 {
     if (pass == nullptr) {
         return nullptr;
@@ -163,9 +162,9 @@ inline vn::intrusive_ptr<vn::graphics::RenderPass> updatePassForTest(vn::graphic
     return applyPassForTest(engine, std::move(desc));
 }
 
-/** @brief The handle spelling of updatePassForTest (a test's `intrusive_ptr` handle). */
+/** @brief The handle spelling of updatePassForTest (a test's `sptr` handle). */
 template <typename Edit>
-inline vn::intrusive_ptr<vn::graphics::RenderPass> updatePassForTest(vn::graphics::RenderEngine& engine, const vn::intrusive_ptr<vn::graphics::RenderPass>& pass, Edit&& edit)
+inline vn::sptr<vn::graphics::RenderPass> updatePassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine, const vn::sptr<vn::graphics::RenderPass>& pass, Edit&& edit)
 {
     return updatePassForTest(engine, pass.get(), std::forward<Edit>(edit));
 }
@@ -183,7 +182,7 @@ inline vn::intrusive_ptr<vn::graphics::RenderPass> updatePassForTest(vn::graphic
  * @return true when the shape was applied; false when the row is not the chain's or the plan was refused.
  */
 template <typename Edit>
-inline bool restatePassForTest(vn::graphics::PassChain& chain, vn::raw_ptr<vn::graphics::RenderPass> pass, Edit&& edit)
+inline bool restatePassForTest(vn::graphics::PassChain& chain, vn::rptr<vn::graphics::RenderPass> pass, Edit&& edit)
 {
     if (pass == nullptr) {
         return false;
@@ -193,33 +192,46 @@ inline bool restatePassForTest(vn::graphics::PassChain& chain, vn::raw_ptr<vn::g
     return chain.restate(desc).applied();
 }
 
+/** @brief The handle spelling of restatePassForTest. */
+template <typename Edit>
+inline bool restatePassForTest(vn::graphics::PassChain& chain, const vn::sptr<vn::graphics::RenderPass>& pass, Edit&& edit)
+{
+    return restatePassForTest(chain, pass.get(), std::forward<Edit>(edit));
+}
+
 /**
  * @brief Removes @p pass by name, through the whole-session plan (the shape without that row).
  *
  * @param engine Engine whose table changes.
  * @param pass   Pass to remove (null is a no-op).
  */
-inline void removePassForTest(vn::graphics::RenderEngine& engine, vn::raw_ptr<vn::graphics::RenderPass> pass)
+inline void removePassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine, vn::rptr<vn::graphics::RenderPass> pass)
 {
     if (pass == nullptr) {
         return;
     }
     // A REMOVAL IS A SESSION STATEMENT (a scoped plan never removes, see RenderEngine::applyPlan): the whole shape
     // minus that row.
-    vn::graphics::Plan plan = engine.plan();
+    vn::graphics::Plan plan = engine->plan();
     for (std::size_t index = 0; index < plan.passes.size(); ++index) {
         if (plan.passes[index].name == pass->name()) {
             plan.passes.erase(plan.passes.begin() + static_cast<std::ptrdiff_t>(index));
             break;
         }
     }
-    (void)engine.applyPlan(plan);
+    (void)engine->applyPlan(plan, nullptr, vn::graphics::PlanScope::Merge, engine);
+}
+
+/** @brief The handle spelling of removePassForTest. */
+inline void removePassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine, const vn::sptr<vn::graphics::RenderPass>& pass)
+{
+    removePassForTest(engine, pass.get());
 }
 
 /** @brief Removes every registered pass (the empty whole-session plan). */
-inline void clearPassesForTest(vn::graphics::RenderEngine& engine)
+inline void clearPassesForTest(const vn::sptr<vn::graphics::RenderEngine>& engine)
 {
-    (void)engine.applyPlan(vn::graphics::Plan{});
+    (void)engine->applyPlan(vn::graphics::Plan{}, nullptr, vn::graphics::PlanScope::Merge, engine);
 }
 
 } // namespace vn::test

@@ -61,7 +61,7 @@ when a value really changes, and an empty key means "the whole configuration cha
 - **The owner is a cache**: `addItem` records it, an empty owner clears it, the delete paths clean it up, a query skips items no longer on the tree, and results are in
   ascending key order.
 - **The framework registers items too**: `Application::initialize()` registers `general.language` with an empty owner, so no plugin unload takes it away.
-- **Lifetime / threads**: a query returns a borrowed pointer (`raw_ptr`) to a node in the tree, and the node's deletion invalidates it; registration happens during startup / plugin loading,
+- **Lifetime / threads**: a query returns a borrowed pointer (`rptr`) to a node in the tree, and the node's deletion invalidates it; registration happens during startup / plugin loading,
   and afterwards the tree is read only.
 
 ### 2.3 The view layer: `gui::ConfigWindow`

@@ -121,7 +121,7 @@ void SceneObjectInfoPanel::rebuild()
     std::size_t rigid       = 0;
     std::size_t coordinates = 0;
     std::size_t frames      = source.root != nullptr ? 1 : 0; // the root frame is part of the document, not of an object
-    for (const vn::raw_ptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
+    for (const vn::rptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
         if (object == nullptr) {
             continue;
         }
@@ -145,7 +145,7 @@ void SceneObjectInfoPanel::rebuild()
     setField(Field::Frames, frames);
 
     // The selection block: the object the picture selected, never a stale copy of it.
-    const vn::raw_ptr<const vn::robotics::workcell::SceneObject> object = view != nullptr ? view->selectedObject() : nullptr;
+    const vn::rptr<const vn::robotics::workcell::SceneObject> object = view != nullptr ? view->selectedObject() : nullptr;
     if (object == nullptr) {
         return;
     }

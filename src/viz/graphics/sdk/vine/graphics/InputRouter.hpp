@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
 #include "Tool.hpp"
@@ -79,7 +79,7 @@ class VN_GRAPHICS_API InputRouter {
      *
      * @param manipulator Fallback manipulator to call, or null.
      */
-    explicit InputRouter(raw_ptr<CameraManipulator> manipulator) noexcept
+    explicit InputRouter(rptr<CameraManipulator> manipulator) noexcept
       : manipulator_(manipulator)
     {}
 
@@ -88,7 +88,7 @@ class VN_GRAPHICS_API InputRouter {
      *
      * @param manipulator Manipulator to call, or null.
      */
-    void setManipulator(raw_ptr<CameraManipulator> manipulator) noexcept
+    void setManipulator(rptr<CameraManipulator> manipulator) noexcept
     {
         manipulator_ = manipulator;
     }
@@ -97,7 +97,7 @@ class VN_GRAPHICS_API InputRouter {
      *
      * @return The manipulator, or null (see N3).
      */
-    [[nodiscard]] raw_ptr<CameraManipulator> manipulator() const noexcept
+    [[nodiscard]] rptr<CameraManipulator> manipulator() const noexcept
     {
         return manipulator_;
     }
@@ -119,7 +119,7 @@ class VN_GRAPHICS_API InputRouter {
      *         request was not taken - @p tool is null (nothing is active afterwards), or @p context is null (a tool that
      *         could answer nothing is not activated, and an earlier activation is left alone).
      */
-    bool activateTool(raw_ptr<Tool> tool, raw_ptr<ToolContext> context);
+    bool activateTool(rptr<Tool> tool, rptr<ToolContext> context);
 
     /**
      * @brief Deactivates the active tool, cancelling a running gesture first (`Tool::CancelReason::Deactivated`).
@@ -131,7 +131,7 @@ class VN_GRAPHICS_API InputRouter {
     void deactivateTool();
 
     /** @brief Gets the active tool, or null when this view has none (navigation only). */
-    [[nodiscard]] raw_ptr<Tool> tool() const noexcept
+    [[nodiscard]] rptr<Tool> tool() const noexcept
     {
         return tool_;
     }
@@ -235,11 +235,11 @@ class VN_GRAPHICS_API InputRouter {
     [[nodiscard]] bool beyondSlop(double x, double y) const noexcept;
 
     /// The manipulator navigation's presses go to; borrowed, and it may be null (see N3).
-    raw_ptr<CameraManipulator> manipulator_ = nullptr;
+    rptr<CameraManipulator> manipulator_ = nullptr;
     /// The tool this view activated; borrowed, and it outlives its activation (see N2).
-    raw_ptr<Tool> tool_ = nullptr;
+    rptr<Tool> tool_ = nullptr;
     /// The live context the active tool reads; borrowed, valid for the activation (see N7).
-    raw_ptr<ToolContext> context_ = nullptr;
+    rptr<ToolContext> context_ = nullptr;
     /// Who owns each held button, one slot per button: the whole routing state (see ButtonOwner).
     std::array<ButtonOwner, kButtonSlots> buttons_{};
     /// The press that armed the tool's gesture: its pixel is what an abandoned click is replayed from.

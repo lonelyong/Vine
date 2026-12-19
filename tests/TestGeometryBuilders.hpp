@@ -3,10 +3,10 @@
 #include <cstdint>
 #include <utility>
 
+#include <vine/Ptr.hpp>
 #include <vine/Buffer.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Primitive.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 namespace vn::test
 {
@@ -29,7 +29,7 @@ namespace vn::test
  */
 inline void setPrimitiveIndices(vn::graphics::Geometry&                            geometry,
                                 std::size_t                                        index,
-                                vn::intrusive_ptr<const vn::Buffer<std::uint32_t>> indices,
+                                vn::sptr<const vn::Buffer<std::uint32_t>> indices,
                                 std::size_t                                        first_index = 0U,
                                 std::size_t                                        index_count = 0U)
 {

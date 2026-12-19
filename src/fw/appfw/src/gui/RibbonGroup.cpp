@@ -379,7 +379,7 @@ void RibbonGroup::setOptionAction(RibbonAction* item)
     }
 }
 
-raw_ptr<RibbonAction> RibbonGroup::optionAction() const
+rptr<RibbonAction> RibbonGroup::optionAction() const
 {
     return dptr()->option_item;
 }

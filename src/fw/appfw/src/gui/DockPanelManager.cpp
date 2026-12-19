@@ -105,7 +105,7 @@ void DockPanelManager::setWindow(MainWindow* wnd)
     d->dockingMgr->setMainWindow(widget);
 }
 
-raw_ptr<MainWindow> DockPanelManager::window() const
+rptr<MainWindow> DockPanelManager::window() const
 {
     return d->window;
 }
@@ -124,12 +124,12 @@ void DockPanelManager::setCentralWidget(UIElement* widget)
     }
 }
 
-raw_ptr<UIElement> DockPanelManager::centralWidget() const
+rptr<UIElement> DockPanelManager::centralWidget() const
 {
     return d->central;
 }
 
-raw_ptr<UIElement> DockPanelManager::root() const
+rptr<UIElement> DockPanelManager::root() const
 {
     if (!d->rootElement) {
         d->rootElement = std::make_unique<DockRootWidget>(d->dockingMgr->widget());

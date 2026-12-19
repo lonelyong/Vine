@@ -300,7 +300,7 @@ inline ClusteredMesh clusterTriangles(const vn::models::Mesh& mesh, const Cluste
  * @param clustered Reduced geometry.
  * @return The new indexed triangle mesh.
  */
-inline vn::intrusive_ptr<vn::models::TriangleMesh> buildClusteredMesh(const vn::models::Mesh& source, ClusteredMesh clustered)
+inline vn::sptr<vn::models::TriangleMesh> buildClusteredMesh(const vn::models::Mesh& source, ClusteredMesh clustered)
 {
     vn::models::UInt32Array indices;
     indices.reserve(clustered.triangles.size() * 3u);
@@ -308,7 +308,7 @@ inline vn::intrusive_ptr<vn::models::TriangleMesh> buildClusteredMesh(const vn::
         indices.insert(indices.end(), corners.begin(), corners.end());
     }
 
-    auto result = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto result = vn::make_shared<vn::models::TriangleMesh>();
     result->setPositions(std::move(clustered.positions));
     result->setIndices(std::move(indices));
     result->setName(source.name());

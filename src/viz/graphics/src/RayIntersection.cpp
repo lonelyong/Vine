@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/RayIntersection.hpp>
+#include <vine/graphics/RayIntersection.hpp>
 
 #include <algorithm>
 #include <array>
@@ -138,7 +138,7 @@ MeshWalk traverseMesh(const TriangleStream&                    stream,
  * @param visit     Called for every hit (receives it by value, already tagged).
  */
 template <typename Visit>
-void forEachTriangleHit(const Geometry* geometry, const vn::geom::spatial::Rayd& ray, const Mat4d& world, HitPolicy policy, Visit&& visit)
+void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial::Rayd& ray, const Mat4d& world, HitPolicy policy, Visit&& visit)
 {
     if (geometry == nullptr) {
         return;
@@ -159,7 +159,7 @@ void forEachTriangleHit(const Geometry* geometry, const vn::geom::spatial::Rayd&
         const vn::geom::spatial::Bvh<double>* tree = geometry->bvh(index);
         const auto tag = [&](RayIntersectionResult& hit, std::uint32_t instance) {
             hit.primitiveIndex = static_cast<std::uint32_t>(index);
-            hit.geometry       = intrusive_ptr<Geometry>(const_cast<Geometry*>(geometry));
+            hit.geometry       = geometry;
             hit.instanceIndex  = instance;
         };
         if (!primitive->hasInstances()) {
@@ -363,7 +363,7 @@ MeshWalk traverseMesh(const TriangleStream&                    stream,
  * @param best               Closest intersection found so far (in/out).
  */
 void intersectNode(const vn::geom::spatial::Rayd& ray,
-                   const Node*                   node,
+                   const NodePtr&                node,
                    std::uint32_t                 inherited_layers,
                    std::uint32_t                 layer_mask,
                    float                         inherited_opacity,
@@ -382,7 +382,7 @@ void intersectNode(const vn::geom::spatial::Rayd& ray,
         return; // no resolved layer in this subtree can match: skip it whole (see Node::subtreeLayerUnion)
     }
     const std::uint32_t layers = node->layers().value_or(inherited_layers);
-    if (const auto* geometry = obj_cast<Geometry>(node)) {
+    if (const GeometryPtr geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
         // The content selection, taken at the drawn node like the collection walk (see
         // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
         if ((layers & layer_mask) == 0) {
@@ -398,9 +398,9 @@ void intersectNode(const vn::geom::spatial::Rayd& ray,
         });
         return;
     }
-    if (const auto* group = obj_cast<Group>(node)) {
+    if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            intersectNode(ray, child.get(), layers, layer_mask, opacity, best);
+            intersectNode(ray, child, layers, layer_mask, opacity, best);
         }
     }
 }
@@ -415,7 +415,7 @@ void intersectNode(const vn::geom::spatial::Rayd& ray,
  * @param out              Output result list (one entry per geometry that was hit).
  */
 void collectNodeNearest(const vn::geom::spatial::Rayd& ray,
-                        const Node*                   node,
+                        const NodePtr&                node,
                         std::uint32_t                 inherited_layers,
                         std::uint32_t                 layer_mask,
                         float                         inherited_opacity,
@@ -432,7 +432,7 @@ void collectNodeNearest(const vn::geom::spatial::Rayd& ray,
         return;
     }
     const std::uint32_t layers = node->layers().value_or(inherited_layers);
-    if (const auto* geometry = obj_cast<Geometry>(node)) {
+    if (const GeometryPtr geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
         // The content selection, taken at the drawn node like the collection walk (see
         // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
         if ((layers & layer_mask) == 0) {
@@ -450,9 +450,9 @@ void collectNodeNearest(const vn::geom::spatial::Rayd& ray,
         }
         return;
     }
-    if (const auto* group = obj_cast<Group>(node)) {
+    if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            collectNodeNearest(ray, child.get(), layers, layer_mask, opacity, out);
+            collectNodeNearest(ray, child, layers, layer_mask, opacity, out);
         }
     }
 }
@@ -467,7 +467,7 @@ void collectNodeNearest(const vn::geom::spatial::Rayd& ray,
  * @param out              Output result list (multiple entries per geometry possible).
  */
 void collectNodeHits(const vn::geom::spatial::Rayd& ray,
-                     const Node*                   node,
+                     const NodePtr&                node,
                      std::uint32_t                 inherited_layers,
                      std::uint32_t                 layer_mask,
                      float                         inherited_opacity,
@@ -484,7 +484,7 @@ void collectNodeHits(const vn::geom::spatial::Rayd& ray,
         return;
     }
     const std::uint32_t layers = node->layers().value_or(inherited_layers);
-    if (const auto* geometry = obj_cast<Geometry>(node)) {
+    if (const GeometryPtr geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
         // The content selection, taken at the drawn node like the collection walk (see
         // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
         if ((layers & layer_mask) == 0) {
@@ -497,16 +497,16 @@ void collectNodeHits(const vn::geom::spatial::Rayd& ray,
         });
         return;
     }
-    if (const auto* group = obj_cast<Group>(node)) {
+    if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            collectNodeHits(ray, child.get(), layers, layer_mask, opacity, out);
+            collectNodeHits(ray, child, layers, layer_mask, opacity, out);
         }
     }
 }
 
 } // namespace
 
-RayIntersectionResult RayIntersection::intersect(const vn::geom::spatial::Rayd& ray, raw_ptr<Geometry> geometry, const Mat4d& world)
+RayIntersectionResult RayIntersection::intersect(const vn::geom::spatial::Rayd& ray, const sptr<Geometry>& geometry, const Mat4d& world)
 {
     RayIntersectionResult result;
     if (geometry == nullptr) {
@@ -523,7 +523,7 @@ RayIntersectionResult RayIntersection::intersect(const vn::geom::spatial::Rayd& 
     return result;
 }
 
-std::vector<RayIntersectionResult> RayIntersection::intersect(const vn::geom::spatial::Rayd& ray, raw_ptr<Geometry> geometry, const Mat4d& world, Mode mode)
+std::vector<RayIntersectionResult> RayIntersection::intersect(const vn::geom::spatial::Rayd& ray, const sptr<Geometry>& geometry, const Mat4d& world, Mode mode)
 {
     std::vector<RayIntersectionResult> results;
     if (geometry == nullptr) {
@@ -544,7 +544,7 @@ std::vector<RayIntersectionResult> RayIntersection::intersect(const vn::geom::sp
     return results;
 }
 
-RayIntersectionResult RayIntersection::intersectScene(const vn::geom::spatial::Rayd& ray, raw_ptr<Scene> scene, std::uint32_t layer_mask)
+RayIntersectionResult RayIntersection::intersectScene(const vn::geom::spatial::Rayd& ray, rptr<Scene> scene, std::uint32_t layer_mask)
 {
     RayIntersectionResult best;
     if (scene == nullptr) {
@@ -556,13 +556,13 @@ RayIntersectionResult RayIntersection::intersectScene(const vn::geom::spatial::R
     if (!scene->isVisible()) {
         return best;
     }
-    if (const auto root = scene->root(); root != nullptr) {
-        intersectNode(ray, root.get(), kDefaultLayer, layer_mask, scene->opacity(), best);
+    if (const NodePtr root = scene->root(); root != nullptr) {
+        intersectNode(ray, root, kDefaultLayer, layer_mask, scene->opacity(), best);
     }
     return best;
 }
 
-std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::geom::spatial::Rayd& ray, raw_ptr<Scene> scene, Mode mode, std::uint32_t layer_mask)
+std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::geom::spatial::Rayd& ray, rptr<Scene> scene, Mode mode, std::uint32_t layer_mask)
 {
     std::vector<RayIntersectionResult> results;
     if (scene == nullptr) {
@@ -572,12 +572,12 @@ std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::
     if (!scene->isVisible()) {
         return results;
     }
-    if (const auto root = scene->root(); root != nullptr) {
+    if (const NodePtr root = scene->root(); root != nullptr) {
         if (mode == Mode::Nearest) {
-            collectNodeNearest(ray, root.get(), kDefaultLayer, layer_mask, scene->opacity(), results);
+            collectNodeNearest(ray, root, kDefaultLayer, layer_mask, scene->opacity(), results);
         }
         else {
-            collectNodeHits(ray, root.get(), kDefaultLayer, layer_mask, scene->opacity(), results);
+            collectNodeHits(ray, root, kDefaultLayer, layer_mask, scene->opacity(), results);
         }
     }
     std::sort(results.begin(), results.end(), [](const RayIntersectionResult& lhs, const RayIntersectionResult& rhs) { return lhs.distance < rhs.distance; });

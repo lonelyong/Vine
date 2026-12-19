@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "appfw_global.hpp"
 
@@ -7,7 +7,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ConfigCategory.hpp"
 #include "ConfigStandard.hpp"
@@ -47,7 +47,7 @@ class VN_APPFW_API ConfigRegistry {
      * @param name Unique category name.
      * @return The new category (borrowed; owned by the registry), or nullptr if a category with the same name exists.
      */
-    raw_ptr<ConfigCategory> addCategory(String name);
+    rptr<ConfigCategory> addCategory(String name);
 
     /**
      * @brief Returns the category with the given name, creating it if absent.
@@ -58,7 +58,7 @@ class VN_APPFW_API ConfigRegistry {
      * @param name Category name.
      * @return The existing or newly created category (borrowed; owned by the registry).
      */
-    raw_ptr<ConfigCategory> ensureCategory(String name);
+    rptr<ConfigCategory> ensureCategory(String name);
 
     /**
      * @brief Returns the standard category, creating it with its canonical name, label and order when absent.
@@ -71,7 +71,7 @@ class VN_APPFW_API ConfigRegistry {
      * @param id Standard category.
      * @return The standard category (borrowed; owned by the registry); never null.
      */
-    raw_ptr<ConfigCategory> standardCategory(StandardCategory id);
+    rptr<ConfigCategory> standardCategory(StandardCategory id);
 
     /**
      * @brief Returns the standard group inside a standard category, creating it with its canonical name and label
@@ -85,7 +85,7 @@ class VN_APPFW_API ConfigRegistry {
      * @param grp Standard group.
      * @return The standard group (borrowed; owned by the registry); never null.
      */
-    raw_ptr<ConfigGroup> standardGroup(StandardCategory cat, StandardGroup grp);
+    rptr<ConfigGroup> standardGroup(StandardCategory cat, StandardGroup grp);
 
     /**
      * @brief Adds an item under a standard category/group and records its owner.
@@ -105,7 +105,7 @@ class VN_APPFW_API ConfigRegistry {
      * @param plugin_name Plugin name.
      * @return Borrowed views of the plugin's registered items, ordered by key.
      */
-    std::vector<raw_ptr<const ConfigItem>> itemsForPlugin(const String& plugin_name) const;
+    std::vector<rptr<const ConfigItem>> itemsForPlugin(const String& plugin_name) const;
 
     /**
      * @brief Returns the keys of the items whose value is read once at startup (ConfigItem::isRestartRequired()).
@@ -143,14 +143,14 @@ class VN_APPFW_API ConfigRegistry {
      *
      * @return Borrowed views of the categories; the caller must not keep them past the node's removal.
      */
-    std::vector<raw_ptr<ConfigCategory>> categories() const;
+    std::vector<rptr<ConfigCategory>> categories() const;
     /**
      * @brief Looks up a category by name.
      *
      * @param name Category name.
      * @return The category (borrowed), or nullptr if not found.
      */
-    raw_ptr<ConfigCategory> category(const String& name) const;
+    rptr<ConfigCategory> category(const String& name) const;
 
     /**
      * @brief Total number of items (sum over all groups in the tree).
@@ -164,7 +164,7 @@ class VN_APPFW_API ConfigRegistry {
      * @param key Item key.
      * @return The item (borrowed), or nullptr if not found.
      */
-    raw_ptr<const ConfigItem> item(const String& key) const;
+    rptr<const ConfigItem> item(const String& key) const;
     /**
      * @brief Removes the item with the given key across the whole tree.
      *

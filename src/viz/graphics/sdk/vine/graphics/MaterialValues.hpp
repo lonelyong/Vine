@@ -7,10 +7,8 @@
 
 #include <vine/Colorf.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ContentId.hpp"
 #include "DescriptionCache.hpp"
@@ -82,7 +80,7 @@ constexpr std::uint32_t kTextureSlotCount = 5U;
 
 /** @brief One texture slot: the texture (when the slot exists) and how it is READ. */
 struct VN_GRAPHICS_API TextureSlotBinding {
-    intrusive_ptr<Texture> texture;   // The map, or null when the slot is absent.
+    sptr<Texture> texture;   // The map, or null when the slot is absent.
     Sampler                sampler{}; // Filter / wrap / mip state (a value: equal state = one sampler).
 
     /** @brief Compares two bindings (the identity is the map and the read state). */
@@ -137,7 +135,7 @@ struct VN_GRAPHICS_API MaterialParameters {
  * - `values` is the RESOLVED set (an instance answers with its parent's values overlaid), so an asset and an instance
  *   describe themselves the same way and nothing downstream can tell them apart.
  */
-class VN_GRAPHICS_API MaterialDescription final : public RefCounted<MaterialDescription> {
+class VN_GRAPHICS_API MaterialDescription final {
   public:
     /**
      * @brief Constructs a description.
@@ -171,7 +169,7 @@ class VN_GRAPHICS_API MaterialDescription final : public RefCounted<MaterialDesc
     MaterialParameters values_;
 };
 
-using MaterialDescriptionPtr = intrusive_ptr<const MaterialDescription>;
+using MaterialDescriptionPtr = sptr<const MaterialDescription>;
 
 /**
  * @brief One item of `MaterialParameters`, as a bit an instance can override.
@@ -240,7 +238,7 @@ enum class MaterialItem : std::uint32_t
  * - `revision()` is the identity of those values for a cache: an asset counts its own edits, an instance counts
  *   every resolution in which its parent's values changed too (2.11 / R1).
  */
-class VN_GRAPHICS_API MaterialValues : public Object, public RefCounted<MaterialValues> {
+class VN_GRAPHICS_API MaterialValues : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -401,7 +399,7 @@ class VN_GRAPHICS_API MaterialValues : public Object, public RefCounted<Material
      * @param slot The slot to read.
      * @return The texture, or null when that slot is absent.
      */
-    [[nodiscard]] raw_ptr<Texture> texture(TextureSlot slot) const noexcept;
+    [[nodiscard]] rptr<Texture> texture(TextureSlot slot) const noexcept;
 
     /**
      * @brief Gets how one slot is read, after resolution.
@@ -429,6 +427,6 @@ class VN_GRAPHICS_API MaterialValues : public Object, public RefCounted<Material
     mutable detail::DescriptionCache<MaterialDescription> description_;
 };
 
-using MaterialValuesPtr = intrusive_ptr<MaterialValues>;
+using MaterialValuesPtr = sptr<MaterialValues>;
 
 VN_GRAPHICS_NS_END

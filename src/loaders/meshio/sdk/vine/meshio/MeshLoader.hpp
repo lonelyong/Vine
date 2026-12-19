@@ -8,11 +8,11 @@
 #include <set>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/crypto/ByteSequenceFingerprint.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/Model.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/runtime/InMemoryCache.hpp>
@@ -197,7 +197,7 @@ class VN_MESHIO_API MeshLoader {
      *         is not there, IoFailure when it cannot be read, InvalidData when it cannot be parsed, Cancelled when the
      *         caller asked to stop.
      */
-    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Model>> load(const std::filesystem::path& file_path, vn::progress::ProgressRange portion = {});
+    [[nodiscard]] vn::io::Result<vn::sptr<vn::models::Model>> load(const std::filesystem::path& file_path, vn::progress::ProgressRange portion = {});
 
     /**
      * @brief Loads a whole model from a stream, keeping its structure.
@@ -217,7 +217,7 @@ class VN_MESHIO_API MeshLoader {
      * @return The model, or the failure class: IoFailure when the stream breaks, InvalidData when the bytes cannot be
      *         parsed, Cancelled when the caller asked to stop.
      */
-    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Model>> load(std::istream& in, MeshFormat hint = MeshFormat::Unknown, vn::progress::ProgressRange portion = {});
+    [[nodiscard]] vn::io::Result<vn::sptr<vn::models::Model>> load(std::istream& in, MeshFormat hint = MeshFormat::Unknown, vn::progress::ProgressRange portion = {});
 
     /**
      * @brief Loads a mesh model from a file as one flattened mesh.
@@ -240,7 +240,7 @@ class VN_MESHIO_API MeshLoader {
      * @param portion   Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
      * @return The loaded mesh, or the failure class (see the model entry).
      */
-    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Mesh>> loadMerged(const std::filesystem::path& file_path, vn::progress::ProgressRange portion = {});
+    [[nodiscard]] vn::io::Result<vn::sptr<vn::models::Mesh>> loadMerged(const std::filesystem::path& file_path, vn::progress::ProgressRange portion = {});
 
     /**
      * @brief Loads a mesh model from a stream as one flattened mesh.
@@ -253,7 +253,7 @@ class VN_MESHIO_API MeshLoader {
      * @param portion Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
      * @return The loaded mesh, or the failure class (see the model entry).
      */
-    [[nodiscard]] vn::io::Result<vn::intrusive_ptr<vn::models::Mesh>> loadMerged(std::istream& in, MeshFormat hint = MeshFormat::Unknown, vn::progress::ProgressRange portion = {});
+    [[nodiscard]] vn::io::Result<vn::sptr<vn::models::Mesh>> loadMerged(std::istream& in, MeshFormat hint = MeshFormat::Unknown, vn::progress::ProgressRange portion = {});
 
   private:
     /**
@@ -264,7 +264,7 @@ class VN_MESHIO_API MeshLoader {
      * @param portion Where the parse and build report on the caller's scale, consumed by the call.
      * @return The model, or the failure class.
      */
-    vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadBytes(std::vector<unsigned char>& bytes, MeshFormat hint, vn::progress::ProgressRange portion);
+    vn::io::Result<vn::sptr<vn::models::Model>> loadBytes(std::vector<unsigned char>& bytes, MeshFormat hint, vn::progress::ProgressRange portion);
 
     /**
      * @brief Parses a flattened mesh out of bytes already in memory, sharing the cache with the path entry.
@@ -274,7 +274,7 @@ class VN_MESHIO_API MeshLoader {
      * @param portion Where the parse and build report on the caller's scale, consumed by the call.
      * @return The loaded mesh, or the failure class.
      */
-    vn::io::Result<vn::intrusive_ptr<vn::models::Mesh>> loadMergedBytes(std::vector<unsigned char>& bytes, MeshFormat hint, vn::progress::ProgressRange portion);
+    vn::io::Result<vn::sptr<vn::models::Mesh>> loadMergedBytes(std::vector<unsigned char>& bytes, MeshFormat hint, vn::progress::ProgressRange portion);
 
     /**
      * @brief Caches a built model under its content fingerprint and hands it to the caller.
@@ -283,12 +283,12 @@ class VN_MESHIO_API MeshLoader {
      * @param model The model to cache; it is returned unchanged.
      * @return The model the caller receives.
      */
-    vn::intrusive_ptr<vn::models::Model> cacheModel(const vn::crypto::ByteSequenceFingerprint& fingerprint, vn::intrusive_ptr<vn::models::Model> model);
+    vn::sptr<vn::models::Model> cacheModel(const vn::crypto::ByteSequenceFingerprint& fingerprint, vn::sptr<vn::models::Model> model);
 
     /** @brief What the cache holds for one file: whichever of the two results has been built from it. */
     struct Cached {
-        vn::intrusive_ptr<vn::models::Mesh> merged; // The flattened result, once loadMerged() built it.
-        vn::intrusive_ptr<vn::models::Model> model;  // The structured result, once load() built it.
+        vn::sptr<vn::models::Mesh> merged; // The flattened result, once loadMerged() built it.
+        vn::sptr<vn::models::Model> model;  // The structured result, once load() built it.
     };
 
     Options                                                                 options_;

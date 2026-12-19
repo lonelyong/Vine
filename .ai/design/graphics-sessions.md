@@ -172,7 +172,7 @@ recording path); what the wiring decides is "who may build and who copies".
 virtual RenderFrameExecutor* createFrameDriver();                 // default: return &executor(); (one session per device)
 virtual void                 releaseFrameDriver(RenderFrameExecutor& session);  // default: no-op
 // RenderFrameExecutor (one new optional entry point, not a requirement)
-virtual void setDefaultContentProgram(intrusive_ptr<const ShaderProgram> program);  // default: no-op
+virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // default: no-op
 ```
 
 - **The default implementation is "one session"**: `createFrameDriver()` returns `&executor()` by default, so **a backend and every case change not one line**; only a backend
@@ -376,7 +376,7 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 | Interface | Contract | Notes |
 |---|---|---|
 | `executeFrame` / `prepareFrame` / `frameReport` | **per session**: one session's thread at a time; **different sessions may run concurrently** | the contract text is rewritten (F10) |
-| `void setDefaultContentProgram(intrusive_ptr<const ShaderProgram>)` | what this session's missing content is shaded with; no-op by default; `Device` overrides it and forwards to the device's own session | moved here from `RenderDevice` |
+| `void setDefaultContentProgram(sptr<const ShaderProgram>)` | what this session's missing content is shaded with; no-op by default; `Device` overrides it and forwards to the device's own session | moved here from `RenderDevice` |
 
 ### 4.3 `gfx_backend_vk` (internal)
 

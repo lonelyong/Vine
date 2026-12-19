@@ -125,9 +125,9 @@ struct StreamUsage<std::uint32_t> {
  * @param why      Receives the reason when no view is served, or null to ignore.
  * @return true when the view was assigned.
  */
-[[nodiscard]] bool bindUploadedTexture(ContentImages&               images,
-                                       const vn::graphics::Texture& texture,
-                                       const VkCommandBuffer        commands,
+[[nodiscard]] bool bindUploadedTexture(ContentImages&                         images,
+                                       const vn::sptr<const vn::graphics::Texture>& texture,
+                                       const VkCommandBuffer                      commands,
                                        const ContentImages::BatchId batch,
                                        FrameHead::SlotBinding&      binding,
                                        ContentCaches::FrameBuilds&  builds,
@@ -479,7 +479,7 @@ struct ContentCaches::Impl {
      * @return The shared upload, or null when there are no bytes or the bytes could not be uploaded.
      */
     template <typename T>
-    [[nodiscard]] std::shared_ptr<const StreamEntry> ensureStream(const vn::intrusive_ptr<const vn::Buffer<T>>& source)
+    [[nodiscard]] std::shared_ptr<const StreamEntry> ensureStream(const vn::sptr<const vn::Buffer<T>>& source)
     {
         if (source == nullptr) {
             return nullptr;
@@ -503,7 +503,7 @@ struct ContentCaches::Impl {
         // THE ENTRY IS PUBLISHED EVEN WHEN THE UPLOAD FAILS: remembering the refusal is what makes the next frame pay
         // nothing, and `failed` is what keeps it from being handed to a reader.
         auto entry          = std::make_shared<StreamEntry>();
-        entry->source       = source->weakRef();
+        entry->source       = vn::wptr<const vn::Buffer<T>>(source);
         entry->source_address = source.get();
         entry->revision     = key.revision;
         if (!upload(bytes, StreamUsage<T>::value, entry->buffer, entry->memory)) {
@@ -857,12 +857,12 @@ struct ContentCaches::Impl {
      *   would answer the textured variant with the untextured compile - the exact silence the engine's
      *   `#pragma import_defines` line exists to prevent.
      *
-     * @param description The program's text as a value (not null; the entry only NAMES it, see `ProgramEntry`).
+     * @param description The program's text as a value (the entry only NAMES it, see `ProgramEntry`).
      * @param variant     The defines the text is compiled under.
      * @param why         Receives the first failure's reason.
      * @return The entry, or null when the program could not be compiled.
      */
-    [[nodiscard]] ProgramEntry* ensureProgram(const vn::graphics::ShaderProgramDescription* description, const ProgramVariant& variant, vn::String& why)
+    [[nodiscard]] ProgramEntry* ensureProgram(const vn::graphics::ShaderProgramDescriptionPtr& description, const ProgramVariant& variant, vn::String& why)
     {
         const ProgramKey key{ description->ref(), variant.bits() };
         const auto       found = programs.find(key);
@@ -871,12 +871,12 @@ struct ContentCaches::Impl {
             // that built it lived at - there is nothing left to compare, because a generation-checked id never names a
             // later occupant of its slot. The row's lease is re-stated for the live value, so the frame-end sweep does
             // not end a row this frame just used when the host re-described one identity (a revision set back).
-            found->second.source = description->weakRef();
+            found->second.source = description;
             return found->second.failed ? nullptr : &found->second;
         }
 
         ProgramEntry entry;
-        entry.source = description->weakRef();
+        entry.source = description;
 
         const std::vector<std::string> defines = variant.defines();
         for (const vn::graphics::ShaderStage& stage : description->stages()) {
@@ -958,11 +958,11 @@ struct ContentCaches::Impl {
      * @return The entry this frame names (the cache's, or this frame's temporary copy), or null when a stream could not
      *         be uploaded.
      */
-    [[nodiscard]] GeometryEntry* ensureGeometry(const vn::graphics::GeometryDescription& description, FrameBuilds& builds, vn::String& why)
+    [[nodiscard]] GeometryEntry* ensureGeometry(const vn::graphics::GeometryDescriptionPtr& description, FrameBuilds& builds, vn::String& why)
     {
         // ONE IDENTITY FOR THE WHOLE CALL (`ref()`): the frame's memo, the residence table and this cache's table are
         // asked the same key, so no two of them can disagree about which value is being resolved (`G1`).
-        const vn::graphics::ContentRef ref = description.ref();
+        const vn::graphics::ContentRef ref = description->ref();
         if (GeometryEntry* const known = builds.entryOf(ref)) {
             return known;
         }
@@ -975,7 +975,7 @@ struct ContentCaches::Impl {
                 // this value's row, whatever address the value that built it lived at. The lease is re-stated for the
                 // live value, so the frame-end sweep does not end a row this frame just used when a host re-described
                 // one identity (a revision set back).
-                found->second->source = description.weakRef();
+                found->second->source = description;
                 // A RESIDENT ENTRY IS DRAWN AS IT STANDS, unless it is not this description's row: a binding that
                 // stopped naming the upload of the bytes it reads (a byte edit, an announced release, a segment that
                 // filled), or a SHAPE the row was not built for. One comparison per binding, nothing allocated, so a
@@ -1048,10 +1048,10 @@ struct ContentCaches::Impl {
      * @param description The shape the frame names.
      * @return true when every binding names the bytes this description reads right now.
      */
-    [[nodiscard]] static bool bindingsCurrent(const GeometryEntry& entry, const vn::graphics::GeometryDescription& description) noexcept
+    [[nodiscard]] static bool bindingsCurrent(const GeometryEntry& entry, const vn::graphics::GeometryDescriptionPtr& description) noexcept
     {
         std::size_t slot = 0;
-        for (const vn::graphics::GeometryChannel& channel : description.channels()) {
+        for (const vn::graphics::GeometryChannel& channel : description->channels()) {
             if (channel.channel.empty()) {
                 continue; // an empty channel has no slot (see shapedFor) and feeds nothing
             }
@@ -1063,7 +1063,7 @@ struct ContentCaches::Impl {
                 return false;
             }
         }
-        const std::span<const vn::graphics::Primitive> primitives = description.primitives();
+        const std::span<const vn::graphics::Primitive> primitives = description->primitives();
         if (slot != entry.streams.size() || primitives.size() != entry.indices.size()) {
             return false; // the same bounds, counted on the other side
         }
@@ -1103,7 +1103,7 @@ struct ContentCaches::Impl {
      * @return The entry this frame may use, or null when a stream could not be resolved (the slot is then a shaped,
      *         failed entry so the refusal is remembered rather than paid again).
      */
-    GeometryEntry* republish(std::shared_ptr<GeometryEntry>& slot, const vn::graphics::GeometryDescription& description, vn::String& why)
+    GeometryEntry* republish(std::shared_ptr<GeometryEntry>& slot, const vn::graphics::GeometryDescriptionPtr& description, vn::String& why)
     {
         auto replacement = std::make_shared<GeometryEntry>(shapedFor(description));
         if (!fillStreams(*replacement, description, why)) {
@@ -1120,18 +1120,18 @@ struct ContentCaches::Impl {
      * @param description The geometry's shape.
      * @return The entry with every stream still missing (a null buffer) and its source leased.
      */
-    [[nodiscard]] static GeometryEntry shapedFor(const vn::graphics::GeometryDescription& description)
+    [[nodiscard]] static GeometryEntry shapedFor(const vn::graphics::GeometryDescriptionPtr& description)
     {
         GeometryEntry fresh;
-        fresh.source = description.weakRef();
+        fresh.source = description;
         // One slot per NON-EMPTY channel, in channel order: that is the vertex-input binding order the pipeline
         // states, so a hole and its binding stay aligned.
-        for (const vn::graphics::GeometryChannel& channel : description.channels()) {
+        for (const vn::graphics::GeometryChannel& channel : description->channels()) {
             if (!channel.channel.empty()) {
                 fresh.streams.emplace_back();
             }
         }
-        fresh.indices.resize(description.primitives().size());
+        fresh.indices.resize(description->primitives().size());
         return fresh;
     }
 
@@ -1158,11 +1158,11 @@ struct ContentCaches::Impl {
      * @param why         Receives the first failure's reason.
      * @return true when every named binding is resolved.
      */
-    [[nodiscard]] bool fillStreams(GeometryEntry& entry, const vn::graphics::GeometryDescription& description, vn::String& why)
+    [[nodiscard]] bool fillStreams(GeometryEntry& entry, const vn::graphics::GeometryDescriptionPtr& description, vn::String& why)
     {
         std::size_t   slot     = 0;
         std::uint32_t smallest = std::numeric_limits<std::uint32_t>::max();
-        for (const vn::graphics::GeometryChannel& channel : description.channels()) {
+        for (const vn::graphics::GeometryChannel& channel : description->channels()) {
             if (channel.channel.empty()) {
                 continue; // an empty channel has no slot (see shapedFor) and feeds nothing
             }
@@ -1192,7 +1192,7 @@ struct ContentCaches::Impl {
         }
         entry.vertex_count = smallest == std::numeric_limits<std::uint32_t>::max() ? 0U : smallest;
 
-        const std::span<const vn::graphics::Primitive> primitives = description.primitives();
+        const std::span<const vn::graphics::Primitive> primitives = description->primitives();
         for (std::size_t index = 0; index < primitives.size(); ++index) {
             IndexBinding&                         binding = entry.indices[index];
             const vn::BufferSlice<std::uint32_t>& slice   = primitives[index].indices;
@@ -1231,7 +1231,7 @@ struct ContentCaches::Impl {
      * @param description The geometry's shape (what the replacement is shaped for).
      * @return Always null, so a caller can write `return failGeometry(...)` with its `why` still populated.
      */
-    GeometryEntry* failGeometry(std::shared_ptr<GeometryEntry>& slot, const vn::graphics::GeometryDescription& description)
+    GeometryEntry* failGeometry(std::shared_ptr<GeometryEntry>& slot, const vn::graphics::GeometryDescriptionPtr& description)
     {
         auto broken    = std::make_shared<GeometryEntry>(shapedFor(description));
         broken->failed = true;
@@ -1497,7 +1497,7 @@ struct ContentCaches::Impl {
      */
     [[nodiscard]] std::shared_ptr<PipelineHandle> ensureContentPipeline(const ProgramEntry&                          program,
                                                                         const vn::graphics::ContentRef&              identity,
-                                                                        const vn::graphics::GeometryDescription&     geometry,
+                                                                        const vn::graphics::GeometryDescriptionPtr&  geometry,
                                                                         const ProgramVariant&                        variant,
                                                                         bool                                         instanced,
                                                                         const vn::graphics::RenderPassCompatibility& compatibility,
@@ -1511,7 +1511,7 @@ struct ContentCaches::Impl {
         key.identity.variant       = variant.bits();
         key.identity.compatibility = compatibility;
         key.identity.topology      = topology;
-        for (const vn::graphics::GeometryChannel& channel : geometry.channels()) {
+        for (const vn::graphics::GeometryChannel& channel : geometry->channels()) {
             if (channel.channel.empty()) {
                 continue;
             }
@@ -1642,7 +1642,7 @@ struct ContentCaches::Impl {
      */
     [[nodiscard]] bool planCommand(const vn::graphics::DrawItem&                  command,
                                    const vn::graphics::PassDraw&                       pass,
-                                   const vn::graphics::ShaderProgramDescription*       default_program,
+                                   const vn::graphics::ShaderProgramDescriptionPtr&     default_program,
                                    const vn::graphics::RenderPassCompatibility& compatibility,
                                    FrameHead::DrawPlan&                                plan,
                                    ContentRefusal&                                     refusal,
@@ -1660,9 +1660,10 @@ struct ContentCaches::Impl {
         if (pass.selection == vn::graphics::PassSelection::Opaque && command.isTransparent()) {
             return false;
         }
-        const vn::graphics::ShaderProgramDescriptionPtr program =
+        const vn::graphics::ShaderProgramDescriptionPtr stated_program =
             pass.program_override_description != nullptr ? pass.program_override_description : command.programDescription();
-        const vn::graphics::ShaderProgramDescription* program_description = program != nullptr ? program.get() : default_program;
+        const vn::graphics::ShaderProgramDescriptionPtr program_description =
+            stated_program != nullptr ? stated_program : default_program;
         if (program_description == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                            contentRefusalCode(ContentRefusalCause::NoProgram),
@@ -1704,7 +1705,7 @@ struct ContentCaches::Impl {
                            build_why.empty() ? vn::String(u8"vk: the content program could not be compiled") : std::move(build_why));
             return false;
         }
-        GeometryEntry* const streams = ensureGeometry(*geometry, builds, build_why);
+        GeometryEntry* const streams = ensureGeometry(geometry, builds, build_why);
         if (streams == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                            contentRefusalCode(ContentRefusalCause::GeometryRefused),
@@ -1736,7 +1737,7 @@ struct ContentCaches::Impl {
         vn::String                            pipeline_why;
         PipelineFailure                       pipeline_failure{ PipelineFailure::DriverRefused }; // written on every failure (see buildPipeline)
         const std::shared_ptr<PipelineHandle> pipeline_handle =
-            ensureContentPipeline(*compiled, program_identity, *geometry, variant, instanced, compatibility, plan.resolved.topology, pipeline_why, pipeline_failure);
+            ensureContentPipeline(*compiled, program_identity, geometry, variant, instanced, compatibility, plan.resolved.topology, pipeline_why, pipeline_failure);
         if (pipeline_handle == nullptr) {
             // A PROGRAM THAT RESOLVED NO MODULE FOR A STAGE IS NOT A PIPELINE THE DRIVER REFUSED (review 19 Z16): the two
             // codes send a host to different places - the program's stage list, or the state the draw resolves to - so the
@@ -1807,14 +1808,14 @@ struct ContentCaches::Impl {
         }
 
         vn::String                build_why;
-        ProgramEntry* const       fragment = ensureProgram(fragment_description.get(), ProgramVariant{}, build_why);
+        ProgramEntry* const       fragment = ensureProgram(fragment_description, ProgramVariant{}, build_why);
         if (fragment == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                            contentRefusalCode(ContentRefusalCause::FullscreenProgramRefused),
                            build_why.empty() ? vn::String(u8"vk: the full-screen fragment program could not be compiled") : std::move(build_why));
             return false;
         }
-        ProgramEntry* const vertex = ensureProgram(fullscreen_vertex.get(), ProgramVariant{}, build_why);
+        ProgramEntry* const vertex = ensureProgram(fullscreen_vertex, ProgramVariant{}, build_why);
         if (vertex == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                            contentRefusalCode(ContentRefusalCause::FullscreenProgramRefused),
@@ -2257,7 +2258,7 @@ bool ContentCaches::create(const VolkDeviceTable&     table,
     }
 
     // The engine's full-screen vertex stage: the interface every full-screen fragment stage is written against.
-    const vn::intrusive_ptr<vn::graphics::ShaderProgram> fullscreen = vn::graphics::fullscreenVertexProgram();
+    const vn::sptr<vn::graphics::ShaderProgram> fullscreen = vn::graphics::fullscreenVertexProgram();
     impl->fullscreen_vertex = fullscreen != nullptr ? fullscreen->description() : vn::graphics::ShaderProgramDescriptionPtr{};
     return impl->fullscreen_vertex != nullptr;
 }
@@ -2318,7 +2319,7 @@ VkPipelineLayout ContentCaches::fullscreenPipelineLayout() const noexcept
 
 bool ContentCaches::planCommand(const vn::graphics::DrawItem&                  command,
                                   const vn::graphics::PassDraw&                       pass,
-                                  const vn::graphics::ShaderProgramDescription*       default_program,
+                                  const vn::graphics::ShaderProgramDescriptionPtr&     default_program,
                                   const vn::graphics::RenderPassCompatibility& compatibility,
                                   FrameHead::DrawPlan&                                plan,
                                   ContentRefusal&                                     refusal,
@@ -2492,7 +2493,7 @@ void ContentCaches::setLineWidthLimit(const float max_line_width) noexcept
     impl->max_line_width = max_line_width >= 1.0F ? max_line_width : 1.0F;
 }
 
-std::size_t ContentCaches::releaseGeometry(const vn::graphics::GeometryDescription* description)
+std::size_t ContentCaches::releaseGeometry(const vn::graphics::GeometryDescriptionPtr& description)
 {
     const Lock held = lock();
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr || description == nullptr) {
@@ -2535,7 +2536,7 @@ std::size_t ContentCaches::releaseGeometry(const vn::graphics::GeometryDescripti
     return 1;
 }
 
-std::size_t ContentCaches::releaseProgram(const vn::graphics::ShaderProgramDescription* description)
+std::size_t ContentCaches::releaseProgram(const vn::graphics::ShaderProgramDescriptionPtr& description)
 {
     const Lock held = lock();
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr || description == nullptr) {
@@ -2560,7 +2561,7 @@ std::size_t ContentCaches::releaseStreams(const void* buffer)
     return dropped;
 }
 
-void ContentCaches::resolveTextures(const vn::graphics::MaterialDescription* const material,
+void ContentCaches::resolveTextures(const vn::graphics::MaterialDescriptionPtr& material,
                                     const VkCommandBuffer                          commands,
                                     FrameHead&                                     head,
                                     FrameHead::DrawPlan&                           plan,
@@ -2638,7 +2639,7 @@ void ContentCaches::resolveTextures(const vn::graphics::MaterialDescription* con
             continue; // absent until its faces are filled
         }
         vn::String upload_why;
-        if (!bindUploadedTexture(impl->images, *named.texture, commands, batch, binding, builds, tally, &upload_why)) {
+        if (!bindUploadedTexture(impl->images, named.texture, commands, batch, binding, builds, tally, &upload_why)) {
             refuse_slot(upload_why.empty() ? vn::String(u8"vk: a material texture could not be uploaded") : std::move(upload_why));
             continue;
         }
@@ -2679,7 +2680,7 @@ void ContentCaches::resolveImports(std::span<const vn::graphics::ImageSource> in
         // texture with no pixels has nothing to upload.
         if (input.texture->isComplete() && commands != VK_NULL_HANDLE) {
             vn::String upload_why;
-            if (bindUploadedTexture(impl->images, *input.texture, commands, batch, binding, builds, tally, &upload_why)) {
+            if (bindUploadedTexture(impl->images, input.texture, commands, batch, binding, builds, tally, &upload_why)) {
                 if (input.sampler.has_value()) {
                     applySlotSampler(impl->images, *input.sampler, binding, refusal);
                 }

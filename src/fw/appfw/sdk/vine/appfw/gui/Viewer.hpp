@@ -1,8 +1,7 @@
 #pragma once
 #include <vine/appfw/appfw_global.hpp>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/appfw/gui/ViewerOptions.hpp>
 #include <vine/graphics/ShadingMode.hpp>
@@ -53,15 +52,15 @@ class VN_APPFW_API Viewer {
      * chain and declares it (takeArea), while a host that configures it before the attach builds it through
      * setRecipe. Nothing is built until there is an area to draw into.
      *
-     * @param engine  Engine the chain is built on and registered with (borrowed).
-     * @param surface The area whose picture this viewer builds (borrowed).
+     * @param engine  Engine the chain is built on and registered with.
+     * @param surface The area whose picture this viewer builds.
      * @param view    The view that draws the area; null leaves the viewer with no view.
      * @param initial The request stated at construction (the defaults when omitted).
      */
-    Viewer(raw_ptr<vn::graphics::RenderEngine> engine,
-           raw_ptr<vn::graphics::RenderArea>   surface,
-           intrusive_ptr<vn::graphics::SceneView> view,
-           const ViewerOptions&                initial = ViewerOptions{});
+    Viewer(const sptr<vn::graphics::RenderEngine>& engine,
+           const sptr<vn::graphics::RenderArea>&   surface,
+           sptr<vn::graphics::SceneView>           view,
+           const ViewerOptions&                    initial = ViewerOptions{});
 
     /**
      * @brief Destroys the viewer.
@@ -136,14 +135,15 @@ class VN_APPFW_API Viewer {
      * @param view View to give back (the one this viewer draws with).
      * @return true when @p view was this viewer's view.
      */
-    bool release(raw_ptr<vn::graphics::SceneView> view);
+    bool release(const sptr<vn::graphics::SceneView>& view);
 
     /**
      * @brief Gets the view that draws this area, or null when the viewer has none.
      *
-     * @return The view this viewer builds for and declares.
+     * @return The view this viewer builds for and declares (shared with this viewer), or an empty handle when it has
+     *         none.
      */
-    [[nodiscard]] raw_ptr<vn::graphics::SceneView> view() const;
+    [[nodiscard]] sptr<vn::graphics::SceneView> view() const;
 
     /**
      * @brief Whether this viewer is the area's presenter: the area shows its view and no pass a host declared.

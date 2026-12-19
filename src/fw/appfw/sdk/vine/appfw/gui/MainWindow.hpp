@@ -1,8 +1,8 @@
-﻿#pragma once
+#pragma once
 
 #include <vector>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Gui.hpp"
 #include "Window.hpp"
@@ -35,9 +35,9 @@ class VN_APPFW_API MainWindow : public Window {
     static MainWindow* current();
 
   public:
-    raw_ptr<RibbonBar>        ribbonBar() const;
-    raw_ptr<StatusBar>        statusBar() const;
-    raw_ptr<DockPanelManager> dockPanelManager() const;
+    rptr<RibbonBar>        ribbonBar() const;
+    rptr<StatusBar>        statusBar() const;
+    rptr<DockPanelManager> dockPanelManager() const;
 
     /**
      * @brief Returns the document host this window presents its documents in, or nullptr before one has installed.
@@ -57,7 +57,7 @@ class VN_APPFW_API MainWindow : public Window {
      *         leaves the shell's own central content alone until the first document is presented
      *         (`CentralDocumentHost` contract 2).
      */
-    raw_ptr<CentralDocumentHost> centralDocumentHost() const;
+    rptr<CentralDocumentHost> centralDocumentHost() const;
 
     /**
      * @brief Installs the Backstage the application button opens and takes ownership of it.

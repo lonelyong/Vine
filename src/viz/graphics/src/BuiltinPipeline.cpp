@@ -1,4 +1,4 @@
-﻿#include "BuiltinPipelineBuilder.hpp"
+#include "BuiltinPipelineBuilder.hpp"
 
 #include <vector>
 
@@ -40,7 +40,7 @@ namespace
  * @param options The declaration (see BackgroundOptions).
  * @return The scene the background pass draws (a Backdrop).
  */
-intrusive_ptr<Scene> makeBackgroundScene(const BackgroundOptions& options);
+sptr<Scene> makeBackgroundScene(const BackgroundOptions& options);
 
 /**
  * @brief The background's SCENE: the sky box the pass draws, plus the material its geometry samples.
@@ -54,7 +54,7 @@ intrusive_ptr<Scene> makeBackgroundScene(const BackgroundOptions& options);
  */
 class Backdrop final : public Scene {
   public:
-    explicit Backdrop(intrusive_ptr<Material> material)
+    explicit Backdrop(sptr<Material> material)
       : material_(std::move(material))
     {}
 
@@ -66,7 +66,7 @@ class Backdrop final : public Scene {
      *
      * @param map Environment to sample, or null to clear the slot.
      */
-    void setEnvironment(intrusive_ptr<CubeMap> map)
+    void setEnvironment(sptr<CubeMap> map)
     {
         if (map != nullptr) {
             material_->setTexture(vn::graphics::TextureSlot::BaseColor, std::move(map));
@@ -77,7 +77,7 @@ class Backdrop final : public Scene {
     }
 
   private:
-    intrusive_ptr<Material> material_;
+    sptr<Material> material_;
 };
 
 /**
@@ -117,12 +117,12 @@ struct ShadowCasterCount {
 
 } // namespace
 
-BuiltinPipelineBuilder::BuiltinPipelineBuilder(raw_ptr<RenderEngine> engine, const void* owner)
+BuiltinPipelineBuilder::BuiltinPipelineBuilder(const sptr<RenderEngine>& engine, const void* owner)
   : engine_(engine)
   , owner_(owner)
 {}
 
-intrusive_ptr<PassChain> BuiltinPipelineBuilder::build(const BuiltinPipelineDesc& request)
+sptr<PassChain> BuiltinPipelineBuilder::build(const BuiltinPipelineDesc& request)
 {
     if (engine_ == nullptr) {
         return nullptr;
@@ -131,7 +131,7 @@ intrusive_ptr<PassChain> BuiltinPipelineBuilder::build(const BuiltinPipelineDesc
     // The chain IS its registration: each pass is filed with it as owner, so a build that stops half way (or a host
     // that drops the handle) takes its passes back out of the frame. The handles are leases; the engine may die
     // first and the chain then answers "gone" instead of reaching into freed memory.
-    auto pipeline = make_intrusive<PassChain>(engine_->passes(), engine_->diagnostics(), owner_);
+    auto pipeline = vn::make_shared<PassChain>(engine_->passes(engine_), engine_->diagnostics(engine_), owner_);
     // THE BACKGROUND'S CONTENT IS BUILT BEFORE THE ROWS: the pass it is drawn by references it and the live map switch
     // writes into its material, so the chain takes both in hand here - once, rather than from inside a recipe (see
     // BuiltinPipelineDesc::background). It is a SCENE OF ITS OWN on purpose: content would be re-programmed by the
@@ -177,7 +177,7 @@ namespace
  * @param options The declaration (see BackgroundOptions).
  * @return The scene the background pass draws.
  */
-intrusive_ptr<Scene> makeBackgroundScene(const BackgroundOptions& options)
+sptr<Scene> makeBackgroundScene(const BackgroundOptions& options)
 {
     const vn::geom::spatial::Triangulationf box = vn::geom::spatial::tessellateSolid(vn::geom::spatial::BoxSolidf{ 1.0F, 1.0F, 1.0F });
 
@@ -196,7 +196,7 @@ intrusive_ptr<Scene> makeBackgroundScene(const BackgroundOptions& options)
         }
     }
 
-    auto geometry = make_intrusive<Geometry>();
+    auto geometry = vn::make_shared<Geometry>();
     geometry->setName(u8"skybox");
     geometry->setPositions(packAttribute(box.positions));
     geometry->setNormals(packAttribute(box.normals));
@@ -207,7 +207,7 @@ intrusive_ptr<Scene> makeBackgroundScene(const BackgroundOptions& options)
     // and draw the vertices as triangles across face boundaries, which smears the map across the box.
     geometry->setPrimitive(0U, std::move(draw));
 
-    auto material = make_intrusive<Material>();
+    auto material = vn::make_shared<Material>();
     // The sky program samples the map and multiplies nothing, so the map IS the colour; white is stated so the slot
     // says what it means rather than relying on a material default nobody reads.
     material->setBaseColor(vn::Colorf::kWhite);
@@ -218,7 +218,7 @@ intrusive_ptr<Scene> makeBackgroundScene(const BackgroundOptions& options)
     // THE STATE IS CONTENT's here, not the pass': `PassRenderState::depth` is a POLICY for content that authored none
     // (see StateResolution.hpp), so a sky that let the pass decide would inherit the pass' test/write/compare and
     // write the far plane over the whole rectangle.
-    auto root = make_intrusive<StateNode>();
+    auto root = vn::make_shared<StateNode>();
     root->setName(u8"skybox_root");
     const RenderState state = skyboxRenderState();
     // The two items skyboxRenderState() is made of; an item added there has to be applied here too (the pair is the
@@ -231,7 +231,7 @@ intrusive_ptr<Scene> makeBackgroundScene(const BackgroundOptions& options)
     }
     root->addChild(geometry);
 
-    auto scene = make_intrusive<Backdrop>(std::move(material));
+    auto scene = vn::make_shared<Backdrop>(std::move(material));
     scene->setName(u8"skybox");
     scene->setRoot(root);
     return scene;
@@ -250,7 +250,7 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
     // An axis gizmo, mirroring the source camera. Re-anchored through
     // PassChain::resize.
     if (request.gizmo.source_camera != nullptr) {
-        auto gizmo = make_intrusive<AxisGizmo>();
+        auto gizmo = vn::make_shared<AxisGizmo>();
         gizmo->setSourceCamera(request.gizmo.source_camera);
         gizmo->setPixelRatio(request.gizmo.pixel_ratio);
         if (request.gizmo.box_size > 0) {
@@ -271,8 +271,8 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         desc.name          = u8"axis_gizmo";
         desc.stage         = PassStage::Overlay;
         desc.order         = overlay_base + request.gizmo.order;
-        desc.camera        = intrusive_ptr<Camera>(gizmo->camera());
-        desc.content       = intrusive_ptr<Scene>(gizmo->content());
+        desc.camera        = gizmo->camera();
+        desc.content       = gizmo->content();
         desc.viewport      = gizmo->boxViewport();
         // A HUD OWNS THE DEPTH INSIDE ITS BOX: the pass keeps the colour it is drawn over and resets only the depth in
         // its rectangle, then tests and writes - so the marker's arrows occlude each other like the solids they are,
@@ -297,7 +297,7 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
     // render-loop rate and needs no source camera, so it is opt-in through
     // FpsOverlayOptions::enabled.
     if (request.fps.enabled) {
-        auto fps = make_intrusive<FpsOverlay>();
+        auto fps = vn::make_shared<FpsOverlay>();
         fps->setPixelRatio(request.fps.pixel_ratio);
         fps->setSize(request.fps.width_px, request.fps.height_px);
 
@@ -305,8 +305,8 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
         desc.name          = u8"fps_overlay";
         desc.stage         = PassStage::Overlay;
         desc.order         = overlay_base + request.fps.order;
-        desc.camera        = intrusive_ptr<Camera>(fps->camera());
-        desc.content       = intrusive_ptr<Scene>(fps->content());
+        desc.camera        = fps->camera();
+        desc.content       = fps->content();
         desc.viewport      = fps->boxViewport();
         desc.attachments   = AttachmentPolicy::drawOver();
         desc.state.depth   = DepthPolicy::Disabled;
@@ -507,7 +507,7 @@ namespace
  * @return A strong handle to the light that casts the shadow, or null when the content asks for none or the picture
  *         shows none: the shadow map states whose it is (RenderTarget::setShadowOf) and therefore holds it.
  */
-intrusive_ptr<const Light> shadowCaster(const BuiltinPipelineDesc& request)
+sptr<const Light> shadowCaster(const BuiltinPipelineDesc& request)
 {
     if (!request.shadows || request.content == nullptr) {
         return nullptr;
@@ -529,14 +529,14 @@ intrusive_ptr<const Light> shadowCaster(const BuiltinPipelineDesc& request)
 
 } // namespace
 
-intrusive_ptr<RenderTarget>
-BuiltinPipelineBuilder::buildShadowPass(PassChain& pipeline, const intrusive_ptr<const Light>& shadow_light_owner, const BuiltinPipelineDesc& request)
+sptr<RenderTarget>
+BuiltinPipelineBuilder::buildShadowPass(PassChain& pipeline, const sptr<const Light>& shadow_light_owner, const BuiltinPipelineDesc& request)
 {
     // The map keeps the light it belongs to alive (RenderTarget::setShadowOf): a retained target can
     // outlive the scene that built it, and a consumer reads the light through the map.
     const Light& shadow_light = *shadow_light_owner;
     const int    resolution   = static_cast<int>(shadow_light.shadowSettings().resolution);
-    auto         shadow_map   = make_intrusive<RenderTarget>();
+    auto         shadow_map   = vn::make_shared<RenderTarget>();
     shadow_map->setName(u8"shadow_map");
     shadow_map->setSize(resolution > 0 ? resolution : 1024, resolution > 0 ? resolution : 1024);
     shadow_map->attachDepth(RenderTarget::DepthFormat::D24);
@@ -544,7 +544,7 @@ BuiltinPipelineBuilder::buildShadowPass(PassChain& pipeline, const intrusive_ptr
     // PRESERVED depth would revoke that, which is why the shadow pass clears instead).
     shadow_map->setDepthPromotion(true);
 
-    auto light_camera = make_intrusive<Camera>();
+    auto light_camera = vn::make_shared<Camera>();
     // ONE derivation of the light camera: the pass renders through this camera and the target STATES its
     // view-projection, so the shading reads the same matrix instead of fitting a second one of its own (see
     // .ai/design/graphics-rendering.md §2.7). A directional light gets the orthographic fit, a spot the
@@ -599,7 +599,7 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
     // RenderTarget::setSamples). One target, one sample count - the passes below draw into it exactly as they draw
     // into the window otherwise.
     const std::uint32_t         samples = request.samples < 1U ? 1U : request.samples;
-    intrusive_ptr<RenderTarget> picture;
+    sptr<RenderTarget> picture;
     if (samples > 1U) {
         // ASK THE DEVICE BEFORE ASKING IT TO BUILD: a shape the device cannot make is refused here, once, naming the
         // pair - the alternative is a chain whose picture target the device refuses on every frame (see
@@ -608,7 +608,7 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
         if (!validateOffscreenShape(extent, samples)) {
             return false;
         }
-        picture = make_intrusive<RenderTarget>();
+        picture = vn::make_shared<RenderTarget>();
         picture->setName(u8"picture");
         picture->setSize(extent.width, extent.height);
         // LINEAR HALF-FLOAT, NOT RGBA8 (graphics-rendering.md 2.14): this picture is a LIT intermediate that survives an
@@ -628,8 +628,8 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
     // to read it (`RenderTarget::setShadowOf` + `setProducerViewProjection`), the backend resolves that from
     // the declared input and packs the block - the pass model itself has no shadow field (see
     // .ai/design/graphics-rendering.md §2.7).
-    intrusive_ptr<RenderTarget> shadow_map;
-    if (intrusive_ptr<const Light> shadow_light = shadowCaster(request); shadow_light != nullptr) {
+    sptr<RenderTarget> shadow_map;
+    if (sptr<const Light> shadow_light = shadowCaster(request); shadow_light != nullptr) {
         shadow_map = buildShadowPass(pipeline, shadow_light, request);
     }
     // The forward content pass IS the lit result, so it lives at the shading
@@ -637,7 +637,7 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
     PassDesc main_desc;
     main_desc.name       = u8"main";
     main_desc.stage      = PassStage::Shading;
-    main_desc.camera     = intrusive_ptr<Camera>(request.camera);
+    main_desc.camera     = request.camera;
     main_desc.content    = request.content;
     main_desc.layer_mask = request.layer_mask;
     if (picture != nullptr) {
@@ -695,7 +695,7 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
     present_desc.name       = u8"present";
     present_desc.stage      = PassStage::Present;
     present_desc.kind       = DrawKind::Fullscreen;
-    present_desc.camera     = intrusive_ptr<Camera>(request.camera);
+    present_desc.camera     = request.camera;
     present_desc.content    = request.content;
     present_desc.layer_mask = request.layer_mask;
     present_desc.program    = fullscreenCopyProgram();
@@ -710,8 +710,8 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
 }
 
 PassDesc BuiltinPipelineBuilder::backgroundPassDesc(const BuiltinPipelineDesc&         request,
-                                                    const intrusive_ptr<RenderTarget>& target,
-                                                    const intrusive_ptr<RenderTarget>& depth_owner) const
+                                                    const sptr<RenderTarget>& target,
+                                                    const sptr<RenderTarget>& depth_owner) const
 {
     PassDesc desc;
     desc.name          = u8"skybox";
@@ -719,7 +719,7 @@ PassDesc BuiltinPipelineBuilder::backgroundPassDesc(const BuiltinPipelineDesc&  
     // BEFORE every other forward-only pass: the content that blends over the picture has to blend over the SKY, so
     // the background is the first thing among them (the stage states the placement, the order the order inside it).
     desc.order         = passStageOrder(PassStage::Transparent) - 1;
-    desc.camera        = intrusive_ptr<Camera>(request.camera);
+    desc.camera        = request.camera;
     desc.content       = background_scene_;
     // It keeps the picture the shading just wrote, and it writes no depth: the box's own state is where the test and
     // the missing write come from (see skyboxRenderState), and the policy clears neither attachment before it draws.
@@ -759,12 +759,12 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // (Light::isCastingShadow, with its own resolution/bias in ShadowSettings), because a light outlives
     // any one pipeline and a scene may be drawn by several. Single directional light per content,
     // as the shadow design fixes it (graphics-rendering.md §8).
-    intrusive_ptr<const Light> shadow_light = shadowCaster(request);
+    sptr<const Light> shadow_light = shadowCaster(request);
 
     // Programs default to the built-in temporary shaders so the preset works
     // out of the box; explicit programs in the options override them.
-    intrusive_ptr<ShaderProgram> gbuf_program  = request.gbuffer_program;
-    intrusive_ptr<ShaderProgram> light_program = request.lighting_program;
+    sptr<ShaderProgram> gbuf_program  = request.gbuffer_program;
+    sptr<ShaderProgram> light_program = request.lighting_program;
     if (gbuf_program == nullptr) {
         gbuf_program = defaultGbufferGeometryProgram();
     }
@@ -789,7 +789,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // a shadow they do not shade would be a pass nobody reads. That gap is REPORTED — once, by
     // reportRequestedShadows() at the end of build(), which is also what covers the forward path:
     // reporting it here as well would say the same thing twice for one problem.
-    intrusive_ptr<RenderTarget> shadow_map;
+    sptr<RenderTarget> shadow_map;
     if (shadow_light != nullptr && request.lighting_program != nullptr) {
         shadow_light = nullptr;
     }
@@ -835,7 +835,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
         light_desc.name          = u8"deferred_lighting";
         light_desc.stage         = PassStage::Shading;
         light_desc.kind          = DrawKind::Fullscreen;
-        light_desc.camera        = intrusive_ptr<Camera>(request.camera);
+        light_desc.camera        = request.camera;
         light_desc.content       = request.content;
         // THE PICTURE'S SELECTION, even though a fullscreen pass walks no content: the presenting pass is what
         // `frameResult().query.view` / `query.snapshot` describe (RenderEngine), so a picture built for a layer mask must
@@ -871,7 +871,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // it), so the opaque scene is rasterised once and the forward-only content tests against that same depth. The
     // G-buffer's depth is therefore kept as an attachment (not promoted to a sampled texture) here.
     gbuffer->setDepthPromotion(false);
-    auto composite = make_intrusive<RenderTarget>();
+    auto composite = vn::make_shared<RenderTarget>();
     composite->setName(u8"composite");
     composite->setSize(width, height);
     // LINEAR HALF-FLOAT for the same reason the multisampled picture uses it (graphics-rendering.md 2.14): the lit
@@ -884,7 +884,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     light_desc.name          = u8"deferred_lighting";
     light_desc.stage         = PassStage::Shading;
     light_desc.kind          = DrawKind::Fullscreen;
-    light_desc.camera        = intrusive_ptr<Camera>(request.camera);
+    light_desc.camera        = request.camera;
     light_desc.content       = request.content;
     // It presents the composite, so it is the pass `frameResult().query.view` / `query.snapshot` describe: the picture's
     // camera, selection and content live here even though a fullscreen pass walks nothing (see the other lighting
@@ -925,7 +925,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
         PassDesc transparent_desc;
         transparent_desc.name          = u8"forward_transparent";
         transparent_desc.stage         = PassStage::Transparent;
-        transparent_desc.camera        = intrusive_ptr<Camera>(request.camera);
+        transparent_desc.camera        = request.camera;
         transparent_desc.content       = request.transparent;
         transparent_desc.layer_mask    = request.layer_mask;
         transparent_desc.target        = Target::explicitTarget(composite);
@@ -966,7 +966,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     present_desc.name                       = u8"present";
     present_desc.stage                      = PassStage::Present;
     present_desc.kind                       = DrawKind::Fullscreen;
-    present_desc.camera                     = intrusive_ptr<Camera>(request.camera);
+    present_desc.camera                     = request.camera;
     // The picture `frameResult().query.view` / `query.snapshot` describe is the one this pass shows: state its camera,
     // selection and content here, not only on the passes below (a fullscreen pass walks no content, so the mask
     // changes no draw - it is what a query against the picture aims with).
@@ -987,14 +987,14 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
 
 } // namespace detail
 
-bool BuiltinPipeline::setBackgroundMap(PassChain& chain, intrusive_ptr<CubeMap> map)
+bool BuiltinPipeline::setBackgroundMap(PassChain& chain, sptr<CubeMap> map)
 {
     // THE MAP AND THE ENABLE ARE ONE ANSWER: the background is a SCENE of its own (see Backdrop), the pass that draws
     // it holds the visibility, and this is the one place that states both - so a chain can never sample an environment
     // it does not draw, or draw with none. A chain with no background answers through its own switch, which reports
     // the absent role once per episode: the same condition and the same sentence any role-keyed call gives.
-    const raw_ptr<RenderPass> pass = chain.pass(String(kBackgroundRole));
-    auto* const               backdrop = pass != nullptr ? dynamic_cast<detail::Backdrop*>(pass->content()) : nullptr;
+    const sptr<RenderPass> pass     = chain.pass(String(kBackgroundRole));
+    auto* const            backdrop = pass != nullptr ? dynamic_cast<detail::Backdrop*>(pass->content()) : nullptr;
     if (backdrop == nullptr) {
         (void)chain.setPassEnabled(String(kBackgroundRole), false);
         return false;
@@ -1005,12 +1005,12 @@ bool BuiltinPipeline::setBackgroundMap(PassChain& chain, intrusive_ptr<CubeMap> 
     return chain.setPassEnabled(String(kBackgroundRole), draws).applied();
 }
 
-intrusive_ptr<PassChain> BuiltinPipeline::build(raw_ptr<RenderEngine> engine, const BuiltinPipelineDesc& desc, const void* owner)
+sptr<PassChain> BuiltinPipeline::build(const sptr<RenderEngine>& engine, const BuiltinPipelineDesc& desc, const void* owner)
 {
     // THE RECIPE STATES, THE BUILD COMMITS ONCE: the builder assembles rows (overlays included), and ONE apply states
     // them as the SCOPE's rows - a whole plan, so a pass reading a name another pass of the chain publishes validates.
     // The plan's refusals are the build's answer (reported once, see PassChain::apply).
-    intrusive_ptr<PassChain> chain = detail::BuiltinPipelineBuilder(engine, owner).build(desc);
+    sptr<PassChain> chain = detail::BuiltinPipelineBuilder(engine, owner).build(desc);
     if (chain == nullptr) {
         return nullptr;
     }

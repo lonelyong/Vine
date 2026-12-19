@@ -1,13 +1,12 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
 #include <vector>
 
 #include <vine/Colorf.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "FrameUpdate.hpp"
 #include "Geometry.hpp"
@@ -66,18 +65,18 @@ class Scene;
  *
  * Example:
  * \code
- * auto fps = make_intrusive<FpsOverlay>();
+ * auto fps = vn::make_shared<FpsOverlay>();
  * fps->setPixelRatio(view->devicePixelRatio());
  * PassDesc hud;
  * hud.name = u8"fps_overlay"; hud.stage = PassStage::Overlay;
- * hud.camera = intrusive_ptr<Camera>(fps->camera());
- * hud.content = intrusive_ptr<Scene>(fps->content());
+ * hud.camera = fps->camera();
+ * hud.content = fps->content();
  * hud.viewport = fps->boxViewport(); hud.attachments = AttachmentPolicy::drawOver(); hud.state.depth = DepthPolicy::Disabled;
  * chain->addOverlay(u8"stats", fps.get(), hud);    // the layout below keeps it alive
  * (void)chain->apply();                              // ...and one commit states every row of the chain
  * \endcode
  */
-class VN_GRAPHICS_API FpsOverlay : public Object, public RefCounted<FpsOverlay>, public FrameUpdate {
+class VN_GRAPHICS_API FpsOverlay : public Object, public FrameUpdate {
     VN_OBJECT_META_DECL;
 
   public:
@@ -114,11 +113,11 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public RefCounted<FpsOverlay>,
      */
     void setSize(int width, int height);
 
-    /** @brief Gets the content scene drawn by the overlay. */
-    raw_ptr<Scene> content() const;
+    /** @brief Gets the content scene drawn by the overlay (shares ownership with the overlay). */
+    sptr<Scene> content() const;
 
-    /** @brief Gets the camera that frames the digits (the one a declaration states as its camera). */
-    raw_ptr<Camera> camera() const;
+    /** @brief Gets the camera that frames the digits (the one a declaration states as its camera; shared with the overlay). */
+    sptr<Camera> camera() const;
 
     /** @brief Gets the device-pixel rectangle the digits are drawn into (the viewport a declaration states).
      *
@@ -248,14 +247,14 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public RefCounted<FpsOverlay>,
     void writePattern(std::uint32_t pattern);
 
     // Framing camera (owned, and stated by the declaration that shows this overlay).
-    intrusive_ptr<Camera> camera_;
+    sptr<Camera> camera_;
     // Content scene holding the row of bars (owned).
-    intrusive_ptr<Scene> content_;
+    sptr<Scene> content_;
     // The box the digits are drawn into, in device pixels (see boxViewport).
     Viewport box_{};
     // The row itself: all three digits' bars in ONE geometry (see the class note). Held so a change can
     // rewrite its positions without walking the scene.
-    intrusive_ptr<Geometry> readout_;
+    sptr<Geometry> readout_;
     // The row's positions with EVERY segment lit -- the template writePattern() copies its lit bars
     // from. Keeping it is what makes a change a memcpy of the boxes to keep plus one collapsed point per
     // box to drop, instead of a mesh built from a bar spec.
@@ -276,6 +275,6 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public RefCounted<FpsOverlay>,
     int                                   shown_value_ = -1;
 };
 
-using FpsOverlayPtr = intrusive_ptr<FpsOverlay>;
+using FpsOverlayPtr = sptr<FpsOverlay>;
 
 VN_GRAPHICS_NS_END

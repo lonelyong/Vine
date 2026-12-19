@@ -1,10 +1,9 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Node.hpp"
 
@@ -41,13 +40,13 @@ class VN_GRAPHICS_API Group : public Node {
      *
      * @param child Child to add (null is ignored).
      */
-    void addChild(intrusive_ptr<Node> child);
+    void addChild(sptr<Node> child);
 
     /** @brief Removes a child node.
      *
      * @param child Child to remove.
      */
-    void removeChild(raw_ptr<Node> child);
+    void removeChild(rptr<Node> child);
 
     /** @brief Borrows the child list.
      *
@@ -77,6 +76,6 @@ class VN_GRAPHICS_API Group : public Node {
     std::vector<NodePtr> children_;
 };
 
-using GroupPtr = intrusive_ptr<Group>;
+using GroupPtr = sptr<Group>;
 
 VN_GRAPHICS_NS_END

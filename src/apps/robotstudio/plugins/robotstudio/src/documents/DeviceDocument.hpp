@@ -13,7 +13,7 @@
 #include <vine/robotics/kinematics/QState.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Device.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/Load.hpp>
 
@@ -66,7 +66,7 @@ class DeviceDocument final : public RoboticsDocument {
      *
      * @return The device; null for an empty document.
      */
-    [[nodiscard]] vn::raw_ptr<vn::robotics::workcell::Device> device() const
+    [[nodiscard]] vn::rptr<vn::robotics::workcell::Device> device() const
     {
         return device_.get();
     }
@@ -76,7 +76,7 @@ class DeviceDocument final : public RoboticsDocument {
      *
      * @return The device; null for an empty document.
      */
-    [[nodiscard]] vn::raw_ptr<const vn::robotics::workcell::Device> definitionDevice() const override
+    [[nodiscard]] vn::rptr<const vn::robotics::workcell::Device> definitionDevice() const override
     {
         return device_.get();
     }
@@ -154,7 +154,7 @@ class DeviceDocument final : public RoboticsDocument {
      * @return Whether the definition was installed, and why not.
      */
     [[nodiscard]] kit::EditResult addCollision(const vn::String& owner,
-                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const vn::sptr<vn::models::Shape>& shape,
                                                const kit::GeometryPlacement& placement) override;
 
     /**
@@ -166,7 +166,7 @@ class DeviceDocument final : public RoboticsDocument {
      * @return Whether the definition was installed, and why not.
      */
     [[nodiscard]] kit::EditResult addVisual(const vn::String& owner,
-                                           const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                           const vn::sptr<vn::models::Shape>& shape,
                                            const kit::GeometryPlacement& placement) override;
 
     /**
@@ -202,7 +202,7 @@ class DeviceDocument final : public RoboticsDocument {
      * @return Whether the definition was installed, and why not.
      */
     [[nodiscard]] kit::EditResult setCollision(const vn::String& owner, std::size_t collision_index,
-                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const vn::sptr<vn::models::Shape>& shape,
                                                const kit::GeometryPlacement& placement) override;
 
     /**
@@ -215,7 +215,7 @@ class DeviceDocument final : public RoboticsDocument {
      * @return Whether the definition was installed, and why not.
      */
     [[nodiscard]] kit::EditResult setVisual(const vn::String& owner, std::size_t visual_index,
-                                           const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                           const vn::sptr<vn::models::Shape>& shape,
                                            const kit::GeometryPlacement& placement) override;
 
     /**

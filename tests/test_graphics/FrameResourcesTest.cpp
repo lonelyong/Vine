@@ -3,8 +3,8 @@
 #include <cstddef>
 #include <thread>
 
-#include <vine/intrusive_ptr.hpp>
 
+#include <vine/Ptr.hpp>
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/Target.hpp>
@@ -15,7 +15,7 @@ using vn::graphics::RenderPass;
 using vn::graphics::RenderTarget;
 using vn::graphics::TransientShape;
 using vn::graphics::detail::FrameResources;
-using vn::intrusive_ptr;
+using vn::sptr;
 
 namespace
 {
@@ -23,9 +23,9 @@ namespace
 /**
  * @brief A colour target at @p width x @p height, with no device behind it (the tables need none).
  */
-intrusive_ptr<RenderTarget> colourTarget(int width, int height)
+sptr<RenderTarget> colourTarget(int width, int height)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(width, height);
     return target;
@@ -69,7 +69,7 @@ TEST(FrameResourcesTest, AHostSwappingBindingsWhileAFrameCompilesNeverTearsTheTa
     auto           target_b = colourTarget(48, 48);
     // The tables are keyed by a pass' OUTPUT NAME and the named case belongs to the compile (PlanTest); this one is
     // about the storage, so the pass may publish nothing under a name nobody asks for.
-    auto pass = intrusive_ptr<RenderPass>(new RenderPass());
+    auto pass = vn::make_shared<RenderPass>();
 
     constexpr int kRounds = 2000;
 

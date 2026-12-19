@@ -20,7 +20,7 @@
 #include <vine/Buffer.hpp>
 #include <vine/backend_vk/internal/StreamKey.hpp>
 
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::backend_vk::streamKeyOf;
 using vn::backend_vk::StreamKey;
 using vn::backend_vk::StreamKeyHash;
@@ -29,9 +29,9 @@ namespace
 {
 
 /// @brief A buffer of @p count floats (an upload candidate).
-[[nodiscard]] intrusive_ptr<const vn::Buffer<float>> floatBuffer(const std::size_t count)
+[[nodiscard]] sptr<const vn::Buffer<float>> floatBuffer(const std::size_t count)
 {
-    return intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>(count, 0.0F)));
+    return vn::make_shared<vn::Buffer<float>>(std::vector<float>(count, 0.0F));
 }
 
 } // namespace
@@ -40,7 +40,7 @@ TEST(StreamKeyTest, OneBufferIsOneKeyHoweverItIsSliced)
 {
     // A SLICE IS A READER'S VIEW (see `BufferSlice`): the bytes are the buffer's, so two segments of it name ONE upload.
     // The key has no field a reader could disagree about - that is the property, not an omission.
-    const intrusive_ptr<const vn::Buffer<float>> arena = floatBuffer(18U);
+    const sptr<const vn::Buffer<float>> arena = floatBuffer(18U);
     const StreamKey shared = streamKeyOf(arena.get());
 
     EXPECT_EQ(shared, (StreamKey{ arena.get(), arena->revision() })) << "the key is not (address, revision)";
@@ -51,7 +51,7 @@ TEST(StreamKeyTest, AByteEditIsANewKey)
 {
     // THE ANNOUNCEMENT THAT DECIDES A RE-UPLOAD IS THE BUFFER'S (`Buffer::setRevision`, or the `Edit` scope's end): the
     // address stays and the revision moves, so the key moves and the device copies the new bytes.
-    const intrusive_ptr<vn::Buffer<float>> buffer = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>(3U, 0.0F)));
+    const sptr<vn::Buffer<float>> buffer = vn::make_shared<vn::Buffer<float>>(std::vector<float>(3U, 0.0F));
     const StreamKey before = streamKeyOf(buffer.get());
 
     {
@@ -72,8 +72,8 @@ TEST(StreamKeyTest, ADifferentBufferIsAnotherKeyEvenAtTheSameRevision)
     // TWO FRESH BUFFERS BOTH START AT REVISION 0, so the revision alone is not an identity. The address completes it -
     // and it is sound because the entry that holds a key also HOLDS the buffer (ADR-2026-11-09), so an address cannot be
     // recycled while its key exists.
-    const intrusive_ptr<const vn::Buffer<float>> first  = floatBuffer(3U);
-    const intrusive_ptr<const vn::Buffer<float>> second = floatBuffer(3U);
+    const sptr<const vn::Buffer<float>> first  = floatBuffer(3U);
+    const sptr<const vn::Buffer<float>> second = floatBuffer(3U);
 
     ASSERT_NE(first.get(), second.get());
     EXPECT_EQ(first->revision(), second->revision());
@@ -84,7 +84,7 @@ TEST(StreamKeyTest, ANullBufferNamesNothing)
 {
     // AN EMPTY CHANNEL IS A HOLE, not an upload of zero bytes: the cache only builds a stream from bytes that exist, so
     // a null buffer has to answer a key no entry can be filed under (see `ContentCaches::ensureStream`).
-    const intrusive_ptr<const vn::Buffer<float>> none;
+    const sptr<const vn::Buffer<float>> none;
     EXPECT_EQ(streamKeyOf(none.get()), StreamKey{}) << "a null buffer produced a key an entry could be filed under";
 }
 
@@ -92,9 +92,9 @@ TEST(StreamKeyTest, TheRevisionOfOneKindDoesNotShareAKeyWithTheOther)
 {
     // THE ELEMENT TYPE IS PART OF THE IDENTITY THROUGH THE ADDRESS, not through a field: a `Buffer<float>` and a
     // `Buffer<std::uint32_t>` are different objects, so their keys differ however their revisions read.
-    const intrusive_ptr<const vn::Buffer<float>>        scalars = floatBuffer(3U);
-    const intrusive_ptr<const vn::Buffer<std::uint32_t>> indices =
-        intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
+    const sptr<const vn::Buffer<float>>        scalars = floatBuffer(3U);
+    const sptr<const vn::Buffer<std::uint32_t>> indices =
+        vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U });
 
     ASSERT_EQ(scalars->revision(), indices->revision());
     EXPECT_NE(streamKeyOf(scalars.get()), streamKeyOf(indices.get())) << "a vertex buffer and an index buffer shared one key";

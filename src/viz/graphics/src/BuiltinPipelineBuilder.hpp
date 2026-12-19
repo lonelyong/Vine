@@ -3,8 +3,7 @@
 #include <cstddef>
 #include <optional>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/PassChain.hpp>
@@ -37,11 +36,11 @@ namespace detail
  */
 class BuiltinPipelineBuilder {
   public:
-    /** @brief Constructs a builder targeting @p engine (borrowed; may be null, then nothing builds). */
-    explicit BuiltinPipelineBuilder(raw_ptr<RenderEngine> engine, const void* owner = nullptr);
+    /** @brief Constructs a builder targeting @p engine (may be empty, then nothing builds). */
+    explicit BuiltinPipelineBuilder(const sptr<RenderEngine>& engine, const void* owner = nullptr);
 
     /** @brief Assembles @p desc into a chain whose rows are declared but NOT yet applied (see BuiltinPipeline::build). */
-    intrusive_ptr<PassChain> build(const BuiltinPipelineDesc& desc);
+    sptr<PassChain> build(const BuiltinPipelineDesc& desc);
 
   private:
     /** @brief Declares the forward path's passes into @p chain. */
@@ -51,7 +50,7 @@ class BuiltinPipelineBuilder {
     bool buildDeferredPath(PassChain& chain, const BuiltinPipelineDesc& request);
 
     /** @brief Declares the depth-only shadow pass a casting light asks for, and returns its map. */
-    intrusive_ptr<RenderTarget> buildShadowPass(PassChain& chain, const intrusive_ptr<const Light>& light, const BuiltinPipelineDesc& request);
+    sptr<RenderTarget> buildShadowPass(PassChain& chain, const sptr<const Light>& light, const BuiltinPipelineDesc& request);
 
     /**
      * @brief Declares the background's pass: the window on the forward path, the composite (against the G-buffer's
@@ -71,7 +70,7 @@ class BuiltinPipelineBuilder {
      * @return The declaration (see PassDesc).
      */
     PassDesc
-    backgroundPassDesc(const BuiltinPipelineDesc& request, const intrusive_ptr<RenderTarget>& target, const intrusive_ptr<RenderTarget>& depth_owner) const;
+    backgroundPassDesc(const BuiltinPipelineDesc& request, const sptr<RenderTarget>& target, const sptr<RenderTarget>& depth_owner) const;
 
     /** @brief Declares the optional HUD overlays into @p chain (see addOverlay). */
     bool attachOverlays(PassChain& chain, const BuiltinPipelineDesc& request);
@@ -138,12 +137,12 @@ class BuiltinPipelineBuilder {
     void reportRequestedShadows(const BuiltinPipelineDesc& request) const;
 
   private:
-    raw_ptr<RenderEngine> engine_;
+    sptr<RenderEngine> engine_;
     /// The scope the chain's rows belong to (see PassChain's constructor); null means "the chain is its own scope".
     const void* owner_{ nullptr };
     /// The scene the background pass draws, derived from the request and owned by the chain from the moment it is
     /// built (see BuiltinPipelineDesc::background).
-    intrusive_ptr<Scene> background_scene_;
+    sptr<Scene> background_scene_;
     /// Shadow passes THIS build created: a requested shadow that WAS built is not a gap to report.
     std::size_t shadows_built_ = 0;
 };

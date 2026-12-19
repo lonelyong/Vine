@@ -3,10 +3,8 @@
 
 #include <cstddef>
 
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -27,7 +25,7 @@ class RenderTarget;
  *   locked for a lookup, an insert or a withdrawal, and never across a device call. A frame already being built
  *   answers the bindings its head took, so a swap lands on the next frame; the targets these verbs return are
  *   BORROWED (kept alive by the binding, or by the pass that published them).
- * - The engine may be destroyed first and the handle knows it (a `weak_intrusive_ptr`): once it is gone every call
+ * - The engine may be destroyed first and the handle knows it (a `wptr`): once it is gone every call
  *   answers the empty value instead of reaching into freed memory.
  */
 class VN_GRAPHICS_API OutputRegistry {
@@ -47,14 +45,14 @@ class VN_GRAPHICS_API OutputRegistry {
      * @param name   Slot name consumers resolve against.
      * @param target Target to bind (a reference is kept; null is reported once per name).
      */
-    void publish(const String& name, intrusive_ptr<RenderTarget> target);
+    void publish(const String& name, sptr<RenderTarget> target);
 
     /** @brief Looks a published render target up by slot name.
      *
      * @param name Slot name to look up.
      * @return The target published this frame, or the standing binding, or nullptr when nothing serves @p name.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> resolve(const String& name) const;
+    [[nodiscard]] rptr<RenderTarget> resolve(const String& name) const;
 
     /** @brief Removes an output slot (a host binding and this frame's publication alike).
      *
@@ -67,7 +65,7 @@ class VN_GRAPHICS_API OutputRegistry {
      * @param identity Identity a pass declared as its transient (PassDesc::target.name).
      * @return The instance live now, or null when nothing declares that identity yet.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> transientTarget(const String& identity) const;
+    [[nodiscard]] rptr<RenderTarget> transientTarget(const String& identity) const;
 
     /** @brief Gets how many transient targets the current plan hands out.
      *
@@ -82,10 +80,10 @@ class VN_GRAPHICS_API OutputRegistry {
      *
      * @param engine Engine whose outputs this handle reads.
      */
-    explicit OutputRegistry(weak_intrusive_ptr<RenderEngine> engine) noexcept;
+    explicit OutputRegistry(wptr<RenderEngine> engine) noexcept;
 
   private:
-    weak_intrusive_ptr<RenderEngine> engine_;
+    wptr<RenderEngine> engine_;
 };
 
 VN_GRAPHICS_NS_END

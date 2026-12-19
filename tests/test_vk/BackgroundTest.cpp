@@ -56,7 +56,7 @@
 
 using vn::BufferSlice;
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -109,9 +109,9 @@ constexpr double kFovY = 1.04719755119659758;
 /**
  * @brief A 64x64 RGBA8 + D24 target: the depth attachment is what the background's test needs.
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
+[[nodiscard]] sptr<RenderTarget> makeTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_background_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -147,17 +147,17 @@ constexpr double kFovY = 1.04719755119659758;
 /**
  * @brief A cube map whose six faces are six different colours, so a sampled pixel says WHICH face was chosen.
  */
-[[nodiscard]] intrusive_ptr<vn::graphics::CubeMap> makeCubeMap()
+[[nodiscard]] sptr<vn::graphics::CubeMap> makeCubeMap()
 {
     constexpr int                              kFaceSize = 4;
-    const intrusive_ptr<vn::graphics::CubeMap> cube(new vn::graphics::CubeMap(kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb));
+    const sptr<vn::graphics::CubeMap> cube = vn::make_shared<vn::graphics::CubeMap>(kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb);
     for (int face = 0; face < cube->layerCount(); ++face) {
-        auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(kFaceSize, kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb));
+        auto                       image  = vn::make_shared<vn::imaging::Image>(kFaceSize, kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb);
         const std::span<std::byte> pixels = image->mipData(0);
         for (std::size_t texel = 0; texel < pixels.size(); ++texel) {
             pixels[texel] = static_cast<std::byte>(kFaceColors[face][texel % 4U]);
         }
-        cube->setLayer(face, intrusive_ptr<const vn::imaging::Image>(image));
+        cube->setLayer(face, sptr<const vn::imaging::Image>(image));
     }
     return cube;
 }
@@ -169,10 +169,10 @@ constexpr double kFovY = 1.04719755119659758;
  * @note The winding is the tessellation's ("counter-clockwise seen from outside"), which is the convention CullMode
  *       speaks about - the reason this test builds the box instead of writing vertices by hand.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeDirectionBox()
+[[nodiscard]] sptr<Geometry> makeDirectionBox()
 {
     const vn::geom::spatial::Triangulationf box = vn::geom::spatial::tessellateSolid(vn::geom::spatial::BoxSolidf{ 1.0F, 1.0F, 1.0F });
-    auto                                     geometry = intrusive_ptr<Geometry>(new Geometry());
+    auto                                     geometry = vn::make_shared<Geometry>();
     geometry->setPositions(vn::graphics::packAttribute(box.positions));
     geometry->setTexcoords3(vn::graphics::packAttribute(box.positions));
     Primitive draw;
@@ -186,19 +186,19 @@ constexpr double kFovY = 1.04719755119659758;
 /**
  * @brief A quad facing +Z (the camera), fifty units in front of the eye, large enough to cover the centre of the frame.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeQuad()
+[[nodiscard]] sptr<Geometry> makeQuad()
 {
     constexpr float kHalf   = 15.0F;
     constexpr float kDepth  = -45.0F; // the camera stands at z = +5, so this is 50 units in front of it
-    auto            geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto            geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         -kHalf, -kHalf, kDepth,
         kHalf,  -kHalf, kDepth,
         kHalf,  kHalf,  kDepth,
         -kHalf, -kHalf, kDepth,
         kHalf,  kHalf,  kDepth,
         -kHalf, kHalf,  kDepth,
-    })));
+    }));
     geometry->bumpRevision();
     return geometry;
 }
@@ -233,9 +233,9 @@ void main()
 /**
  * @brief The solid content program (see the two stages above).
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeSolidProgram()
+[[nodiscard]] sptr<ShaderProgram> makeSolidProgram()
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_background_content");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kSolidVertexStage), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(kSolidFragmentStage), String(u8"main") });
@@ -245,10 +245,10 @@ void main()
 /**
  * @brief The BACKGROUND command: the SDK's box, program and state, exactly as a host or the chain states them.
  */
-[[nodiscard]] DrawItem backgroundCommand(const intrusive_ptr<Geometry>& box, const intrusive_ptr<vn::graphics::CubeMap>& cube)
+[[nodiscard]] DrawItem backgroundCommand(const sptr<Geometry>& box, const sptr<vn::graphics::CubeMap>& cube)
 {
-    const intrusive_ptr<ShaderProgram> program = vn::graphics::skyboxProgram();
-    auto                               material = intrusive_ptr<Material>(new Material());
+    const sptr<ShaderProgram> program = vn::graphics::skyboxProgram();
+    auto                               material = vn::make_shared<Material>();
     material->setBaseColor(Colorf::kWhite);
     material->setTexture(TextureSlot::BaseColor, cube);
 
@@ -265,9 +265,9 @@ void main()
 /**
  * @brief The CONTENT command: the quad through the solid program, with no authored state (the pass decides).
  */
-[[nodiscard]] DrawItem contentCommand(const intrusive_ptr<Geometry>& quad, const intrusive_ptr<ShaderProgram>& program)
+[[nodiscard]] DrawItem contentCommand(const sptr<Geometry>& quad, const sptr<ShaderProgram>& program)
 {
-    auto material = intrusive_ptr<Material>(new Material());
+    auto material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
 
     DrawItem command(quad, nullptr, vn::math::Mat4d{});
@@ -327,11 +327,11 @@ TEST(VkBackgroundTest, TheBackgroundFollowsTheCameraAndHoldsTheFarPlane)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>         target = makeTarget();
-    const intrusive_ptr<vn::graphics::CubeMap> cube   = makeCubeMap();
-    const intrusive_ptr<Geometry>             box    = makeDirectionBox();
-    const intrusive_ptr<Geometry>             quad   = makeQuad();
-    const intrusive_ptr<ShaderProgram>        solid  = makeSolidProgram();
+    const sptr<RenderTarget>         target = makeTarget();
+    const sptr<vn::graphics::CubeMap> cube   = makeCubeMap();
+    const sptr<Geometry>             box    = makeDirectionBox();
+    const sptr<Geometry>             quad   = makeQuad();
+    const sptr<ShaderProgram>        solid  = makeSolidProgram();
 
     // THE CONTENT IS FIFTY UNITS AWAY, the background's box is ONE, and the camera stands FIVE units from the box's
     // origin: every one of those three numbers has to stop mattering for the picture to be right.
@@ -342,7 +342,7 @@ TEST(VkBackgroundTest, TheBackgroundFollowsTheCameraAndHoldsTheFarPlane)
     const PresentOutcome outcome = backend->executeFrame(backgroundFrame(target.get(), perspectiveCamera(), std::move(commands)));
     EXPECT_EQ(outcome, PresentOutcome::Skipped) << "the device presents nothing yet; drawing into a target is not presenting";
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok()) << "readback refused: " << static_cast<int>(read.status);
     ASSERT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
 
@@ -367,9 +367,9 @@ TEST(VkBackgroundTest, AnOrthographicViewKeepsTheShellItsRaysLeaveThrough)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>         target = makeTarget();
-    const intrusive_ptr<vn::graphics::CubeMap> cube   = makeCubeMap();
-    const intrusive_ptr<Geometry>             box    = makeDirectionBox();
+    const sptr<RenderTarget>         target = makeTarget();
+    const sptr<vn::graphics::CubeMap> cube   = makeCubeMap();
+    const sptr<Geometry>             box    = makeDirectionBox();
 
     std::vector<DrawItem> commands;
     commands.push_back(backgroundCommand(box, cube));
@@ -379,7 +379,7 @@ TEST(VkBackgroundTest, AnOrthographicViewKeepsTheShellItsRaysLeaveThrough)
     const PresentOutcome outcome = backend->executeFrame(backgroundFrame(target.get(), identityCamera(), std::move(commands)));
     EXPECT_EQ(outcome, PresentOutcome::Skipped) << "the device presents nothing yet; drawing into a target is not presenting";
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok()) << "readback refused: " << static_cast<int>(read.status);
     ASSERT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
 

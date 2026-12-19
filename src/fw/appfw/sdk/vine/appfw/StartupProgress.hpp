@@ -7,7 +7,7 @@
 #include <stop_token>
 
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -68,7 +68,7 @@ class VN_APPFW_API StartupProgress {
      *
      * @return The sink of the running boot, borrowed; nullptr when there is none.
      */
-    static raw_ptr<StartupProgress> current();
+    static rptr<StartupProgress> current();
 
   public:
     /**

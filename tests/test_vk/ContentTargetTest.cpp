@@ -48,7 +48,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -141,9 +141,9 @@ void main()
 }
 )";
 
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram(const char8_t* fragment_source)
+[[nodiscard]] sptr<ShaderProgram> makeProgram(const char8_t* fragment_source)
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_m3_program");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(fragment_source), String(u8"main") });
@@ -153,9 +153,9 @@ void main()
 /**
  * @brief Builds a two-stage program with an explicit vertex stage (see kPointVertexStage).
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWithVertex(const char8_t* vertex_source, const char8_t* fragment_source)
+[[nodiscard]] sptr<ShaderProgram> makeProgramWithVertex(const char8_t* vertex_source, const char8_t* fragment_source)
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_m3_program_with_vertex");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(vertex_source), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(fragment_source), String(u8"main") });
@@ -166,7 +166,7 @@ void main()
  * @brief Builds an indexed triangle in clip space at depth @p z (a SMALLER z is nearer: the SDK projection puts the near plane at clip z = -1, which the
  *   backend stores as the larger device depth).
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle(float z)
+[[nodiscard]] sptr<Geometry> makeTriangle(float z)
 {
     std::vector<float> positions{
         -0.75F, -0.75F, z,
@@ -175,12 +175,12 @@ void main()
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     Primitive primitive;
     primitive.topology = Topology::Triangles;
-    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -190,9 +190,9 @@ void main()
 /**
  * @brief Builds a target with @p color_count RGBA8 attachments and D24 depth.
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(int color_count, int width = 64, int height = 64)
+[[nodiscard]] sptr<RenderTarget> makeTarget(int color_count, int width = 64, int height = 64)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_m3_target"));
     for (int index = 0; index < color_count; ++index) {
         target->attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -208,9 +208,9 @@ void main()
  * D32F is the format a depth READBACK can decode: D24 is Vulkan's COMBINED depth/stencil image, which has no plain
  * depth copy (see the refusal case at the end of this file, and the SDK's own `depthBytesPerTexel`).
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeDepthTarget(int width, int height, RenderTarget::DepthFormat format, std::uint32_t samples = 1U)
+[[nodiscard]] sptr<RenderTarget> makeDepthTarget(int width, int height, RenderTarget::DepthFormat format, std::uint32_t samples = 1U)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_m3_depth_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(format);
@@ -226,7 +226,7 @@ void main()
  * readback can then pin two facts about the packed copy at once: row-major (the depth sits in the first half of the
  * rows) and row length (the first half of the columns, not wrapped).
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeCornerQuad(float z)
+[[nodiscard]] sptr<Geometry> makeCornerQuad(float z)
 {
     std::vector<float> positions{
         -1.0F, 0.0F, z,
@@ -236,12 +236,12 @@ void main()
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U, 0U, 2U, 3U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     Primitive primitive;
     primitive.topology = Topology::Triangles;
-    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -254,7 +254,7 @@ void main()
  * The general form of makeCornerQuad: a case that needs "this pass covered THIS region and no other" states the
  * region rather than reusing a quarter and hunting for pixels near its edge.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeRectQuad(float x0, float y0, float x1, float y1, float z)
+[[nodiscard]] sptr<Geometry> makeRectQuad(float x0, float y0, float x1, float y1, float z)
 {
     std::vector<float> positions{
         x0, y0, z,
@@ -264,12 +264,12 @@ void main()
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U, 0U, 2U, 3U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     Primitive primitive;
     primitive.topology = Topology::Triangles;
-    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -292,7 +292,7 @@ void main()
 /**
  * @brief One command drawing @p geometry with @p program.
  */
-[[nodiscard]] DrawItem commandOf(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program)
+[[nodiscard]] DrawItem commandOf(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program)
 {
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -364,9 +364,9 @@ TEST(VkContentTargetTest, EveryColourAttachmentIsClearedAndWrittenOnItsOwn)
     }
     ASSERT_GE(backend->capabilities().limits.max_color_attachments, 3U) << "M3 serves MRT up to four attachments";
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(3);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(kMrFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(0.5F);
+    const sptr<RenderTarget>  target   = makeTarget(3);
+    const sptr<ShaderProgram> program  = makeProgram(kMrFragment);
+    const sptr<Geometry>      geometry = makeTriangle(0.5F);
 
     AttachmentPolicy clear;
     clear.color        = Colorf(0.25F, 0.5F, 0.75F, 1.0F);
@@ -380,7 +380,7 @@ TEST(VkContentTargetTest, EveryColourAttachmentIsClearedAndWrittenOnItsOwn)
     const std::array<std::array<int, 4>, 3> written{ { { 255, 0, 0, 255 }, { 0, 255, 0, 255 }, { 0, 0, 255, 255 } } };
     const std::array<Colorf, 3>             cleared{ clear.color, clear.extra_colors[0], clear.extra_colors[1] };
     for (int attachment = 0; attachment < 3; ++attachment) {
-        const ColorReadback read = backend->readColorImage(target.get(), attachment);
+        const ColorReadback read = backend->readColorImage(target, attachment);
         ASSERT_TRUE(read.ok()) << "attachment " << attachment << " refused: " << static_cast<int>(read.status);
         const std::vector<std::uint8_t>& pixels = read.values;
         ASSERT_EQ(pixels.size(), std::size_t{ 64U * 64U } * 4U);
@@ -408,9 +408,9 @@ TEST(VkContentTargetTest, EachColourAttachmentLoadsOrClearsOnItsOwn)
     }
     ASSERT_GE(backend->capabilities().limits.max_color_attachments, 3U) << "this case states three attachments";
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(3);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(kMrFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(0.5F);
+    const sptr<RenderTarget>  target   = makeTarget(3);
+    const sptr<ShaderProgram> program  = makeProgram(kMrFragment);
+    const sptr<Geometry>      geometry = makeTriangle(0.5F);
 
     // FIRST FRAME: every attachment holds a distinct colour, so a later LOAD has something visible to keep.
     AttachmentPolicy first;
@@ -433,10 +433,10 @@ TEST(VkContentTargetTest, EachColourAttachmentLoadsOrClearsOnItsOwn)
 
     // THE CORNER: the triangle never reaches it, so it shows only what the load/clear did. Attachment 0 is magenta;
     // attachment 1 still holds frame one's own clear; attachment 2's contents are undefined and are not asserted.
-    const ColorReadback attachment0 = backend->readColorImage(target.get(), 0);
+    const ColorReadback attachment0 = backend->readColorImage(target, 0);
     ASSERT_TRUE(attachment0.ok()) << "attachment 0 refused: " << static_cast<int>(attachment0.status);
     expectPixel(attachment0.values, 64, 2, 2, { 255, 0, 255, 255 }, "attachment 0's own Clear");
-    const ColorReadback attachment1 = backend->readColorImage(target.get(), 1);
+    const ColorReadback attachment1 = backend->readColorImage(target, 1);
     ASSERT_TRUE(attachment1.ok()) << "attachment 1 refused: " << static_cast<int>(attachment1.status);
     expectPixel(attachment1.values, 64, 2, 2, { byteOf(0.1F), byteOf(0.2F), byteOf(0.3F), 255 }, "attachment 1's Load of frame one");
 
@@ -455,9 +455,9 @@ TEST(VkContentTargetTest, AResizeKeepsThePipelinesAndAShapeChangeRebuildsThem)
     auto* device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(1);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(kRedFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(0.5F);
+    const sptr<RenderTarget>  target   = makeTarget(1);
+    const sptr<ShaderProgram> program  = makeProgram(kRedFragment);
+    const sptr<Geometry>      geometry = makeTriangle(0.5F);
     const std::vector<DrawItem>   commands{ commandOf(geometry, program) };
 
     AttachmentPolicy clear;
@@ -466,7 +466,7 @@ TEST(VkContentTargetTest, AResizeKeepsThePipelinesAndAShapeChangeRebuildsThem)
     const auto drawAndProbeCentre = [&](int width, int height) {
         const vn::graphics::PresentOutcome outcome = backend->executeFrame(drawingFrame(target.get(), clear, PassRenderState{}, commands));
         EXPECT_EQ(outcome, vn::graphics::PresentOutcome::Skipped);
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         EXPECT_TRUE(read.ok()) << "readback refused: " << static_cast<int>(read.status);
         const std::vector<std::uint8_t>& pixels = read.values;
         if (pixels.size() == static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U) {
@@ -508,10 +508,10 @@ TEST(VkContentTargetTest, ThePassDepthPolicyDecidesWhichFragmentSurvives)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<ShaderProgram> green_program = makeProgram(kGreenFragment);
-    const intrusive_ptr<ShaderProgram> red_program   = makeProgram(kRedFragment);
-    const intrusive_ptr<Geometry>      near_geometry = makeTriangle(0.25F); // near: SMALLER clip z
-    const intrusive_ptr<Geometry>      far_geometry  = makeTriangle(0.75F);
+    const sptr<ShaderProgram> green_program = makeProgram(kGreenFragment);
+    const sptr<ShaderProgram> red_program   = makeProgram(kRedFragment);
+    const sptr<Geometry>      near_geometry = makeTriangle(0.25F); // near: SMALLER clip z
+    const sptr<Geometry>      far_geometry  = makeTriangle(0.75F);
 
     // NEAR first, FAR second: the default policy tests and writes depth, so the far fragment is rejected.
     const std::vector<DrawItem> ordered{ commandOf(near_geometry, green_program), commandOf(far_geometry, red_program) };
@@ -520,10 +520,10 @@ TEST(VkContentTargetTest, ThePassDepthPolicyDecidesWhichFragmentSurvives)
     clear.color = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
 
     {
-        const intrusive_ptr<RenderTarget> target = makeTarget(1);
+        const sptr<RenderTarget> target = makeTarget(1);
         backend->executeFrame(drawingFrame(target.get(), clear, PassRenderState{}, ordered));
 
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         ASSERT_TRUE(read.ok());
         expectPixel(read.values, 64, 32, 32, { 0, 255, 0, 255 }, "the nearer fragment drawn first must keep the pixel");
     }
@@ -533,10 +533,10 @@ TEST(VkContentTargetTest, ThePassDepthPolicyDecidesWhichFragmentSurvives)
         PassRenderState no_depth;
         no_depth.depth = DepthPolicy::Disabled;
 
-        const intrusive_ptr<RenderTarget> target = makeTarget(1);
+        const sptr<RenderTarget> target = makeTarget(1);
         backend->executeFrame(drawingFrame(target.get(), clear, no_depth, ordered));
 
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         ASSERT_TRUE(read.ok());
         expectPixel(read.values, 64, 32, 32, { 255, 0, 0, 255 }, "a pass with depth disabled must let the later draw win");
     }
@@ -561,9 +561,9 @@ TEST(VkContentTargetTest, TheDepthAttachmentReadsBackAsNormalisedRowMajorValues)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeDepthTarget(64, 64, RenderTarget::DepthFormat::D32F);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(kGreenFragment);
-    const intrusive_ptr<Geometry>      geometry = makeCornerQuad(0.5F);
+    const sptr<RenderTarget>  target   = makeDepthTarget(64, 64, RenderTarget::DepthFormat::D32F);
+    const sptr<ShaderProgram> program  = makeProgram(kGreenFragment);
+    const sptr<Geometry>      geometry = makeCornerQuad(0.5F);
 
     AttachmentPolicy clear;
     clear.color = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
@@ -572,7 +572,7 @@ TEST(VkContentTargetTest, TheDepthAttachmentReadsBackAsNormalisedRowMajorValues)
     EXPECT_EQ(backend->executeFrame(drawingFrame(target.get(), clear, PassRenderState{}, { commandOf(geometry, program) })),
               vn::graphics::PresentOutcome::Skipped);
 
-    const DepthReadback read = backend->readDepthImage(target.get());
+    const DepthReadback read = backend->readDepthImage(target);
     ASSERT_TRUE(read.ok()) << "the depth readback was refused: " << static_cast<int>(read.status);
     const std::vector<float>& depths = read.values;
     ASSERT_EQ(depths.size(), std::size_t{ 64U * 64U }) << "one value per texel";
@@ -611,9 +611,9 @@ TEST(VkContentTargetTest, ADepthReadbackAnswersAboutTheImageThatExistsNotALaterD
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeDepthTarget(64, 64, RenderTarget::DepthFormat::D16);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(kGreenFragment);
-    const intrusive_ptr<Geometry>      geometry = makeCornerQuad(0.5F);
+    const sptr<RenderTarget>  target   = makeDepthTarget(64, 64, RenderTarget::DepthFormat::D16);
+    const sptr<ShaderProgram> program  = makeProgram(kGreenFragment);
+    const sptr<Geometry>      geometry = makeCornerQuad(0.5F);
 
     AttachmentPolicy clear;
     clear.color       = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
@@ -625,7 +625,7 @@ TEST(VkContentTargetTest, ADepthReadbackAnswersAboutTheImageThatExistsNotALaterD
     // THE DECLARATION CHANGES, THE IMAGE DOES NOT: no frame runs between the two lines, so the build still holds D16.
     target->attachDepth(RenderTarget::DepthFormat::D32F);
 
-    const DepthReadback read = backend->readDepthImage(target.get());
+    const DepthReadback read = backend->readDepthImage(target);
     ASSERT_TRUE(read.ok()) << "the image that exists is still readable: " << static_cast<int>(read.status);
     const std::vector<float>& depths = read.values;
     ASSERT_EQ(depths.size(), std::size_t{ 64U * 64U }) << "one value per texel of the D16 image that was built";
@@ -662,9 +662,9 @@ TEST(VkContentTargetTest, AMultisampledTargetsDepthReadsItsResolvePicture)
         GTEST_SKIP() << "this device offers no multisampling (Capabilities::max_samples is 1)";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeDepthTarget(64, 64, RenderTarget::DepthFormat::D32F, samples);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(kGreenFragment);
-    const intrusive_ptr<Geometry>      geometry = makeCornerQuad(0.5F);
+    const sptr<RenderTarget>  target   = makeDepthTarget(64, 64, RenderTarget::DepthFormat::D32F, samples);
+    const sptr<ShaderProgram> program  = makeProgram(kGreenFragment);
+    const sptr<Geometry>      geometry = makeCornerQuad(0.5F);
 
     AttachmentPolicy clear;
     clear.color = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
@@ -673,7 +673,7 @@ TEST(VkContentTargetTest, AMultisampledTargetsDepthReadsItsResolvePicture)
     EXPECT_EQ(backend->executeFrame(drawingFrame(target.get(), clear, PassRenderState{}, { commandOf(geometry, program) })),
               vn::graphics::PresentOutcome::Skipped);
 
-    const DepthReadback read = backend->readDepthImage(target.get());
+    const DepthReadback read = backend->readDepthImage(target);
     ASSERT_TRUE(read.ok()) << "a multisampled target's resolved depth is served now (see TargetObjects::depthPicture), refused: "
                            << static_cast<int>(read.status);
     const std::vector<float>& depths = read.values;
@@ -712,9 +712,9 @@ TEST(VkContentTargetTest, AnUnreadMultisampledDepthDrawsItsColourAndHasNoPicture
         GTEST_SKIP() << "this device offers no multisampling (Capabilities::max_samples is 1)";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeDepthTarget(64, 64, RenderTarget::DepthFormat::D32F, samples);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(kGreenFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(0.5F);
+    const sptr<RenderTarget>  target   = makeDepthTarget(64, 64, RenderTarget::DepthFormat::D32F, samples);
+    const sptr<ShaderProgram> program  = makeProgram(kGreenFragment);
+    const sptr<Geometry>      geometry = makeTriangle(0.5F);
     target->setDepthPromotion(false);
 
     AttachmentPolicy clear;
@@ -726,13 +726,13 @@ TEST(VkContentTargetTest, AnUnreadMultisampledDepthDrawsItsColourAndHasNoPicture
         << "declaring the depth unread must not stop the target from being built or drawn";
 
     // THE COLOUR IS THE PICTURE: the colour resolve still happens, so the centre holds the fragment's own green.
-    const ColorReadback colour = backend->readColorImage(target.get(), 0);
+    const ColorReadback colour = backend->readColorImage(target, 0);
     ASSERT_TRUE(colour.ok()) << "the colour picture refused: " << static_cast<int>(colour.status);
     expectPixel(colour.values, 64, 32, 32, { 0, 255, 0, 255 }, "a multisampled colour is resolved whether or not its depth is");
 
     // AND THE DEPTH HAS NO PICTURE: the only image is the sample buffer, which no copy may name - a permanent answer for
     // this declaration, so `Unsupported` rather than `NotReady`.
-    EXPECT_EQ(backend->readDepthImage(target.get()).status, ReadbackStatus::Unsupported) << "an unread depth has nothing a reader may copy";
+    EXPECT_EQ(backend->readDepthImage(target).status, ReadbackStatus::Unsupported) << "an unread depth has nothing a reader may copy";
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
@@ -753,24 +753,24 @@ TEST(VkContentTargetTest, DepthReadbackRefusalsKeepTheirReasons)
 
     // A BUILT D24 target: the SDK's table says a combined depth/stencil image has no plain depth copy, so this
     // backend refuses the read instead of decoding bytes that look like depths and are not.
-    const intrusive_ptr<RenderTarget> combined = makeDepthTarget(32, 32, RenderTarget::DepthFormat::D24);
+    const sptr<RenderTarget> combined = makeDepthTarget(32, 32, RenderTarget::DepthFormat::D24);
     EXPECT_EQ(backend->executeFrame(drawingFrame(combined.get(), clear, PassRenderState{}, {})), vn::graphics::PresentOutcome::Skipped);
 
-    const DepthReadback combined_read = backend->readDepthImage(combined.get());
+    const DepthReadback combined_read = backend->readDepthImage(combined);
     EXPECT_EQ(combined_read.status, ReadbackStatus::Unsupported) << "D24 is combined depth/stencil: no plain depth copy exists";
     EXPECT_TRUE(combined_read.values.empty()) << "a refused read hands back no picture";
 
     // A BUILT target WITHOUT a depth attachment: the request names nothing (Invalid, not Unsupported - no format could
     // ever make it servable). Built by hand: `makeTarget` always attaches a depth.
-    const intrusive_ptr<RenderTarget> colour_only(new RenderTarget());
+    const sptr<RenderTarget> colour_only = vn::make_shared<RenderTarget>();
     colour_only->attachColor(RenderTarget::ColorFormat::RGBA8);
     colour_only->setSize(32, 32);
     EXPECT_EQ(backend->executeFrame(drawingFrame(colour_only.get(), clear, PassRenderState{}, {})), vn::graphics::PresentOutcome::Skipped);
-    EXPECT_EQ(backend->readDepthImage(colour_only.get()).status, ReadbackStatus::Invalid);
+    EXPECT_EQ(backend->readDepthImage(colour_only).status, ReadbackStatus::Invalid);
 
     // A target this device never built: nothing to read YET.
-    const intrusive_ptr<RenderTarget> unknown = makeDepthTarget(8, 8, RenderTarget::DepthFormat::D32F);
-    EXPECT_EQ(backend->readDepthImage(unknown.get()).status, ReadbackStatus::NotReady);
+    const sptr<RenderTarget> unknown = makeDepthTarget(8, 8, RenderTarget::DepthFormat::D32F);
+    EXPECT_EQ(backend->readDepthImage(unknown).status, ReadbackStatus::NotReady);
 
     // No target at all: the request itself is wrong.
     EXPECT_EQ(backend->readDepthImage(nullptr).status, ReadbackStatus::Invalid);
@@ -780,13 +780,13 @@ TEST(VkContentTargetTest, DepthReadbackRefusalsKeepTheirReasons)
     // is BUILT, so the refusal is the borrow itself rather than a missing attachment set. (What a borrower ATTACHES is
     // the lender's picture - see ABorrowedDepthRejectsTheFragmentTheLenderAlreadyCovered; what is pinned here is the
     // READBACK rule, which is the SDK's and the same for every backend.)
-    const intrusive_ptr<RenderTarget> lender = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    const sptr<RenderTarget> lender = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
     EXPECT_EQ(backend->executeFrame(drawingFrame(lender.get(), clear, PassRenderState{}, {})), vn::graphics::PresentOutcome::Skipped);
-    const intrusive_ptr<RenderTarget> borrower = makeTarget(1, 16, 16);
+    const sptr<RenderTarget> borrower = makeTarget(1, 16, 16);
     borrower->shareDepth(depthViewOf(lender));
     EXPECT_EQ(backend->executeFrame(drawingFrame(borrower.get(), clear, PassRenderState{}, {})), vn::graphics::PresentOutcome::Skipped);
-    EXPECT_EQ(backend->readDepthImage(borrower.get()).status, ReadbackStatus::Invalid) << "read it through the source target";
-    const DepthReadback lender_read = backend->readDepthImage(lender.get());
+    EXPECT_EQ(backend->readDepthImage(borrower).status, ReadbackStatus::Invalid) << "read it through the source target";
+    const DepthReadback lender_read = backend->readDepthImage(lender);
     ASSERT_TRUE(lender_read.ok()) << "the lender's own depth is served, refused: " << static_cast<int>(lender_read.status);
     ASSERT_EQ(lender_read.values.size(), std::size_t{ 16U * 16U });
     for (const float value : lender_read.values) {
@@ -796,7 +796,7 @@ TEST(VkContentTargetTest, DepthReadbackRefusalsKeepTheirReasons)
     // A RELEASED target is NotReady again (a later frame announcing it can make it readable - this is residency, not
     // a capability).
     backend->releaseRenderTarget(combined.get());
-    EXPECT_EQ(backend->readDepthImage(combined.get()).status, ReadbackStatus::NotReady);
+    EXPECT_EQ(backend->readDepthImage(combined).status, ReadbackStatus::NotReady);
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     backend->shutdown();
@@ -824,19 +824,19 @@ TEST(VkContentTargetTest, ABorrowedDepthRejectsTheFragmentTheLenderAlreadyCovere
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> lender = makeDepthTarget(32, 32, RenderTarget::DepthFormat::D32F);
+    const sptr<RenderTarget> lender = makeDepthTarget(32, 32, RenderTarget::DepthFormat::D32F);
 
     // THE BORROWER OWNS NO DEPTH: one colour attachment and an edge to the lender's image (RenderTarget::shareDepth).
-    const intrusive_ptr<RenderTarget> borrower(new RenderTarget());
+    const sptr<RenderTarget> borrower = vn::make_shared<RenderTarget>();
     borrower->setName(String(u8"vk_shared_depth_borrower"));
     borrower->attachColor(RenderTarget::ColorFormat::RGBA8);
     borrower->setSize(32, 32);
     borrower->shareDepth(vn::graphics::depthViewOf(lender));
 
-    const intrusive_ptr<ShaderProgram> red         = makeProgram(kRedFragment);
-    const intrusive_ptr<ShaderProgram> green       = makeProgram(kGreenFragment);
-    const intrusive_ptr<Geometry>      left_half   = makeRectQuad(-1.0F, -1.0F, 0.0F, 1.0F, 0.0F);
-    const intrusive_ptr<Geometry>      everywhere  = makeRectQuad(-1.0F, -1.0F, 1.0F, 1.0F, 0.25F);
+    const sptr<ShaderProgram> red         = makeProgram(kRedFragment);
+    const sptr<ShaderProgram> green       = makeProgram(kGreenFragment);
+    const sptr<Geometry>      left_half   = makeRectQuad(-1.0F, -1.0F, 0.0F, 1.0F, 0.0F);
+    const sptr<Geometry>      everywhere  = makeRectQuad(-1.0F, -1.0F, 1.0F, 1.0F, 0.25F);
 
     AttachmentPolicy lender_clear;
     lender_clear.color = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
@@ -849,7 +849,7 @@ TEST(VkContentTargetTest, ABorrowedDepthRejectsTheFragmentTheLenderAlreadyCovere
     borrower_clear.depth_op = vn::graphics::AttachmentOps{ vn::graphics::LoadOp::DontCare, vn::graphics::StoreOp::DontCare };
 
     const auto passOf =
-        [](RenderTarget* target, const AttachmentPolicy& clear, const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program) {
+        [](RenderTarget* target, const AttachmentPolicy& clear, const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program) {
             auto list = std::make_shared<std::vector<DrawItem>>();
             list->push_back(commandOf(geometry, program));
 
@@ -875,7 +875,7 @@ TEST(VkContentTargetTest, ABorrowedDepthRejectsTheFragmentTheLenderAlreadyCovere
     frame.passes.push_back(passOf(borrower.get(), borrower_clear, everywhere, green));
     ASSERT_EQ(backend->executeFrame(frame, nullptr), vn::graphics::PresentOutcome::Skipped);
 
-    const ColorReadback borrower_read = backend->readColorImage(borrower.get(), 0);
+    const ColorReadback borrower_read = backend->readColorImage(borrower, 0);
     ASSERT_TRUE(borrower_read.ok()) << "borrower readback refused: " << static_cast<int>(borrower_read.status);
     ASSERT_EQ(borrower_read.values.size(), std::size_t{ 32U * 32U } * 4U);
     // (8, 16) is inside the lender's half and (24, 16) is not; both are well away from every edge.
@@ -886,13 +886,13 @@ TEST(VkContentTargetTest, ABorrowedDepthRejectsTheFragmentTheLenderAlreadyCovere
 
     // THE LENDER'S OWN COLOUR: the half it drew is red, the other half keeps its clear colour - a borrower writes its
     // own attachments, never the lender's colour.
-    const ColorReadback lender_colour = backend->readColorImage(lender.get(), 0);
+    const ColorReadback lender_colour = backend->readColorImage(lender, 0);
     ASSERT_TRUE(lender_colour.ok()) << "lender readback refused: " << static_cast<int>(lender_colour.status);
     EXPECT_EQ(pixelAt(lender_colour.values, 32, 8, 16), (std::array<int, 4>{ 255, 0, 0, 255 }));
     EXPECT_EQ(pixelAt(lender_colour.values, 32, 24, 16), (std::array<int, 4>{ 0, 0, 0, 255 }));
 
     // THE SAME IMAGE, SEEN AS DEPTH: 0.5 where the lender drew, 0.375 where the borrower's fragment won.
-    const DepthReadback lender_depths = backend->readDepthImage(lender.get());
+    const DepthReadback lender_depths = backend->readDepthImage(lender);
     ASSERT_TRUE(lender_depths.ok()) << "lender depth readback refused: " << static_cast<int>(lender_depths.status);
     ASSERT_EQ(lender_depths.values.size(), std::size_t{ 32U * 32U });
     const auto depthAt = [&lender_depths](int x, int y) { return lender_depths.values[static_cast<std::size_t>(y) * 32U + static_cast<std::size_t>(x)]; };
@@ -900,7 +900,7 @@ TEST(VkContentTargetTest, ABorrowedDepthRejectsTheFragmentTheLenderAlreadyCovere
     EXPECT_NEAR(depthAt(24, 16), 0.375F, 0.002F) << "the borrower wrote its depth INTO the lender's image";
 
     // The borrow's own refusal, unchanged: a borrowed depth is read through the lender (see RenderBackend).
-    EXPECT_EQ(backend->readDepthImage(borrower.get()).status, ReadbackStatus::Invalid);
+    EXPECT_EQ(backend->readDepthImage(borrower).status, ReadbackStatus::Invalid);
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     backend->shutdown();
@@ -925,9 +925,9 @@ TEST(VkContentTargetTest, TheViewSwitchesAreServedInsteadOfRefused)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(1);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(kRedFragment);
-    const intrusive_ptr<Geometry>      geometry = makeCornerQuad(0.0F);
+    const sptr<RenderTarget>  target   = makeTarget(1);
+    const sptr<ShaderProgram> program  = makeProgram(kRedFragment);
+    const sptr<Geometry>      geometry = makeCornerQuad(0.0F);
     auto* device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
@@ -936,7 +936,7 @@ TEST(VkContentTargetTest, TheViewSwitchesAreServedInsteadOfRefused)
     clear.clear_depth = true;
 
     const auto paintedPixels = [&backend, &target]() {
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         EXPECT_TRUE(read.ok()) << "readback refused: " << static_cast<int>(read.status);
         std::size_t painted = 0U;
         for (std::size_t index = 0; index + 3U < read.values.size(); index += 4U) {
@@ -976,7 +976,7 @@ TEST(VkContentTargetTest, TheViewSwitchesAreServedInsteadOfRefused)
 
     // 2. A POINT VIEW of the same geometry: the topology override is the switch, the point size is what `largePoints`
     //    lets the vertex stage honour.
-    const intrusive_ptr<ShaderProgram> point_program = makeProgramWithVertex(kPointVertexStage, kRedFragment);
+    const sptr<ShaderProgram> point_program = makeProgramWithVertex(kPointVertexStage, kRedFragment);
     PassRenderState                    points;
     points.topology  = vn::graphics::Topology::Points;
     points.pointSize = 6.0F;
@@ -1009,9 +1009,9 @@ TEST(VkContentTargetTest, ATargetAboveTheReportedColourAttachmentLimitIsRefusedN
 
     const std::uint32_t ceiling = backend->capabilities().limits.max_color_attachments;
     ASSERT_GE(ceiling, 1U) << "the limit is the device's own answer";
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(static_cast<int>(ceiling) + 1);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(kRedFragment);
-    const intrusive_ptr<Geometry>      geometry = makeCornerQuad(0.0F);
+    const sptr<RenderTarget>  target   = makeTarget(static_cast<int>(ceiling) + 1);
+    const sptr<ShaderProgram> program  = makeProgram(kRedFragment);
+    const sptr<Geometry>      geometry = makeCornerQuad(0.0F);
 
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -1038,7 +1038,7 @@ TEST(VkContentTargetTest, ATargetAboveTheReportedColourAttachmentLimitIsRefusedN
     EXPECT_EQ(refusal->limit->supported, static_cast<std::uint64_t>(ceiling));
 
     // AND NOTHING WAS BUILT: the target has no image to read back.
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     EXPECT_EQ(read.status, vn::graphics::ReadbackStatus::NotReady);
 
     backend->setDiagnosticSink({});
@@ -1060,9 +1060,9 @@ TEST(VkContentTargetTest, ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn)
 
     const std::uint32_t ceiling = backend->capabilities().limits.max_target_extent;
     ASSERT_GE(ceiling, 4096U) << "Vulkan guarantees 4096 in either dimension";
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(1, static_cast<int>(ceiling) + 1, 16);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(kRedFragment);
-    const intrusive_ptr<Geometry>      geometry = makeCornerQuad(0.0F);
+    const sptr<RenderTarget>  target   = makeTarget(1, static_cast<int>(ceiling) + 1, 16);
+    const sptr<ShaderProgram> program  = makeProgram(kRedFragment);
+    const sptr<Geometry>      geometry = makeCornerQuad(0.0F);
 
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -1089,7 +1089,7 @@ TEST(VkContentTargetTest, ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn)
     EXPECT_EQ(refusal->limit->supported, static_cast<std::uint64_t>(ceiling));
 
     // AND NOTHING WAS BUILT: the target has no image to read back.
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     EXPECT_EQ(read.status, vn::graphics::ReadbackStatus::NotReady);
 
     backend->setDiagnosticSink({});
@@ -1125,15 +1125,15 @@ layout(location = 0) out vec4 out_color;
 void main() { out_color = vec4(0.5, 0.25, 0.75, 1.0); }
 )";
 
-    const intrusive_ptr<ShaderProgram> program  = makeProgram(product_fragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(0.5F);
+    const sptr<ShaderProgram> program  = makeProgram(product_fragment);
+    const sptr<Geometry>      geometry = makeTriangle(0.5F);
     const std::array<int, 4>           written{ 128, 64, 191, 255 }; // 0.5 / 0.25 / 0.75 / 1.0 in 8-bit UNORM
     std::uint32_t                      refused = 0U;
 
     // ONE PASS (AND ONE PIPELINE) PER VALUE, because the attachment set is part of the pipeline's identity.
     for (const RenderTarget::ColorFormat format : vn::backend_vk::kColorFormats) {
         const std::string_view            name = vn::backend_vk::colorFormatName(format);
-        const intrusive_ptr<RenderTarget> target(new RenderTarget());
+        const sptr<RenderTarget> target = vn::make_shared<RenderTarget>();
         target->setName(String(u8"vk_colour_format_target"));
         target->attachColor(format);
         target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -1146,7 +1146,7 @@ void main() { out_color = vec4(0.5, 0.25, 0.75, 1.0); }
         ASSERT_EQ(outcome, vn::graphics::PresentOutcome::Skipped) << "a pass that cannot build is skipped, not failed: " << name;
 
         const std::optional<std::uint32_t> texel_width = vn::graphics::colorBytesPerTexel(format);
-        const ColorReadback                read        = backend->readColorImage(target.get(), 0);
+        const ColorReadback                read        = backend->readColorImage(target, 0);
         if ((buildable & (1U << static_cast<std::uint32_t>(format))) == 0U) {
             // REFUSED BY NAME, NOT ATTEMPTED: the target was never built, so nothing can be read and the report says
             // which format this device does not back.

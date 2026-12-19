@@ -1,7 +1,7 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/appfw/CommandAvailability.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Control.hpp"
 #include "Gui.hpp"
@@ -191,7 +191,7 @@ class VN_APPFW_API RibbonGroup : public Control {
      * destroyed the button is cleared automatically.
      */
     void                  setOptionAction(RibbonAction* item);
-    raw_ptr<RibbonAction> optionAction() const;
+    rptr<RibbonAction> optionAction() const;
 
   private:
     /// Recomputes whether any item of this group is shown, and shows/hides the group to match.

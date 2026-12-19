@@ -1,4 +1,4 @@
-﻿#include <vine/meshio/MeshExporter.hpp>
+#include <vine/meshio/MeshExporter.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -883,7 +883,7 @@ vn::io::IoError MeshExporter::exportAs(const Model& model, MeshFormat format, st
     }
 }
 
-std::shared_ptr<vn::io::DataSource> MeshExporter::createSource(vn::intrusive_ptr<const Shape> mesh, MeshFormat format) const
+std::shared_ptr<vn::io::DataSource> MeshExporter::createSource(vn::sptr<const Shape> mesh, MeshFormat format) const
 {
     if (!formatInfo(format).streamable) {
         return std::make_shared<RefusedSource>(vn::io::IoError::Unsupported);
@@ -898,7 +898,7 @@ std::shared_ptr<vn::io::DataSource> MeshExporter::createSource(vn::intrusive_ptr
     });
 }
 
-std::shared_ptr<vn::io::DataSource> MeshExporter::createSource(vn::intrusive_ptr<const Model> model, MeshFormat format) const
+std::shared_ptr<vn::io::DataSource> MeshExporter::createSource(vn::sptr<const Model> model, MeshFormat format) const
 {
     if (!formatInfo(format).streamable) {
         return std::make_shared<RefusedSource>(vn::io::IoError::Unsupported);

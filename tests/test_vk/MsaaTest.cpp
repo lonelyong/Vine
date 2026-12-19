@@ -55,7 +55,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -127,9 +127,9 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
 /**
  * @brief Builds the two-stage program above (fresh object per call, like every SDK factory).
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
+[[nodiscard]] sptr<ShaderProgram> makeProgram()
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_m11_program");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(kConstantFragment), String(u8"main") });
@@ -143,9 +143,9 @@ constexpr std::array<int, 4> kFragmentColor{ 51, 102, 153, 255 };
  * the full-screen ABI puts the source's colour attachments at bindings 0..C-1), which is exactly what the built-in
  * forward recipe's `present` pass draws with (BuiltinShaders::fullscreenCopyProgram).
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeCopyProgram()
+[[nodiscard]] sptr<ShaderProgram> makeCopyProgram()
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_m11_copy");
     program->addStage(ShaderStage{ ShaderStageType::Fragment,
                                    String(u8R"(
@@ -165,14 +165,14 @@ void main()
 /**
  * @brief A triangle in clip space that covers the whole viewport, so centre AND corner are inside it.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeFullScreenTriangle()
+[[nodiscard]] sptr<Geometry> makeFullScreenTriangle()
 {
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         -1.0F, -1.0F, 0.5F, // bottom left
         3.0F,  -1.0F, 0.5F, // bottom right, beyond the right edge
         -1.0F, 3.0F,  0.5F, // top, beyond the top edge
-    })));
+    }));
     geometry->bumpRevision();
     return geometry;
 }
@@ -180,14 +180,14 @@ void main()
 /**
  * @brief A triangle in clip space that covers the CENTRE of the viewport only.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeCentreTriangle()
+[[nodiscard]] sptr<Geometry> makeCentreTriangle()
 {
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         -0.5F, -0.5F, 0.5F, // bottom left
         0.5F,  -0.5F, 0.5F, // bottom right
         0.0F,  0.5F,  0.5F, // top
-    })));
+    }));
     geometry->bumpRevision();
     return geometry;
 }
@@ -195,9 +195,9 @@ void main()
 /**
  * @brief A 64x64 RGBA8 + D24 target drawn with @p samples samples per pixel.
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const std::uint32_t samples)
+[[nodiscard]] sptr<RenderTarget> makeTarget(const std::uint32_t samples)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_m11_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -222,7 +222,7 @@ void main()
 /**
  * @brief One scene draw of the full-screen triangle through @p program.
  */
-[[nodiscard]] DrawPacket constantDraw(const intrusive_ptr<ShaderProgram>& program, const intrusive_ptr<Geometry>& geometry)
+[[nodiscard]] DrawPacket constantDraw(const sptr<ShaderProgram>& program, const sptr<Geometry>& geometry)
 {
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -336,10 +336,10 @@ TEST(VkMsaaTest, AMultisampledTargetResolvesTheSamePicture)
     std::vector<RenderDiagnostic> driver_messages;
     backend->setDiagnosticSink([&driver_messages](const RenderDiagnostic& diagnostic) { driver_messages.push_back(diagnostic); });
 
-    const intrusive_ptr<RenderTarget>  multisampled = makeTarget(samples);
-    const intrusive_ptr<RenderTarget>  single       = makeTarget(1U);
-    const intrusive_ptr<ShaderProgram> program      = makeProgram();
-    const intrusive_ptr<Geometry>      geometry     = makeFullScreenTriangle();
+    const sptr<RenderTarget>  multisampled = makeTarget(samples);
+    const sptr<RenderTarget>  single       = makeTarget(1U);
+    const sptr<ShaderProgram> program      = makeProgram();
+    const sptr<Geometry>      geometry     = makeFullScreenTriangle();
 
     // THE SAME FRAME VALUE, DRAWN INTO BOTH TARGETS: the only difference between the two pictures is the sample
     // count, so a colour difference is the sample count's doing.
@@ -351,13 +351,13 @@ TEST(VkMsaaTest, AMultisampledTargetResolvesTheSamePicture)
     const PresentOutcome single_outcome = backend->executeFrame(drawingFrame(single.get(), constantDraw(program, geometry)), nullptr);
     EXPECT_EQ(single_outcome, PresentOutcome::Skipped);
 
-    const ColorReadback multisampled_read = backend->readColorImage(multisampled.get(), 0);
+    const ColorReadback multisampled_read = backend->readColorImage(multisampled, 0);
     ASSERT_TRUE(multisampled_read.ok()) << "the multisampled target's readback was refused: " << static_cast<int>(multisampled_read.status)
                                         << " (readColorImage reads the RESOLVE image)";
     const std::vector<std::uint8_t>& multisampled_pixels = multisampled_read.values;
     ASSERT_EQ(multisampled_pixels.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
 
-    const ColorReadback single_read = backend->readColorImage(single.get(), 0);
+    const ColorReadback single_read = backend->readColorImage(single, 0);
     ASSERT_TRUE(single_read.ok()) << "the single-sampled target's readback was refused: " << static_cast<int>(single_read.status);
     const std::vector<std::uint8_t>& single_pixels = single_read.values;
     ASSERT_EQ(single_pixels.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
@@ -410,11 +410,11 @@ TEST(VkMsaaTest, AMultisampledPictureIsWhatTheFullScreenCopyShows)
         GTEST_SKIP() << "this device genuinely reports no multisampling (Capabilities::limits.max_samples is 1)";
     }
 
-    const intrusive_ptr<RenderTarget>  source      = makeTarget(samples);
-    const intrusive_ptr<RenderTarget>  destination = makeTarget(1U);
-    const intrusive_ptr<Geometry>      geometry    = makeFullScreenTriangle();
-    const intrusive_ptr<ShaderProgram> program     = makeProgram();
-    const intrusive_ptr<ShaderProgram> copy        = makeCopyProgram();
+    const sptr<RenderTarget>  source      = makeTarget(samples);
+    const sptr<RenderTarget>  destination = makeTarget(1U);
+    const sptr<Geometry>      geometry    = makeFullScreenTriangle();
+    const sptr<ShaderProgram> program     = makeProgram();
+    const sptr<ShaderProgram> copy        = makeCopyProgram();
 
     // A PICTURE IN THE SOURCE first (the constant colour over the clear), then the copy that shows it.
     ASSERT_EQ(backend->executeFrame(drawingFrame(source.get(), constantDraw(program, geometry)), nullptr), PresentOutcome::Skipped);
@@ -426,7 +426,7 @@ TEST(VkMsaaTest, AMultisampledPictureIsWhatTheFullScreenCopyShows)
     show.program_description = copy->description();
     ASSERT_EQ(backend->executeFrame(drawingFrame(destination.get(), std::move(show)), nullptr), PresentOutcome::Skipped);
 
-    const ColorReadback read = backend->readColorImage(destination.get(), 0);
+    const ColorReadback read = backend->readColorImage(destination, 0);
     ASSERT_TRUE(read.ok()) << "the copy's destination was refused: " << static_cast<int>(read.status);
     ASSERT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
 
@@ -462,12 +462,12 @@ TEST(VkMsaaTest, ASecondPassIntoOneMultisampledPictureKeepsWhatTheFirstDrew)
     }
     std::printf("[vk-msaa] two passes into one %u-sample picture\n", samples);
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(samples);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeCentreTriangle();
+    const sptr<RenderTarget>  target   = makeTarget(samples);
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeCentreTriangle();
     // One pass object per entry: a pass is the identity a backend keys per-pass state by (see FrameDescription::Pass).
-    const intrusive_ptr<vn::graphics::RenderPass> first_pass(new vn::graphics::RenderPass());
-    const intrusive_ptr<vn::graphics::RenderPass> second_pass(new vn::graphics::RenderPass());
+    const sptr<vn::graphics::RenderPass> first_pass = vn::make_shared<vn::graphics::RenderPass>();
+    const sptr<vn::graphics::RenderPass> second_pass = vn::make_shared<vn::graphics::RenderPass>();
 
     FrameDescription frame;
     {
@@ -497,7 +497,7 @@ TEST(VkMsaaTest, ASecondPassIntoOneMultisampledPictureKeepsWhatTheFirstDrew)
 
     ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok()) << "the multisampled target's readback was refused: " << static_cast<int>(read.status);
     ASSERT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
 
@@ -537,9 +537,9 @@ TEST(VkMsaaTest, AnOverLimitRequestIsRefusedNotLowered)
     backend->setDiagnosticSink([&driver_messages](const RenderDiagnostic& diagnostic) { driver_messages.push_back(diagnostic); });
     const std::size_t reported_before = backend->diagnosticCount(DiagnosticCategory::UnsupportedRequest);
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(requested);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeFullScreenTriangle();
+    const sptr<RenderTarget>  target   = makeTarget(requested);
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeFullScreenTriangle();
 
     // THE FIRST FRAME: the target is refused (one sentence), and NOTHING is recorded for it.
     (void)backend->executeFrame(drawingFrame(target.get(), constantDraw(program, geometry)), nullptr);
@@ -551,7 +551,7 @@ TEST(VkMsaaTest, AnOverLimitRequestIsRefusedNotLowered)
     const FrameReport report = backend->frameReport();
     ASSERT_TRUE(report.counters.has_value());
     EXPECT_EQ(report.counters->draw_packets, 0U) << "a pass whose target was not built recorded a draw packet";
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     EXPECT_FALSE(read.ok()) << "a target that was not built answered pixels";
     EXPECT_EQ(read.status, ReadbackStatus::NotReady);
 
@@ -590,9 +590,9 @@ TEST(VkMsaaTest, ACountTheDeviceDoesNotOfferIsRefusedToo)
     backend->setDiagnosticSink([&driver_messages](const RenderDiagnostic& diagnostic) { driver_messages.push_back(diagnostic); });
     const std::size_t reported_before = backend->diagnosticCount(DiagnosticCategory::UnsupportedRequest);
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(kNotACount);
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeFullScreenTriangle();
+    const sptr<RenderTarget>  target   = makeTarget(kNotACount);
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeFullScreenTriangle();
 
     (void)backend->executeFrame(drawingFrame(target.get(), constantDraw(program, geometry)), nullptr);
 
@@ -602,7 +602,7 @@ TEST(VkMsaaTest, ACountTheDeviceDoesNotOfferIsRefusedToo)
     ASSERT_TRUE(report.counters.has_value());
     EXPECT_EQ(report.counters->draw_packets, 0U) << "the pass recorded a draw packet into a target that was not built";
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     EXPECT_FALSE(read.ok());
     EXPECT_EQ(read.status, ReadbackStatus::NotReady);
 
@@ -639,10 +639,10 @@ TEST(VkMsaaTest, ASampleableDepthResolvesWithTheColour)
     backend->setDiagnosticSink([&driver_messages](const RenderDiagnostic& diagnostic) { driver_messages.push_back(diagnostic); });
     const std::size_t reported_before = backend->diagnosticCount(DiagnosticCategory::UnsupportedRequest);
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(samples); // the SDK default: the depth may be sampled
+    const sptr<RenderTarget>  target   = makeTarget(samples); // the SDK default: the depth may be sampled
     ASSERT_TRUE(target->isDepthPromoted()) << "this case exists because the default asks for a sampleable depth";
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeFullScreenTriangle();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeFullScreenTriangle();
 
     (void)backend->executeFrame(drawingFrame(target.get(), constantDraw(program, geometry)), nullptr);
 
@@ -652,7 +652,7 @@ TEST(VkMsaaTest, ASampleableDepthResolvesWithTheColour)
     ASSERT_TRUE(report.counters.has_value());
     EXPECT_EQ(report.counters->draw_packets, 1U) << "the pass into the multisampled depth-attached target was skipped";
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok()) << "the resolved colour readback was refused: " << static_cast<int>(read.status);
     ASSERT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
     expectFragmentColor(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), "the multisampled centre");

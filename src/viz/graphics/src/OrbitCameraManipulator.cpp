@@ -94,7 +94,7 @@ void sphericalFromDirection(const Vec3d& dir, double& yaw, double& pitch)
 
 } // namespace
 
-OrbitCameraManipulator::OrbitCameraManipulator(raw_ptr<Camera> camera, raw_ptr<Scene> scene)
+OrbitCameraManipulator::OrbitCameraManipulator(rptr<Camera> camera, rptr<Scene> scene)
   : CameraManipulator(camera)
   , scene_(scene)
 {
@@ -433,12 +433,12 @@ double OrbitCameraManipulator::minOrbitDistance() const
     return min_orbit_distance_;
 }
 
-void OrbitCameraManipulator::setScene(raw_ptr<Scene> scene)
+void OrbitCameraManipulator::setScene(rptr<Scene> scene)
 {
     scene_ = scene;
 }
 
-raw_ptr<Scene> OrbitCameraManipulator::scene() const
+rptr<Scene> OrbitCameraManipulator::scene() const
 {
     return scene_;
 }

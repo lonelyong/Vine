@@ -548,12 +548,12 @@ void ConfigWindow::reset()
     refresh();
 }
 
-raw_ptr<ConfigRegistry> ConfigWindow::registry() const
+rptr<ConfigRegistry> ConfigWindow::registry() const
 {
     return dptr()->registry;
 }
 
-raw_ptr<ConfigManager> ConfigWindow::config() const
+rptr<ConfigManager> ConfigWindow::config() const
 {
     return dptr()->config;
 }

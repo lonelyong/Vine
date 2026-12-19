@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <vine/math/Matrix4x4.hpp>
@@ -48,6 +48,6 @@ class VN_GRAPHICS_API MatrixTransform : public Group {
     Mat4d matrix_;
 };
 
-using MatrixTransformPtr = intrusive_ptr<MatrixTransform>;
+using MatrixTransformPtr = sptr<MatrixTransform>;
 
 VN_GRAPHICS_NS_END

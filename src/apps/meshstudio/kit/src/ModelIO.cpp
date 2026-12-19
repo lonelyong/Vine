@@ -32,7 +32,7 @@ vn::meshio::MeshFormat formatFromName(const vn::String& name)
     return vn::meshio::MeshFormat::Unknown;
 }
 
-vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress)
+vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress)
 {
     // The loader has the byte-level progress AND cancellation seam of its own now, so this is one pass-through: the
     // range is the loader's, and it is the first place a read reports anything finer than "done".

@@ -57,7 +57,7 @@ The event half is values: enum vocabularies and plain structures, no object, no 
 ### 2.2 Dependencies point only upward
 
 The event values depend only on `vn::Global` (String / math) and the standard library; they are plain structures with no `vn::Core` object behind them.
-The window contract adds `vn::Core` (`Object`, `RefCounted`, `Signal`) and no platform library: each platform half resolves its own entry points at run time (2.5).
+The window contract adds `vn::Core` (`Object`, `Signal`, the `sptr` / `wptr` handles) and no platform library: each platform half resolves its own entry points at run time (2.5).
 The rendering layer and the GUI host depend on `windowing`; `windowing` depends on neither.
 
 ### 2.3 One vocabulary, produced by the host or by the module's own window
@@ -82,7 +82,7 @@ A host - or the module's own `Window` (2.5) - translates its native events into 
 
 - **What**: the rendering side receives a tagged native handle as creation input (`DeviceDesc::native_handle`, `DevicePresentation::Handle`) and presents into it. It creates no window of its own: `DevicePresentation::Probe` asks `windowing::createWindow()` and the handle it gets travels the same route as a host window's.
 - **Why**: `G1`, `G5` - "a window exists" must have one owner, or the backend that creates it cannot be replaced without changing where the window comes from. `G10` - two lifetimes (a device-owned window and a host window) is the defect the Vulkan backend's own comment admitted ("one lifetime to obey"): it kept two X connections, one for the surface and one for the window it made.
-- **Boundary**: the one window the framework creates is a `Probe` device's, and it is the module's. The device holds the `intrusive_ptr<Window>`, pumps `processEvents()` at each presenting frame's start and acts on `closeRequested` by dropping the window and detaching its target; the backend's `WindowSystem` keeps surface creation only (`Device.cpp`, `WindowSystem.cpp`).
+- **Boundary**: the one window the framework creates is a `Probe` device's, and it is the module's. The device holds the `sptr<Window>`, pumps `processEvents(window)` at each presenting frame's start and acts on `closeRequested` by dropping the window and detaching its target; the backend's `WindowSystem` keeps surface creation only (`Device.cpp`, `WindowSystem.cpp`).
 
 ### 2.7 The native handle carries the API it belongs to
 
@@ -127,7 +127,7 @@ A host - or the module's own `Window` (2.5) - translates its native events into 
 
 ### 3.1.5 F5 creation by the module's platform half
 
-- **Behaviour**: when the framework itself has to create a window - a `Probe` device, a tool without a host window - the owning `Window` comes from `windowing::createWindow()`, whose implementation is the module's platform half. The window hands out its tagged native handle, its client size, its title and its visibility, and reports the lifecycle a presentation target consumes (`closeRequested`) plus the client size the platform settled on (`resized`), which a host reads instead of the value it passed to `resize()` (2.5, 2.7, 6.5). The device that owns one holds the `intrusive_ptr<Window>`, pumps `processEvents()` at each presenting frame's start and drops it on a close request (2.6).
+- **Behaviour**: when the framework itself has to create a window - a `Probe` device, a tool without a host window - the owning `Window` comes from `windowing::createWindow()`, whose implementation is the module's platform half. The window hands out its tagged native handle, its client size, its title and its visibility, and reports the lifecycle a presentation target consumes (`closeRequested`) plus the client size the platform settled on (`resized`), which a host reads instead of the value it passed to `resize()` (2.5, 2.7, 6.5). The device that owns one holds the `sptr<Window>`, pumps `processEvents(window)` at each presenting frame's start and drops it on a close request (2.6).
 - **Constraints**: C5, C6.
 - **Requirements**: R5.
 - **Acceptance**: T7.
@@ -182,7 +182,7 @@ The headers are `vine/windowing/Window.hpp` and `vine/windowing/NativeWindowHand
 
 | # | Invariant |
 | --- | --- |
-| N1 | the event values depend only on `vn::Global` and the standard library; the window contract adds `vn::Core` (`Object` / `RefCounted` / `Signal`); the module links no platform library and no base module. |
+| N1 | the event values depend only on `vn::Global` and the standard library; the window contract adds `vn::Core` (`Object` / `Signal` / the `sptr` handles); the module links no platform library and no base module. |
 | N4 | a created window is closed only by its owner: the platform raises `closeRequested` (the title bar's button or `requestClose()`) and never destroys what the caller holds. |
 | N5 | the module starts no thread and holds no event loop: `processEvents()` delivers what the platform queued, on the calling thread (2.6, 6.5). |
 | N6 | a signal handler may release the window's last reference: `Window::processEvents()` holds a reference until the platform dispatch returns (the hold is the contract's, not each half's), so the window is destroyed after the pump, never inside its own dispatch (2.5). |

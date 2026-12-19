@@ -9,8 +9,8 @@
 #include <QColor>
 #include <QString>
 
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/Shape.hpp>
 #include <vine/robotics/workcell/Collision.hpp>
@@ -101,7 +101,7 @@ class LinkInfoGeometryPage {
     /// One row as the page reads it: the shape it holds and where it sits, in the kit's own placement vocabulary.
     struct SlotGeometry {
         /// The row's shape; null when the row carries none.
-        vn::intrusive_ptr<vn::models::Shape> shape;
+        vn::sptr<vn::models::Shape> shape;
         /// The body's placement in the link's base frame.
         robotstudio::kit::GeometryPlacement placement;
     };

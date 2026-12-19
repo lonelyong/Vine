@@ -9,9 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 using vn::sptr;
 using vn::wptr;
@@ -212,35 +210,6 @@ struct alignas(64) OverAlignedPayload {
 
 struct IncompletePayload;
 
-struct SelfAware {
-    static inline int live{ 0 };
-
-    int  value{ 0 };
-    bool unbound_in_constructor{ false };
-
-    explicit SelfAware(int v)
-      : value(v)
-    {
-        unbound_in_constructor = vn::weakThis(this).expired();
-        ++live;
-    }
-
-    ~SelfAware()
-    {
-        --live;
-    }
-
-    wptr<SelfAware> weak() noexcept
-    {
-        return vn::weakThis(this);
-    }
-
-    wptr<const SelfAware> weak() const noexcept
-    {
-        return vn::weakThis(this);
-    }
-};
-
 struct LifetimeProbe {
     static inline int live{ 0 };
 
@@ -268,19 +237,13 @@ struct DestructorWeakProbe {
 
     ~DestructorWeakProbe()
     {
-        auto       guard      = member_weak;
-        auto       self_guard = vn::weakThis(this);
-        const auto emptied    = guard.expired() && !guard.lock() && self_guard.expired() && !self_guard.lock();
+        auto       guard   = member_weak;
+        const auto emptied = guard.expired() && !guard.lock();
         guard.reset();
-        self_guard.reset();
         member_weak.reset();
         lock_was_empty = emptied;
         --live;
     }
-};
-
-struct LegacyRef : vn::RefCounted<LegacyRef> {
-    int value{ 0 };
 };
 
 static_assert(sizeof(LayoutPayload) == sizeof(LayoutReference), "ownership must not change the payload layout");
@@ -305,12 +268,6 @@ static_assert(std::is_convertible_v<sptr<FreeValue>, wptr<FreeValue>>, "strong t
 static_assert(!std::is_convertible_v<wptr<FreeValue>, FreeValue*>, "weak handles expose no raw pointer");
 static_assert(!std::is_convertible_v<wptr<FreeValue>, sptr<FreeValue>>, "weak handles upgrade only through lock()");
 static_assert(std::is_constructible_v<sptr<FreeValue>, std::nullptr_t>, "nullptr constructs an empty handle");
-static_assert(!std::is_convertible_v<vn::sptr<LegacyRef>, vn::intrusive_ptr<LegacyRef>>, "no conversion to legacy intrusive");
-static_assert(!std::is_convertible_v<vn::intrusive_ptr<LegacyRef>, sptr<LegacyRef>>, "no conversion from legacy intrusive");
-static_assert(!std::is_constructible_v<sptr<LegacyRef>, const vn::intrusive_ptr<LegacyRef>&>, "no construction from legacy intrusive");
-static_assert(!std::is_constructible_v<vn::intrusive_ptr<LegacyRef>, const sptr<LegacyRef>&>, "no construction to legacy intrusive");
-static_assert(!std::is_convertible_v<vn::weak_intrusive_ptr<LegacyRef>, wptr<LegacyRef>>, "no conversion from legacy weak");
-static_assert(!std::is_constructible_v<wptr<LegacyRef>, const vn::weak_intrusive_ptr<LegacyRef>&>, "no weak construction from legacy");
 static_assert(noexcept(std::declval<sptr<LayoutPayload>&>().reset()), "reset is noexcept");
 static_assert(noexcept(std::declval<sptr<LayoutPayload>&>().swap(std::declval<sptr<LayoutPayload>&>())), "swap is noexcept");
 static_assert(noexcept(std::declval<const sptr<LayoutPayload>&>().useCount()), "useCount is noexcept");
@@ -641,63 +598,6 @@ TEST(SharedPtrTest, AlignmentAndExceptionSafety)
     incomplete_owner = std::move(copy);
     incomplete_weak  = wptr<IncompletePayload>();
     EXPECT_TRUE(incomplete_weak.expired());
-}
-
-/**
- * @brief weakThis(object) works for every factory object and is empty before the payload is published.
- */
-TEST(SharedPtrTest, WeakThisFromObject)
-{
-    SelfAware::live = 0;
-    EXPECT_TRUE(vn::weakThis<SelfAware>(nullptr).expired());
-    {
-        auto owner = vn::make_shared<SelfAware>(5);
-        ASSERT_TRUE(owner);
-        EXPECT_TRUE(owner->unbound_in_constructor);
-        EXPECT_FALSE(owner->weak().expired());
-        EXPECT_EQ(SelfAware::live, 1);
-
-        auto weak  = owner->weak();
-        auto guard = weak.lock();
-        ASSERT_TRUE(guard);
-        EXPECT_EQ(guard.get(), owner.get());
-        EXPECT_EQ(owner.useCount(), 2U);
-
-        const SelfAware& const_ref = *owner;
-        auto const_weak = const_ref.weak();
-        auto const_guard = const_weak.lock();
-        ASSERT_TRUE(const_guard);
-        EXPECT_EQ(const_guard.get(), owner.get());
-        EXPECT_EQ(owner.useCount(), 3U);
-
-        owner.reset();
-        EXPECT_EQ(SelfAware::live, 1);
-        EXPECT_FALSE(weak.expired());
-        guard.reset();
-        const_guard.reset();
-        EXPECT_EQ(SelfAware::live, 0);
-        EXPECT_TRUE(weak.expired());
-        EXPECT_FALSE(weak.lock());
-        EXPECT_FALSE(const_weak.lock());
-    }
-    EXPECT_EQ(SelfAware::live, 0);
-}
-
-/**
- * @brief The new system and the frozen legacy hierarchy have no conversion between them.
- */
-TEST(SharedPtrTest, NoLegacyInterop)
-{
-    auto legacy = vn::make_intrusive<LegacyRef>();
-    ASSERT_TRUE(legacy);
-    legacy->value = 4;
-    EXPECT_EQ(legacy->value, 4);
-    EXPECT_EQ(legacy->useCount(), 1UL);
-    legacy.reset();
-
-    auto owner = vn::make_shared<LegacyRef>();
-    EXPECT_EQ(owner.useCount(), 1U);
-    owner.reset();
 }
 
 /**

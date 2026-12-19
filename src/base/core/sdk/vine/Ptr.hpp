@@ -16,11 +16,11 @@ VN_CORE_NS_BEGIN
  * @brief Raw, non-owning pointer alias.
  *
  * @details
- * - `raw_ptr<T>` is a plain `T*`. It denotes a non-owning reference to an object whose lifetime is managed elsewhere.
+ * - `rptr<T>` is a plain `T*`. It denotes a non-owning reference to an object whose lifetime is managed elsewhere.
  * - It never participates in reference counting and never deletes the pointee.
  */
 template <typename T>
-using raw_ptr = T*;
+using rptr = T*;
 
 template <typename T>
 class sptr;
@@ -44,7 +44,7 @@ struct ControlOps;
  *
  * @details
  * - `ops` and `object` are immutable after the factory publishes the handle; `object` is the exact address of the
- *   object constructed by `make_shared<T>`, independent of any base subobject adjustment held by a handle.
+ *   object constructed by `vn::make_shared<T>`, independent of any base subobject adjustment held by a handle.
  * - `strong` counts owning handles; `weak` counts weak handles plus the allocation's implicit token. The payload is
  *   destroyed when `strong` reaches zero; the allocation is freed when `weak` reaches zero.
  */
@@ -229,7 +229,7 @@ inline void releaseWeak(ControlBlock* block) noexcept
  *
  * @details
  * - `sptr<T>` stores a control block and the adjusted `T*` this handle names (16 bytes on x86-64). It has no
- *   constructor from `T*`: the only creation entry is `make_shared<T>`, copies/moves, compatible conversions and
+ *   constructor from `T*`: the only creation entry is `vn::make_shared<T>`, copies/moves, compatible conversions and
  *   pointer casts. A plain stack, member, vector or `new` object can therefore never enter shared ownership.
  * - Copying adds one strong reference; the last strong release destroys the exact factory-constructed `T` through
  *   the block's operation table, so a base-typed handle still destroys the complete most-derived object.
@@ -237,7 +237,7 @@ inline void releaseWeak(ControlBlock* block) noexcept
  *   concurrent mutation of one handle object needs external synchronisation.
  *
  * @tparam T The referenced type; may be const-qualified. Handle declarations and copies work with an incomplete `T`,
- *         while `make_shared<T>`, dereference and pointer conversions need complete types.
+ *         while `vn::make_shared<T>`, dereference and pointer conversions need complete types.
  */
 template <typename T>
 class sptr {
@@ -831,47 +831,13 @@ struct WptrAccess {
 } // namespace detail
 
 /**
- * @brief Gets a weak handle to a factory-created object from inside one of its member functions.
- *
- * @details
- * - Every object created by `make_shared<T>` carries its control block immediately before the payload, so a member
- *   function of the exact factory type can recover it from `this` with no per-object weak-self base or member and
- *   no opt-in declaration. `weakThis(this)` returns a fresh weak handle over that block.
- * - The object must be created by `make_shared<U>` for the same `U` as the pointer's unqualified type, and the pointer
- *   must name that exact object: an inherited method called through a base subobject, a stack/member/vector object
- *   or any other non-factory pointer has no valid block and violates this precondition.
- * - Calling `weakThis(this)` during construction returns empty because the factory publishes the payload address
- *   after the constructor returns; a throwing constructor can therefore never leave a dangling weak handle.
- * - A const pointer yields a `wptr<const T>`; the weak handle does not keep the payload alive and upgrades only
- *   through `lock()`.
- *
- * @tparam T The object type, possibly const-qualified.
- * @param object The exact factory-created object pointer (may be null; null returns empty).
- * @return A weak handle to the object, or an empty handle when construction has not completed or @p object is null.
- */
-template <typename T>
-wptr<T> weakThis(T* object) noexcept
-{
-    if (object == nullptr) {
-        return wptr<T>();
-    }
-    using U = std::remove_cv_t<T>;
-    auto* const bytes = reinterpret_cast<std::byte*>(const_cast<U*>(object));
-    auto* const block = reinterpret_cast<detail::ControlBlock*>(bytes - detail::blockPayloadOffset<U>());
-    if (block->object != static_cast<void*>(bytes)) {
-        return wptr<T>();
-    }
-    return detail::WptrAccess::fromBlock<T>(block, object);
-}
-
-/**
  * @brief Constructs an object and returns the first owning handle to it.
  *
  * @details
  * - One allocation holds the control block at its base and the aligned payload after it. The block starts with
  *   `strong = 1` and `weak = 1`, so the returned handle adopts the initial strong count without an extra increment.
- * - The control block's payload address is published after construction and before the handle is returned, so
- *   `weakThis(this)` during construction returns empty and a throwing constructor leaves no dangling weak handle.
+ * - The control block's payload address is published after construction and before the handle is returned, so a
+ *   throwing constructor frees the allocation without leaving a dangling handle.
  * - If construction throws, the allocation is freed and `T`'s destructor is not called.
  *
  * @tparam T The non-array, unqualified object type to construct.
@@ -883,7 +849,7 @@ template <typename T, typename... Args>
 sptr<T> make_shared(Args&&... args)
 {
     static_assert(std::is_object_v<T> && !std::is_array_v<T> && !std::is_const_v<T> && !std::is_volatile_v<T>,
-                  "make_shared<T> requires one unqualified, non-array object type");
+                  "vn::make_shared<T> requires one unqualified, non-array object type");
 
     constexpr std::size_t offset = detail::blockPayloadOffset<T>();
     auto* const           base   = static_cast<std::byte*>(detail::allocateBlock<T>());

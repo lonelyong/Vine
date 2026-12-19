@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "appfw_global.hpp"
 
@@ -17,7 +17,7 @@
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandInfo.hpp>
 #include <vine/appfw/CommandOutputSerializer.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -39,7 +39,7 @@ class VN_APPFW_API CommandExecutingEventArgs : public EventArgs {
      * @param command   Command that is about to execute; must outlive the notification.
      * @param arguments Arguments the execution carries; copied into the notification.
      */
-    explicit CommandExecutingEventArgs(raw_ptr<Command> command, const CommandArguments& arguments);
+    explicit CommandExecutingEventArgs(rptr<Command> command, const CommandArguments& arguments);
 
   public:
     /**
@@ -47,7 +47,7 @@ class VN_APPFW_API CommandExecutingEventArgs : public EventArgs {
      *
      * @return The command; valid only during the notification.
      */
-    raw_ptr<Command> command() const;
+    rptr<Command> command() const;
 
     /**
      * @brief Returns the arguments the execution carries.
@@ -57,7 +57,7 @@ class VN_APPFW_API CommandExecutingEventArgs : public EventArgs {
     const CommandArguments& arguments() const;
 
   private:
-    raw_ptr<Command> command_;
+    rptr<Command> command_;
 
     /// Copied, not referenced: a handler may keep it after the notification returns.
     CommandArguments arguments_;
@@ -84,7 +84,7 @@ class VN_APPFW_API CommandExecutedEventArgs : public EventArgs {
      * @param result    Execution outcome; referenced, not copied, and valid for the notification only.
      * @param arguments Arguments the execution carried; copied into the notification.
      */
-    explicit CommandExecutedEventArgs(raw_ptr<Command> command, const CommandResult& result, const CommandArguments& arguments);
+    explicit CommandExecutedEventArgs(rptr<Command> command, const CommandResult& result, const CommandArguments& arguments);
 
   public:
     /**
@@ -92,7 +92,7 @@ class VN_APPFW_API CommandExecutedEventArgs : public EventArgs {
      *
      * @return The command; valid only during the notification.
      */
-    raw_ptr<Command> command() const;
+    rptr<Command> command() const;
 
     /**
      * @brief Returns the execution result.
@@ -109,10 +109,10 @@ class VN_APPFW_API CommandExecutedEventArgs : public EventArgs {
     const CommandArguments& arguments() const;
 
   private:
-    raw_ptr<Command> command_;
+    rptr<Command> command_;
 
     /// Result owned by the manager for the duration of the notification.
-    raw_ptr<const CommandResult> result_;
+    rptr<const CommandResult> result_;
 
     /// Copied, so a handler pairing executing/executed sees the same arguments both times.
     CommandArguments arguments_;
@@ -225,7 +225,7 @@ class VN_APPFW_API CommandManager {
      *
      * @param app Hosting application; borrowed, and it must outlive the manager.
      */
-    explicit CommandManager(raw_ptr<Application> app);
+    explicit CommandManager(rptr<Application> app);
     /**
      * @brief Destroys the manager; live chains must be drained first (cancelAllAndWait()).
      */
@@ -300,7 +300,7 @@ class VN_APPFW_API CommandManager {
      *
      * @return The hosting Application.
      */
-    raw_ptr<Application> application() const noexcept;
+    rptr<Application> application() const noexcept;
 
     /**
      * @brief Executes a command, blocking until it finishes.
@@ -345,13 +345,13 @@ class VN_APPFW_API CommandManager {
      * @return The execution outcome; Failed when the command's name is registered
      *         and disabled, so this entry point cannot bypass setCommandEnabled().
      */
-    CommandResult executeCommandAndWait(raw_ptr<Command> command, const CommandTarget& target = {});
+    CommandResult executeCommandAndWait(rptr<Command> command, const CommandTarget& target = {});
 
     /**
      * @brief Starts a registered command by name, blocking until it finishes.
      *
      * Creates a fresh instance through the registered factory and runs it as a
-     * top-level command, exactly like executeCommandAndWait(raw_ptr<Command>): own chain,
+     * top-level command, exactly like executeCommandAndWait(rptr<Command>): own chain,
      * subject to the serialization gate, caller blocked.
      *
      * @param name Registered command name.
@@ -398,13 +398,13 @@ class VN_APPFW_API CommandManager {
      *         is registered and disabled, so this entry point cannot bypass
      *         setCommandEnabled().
      */
-    vn::async::Task<CommandResult> executeCommandAsync(raw_ptr<Command> command, const CommandTarget& target = {});
+    vn::async::Task<CommandResult> executeCommandAsync(rptr<Command> command, const CommandTarget& target = {});
 
     /**
      * @brief Executes a command the caller hands over, asynchronously.
      *
      * @details
-     * - The owning shape of executeCommandAsync(raw_ptr<Command>): the task's frame owns the instance, so a caller
+     * - The owning shape of executeCommandAsync(rptr<Command>): the task's frame owns the instance, so a caller
      *   that built the command on the spot does not have to outlive the execution - abandoning the task destroys it
      *   without running anything.
      * - Same execution path otherwise: own chain, the serialization gate, and the disabled-instance rule.
@@ -418,7 +418,7 @@ class VN_APPFW_API CommandManager {
     /**
      * @brief Executes a registered command by name asynchronously.
      *
-     * Same as executeCommandAsync(raw_ptr<Command>) with the instance created through
+     * Same as executeCommandAsync(rptr<Command>) with the instance created through
      * the registered factory. The returned task owns a copy of the name, so it stays
      * valid until it is awaited even when the argument was a temporary.
      *
@@ -527,7 +527,7 @@ class VN_APPFW_API CommandManager {
      * @return The innermost running command of the current chain, or nullptr
      *         when nothing is running.
      */
-    raw_ptr<Command> currentCommand() const;
+    rptr<Command> currentCommand() const;
 
     /**
      * @brief Returns the number of commands on the current chain's stack.
@@ -1116,7 +1116,7 @@ class VN_APPFW_API CommandManager {
      * @param name Name the format was registered under.
      * @return The format's serializer, or nullptr when no format is registered under that name.
      */
-    [[nodiscard]] raw_ptr<const ICommandOutputSerializer> commandOutputSerializer(const String& name) const;
+    [[nodiscard]] rptr<const ICommandOutputSerializer> commandOutputSerializer(const String& name) const;
 
     /**
      * @brief Returns every registered output format, sorted by name.

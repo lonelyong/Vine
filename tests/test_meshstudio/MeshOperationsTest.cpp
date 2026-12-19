@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/math/Transform3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
@@ -226,9 +226,9 @@ namespace
  * @param cells Cells per axis; the mesh has (cells + 1)² vertices and 2·cells² triangles.
  * @return The model, ready for the operations.
  */
-vn::intrusive_ptr<vn::models::Model> makePlaneModel(std::size_t cells)
+vn::sptr<vn::models::Model> makePlaneModel(std::size_t cells)
 {
-    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
 
     vn::models::Vec3fArray positions;
     positions.reserve((cells + 1u) * (cells + 1u));
@@ -250,7 +250,7 @@ vn::intrusive_ptr<vn::models::Model> makePlaneModel(std::size_t cells)
     mesh->setPositions(std::move(positions));
     mesh->setIndices(std::move(indices));
 
-    auto                    model = vn::make_intrusive<vn::models::Model>();
+    auto                    model = vn::make_shared<vn::models::Model>();
     vn::models::Model::Node node;
     node.meshes = { 0U };
     vn::models::Model::Entry entry;
@@ -322,11 +322,11 @@ TEST_F(MeshOperationsTest, FlatNormalsGiveEveryCornerItsOwnFaceNormal)
 
 TEST_F(MeshOperationsTest, NormalGenerationRefusesAModelWithoutFaces)
 {
-    auto                    model = vn::make_intrusive<vn::models::Model>();
+    auto                    model = vn::make_shared<vn::models::Model>();
     vn::models::Model::Node node;
     node.meshes = { 0U };
     vn::models::Model::Entry entry;
-    entry.mesh = vn::make_intrusive<vn::models::TriangleMesh>(); // No positions, so no face either.
+    entry.mesh = vn::make_shared<vn::models::TriangleMesh>(); // No positions, so no face either.
     model->setNodes({ std::move(node) });
     model->setMeshes({ std::move(entry) });
     model->setRoot(0U);
@@ -502,7 +502,7 @@ TEST_F(MeshOperationsTest, ConvertRefusesARatioOutsideTheRange)
 // 尺寸读数：节点变换要作用到叶子盒子上（"画出来的是多大"，不是"本地盒子叠在一起"）。
 TEST(MeshOperationsBoundsTest, BoundsApplyTheNodeTransformsOnTheWayDown)
 {
-    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({
       vn::math::Vec3f{ 0.0f, 0.0f, 0.0f },
       vn::math::Vec3f{ 1.0f, 0.0f, 0.0f },
@@ -510,7 +510,7 @@ TEST(MeshOperationsBoundsTest, BoundsApplyTheNodeTransformsOnTheWayDown)
     });
     mesh->setIndices({ 0u, 1u, 2u });
 
-    auto                    model = vn::make_intrusive<vn::models::Model>();
+    auto                    model = vn::make_shared<vn::models::Model>();
     vn::models::Model::Node root;
     root.name     = u8"root";
     root.children = { 1U };
@@ -544,7 +544,7 @@ TEST(MeshOperationsBoundsTest, BoundsAreEmptyWhenNothingIsDrawnAndSurviveACycle)
     EXPECT_TRUE(empty.empty);
     EXPECT_DOUBLE_EQ(empty.size().x, 0.0);
 
-    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({
       vn::math::Vec3f{ 0.0f, 0.0f, 0.0f },
       vn::math::Vec3f{ 1.0f, 0.0f, 0.0f },
@@ -552,7 +552,7 @@ TEST(MeshOperationsBoundsTest, BoundsAreEmptyWhenNothingIsDrawnAndSurviveACycle)
     });
     mesh->setIndices({ 0u, 1u, 2u });
 
-    auto                    model = vn::make_intrusive<vn::models::Model>();
+    auto                    model = vn::make_shared<vn::models::Model>();
     vn::models::Model::Node root;
     root.name     = u8"root";
     root.children = { 0U }; // 指回自己：环，第二次访问必须剪断
@@ -588,9 +588,9 @@ namespace
 {
 
 /// A triangle mesh with `triangles` separate triangles, each with its own three vertices.
-vn::intrusive_ptr<vn::models::TriangleMesh> makeTriangleSoup(std::size_t triangles, const char8_t* name = u8"")
+vn::sptr<vn::models::TriangleMesh> makeTriangleSoup(std::size_t triangles, const char8_t* name = u8"")
 {
-    auto                   mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto                   mesh = vn::make_shared<vn::models::TriangleMesh>();
     vn::models::Vec3fArray positions;
     vn::models::UInt32Array indices;
     for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
@@ -611,13 +611,13 @@ vn::intrusive_ptr<vn::models::TriangleMesh> makeTriangleSoup(std::size_t triangl
 }
 
 /// A model whose root draws one entry with `triangles` triangles.
-vn::intrusive_ptr<vn::models::Model> makeSoupModel(std::size_t triangles)
+vn::sptr<vn::models::Model> makeSoupModel(std::size_t triangles)
 {
     vn::models::Model::Node root;
     root.meshes = { 0U };
     vn::models::Model::Entry entry;
     entry.mesh = makeTriangleSoup(triangles);
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
     model->setNodes({ std::move(root) });
     model->setMeshes({ std::move(entry) });
     model->setRoot(0U);
@@ -659,7 +659,7 @@ TEST(MeshOperationsEditTest, DeletingEveryTriangleOfAnEntryPrunesItAndRemapsTheR
     first.mesh = makeTriangleSoup(1u, u8"first");
     vn::models::Model::Entry second;
     second.mesh = makeTriangleSoup(3u, u8"second");
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
     model->setNodes({ std::move(root) });
     model->setMeshes({ std::move(first), std::move(second) });
     model->setRoot(0U);
@@ -676,7 +676,7 @@ TEST(MeshOperationsEditTest, DeletingEveryTriangleOfAnEntryPrunesItAndRemapsTheR
 
 TEST(MeshOperationsEditTest, DeletingFromAQuadMeshNormalizesItToTriangles)
 {
-    auto quad = vn::make_intrusive<vn::models::QuadMesh>();
+    auto quad = vn::make_shared<vn::models::QuadMesh>();
     quad->setPositions({
       vn::math::Vec3f{ 0.0f, 0.0f, 0.0f },
       vn::math::Vec3f{ 1.0f, 0.0f, 0.0f },
@@ -689,7 +689,7 @@ TEST(MeshOperationsEditTest, DeletingFromAQuadMeshNormalizesItToTriangles)
     root.meshes = { 0U };
     vn::models::Model::Entry entry;
     entry.mesh = quad;
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
     model->setNodes({ std::move(root) });
     model->setMeshes({ std::move(entry) });
     model->setRoot(0U);
@@ -722,12 +722,12 @@ TEST(MeshOperationsEditTest, MergingTheWholeModelBakesTheTransformsAndGroupsByMa
 
     vn::models::Model::Entry first;
     first.mesh     = makeTriangleSoup(1u, u8"left");
-    first.material = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
+    first.material = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
     vn::models::Model::Entry second;
     second.mesh     = makeTriangleSoup(1u, u8"top");
-    second.material = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(0.0f, 1.0f, 0.0f, 1.0f));
+    second.material = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(0.0f, 1.0f, 0.0f, 1.0f));
 
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
     model->setNodes({ root, left, top });
     model->setMeshes({ std::move(first), std::move(second) });
     model->setRoot(0U);
@@ -771,7 +771,7 @@ TEST(MeshOperationsEditTest, MergingOnePartKeepsTheOtherAndAnEntryTheyShare)
     vn::models::Model::Entry entry;
     entry.mesh = makeTriangleSoup(1u, u8"shared");
 
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
     model->setNodes({ root, selected, untouched });
     model->setMeshes({ std::move(entry) });
     model->setRoot(0U);
@@ -808,7 +808,7 @@ TEST(MeshOperationsEditTest, MergingRefusesASelectionThatSharesANodeWithAnOutsid
     vn::models::Model::Entry entry;
     entry.mesh = makeTriangleSoup(1u);
 
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
     model->setNodes({ root, a, b, shared });
     model->setMeshes({ std::move(entry) });
     model->setRoot(0U);
@@ -836,7 +836,7 @@ TEST(MeshOperationsEditTest, MergingRefusesASelectedRootDrawnFromMoreThanOnePare
     vn::models::Model::Entry entry;
     entry.mesh = makeTriangleSoup(1u);
 
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
     model->setNodes({ root, a, b, shared });
     model->setMeshes({ std::move(entry) });
     model->setRoot(0U);
@@ -917,7 +917,7 @@ TEST(MeshOperationsOperationTest, AMergeOperationAppliesTheScopeItCarries)
     vn::models::Model::Entry second;
     second.mesh = makeTriangleSoup(1u, u8"right");
 
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
     model->setNodes({ root, left, right });
     model->setMeshes({ std::move(first), std::move(second) });
     model->setRoot(0U);

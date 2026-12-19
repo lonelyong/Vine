@@ -2,9 +2,7 @@
 #include "graphics_global.hpp"
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "RenderDevice.hpp"
 #include "RenderFrameExecutor.hpp"
@@ -34,7 +32,7 @@ class RenderTarget;
  *   through the executor (RenderFrameExecutor::executeFrame) the device hands out (RenderDevice::executor).
  *   Everything those faces document applies here: the one-wire frame value, the optional window half, the borrowed
  *   arguments of a frame, what may be retained, the threading rules and the failure rules.
- * - RenderBackend is reference-counted: factories return an intrusive_ptr and RenderEngine keeps its own reference,
+ * - RenderBackend is reference-counted: factories return an sptr and RenderEngine keeps its own reference,
  *   so ownership and lifetime are explicit.
  *
  * @note
@@ -44,7 +42,7 @@ class RenderTarget;
  *   drives a device without the pass model therefore does not have to compile it in - the same ordering caveat
  *   `graphics-architecture.md` 2.15 gives for a public fact.
  */
-class VN_GRAPHICS_API RenderBackend : public Object, public RefCounted<RenderBackend>, public RenderDevice, public RenderFrameExecutor {
+class VN_GRAPHICS_API RenderBackend : public Object, public RenderDevice, public RenderFrameExecutor {
     VN_OBJECT_META_DECL;
 
   public:

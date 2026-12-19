@@ -274,6 +274,6 @@ class VN_GRAPHICS_API AutoTransform : public Group {
     ViewPlacementPtr placement_;
 };
 
-using AutoTransformPtr = intrusive_ptr<AutoTransform>;
+using AutoTransformPtr = sptr<AutoTransform>;
 
 VN_GRAPHICS_NS_END

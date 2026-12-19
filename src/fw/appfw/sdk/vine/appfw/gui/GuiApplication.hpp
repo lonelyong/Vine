@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <cstdint>
 #include <memory>
@@ -6,7 +6,7 @@
 #include <vine/appfw/Application.hpp>
 
 #include <vine/Signal.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_APPFWGUI_NS_BEGIN
 
@@ -98,7 +98,7 @@ class VN_APPFW_API GuiApplication : public Application {
      * The main window is created when the application is constructed and
      * remains valid for the whole application lifetime.
      */
-    raw_ptr<MainWindow> mainWindow() const;
+    rptr<MainWindow> mainWindow() const;
 
     /**
      * @brief Returns the view registry: which view presents which document type.
@@ -109,7 +109,7 @@ class VN_APPFW_API GuiApplication : public Application {
      *
      * @return The registry, owned by this application; never null for a constructed GuiApplication.
      */
-    raw_ptr<DocumentViewRegistry> viewRegistry() const;
+    rptr<DocumentViewRegistry> viewRegistry() const;
 
     /**
      * @brief Returns the input-form table: which command's input a product presents with its own form.
@@ -124,7 +124,7 @@ class VN_APPFW_API GuiApplication : public Application {
      *
      * @return The registry, owned by this application; never null for a constructed GuiApplication.
      */
-    raw_ptr<CommandInputFormRegistry> commandInputFormRegistry() const;
+    rptr<CommandInputFormRegistry> commandInputFormRegistry() const;
 
     /**
      * @brief Returns the document host this application built for its main window.
@@ -141,7 +141,7 @@ class VN_APPFW_API GuiApplication : public Application {
      * @return The host, owned by this application and following its lifetime; nullptr when the main window has no dock
      *         panel manager to install the document container into (the window itself is always built).
      */
-    raw_ptr<CentralDocumentHost> centralDocumentHost() const;
+    rptr<CentralDocumentHost> centralDocumentHost() const;
 
     /**
      * @brief Returns the startup frame, or nullptr when none is shown.
@@ -151,7 +151,7 @@ class VN_APPFW_API GuiApplication : public Application {
      *
      * @return The startup frame, or nullptr.
      */
-    raw_ptr<BootSplash> bootSplash() const;
+    rptr<BootSplash> bootSplash() const;
 
     /**
      * @brief Returns the progress presenter the status bar hosts, or nullptr before the window was built.
@@ -165,7 +165,7 @@ class VN_APPFW_API GuiApplication : public Application {
      *
      * @return The presenter, or nullptr when the window (and with it the status bar) was not created.
      */
-    raw_ptr<ProgressPresenter> progressPresenter() const;
+    rptr<ProgressPresenter> progressPresenter() const;
 
   public:
     /**

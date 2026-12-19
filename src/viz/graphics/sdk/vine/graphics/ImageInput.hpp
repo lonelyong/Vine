@@ -8,8 +8,7 @@
 #include <utility>
 
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ImageRef.hpp"
 #include "Sampler.hpp"
@@ -65,7 +64,7 @@ class VN_GRAPHICS_API ImageInput {
      * @param image Image identity the producer binds (see ImageRef), or null for an empty declaration.
      * @return The declaration.
      */
-    [[nodiscard]] static ImageInput byImage(intrusive_ptr<ImageRef> image)
+    [[nodiscard]] static ImageInput byImage(sptr<ImageRef> image)
     {
         ImageInput input;
         if (image != nullptr) {
@@ -80,7 +79,7 @@ class VN_GRAPHICS_API ImageInput {
      * @param target The target, or null for an empty declaration.
      * @return The declaration.
      */
-    [[nodiscard]] static ImageInput byTarget(intrusive_ptr<RenderTarget> target)
+    [[nodiscard]] static ImageInput byTarget(sptr<RenderTarget> target)
     {
         ImageInput input;
         if (target != nullptr) {
@@ -118,7 +117,7 @@ class VN_GRAPHICS_API ImageInput {
      *                own input sampler.
      * @return The declaration.
      */
-    [[nodiscard]] static ImageInput byTexture(intrusive_ptr<Texture> texture, std::optional<Sampler> sampler = {})
+    [[nodiscard]] static ImageInput byTexture(sptr<Texture> texture, std::optional<Sampler> sampler = {})
     {
         ImageInput input;
         if (texture != nullptr) {
@@ -143,7 +142,7 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return The ImageRef, or null.
      */
-    [[nodiscard]] raw_ptr<ImageRef> image() const noexcept
+    [[nodiscard]] rptr<ImageRef> image() const noexcept
     {
         return image_.get();
     }
@@ -152,18 +151,18 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return The target, or null.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> target() const noexcept
+    [[nodiscard]] rptr<RenderTarget> target() const noexcept
     {
         return target_.get();
     }
 
-    /** @brief Gets the imported texture, or null when this is not a #Kind::Texture declaration.
+    /** @brief Gets the imported texture, or an empty handle when this is not a #Kind::Texture declaration.
      *
-     * @return The Texture, or null.
+     * @return The Texture, or an empty handle.
      */
-    [[nodiscard]] raw_ptr<Texture> texture() const noexcept
+    [[nodiscard]] sptr<Texture> texture() const noexcept
     {
-        return texture_.get();
+        return texture_;
     }
 
     /** @brief Gets the published name, or an empty string when this is not a #Kind::Name declaration.
@@ -257,9 +256,9 @@ class VN_GRAPHICS_API ImageInput {
 
   private:
     Kind                        kind_{ Kind::None }; // Which identity the entry names.
-    intrusive_ptr<ImageRef>     image_;              // #Kind::Image: the identity a producer binds.
-    intrusive_ptr<RenderTarget> target_;             // #Kind::Target: the whole target.
-    intrusive_ptr<Texture>      texture_;            // #Kind::Texture: the host's texture.
+    sptr<ImageRef>     image_;              // #Kind::Image: the identity a producer binds.
+    sptr<RenderTarget> target_;             // #Kind::Target: the whole target.
+    sptr<Texture>      texture_;            // #Kind::Texture: the host's texture.
     String                      name_;               // #Kind::Name: the published name.
     std::optional<Sampler>      sampler_;            // #Kind::Texture: how it is read; absent = backend default.
 };
@@ -300,10 +299,10 @@ struct VN_GRAPHICS_API ImageSource {
     };
 
     Kind                   kind{ Kind::None }; // Which kind this is.
-    raw_ptr<RenderTarget>  target{ nullptr };  // Produced target (null for imported/none).
+    rptr<RenderTarget>  target{ nullptr };  // Produced target (null for imported/none).
     int                    attachment{ 0 };    // Colour index for ProducedImage (-1 for a whole target).
     bool                   depth{ false };     // Whether the produced image is the target's depth.
-    raw_ptr<const Texture> texture{ nullptr }; // Imported texture (null for produced/none).
+    sptr<const Texture>    texture{};          // Imported texture (empty for produced/none).
     std::uint64_t          revision{ 0 };      // Texture revision the upload is built from.
     std::optional<Sampler> sampler{};          // Imported texture's sampler state; absent = the
                                                // backend's input sampler.
@@ -315,7 +314,7 @@ struct VN_GRAPHICS_API ImageSource {
      * @param depth      Whether the image is the target's depth attachment.
      * @return The resolved source.
      */
-    [[nodiscard]] static ImageSource producedImage(raw_ptr<RenderTarget> target, int attachment, bool depth) noexcept
+    [[nodiscard]] static ImageSource producedImage(rptr<RenderTarget> target, int attachment, bool depth) noexcept
     {
         if (target == nullptr) {
             return {}; // a kind without its target would make isProduced() a lie
@@ -333,7 +332,7 @@ struct VN_GRAPHICS_API ImageSource {
      * @param target Target the pass reads.
      * @return The resolved source.
      */
-    [[nodiscard]] static ImageSource producedTarget(raw_ptr<RenderTarget> target) noexcept
+    [[nodiscard]] static ImageSource producedTarget(rptr<RenderTarget> target) noexcept
     {
         if (target == nullptr) {
             return {}; // a kind without its target would make isProduced() a lie
@@ -352,11 +351,11 @@ struct VN_GRAPHICS_API ImageSource {
      *   declaration asked for the texture to be read.
      * - A null texture answers an empty source: a kind without its texture would make isImported() a lie.
      *
-     * @param texture Texture to sample.
+     * @param texture Texture to sample (shared handle).
      * @param sampler Declared state, or an empty optional for the backend's input sampler.
      * @return The resolved source (the revision is read from the texture).
      */
-    [[nodiscard]] static ImageSource imported(raw_ptr<const Texture> texture, std::optional<Sampler> sampler = {}) noexcept
+    [[nodiscard]] static ImageSource imported(const sptr<const Texture>& texture, std::optional<Sampler> sampler = {}) noexcept
     {
         if (texture == nullptr) {
             return {}; // a kind without its texture would make isImported() a lie

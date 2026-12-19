@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstddef>
@@ -9,10 +9,8 @@
 #include <vector>
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ContentId.hpp"
 #include "DescriptionCache.hpp"
@@ -57,12 +55,12 @@ struct VN_GRAPHICS_API ShaderStage {
  * - `name` is diagnostics only (a program whose text is refused still has a name); it is taken with the text because
  *   the recorder no longer reads the object. A rename does not move the revision, so a cached description keeps the
  *   name it was built with - the same visibility the name had when the facts were described per revision.
- * - IT NAMES ITS OWN END. A cache that keys a compiled row by this value's IDENTITY holds a `weak_intrusive_ptr` of it,
+ * - IT NAMES ITS OWN END. A cache that keys a compiled row by this value's IDENTITY holds a `wptr` of it,
  *   never a share: the weak handle keeps nothing alive, so the row can learn that this text ended, while the identity
  *   and revision the row's pipelines are keyed by travel with it as a `ContentRef`.
  * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
  */
-class VN_GRAPHICS_API ShaderProgramDescription final : public RefCounted<ShaderProgramDescription> {
+class VN_GRAPHICS_API ShaderProgramDescription final {
   public:
     /**
      * @brief Constructs a description.
@@ -108,7 +106,7 @@ class VN_GRAPHICS_API ShaderProgramDescription final : public RefCounted<ShaderP
     std::vector<ShaderStage> stages_;
 };
 
-using ShaderProgramDescriptionPtr = intrusive_ptr<const ShaderProgramDescription>;
+using ShaderProgramDescriptionPtr = sptr<const ShaderProgramDescription>;
 
 /**
  * @brief Backend-agnostic, user-authored shader program (a set of stages).
@@ -120,7 +118,7 @@ using ShaderProgramDescriptionPtr = intrusive_ptr<const ShaderProgramDescription
  * - A Geometry whose program() is null uses the session's default content program (material driven) -
  *   zero regression.
  */
-class VN_GRAPHICS_API ShaderProgram : public Object, public RefCounted<ShaderProgram> {
+class VN_GRAPHICS_API ShaderProgram : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -211,7 +209,7 @@ class VN_GRAPHICS_API ShaderProgram : public Object, public RefCounted<ShaderPro
      * @param index Stage index.
      * @return Stage, or null when out of range.
      */
-    raw_ptr<const ShaderStage> stage(std::size_t index) const;
+    rptr<const ShaderStage> stage(std::size_t index) const;
 
     /** @brief Gets all stages (read-only).
      *
@@ -259,6 +257,6 @@ class VN_GRAPHICS_API ShaderProgram : public Object, public RefCounted<ShaderPro
     mutable detail::DescriptionCache<ShaderProgramDescription> description_;
 };
 
-using ShaderProgramPtr = intrusive_ptr<ShaderProgram>;
+using ShaderProgramPtr = sptr<ShaderProgram>;
 
 VN_GRAPHICS_NS_END

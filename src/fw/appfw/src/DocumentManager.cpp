@@ -76,8 +76,8 @@ struct Opener {
     std::size_t                                     payload_depth = 0; // How specific that key is (see addOpener()).
     int                                             priority      = 0;
     String                                          source_scheme;
-    std::function<std::unique_ptr<Document>(raw_ptr<const Object>)> open;
-    std::function<int(raw_ptr<const Object>)>       refine; // May be empty: accept with score 1.
+    std::function<std::unique_ptr<Document>(rptr<const Object>)> open;
+    std::function<int(rptr<const Object>)>       refine; // May be empty: accept with score 1.
 };
 
 } // namespace
@@ -196,8 +196,8 @@ bool DocumentManager::addOpener(TypeId                                         p
                                 const String&                                  type_id,
                                 int                                            priority,
                                 String                                         source_scheme,
-                                std::function<std::unique_ptr<Document>(raw_ptr<const Object>)> open,
-                                std::function<int(raw_ptr<const Object>)>      refine)
+                                std::function<std::unique_ptr<Document>(rptr<const Object>)> open,
+                                std::function<int(rptr<const Object>)>      refine)
 {
     if (type_id.empty() || !open || payload_type == nullptr) {
         return false;
@@ -261,7 +261,7 @@ std::vector<DocumentTypeInfo> DocumentManager::types() const
     return result;
 }
 
-Document* DocumentManager::open(raw_ptr<const Object> payload)
+Document* DocumentManager::open(rptr<const Object> payload)
 {
     if (payload == nullptr) {
         return nullptr; // "Nothing to open from" is not an error: no opener is asked and nothing is reported.
@@ -295,7 +295,7 @@ Document* DocumentManager::open(raw_ptr<const Object> payload)
         // Called on a copy OF THE OPENER (never of the payload - the framework does not copy payloads): refine is user
         // code and may register another opener, which moves the std::function that is running right now out from under
         // us.
-        const std::function<int(raw_ptr<const Object>)> refine = d->openers[index].refine;
+        const std::function<int(rptr<const Object>)> refine = d->openers[index].refine;
 
         // No refine means "I take every payload of my type"; one that says 0 or below refuses it.
         const int score = refine ? refine(payload) : 1;
@@ -332,7 +332,7 @@ Document* DocumentManager::open(raw_ptr<const Object> payload)
     for (const Candidate& candidate : candidates) {
         // Opener copied again (not the payload), for the same reason as refine above: open is user code too. Re-read
         // through the index, never through a reference taken before a call that could have grown the vector.
-        const std::function<std::unique_ptr<Document>(raw_ptr<const Object>)> open = d->openers[candidate.order].open;
+        const std::function<std::unique_ptr<Document>(rptr<const Object>)> open = d->openers[candidate.order].open;
         const String                                          type_id = d->openers[candidate.order].type_id;
 
         Document* document = d->adopt(open(payload), type_id, u8"an opener");

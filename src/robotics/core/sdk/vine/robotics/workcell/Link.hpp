@@ -1,11 +1,11 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
 #include <vine/INameable.hpp>
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
 #include "FramedObject.hpp"
@@ -111,7 +111,7 @@ class VN_ROBOTICS_CORE_API Link : public FramedObject, public IRigidBody {
      *
      * @return The device, or null when not attached to one.
      */
-    raw_ptr<Device> device() const
+    rptr<Device> device() const
     {
         return device_;
     }
@@ -121,7 +121,7 @@ class VN_ROBOTICS_CORE_API Link : public FramedObject, public IRigidBody {
      *
      * @param dev The owning device, or null to detach.
      */
-    void setDevice(raw_ptr<Device> dev)
+    void setDevice(rptr<Device> dev)
     {
         device_ = dev;
     }
@@ -152,7 +152,7 @@ class VN_ROBOTICS_CORE_API Link : public FramedObject, public IRigidBody {
   private:
     std::vector<Visual>    visuals_;
     std::vector<Collision> collisions_;
-    raw_ptr<Device>        device_{ nullptr };
+    rptr<Device>        device_{ nullptr };
 };
 
 VN_ROBOTICS_WORKCELL_NS_END

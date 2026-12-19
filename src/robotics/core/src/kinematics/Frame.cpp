@@ -11,9 +11,9 @@ namespace
 /**
  * @brief Returns the root frame of the tree that frame belongs to.
  */
-raw_ptr<const Frame> rootOf(raw_ptr<const Frame> frame)
+rptr<const Frame> rootOf(rptr<const Frame> frame)
 {
-    raw_ptr<const Frame> root = frame;
+    rptr<const Frame> root = frame;
     while (root->parent()) {
         root = root->parent();
     }
@@ -42,7 +42,7 @@ std::size_t Frame::dofOfType(FrameType type) noexcept
     return 0;
 }
 
-void Frame::addChild(raw_ptr<Frame> child)
+void Frame::addChild(rptr<Frame> child)
 {
     if (!child) {
         throw std::invalid_argument("Frame::addChild, child is null");
@@ -55,7 +55,7 @@ void Frame::addChild(raw_ptr<Frame> child)
     }
     // An ancestor is the general case of "self": attaching it would close a cycle, and every walk up the parent chain
     // (rootOf, frameInWorld, frameInFrame, QState::setup) would never reach a root again.
-    for (raw_ptr<const Frame> ancestor = this; ancestor; ancestor = ancestor->parent()) {
+    for (rptr<const Frame> ancestor = this; ancestor; ancestor = ancestor->parent()) {
         if (ancestor == child) {
             throw std::invalid_argument("Frame::addChild, cannot add an ancestor as a child");
         }
@@ -64,7 +64,7 @@ void Frame::addChild(raw_ptr<Frame> child)
     children_.push_back(child);
 }
 
-void Frame::removeChild(raw_ptr<Frame> child)
+void Frame::removeChild(rptr<Frame> child)
 {
     if (!child) {
         throw std::invalid_argument("Frame::removeChild, child is null");
@@ -80,19 +80,19 @@ void Frame::removeChild(raw_ptr<Frame> child)
     child->parent_ = nullptr;
 }
 
-math::Isometry3d Frame::frameInWorld(raw_ptr<const Frame> frame, const State& state)
+math::Isometry3d Frame::frameInWorld(rptr<const Frame> frame, const State& state)
 {
     if (!frame) {
         throw std::invalid_argument("Frame::frameInWorld, frame is null.");
     }
     math::Isometry3d tf = frame->transform(state);
-    for (raw_ptr<const Frame> cur = frame->parent(); cur; cur = cur->parent()) {
+    for (rptr<const Frame> cur = frame->parent(); cur; cur = cur->parent()) {
         tf = cur->transform(state) * tf;
     }
     return tf;
 }
 
-math::Isometry3d Frame::frameInFrame(raw_ptr<const Frame> from, raw_ptr<const Frame> to, const State& state)
+math::Isometry3d Frame::frameInFrame(rptr<const Frame> from, rptr<const Frame> to, const State& state)
 {
     if (!from || !to) {
         throw std::invalid_argument("Frame::frameInFrame, from or to is null.");

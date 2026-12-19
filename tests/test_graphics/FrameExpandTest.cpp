@@ -2,7 +2,7 @@
 
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/math/Transform3.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -44,7 +44,7 @@ using vn::graphics::detail::expandPass;
 using vn::graphics::detail::PublicationStore;
 using vn::graphics::detail::SnapshotSource;
 using vn::graphics::DrawKind;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::math::Vec3d;
 using vn::math::Vec3f;
 
@@ -99,7 +99,7 @@ View theView()
  */
 GeometryPtr triangleAt(double x)
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(static_cast<float>(x), 0.0F, 0.0F),
                          Vec3f(static_cast<float>(x) + 0.5F, 0.0F, 0.0F),
                          Vec3f(static_cast<float>(x), 0.5F, 0.0F) });
@@ -135,8 +135,8 @@ TEST(FrameExpandTest, AFrameExpandsTheSamePictureTheSceneWould)
     // THE FRAME'S ENGINE HALF. A frame describes a VIEW and names the publication that answers it; expanding it asks
     // that publication - the exact seam the threaded mode needs, proven on the calling thread first. Both paths must
     // produce the same commands, or the snapshot is a second renderer.
-    auto root = intrusive_ptr<Group>(new Group());
-    auto arm  = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto root = vn::make_shared<Group>();
+    auto arm  = vn::make_shared<MatrixTransform>();
     arm->setMatrix(vn::math::translate(0.2, 0.1, 0.0));
     arm->addChild(triangleAt(0.0));
     root->addChild(arm);
@@ -175,7 +175,7 @@ TEST(FrameExpandTest, ABoundPublicationIsThePictureTheFrameDraws)
     // THE EXPLICIT HANDOFF (see RenderEngine::bindSnapshot): what the engine draws is the publication it was BOUND to,
     // not whatever the content says when the frame runs. That is the whole point of publishing as a value - an editor
     // can publish, hand over, and keep editing while the frame draws the picture it named.
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(triangleAt(0.0));
 
     Scene scene;
@@ -234,7 +234,7 @@ TEST(FrameExpandTest, ASecondExpansionKeepsTheListTheDrawAlreadyCarries)
 {
     // A frame value is expanded in place, so a second expansion must not collect again: the draw already carries its
     // list, and "a list I already have" is not asked for twice.
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(triangleAt(0.0));
 
     Scene scene;
@@ -256,7 +256,7 @@ TEST(FrameExpandTest, PerPassAndWholeFrameFormsGiveTheSamePicture)
     // The engine measures its passes one by one, so the expansion exposes both a per-pass form and a whole-frame form.
     // The whole-frame form is their composition and must not be a second behaviour - a caller choosing one or the
     // other is choosing WHO measures, not WHAT is drawn.
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(triangleAt(0.0));
 
     Scene scene;
@@ -294,7 +294,7 @@ TEST(FrameExpandTest, BindSceneDrawsBindsOnlyWhatNothingBoundYet)
 {
     // THE BIND STEP is "whose publication answers this view" and nothing else: a draw that already names a source, a
     // full-screen draw and a draw nothing was published for all stay exactly as they are.
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(triangleAt(0.0));
 
     Scene scene;
@@ -342,13 +342,13 @@ TEST(FrameExpandTest, AViewValueDrivesSelectAndDescribeTheSameWay)
     // ONE VIEW, TWO CONSUMERS. A pass describes itself into a View (camera value + device-pixel area + layer mask)
     // and the pure select takes that SAME value. If the two sides ever assembled their inputs differently, the
     // picture a frame draws and the picture a host collects would differ by a number nobody stated.
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(triangleAt(0.0));
     root->addChild(triangleAt(0.6));
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     scene->setRoot(root);
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     camera->setPerspective(60.0, 0.1, 100.0);
     camera->lookAt(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
 

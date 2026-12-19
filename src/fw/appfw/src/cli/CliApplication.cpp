@@ -293,7 +293,7 @@ vn::async::Task<void> CliApplication::started()
         // The requested document is resolved BEFORE the run, so a name nobody registered refuses the line instead of
         // running the command for an answer no host can print. The manager owns the format and lends its serializer
         // for the run.
-        raw_ptr<const ICommandOutputSerializer> serializer = nullptr;
+        rptr<const ICommandOutputSerializer> serializer = nullptr;
         if (!invocation.format.empty()) {
             serializer = commandManager()->commandOutputSerializer(invocation.format);
             if (serializer == nullptr) {

@@ -1,9 +1,9 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -35,6 +35,6 @@ enum class MirrorMode : std::uint8_t
  * @param src  Source camera to follow.
  * @param mode Mirror mode (None leaves @p dst untouched).
  */
-VN_GRAPHICS_API void applyCameraMirror(raw_ptr<Camera> dst, raw_ptr<Camera> src, MirrorMode mode);
+VN_GRAPHICS_API void applyCameraMirror(rptr<Camera> dst, rptr<Camera> src, MirrorMode mode);
 
 VN_GRAPHICS_NS_END

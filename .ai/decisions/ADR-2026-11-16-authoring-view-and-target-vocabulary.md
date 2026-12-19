@@ -104,7 +104,7 @@ shared by N passes. Criteria `G10` / `R24` / `N6`.
 1. A struct / class **field** may use one line of `///` (it must state the contract); functions still use sectioned `/** @brief … */` (the existing 545 lines of field comments).
 2. Accessors are Qt-style and **a command takes a verb** (`getStringAsync` and its kin are commands, not accessors).
 3. Sizes / coordinates use `int` (the platform spelling), ids / counts / bit masks use fixed-width unsigned types; not back-filled.
-4. Write the ownership vocabulary at the top of `graphics_global.hpp`: `intrusive_ptr` shared ownership / `raw_ptr` borrowed /
+4. Write the ownership vocabulary at the top of `graphics_global.hpp`: `intrusive_ptr` shared ownership / `rptr` borrowed /
    `std::shared_ptr<const T>` an immutable shared value / `std::span` non-owning contiguous data.
 
 Same-batch sweep: delete 26 section comments; give the public value fields and cross-seam enums a fixed underlying type (about 10, not all 37).

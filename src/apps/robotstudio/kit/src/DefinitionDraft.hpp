@@ -3,8 +3,8 @@
 #include <memory>
 #include <utility>
 
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/models/Material.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
@@ -177,7 +177,7 @@ class Draft {
      * @param next          The replacement object.
      */
     void rebindMaterial(const vn::models::Material* previous, const vn::String& previous_name,
-                        const vn::intrusive_ptr<vn::models::Material>& next)
+                        const vn::sptr<vn::models::Material>& next)
     {
         for (auto& link : data_->links) {
             if (link == nullptr) {

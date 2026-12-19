@@ -313,13 +313,13 @@ ScenePublisher::GraphScan ScenePublisher::rowsStillMatchTheGraph() const
     scan.matches = true;
     for (std::uint32_t index = 0; index < content_bake_->rows.size(); ++index) {
         const Row&  row  = content_bake_->rows[index];
-        const Node* node = content_bake_->nodes[index];
+        const Node* node = content_bake_->nodes[index].get();
         if (node == nullptr || node->id() != row.identity || !node->isVisible()) {
             scan.matches = false;
             break;
         }
         const Node* expected_parent =
-            row.links.parent == RowLinks::kNoParent ? nullptr : content_bake_->nodes[row.links.parent];
+            row.links.parent == RowLinks::kNoParent ? nullptr : content_bake_->nodes[row.links.parent].get();
         if (node->parent() != expected_parent) {
             scan.matches = false;
             break;
@@ -338,7 +338,7 @@ ScenePublisher::GraphScan ScenePublisher::rowsStillMatchTheGraph() const
                 if (!child->isVisible()) {
                     continue; // an invisible child states no row (see bakeSubtree)
                 }
-                if (cursor >= row.links.end || content_bake_->nodes[cursor] != child.get()) {
+                if (cursor >= row.links.end || content_bake_->nodes[cursor] != child) {
                     children_ok = false;
                     break;
                 }
@@ -419,7 +419,7 @@ void ScenePublisher::rebuildRows() const
     content_bake_                   = std::make_unique<SceneBake>();
     content_bake_->next_serial      = next_serial;
     // The build leaves a coherent table: rows, the node each was read from, and the epoch it was read at.
-    buildRows(*scene_.root_, *content_bake_, scene_.opacity_);
+    buildRows(scene_.root_, *content_bake_, scene_.opacity_);
 }
 
 std::uint64_t ScenePublisher::collectCount() const noexcept

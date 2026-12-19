@@ -27,7 +27,7 @@ interface is a mature reference; Vine needs the same names and the same shape, w
 
 ### 1.4 One-paragraph conclusion
 
-`proximity` is a header-only interface layer: an owner is `INamed`, a frame is `kinematics::Frame`, geometry and objects are `intrusive_ptr`;
+`proximity` is a header-only interface layer: an owner is `INamed`, a frame is `kinematics::Frame`, geometry and objects are `sptr`;
 FCL joins only through pure-virtual hooks, and no FCL type appears in the core module.
 
 ## 2. Design Points
@@ -36,7 +36,7 @@ FCL joins only through pure-virtual hooks, and no FCL type appears in the core m
 
 - The owner type is `const vn::INamed*` (reads `name()` only): `kinematics::Frame` and a future `workcell::SceneObject`
   both implement `INamed`, and the matrix and the detector group by owner pointer.
-- The frame association is `raw_ptr<const kinematics::Frame>`; the default world pose:
+- The frame association is `rptr<const kinematics::Frame>`; the default world pose:
   `world = frame ? Frame::frameInWorld(frame, state) * local : local;`.
 
 ### 2.2 FCL is interfaces only
@@ -50,11 +50,11 @@ FCL joins only through pure-virtual hooks, and no FCL type appears in the core m
 
 `CollisionMatrix` is a **complete implementation** (not FCL); `CollisionRequest::collision_matrix` filters the object pairs.
 
-### 2.3 Reference counting and export
+### 2.3 Shared ownership and export
 
-- Geometry and objects use `vn::RefCounted<Derived>` + `vn::intrusive_ptr`.
+- Geometry and objects are shared through `vn::sptr` (the factory control block); no class derives an ownership base.
 - **A header-only interface cannot carry `VN_ROBOTICS_CORE_API`**: it would be a dllimport, and no .cpp in RoboticsCore includes these headers.
-- `RefCounted<Derived>`'s destructor is protected and non-virtual → an interface class needs its own `virtual ~X() = default;` to be deleted polymorphically.
+- A shared base carries its own `virtual ~X() = default;` (`CollisionGeometry` does), so a handle to the base destroys the concrete backend geometry.
 
 ### 2.4 Thread-safety semantics (same as VMR)
 
@@ -78,7 +78,7 @@ FCL joins only through pure-virtual hooks, and no FCL type appears in the core m
 - **Behaviour**: `CollisionGeometry` is built from a `Shape` by `buildFromShape` and carries no pose and no shape pointer
   of its own; `isValid` reports whether it is usable.
 - **Constraints** (C1): no FCL type appears in the core module; the `Shape` lifetime is the caller's guarantee.
-- **Requirements** (R1): geometry uses `RefCounted` + `intrusive_ptr` and can be deleted polymorphically.
+- **Requirements** (R1): geometry uses `sptr` and can be deleted polymorphically.
 - **Acceptance** (T1): `MockGeometry` in `tests/test_proximity` compiles / derives.
 - **Caveats** (N1): a header-only interface does not take an export macro.
 
@@ -86,7 +86,7 @@ FCL joins only through pure-virtual hooks, and no FCL type appears in the core m
 
 - **Behaviour**: `CollisionObject` = geometry + local pose + owner/frame; the default `computeWorldTransform` uses
   `Frame::frameInWorld(frame, state) * local`.
-- **Constraints** (C2): the owner is `const INamed*`; the frame is `raw_ptr<const kinematics::Frame>` and adds no reference count.
+- **Constraints** (C2): the owner is `const INamed*`; the frame is `rptr<const kinematics::Frame>` and adds no reference count.
 - **Requirements** (R2): the backend may override `computeWorldTransform` to keep the FCL internal transform in step.
 - **Acceptance** (T2): the world-pose cases.
 - **Caveats** (N2): the caller must keep the owner / frame alive longer than the collision object.
@@ -152,7 +152,7 @@ FCL joins only through pure-virtual hooks, and no FCL type appears in the core m
 
 | # | Requirement |
 | --- | --- |
-| R1 | geometry and objects use `RefCounted` + `intrusive_ptr` and can be deleted polymorphically. |
+| R1 | geometry and objects use `sptr` and can be deleted polymorphically. |
 | R2 | the backend may override `computeWorldTransform` to keep the FCL transform in step. |
 | R3 | an unregistered owner does not count as ignored. |
 | R4 | the detector accepts only an object whose `doAddCollisionObject` returns true. |
@@ -178,9 +178,9 @@ FCL joins only through pure-virtual hooks, and no FCL type appears in the core m
 
 ### 6.2 Polymorphic deletion
 
-- How it fails: `RefCounted<Derived>`'s destructor is protected and non-virtual, so deleting through a base pointer skips it.
+- How it fails: a base without a virtual destructor, so deleting through a base pointer skips the derived destructor's body.
 - How to detect it: ASan, or the derived destructor never runs.
-- How to prevent it: the interface class carries `virtual ~X() = default;`.
+- How to prevent it: the shared base carries `virtual ~X() = default;` (`CollisionGeometry` does).
 
 ## 7. Rejected Options
 

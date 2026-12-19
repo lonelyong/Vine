@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
@@ -7,10 +7,8 @@
 #include <vector>
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ContentId.hpp"
 #include "DrawItem.hpp"
@@ -108,7 +106,7 @@ struct VN_GRAPHICS_API ScenePublishResult {
  *   that is still attached elsewhere, and a root attached elsewhere afterwards takes the scene out of the
  *   picture (see setRoot).
  */
-class VN_GRAPHICS_API Scene : public Object, public RefCounted<Scene> {
+class VN_GRAPHICS_API Scene : public Object {
     VN_OBJECT_META_DECL;
     VN_DISABLE_COPY_MOVE(Scene);
 
@@ -207,7 +205,7 @@ class VN_GRAPHICS_API Scene : public Object, public RefCounted<Scene> {
      *
      * @param root Root node to render; null empties the scene.
      */
-    void setRoot(intrusive_ptr<Node> root);
+    void setRoot(sptr<Node> root);
 
     /** @brief Finds a node by name (recursive search from the root).
      *
@@ -231,13 +229,13 @@ class VN_GRAPHICS_API Scene : public Object, public RefCounted<Scene> {
      *
      * @param light Light to add.
      */
-    void addLight(intrusive_ptr<Light> light);
+    void addLight(sptr<Light> light);
 
     /** @brief Removes a light source from the scene.
      *
      * @param light Light to remove (by pointer).
      */
-    void removeLight(raw_ptr<Light> light);
+    void removeLight(rptr<Light> light);
 
     /** @brief Removes all light sources. */
     void clearLights();
@@ -315,7 +313,7 @@ class VN_GRAPHICS_API Scene : public Object, public RefCounted<Scene> {
      * - ONE COLLECTION, ONE ENTRY, ONE RULE. The list is SELECTED from the scene's current publication with the same
      *   `selectSnapshot` a frame's source runs (layer prune, frustum test against the camera's picture shape, and the
      *   one ordering below) - there is no second walk over the live rows. It is handed over SHARED: the passes of one
-     *   frame draw the same commands, so copying the list per pass charged an intrusive_ptr increment per command plus
+     *   frame draw the same commands, so copying the list per pass charged an sptr increment per command plus
      *   a memcpy on every pass of every frame, for a list nobody was going to change. A caller that must change
      *   something copies what it needs (`*list`) - which is what makes the cost of a copy an explicit statement
      *   instead of an accident of which overload was called.
@@ -341,7 +339,7 @@ class VN_GRAPHICS_API Scene : public Object, public RefCounted<Scene> {
      * @return The shared list of collected render commands (empty when there is nothing to draw).
      */
     std::shared_ptr<const std::vector<DrawItem>>
-    collectDrawItems(raw_ptr<const Camera> camera, std::uint32_t layer_mask = kAllLayers, raw_ptr<const Viewport> viewport = nullptr) const;
+    collectDrawItems(rptr<const Camera> camera, std::uint32_t layer_mask = kAllLayers, rptr<const Viewport> viewport = nullptr) const;
 
     /** @brief Collects the commands for one explicit view (the primary entry point).
      *
@@ -540,6 +538,6 @@ class VN_GRAPHICS_API Scene : public Object, public RefCounted<Scene> {
     std::unique_ptr<detail::ScenePublisher> publisher_;
 };
 
-using ScenePtr = intrusive_ptr<Scene>;
+using ScenePtr = sptr<Scene>;
 
 VN_GRAPHICS_NS_END

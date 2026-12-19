@@ -368,7 +368,7 @@ void writePixel(const MipTexel& in, std::byte* pixel, const MipPixelLayout& layo
 
 } // namespace
 
-intrusive_ptr<Image> generateMipChain(const Image& base, int mip_count)
+sptr<Image> generateMipChain(const Image& base, int mip_count)
 {
     const PixelFormat   format = base.format();
     const MipPixelLayout layout = mipLayoutOf(format);
@@ -380,7 +380,7 @@ intrusive_ptr<Image> generateMipChain(const Image& base, int mip_count)
     if (levels < 1 || levels > capacity) {
         throw std::invalid_argument("generateMipChain: mip count must lie in [1, mipCapacity(width, height)]");
     }
-    auto out = intrusive_ptr<Image>(new Image(base.width(), base.height(), format, levels));
+    auto out = vn::make_shared<Image>(base.width(), base.height(), format, levels);
     const std::span<const std::byte> source_base = base.mipData(0);
     const std::span<std::byte>       dest_base   = out->mipData(0);
     std::memcpy(dest_base.data(), source_base.data(), source_base.size());

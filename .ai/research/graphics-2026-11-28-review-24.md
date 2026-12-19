@@ -35,7 +35,7 @@ difference nobody wrote down is a finding.
 | A frame | wgpu: imperative command encoders the caller owns | declaration → values (`FrameDescription`, `DrawPacket`, `DrawItem`); the backend consumes values (`graphics-architecture.md` 2.2) | **deliberate difference, stated** (two-thread story) |
 | A view | Filament: `View` is an object with its own state; three.js: a camera object | `View` is a value (camera snapshot + device-pixel rect + layer mask); the per-window controller is `SceneView` (2.13) | **deliberate difference, stated** |
 | A material | Filament: `Material` (asset) + `MaterialInstance` (overrides); three.js: one mutable object | `Material` **is a** `MaterialValues` (asset = values + name + revision), `MaterialInstance` overrides, `MaterialDescription` is the frozen revision | **matches Filament**, plus the revision identity |
-| Ownership | wgpu: handles + explicit destroy; Diligent: `RefCntAutoPtr` | four spellings (`intrusive_ptr` / `raw_ptr` / `shared_ptr<const T>` / `span`), stated in `graphics_global.hpp` and enforced by the corpus | **matches**, one vocabulary |
+| Ownership | wgpu: handles + explicit destroy; Diligent: `RefCntAutoPtr` | four spellings (`intrusive_ptr` / `rptr` / `shared_ptr<const T>` / `span`), stated in `graphics_global.hpp` and enforced by the corpus | **matches**, one vocabulary |
 | Asset → geometry | assimp: `aiGetErrorString` names the failure; three.js' glTF loader warns about the dropped extension/primitive by name | `geometryFromShape` answers null for an unconvertible kind or invalid data alike; `sceneFromModel` counts `skipped_meshes` / `skipped_nodes` and nothing more | **finding** (`T77`) |
 
 ### 2.1 Device / frame driver / the aggregate
@@ -74,7 +74,7 @@ revision as an immutable `MaterialDescription` (`DrawItem::material_description`
 (`Material : MaterialValues`) is the asset adding identity to the value, and the class note says so.
 
 Ownership has one vocabulary in one place (`graphics_global.hpp`) and the corpus uses it: content by
-`intrusive_ptr`, borrowed arguments by `raw_ptr`, published values by `shared_ptr<const T>`, contiguous data by
+`intrusive_ptr`, borrowed arguments by `rptr`, published values by `shared_ptr<const T>`, contiguous data by
 `span`. Peers arrive at the same four roles with different spellings; here they are stated once, where a host can
 read them, instead of per header.
 

@@ -588,7 +588,7 @@ class Device::FrameDriver final : public vn::graphics::RenderFrameExecutor
      * @brief The default content program is a FRAME setting (see RenderFrameExecutor): this driver keeps its own, so two drivers handed out by one device may
      *   shade program-less content differently (`C8`).
      */
-    void setDefaultContentProgram(vn::intrusive_ptr<const vn::graphics::ShaderProgram> program) override;
+    void setDefaultContentProgram(vn::sptr<const vn::graphics::ShaderProgram> program) override;
 
     /** @brief Creates the objects a frame needs (idempotent; safe again after `destroy()`). */
     [[nodiscard]] CreateRefusal create() noexcept;
@@ -995,7 +995,7 @@ struct Device::Impl {
      * - DECLARED BEFORE THE TARGETS so it is destroyed AFTER them (reverse member order): a target's surface still
      *   names the native window while the window exists (`Window`'s own note).
      */
-    vn::intrusive_ptr<vn::windowing::Window> own_window;
+    vn::sptr<vn::windowing::Window> own_window;
     /// The subscription that records a close request (see @ref pumpOwnWindow); disconnected when the window goes.
     vn::Connection own_window_close;
     /// Set by the close handler, acted on by @ref pumpOwnWindow: the platform raised `closeRequested`, the OWNER decides.
@@ -1370,7 +1370,7 @@ struct Device::Impl {
             if (map_entry == nullptr || !map_entry->built() || !map_entry->hasDepth()) {
                 continue;
             }
-            const vn::raw_ptr<const vn::graphics::Light> light = map.shadowOf();
+            const vn::rptr<const vn::graphics::Light> light = map.shadowOf();
             const std::optional<vn::math::Mat4d>     view_projection = map.producerViewProjection();
             if (light == nullptr || !view_projection.has_value()) {
                 continue; // not a map, or a map nobody said how to read (shading nothing is the honest answer)
@@ -1445,7 +1445,7 @@ Device::FrameDriver::FrameDriver(Impl& owner_device) noexcept
 {
 }
 
-void Device::FrameDriver::setDefaultContentProgram(vn::intrusive_ptr<const vn::graphics::ShaderProgram> program)
+void Device::FrameDriver::setDefaultContentProgram(vn::sptr<const vn::graphics::ShaderProgram> program)
 {
     // THE VALUE, NOT THE OBJECT: what a frame records is the text that was current when the host announced it, so a
     // later edit of the program cannot change a frame that is already described.
@@ -1830,7 +1830,7 @@ Device::FrameDriver::PassWalk Device::FrameDriver::claimPasses(const FrameDescri
         // LENDER, and a contended lender skips this pass exactly like a contended target (`G10`). A WARM-UP TAKES THE
         // SAME CLAIMS: a build that reads a lender's view without holding the lender is exactly the drift this one
         // walker exists to prevent.
-        if (const vn::raw_ptr<RenderTarget> lender = draw.target->depthSource(); lender != nullptr && !claims.claim(lender)) {
+        if (const vn::rptr<RenderTarget> lender = draw.target->depthSource(); lender != nullptr && !claims.claim(lender)) {
             if (claim_conflicts.insert(lender).second) {
                 owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
@@ -1903,7 +1903,7 @@ void Device::FrameDriver::resolveReadSet(FrameHead& head, FrameRecording& record
     // frame - and collecting them HERE is what lets every pass' shadow be resolved before the record loop opens.
     for (const FrameHead::Pass& item : head.passes()) {
         if (item.draw->target != nullptr) {
-            if (const vn::raw_ptr<RenderTarget> lender = item.draw->target->depthSource(); lender != nullptr) {
+            if (const vn::rptr<RenderTarget> lender = item.draw->target->depthSource(); lender != nullptr) {
                 recording.lent_depths.push_back(lender);
             }
         }
@@ -1972,7 +1972,7 @@ void Device::FrameDriver::resolveFrameHead(FrameHead& head, ContentCaches::Frame
                 FrameHead::DrawPlan& plan = packet.plans[command_index];
                 if (!owner.caches.planCommand((*description.commands)[command_index],
                                               pass_draw,
-                                              head_program.get(),
+                                              head_program,
                                               pass_head.target.compatibility(),
                                               plan,
                                               packet.refusal,
@@ -1981,7 +1981,7 @@ void Device::FrameDriver::resolveFrameHead(FrameHead& head, ContentCaches::Frame
                 {
                     continue; // the plan stays empty and `record` skips exactly this command
                 }
-                owner.caches.resolveTextures(plan.material.get(), commands, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_builds, &barrier_tally);
+                owner.caches.resolveTextures(plan.material, commands, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_builds, &barrier_tally);
             }
         }
     }
@@ -3921,7 +3921,7 @@ void Device::Impl::pumpOwnWindow()
     }
     // THE MODULE NEVER PUMPS BY ITSELF (window contract N5): the owner calls this, once per presenting frame, on the
     // thread that owns the window.
-    own_window->processEvents();
+    own_window->processEvents(own_window);
     if (!own_window_close_requested) {
         return;
     }
@@ -4105,7 +4105,7 @@ void Device::setMemoryBlockCreator(MemoryBlockCreator creator)
     impl->allocator.setBlockCreator(std::move(creator));
 }
 
-void Device::setDefaultContentProgram(vn::intrusive_ptr<const vn::graphics::ShaderProgram> program)
+void Device::setDefaultContentProgram(vn::sptr<const vn::graphics::ShaderProgram> program)
 {
     // A HOST VERB OWNS THE GATE (see Impl::body_gate): it waits for the frames in flight instead of racing them. Called
     // from a frame body's thread it does nothing instead of waiting for itself (see host_reentry_report).
@@ -4336,7 +4336,7 @@ PresentOutcome Device::executeFrame(const FrameDescription& frame, PresentTarget
     return impl->session->executeFrame(frame, present_to);
 }
 
-bool Device::releaseContent(vn::raw_ptr<const vn::Object> content)
+bool Device::releaseContent(vn::rptr<const vn::Object> content)
 {
     // NO BODY GATE (R6, S6c-2b): a release does not wait for the frames in flight. What makes it safe is the cache
     // lock (a frame head resolves under it, so the tables are never read mid-erase) plus the park (a frame that
@@ -4356,7 +4356,7 @@ bool Device::releaseContent(vn::raw_ptr<const vn::Object> content)
         // the truthful answer here; a SUPERSEDED revision stays until the value that keys it ends, which is the frame-end
         // sweep's (see sweepUnheldGeometries).
         const vn::graphics::GeometryDescriptionPtr description = geometry->cachedDescription();
-        const std::size_t dropped = description != nullptr ? impl->caches.releaseGeometry(description.get()) : 0U;
+        const std::size_t dropped = description != nullptr ? impl->caches.releaseGeometry(description) : 0U;
         if (dropped > 0U) {
             ++impl->released_nodes;
         }
@@ -4366,7 +4366,7 @@ bool Device::releaseContent(vn::raw_ptr<const vn::Object> content)
         // THE SAME READ (`F5`): the compiled halves of the revision nobody can name any more end at the frame end that
         // finds the text ended, not here.
         const vn::graphics::ShaderProgramDescriptionPtr description = program->cachedDescription();
-        const std::size_t dropped = description != nullptr ? impl->caches.releaseProgram(description.get()) : 0U;
+        const std::size_t dropped = description != nullptr ? impl->caches.releaseProgram(description) : 0U;
         if (dropped > 0U) {
             ++impl->released_nodes;
         }

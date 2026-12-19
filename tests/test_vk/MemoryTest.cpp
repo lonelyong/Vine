@@ -45,7 +45,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -62,9 +62,9 @@ namespace
 
 constexpr int kTargetSize = 64;
 
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const char8_t* name)
+[[nodiscard]] sptr<RenderTarget> makeTarget(const char8_t* name)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(name));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -154,7 +154,7 @@ void main()
 }
 )";
 
-[[nodiscard]] intrusive_ptr<vn::graphics::Geometry> makeTriangle()
+[[nodiscard]] sptr<vn::graphics::Geometry> makeTriangle()
 {
     std::vector<float> positions{
         -0.75F, -0.75F, 0.5F,
@@ -163,21 +163,21 @@ void main()
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<vn::graphics::Geometry>(new vn::graphics::Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<vn::graphics::Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
     vn::graphics::Primitive primitive;
     primitive.topology = vn::graphics::Topology::Triangles;
     primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(
-        intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+        vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
     return geometry;
 }
 
-[[nodiscard]] intrusive_ptr<vn::graphics::ShaderProgram> makeProgram()
+[[nodiscard]] sptr<vn::graphics::ShaderProgram> makeProgram()
 {
-    auto program = intrusive_ptr<vn::graphics::ShaderProgram>(new vn::graphics::ShaderProgram());
+    auto program = vn::make_shared<vn::graphics::ShaderProgram>();
     program->setName(u8"vk_memory_program");
     program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Fragment, String(kFragmentStage), String(u8"main") });
@@ -193,9 +193,9 @@ void main()
  * next allocation is a block creation, which is the only moment the injected failure can be produced. (On an
  * integrated device both usages resolve to ONE memory type, so size is the only lever there is.)
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTargetNeedingANewBlock(const char8_t* name)
+[[nodiscard]] sptr<RenderTarget> makeTargetNeedingANewBlock(const char8_t* name)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(name));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(4096, 4096);
@@ -220,7 +220,7 @@ TEST(VkMemoryPoolTest, ManyTargetsShareThePoolBlocks)
 
     const vn::backend_vk::MemoryStats before = device->memoryStats();
 
-    std::vector<intrusive_ptr<RenderTarget>> targets;
+    std::vector<sptr<RenderTarget>> targets;
     for (int index = 0; index < 6; ++index) {
         targets.push_back(makeTarget(u8"vk_memory_target"));
         (void)backend->executeFrame(clearingFrame(targets.back().get()), nullptr);
@@ -267,7 +267,7 @@ TEST(VkMemoryPoolTest, ThePoolsByteFiguresReachTheHostsFrameReport)
     EXPECT_EQ(empty.memory->reserved_bytes, initial.reserved_bytes);
     EXPECT_GT(empty.memory->reserved_bytes, 0U) << "initialize() asked the driver for no block at all?";
 
-    const intrusive_ptr<RenderTarget> target = makeTarget(u8"vk_memory_report");
+    const sptr<RenderTarget> target = makeTarget(u8"vk_memory_report");
     (void)backend->executeFrame(clearingFrame(target.get()), nullptr);
 
     const vn::graphics::FrameReport report = backend->frameReport();
@@ -301,10 +301,10 @@ TEST(VkMemoryPoolTest, ASteadyFrameAllocatesNothing)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(u8"vk_memory_steady");
-    const intrusive_ptr<vn::graphics::ShaderProgram> program = makeProgram();
-    const intrusive_ptr<vn::graphics::Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<vn::graphics::Material>      material = intrusive_ptr<vn::graphics::Material>(new vn::graphics::Material());
+    const sptr<RenderTarget>  target   = makeTarget(u8"vk_memory_steady");
+    const sptr<vn::graphics::ShaderProgram> program = makeProgram();
+    const sptr<vn::graphics::Geometry>      geometry = makeTriangle();
+    const sptr<vn::graphics::Material>      material = vn::make_shared<vn::graphics::Material>();
     material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -341,16 +341,16 @@ TEST(VkMemoryPoolTest, AReadbackGivesItsStagingBytesBack)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<RenderTarget> target = makeTarget(u8"vk_memory_readback");
+    const sptr<RenderTarget> target = makeTarget(u8"vk_memory_readback");
     (void)backend->executeFrame(clearingFrame(target.get()), nullptr);
 
-    const ColorReadback first_read = backend->readColorImage(target.get(), 0);
+    const ColorReadback first_read = backend->readColorImage(target, 0);
     ASSERT_TRUE(first_read.ok());
     const vn::backend_vk::MemoryStats first = device->memoryStats();
     EXPECT_GT(first.releases, 0U) << "a readback's staging slice was never released";
 
     for (int read = 0; read < 4; ++read) {
-        ASSERT_TRUE(backend->readColorImage(target.get(), 0).ok());
+        ASSERT_TRUE(backend->readColorImage(target, 0).ok());
         const vn::backend_vk::MemoryStats stats = device->memoryStats();
         EXPECT_EQ(stats.used_bytes, first.used_bytes) << "a readback left bytes in the pool";
         EXPECT_EQ(stats.blocks_live, first.blocks_live) << "a readback grew the pool";
@@ -367,7 +367,7 @@ namespace
  * @brief A device to open an allocator against: the case skips (never fails) on a machine with no Vulkan device.
  */
 struct AllocationDevice {
-    vn::intrusive_ptr<vn::graphics::RenderBackend> backend;
+    vn::sptr<vn::graphics::RenderBackend> backend;
     vn::backend_vk::MemoryAllocator               allocator;
     bool                                          ready{ false };
 
@@ -1007,7 +1007,7 @@ TEST(VkMemoryFailureTest, AnExhaustedHeapIsOneReportWithItsNumbersAndTheSessionS
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     });
 
-    const intrusive_ptr<RenderTarget> target = makeTargetNeedingANewBlock(u8"vk_memory_exhausted");
+    const sptr<RenderTarget> target = makeTargetNeedingANewBlock(u8"vk_memory_exhausted");
     const vn::backend_vk::MemoryStats before = device->memoryStats();
     (void)backend->executeFrame(clearingFrame(target.get()), nullptr);
 
@@ -1044,7 +1044,7 @@ TEST(VkMemoryFailureTest, AnExhaustedHeapIsOneReportWithItsNumbersAndTheSessionS
     device->setMemoryBlockCreator([](VkDevice, const VkMemoryAllocateInfo&, VkDeviceMemory*) {
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     });
-    const intrusive_ptr<RenderTarget> second = makeTargetNeedingANewBlock(u8"vk_memory_exhausted_again");
+    const sptr<RenderTarget> second = makeTargetNeedingANewBlock(u8"vk_memory_exhausted_again");
     (void)backend->executeFrame(clearingFrame(second.get()), nullptr);
     bool saw_second = false;
     for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
@@ -1069,7 +1069,7 @@ TEST(VkMemoryFailureTest, ATargetRefusalCarriesItsCodeItsSubjectAndTheLimit)
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    const intrusive_ptr<RenderTarget> target = makeTarget(u8"vk_coded_target");
+    const sptr<RenderTarget> target = makeTarget(u8"vk_coded_target");
     target->setSamples(3U);
     (void)backend->executeFrame(clearingFrame(target.get()), nullptr);
 
@@ -1113,7 +1113,7 @@ TEST(VkMemoryFailureTest, ALostDeviceDuringAnAllocationEndsTheSession)
         return VK_ERROR_DEVICE_LOST;
     });
 
-    const intrusive_ptr<RenderTarget> target = makeTargetNeedingANewBlock(u8"vk_memory_lost");
+    const sptr<RenderTarget> target = makeTargetNeedingANewBlock(u8"vk_memory_lost");
     (void)backend->executeFrame(clearingFrame(target.get()), nullptr);
 
     EXPECT_GT(refusals, 0) << "the injection was never reached: the case proved nothing";

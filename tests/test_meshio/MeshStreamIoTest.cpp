@@ -7,9 +7,9 @@
 #include <sstream>
 #include <string>
 
+#include <vine/Ptr.hpp>
 #include <vine/Object.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/DataSourceStream.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/io/ZipArchive.hpp>
@@ -35,9 +35,9 @@ namespace
  *
  * @return A mesh holding a single triangle.
  */
-vn::intrusive_ptr<TriangleMesh> makeTriangle()
+vn::sptr<TriangleMesh> makeTriangle()
 {
-    auto mesh = vn::intrusive_ptr<TriangleMesh>(new TriangleMesh());
+    auto mesh = vn::make_shared<TriangleMesh>();
 
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
     mesh->setIndices({ 0u, 1u, 2u });
@@ -94,7 +94,7 @@ TEST(MeshStreamIoTest, ModelToStreamIsFlattened)
     entry.mesh = triangle;
     vn::models::Model::Node root;
     root.meshes = { 0u };
-    auto model  = vn::make_intrusive<vn::models::Model>();
+    auto model  = vn::make_shared<vn::models::Model>();
     model->setMeshes({ entry });
     model->setNodes({ root });
     model->setRoot(0u);

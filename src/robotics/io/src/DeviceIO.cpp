@@ -220,7 +220,7 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
 
     // ---- links ----
     std::vector<std::unique_ptr<workcell::Link>> links;
-    std::map<String, raw_ptr<workcell::Link>>    link_by_name;
+    std::map<String, rptr<workcell::Link>>    link_by_name;
     for (auto* xe_link = xe_device->FirstChildElement("link"); xe_link; xe_link = xe_link->NextSiblingElement("link")) {
         auto link = std::make_unique<workcell::Link>(String());
         parseLink(ctx, *link, xe_link);

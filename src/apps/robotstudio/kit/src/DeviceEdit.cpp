@@ -6,8 +6,8 @@
 #include <optional>
 #include <utility>
 
+#include <vine/Ptr.hpp>
 #include <vine/Color.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Isometry3.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/math/Vector3.hpp>
@@ -407,7 +407,7 @@ DefinitionEditResult addMaterial(const vn::robotics::workcell::Device& device, c
         return refuse(vn::String(u8"a material named '") + spec.name + vn::String(u8"' already exists"));
     }
 
-    auto material = vn::make_intrusive<vn::models::ColorMaterial>(spec.color);
+    auto material = vn::make_shared<vn::models::ColorMaterial>(spec.color);
     material->setName(spec.name);
     draft.data().materials.push_back(vn::robotics::workcell::DeviceMaterial{ spec.name, material });
     return draft.take();
@@ -458,8 +458,8 @@ DefinitionEditResult setMaterialColor(const vn::robotics::workcell::Device& devi
 
     // The live definition shares the material object with its visuals, so the edit copies it and rebinds every user; a
     // mutation in place would change the live device without a commit and leave the two definitions aliasing one object.
-    const vn::intrusive_ptr<vn::models::Material> previous = entry->material;
-    auto                                          next     = vn::make_intrusive<vn::models::ColorMaterial>(color);
+    const vn::sptr<vn::models::Material> previous = entry->material;
+    auto                                          next     = vn::make_shared<vn::models::ColorMaterial>(color);
     next->setName(name);
     entry->material = next;
     draft.rebindMaterial(previous.get(), name, next);
@@ -535,7 +535,7 @@ DefinitionEditResult assignVisualMaterial(const vn::robotics::workcell::Device& 
 }
 
 DefinitionEditResult addLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
-                                const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                const vn::sptr<vn::models::Shape>& shape,
                                 const GeometryPlacement& placement)
 {
     Draft draft(device);
@@ -553,7 +553,7 @@ DefinitionEditResult addLinkCollision(const vn::robotics::workcell::Device& devi
 }
 
 DefinitionEditResult addLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
-                             const vn::intrusive_ptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
+                             const vn::sptr<vn::models::Shape>& shape, const GeometryPlacement& placement)
 {
     Draft draft(device);
     vn::robotics::workcell::Link* const link = draft.link(link_name);
@@ -598,7 +598,7 @@ DefinitionEditResult removeLinkVisual(const vn::robotics::workcell::Device& devi
 }
 
 DefinitionEditResult setLinkCollision(const vn::robotics::workcell::Device& device, const vn::String& link_name,
-                                std::size_t collision_index, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                std::size_t collision_index, const vn::sptr<vn::models::Shape>& shape,
                                 const GeometryPlacement& placement)
 {
     Draft draft(device);
@@ -615,7 +615,7 @@ DefinitionEditResult setLinkCollision(const vn::robotics::workcell::Device& devi
 
     // The stored geometry is compared with the stated one BEFORE the body rule runs, because "the same numbers again"
     // is a no-op the caller must not install (`G4`).
-    const vn::intrusive_ptr<vn::models::Shape>& current = collisions[collision_index].shape();
+    const vn::sptr<vn::models::Shape>& current = collisions[collision_index].shape();
     if (shape != nullptr && current != nullptr &&
         detail::statesSameGeometry(*current, collisions[collision_index].tf(), *shape, placement)) {
         return draft.unchanged();
@@ -628,7 +628,7 @@ DefinitionEditResult setLinkCollision(const vn::robotics::workcell::Device& devi
 }
 
 DefinitionEditResult setLinkVisual(const vn::robotics::workcell::Device& device, const vn::String& link_name,
-                             std::size_t visual_index, const vn::intrusive_ptr<vn::models::Shape>& shape,
+                             std::size_t visual_index, const vn::sptr<vn::models::Shape>& shape,
                              const GeometryPlacement& placement)
 {
     Draft draft(device);
@@ -643,7 +643,7 @@ DefinitionEditResult setLinkVisual(const vn::robotics::workcell::Device& device,
                       vn::String::number(static_cast<long long>(visual_index)));
     }
 
-    const vn::intrusive_ptr<vn::models::Shape>& current = visuals[visual_index].shape();
+    const vn::sptr<vn::models::Shape>& current = visuals[visual_index].shape();
     if (shape != nullptr && current != nullptr &&
         detail::statesSameGeometry(*current, visuals[visual_index].tf(), *shape, placement)) {
         return draft.unchanged();

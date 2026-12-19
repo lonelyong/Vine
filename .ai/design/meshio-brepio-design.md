@@ -76,12 +76,12 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 
 ### 2.2 Failure is a value
 
-- **What**: `load`/`loadMerged` return `vn::io::Result<vn::intrusive_ptr<T>>`; `exportAs` returns `IoError` (`Ok` means
+- **What**: `load`/`loadMerged` return `vn::io::Result<vn::sptr<T>>`; `exportAs` returns `IoError` (`Ok` means
   success).
 - **Why**: `G4`, `G6` - one return value states both success and cause; `Vfs` and `ZipArchive` already use `Result`, so
   out-parameters and exceptions side by side would be two sets of rules.
 - **Boundary and price**: `Result` carries the failure **classification** only, not assimp's or OCCT's error text; under
-  value semantics `intrusive_ptr` costs one more atomic count, which is negligible against parsing (`G10`).
+  value semantics `sptr` costs one more atomic count, which is negligible against parsing (`G10`).
 
 ### 2.3 State belongs to the instance
 
@@ -232,8 +232,8 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 |---|---|---|
 | `static supportedExtensions()` | generated from the table, lowercase with dots | the file chooser's only filter source (`C1`) |
 | `Options{ scale_mode, auto_scale_output_unit, custom_scale_factor }` | given at construction, `options()` read-only | two policies = two loaders |
-| `Result<intrusive_ptr<Model>> load(path)` / `load(istream&, MeshFormat hint = Unknown)` | keeps the node tree/meshes/materials | a path and a byte stream hit the same cache (`C3`) |
-| `Result<intrusive_ptr<Mesh>> loadMerged(same)` | flattened into one `IndexedTriangleMesh` | the only entry that carries `PreTransformVertices` (`N6`) |
+| `Result<sptr<Model>> load(path)` / `load(istream&, MeshFormat hint = Unknown)` | keeps the node tree/meshes/materials | a path and a byte stream hit the same cache (`C3`) |
+| `Result<sptr<Mesh>> loadMerged(same)` | flattened into one `IndexedTriangleMesh` | the only entry that carries `PreTransformVertices` (`N6`) |
 | `void clearCache()` | releases the geometry in the cache | explicit release, no cap |
 | `Options{ scale_factor, encoding }` | given at construction, `options()` read-only | `encoding` only affects formats with `has_encoding` |
 | `IoError exportAs(mesh\|model, MeshFormat, path)` | writes the file and creates parent directories; the writer flattens flat formats | a `Model`'s companion parts (`.mtl`) go to the same directory |
@@ -245,7 +245,7 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | Interface | Contract | Notes |
 |---|---|---|
 | `static supportedExtensions()` | `.stp` `.step` `.igs` `.iges` `.brep` | the same shape as meshio (`G6`) |
-| `Result<intrusive_ptr<BrepShape>> BrepLoader::load(path)` | picks the reader by extension | content-fingerprint cache, `clearCache()` |
+| `Result<sptr<BrepShape>> BrepLoader::load(path)` | picks the reader by extension | content-fingerprint cache, `clearCache()` |
 | `Result<...> BrepLoader::load(istream&, BrepFormat)` | the stream's format is **mandatory** | OCCT does not sniff |
 | `IoError BrepExporter::exportAs(shape, BrepFormat, path \| ostream&)` | both targets are one implementation | no options |
 | `shared_ptr<DataSource> BrepExporter::createSource(shape, BrepFormat)` | the same lazy contract as meshio; without the backend `error()` is `Unsupported` | a framework capability (`G7`) |

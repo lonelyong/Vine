@@ -207,7 +207,7 @@ The system in one table - the four questions a command name can answer, and who 
   the declaration of every frame, so a root that declared nothing still counts once a CHILD declares the document.
 - **Boundary**: the gate answers one question and is internal composition (the application wires the two services),
   not a plugin extension point. A refused close leaves everything as it was. Making the execution OWN the document
-  (`intrusive_ptr` in `CommandTarget`) is rejected (`D10`): it changes the ownership vocabulary every command reads
+  (`sptr` in `CommandTarget`) is rejected (`D10`): it changes the ownership vocabulary every command reads
   and has to answer "`commitChange()` after the tab is gone". This point owns the busy FACT; what a host does with
   the answer - the refusal reaching the initiator and the two phases of quitting - is `appfw-close-and-quit.md`.
 
@@ -570,7 +570,7 @@ The system in one table - the four questions a command name can answer, and who 
 | D7 | Queueing a refused task | Hidden ordering state, queued cancellation, and no UI entry (the colliding items are greyed), so no consumer (`G8`); a batch that needs order is a command over `executeChild()` | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D8 | Keeping the global busy refusal (and a global grey-out) | It blocks view-only commands that share nothing with the running task, and greys items whose click would be admitted (`G4`); the document-target criterion is the same declaration the command already makes | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D9 | A command-level foreground/background mark | The role is dynamic (the same command takes the slot when it is free), so a static mark lies (`G4`); the static fact is the document declaration | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
-| D10 | The execution owning the document (`intrusive_ptr` in `CommandTarget`) | It changes the ownership vocabulary every command reads and must answer `commitChange()` after the open-set entry is gone (`G10`); the close gate is smaller | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
+| D10 | The execution owning the document (`sptr` in `CommandTarget`) | It changes the ownership vocabulary every command reads and must answer `commitChange()` after the open-set entry is gone (`G10`); the close gate is smaller | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D11 | The next task automatically taking over | It silently discards running work; `Exclusive` already declares an intentional takeover and reports the bounded drain (`G4`) | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D12 | Each caller writes its own "how to show a result" rule (or logs it and shows nothing) | The same answer is presented two ways and drifts; a person never reads a log line (`G1`, `G11`) | `../decisions/ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md` |
 

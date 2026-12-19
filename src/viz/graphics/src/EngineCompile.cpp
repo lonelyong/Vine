@@ -185,7 +185,7 @@ void SessionShape::compileFrame(CompileContext& context)
         // declared input is answered from. Linear and idempotent - several passes may fill one target. The predicate
         // is the pass' own (see RenderPass::writesTarget), so a target a pass merely NAMES is not a target this frame
         // holds: a consumer of it is reported instead of reading whatever the last frame left there.
-        if (raw_ptr<RenderTarget> drawn_into = pass->renderTarget(); drawn_into != nullptr && pass->writesTarget()) {
+        if (rptr<RenderTarget> drawn_into = pass->renderTarget(); drawn_into != nullptr && pass->writesTarget()) {
             resources_.recordProduced(drawn_into);
         }
     }
@@ -250,7 +250,7 @@ void SessionShape::scheduleRows()
         for (const ImageInput& input : pass->inputs()) {
             switch (input.kind()) {
             case ImageInput::Kind::Image:
-                if (raw_ptr<ImageRef> image = input.image(); image != nullptr) {
+                if (rptr<ImageRef> image = input.image(); image != nullptr) {
                     add_edges(consumer, image->target());
                 }
                 break;
@@ -269,7 +269,7 @@ void SessionShape::scheduleRows()
             case ImageInput::Kind::None: break;
             }
         }
-        if (raw_ptr<RenderTarget> target = pass->renderTarget(); target != nullptr) {
+        if (rptr<RenderTarget> target = pass->renderTarget(); target != nullptr) {
             const DepthView depth = target->sharedDepth();
             if (depth.isValid()) {
                 add_edges(consumer, depth.target());
@@ -433,7 +433,7 @@ void SessionShape::collectPictureShapeMismatches(CompileContext& context)
         // from; a surface nobody has sized yet describes no picture, so there is nothing to check.
         int width  = context.frame.width;
         int height = context.frame.height;
-        if (raw_ptr<const RenderTarget> drawn_into = pass->renderTarget(); drawn_into != nullptr) {
+        if (rptr<const RenderTarget> drawn_into = pass->renderTarget(); drawn_into != nullptr) {
             width  = drawn_into->width();
             height = drawn_into->height();
         }
@@ -509,7 +509,7 @@ void SessionShape::resolveTransientTarget(Slot& slot, CompileContext& context)
     detail::PassNode::resolveTarget(*slot.pass, slot.transient);
 }
 
-void SessionShape::resolveRowInputs(raw_ptr<RenderPass> pass, std::vector<ImageSource>& out)
+void SessionShape::resolveRowInputs(rptr<RenderPass> pass, std::vector<ImageSource>& out)
 {
     out.clear();
     if (pass == nullptr) {
@@ -528,8 +528,8 @@ void SessionShape::resolveRowInputs(raw_ptr<RenderPass> pass, std::vector<ImageS
     for (const ImageInput& input : declared) {
         switch (input.kind()) {
         case ImageInput::Kind::Image:
-            if (raw_ptr<ImageRef> image = input.image(); image != nullptr) {
-                raw_ptr<RenderTarget> target = resolveDeclaredImage(pass, *image);
+            if (rptr<ImageRef> image = input.image(); image != nullptr) {
+                rptr<RenderTarget> target = resolveDeclaredImage(pass, *image);
                 out.push_back(target != nullptr ? ImageSource::producedImage(target, image->attachment(), image->kind() == ImageRef::Kind::Depth)
                                                 : ImageSource{});
             }
@@ -539,8 +539,8 @@ void SessionShape::resolveRowInputs(raw_ptr<RenderPass> pass, std::vector<ImageS
             break;
         case ImageInput::Kind::Target:
         {
-            raw_ptr<RenderTarget> target   = input.target();
-            raw_ptr<RenderTarget> resolved = target != nullptr ? resolveDeclaredTarget(pass, target) : nullptr;
+            rptr<RenderTarget> target   = input.target();
+            rptr<RenderTarget> resolved = target != nullptr ? resolveDeclaredTarget(pass, target) : nullptr;
             out.push_back(resolved != nullptr ? ImageSource::producedTarget(resolved) : ImageSource{});
             break;
         }
@@ -549,12 +549,12 @@ void SessionShape::resolveRowInputs(raw_ptr<RenderPass> pass, std::vector<ImageS
             // THE FRAME'S OWN RESOLUTION (C23): the bindings this frame's head took, not the live table - a host
             // publish landing mid-compile answers on the next frame, so the row, the seeding and the wiring checks of
             // one frame answer one set of bindings.
-            raw_ptr<RenderTarget> resolved = resources_.resolveForFrame(input.name());
+            rptr<RenderTarget> resolved = resources_.resolveForFrame(input.name());
             out.push_back(resolved != nullptr ? ImageSource::producedTarget(resolved) : ImageSource{});
             break;
         }
         case ImageInput::Kind::Texture:
-            if (raw_ptr<Texture> texture = input.texture(); texture != nullptr) {
+            if (const sptr<Texture> texture = input.texture(); texture != nullptr) {
                 out.push_back(ImageSource::imported(texture, input.sampler()));
             }
             else {
@@ -588,7 +588,7 @@ void SessionShape::resolveRowInputs(raw_ptr<RenderPass> pass, std::vector<ImageS
     }
 }
 
-void SessionShape::publishRowOutput(raw_ptr<RenderPass> pass)
+void SessionShape::publishRowOutput(rptr<RenderPass> pass)
 {
     if (pass == nullptr) {
         return;
@@ -597,7 +597,7 @@ void SessionShape::publishRowOutput(raw_ptr<RenderPass> pass)
     if (name.empty()) {
         return; // an empty name is how a pass says "do not publish me": not a problem to report
     }
-    raw_ptr<RenderTarget> target = pass->renderTarget();
+    rptr<RenderTarget> target = pass->renderTarget();
     if (target == nullptr) {
         // The registry hands out a SAMPLEABLE target, and a pass rendering into the window has none. Reported
         // instead of dropping the declaration: a consumer of that name would otherwise be told "nothing
@@ -616,7 +616,7 @@ void SessionShape::publishRowOutput(raw_ptr<RenderPass> pass)
     // RECORDING ANSWERS WHAT THE NAME SERVED BEFORE (see FrameResources::recordPublication): two passes publishing
     // DIFFERENT targets under one name means every consumer of that name silently gets whichever pass ran last, and
     // only the whole table can see the collision (each pass is individually valid).
-    if (raw_ptr<RenderTarget> previous = resources_.recordPublication(pass, target); previous != nullptr && previous != target) {
+    if (rptr<RenderTarget> previous = resources_.recordPublication(pass, target); previous != nullptr && previous != target) {
         const String first  = previous->name().empty() ? String(u8"(unnamed)") : previous->name();
         const String second = target->name().empty() ? String(u8"(unnamed)") : target->name();
         noteProblem(compileProblem(u8"engine.compile.duplicate_output",
@@ -639,12 +639,12 @@ void SessionShape::noteProblem(const vn::graphics::RenderDiagnostic& diagnostic)
     }
 }
 
-bool SessionShape::unusableInputReported(raw_ptr<const RenderPass> pass, const OutputIdentity& identity) const noexcept
+bool SessionShape::unusableInputReported(rptr<const RenderPass> pass, const OutputIdentity& identity) const noexcept
 {
     const auto key = std::make_pair(pass, identity);
     return std::any_of(unusable_inputs_this_frame_.begin(),
                        unusable_inputs_this_frame_.end(),
-                       [&key](const std::pair<raw_ptr<const RenderPass>, OutputIdentity>& entry) {
+                       [&key](const std::pair<rptr<const RenderPass>, OutputIdentity>& entry) {
                            return entry.first == key.first && entry.second.target == key.second.target && entry.second.attachment == key.second.attachment &&
                                   entry.second.depth == key.second.depth && entry.second.declared == key.second.declared;
                        });
@@ -669,11 +669,11 @@ void SessionShape::reportPlanProblems()
     plan_problems_.clear();
 }
 
-raw_ptr<RenderTarget> SessionShape::resolveDeclaredTarget(raw_ptr<RenderPass> pass, raw_ptr<RenderTarget> target)
+rptr<RenderTarget> SessionShape::resolveDeclaredTarget(rptr<RenderPass> pass, rptr<RenderTarget> target)
 {
     // Resolved against what the frame has produced so far (FrameResources): a target the frame fills LATER is
     // not something this pass can read, which is the same answer the per-pass resolution used to give.
-    if (resources_.wasProduced(static_cast<raw_ptr<const RenderTarget>>(target))) {
+    if (resources_.wasProduced(static_cast<rptr<const RenderTarget>>(target))) {
         return target;
     }
     // A pass reading what it draws into is the feedback pattern, and whether the actual draw call is
@@ -688,16 +688,16 @@ raw_ptr<RenderTarget> SessionShape::resolveDeclaredTarget(raw_ptr<RenderPass> pa
     return nullptr;
 }
 
-raw_ptr<RenderTarget> SessionShape::resolveDeclaredImage(raw_ptr<RenderPass> pass, const ImageRef& image)
+rptr<RenderTarget> SessionShape::resolveDeclaredImage(rptr<RenderPass> pass, const ImageRef& image)
 {
-    raw_ptr<RenderTarget> target = image.target();
+    rptr<RenderTarget> target = image.target();
     if (target == nullptr) {
         // An unbound declaration names nothing that can be read this frame. The wiring check already
         // reports the declaration itself; nothing more to say per frame.
         return nullptr;
     }
     const bool depth_usable = (image.kind() != ImageRef::Kind::Depth) || target->hasDepth();
-    const bool produced     = resources_.wasProduced(static_cast<raw_ptr<const RenderTarget>>(target));
+    const bool produced     = resources_.wasProduced(static_cast<rptr<const RenderTarget>>(target));
     if (depth_usable && produced) {
         return target;
     }
@@ -710,7 +710,7 @@ raw_ptr<RenderTarget> SessionShape::resolveDeclaredImage(raw_ptr<RenderPass> pas
     return nullptr;
 }
 
-void SessionShape::reportUnproducedInput(raw_ptr<RenderPass> pass, const OutputIdentity& identity, const String& what)
+void SessionShape::reportUnproducedInput(rptr<RenderPass> pass, const OutputIdentity& identity, const String& what)
 {
     // A wire the structural check already reported THIS compile (no producer at all, or one registered too
     // late) is ONE problem: the resolution does not repeat it in frame terms. Both are collected by the same
@@ -792,7 +792,7 @@ void WiringReport::clear() noexcept
     promised_images.clear();
 }
 
-const Declaration* WiringReport::findFilled(raw_ptr<const RenderTarget> target) const noexcept
+const Declaration* WiringReport::findFilled(rptr<const RenderTarget> target) const noexcept
 {
     const auto it = std::find_if(filled.begin(), filled.end(), [target](const Declaration& entry) { return entry.target == target; });
     return it == filled.end() ? nullptr : &*it;
@@ -824,7 +824,7 @@ bool WiringReport::isColliding(const OutputIdentity& identity) const noexcept
     return std::any_of(colliding.begin(), colliding.end(), [&identity](const OutputIdentity& entry) { return entry == identity; });
 }
 
-void WiringReport::noteUnbound(raw_ptr<const ImageRef> image, raw_ptr<const RenderPass> pass, bool as_output)
+void WiringReport::noteUnbound(rptr<const ImageRef> image, rptr<const RenderPass> pass, bool as_output)
 {
     const auto known = std::any_of(unbound.begin(), unbound.end(), [image](const UnboundDeclaration& entry) { return entry.image == image; });
     if (!known) {
@@ -832,7 +832,7 @@ void WiringReport::noteUnbound(raw_ptr<const ImageRef> image, raw_ptr<const Rend
     }
 }
 
-String targetName(raw_ptr<const RenderTarget> target)
+String targetName(rptr<const RenderTarget> target)
 {
     if (target == nullptr) {
         return String(u8"(no target)");
@@ -840,9 +840,9 @@ String targetName(raw_ptr<const RenderTarget> target)
     return target->name().empty() ? String(u8"(unnamed target)") : target->name();
 }
 
-String drawnIntoName(raw_ptr<const RenderPass> pass)
+String drawnIntoName(rptr<const RenderPass> pass)
 {
-    raw_ptr<const RenderTarget> drawn_into = pass->renderTarget();
+    rptr<const RenderTarget> drawn_into = pass->renderTarget();
     return (drawn_into == nullptr) ? String(u8"the window") : targetName(drawn_into);
 }
 
@@ -913,7 +913,7 @@ void SessionShape::collectOutputClaims()
         // (a clear is one of the ways it writes - see RenderPass::writesTarget, the ONE predicate this check, the
         // scheduler and the produced table share). This is the physical fact the input rules below are answered
         // from, so a pass that announces nothing does not make its declared target a filled one.
-        if (raw_ptr<RenderTarget> drawn_into = pass->renderTarget(); drawn_into != nullptr && pass->writesTarget()) {
+        if (rptr<RenderTarget> drawn_into = pass->renderTarget(); drawn_into != nullptr && pass->writesTarget()) {
             wiring_.noteFilled(Declaration{ nullptr, drawn_into, pass, index });
         }
 
@@ -944,7 +944,7 @@ void SessionShape::collectOutputClaims()
                                                   u8"the window, so the promise is about content this pass never writes"),
                                        reportedPassName(pass)));
         }
-        if (raw_ptr<RenderTarget> promised = pass->outputTarget(); promised != nullptr) {
+        if (rptr<RenderTarget> promised = pass->outputTarget(); promised != nullptr) {
             wiring_.noteFilled(Declaration{ nullptr, promised, pass, index });
 
             std::vector<OutputIdentity>& promised_images = wiring_.promised_images;
@@ -984,7 +984,7 @@ void SessionShape::collectOutputClaims()
         // A fine promise that names ONE image: the address is the claim, so two passes that each
         // declared their OWN ImageRef for one image are caught as well — the host may build its
         // wiring out of two references to the same attachment and never notice.
-        if (raw_ptr<ImageRef> output = pass->output(); output != nullptr) {
+        if (rptr<ImageRef> output = pass->output(); output != nullptr) {
             // An UNBOUND promise cannot be checked at all: there is no target to compare with the
             // one this pass renders into, so a promise about nothing would pass unnoticed — and no
             // consumer could resolve it either (an unbound identity has no address). Reported once
@@ -997,7 +997,7 @@ void SessionShape::collectOutputClaims()
                 wiring_.noteUnbound(output, pass, true);
             }
             // Same rule as the coarse form: a fine promise is about a target this pass has to write.
-            raw_ptr<RenderTarget> promised_target = output->target();
+            rptr<RenderTarget> promised_target = output->target();
             if (promised_target != nullptr && pass->renderTarget() != promised_target) {
                 noteProblem(compileProblem(u8"engine.pass.output_image_mismatch",
                                            vn::graphics::DiagnosticCategory::ContentSkipped,
@@ -1055,7 +1055,7 @@ void SessionShape::collectUnproducedInputs()
         // image by whatever promises that same image), so the KIND picks the rule - not a second list.
         for (const ImageInput& input : pass->inputs()) {
             if (input.kind() == ImageInput::Kind::Target) {
-                raw_ptr<RenderTarget> target = input.target();
+                rptr<RenderTarget> target = input.target();
                 if (target == nullptr) {
                     continue;
                 }
@@ -1081,7 +1081,7 @@ void SessionShape::collectUnproducedInputs()
             if (input.kind() != ImageInput::Kind::Image) {
                 continue; // a name is resolved against the published outputs; an imported texture needs no producer
             }
-            raw_ptr<ImageRef> image = input.image();
+            rptr<ImageRef> image = input.image();
             if (image == nullptr) {
                 continue;
             }

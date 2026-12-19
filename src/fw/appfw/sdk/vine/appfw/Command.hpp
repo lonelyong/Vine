@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "appfw_global.hpp"
 
@@ -19,7 +19,7 @@
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/OperationProgress.hpp>
 #include <vine/async/Task.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -357,7 +357,7 @@ class VN_APPFW_API CommandExecutionContext {
      *
      * @return The hosting Application, borrowed; it outlives the execution.
      */
-    virtual raw_ptr<Application> application() const = 0;
+    virtual rptr<Application> application() const = 0;
 
     /**
      * @brief Returns the cancellation token for this execution.

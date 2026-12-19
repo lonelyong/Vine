@@ -3,7 +3,7 @@
 
 #include <cstddef>
 
-#include <vine/RefCounted.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 
 #include "RenderDiagnostic.hpp"
@@ -22,7 +22,7 @@ class RenderEngine;
  * - REPORTING DURING A COMPILE goes through the engine's rule: what a compile finds is collected and said once per
  *   episode (see RenderEngine::reportEngineProblem), and this handle preserves that - it is a view, not a second
  *   route.
- * - The engine may be destroyed first and the handle knows it (a `weak_intrusive_ptr`): once it is gone a report is a
+ * - The engine may be destroyed first and the handle knows it (a `wptr`): once it is gone a report is a
  *   no-op and the counts answer zero.
  */
 class VN_GRAPHICS_API DiagnosticsHandle {
@@ -92,10 +92,10 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *
      * @param engine Engine whose route this handle reads.
      */
-    explicit DiagnosticsHandle(weak_intrusive_ptr<RenderEngine> engine) noexcept;
+    explicit DiagnosticsHandle(wptr<RenderEngine> engine) noexcept;
 
   private:
-    weak_intrusive_ptr<RenderEngine> engine_;
+    wptr<RenderEngine> engine_;
 };
 
 VN_GRAPHICS_NS_END

@@ -366,7 +366,7 @@ void TeachingPanel::onViewStateChanged()
 std::vector<const vn::robotics::workcell::MotionDevice*> TeachingPanel::motionDevicesOf(const SceneSource& source)
 {
     std::vector<const vn::robotics::workcell::MotionDevice*> devices;
-    for (const vn::raw_ptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
+    for (const vn::rptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
         const auto* motion = dynamic_cast<const vn::robotics::workcell::MotionDevice*>(object);
         if (motion != nullptr) {
             devices.push_back(motion);
@@ -380,7 +380,7 @@ TeachingPanel::movableDevicesOf(const std::vector<const vn::robotics::workcell::
 {
     std::vector<const vn::robotics::workcell::MotionDevice*> movable;
     for (const vn::robotics::workcell::MotionDevice* device : devices) {
-        for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device->joints()) {
+        for (const vn::rptr<vn::robotics::workcell::Joint> joint : device->joints()) {
             if (joint != nullptr && !joint->dofInfos().empty()) {
                 movable.push_back(device);
                 break;
@@ -446,7 +446,7 @@ void TeachingPanel::buildRows(const std::vector<const vn::robotics::workcell::Mo
 
         QString caption = productText(motion->name());
         if (mode_ == Mode::EndEffector) {
-            if (const vn::raw_ptr<vn::robotics::kinematics::Frame> end = motion->getEnd(0)) {
+            if (const vn::rptr<vn::robotics::kinematics::Frame> end = motion->getEnd(0)) {
                 caption = QStringLiteral("%1 → %2").arg(caption, productText(end->name()));
             }
         }
@@ -492,7 +492,7 @@ void TeachingPanel::buildJointRows(int device, const vn::robotics::workcell::Mot
     // CAPTION is the row's ordinal inside the device, so the rows read as a sequence (`DoF 1`, `DoF 2`, ...).
     std::size_t offset  = 0;
     std::size_t ordinal = 0;
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : motion.joints()) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> joint : motion.joints()) {
         if (joint == nullptr) {
             continue;
         }
@@ -511,9 +511,9 @@ void TeachingPanel::buildJointRows(int device, const vn::robotics::workcell::Mot
 
 void TeachingPanel::buildEndRows(int device, const vn::robotics::workcell::MotionDevice& motion)
 {
-    const vn::raw_ptr<vn::robotics::kinematics::Frame>              end      = motion.getEnd(0);
-    const vn::raw_ptr<const vn::robotics::kinematics::SerialKinematics> kinematics = motion.kinematics();
-    const vn::raw_ptr<const vn::robotics::kinematics::IKSolver>       solver =
+    const vn::rptr<vn::robotics::kinematics::Frame>              end      = motion.getEnd(0);
+    const vn::rptr<const vn::robotics::kinematics::SerialKinematics> kinematics = motion.kinematics();
+    const vn::rptr<const vn::robotics::kinematics::IKSolver>       solver =
       kinematics != nullptr ? kinematics->ikSolver() : nullptr;
     const bool has_ik = end != nullptr && solver != nullptr && kinematics->ikSolverType() !=
                                                                    vn::robotics::kinematics::IKSolverType::None &&
@@ -604,7 +604,7 @@ void TeachingPanel::commitEnd(int device)
     const vn::robotics::kinematics::State&     state  = document->state();
     const vn::robotics::kinematics::Frame*     end    = target->getEnd(0);
     const vn::robotics::kinematics::Frame*     ref    = reference_picker_->current();
-    const vn::raw_ptr<const vn::robotics::kinematics::SerialKinematics> kinematics = target->kinematics();
+    const vn::rptr<const vn::robotics::kinematics::SerialKinematics> kinematics = target->kinematics();
     if (end == nullptr || ref == nullptr || kinematics == nullptr) {
         return;
     }
@@ -707,7 +707,7 @@ void TeachingPanel::fillSolutions(int device, const std::vector<vn::robotics::ki
     }
 
     const vn::robotics::workcell::MotionDevice*              motion     = group.device;
-    const vn::raw_ptr<const vn::robotics::kinematics::SerialKinematics> kinematics = motion != nullptr ? motion->kinematics() : nullptr;
+    const vn::rptr<const vn::robotics::kinematics::SerialKinematics> kinematics = motion != nullptr ? motion->kinematics() : nullptr;
     RoboticsDocument*                                        document   = this->document();
     vn::robotics::kinematics::Q                              current;
     if (motion != nullptr && document != nullptr) {
@@ -770,7 +770,7 @@ const vn::robotics::workcell::MotionDevice* TeachingPanel::selectedMotionDevice(
     if (view == nullptr) {
         return nullptr;
     }
-    const vn::raw_ptr<const vn::robotics::workcell::SceneObject> selected = view->selectedObject();
+    const vn::rptr<const vn::robotics::workcell::SceneObject> selected = view->selectedObject();
     const auto* motion = dynamic_cast<const vn::robotics::workcell::MotionDevice*>(selected);
     if (motion == nullptr) {
         return nullptr;
@@ -781,7 +781,7 @@ const vn::robotics::workcell::MotionDevice* TeachingPanel::selectedMotionDevice(
     }
     // A selection left over from another document names nothing here.
     const SceneSource source = document->sceneSource();
-    for (const vn::raw_ptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
+    for (const vn::rptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
         if (object == motion) {
             return motion;
         }

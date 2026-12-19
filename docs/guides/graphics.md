@@ -43,7 +43,7 @@ graph TB
 
 ```cpp
 auto backend = vn::graphics::RenderBackendRegistry::instance().create(u8"vk");  // 需插件已加载
-engine.setDevice(backend);
+engine->setDevice(backend, engine);
 ```
 
 ## 2. 场景模型
@@ -211,7 +211,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 - `RenderTarget` —— 若干彩色附件 + 可选深度：`attachColor(fmt)` / `attachDepth(fmt)` / `setSize(w,h)`，
   以及 `shareDepth(DepthView)`（借别人的深度；`DepthView` 是个值，命名一张 target 的深度图并保活它）与
   `setDepthPromotion(bool)`（深度是否变成可采样）。借来的深度也可以由**画它的那条 pass** 声明：
-  `PassDesc::depth_view = depthViewOf(other)`（`depthViewOf()` 是由持有 target 的 `intrusive_ptr` 构造 view 的简写，view 保活它）。
+  `PassDesc::depth_view = depthViewOf(other)`（`depthViewOf()` 是由持有 target 的 `sptr` 构造 view 的简写，view 保活它）。
   **样本数也是目标的属性**：`setSamples(n)`（默认 1，0 当 1）—— 离屏目标会自建多重采样图并把**颜色**
   解析成一张单采样图，那张图就是它的彩色内容；上限问 `capabilities().limits.max_samples`，用法与三条限制见 §3.20。
 - `BuiltinPipeline::build(engine, const BuiltinPipelineDesc&)` —— 配方层（结构选择只有一个：
@@ -265,7 +265,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 
 ### 2.6 生命周期与变更契约
 
-- Vine 对象全部引用计数（`intrusive_ptr`）：节点由父节点持有，target 由渲染它的 pass 持有，buffer 由
+- Vine 对象全部共享所有权（`sptr`）：节点由父节点持有，target 由渲染它的 pass 持有，buffer 由
   geometry 持有。
 - `DrawItem` 是**每帧的值**：它借用 geometry、material、program、camera。后端想留什么，就自己
   取一份引用（见 `RenderBackend.hpp` 的 "WHAT MAY BE RETAINED"）。
@@ -329,43 +329,42 @@ vn::models::Vec3fArray positions = {
     vn::math::Vec3f(1.0f, 0.0f, 0.0f),
     vn::math::Vec3f(0.0f, 1.0f, 0.0f),
 };
-GeometryPtr geometry(new Geometry());
+auto geometry = vn::make_shared<Geometry>();
 geometry->setPositions(packAttribute(positions));
 
-MaterialPtr material(new Material());
+auto material = vn::make_shared<Material>();
 material->setBaseColor(vn::Colorf(0.8f, 0.4f, 0.2f, 1.0f));
 
 // ② 场景图：transform → state → geometry（三层是惯例：位置 / 状态 / 叶子）。
-auto state = StateNodePtr(new StateNode());
+auto state = vn::make_shared<StateNode>();
 state->setMaterial(material);
 state->addChild(geometry);
 
-auto transform = MatrixTransformPtr(new MatrixTransform());
+auto transform = vn::make_shared<MatrixTransform>();
 transform->setMatrix(Mat4d());          // 默认构造 = 单位阵
 transform->addChild(state);
 
-auto scene = vn::make_intrusive<Scene>();   // 引擎/场景都是引用计数对象：`make_intrusive` 在 `vn` 里，不在 `vn::graphics` 里
+auto scene = vn::make_shared<Scene>();   // 引擎/场景都是共享所有权对象：`make_shared` 在 `vn` 里，不在 `vn::graphics` 里
 scene->setRoot(transform);
 scene->addLight(Light::createAmbient());                   // 环境光
 scene->addLight(Light::createDirectional({ 0.0, 0.0, -1.0 }));  // 一盏方向光
 
 // ③ 相机。
-CameraPtr camera(new Camera());
+auto camera = vn::make_shared<Camera>();
 camera->lookAt({ 0.0, 0.0, 3.0 }, { 0.0, 0.0, 0.0 }, { 0.0, 1.0, 0.0 });
 camera->setPerspective(45.0, 0.1, 100.0);
 camera->setAspect(16.0 / 9.0);                               // 投影的**形状**就在这里：它是相机自己的状态
                                                              // （一台相机 = 一张画面，see Camera）
 
 // ④ 引擎 + 后端 + 预设链。
-// 引擎是**引用计数**对象，链**强持**它（`BuiltinPipeline::build` 的参数就是 `intrusive_ptr<RenderEngine>`）：栈上的引擎会被
-// "最后放手的那条管线"删掉 —— `delete` 的是别人的栈/成员内存，症状不在这一刻，而是**之后某次无关的 free 报堆损坏**。
-// 所以它和别的 SDK 对象一样由 `intrusive_ptr` 持有。
-auto engine = vn::make_intrusive<RenderEngine>();
-engine->setDevice(RenderBackendRegistry::instance().create(u8"vk"));  // 需插件已加载
+// 引擎是**共享所有权**对象，链**强持**它（`BuiltinPipeline::build` 的参数就是 `sptr<RenderEngine>`）：句柄只能在工厂里造，
+// 栈/成员对象冒充不了 —— 它和别的 SDK 对象一样由 `sptr` 持有。
+auto engine = vn::make_shared<RenderEngine>();
+engine->setDevice(RenderBackendRegistry::instance().create(u8"vk"), engine);  // 需插件已加载
 
 // 窗口与尺寸归**区**（一块表面的表）：窗口那一半由**设备**造（S10a），尺寸在这里报一次 —— 引擎不收裸句柄。
 // 区**只能由引擎造**（`RenderEngine::createArea`）：一个引擎一块区，关系有主；第二次 createArea() 答 null 并报一次。
-auto area = engine->createArea();
+auto area = engine->createArea(engine);
 if (area == nullptr) { return false; }
 // 句柄带 API 标签（`NativeWindowHandle`）：Qt 窗口 = Xcb / Win32，`windowing::createWindow()` 造的 = Xlib
 const vn::graphics::SurfaceTargetResult answer = engine->device()->createSurfaceTarget(window_handle);
@@ -380,16 +379,16 @@ if (!engine->initialize()) { return false; }             // 引擎附着：就�
 
 BuiltinPipelineDesc options;                            // 默认 = forward 路径
 options.content = scene;
-options.camera  = camera.get();
-auto pipeline = BuiltinPipeline::build(engine.get(), options);   // 或 options.path = ShadingPath::Deferred
+options.camera  = camera;
+auto pipeline = BuiltinPipeline::build(engine, options);   // 或 options.path = ShadingPath::Deferred
 if (pipeline == nullptr) { return false; }
 
 // ⑤ 帧循环。引擎**不收时间输入**：`frame()` 没有 dt —— 它自己读一次时钟，把两帧之间的间隔放进
 // `FrameContext`（`update()` 的入参）；宿主不需要交时钟，要动画就按自己的时钟改变换（见 `PositionAttitudeTransform`）。
 pipeline->resize(width, height, dpr);   // 离屏/合成 target 按 device 像素，HUD 叠加按逻辑像素（ratio 一次说清）
-engine->frame();                        // 收集 → 录制 → 提交 → present
+engine->frame(engine);                  // 收集 → 录制 → 提交 → present
 
-engine->shutdown();
+engine->shutdown(engine);
 ```
 
 **`shutdown()` 是"帧间动词"**：它释放 transient、解绑表面并 join 帧线程，所以**在一帧内部调用会被拒绝**
@@ -403,12 +402,12 @@ engine->shutdown();
 ```cpp
 // example: tests/test_graphics/GuideExample.cpp
 // 四边形：四个角 + 四个角索引；三角化与 indexed draw 都由转换一步给出。
-auto quad = vn::make_intrusive<vn::models::QuadMesh>();
+auto quad = vn::make_shared<vn::models::QuadMesh>();
 quad->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 1.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
 quad->setIndices({ 0u, 1u, 2u, 3u });
 const GeometryPtr quad_geometry = geometryFromShape(*quad);
 // 盒子：解析实体，六个面 / 逐面法线都来自 geom 的三角化，不写一个顶点。
-auto box = vn::make_intrusive<vn::models::Box>(2.0f, 2.0f, 2.0f);
+auto box = vn::make_shared<vn::models::Box>(2.0f, 2.0f, 2.0f);
 const GeometryPtr box_geometry = geometryFromShape(*box);
 ```
 
@@ -439,7 +438,7 @@ geometry->setRevision(geometry->revision() + 1);        // 公告：重建数据
 using namespace vn::graphics;
 
 // ① 离屏目标：一张 RGBA8 彩色 + D24 深度。
-auto scene_rt = vn::make_intrusive<RenderTarget>();
+auto scene_rt = vn::make_shared<RenderTarget>();
 scene_rt->setName(u8"scene_rt");
 scene_rt->attachColor(RenderTarget::ColorFormat::RGBA8);
 scene_rt->attachDepth(RenderTarget::DepthFormat::D24);
@@ -467,7 +466,7 @@ compose_pass.program       = fullscreenCopyProgram();            // 画面是**�
 compose_pass.inputs        = { ImageInput::byTarget(scene_rt) };   // 声明的输入：这条线就是这张 target
 
 // 一个计划，两行：一条 pass 读另一条产出的名字，整份校验通过才生效 —— 答案是三态的值。
-const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, owner);
+const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, owner, PlanScope::Merge, engine);
 return applied;
 ```
 
@@ -521,7 +520,7 @@ gbuffer_pass.output          = Output::wholeTarget(u8"GBuffer"); // 唯一写者
 // ③ 延迟光照 + 前向透明的共同落点：一张离屏 composite，它**借** G-buffer 的深度，
 //    于是不透明场景只光栅化一次，前向内容能正确地被不透明物体遮挡。
 gbuffer->setDepthPromotion(false);               // 不把深度提升为可采样（省一次布局往返）
-auto composite = vn::make_intrusive<RenderTarget>();
+auto composite = vn::make_shared<RenderTarget>();
 composite->setName(u8"composite");
 composite->setSize(width, height);
 composite->attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -559,7 +558,7 @@ present_pass.program       = fullscreenCopyProgram();
 present_pass.inputs        = { ImageInput::byTarget(composite) };
 
 // 四条声明一个计划：名字是身份，差分由引擎做（新增 / 同名原地更新 / 消失的移除）。
-const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, owner);
+const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, owner, PlanScope::Merge, engine);
 return applied;
 ```
 
@@ -592,7 +591,7 @@ using namespace vn::graphics;
 // 请求是一个值：写它，交给静态 build。
 BuiltinPipelineDesc options;
 options.content = scene;
-options.camera  = camera.get();
+options.camera  = camera;
 
 // 结构只有两选：forward / deferred。阴影**有两半** —— 哪盏灯要投影由灯说（`Light::setCastShadow()`），
 // 这张画面要不要显示由配方说（`options.shadows`，默认 true；false 则不建 pass、不挑灯、也不报缺口）。
@@ -617,7 +616,7 @@ engine->device()->executor().setDefaultContentProgram(forwardProgram());       /
 // （surface_w 是逻辑像素，所以高 DPI 下要各自乘 dpr；见 RenderPass::setViewport）。
 // 配方把两行声明到这条链上，不立刻提交：返回值只回答"声明是否被链收下"（角色冲突/空名时 false）；
 // PiP 行以 `output_name` 为角色，之后通过 `pipeline->pass(u8"preview")` 取它的声明，再用 `restate()` 重锚。
-if (!addOffscreenToScreen(*pipeline, *camera, scene, u8"preview", 512, 288,
+if (!addOffscreenToScreen(*pipeline, camera, scene, u8"preview", 512, 288,
                           RenderTarget::ColorFormat::RGBA8,
                           RenderTarget::DepthFormat::D24,
                           Viewport{ viewport_x, viewport_y, 320, 180 })) {
@@ -625,13 +624,13 @@ if (!addOffscreenToScreen(*pipeline, *camera, scene, u8"preview", 512, 288,
 }
 
 // 也可以自己加 HUD：叠层是**内容对象**（自己带 scene + 取景相机 + 盒子），画的是一条普通 pass 声明。
-auto gizmo = vn::make_intrusive<AxisGizmo>();
-gizmo->setSourceCamera(camera.get());
+auto gizmo = vn::make_shared<AxisGizmo>();
+gizmo->setSourceCamera(camera);
 gizmo->onSurfaceResized(surface_w, surface_h);
 PassDesc hud;
 hud.name = u8"axis_gizmo"; hud.stage = PassStage::Overlay; hud.order = 10;
-hud.camera = vn::intrusive_ptr<Camera>(gizmo->camera());
-hud.content = vn::intrusive_ptr<Scene>(gizmo->content());
+hud.camera = vn::sptr<Camera>(gizmo->camera());
+hud.content = vn::sptr<Scene>(gizmo->content());
 hud.viewport = gizmo->boxViewport();
 hud.attachments = AttachmentPolicy::depthOnly(); // 画在上面的画面保留，盒子里的深度归箭头自己
 hud.state.depth = DepthPolicy::TestAndWrite;     // 所以三根轴像实体一样互相遮挡
@@ -1055,8 +1054,8 @@ surface->present(pipeline->presentingPass());
 
 ```cpp
 // 读回来：哪条 pass、哪个视图（宿主自建的 pass 没有视图，所以 presentedView() 为 null）
-vn::raw_ptr<vn::graphics::RenderPass> which = surface->presentingPass();   // 视图重建后自动跟上（每次读都重解析）
-vn::raw_ptr<vn::graphics::SceneView> who    = surface->presentedView();
+vn::rptr<vn::graphics::RenderPass> which = surface->presentingPass();   // 视图重建后自动跟上（每次读都重解析）
+vn::rptr<vn::graphics::SceneView> who    = surface->presentedView();
 
 // 撤掉呈现（视图的管线仍然是视图的，pass 仍然归引擎）
 surface->dismiss(surface->presentedView());
@@ -1087,8 +1086,8 @@ surface->dismiss(surface->presentedView());
   的声明说；换背景色就把 `PassDesc::attachments` 的 `color` 改掉、把声明重述一次。
 - **生命周期**：视图与区互相**借用**（都不是对方的所有者）—— 视图先死就自己从区上退出去（区回到"还没有呈现"），
   区先死就把视图那一侧指回清掉（并把尺寸交回视图）。所以扔掉视图 = 撤掉它的呈现，`dismiss()` 是显式写法。
-- **谁让引擎活着**：视图与管线**借**引擎（`weak_intrusive_ptr<RenderEngine>`，`RenderEngine::weakRef()`），都不持有它 —— 引擎活
-  多久由创建它的人决定。你放掉引擎之后 `view->engine()` / `pipeline->engine()` 回答 nullptr（而不是留一个悬垂
+- **谁让引擎活着**：视图与管线**借**引擎（视图持 `wptr<RenderEngine>`，链只持有注册表与诊断句柄的 `Lease`），都不持有它 —— 引擎活
+  多久由创建它的人决定。你放掉引擎之后 `view->engine()` 回答空句柄、`pipeline->isValid()` 回答 false（而不是留一个悬垂
   指针），此后视图与管线的操作不再碰引擎；视图自己的尺寸、相机形状、布局步照旧可用。
 - **被拒的声明**（记一条 `PassProtocolViolation`，不静默）：视图挂在**别的引擎**上（它的 pass 注册在另一帧上，
   永远画不到这块区）；区上**已经有**别的呈现（一块区只画一幅画）；视图已经服务着**另一块**区。
@@ -1132,11 +1131,11 @@ vn::graphics::PassDesc desc;
 desc.name          = u8"compose";              // 诊断与计划表里的名字
 desc.stage         = PassStage::Transparent;    // 位置由意图决定：passStageOrder() 变成 order
 desc.kind          = DrawKind::Fullscreen;         // 怎么执行：Scene（画一个内容场景）/ Fullscreen（全屏三角形 + program）
-desc.camera        = camera.get();
+desc.camera        = camera;
 desc.program       = vn::graphics::fullscreenCopyProgram();
 desc.inputs        = { vn::ImageInput::byName(u8"Composite") };   // 声明的输入：名字 / target / ImageRef / Texture 四种身份
 desc.output.name   = u8"Presented";
-engine->applyPlan(vn::graphics::Plan{ { desc } });   // 注册 = 把声明交给计划（W9d 起唯一的路）
+engine->applyPlan(vn::graphics::Plan{ { desc } }, engine);   // 注册 = 把声明交给计划（W9d 起唯一的路）
 ```
 
 - **位置**由 `stage` 决定；要精确插到某个数就用 `desc.order`（逃生口，见 `PassStage` 的刻度）。
@@ -1298,7 +1297,7 @@ if (converted.root != nullptr) {
 
 ```cpp
 {
-    auto chain = BuiltinPipeline::build(engine.get(), options); // 建链 = 把 pass 注册到引擎，链是 owner
+    auto chain = BuiltinPipeline::build(engine, options); // 建链 = 把 pass 注册到引擎，链是 owner
     chain->addOverlay(                                 // 加一层 HUD 也是一次声明（role 是名字）
         vn::String(u8"corner"),                        // role：也是那条 pass 在链里的名字
         corner_readout.get(),                          // 内容（非拥有，见 §3.19）
@@ -1318,14 +1317,14 @@ transient）与 **`engine.diagnostics()`**（计数 + 宿主 sink + `report`）�
 （`engine->publish(...)`、`engine->diagnosticCount()` …）是这些句柄的**简写**，存储与实现都只有一份；
 链依赖的是句柄，不是整个引擎 —— 所以引擎先死时链只会答 `isValid() == false`，不会碰失效内存。
 
-- **为什么不是句柄列表**：`std::vector<intrusive_ptr<RenderPass>>` 记着"我注册了什么"会和引擎的表各说一套 ——
+- **为什么不是句柄列表**：`std::vector<sptr<RenderPass>>` 记着"我注册了什么"会和引擎的表各说一套 ——
   "注册了却没人记着撤"正是它们能对不上的那类缺陷。owner 写在引擎的槽位上，就只有一份真相。
 - **role 是名字，不是字段**：配方（HUD 的两条 overlay pass 就是这么登记的）把一个 pass 登记在一个名字下，
   读的人按名字问（`pass(role)` / `overlayContent(role)`），于是"再加一层 HUD"是**多登记一条**，
   而不是给某个类多加一个字段。配方自己的两个 role 是公开常量：
   `pass(BuiltinPipeline::kGizmoRole)` / `pass(BuiltinPipeline::kStatsRole)`。**一个 role 只对应一条 pass**：
   同一 role 下再声明另一条会被拒绝并报一次（同一个名字再声明是修改那一行）。
-- **引擎先死也不炸**：链借的是引擎的 `weak_intrusive_ptr` —— 引擎没了，`engine()` 回答 nullptr，
+- **引擎先死也不炸**：链依赖的是注册表与诊断句柄的 `Lease` —— 引擎没了，`isValid()` 回答 false，
   析构时没有表可动（表跟着引擎一起没了），注册调用回答 null。
 - **谁在用**：`PassChain` 自己就是"注册范围 + 若干句柄"（`presentingPass()` / `target(BuiltinPipeline::kGBufferTarget)` /
   角色表里的那一行），它自己的析构不再有一条 for 循环，`passes` 也不再有第二份存储 —— 链的**行表**就是它声明的形状。
@@ -1357,7 +1356,7 @@ pipeline->isPassEnabled(vn::String(u8"corner"));
   不再特判 gizmo / 读数，所以 host 加自己的 HUD
   不需要碰 `PassChain`。配方里的两条（坐标轴 gizmo、帧率读数）走的就是同一条路，读它们只要
   `obj_cast<AxisGizmo>(overlayContent(BuiltinPipeline::kGizmoRole))` 一行。
-- **内容不归管线拥有**：登记方自己持有（上面的 lambda 捕获了 `intrusive_ptr`），表里存的是 `raw_ptr<Object>` ——
+- **内容不归管线拥有**：登记方自己持有（上面的 lambda 捕获了 `sptr`），表里存的是 `rptr<Object>` ——
   `Object` 是所有 graphics 对象的公共基类，读侧用 `obj_cast<T>` 回到具体类型（`appfw::DocumentManager` 存 payload
   同理）。
 - **每帧干活的不一定是内容本身**：`addOverlay` 会看内容有没有实现 `FrameUpdate`，实现了就把它作为这层 overlay 的
@@ -1375,7 +1374,7 @@ pipeline->isPassEnabled(vn::String(u8"corner"));
 
 ```cpp
 // 与 §3.3 同一个形状，只多一行。
-auto scene_rt = make_intrusive<RenderTarget>();
+auto scene_rt = vn::make_shared<RenderTarget>();
 scene_rt->attachColor(RenderTarget::ColorFormat::RGBA8);
 scene_rt->attachDepth(RenderTarget::DepthFormat::D24);
 scene_rt->setSize(w, h);
@@ -1418,7 +1417,7 @@ scene_rt->setSamples(4);              // 默认 1；0 也当 1（不存在“零
 "网格 + 去重边线 + 选中点集"因此是一份顶点 + 三条图元，而不是三个几何体：
 
 ```cpp
-auto mesh = make_intrusive<Geometry>();
+auto mesh = vn::make_shared<Geometry>();
 mesh->setPositions(positions);        // 数据即绘制：语句本身就给了默认图元（三角形、非索引）
 mesh->setNormals(normals);
 
@@ -1475,7 +1474,7 @@ uploads/aliases 计数可以钉住"顶点只传一次"。
 ```cpp
 #include <vine/graphics/PositionAttitudeTransform.hpp>
 
-auto joint = make_intrusive<PositionAttitudeTransform>();
+auto joint = vn::make_shared<PositionAttitudeTransform>();
 joint->setPosition(Point3d(0.0, 0.0, 0.4));
 joint->setAttitude(Quatd(angle, Vec3d(0.0, 0.0, 1.0)));  // 绕关节轴
 joint->setPivot(Point3d(0.0, 0.0, 0.0));                 // 默认原点
@@ -1513,7 +1512,7 @@ joint->setTransform(kinematics.frameInWorld(joint_frame, state));
 ```cpp
 #include <vine/graphics/AutoTransform.hpp>
 
-auto label = make_intrusive<AutoTransform>();
+auto label = vn::make_shared<AutoTransform>();
 label->setPosition(Point3d(0.0, 1.0, 0.0));
 label->setAutoRotateMode(AutoTransform::AutoRotateMode::RotateToScreen);
 label->setAutoScaleToScreen(true);        // OSG 的恒定像素大小

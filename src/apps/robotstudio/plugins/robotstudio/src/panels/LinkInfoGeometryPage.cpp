@@ -675,7 +675,7 @@ void LinkInfoGeometryPage::stateVisualCells(QTreeWidgetItem& item, const vn::rob
 {
     // The Shape column names the KIND, the word the Collision page states beside it: a shape's own name is a library
     // detail a mesh read from a file often lacks, and a blank cell would hide what the row is (`G4`, `G6`).
-    const vn::intrusive_ptr<vn::models::Shape>& shape = visual.shape();
+    const vn::sptr<vn::models::Shape>& shape = visual.shape();
     item.setText(1, shape != nullptr ? shapeKindText(*shape) : QStringLiteral("—"));
     item.setToolTip(1, item.text(1));
 
@@ -695,7 +695,7 @@ void LinkInfoGeometryPage::stateVisualCells(QTreeWidgetItem& item, const vn::rob
 
 void LinkInfoGeometryPage::stateCollisionCells(QTreeWidgetItem& item, const vn::robotics::workcell::Collision& body) const
 {
-    const vn::intrusive_ptr<vn::models::Shape>& shape = body.shape();
+    const vn::sptr<vn::models::Shape>& shape = body.shape();
     item.setText(1, shape != nullptr ? shapeKindText(*shape) : QStringLiteral("—"));
     item.setText(2, shape != nullptr ? sizeText(*shape) : QStringLiteral("—"));
     item.setText(3, poseText(robotstudio::kit::geometryPlacement(body.tf()), false));

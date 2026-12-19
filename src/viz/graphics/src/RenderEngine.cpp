@@ -45,17 +45,6 @@ RenderEngine::RenderEngine()
     // SceneView borrowing this engine.
 }
 
-intrusive_ptr<RenderEngine> RenderEngine::self() const
-{
-    // AN UNOWNED ENGINE HAS NOTHING TO KEEP AND NOTHING TO LOSE (see the declaration): an engine whose count is 0 has
-    // no owner, and `intrusive_ptr(this)` there would hand out an owning reference to an object nobody keeps alive. A
-    // sink cannot release an engine nobody holds either, so the empty answer is the truthful one.
-    if (useCount() == 0U) {
-        return intrusive_ptr<RenderEngine>();
-    }
-    return intrusive_ptr<RenderEngine>(const_cast<RenderEngine*>(this));
-}
-
 RenderEngine::~RenderEngine()
 {
     // A DESTRUCTOR CANNOT BE REFUSED, SO IT DOES NOT CALL A REFUSABLE VERB (`G4`): `shutdown()` answers a HOST - it
@@ -84,14 +73,14 @@ RenderEngine::~RenderEngine()
     }
 }
 
-raw_ptr<RenderBackend> RenderEngine::device() const
+rptr<RenderBackend> RenderEngine::device() const
 {
     return device_.get();
 }
 
-void RenderEngine::setDevice(intrusive_ptr<RenderBackend> device)
+void RenderEngine::setDevice(sptr<RenderBackend> device, const sptr<RenderEngine>& self)
 {
-    const auto keep = self();
+    const auto keep = self;
     // Re-assigning the same device is a no-op (idempotent).
     if (device_ == device) {
         return;
@@ -236,9 +225,9 @@ bool RenderEngine::initialize()
     return true;
 }
 
-void RenderEngine::shutdown()
+void RenderEngine::shutdown(const sptr<RenderEngine>& self)
 {
-    const auto keep                      = self();
+    const auto keep                      = self;
     // A TEARDOWN IS AN INTERVAL ENTRY (design 2.20 / C25): what it releases - the transients the frame allocates and
     // the surface it presents through - is what a frame being BUILT or ANSWERED on any thread is using, and it joins
     // the thread that answers. So it takes the pump's lease the way prepare() does, and answers the same two refusals:
@@ -303,7 +292,7 @@ void RenderEngine::teardown()
     initialized_ = false;
 }
 
-raw_ptr<const RenderPass> RenderEngine::passNeedingAnUnsupportedTarget() const
+rptr<const RenderPass> RenderEngine::passNeedingAnUnsupportedTarget() const
 {
     if (device_ == nullptr || device_->capabilities().render_targets) {
         return nullptr;
@@ -328,7 +317,7 @@ void RenderEngine::unbindSnapshot(Scene& scene)
     publications_->unbindSnapshot(scene);
 }
 
-PrepareReport RenderEngine::prepare()
+PrepareReport RenderEngine::prepare(const sptr<RenderEngine>& self)
 {
     // The two reasons nothing can be prepared are the same two answers frame() gives, and they are values rather
     // than silence: a host gating a load on this call has to be able to tell "no backend" from "not up yet".
@@ -350,7 +339,7 @@ PrepareReport RenderEngine::prepare()
     // work this call is inside, which is exactly what a thread cannot do for itself. So the interval takes a
     // reference of its own, declared BEFORE the build guard so it is released AFTER it - the teardown always finds
     // the interval free, whichever of the two the host released last.
-    const auto keep = self();
+    const auto keep = self;
 
     // A REQUEST FROM INSIDE THIS ENGINE'S OWN FRAME IS REFUSED, NOT WAITED OUT: the frame in flight IS the caller (a
     // hook or a diagnostic sink driving the same engine), so `waitIdle` below would be the thread waiting for itself.
@@ -389,7 +378,7 @@ PrepareReport RenderEngine::prepare()
     return session_->prepareFrame(frame.description, frame.target);
 }
 
-FrameCallOutcome RenderEngine::frame()
+FrameCallOutcome RenderEngine::frame(const sptr<RenderEngine>& self)
 {
     // A FRAME IS TWO HALVES (design 2.12): one built where the content is, one answered where the device is. Without a
     // frame thread they run one after the other, here; with one, this call builds and hands over, and the picture
@@ -416,7 +405,7 @@ FrameCallOutcome RenderEngine::frame()
     // here it covers the content half, and the job below takes another for the engine half. `keep` is declared
     // BEFORE the build guard so it is released AFTER it - and after `submit` has handed the frame over, so the
     // teardown always finds the interval free (see FramePump::takeInterval).
-    const auto keep = self();
+    const auto keep = self;
 
     // A FRAME ASKED FROM INSIDE THIS ENGINE'S OWN FRAME IS REFUSED, NOT QUEUED: the content half is built on the
     // caller's thread and `beginFrame` waits for the frame in flight, which - on the frame thread - is the caller
@@ -464,9 +453,9 @@ FrameCallOutcome RenderEngine::frame()
     return FrameCallOutcome{ FrameCallOutcome::Status::Submitted };
 }
 
-FrameThreadingOutcome RenderEngine::setFrameThreading(FrameThreading mode)
+FrameThreadingOutcome RenderEngine::setFrameThreading(FrameThreading mode, const sptr<RenderEngine>& self)
 {
-    const auto keep                                 = self();
+    const auto keep                                 = self;
     // A SWITCH IS AN ENTRY LIKE A FRAME'S (see FramePump::setThreaded): it takes the same interval and answers the same
     // two refusals, because it changes the fact a frame asks before it builds and ends by joining the thread an answer
     // runs on. THE ANSWER LEAVES AS A VALUE, ALWAYS (`G4`, review 19 Z3): the pump's refusal used to be reported only
@@ -592,8 +581,8 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
     // frame is answered (design N17). Nothing presents the area (an offline bake, a device with no window) => empty,
     // and a query keeps aiming with the live camera.
     frame.presented_view = View{};
-    if (raw_ptr<RenderArea> area = surface_->area(); area != nullptr) {
-        if (raw_ptr<RenderPass> presenting = area->presentingPass();
+    if (rptr<RenderArea> area = surface_->area(); area != nullptr) {
+        if (sptr<RenderPass> presenting = area->presentingPass();
             presenting != nullptr && presenting->camera() != nullptr) {
             // The SAME VIEW the pass describes: its camera as a value, the device-pixel rectangle it lands in, and
             // the layers it draws. A query that aims with this value asks about the picture the user is looking at.
@@ -601,7 +590,7 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
             frame.presented_view.layer_mask = presenting->layerMask();
             Viewport viewport               = presenting->viewport().value_or(Viewport{});
             if (!viewport.isValid()) {
-                if (raw_ptr<RenderTarget> target = presenting->renderTarget(); target != nullptr) {
+                if (rptr<RenderTarget> target = presenting->renderTarget(); target != nullptr) {
                     viewport = Viewport{ 0, 0, target->width(), target->height() };
                 }
                 else {
@@ -615,9 +604,9 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
     // pass' content, as this frame resolves it (a bound publication wins over the scene's latest, see bindSnapshot), or
     // empty when that pass draws no content at all.
     frame.presented_snapshot = SceneSnapshotRef{};
-    if (raw_ptr<RenderArea> area = surface_->area(); area != nullptr) {
-        if (raw_ptr<RenderPass> presenting = area->presentingPass()) {
-            if (raw_ptr<Scene> scene = presenting->content()) {
+    if (rptr<RenderArea> area = surface_->area(); area != nullptr) {
+        if (sptr<RenderPass> presenting = area->presentingPass()) {
+            if (rptr<Scene> scene = presenting->content()) {
                 frame.presented_snapshot = publications_->publicationFor(*scene);
             }
         }
@@ -639,7 +628,7 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
         if (slot.pass == nullptr) {
             continue;
         }
-        if (raw_ptr<Scene> scene = slot.pass->content()) {
+        if (rptr<Scene> scene = slot.pass->content()) {
             scene->setContentFrame(content_frame_);
         }
     }
@@ -656,7 +645,7 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
     // and silent unless the engine asks (see RenderDevice::capabilities). Asked here, once per
     // frame, and reported as an EPISODE: the pass is still run (its content is the host's to place), but
     // the host is told that the pipeline it built cannot mean what it says.
-    if (raw_ptr<const RenderPass> unsupported = passNeedingAnUnsupportedTarget(); unsupported != nullptr) {
+    if (rptr<const RenderPass> unsupported = passNeedingAnUnsupportedTarget(); unsupported != nullptr) {
         if (unsupported_target_reported_.shouldReport()) {
             reportEngineProblem(detail::engineProblem(u8"engine.target.unsupported_offscreen",
                                                       vn::graphics::DiagnosticCategory::TargetBuildFailed,
@@ -808,7 +797,7 @@ int RenderEngine::areaHeight() const noexcept
     return surface_->height();
 }
 
-std::optional<int> RenderEngine::passOrder(raw_ptr<RenderPass> pass) const
+std::optional<int> RenderEngine::passOrder(const sptr<RenderPass>& pass) const
 {
     return shape_->passOrder(pass);
 }
@@ -855,9 +844,9 @@ std::optional<std::unique_lock<std::mutex>> RenderEngine::beginShapeChange(const
     return std::nullopt;
 }
 
-void RenderEngine::removePassesOwnedBy(const void* owner)
+void RenderEngine::removePassesOwnedBy(const void* owner, const sptr<RenderEngine>& self)
 {
-    const auto keep                   = self();
+    const auto keep                   = self;
     // A TAKE-BACK IS THE ONE SHAPE CHANGE ITS CALLER CANNOT RETRY (review 19 Z22): a destructor asks for it
     // (`~PassChain`, `~SceneView`) and there is no later call. So it is never REFUSED - between frames it is applied
     // now, and inside one it is DEFERRED to the next frame head (see SessionShape::deferTakeBack). The gate's
@@ -879,15 +868,15 @@ void RenderEngine::removePassesOwnedBy(const void* owner)
     shape_->deferTakeBack(owner);
 }
 
-PlanResult RenderEngine::applyPlan(const Plan& plan)
+PlanResult RenderEngine::applyPlan(const Plan& plan, const sptr<RenderEngine>& self)
 {
-    const auto keep = self();
-    return applyPlan(plan, nullptr);
+    const auto keep = self;
+    return applyPlan(plan, nullptr, PlanScope::Merge, self);
 }
 
-PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScope scope)
+PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScope scope, const sptr<RenderEngine>& self)
 {
-    const auto keep                                     = self();
+    const auto keep                                     = self;
     // THE SHAPE IS A VALUE, so applying it is one call - but the table it replaces is what a frame may be walking, so
     // the one rule every shape change obeys still holds here (see beginShapeChange). A busy engine is a REFUSAL, not a
     // problem with the shape: the plan was not even examined, and the same call works between frames.
@@ -901,21 +890,21 @@ PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScop
     return shape_->applyPlan(plan, owner, scope, device_.get());
 }
 
-bool RenderEngine::releaseContent(raw_ptr<const Object> content)
+bool RenderEngine::releaseContent(rptr<const Object> content)
 {
-    raw_ptr<RenderBackend> target = device();
+    rptr<RenderBackend> target = device();
     return target != nullptr && target->releaseContent(content);
 }
 
 bool RenderEngine::releaseContent(const vn::Buffer<float>& buffer)
 {
-    raw_ptr<RenderBackend> target = device();
+    rptr<RenderBackend> target = device();
     return target != nullptr && target->releaseContent(buffer);
 }
 
 bool RenderEngine::releaseContent(const vn::Buffer<std::uint32_t>& buffer)
 {
-    raw_ptr<RenderBackend> target = device();
+    rptr<RenderBackend> target = device();
     return target != nullptr && target->releaseContent(buffer);
 }
 
@@ -924,9 +913,9 @@ std::size_t RenderEngine::passCount() const
     return shape_->passCount();
 }
 
-ContentBindOutcome RenderEngine::bindPassContent(raw_ptr<RenderPass> pass, intrusive_ptr<Scene> content)
+ContentBindOutcome RenderEngine::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, const sptr<RenderEngine>& self)
 {
-    const auto keep                                     = self();
+    const auto keep                                     = self;
     // A CONTENT BIND IS A SHAPE CHANGE (see beginShapeChange): it rewrites the pass' declaration - "the same one
     // storage a plan writes and the compile reads" - so it takes the same gate and answers the same refusal. It used
     // to be the one door that skipped the gate, which is a race against the compile rather than a value the host can
@@ -944,17 +933,17 @@ ContentBindOutcome RenderEngine::bindPassContent(raw_ptr<RenderPass> pass, intru
     return outcome;
 }
 
-raw_ptr<Scene> RenderEngine::contentOf(raw_ptr<RenderPass> pass) const
+rptr<Scene> RenderEngine::contentOf(const sptr<RenderPass>& pass) const
 {
     return shape_->contentOf(pass);
 }
 
-raw_ptr<RenderPass> RenderEngine::pass(const String& name) const
+sptr<RenderPass> RenderEngine::pass(const String& name) const
 {
     return shape_->pass(name);
 }
 
-raw_ptr<RenderPass> RenderEngine::passFor(const String& name, const void* owner) const
+sptr<RenderPass> RenderEngine::passFor(const String& name, const void* owner) const
 {
     return shape_->passFor(name, owner);
 }
@@ -974,7 +963,7 @@ std::size_t RenderEngine::transientTargetCount() const noexcept
     return resources_->transientCount();
 }
 
-raw_ptr<RenderTarget> RenderEngine::transientTarget(const String& identity) const
+rptr<RenderTarget> RenderEngine::transientTarget(const String& identity) const
 {
     return resources_->transient(identity);
 }
@@ -1011,16 +1000,16 @@ void RenderEngine::expandFrameValue(detail::EngineFrame& frame)
     }
 }
 
-void RenderEngine::publish(const String& name, intrusive_ptr<RenderTarget> target)
+void RenderEngine::publish(const String& name, sptr<RenderTarget> target, const sptr<RenderEngine>& self)
 {
-    const auto   keep    = self();
+    const auto   keep    = self;
     const String problem = resources_->publish(name, std::move(target));
     if (!problem.empty()) {
         reportEngineProblem(detail::engineProblem(u8"engine.target.publish_refused", vn::graphics::DiagnosticCategory::ContentSkipped, problem));
     }
 }
 
-raw_ptr<RenderTarget> RenderEngine::resolve(const String& name) const
+rptr<RenderTarget> RenderEngine::resolve(const String& name) const
 {
     // The last compiled frame's answer: a pass publication (that pass ran, so its content is this frame's),
     // else a standing host binding.
@@ -1034,9 +1023,9 @@ void RenderEngine::unpublish(const String& name)
     resources_->unpublish(name);
 }
 
-void RenderEngine::setDefaultContentProgram(intrusive_ptr<const ShaderProgram> program)
+void RenderEngine::setDefaultContentProgram(sptr<const ShaderProgram> program, const sptr<RenderEngine>& self)
 {
-    const auto keep          = self();
+    const auto keep          = self;
     default_content_program_ = std::move(program);
     if (session_ != nullptr) {
         // Forwarded straight away: the driver treats a call before initialize() as the session
@@ -1046,31 +1035,31 @@ void RenderEngine::setDefaultContentProgram(intrusive_ptr<const ShaderProgram> p
     }
 }
 
-intrusive_ptr<const ShaderProgram> RenderEngine::defaultContentProgram() const
+sptr<const ShaderProgram> RenderEngine::defaultContentProgram() const
 {
     return default_content_program_;
 }
 
-void RenderEngine::announceAreaSize(raw_ptr<const RenderArea> from, int width, int height)
+void RenderEngine::announceAreaSize(rptr<const RenderArea> from, int width, int height)
 {
     // The rules (only the engine's own area is heard, the number is recorded even before a device exists) live with
     // the ledger that owns the size: this is the door the area knocks on (see RenderArea::resize).
     surface_->announce(from, width, height);
 }
 
-bool RenderEngine::drivesArea(raw_ptr<const RenderArea> area) const noexcept
+bool RenderEngine::drivesArea(rptr<const RenderArea> area) const noexcept
 {
     // The question RenderArea::present asks before it lets a declaration through (see RenderArea): one engine drives
     // one area, and an area another engine drives would present nothing at all.
     return area != nullptr && surface_->area() == area;
 }
 
-intrusive_ptr<RenderArea> RenderEngine::createArea()
+sptr<RenderArea> RenderEngine::createArea(const sptr<RenderEngine>& self)
 {
     // ONE engine drives ONE area, and the ledger owns it (see detail::SurfaceLedger): the relation has an owner
     // instead of a paragraph of documentation, so "the area must die first" and "a second area is refused" stop
     // being conventions.
-    return surface_->createArea(*this);
+    return surface_->createArea(self);
 }
 
 VN_GRAPHICS_NS_END

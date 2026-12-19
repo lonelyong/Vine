@@ -1,13 +1,12 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
 
+#include <vine/Ptr.hpp>
 #include <vine/Colorf.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
 
 #include "ContentId.hpp"
@@ -15,7 +14,7 @@
 VN_GRAPHICS_NS_BEGIN
 
 class Light;
-using LightPtr = intrusive_ptr<Light>;
+using LightPtr = sptr<Light>;
 
 /**
  * @brief Identifies the kind of a light source.
@@ -130,7 +129,7 @@ struct VN_GRAPHICS_API LightValue {
  *   perspective camera taken from its cone; a POINT caster has none yet (it needs six faces of one shadow - see
  *   backlog S6), so `setCastShadow` on a point light has no effect today and the host's diagnostic channel says so.
  */
-class VN_GRAPHICS_API Light : public Object, public RefCounted<Light> {
+class VN_GRAPHICS_API Light : public Object {
     VN_OBJECT_META_DECL;
     VN_DISABLE_COPY_MOVE(Light);
 

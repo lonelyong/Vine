@@ -5,7 +5,7 @@
 #include <atomic>
 #include <memory>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_CORE_NS_BEGIN
 
@@ -18,7 +18,7 @@ namespace detail
  * @details
  * - SHARED, NOT COPIED. N holders read one cell, so the owner states "alive" and "gone" once and every holder sees the
  *   same answer; a holder holds a reference to the cell, never its own copy of the flag.
- * - IT DOES NOT OWN THE TARGET. The question is "is it still there", not "keep it there", so the target is a raw_ptr
+ * - IT DOES NOT OWN THE TARGET. The question is "is it still there", not "keep it there", so the target is a rptr
  *   and never touches a reference count.
  * - THE TWO VERBS ARE THE WHOLE OWNER SIDE, and they carry the memory orders, so a call site never chooses one: an asker
  *   that observes "gone" also observes what the owner wrote before it said so.
@@ -35,7 +35,7 @@ struct LeaseCell {
      *
      * @param owner The object every lease of this cell names.
      */
-    void announceAlive(raw_ptr<T> owner) noexcept
+    void announceAlive(rptr<T> owner) noexcept
     {
         target_.store(owner, std::memory_order_release);
     }
@@ -57,13 +57,13 @@ struct LeaseCell {
      *
      * @return The owner, or nullptr once announceDead ran.
      */
-    [[nodiscard]] raw_ptr<T> target() const noexcept
+    [[nodiscard]] rptr<T> target() const noexcept
     {
         return target_.load(std::memory_order_acquire);
     }
 
   private:
-    std::atomic<raw_ptr<T>> target_{ nullptr }; ///< The owner while it lives; cleared by announceDead.
+    std::atomic<rptr<T>> target_{ nullptr }; ///< The owner while it lives; cleared by announceDead.
 };
 
 } // namespace detail
@@ -72,11 +72,11 @@ struct LeaseCell {
  * @brief A borrowed handle that says whether the object it borrows is still alive.
  *
  * @details
- * - WHY NOT raw_ptr. A raw pointer is a borrow with no validity. A holder that may outlive its target therefore
+ * - WHY NOT rptr. A raw pointer is a borrow with no validity. A holder that may outlive its target therefore
  *   either calls into freed memory or takes an OWNING reference to prevent that - and an owning reference from a
  *   child to its parent inverts ownership, so the parent is kept alive by the thing it is supposed to own. Both
  *   outcomes are real: the first is undefined behaviour, the second is a leak that looks like a design.
- * - WHY NOT intrusive_ptr. Ownership is a different question. A lease never extends a lifetime; it only reports
+ * - WHY NOT sptr. Ownership is a different question. A lease never extends a lifetime; it only reports
  *   that a lifetime ended.
  * - HOW IT WORKS. The owner keeps one shared cell (see detail::LeaseCell), states "alive" when it is constructed and
  *   "gone" in its destructor body; every lease it hands out reads that same cell. Two consequences are the whole
@@ -119,7 +119,7 @@ class Lease {
      *
      * @return The object while its owner lives, nullptr afterwards.
      */
-    [[nodiscard]] raw_ptr<T> get() const noexcept
+    [[nodiscard]] rptr<T> get() const noexcept
     {
         return (cell_ != nullptr) ? cell_->target() : nullptr;
     }

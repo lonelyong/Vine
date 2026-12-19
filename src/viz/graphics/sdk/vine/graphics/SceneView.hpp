@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
@@ -6,9 +6,7 @@
 #include <memory>
 #include <vector>
 
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/windowing/windowing_global.hpp>
 
 #include "CameraSnapshot.hpp"
@@ -99,7 +97,7 @@ struct VN_GRAPHICS_API SceneBindOutcome {
  * - setSurface and applySurfaceGeometry are NOT host API - a presentation drives them, and a host calling one by
  *   hand would make the surface believe in a view nobody declared.
  */
-class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
+class VN_GRAPHICS_API SceneView {
     friend class RenderArea; // binds this view to the area it presents, and hands its size back on unbind
 
   public:
@@ -115,8 +113,15 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     ~SceneView();
 
   public:
-    /** @brief Gets the view camera (non-owning). */
-    raw_ptr<Camera> camera() const;
+    /** @brief Gets the view camera.
+     *
+     * @details
+     * - The reference shares ownership with the view, so it can be bound explicitly to engine passes
+     *   (a plan states it as `PassDesc::camera`).
+     *
+     * @return The camera (never null).
+     */
+    sptr<Camera> camera() const;
 
     /** @brief Gets the content scene drawn by this view.
      *
@@ -126,7 +131,7 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      *
      * @return The content scene (never null; an empty scene draws nothing).
      */
-    intrusive_ptr<Scene> scene() const;
+    sptr<Scene> scene() const;
 
     /** @brief Sets the content scene drawn by this view (the view keeps a reference).
      *
@@ -140,7 +145,7 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      * @return What the call did (see SceneBindOutcome); `NotBound` means nothing changed and the call may be
      *         retried between frames.
      */
-    [[nodiscard]] SceneBindOutcome setScene(intrusive_ptr<Scene> scene);
+    [[nodiscard]] SceneBindOutcome setScene(sptr<Scene> scene);
 
     /**
      * @brief Does the per-frame work of what this view adopted: its chain's overlays (see FrameUpdate).
@@ -182,13 +187,13 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      *
      * @return The manipulator (never null).
      */
-    raw_ptr<CameraManipulator> manipulator();
+    rptr<CameraManipulator> manipulator();
 
     /** @brief Sets the camera manipulator driving this view's camera.
      *
      * @param manipulator Manipulator bound to this view's camera; the view keeps a reference.
      */
-    void setManipulator(intrusive_ptr<CameraManipulator> manipulator);
+    void setManipulator(sptr<CameraManipulator> manipulator);
 
     /** @brief Tells this view which picture the user is LOOKING AT, so pointer queries aim with that camera.
      *
@@ -334,13 +339,13 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      * @param tool Tool to activate (borrowed), or null to deactivate.
      * @return true when this view now holds the activation; false when @p tool is null (nothing is active afterwards).
      */
-    bool activateTool(raw_ptr<Tool> tool);
+    bool activateTool(rptr<Tool> tool);
 
     /** @brief Deactivates the active tool, cancelling its running gesture first (`Deactivated`). */
     void deactivateTool();
 
     /** @brief Gets the tool this view activated, or null (see 2.9: a view that only navigates has none). */
-    [[nodiscard]] raw_ptr<Tool> tool() const noexcept;
+    [[nodiscard]] rptr<Tool> tool() const noexcept;
 
     /** @brief Ends a running gesture for a cause the event vocabulary cannot state (`C12`).
      *
@@ -358,19 +363,19 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     /** @brief Binds the engine this view renders through (borrowed through a weak handle; null detaches).
      *
      * @details
-     * - BORROWED, AND THE BORROW KNOWS WHEN IT ENDS (see weak_intrusive_ptr): the engine is the owner's to keep alive,
-     *   so this view never pins it. When the owner drops the engine the weak handle empties, engine() answers nullptr,
-     *   and every use here sees "no engine" instead of a pointer into freed memory.
+     * - BORROWED, AND THE BORROW KNOWS WHEN IT ENDS (see wptr): the engine is the owner's to keep alive,
+     *   so this view never pins it. When the owner drops the engine the weak handle empties, engine() answers an empty
+     *   handle, and every use here sees "no engine" instead of a pointer into freed memory.
      * - Re-binding replaces any previous engine, and the adopted pipeline is dropped with the old one (its
      *   passes live in the old engine's frame): adopt a pipeline built on the new engine to keep drawing.
      * - The engine stays content-free; this view binds its content to the passes it registers.
      *
      * @param engine Engine to borrow, or null to detach.
      */
-    void setEngine(raw_ptr<RenderEngine> engine);
+    void setEngine(sptr<RenderEngine> engine);
 
-    /** @brief Gets the bound engine, or nullptr when unset (including when its owner has destroyed it). */
-    raw_ptr<RenderEngine> engine() const;
+    /** @brief Gets the bound engine, or an empty handle when unset (including when its owner has destroyed it). */
+    sptr<RenderEngine> engine() const;
 
     /** @brief Gets the chain this view adopted (setChain), or nullptr - which means this view draws
      * nothing.
@@ -383,9 +388,9 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      * - The view shares ownership of it, so it stays alive while the view draws through it; letting it go is
      *   what removes its passes from the frame.
      *
-     * @return The adopted chain, or nullptr when this view has none.
+     * @return The adopted chain (shared with this view), or an empty handle when this view has none.
      */
-    raw_ptr<PassChain> chain() const;
+    sptr<PassChain> chain() const;
 
     /** @brief Adopts @p pipeline as what draws this view (build one with BuiltinPipeline::build).
      *
@@ -403,7 +408,7 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      *
      * @param pipeline Pipeline that draws this view; null drops the current one.
      */
-    void setChain(intrusive_ptr<PassChain> pipeline);
+    void setChain(sptr<PassChain> pipeline);
 
     /** @brief Gets whether this view presents a surface (RenderArea::present bound it to one).
      *
@@ -428,7 +433,7 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
      *
      * @param surface Surface this view presents (borrowed), or null when it presents none.
      */
-    void setSurface(raw_ptr<RenderArea> surface) noexcept;
+    void setSurface(rptr<RenderArea> surface) noexcept;
 
     /** @brief Records the surface size (and ratio) a view with NO surface derives from.
      *
@@ -464,12 +469,12 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     void checkChainContent();
 
     // The bound engine is borrowed (the host owns it and keeps it alive).
-    weak_intrusive_ptr<RenderEngine> engine_;
+    wptr<RenderEngine> engine_;
 
     // The surface this view presents, while one says so (RenderArea::present). Borrowed, and unbound from
     // either side: the surface must not be reached once it is gone, and it must stop naming this view when the
     // view goes (see ~SceneView and ~RenderArea).
-    raw_ptr<RenderArea> surface_ = nullptr;
+    rptr<RenderArea> surface_ = nullptr;
 
     // The size this view lays its picture out with while it presents NO surface (the host's announcement). A view
     // that presents one reads the SURFACE's numbers instead (see areaWidth / RenderArea::resize): the size of
@@ -500,14 +505,14 @@ class VN_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     /// The adapter an activated tool reads (see activateTool); null until a tool is activated.
     std::unique_ptr<ToolAdapter> tool_adapter_;
 
-    intrusive_ptr<Camera>            camera_;
-    intrusive_ptr<Scene>             scene_;
-    intrusive_ptr<CameraManipulator> manipulator_;
+    sptr<Camera>            camera_;
+    sptr<Scene>             scene_;
+    sptr<CameraManipulator> manipulator_;
 
     // The chain this view adopted, if any (setChain): what draws this view's camera and content into the
     // area. The handles in it are the chain's own - this one only keeps it alive, and dropping it is what
     // takes the passes out of the frame.
-    intrusive_ptr<PassChain> pipeline_;
+    sptr<PassChain> pipeline_;
 
     // "The adopted chain draws none of this view's content" is one condition, not a per-call event (see
     // checkChainContent).

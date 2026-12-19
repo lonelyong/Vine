@@ -22,7 +22,7 @@ std::vector<ReferenceFrame> referenceFrames(const SceneSource& source)
     if (source.root != nullptr) {
         frames.push_back(ReferenceFrame{ source.root, productText(vn::appfw::translate(u8"robotstudio", u8"World")) });
     }
-    for (const vn::raw_ptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
+    for (const vn::rptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
         frames.push_back(ReferenceFrame{ object->baseFrame(), productText(object->name()) });
     }
     return frames;
@@ -34,7 +34,7 @@ ReferenceFramePicker::ReferenceFramePicker(QComboBox& combo)
 
 void ReferenceFramePicker::setScene(const SceneSource& source)
 {
-    const vn::raw_ptr<const vn::robotics::kinematics::Frame> previous = current();
+    const vn::rptr<const vn::robotics::kinematics::Frame> previous = current();
 
     const QSignalBlocker blocker(combo_);
     combo_.clear();
@@ -55,7 +55,7 @@ void ReferenceFramePicker::setScene(const SceneSource& source)
     }
 }
 
-vn::raw_ptr<const vn::robotics::kinematics::Frame> ReferenceFramePicker::current() const
+vn::rptr<const vn::robotics::kinematics::Frame> ReferenceFramePicker::current() const
 {
     const int index = combo_.currentIndex();
     return index >= 0 && index < count() ? frames_[static_cast<std::size_t>(index)].frame : nullptr;

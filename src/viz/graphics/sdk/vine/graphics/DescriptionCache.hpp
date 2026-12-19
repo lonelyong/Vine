@@ -4,7 +4,8 @@
 #include <cstdint>
 #include <mutex>
 
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
+
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -44,7 +45,7 @@ class DescriptionCache final
 {
   public:
     /** @brief The shared, immutable value this cache hands out. */
-    using Ptr = intrusive_ptr<const Description>;
+    using Ptr = sptr<const Description>;
 
     /**
      * @brief Gets the value for the source's current revision, building it through @p build when the cache is stale.
@@ -60,7 +61,8 @@ class DescriptionCache final
      *   into this cache (a re-entrant `get` on the same object would deadlock).
      *
      * @param measure Reads the source's current revision; it runs on every call, so it must be cheap and noexcept.
-     * @param build   Builds the value for the revision @p measure reported; it runs only on a miss.
+     * @param build   Builds the value for the revision @p measure reported and returns its handle; it runs only on a
+     *                miss.
      * @return The cached value for the current revision, shared with every other caller that asked for it.
      */
     template <typename Measure, typename Build>
@@ -71,7 +73,7 @@ class DescriptionCache final
         if (cached_ != nullptr && cached_->revision() == revision) {
             return cached_;
         }
-        cached_ = Ptr(build(revision));
+        cached_ = build(revision);
         return cached_;
     }
 

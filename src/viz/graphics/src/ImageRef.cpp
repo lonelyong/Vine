@@ -19,13 +19,13 @@ ImageRef::Kind ImageRef::kind() const noexcept
     return kind_;
 }
 
-void ImageRef::bind(intrusive_ptr<RenderTarget> target, int attachment)
+void ImageRef::bind(sptr<RenderTarget> target, int attachment)
 {
     target_     = target;
     attachment_ = (target_ != nullptr) ? attachment : 0;
 }
 
-raw_ptr<RenderTarget> ImageRef::target() const noexcept
+rptr<RenderTarget> ImageRef::target() const noexcept
 {
     return target_.get();
 }

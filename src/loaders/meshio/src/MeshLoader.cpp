@@ -1,4 +1,4 @@
-﻿#include <vine/meshio/MeshLoader.hpp>
+#include <vine/meshio/MeshLoader.hpp>
 
 #include <algorithm>
 #include <array>
@@ -586,13 +586,13 @@ class MergedMeshBuilder final : private MeshBuilderBase {
      * @return The merged mesh; its arrays are empty when the scene holds no usable mesh, and null when the caller's
      *         stop request was seen - a merge that got half way is not a mesh.
      */
-    vn::intrusive_ptr<Mesh> build()
+    vn::sptr<Mesh> build()
     {
         if (!appendSceneGeometry(*scene().mRootNode)) {
             return {};
         }
 
-        auto mesh = vn::make_intrusive<TriangleMesh>();
+        auto mesh = vn::make_shared<TriangleMesh>();
         mesh->setPositions(std::move(sink_.positions));
         mesh->setIndices(std::move(sink_.indices));
         // A colour array exists only when some mesh AUTHORED one; the other vertices already carry the white that
@@ -703,7 +703,7 @@ class ModelBuilder final : private MeshBuilderBase {
      * @return The model; it holds a root node and no entries when the scene carries no mesh, and null when the
      *         caller's stop request was seen - a half-built model is not a model.
      */
-    vn::intrusive_ptr<Model> build();
+    vn::sptr<Model> build();
 
   private:
     /**
@@ -718,7 +718,7 @@ class ModelBuilder final : private MeshBuilderBase {
      * @param source The assimp material.
      * @return The material; never null.
      */
-    static vn::intrusive_ptr<Material> makeMaterial(const aiMaterial& source);
+    static vn::sptr<Material> makeMaterial(const aiMaterial& source);
 
     /**
      * @brief Builds one mesh from an assimp mesh, in the mesh's own space.
@@ -729,7 +729,7 @@ class ModelBuilder final : private MeshBuilderBase {
      * @param source The assimp mesh.
      * @return The mesh, or null when the caller's stop request was seen (the whole build is discarded).
      */
-    vn::intrusive_ptr<Mesh> makeMesh(const aiMesh& source) const;
+    vn::sptr<Mesh> makeMesh(const aiMesh& source) const;
 
     /**
      * @brief Builds one entry per assimp mesh, sharing the material each mesh names.
@@ -767,7 +767,7 @@ class ModelBuilder final : private MeshBuilderBase {
     bool                      has_bounds_{ false }; // true once a vertex has been measured.
 };
 
-vn::intrusive_ptr<Material> ModelBuilder::makeMaterial(const aiMaterial& source)
+vn::sptr<Material> ModelBuilder::makeMaterial(const aiMaterial& source)
 {
     // An importer that invents a material for a file that authored none is not describing the file: assimp's STL
     // loader creates one named AI_DEFAULT_MATERIAL_NAME with a white diffuse AND a white specular. That specular
@@ -804,15 +804,15 @@ vn::intrusive_ptr<Material> ModelBuilder::makeMaterial(const aiMaterial& source)
     bool       two_sided     = false;
     const bool has_two_sided = source.Get(AI_MATKEY_TWOSIDED, two_sided) == AI_SUCCESS;
 
-    vn::intrusive_ptr<Material> material;
+    vn::sptr<Material> material;
     if (has_metallic || has_roughness || (has_opacity && opacity < 1.0f)) {
-        material = vn::make_intrusive<vn::models::PbrMaterial>(toVnColor(diffuse), metallic, roughness, opacity);
+        material = vn::make_shared<vn::models::PbrMaterial>(toVnColor(diffuse), metallic, roughness, opacity);
     }
     else if (has_specular || has_shininess) {
-        material = vn::make_intrusive<vn::models::PhongMaterial>(toVnColor(ambient), toVnColor(diffuse), toVnColor(specular), shininess);
+        material = vn::make_shared<vn::models::PhongMaterial>(toVnColor(ambient), toVnColor(diffuse), toVnColor(specular), shininess);
     }
     else {
-        material = vn::make_intrusive<vn::models::ColorMaterial>(toVnColor(diffuse));
+        material = vn::make_shared<vn::models::ColorMaterial>(toVnColor(diffuse));
     }
 
     if (named) {
@@ -824,7 +824,7 @@ vn::intrusive_ptr<Material> ModelBuilder::makeMaterial(const aiMaterial& source)
     return material;
 }
 
-vn::intrusive_ptr<Mesh> ModelBuilder::makeMesh(const aiMesh& source) const
+vn::sptr<Mesh> ModelBuilder::makeMesh(const aiMesh& source) const
 {
     MeshSink sink;
     sink.keep_texcoords = true; // the structured entry keeps what the file held
@@ -832,7 +832,7 @@ vn::intrusive_ptr<Mesh> ModelBuilder::makeMesh(const aiMesh& source) const
         return {}; // the caller's stop: the model this mesh belongs to is discarded, so the partial mesh is too
     }
 
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     mesh->setPositions(std::move(sink.positions));
     mesh->setIndices(std::move(sink.indices));
     mesh->setTexcoords(std::move(sink.texcoords));
@@ -851,7 +851,7 @@ vn::intrusive_ptr<Mesh> ModelBuilder::makeMesh(const aiMesh& source) const
 
 bool ModelBuilder::collectEntries()
 {
-    std::vector<vn::intrusive_ptr<Material>> materials;
+    std::vector<vn::sptr<Material>> materials;
     materials.reserve(scene().mNumMaterials);
     for (unsigned int i = 0; i < scene().mNumMaterials; ++i) {
         const aiMaterial* const source = scene().mMaterials[i];
@@ -949,7 +949,7 @@ void ModelBuilder::applyScale(std::uint32_t root)
     nodes_[root].transform = vn::math::scale(factor) * nodes_[root].transform;
 }
 
-vn::intrusive_ptr<Model> ModelBuilder::build()
+vn::sptr<Model> ModelBuilder::build()
 {
     if (!collectEntries()) {
         return {};
@@ -964,7 +964,7 @@ vn::intrusive_ptr<Model> ModelBuilder::build()
     // and the offsets between nodes alike, so the parts stay where the source put them.
     applyScale(root);
 
-    auto model = vn::make_intrusive<Model>();
+    auto model = vn::make_shared<Model>();
     model->setRoot(root);
     model->setNodes(std::move(nodes_));
     model->setMeshes(std::move(meshes_));
@@ -1114,7 +1114,7 @@ const aiScene* importMemoryWithProgress(Assimp::Importer& importer, std::vector<
 
 } // namespace
 
-vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMerged(const std::filesystem::path& file_path, vn::progress::ProgressRange portion)
+vn::io::Result<vn::sptr<Mesh>> MeshLoader::loadMerged(const std::filesystem::path& file_path, vn::progress::ProgressRange portion)
 {
     if (formatFromPath(file_path) == MeshFormat::Unknown) {
         return vn::io::IoError::Unsupported; // the table is the read contract, so an unnamed extension is not read
@@ -1183,7 +1183,7 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMerged(const std::filesy
     return mesh;
 }
 
-vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMerged(std::istream& in, MeshFormat hint, vn::progress::ProgressRange portion)
+vn::io::Result<vn::sptr<Mesh>> MeshLoader::loadMerged(std::istream& in, MeshFormat hint, vn::progress::ProgressRange portion)
 {
     if (portion.isCancelled()) {
         return vn::io::IoError::Cancelled;
@@ -1206,7 +1206,7 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMerged(std::istream& in,
     return loadMergedBytes(bytes, hint, scope.next(1.0 - kReadShare));
 }
 
-vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMergedBytes(std::vector<unsigned char>& bytes, MeshFormat hint, vn::progress::ProgressRange portion)
+vn::io::Result<vn::sptr<Mesh>> MeshLoader::loadMergedBytes(std::vector<unsigned char>& bytes, MeshFormat hint, vn::progress::ProgressRange portion)
 {
     if (bytes.empty()) {
         return vn::io::IoError::InvalidData;
@@ -1254,7 +1254,7 @@ vn::io::Result<vn::intrusive_ptr<Mesh>> MeshLoader::loadMergedBytes(std::vector<
     return mesh;
 }
 
-vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::load(const std::filesystem::path& file_path, vn::progress::ProgressRange portion)
+vn::io::Result<vn::sptr<Model>> MeshLoader::load(const std::filesystem::path& file_path, vn::progress::ProgressRange portion)
 {
     if (formatFromPath(file_path) == MeshFormat::Unknown) {
         return vn::io::IoError::Unsupported; // the table is the read contract, so an unnamed extension is not read
@@ -1316,7 +1316,7 @@ vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::load(const std::filesystem:
     return cacheModel(fingerprint, std::move(model));
 }
 
-vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::load(std::istream& in, MeshFormat hint, vn::progress::ProgressRange portion)
+vn::io::Result<vn::sptr<Model>> MeshLoader::load(std::istream& in, MeshFormat hint, vn::progress::ProgressRange portion)
 {
     if (portion.isCancelled()) {
         return vn::io::IoError::Cancelled;
@@ -1339,7 +1339,7 @@ vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::load(std::istream& in, Mesh
     return loadBytes(bytes, hint, scope.next(1.0 - kReadShare));
 }
 
-vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::loadBytes(std::vector<unsigned char>& bytes, MeshFormat hint, vn::progress::ProgressRange portion)
+vn::io::Result<vn::sptr<Model>> MeshLoader::loadBytes(std::vector<unsigned char>& bytes, MeshFormat hint, vn::progress::ProgressRange portion)
 {
     if (bytes.empty()) {
         return vn::io::IoError::InvalidData;
@@ -1380,7 +1380,7 @@ vn::io::Result<vn::intrusive_ptr<Model>> MeshLoader::loadBytes(std::vector<unsig
     return cacheModel(fingerprint, std::move(model));
 }
 
-vn::intrusive_ptr<Model> MeshLoader::cacheModel(const vn::crypto::ByteSequenceFingerprint& fingerprint, vn::intrusive_ptr<Model> model)
+vn::sptr<Model> MeshLoader::cacheModel(const vn::crypto::ByteSequenceFingerprint& fingerprint, vn::sptr<Model> model)
 {
     if (fingerprint) {
         auto   cached = cachedValue(cache_.get(fingerprint));

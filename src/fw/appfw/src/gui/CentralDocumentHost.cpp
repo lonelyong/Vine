@@ -875,17 +875,17 @@ void CentralDocumentHost::syncToCurrentDocument()
     }
 }
 
-raw_ptr<DocumentView> CentralDocumentHost::currentView() const
+rptr<DocumentView> CentralDocumentHost::currentView() const
 {
     return dptr()->current_view;
 }
 
-raw_ptr<UIElement> CentralDocumentHost::shownContent() const
+rptr<UIElement> CentralDocumentHost::shownContent() const
 {
     return dptr()->central_page;
 }
 
-raw_ptr<DocumentView> CentralDocumentHost::findView(const vn::appfw::Document& document) const
+rptr<DocumentView> CentralDocumentHost::findView(const vn::appfw::Document& document) const
 {
     for (const auto& entry : dptr()->entries) {
         if (entry.document == &document) {

@@ -62,9 +62,9 @@ std::vector<float> packTyped(const std::vector<V>& values)
 
 PointCloud::PointCloud()
   : Shape(ShapeType::PointCloud)
-  , positions_(vn::intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>()))
-  , normals_(vn::intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>()))
-  , colors_(vn::intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>()))
+  , positions_(vn::make_shared<vn::Buffer<float>>())
+  , normals_(vn::make_shared<vn::Buffer<float>>())
+  , colors_(vn::make_shared<vn::Buffer<float>>())
   , aabb_(Aabb::empty())
 {}
 
@@ -75,7 +75,7 @@ std::span<const PointCloud::Vec3> PointCloud::positions() const
     return asTyped<kVec3Components, Vec3>(positions_->view());
 }
 
-vn::intrusive_ptr<const vn::Buffer<float>> PointCloud::positionsBuffer() const
+vn::sptr<const vn::Buffer<float>> PointCloud::positionsBuffer() const
 {
     return positions_;
 }
@@ -85,7 +85,7 @@ std::span<const PointCloud::Vec3> PointCloud::normals() const
     return asTyped<kVec3Components, Vec3>(normals_->view());
 }
 
-vn::intrusive_ptr<const vn::Buffer<float>> PointCloud::normalsBuffer() const
+vn::sptr<const vn::Buffer<float>> PointCloud::normalsBuffer() const
 {
     return normals_;
 }
@@ -95,25 +95,25 @@ std::span<const PointCloud::Vec4> PointCloud::colors() const
     return asTyped<kVec4Components, Vec4>(colors_->view());
 }
 
-vn::intrusive_ptr<const vn::Buffer<float>> PointCloud::colorsBuffer() const
+vn::sptr<const vn::Buffer<float>> PointCloud::colorsBuffer() const
 {
     return colors_;
 }
 
 void PointCloud::setPositions(Vec3fArray positions)
 {
-    positions_ = vn::intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(packTyped<kVec3Components>(positions)));
+    positions_ = vn::make_shared<vn::Buffer<float>>(packTyped<kVec3Components>(positions));
     aabb_ = Aabb::empty();
 }
 
 void PointCloud::setNormals(Vec3fArray normals)
 {
-    normals_ = vn::intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(packTyped<kVec3Components>(normals)));
+    normals_ = vn::make_shared<vn::Buffer<float>>(packTyped<kVec3Components>(normals));
 }
 
 void PointCloud::setColors(Vec4fArray colors)
 {
-    colors_ = vn::intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(packTyped<kVec4Components>(colors)));
+    colors_ = vn::make_shared<vn::Buffer<float>>(packTyped<kVec4Components>(colors));
 }
 
 std::size_t PointCloud::pointCount() const

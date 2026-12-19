@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "appfw_global.hpp"
 
@@ -12,7 +12,7 @@
 #include <vine/Events.hpp>
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/appfw/AppConfig.hpp>
 
@@ -230,7 +230,7 @@ class VN_APPFW_API Application : public Object {
      *
      * @return The command manager, borrowed; it lives as long as the Application.
      */
-    raw_ptr<CommandManager> commandManager() const;
+    rptr<CommandManager> commandManager() const;
 
     /**
      * @brief Returns the application's plugin manager.
@@ -240,7 +240,7 @@ class VN_APPFW_API Application : public Object {
      *
      * @return The plugin manager, borrowed; it lives as long as the Application.
      */
-    raw_ptr<PluginManager> pluginManager() const;
+    rptr<PluginManager> pluginManager() const;
 
     /**
      * @brief Returns what the application is: name, version, description, copyright, links, credits.
@@ -330,7 +330,7 @@ class VN_APPFW_API Application : public Object {
      *
      * @return The service manager, borrowed; it lives as long as the Application.
      */
-    raw_ptr<ServiceManager> serviceManager() const;
+    rptr<ServiceManager> serviceManager() const;
 
     /**
      * @brief Returns the application's config manager.
@@ -340,7 +340,7 @@ class VN_APPFW_API Application : public Object {
      *
      * @return The config manager, borrowed; it lives as long as the Application.
      */
-    raw_ptr<ConfigManager> configManager() const;
+    rptr<ConfigManager> configManager() const;
 
     /**
      * @brief Returns the application's config registry.
@@ -350,7 +350,7 @@ class VN_APPFW_API Application : public Object {
      *
      * @return The config registry, borrowed; it lives as long as the Application.
      */
-    raw_ptr<ConfigRegistry> configRegistry() const;
+    rptr<ConfigRegistry> configRegistry() const;
 
     /**
      * @brief Returns the restart-required settings whose stored value differs from the one this run started with.
@@ -379,7 +379,7 @@ class VN_APPFW_API Application : public Object {
      *
      * @return The document manager, borrowed; it lives as long as the Application.
      */
-    raw_ptr<DocumentManager> documentManager() const;
+    rptr<DocumentManager> documentManager() const;
 
     /**
      * @brief Sets the tag registries record as the owner of what is being registered right now.
@@ -541,7 +541,7 @@ class VN_APPFW_API Application : public Object {
      *
      * @return The event bus, borrowed; it lives as long as the Application.
      */
-    raw_ptr<EventBus> eventBus() const;
+    rptr<EventBus> eventBus() const;
 
     /**
      * @brief Returns the main-thread marshaller the EventBus was built with.
@@ -551,7 +551,7 @@ class VN_APPFW_API Application : public Object {
      *
      * @return The main thread dispatcher, borrowed; it lives as long as the Application.
      */
-    raw_ptr<MainThreadDispatcher> mainThreadDispatcher() const;
+    rptr<MainThreadDispatcher> mainThreadDispatcher() const;
 
     /**
      * @brief Returns the application's user I/O interface.
@@ -561,7 +561,7 @@ class VN_APPFW_API Application : public Object {
      *
      * @return The user I/O interface, borrowed; it lives as long as the Application.
      */
-    raw_ptr<UserIO> userIO() const;
+    rptr<UserIO> userIO() const;
 
     /**
      * @brief Returns the argument count the application was constructed with.
@@ -636,7 +636,7 @@ class VN_APPFW_API Application : public Object {
      *
      * @return The live Application, or null when none was constructed or one is already gone.
      */
-    static raw_ptr<Application> current();
+    static rptr<Application> current();
 
   protected:
     // Declared after every other virtual function on purpose: a new virtual inserted anywhere earlier in this class

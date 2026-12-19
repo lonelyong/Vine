@@ -4,9 +4,8 @@
 #include <cstdint>
 #include <optional>
 
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix3x3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Node.hpp"
 #include "PassChain.hpp"
@@ -33,9 +32,9 @@ class ShaderProgram;
 struct VN_GRAPHICS_API AxisGizmoOptions {
     /** @brief Camera the gizmo mirrors (e.g. the view's primary camera).
      *
-     * Null disables the overlay.
+     * An empty handle disables the overlay.
      */
-    raw_ptr<Camera> source_camera = nullptr;
+    sptr<Camera> source_camera;
 
     /** @brief Ratio between logical surface size and device pixels.
      *
@@ -107,7 +106,7 @@ struct VN_GRAPHICS_API FpsOverlayOptions {
  */
 struct VN_GRAPHICS_API BackgroundOptions {
     /** @brief The environment sampled in the direction of every ray that reached nothing; null draws none yet. */
-    intrusive_ptr<CubeMap> map;
+    sptr<CubeMap> map;
 
     /** @brief Rotation from a WORLD direction to the direction the cube map is authored in, or unset when the map is
      *         already in the world's frame.
@@ -146,18 +145,18 @@ struct VN_GRAPHICS_API BackgroundOptions {
  *   above).
  */
 struct VN_GRAPHICS_API BuiltinPipelineDesc {
-    /** @brief Camera the produced scene passes frame (borrowed).
+    /** @brief Camera the produced scene passes frame (kept alive by the chain's declarations).
      *
-     * @note A scene-pass recipe refuses to build without one (null is reported once per build).
+     * @note A scene-pass recipe refuses to build without one (an empty handle is reported once per build).
      */
-    raw_ptr<Camera> camera = nullptr;
+    sptr<Camera> camera;
 
     /** @brief Content scene the produced scene passes draw.
      *
      * @note A Deferred request needs one; null leaves the content passes contentless (a forward chain then draws
      *       nothing, a deferred one is refused).
      */
-    intrusive_ptr<Scene> content;
+    sptr<Scene> content;
 
     /** @brief Optional forward-only (transparent / overlay) scene composited over the lit result.
      *
@@ -170,7 +169,7 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
      *     scene is drawn depth-on over it and the composite is presented to the window.
      * - The scene is lit by its own lights (like any forward pass).
      */
-    intrusive_ptr<Scene> transparent;
+    sptr<Scene> transparent;
 
     /** @brief Optional BACKGROUND: what a ray that reached nothing sees (see BackgroundOptions).
      *
@@ -275,7 +274,7 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
      *   specular / view position; see the builder docs).
      * - Optional: when omitted, BuiltinPipeline::build() supplies its built-in temporary default program.
      */
-    intrusive_ptr<ShaderProgram> gbuffer_program;
+    sptr<ShaderProgram> gbuffer_program;
 
     /** @brief Deferred fullscreen lighting program (samples the G-buffer).
      *
@@ -283,7 +282,7 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
      * - Runs as the window pass and shades from the resolved G-buffer attachments.
      * - Optional: when omitted, BuiltinPipeline::build() supplies its built-in temporary default program.
      */
-    intrusive_ptr<ShaderProgram> lighting_program;
+    sptr<ShaderProgram> lighting_program;
 
     /** @brief Optional axis-gizmo HUD overlay stacked above the window pass.
      *
@@ -362,12 +361,12 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      *   colliding with the rows the outgoing chain still owns. Without an owner the chain is its own scope - right
      *   for a one-off chain, wrong for a rebuild.
      *
-     * @param engine Engine the passes are registered on (null answers null: nothing could be built).
+     * @param engine Engine the passes are registered on (an empty handle answers null: nothing could be built).
      * @param desc   What to build (see BuiltinPipelineDesc).
      * @param owner  The scope the rows belong to (null: the chain itself, see above).
      * @return The built chain, or null when the request cannot be assembled on @p engine.
      */
-    [[nodiscard]] static intrusive_ptr<PassChain> build(raw_ptr<RenderEngine> engine, const BuiltinPipelineDesc& desc, const void* owner = nullptr);
+    [[nodiscard]] static sptr<PassChain> build(const sptr<RenderEngine>& engine, const BuiltinPipelineDesc& desc, const void* owner = nullptr);
 
     /**
      * @brief Answers whether a picture built on @p path can express @p mode (see PassChain::canExpress).
@@ -424,7 +423,7 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      * @return true when this chain HAS a background (it now samples @p map); false when it declared none - build with
      *         BuiltinPipelineDesc::background to get one.
      */
-    static bool setBackgroundMap(PassChain& chain, intrusive_ptr<CubeMap> map);
+    static bool setBackgroundMap(PassChain& chain, sptr<CubeMap> map);
 
   private:
     BuiltinPipeline() = delete;

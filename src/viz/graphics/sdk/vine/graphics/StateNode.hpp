@@ -1,10 +1,10 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <optional>
 
 #include "Group.hpp"
-// Included rather than forward-declared: this class HOLDS an intrusive_ptr<MaterialValues>, so every translation
+// Included rather than forward-declared: this class HOLDS an sptr<MaterialValues>, so every translation
 // unit that destroys a StateNode instantiates the reference-count hooks and needs the complete type.
 #include "Material.hpp"
 
@@ -14,7 +14,7 @@
 VN_GRAPHICS_NS_BEGIN
 
 class ShaderProgram;
-using ShaderProgramPtr = intrusive_ptr<ShaderProgram>;
+using ShaderProgramPtr = sptr<ShaderProgram>;
 
 /**
  * @brief Scene-graph node applying render state to its subtree.
@@ -177,16 +177,16 @@ class VN_GRAPHICS_API StateNode : public Group {
      *
      * @param program Program, or nullptr to clear.
      */
-    void setProgram(intrusive_ptr<ShaderProgram> program);
+    void setProgram(sptr<ShaderProgram> program);
 
     /** @brief Clears this node's program override so it is inherited. */
     void clearProgram();
 
     /** @brief Gets this node's program override.
      *
-     * @return The program, or null when unset (the nearest ancestor's applies, then the engine default).
+     * @return The program, or an empty handle when unset (the nearest ancestor's applies, then the engine default).
      */
-    raw_ptr<ShaderProgram> program() const;
+    ShaderProgramPtr program() const;
 
     /** @brief Sets a material for this subtree.
      *
@@ -207,9 +207,9 @@ class VN_GRAPHICS_API StateNode : public Group {
 
     /** @brief Gets this node's material override.
      *
-     * @return The material, or null when unset (the nearest ancestor's applies).
+     * @return The material, or an empty handle when unset (the nearest ancestor's applies).
      */
-    raw_ptr<MaterialValues> material() const;
+    MaterialValuesPtr material() const;
 
     /** @brief Gets this node's whole optional state block.
      *
@@ -232,11 +232,11 @@ class VN_GRAPHICS_API StateNode : public Group {
 
   private:
     RenderState                  state_;
-    intrusive_ptr<ShaderProgram> program_;
+    sptr<ShaderProgram> program_;
     MaterialValuesPtr              material_;
 };
 
-using StateNodePtr = intrusive_ptr<StateNode>;
+using StateNodePtr = sptr<StateNode>;
 
 /**
  * @brief Collects the state contributions of every StateNode from the scene
@@ -248,7 +248,7 @@ using StateNodePtr = intrusive_ptr<StateNode>;
  * @param node Leaf or intermediate node to fold state for.
  * @return The folded optional state block.
  */
-VN_GRAPHICS_API RenderState collectRenderState(raw_ptr<const Node> node);
+VN_GRAPHICS_API RenderState collectRenderState(rptr<const Node> node);
 
 /**
  * @brief Computes the effective render state for a node in one step.
@@ -258,7 +258,7 @@ VN_GRAPHICS_API RenderState collectRenderState(raw_ptr<const Node> node);
  * @param node Leaf or intermediate node to resolve state for.
  * @return The node's effective (resolved) render state.
  */
-VN_GRAPHICS_API ResolvedRenderState effectiveRenderState(raw_ptr<const Node> node);
+VN_GRAPHICS_API ResolvedRenderState effectiveRenderState(rptr<const Node> node);
 
 /**
  * @brief Resolves the effective shader program for a leaf geometry.
@@ -270,7 +270,7 @@ VN_GRAPHICS_API ResolvedRenderState effectiveRenderState(raw_ptr<const Node> nod
  * @param node Leaf (Geometry) or intermediate node to resolve for.
  * @return Effective program, or null for the engine default.
  */
-VN_GRAPHICS_API ShaderProgramPtr effectiveProgram(raw_ptr<const Node> node);
+VN_GRAPHICS_API ShaderProgramPtr effectiveProgram(rptr<const Node> node);
 
 /**
  * @brief Resolves the material a node's Geometry renders with.
@@ -283,6 +283,6 @@ VN_GRAPHICS_API ShaderProgramPtr effectiveProgram(raw_ptr<const Node> node);
  * @param node Node to resolve for (typically a Geometry).
  * @return The material to render with, or null when neither the leaf nor any ancestor sets one.
  */
-VN_GRAPHICS_API MaterialValuesPtr effectiveMaterial(raw_ptr<const Node> node);
+VN_GRAPHICS_API MaterialValuesPtr effectiveMaterial(rptr<const Node> node);
 
 VN_GRAPHICS_NS_END

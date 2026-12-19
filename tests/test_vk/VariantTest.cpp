@@ -29,7 +29,7 @@
 
 #include <vine/backend_vk/internal/ShaderCompiler.hpp>
 
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::backend_vk::compileStage;
 using vn::backend_vk::SpirvModule;
 using vn::graphics::CubeMap;
@@ -51,39 +51,39 @@ namespace
  * The engine's builtin vertex stages read positions (0) and normals (1) unconditionally; the colour and texcoord
  * channels are what the variant switches look at, so they are the knobs here.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeGeometry(bool with_colour, int texcoord_components)
+[[nodiscard]] sptr<Geometry> makeGeometry(bool with_colour, int texcoord_components)
 {
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         -0.75F, -0.75F, 0.5F,
         0.75F,  -0.75F, 0.5F,
         0.0F,   0.75F,  0.5F,
-    })));
-    geometry->setNormals(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    }));
+    geometry->setNormals(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
-    })));
+    }));
     if (with_colour) {
-        geometry->setColors(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+        geometry->setColors(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
             1.0F, 0.0F, 0.0F, 1.0F,
             1.0F, 0.0F, 0.0F, 1.0F,
             1.0F, 0.0F, 0.0F, 1.0F,
-        })));
+        }));
     }
     if (texcoord_components == 3) {
-        geometry->setTexcoords3(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+        geometry->setTexcoords3(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
             0.0F, 0.0F, 1.0F,
             0.0F, 0.0F, 1.0F,
             0.0F, 0.0F, 1.0F,
-        })));
+        }));
     }
     else if (texcoord_components == 2) {
-        geometry->setTexcoords2(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+        geometry->setTexcoords2(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
             0.0F, 0.0F,
             1.0F, 0.0F,
             0.5F, 1.0F,
-        })));
+        }));
     }
     geometry->bumpRevision();
     return geometry;
@@ -92,12 +92,12 @@ namespace
 /**
  * @brief A white material, with a 1x1 map in its base-colour slot when @p with_texture.
  */
-[[nodiscard]] intrusive_ptr<Material> makeMaterial(bool with_texture)
+[[nodiscard]] sptr<Material> makeMaterial(bool with_texture)
 {
-    auto material = intrusive_ptr<Material>(new Material());
+    auto material = vn::make_shared<Material>();
     material->setBaseColor(vn::Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     if (with_texture) {
-        auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+        auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
         material->setTexture(TextureSlot::BaseColor, texture);
     }
     return material;
@@ -196,9 +196,9 @@ TEST(VkVariantTest, TheMaterialsBaseColorKindSelectsTheSamplerKind)
 {
     const auto d2_material   = makeMaterial(true);
     const auto bare_material = makeMaterial(false);
-    auto       cube_material = intrusive_ptr<Material>(new Material());
+    auto       cube_material = vn::make_shared<Material>();
     cube_material->setBaseColor(vn::Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    auto cube_texture = intrusive_ptr<CubeMap>(new CubeMap(1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto cube_texture = vn::make_shared<CubeMap>(1, vn::imaging::PixelFormat::Rgba8Srgb);
     cube_material->setTexture(TextureSlot::BaseColor, cube_texture);
 
     const auto uv        = makeGeometry(false, 2);

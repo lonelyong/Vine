@@ -49,7 +49,7 @@ Once ported, three problems on the public surface showed up:
 
 ### 2.2 Failure is a value
 
-- **What it is**: `decodeImage()` / `loadImage()` return `vn::io::Result<intrusive_ptr<Image>>`;
+- **What it is**: `decodeImage()` / `loadImage()` return `vn::io::Result<sptr<Image>>`;
   `encodeImage()` returns `Result<std::vector<std::byte>>`; `saveImage()` returns `IoError` (`Ok` means success).
 - **Why**: `G4`, `G6` — one return value states the outcome and the reason; the same rule as `iobase`, `meshio` and `brepio`.
 - **Classification** (`R1`): a layout that cannot carry the image → `Unsupported`; bytes that are not a readable image, or an empty file → `InvalidData`;
@@ -73,7 +73,7 @@ Once ported, three problems on the public surface showed up:
 - **VFS**: `Vfs::read()` / `Vfs::addFile()` combined with `decodeImage()` / `encodeImage()` is two lines; a VFS entry point would
   drag the `Vfs` type into the public surface for one combination (`G5`). The failure vocabulary (`IoError`) is a different matter: it is vocabulary, not implementation.
 - **`createSource()`**: `encodeImage()` already produces the complete bytes and `Vfs::addFile(path, span)` takes them directly; deferred encoding saves one
-  encoding buffer of a few dozen milliseconds, at the price of a source that must hold `intrusive_ptr<const Image>` and a lifetime contract (`G8`, `G10`).
+  encoding buffer of a few dozen milliseconds, at the price of a source that must hold `sptr<const Image>` and a lifetime contract (`G8`, `G10`).
 
 ## 3. Features
 
@@ -125,8 +125,8 @@ const std::set<vn::String>& supportedExtensions();                    // generat
 
 | Interface | Contract | Failure |
 |---|---|---|
-| `Result<intrusive_ptr<Image>> decodeImage(span<const byte>, PixelFormat)` | container sniffing; the layout is the caller's; one mip | `Unsupported` (no shape for the layout) / `InvalidData` / `CapacityExceeded` |
-| `Result<intrusive_ptr<Image>> loadImage(path, PixelFormat)` | reads the whole file, then decodes | `NotFound` / `IoFailure` / whatever decoding fails with |
+| `Result<sptr<Image>> decodeImage(span<const byte>, PixelFormat)` | container sniffing; the layout is the caller's; one mip | `Unsupported` (no shape for the layout) / `InvalidData` / `CapacityExceeded` |
+| `Result<sptr<Image>> loadImage(path, PixelFormat)` | reads the whole file, then decodes | `NotFound` / `IoFailure` / whatever decoding fails with |
 | `Result<vector<byte>> encodeImage(const Image&, ImageFileFormat)` | writes the base mip only | `Unsupported` / `InvalidData` / `IoFailure` |
 | `IoError saveImage(path, const Image&, ImageFileFormat)` | the format comes from the parameter, never guessed from the extension | whatever encoding fails with / `IoFailure` |
 

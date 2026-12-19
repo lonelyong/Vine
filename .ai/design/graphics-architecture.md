@@ -575,7 +575,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 |---|---|
 | N1 | `PassChain` only borrows the engine (`PassRegistry` / `DiagnosticsHandle` are leases) and does not own it; the engine dies first ⇒ `isValid()` false. |
 | N2 | The chain's passes are registered with the engine; the chain keeps no second pass list. |
-| N3 | `PassDesc::camera` is an owning `intrusive_ptr<Camera>`; do not pass the address of a stack camera. |
+| N3 | `PassDesc::camera` is an owning `sptr<Camera>`; do not pass the address of a stack camera. |
 | N4 | One area, one picture; multi-cell layout belongs to the application layer, do not add a second area to the engine. |
 | N5 | `Camera` carries its own aspect; a pass rectangle inconsistent with the camera shape is reported at compile time. |
 | N6 | The backend materialises `FrameDescription.passes` only; do not reorder or build a dependency graph on the recording path. |

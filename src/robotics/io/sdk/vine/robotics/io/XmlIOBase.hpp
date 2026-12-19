@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -9,9 +9,8 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Isometry3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/io/robot_io_global.hpp>
 #include <vine/robotics/workcell/Collision.hpp>
 #include <vine/robotics/workcell/Device.hpp>
@@ -106,7 +105,7 @@ class VN_ROBOTICS_IO_API XmlIOBase {
         /// Collected non-fatal warnings; the public operation flushes them to the framework log before returning.
         std::string msgs;
         /// Device material library by name, for resolving visual references.
-        std::map<String, vn::intrusive_ptr<vn::models::Material>> materials_by_name;
+        std::map<String, vn::sptr<vn::models::Material>> materials_by_name;
 
         explicit ParseContext(ParseOptions& opts)
           : options(opts)
@@ -168,7 +167,7 @@ class VN_ROBOTICS_IO_API XmlIOBase {
      * @param xe The material element.
      * @return The material, or null when unset.
      */
-    vn::intrusive_ptr<vn::models::Material> parseMaterial(ParseContext& ctx, const tinyxml2::XMLElement* xe);
+    vn::sptr<vn::models::Material> parseMaterial(ParseContext& ctx, const tinyxml2::XMLElement* xe);
 
     /**
      * @brief Parses a <geometry> element.
@@ -177,16 +176,16 @@ class VN_ROBOTICS_IO_API XmlIOBase {
      * @param xe The geometry element.
      * @return The shape, or null when empty or unsupported.
      */
-    vn::intrusive_ptr<vn::models::Shape> parseGeometry(ParseContext& ctx, const tinyxml2::XMLElement* xe);
+    vn::sptr<vn::models::Shape> parseGeometry(ParseContext& ctx, const tinyxml2::XMLElement* xe);
 
     /**
      * @brief Writes a <geometry> element.
      *
      * @param ctx Export context.
-     * @param shape The shape.
+     * @param shape The shape (shared handle).
      * @param xe The element to append the geometry to.
      */
-    void exportGeometry(ExportContext& ctx, const vn::models::Shape& shape, tinyxml2::XMLElement* xe);
+    void exportGeometry(ExportContext& ctx, const vn::sptr<vn::models::Shape>& shape, tinyxml2::XMLElement* xe);
 
     // ---- visual / collision ----
     /**
@@ -254,7 +253,7 @@ class VN_ROBOTICS_IO_API XmlIOBase {
      * @param link_by_name Name to link lookup.
      * @return The joint, or null when the element is invalid.
      */
-    std::unique_ptr<workcell::Joint> parseJoint(ParseContext& ctx, tinyxml2::XMLElement* xe, const std::map<String, raw_ptr<workcell::Link>>& link_by_name);
+    std::unique_ptr<workcell::Joint> parseJoint(ParseContext& ctx, tinyxml2::XMLElement* xe, const std::map<String, rptr<workcell::Link>>& link_by_name);
 
     /**
      * @brief Writes a joint as a <joint> element.

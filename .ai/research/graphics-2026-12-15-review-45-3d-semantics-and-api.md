@@ -42,7 +42,7 @@ design point, a backlog row or a bug record.
 | Shading | One metallic-roughness vocabulary (glTF 2.0 core) and one GGX/Smith/Schlick BRDF shared by forward and deferred; the base/MR/normal/occlusion/emissive slot mapping and its absent-slot constants live in one GLSL fragment | `graphics-material.md §2.1`, `§2.12`, `vine_material.glsl`, `vine_brdf.glsl` |
 | Material values | Asset / `MaterialInstance` split, sparse override bits, revision on every edit, resolved values shared by both paths; sampler is a value separate from the texture | `Material.hpp`, `MaterialInstance.hpp`, `Sampler.hpp` |
 | Scene graph | Strict single-parent tree, TRS + pivot, `AutoTransform` per-view placement as a value, layers and `drawOrder`, documented total-order draw sort; immutable scene publication; per-view memo | `graphics-scene.md §2.1`, `Node.hpp`, `AutoTransform.hpp`, `graphics-frame-pipeline.md` F1/F2 |
-| Frame and backend | Passes are declarations; the engine compiles a frame; `ContentCaches` live on the device and are shared by its frame drivers; backend seam carries no Vulkan type; explicit outcome values, `std::optional` for absence, borrowed `raw_ptr` for non-owning handles | `RenderBackend.hpp`, `Device.hpp`, `RenderEngine.hpp` |
+| Frame and backend | Passes are declarations; the engine compiles a frame; `ContentCaches` live on the device and are shared by its frame drivers; backend seam carries no Vulkan type; explicit outcome values, `std::optional` for absence, borrowed `rptr` for non-owning handles | `RenderBackend.hpp`, `Device.hpp`, `RenderEngine.hpp` |
 
 The following are **declared boundaries**, not defects; each has an owner and a trigger:
 

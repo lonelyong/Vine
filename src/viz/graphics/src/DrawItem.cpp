@@ -28,7 +28,7 @@ void applyMaterialSidesTo(RenderState& state, const std::optional<bool>& sides) 
 
 } // namespace
 
-DrawItem::DrawItem(intrusive_ptr<Geometry> g, MaterialValuesPtr m, const Mat4d& model, std::uint32_t primitive_index)
+DrawItem::DrawItem(sptr<Geometry> g, MaterialValuesPtr m, const Mat4d& model, std::uint32_t primitive_index)
   : geometry(std::move(g))
   , description(geometry != nullptr ? geometry->description() : GeometryDescriptionPtr{})
   , geometry_ref(geometry != nullptr ? contentRefOf(geometry->id(), description != nullptr ? description->revision() : 0U) : ContentRef{})

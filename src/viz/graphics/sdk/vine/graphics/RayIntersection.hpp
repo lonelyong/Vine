@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
@@ -6,13 +6,12 @@
 #include <vector>
 
 #include <vine/geom/spatial/Ray.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Vector2.hpp>
 #include <vine/math/Vector3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
-// The result OWNS a Geometry, and intrusive_ptr finds add_ref/release by ADL on the complete type - a forward
+// The result OWNS a Geometry, and sptr finds add_ref/release by ADL on the complete type - a forward
 // declaration here compiles until a consumer instantiates the result's special members without Geometry.hpp.
 #include "Geometry.hpp"
 #include "Node.hpp"
@@ -46,7 +45,7 @@ struct VN_GRAPHICS_API RayIntersectionResult {
     double distance = std::numeric_limits<double>::max();
 
     /** The geometry whose data was intersected (the mesh, shared by every instance). */
-    intrusive_ptr<Geometry> geometry;
+    sptr<Geometry> geometry;
 
     /** Which instance of the hit primitive was intersected; max() for a primitive without a stream. */
     std::uint32_t instanceIndex = std::numeric_limits<std::uint32_t>::max();
@@ -95,11 +94,11 @@ class VN_GRAPHICS_API RayIntersection {
      *   does not have.
      *
      * @param ray      The ray to test.
-     * @param geometry The geometry to intersect with.
+     * @param geometry The geometry to intersect with (the result shares ownership of it).
      * @param world    World transform of the geometry (must be invertible to be picked).
      * @return Intersection result; hit=false when there is no intersection.
      */
-    static RayIntersectionResult intersect(const vn::geom::spatial::Rayd& ray, raw_ptr<Geometry> geometry, const Mat4d& world);
+    static RayIntersectionResult intersect(const vn::geom::spatial::Rayd& ray, const sptr<Geometry>& geometry, const Mat4d& world);
 
     /** @brief Tests ray intersection with a single geometry for a given mode.
      *
@@ -109,12 +108,12 @@ class VN_GRAPHICS_API RayIntersection {
      *   when ordering is needed.
      *
      * @param ray      The ray to test.
-     * @param geometry The geometry to intersect with.
+     * @param geometry The geometry to intersect with (the results share ownership of it).
      * @param world    World transform of the geometry.
      * @param mode     Query mode.
      * @return Vector of intersection results (may be empty).
      */
-    static std::vector<RayIntersectionResult> intersect(const vn::geom::spatial::Rayd& ray, raw_ptr<Geometry> geometry, const Mat4d& world, Mode mode);
+    static std::vector<RayIntersectionResult> intersect(const vn::geom::spatial::Rayd& ray, const sptr<Geometry>& geometry, const Mat4d& world, Mode mode);
 
     /** @brief Tests ray intersection with all geometries in a scene (closest hit only).
      *
@@ -129,7 +128,7 @@ class VN_GRAPHICS_API RayIntersection {
      * @param layer_mask Layers this query picks (see Node::setLayers).
      * @return Intersection result; hit=false when there is no intersection.
      */
-    static RayIntersectionResult intersectScene(const vn::geom::spatial::Rayd& ray, raw_ptr<Scene> scene, std::uint32_t layer_mask = kAllLayers);
+    static RayIntersectionResult intersectScene(const vn::geom::spatial::Rayd& ray, rptr<Scene> scene, std::uint32_t layer_mask = kAllLayers);
 
     /** @brief Tests ray intersection with all geometries in a scene, for a given mode.
      *
@@ -147,7 +146,7 @@ class VN_GRAPHICS_API RayIntersection {
      * @return Vector of intersection results (may be empty).
      */
     static std::vector<RayIntersectionResult>
-    intersectSceneAll(const vn::geom::spatial::Rayd& ray, raw_ptr<Scene> scene, Mode mode = Mode::AllHits, std::uint32_t layer_mask = kAllLayers);
+    intersectSceneAll(const vn::geom::spatial::Rayd& ray, rptr<Scene> scene, Mode mode = Mode::AllHits, std::uint32_t layer_mask = kAllLayers);
 };
 
 VN_GRAPHICS_NS_END

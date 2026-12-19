@@ -56,7 +56,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::BlendFactor;
@@ -295,9 +295,9 @@ void main()
 /**
  * @brief Builds the two-stage program above (fresh object per call, like every SDK factory).
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source)
+[[nodiscard]] sptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source)
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_m4_program");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(fragment_source), String(u8"main") });
@@ -307,7 +307,7 @@ void main()
 /**
  * @brief Builds the material-base-colour program.
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
+[[nodiscard]] sptr<ShaderProgram> makeProgram()
 {
     return makeProgramWith(kFragmentStage);
 }
@@ -315,9 +315,9 @@ void main()
 /**
  * @brief Builds a program that declares ONE fragment stage: a whole full-screen program and no content program.
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeFragmentOnlyProgram(const char8_t* fragment_source)
+[[nodiscard]] sptr<ShaderProgram> makeFragmentOnlyProgram(const char8_t* fragment_source)
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_fragment_only_program");
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(fragment_source), String(u8"main") });
     return program;
@@ -326,9 +326,9 @@ void main()
 /**
  * @brief Builds an opaque material of one colour.
  */
-[[nodiscard]] intrusive_ptr<vn::graphics::Material> makeMaterial(const Colorf& color)
+[[nodiscard]] sptr<vn::graphics::Material> makeMaterial(const Colorf& color)
 {
-    auto material = intrusive_ptr<vn::graphics::Material>(new vn::graphics::Material());
+    auto material = vn::make_shared<vn::graphics::Material>();
     material->setBaseColor(color);
     return material;
 }
@@ -341,7 +341,7 @@ void main()
  *
  * @param clockwise Author the triangle with its winding reversed, i.e. as the geometry's own BACK (see CullMode).
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle(bool clockwise = false)
+[[nodiscard]] sptr<Geometry> makeTriangle(bool clockwise = false)
 {
     std::vector<float> positions{
         -0.75F, -0.75F, 0.5F, // bottom left
@@ -350,14 +350,14 @@ void main()
     };
     std::vector<std::uint32_t> indices = clockwise ? std::vector<std::uint32_t>{ 0U, 2U, 1U } : std::vector<std::uint32_t>{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     // Installing positions stated a default non-indexed draw; the triangle is drawn through its index stream, so the
     // default is replaced instead of appended to (see Geometry::addPrimitive).
     Primitive primitive;
     primitive.topology = Topology::Triangles;
-    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -375,7 +375,7 @@ void main()
  *
  * @return The texture, complete and ready to sample.
  */
-[[nodiscard]] intrusive_ptr<Texture2D> makeTexelQuad()
+[[nodiscard]] sptr<Texture2D> makeTexelQuad()
 {
     constexpr std::array<std::array<std::uint8_t, 4>, 4> colours{
         {
@@ -385,14 +385,14 @@ void main()
           { 255U, 255U, 255U, 255U }, // (1, 1) white
         }
     };
-    auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(2, 2, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto                       image  = vn::make_shared<vn::imaging::Image>(2, 2, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte> texels = image->mipData(0);
     for (std::size_t texel = 0; texel < colours.size(); ++texel) {
         for (std::size_t channel = 0; channel < 4U; ++channel) {
             texels[texel * 4U + channel] = static_cast<std::byte>(colours[texel][channel]);
         }
     }
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(2, 2, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto texture = vn::make_shared<Texture2D>(2, 2, vn::imaging::PixelFormat::Rgba8Srgb);
     texture->setImage(image);
     return texture;
 }
@@ -405,11 +405,11 @@ void main()
  *
  * @param normals_away Author the normals as `-z` instead of `+z`, i.e. as a surface whose far side faces the light.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeFillingQuad(bool normals_away = false)
+[[nodiscard]] sptr<Geometry> makeFillingQuad(bool normals_away = false)
 {
     const float nz       = normals_away ? -1.0F : 1.0F;
-    auto        geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto        geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
       -1.0F,
       -1.0F,
       0.5F,
@@ -428,8 +428,8 @@ void main()
       -1.0F,
       1.0F,
       0.5F,
-    })));
-    geometry->setNormals(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    }));
+    geometry->setNormals(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
       0.0F,
       0.0F,
       nz,
@@ -448,7 +448,7 @@ void main()
       0.0F,
       0.0F,
       nz,
-    })));
+    }));
     geometry->bumpRevision();
     return geometry;
 }
@@ -464,11 +464,11 @@ void main()
  * @param ny Y component of the authored normal.
  * @param nz Z component of the authored normal.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeFillingQuadWithNormal(float nx, float ny, float nz)
+[[nodiscard]] sptr<Geometry> makeFillingQuadWithNormal(float nx, float ny, float nz)
 {
     auto geometry = makeFillingQuad(false);
-    geometry->setNormals(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(
-        std::vector<float>{ nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz })));
+    geometry->setNormals(vn::make_shared<vn::Buffer<float>>(
+        std::vector<float>{ nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz }));
     geometry->bumpRevision();
     return geometry;
 }
@@ -479,13 +479,13 @@ void main()
  * The stage is taken from the shipped program rather than from a copy of its text: what this program draws with is
  * byte-for-byte the vertex stage `forwardProgram()` ships, so a change there cannot leave the probe behind.
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeNormalProbeProgram()
+[[nodiscard]] sptr<ShaderProgram> makeNormalProbeProgram()
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_normal_probe_program");
     // The engine program is held for the whole walk: `stages()` is a view into it, and a temporary returned by
     // forwardProgram() would be gone before the first stage is copied.
-    const intrusive_ptr<ShaderProgram> engine = vn::graphics::forwardProgram();
+    const sptr<ShaderProgram> engine = vn::graphics::forwardProgram();
     for (const ShaderStage& stage : engine->stages()) {
         if (stage.type == ShaderStageType::Vertex) {
             program->addStage(stage);
@@ -498,9 +498,9 @@ void main()
 /**
  * @brief A 64x64 RGBA8 + D24 target.
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
+[[nodiscard]] sptr<RenderTarget> makeTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_m2_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -608,10 +608,10 @@ TEST(VkContentDrawTest, ATriangleIsDrawnIntoTheTargetAndProbed)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> target  = makeTarget();
-    const intrusive_ptr<ShaderProgram> program = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget> target  = makeTarget();
+    const sptr<ShaderProgram> program = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -630,7 +630,7 @@ TEST(VkContentDrawTest, ATriangleIsDrawnIntoTheTargetAndProbed)
     const PresentOutcome outcome = backend->executeFrame(drawingFrame(target.get(), std::move(draw)));
     EXPECT_EQ(outcome, PresentOutcome::Skipped) << "the device presents nothing yet; drawing into a target is not presenting";
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok()) << "readback refused: " << static_cast<int>(read.status);
     const std::vector<std::uint8_t>& pixels = read.values;
     ASSERT_EQ(pixels.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
@@ -661,11 +661,11 @@ TEST(VkContentDrawTest, AProgramLessDrawUsesTheDevicesDefaultProgram)
 
     // THE DEFAULT PATH: the command names no program at all, so the device's announcement is what shades it - the
     // shape a rendering host relies on (`RenderDevice::setDefaultContentProgram`).
-    const intrusive_ptr<ShaderProgram> program = makeProgram();
+    const sptr<ShaderProgram> program = makeProgram();
     backend->setDefaultContentProgram(program);
 
-    const intrusive_ptr<RenderTarget> target   = makeTarget();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget> target   = makeTarget();
+    const sptr<Geometry>      geometry = makeTriangle();
 
     auto commands = std::make_shared<std::vector<DrawItem>>();
     commands->push_back(DrawItem(geometry, nullptr, vn::math::Mat4d{}));
@@ -677,7 +677,7 @@ TEST(VkContentDrawTest, AProgramLessDrawUsesTheDevicesDefaultProgram)
 
     backend->executeFrame(drawingFrame(target.get(), std::move(draw)));
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     const std::vector<std::uint8_t>& pixels = read.values;
     // The DEFAULT material: its values are the block's defaults (0.8 grey), so a command with no material shades
@@ -775,8 +775,8 @@ TEST(VkContentDrawTest, ADrawWithNoProgramArrivesWithTheCodeOfItsCause)
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    const intrusive_ptr<RenderTarget> target   = makeTarget();
-    const intrusive_ptr<Geometry>     geometry = makeTriangle();
+    const sptr<RenderTarget> target   = makeTarget();
+    const sptr<Geometry>     geometry = makeTriangle();
 
     auto commands = std::make_shared<std::vector<DrawItem>>();
     commands->push_back(DrawItem(geometry, nullptr, vn::math::Mat4d{})); // no program, and none announced
@@ -820,9 +820,9 @@ TEST(VkContentDrawTest, AProgramWithNoVertexStageIsRefusedAsAProgramFault)
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    const intrusive_ptr<RenderTarget>  target        = makeTarget();
-    const intrusive_ptr<Geometry>      geometry      = makeTriangle();
-    const intrusive_ptr<ShaderProgram> fragment_only = makeFragmentOnlyProgram(kFragmentStage);
+    const sptr<RenderTarget>  target        = makeTarget();
+    const sptr<Geometry>      geometry      = makeTriangle();
+    const sptr<ShaderProgram> fragment_only = makeFragmentOnlyProgram(kFragmentStage);
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = fragment_only;
@@ -851,7 +851,7 @@ TEST(VkContentDrawTest, AProgramWithNoVertexStageIsRefusedAsAProgramFault)
     EXPECT_TRUE(saw_missing_stage) << "the draw with a vertex-less program was not refused with its own code";
 
     // NOTHING WAS DRAWN: the destination keeps the pass' clear colour, which is what "the draw was skipped" means.
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 0, 0, 255 }))
         << "a draw whose program has no vertex stage drew something anyway";
@@ -869,19 +869,18 @@ TEST(VkContentDrawTest, ABaseColorTextureIsUploadedAndSampled)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
 
-    const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    auto                          image    = intrusive_ptr<vn::imaging::Image>(
-        new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    const sptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    auto                          image    = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte> texel = image->mipData(0);
     texel[0]                         = std::byte{ 0U };
     texel[1]                         = std::byte{ 0U };
     texel[2]                         = std::byte{ 255U };
     texel[3]                         = std::byte{ 255U };
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     texture->setImage(image);
     material->setTexture(TextureSlot::BaseColor, texture);
 
@@ -900,7 +899,7 @@ TEST(VkContentDrawTest, ABaseColorTextureIsUploadedAndSampled)
     draw.commands = commands;
     backend->executeFrame(drawingFrame(target.get(), std::move(draw)));
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 0, 255, 255 }))
         << "the base-colour texture was not sampled at set 0 binding 1";
@@ -921,11 +920,11 @@ TEST(VkContentDrawTest, AMaterialSlotWithWrongFormatOrKindIsReportedAndLeavesThe
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kSlotFlagFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kSlotFlagFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
 
-    const auto drawWith = [&](const intrusive_ptr<Material>& material) -> std::array<int, 4> {
+    const auto drawWith = [&](const sptr<Material>& material) -> std::array<int, 4> {
         DrawItem command(geometry, nullptr, vn::math::Mat4d{});
         command.program              = program;
         command.program_description  = program->description();
@@ -939,15 +938,15 @@ TEST(VkContentDrawTest, AMaterialSlotWithWrongFormatOrKindIsReportedAndLeavesThe
         draw.commands    = commands;
         const PresentOutcome outcome = backend->executeFrame(drawingFrame(target.get(), std::move(draw)), nullptr);
         EXPECT_EQ(outcome, PresentOutcome::Skipped);
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         EXPECT_TRUE(read.ok());
         return read.ok() ? pixelAt(read.values, kTargetSize / 2, kTargetSize / 2) : std::array<int, 4>{};
     };
 
     // Wrong transfer function: a linear format in the sRGB BaseColor slot.
     {
-        auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
-        auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+        auto image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Unorm);
+        auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Unorm);
         texture->setImage(image);
         auto material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
         material->setTexture(TextureSlot::BaseColor, texture);
@@ -957,9 +956,9 @@ TEST(VkContentDrawTest, AMaterialSlotWithWrongFormatOrKindIsReportedAndLeavesThe
 
     // Wrong kind: a cube map in a slot that is 2D-only (only BaseColor may be a cube map).
     {
-        auto cube = intrusive_ptr<vn::graphics::CubeMap>(new vn::graphics::CubeMap(1, vn::imaging::PixelFormat::Rgba8Srgb));
+        auto cube = vn::make_shared<vn::graphics::CubeMap>(1, vn::imaging::PixelFormat::Rgba8Srgb);
         for (int face = 0; face < cube->layerCount(); ++face) {
-            auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+            auto image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
             cube->setLayer(face, image);
         }
         auto material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
@@ -990,18 +989,16 @@ TEST(VkContentDrawTest, ACubeBaseColorSlotThatCannotBindUsesTheCubeStandIn)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kCubeSlotFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<vn::graphics::CubeMap> cube(
-        new vn::graphics::CubeMap(1, vn::imaging::PixelFormat::Rgba8Unorm));
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kCubeSlotFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<vn::graphics::CubeMap> cube = vn::make_shared<vn::graphics::CubeMap>(1, vn::imaging::PixelFormat::Rgba8Unorm);
     for (int face = 0; face < cube->layerCount(); ++face) {
-        auto image = intrusive_ptr<vn::imaging::Image>(
-            new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Unorm));
+        auto image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Unorm);
         cube->setLayer(face, image);
     }
 
-    const intrusive_ptr<Material> material = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
+    const sptr<Material> material = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
     material->setTexture(TextureSlot::BaseColor, cube);
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program              = program;
@@ -1017,7 +1014,7 @@ TEST(VkContentDrawTest, ACubeBaseColorSlotThatCannotBindUsesTheCubeStandIn)
     draw.commands    = commands;
     const PresentOutcome outcome = backend->executeFrame(drawingFrame(target.get(), std::move(draw)), nullptr);
     EXPECT_EQ(outcome, PresentOutcome::Skipped);
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     EXPECT_TRUE(read.ok());
     if (read.ok()) {
         EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 255, 0, 255 }))
@@ -1047,13 +1044,13 @@ TEST(VkContentDrawTest, ATextureAboveTheDevicesCeilingIsRefusedAndItsSlotFlagSta
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kSlotFlagFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kSlotFlagFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
 
     // ONE FRAME PER TEXTURE: the material declares the base-colour slot either way; only the upload's outcome differs.
-    const auto drawWithTexture = [&](const intrusive_ptr<Texture2D>& texture) {
-        const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const auto drawWithTexture = [&](const sptr<Texture2D>& texture) {
+        const sptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
         material->setTexture(TextureSlot::BaseColor, texture);
 
         DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -1071,22 +1068,22 @@ TEST(VkContentDrawTest, ATextureAboveTheDevicesCeilingIsRefusedAndItsSlotFlagSta
         draw.commands     = commands;
         backend->executeFrame(drawingFrame(target.get(), std::move(draw)));
 
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         EXPECT_TRUE(read.ok());
         return read.ok() ? pixelAt(read.values, kTargetSize / 2, kTargetSize / 2) : std::array<int, 4>{};
     };
 
     // THE CONTROL: a texture the device takes sets the flag bit, and the probe draws GREEN.
-    const auto small_image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
-    auto       small_texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    const auto small_image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
+    auto       small_texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     small_texture->setImage(small_image);
     EXPECT_EQ(drawWithTexture(small_texture), (std::array<int, 4>{ 0, 255, 0, 255 }))
         << "a texture the device takes must still set its slot flag";
 
     // THE REFUSAL: one row wider than the ceiling, so the CPU-side image stays small and nothing is created.
     const auto too_wide = static_cast<int>(ceiling + 1U);
-    const auto wide_image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(too_wide, 1, vn::imaging::PixelFormat::Rgba8Srgb));
-    auto       wide_texture = intrusive_ptr<Texture2D>(new Texture2D(too_wide, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    const auto wide_image = vn::make_shared<vn::imaging::Image>(too_wide, 1, vn::imaging::PixelFormat::Rgba8Srgb);
+    auto       wide_texture = vn::make_shared<Texture2D>(too_wide, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     wide_texture->setImage(wide_image);
     EXPECT_EQ(drawWithTexture(wide_texture), (std::array<int, 4>{ 255, 0, 0, 255 }))
         << "a failed slot must leave the presence bit clear (the shader falls back to the factor)";
@@ -1123,11 +1120,11 @@ TEST(VkContentDrawTest, ASamplerReadsTheMipLevelItsLodClampNames)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
 
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(2, 2, vn::imaging::PixelFormat::Rgba8Srgb, 2));
+    auto image = vn::make_shared<vn::imaging::Image>(2, 2, vn::imaging::PixelFormat::Rgba8Srgb, 2);
     const std::span<std::byte> base = image->mipData(0);
     for (std::size_t texel = 0; texel < base.size(); texel += 4U) {
         base[texel + 0U] = std::byte{ 255U };
@@ -1141,11 +1138,11 @@ TEST(VkContentDrawTest, ASamplerReadsTheMipLevelItsLodClampNames)
     level_one[2]                          = std::byte{ 0U };
     level_one[3]                          = std::byte{ 255U };
 
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(2, 2, vn::imaging::PixelFormat::Rgba8Srgb, 2));
+    auto texture = vn::make_shared<Texture2D>(2, 2, vn::imaging::PixelFormat::Rgba8Srgb, 2);
     texture->setImage(image);
 
     const auto frameWith = [&](const vn::graphics::Sampler& sampler) {
-        const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+        const sptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
         material->setTexture(TextureSlot::BaseColor, texture, sampler);
 
         DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -1169,7 +1166,7 @@ TEST(VkContentDrawTest, ASamplerReadsTheMipLevelItsLodClampNames)
     level_1.min_lod = 1.0F;
     level_1.max_lod = 1.0F;
     ASSERT_EQ(backend->executeFrame(frameWith(level_1), nullptr), PresentOutcome::Skipped);
-    const ColorReadback one = backend->readColorImage(target.get(), 0);
+    const ColorReadback one = backend->readColorImage(target, 0);
     ASSERT_TRUE(one.ok());
     EXPECT_EQ(pixelAt(one.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 255, 0, 255 }))
         << "the LOD clamp named level 1 and the base level was sampled: the sampler's LOD range never reached the device";
@@ -1181,7 +1178,7 @@ TEST(VkContentDrawTest, ASamplerReadsTheMipLevelItsLodClampNames)
     level_0.min_lod = 0.0F;
     level_0.max_lod = 0.0F;
     ASSERT_EQ(backend->executeFrame(frameWith(level_0), nullptr), PresentOutcome::Skipped);
-    const ColorReadback zero = backend->readColorImage(target.get(), 0);
+    const ColorReadback zero = backend->readColorImage(target, 0);
     ASSERT_TRUE(zero.ok());
     EXPECT_EQ(pixelAt(zero.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }))
         << "a sampler pinned to level 0 read another level";
@@ -1206,20 +1203,20 @@ TEST(VkContentDrawTest, ALodBiasAboveTheReportedCeilingIsClampedNotRefused)
     const float ceiling = backend->capabilities().limits.max_sampler_lod_bias;
     ASSERT_GE(ceiling, 2.0F) << "Vulkan guarantees maxSamplerLodBias >= 2.0, so there is a range to exceed";
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
 
-    auto                       image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto                       image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte> texel = image->mipData(0);
     for (std::size_t channel = 0; channel < 4U; ++channel) {
         texel[channel] = std::byte{ 255U };
     }
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     texture->setImage(image);
 
     const auto frameWith = [&](const vn::graphics::Sampler& sampler) {
-        const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+        const sptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
         material->setTexture(TextureSlot::BaseColor, texture, sampler);
 
         DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -1246,7 +1243,7 @@ TEST(VkContentDrawTest, ALodBiasAboveTheReportedCeilingIsClampedNotRefused)
     // this count non-zero. The clamp must also leave the slot served - a quality value is never a refusal.
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U) << "an unclamped mipLodBias reached vkCreateSampler";
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U) << "a bias is clamped, never refused";
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 255, 255, 255 }))
         << "the clamped sampler still read the texture";
@@ -1268,10 +1265,10 @@ TEST(VkContentDrawTest, AnInvertedLodRangeIsRefusedAndTheSlotKeepsTheDefaultSamp
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<Texture2D>     texture  = makeTexelQuad();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Texture2D>     texture  = makeTexelQuad();
 
     vn::graphics::Sampler inverted;
     inverted.min_filter = vn::graphics::Sampler::Filter::Nearest;
@@ -1279,7 +1276,7 @@ TEST(VkContentDrawTest, AnInvertedLodRangeIsRefusedAndTheSlotKeepsTheDefaultSamp
     inverted.min_lod    = 2.0F;
     inverted.max_lod    = 1.0F;
 
-    const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const sptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     material->setTexture(TextureSlot::BaseColor, texture, inverted);
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -1309,7 +1306,7 @@ TEST(VkContentDrawTest, AnInvertedLodRangeIsRefusedAndTheSlotKeepsTheDefaultSamp
 
     // THE PICTURE NAMES THE SAMPLER: the authored NEAREST state would read the white texel; the default LINEAR state
     // reads the average of the four (grey). The texture's own pixels were not refused with the sampler.
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
     EXPECT_NE(centre, (std::array<int, 4>{ 255, 255, 255, 255 })) << "the authored NEAREST state was applied";
@@ -1335,10 +1332,10 @@ TEST(VkContentDrawTest, TheSamplerCeilingRefusesTheNextStateInsteadOfCreatingIt)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr) << "the registry hands out the vk backend this case is about";
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<Texture2D>     texture  = makeTexelQuad();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Texture2D>     texture  = makeTexelQuad();
 
     // THE TWO STATES THE BACKEND ITSELF CREATES fill the count (the default sampler and the shadow map's), so the first
     // AUTHORED state is the one past the ceiling.
@@ -1348,7 +1345,7 @@ TEST(VkContentDrawTest, TheSamplerCeilingRefusesTheNextStateInsteadOfCreatingIt)
     nearest.min_filter = vn::graphics::Sampler::Filter::Nearest;
     nearest.mag_filter = vn::graphics::Sampler::Filter::Nearest;
 
-    const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const sptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     material->setTexture(TextureSlot::BaseColor, texture, nearest);
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -1370,7 +1367,7 @@ TEST(VkContentDrawTest, TheSamplerCeilingRefusesTheNextStateInsteadOfCreatingIt)
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 1U) << "the state past the ceiling is one refusal";
 
     // AND THE SLOT KEEPS THE DEFAULT SAMPLER (LINEAR): the authored NEAREST state would read the white texel.
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
     EXPECT_NE(centre, (std::array<int, 4>{ 255, 255, 255, 255 })) << "the state past the ceiling was applied anyway";
@@ -1393,9 +1390,9 @@ TEST(VkContentDrawTest, TheLightBlockCarriesTheAmbientTerm)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kLightFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kLightFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -1417,7 +1414,7 @@ TEST(VkContentDrawTest, TheLightBlockCarriesTheAmbientTerm)
     draw.light_values = vn::graphics::LightSet::create({ ambient });
     backend->executeFrame(drawingFrame(target.get(), std::move(draw)));
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 255, 0, 255 }))
         << "the ambient light did not reach the light block";
@@ -1440,9 +1437,9 @@ TEST(VkContentDrawTest, ALightOverflowIsReportedOncePerEpisode)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
 
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -1534,11 +1531,11 @@ TEST(VkContentDrawTest, AFullscreenCopySamplesTheSourceTarget)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>          source      = makeTarget();
-    const intrusive_ptr<ShaderProgram>         scene       = makeProgram();
-    const intrusive_ptr<Geometry>              geometry    = makeTriangle();
-    const intrusive_ptr<Material>              red         = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<vn::graphics::ShaderProgram> copy = vn::graphics::fullscreenCopyProgram(0);
+    const sptr<RenderTarget>          source      = makeTarget();
+    const sptr<ShaderProgram>         scene       = makeProgram();
+    const sptr<Geometry>              geometry    = makeTriangle();
+    const sptr<Material>              red         = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<vn::graphics::ShaderProgram> copy = vn::graphics::fullscreenCopyProgram(0);
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program              = scene;
@@ -1555,7 +1552,7 @@ TEST(VkContentDrawTest, AFullscreenCopySamplesTheSourceTarget)
     scene_draw.commands = commands;
     backend->executeFrame(drawingFrame(source.get(), std::move(scene_draw)));
 
-    const intrusive_ptr<RenderTarget> destination = makeTarget();
+    const sptr<RenderTarget> destination = makeTarget();
 
     DrawPacket fullscreen_draw;
     fullscreen_draw.kind                 = DrawKind::Fullscreen;
@@ -1565,7 +1562,7 @@ TEST(VkContentDrawTest, AFullscreenCopySamplesTheSourceTarget)
     const PresentOutcome outcome              = backend->executeFrame(fullscreenFrame(destination.get(), std::move(fullscreen_draw)));
     EXPECT_EQ(outcome, PresentOutcome::Skipped);
 
-    const ColorReadback read = backend->readColorImage(destination.get(), 0);
+    const ColorReadback read = backend->readColorImage(destination, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }))
         << "the full-screen copy did not sample the source's drawn pixel";
@@ -1591,12 +1588,12 @@ TEST(VkContentDrawTest, AComputeStageIsRefusedRatherThanDropped)
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    auto compute_only = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto compute_only = vn::make_shared<ShaderProgram>();
     compute_only->setName(u8"vk_compute_only_program");
     compute_only->addStage(ShaderStage{ ShaderStageType::Compute, String(kComputeStage), String(u8"main") });
 
-    const intrusive_ptr<RenderTarget> target   = makeTarget();
-    const intrusive_ptr<Geometry>     geometry = makeTriangle();
+    const sptr<RenderTarget> target   = makeTarget();
+    const sptr<Geometry>     geometry = makeTriangle();
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = compute_only;
@@ -1637,11 +1634,11 @@ TEST(VkContentDrawTest, AFragmentOnlyProgramIsAWholeFullScreenProgram)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>                source        = makeTarget();
-    const intrusive_ptr<ShaderProgram>               scene         = makeProgram();
-    const intrusive_ptr<Geometry>                    geometry      = makeTriangle();
-    const intrusive_ptr<Material>                    red           = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<vn::graphics::ShaderProgram> fragment_only = makeFragmentOnlyProgram(kScreenSampleFragment);
+    const sptr<RenderTarget>                source        = makeTarget();
+    const sptr<ShaderProgram>               scene         = makeProgram();
+    const sptr<Geometry>                    geometry      = makeTriangle();
+    const sptr<Material>                    red           = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<vn::graphics::ShaderProgram> fragment_only = makeFragmentOnlyProgram(kScreenSampleFragment);
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program              = scene;
@@ -1658,7 +1655,7 @@ TEST(VkContentDrawTest, AFragmentOnlyProgramIsAWholeFullScreenProgram)
     scene_draw.commands    = commands;
     backend->executeFrame(drawingFrame(source.get(), std::move(scene_draw)));
 
-    const intrusive_ptr<RenderTarget> destination = makeTarget();
+    const sptr<RenderTarget> destination = makeTarget();
 
     DrawPacket fullscreen_draw;
     fullscreen_draw.kind                = DrawKind::Fullscreen;
@@ -1668,7 +1665,7 @@ TEST(VkContentDrawTest, AFragmentOnlyProgramIsAWholeFullScreenProgram)
     const PresentOutcome outcome        = backend->executeFrame(fullscreenFrame(destination.get(), std::move(fullscreen_draw)));
     EXPECT_EQ(outcome, PresentOutcome::Skipped);
 
-    const ColorReadback read = backend->readColorImage(destination.get(), 0);
+    const ColorReadback read = backend->readColorImage(destination, 0);
     ASSERT_TRUE(read.ok());
     // THE ONE TEXEL THIS STAGE SAMPLES (uv 0.5, 0.5) lands on every pixel, so one probe proves the pass drew: the
     // destination was never named by a scene packet, so red there is the fragment-only program's own work.
@@ -1699,11 +1696,11 @@ TEST(VkContentDrawTest, AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>                source   = makeTarget();
-    const intrusive_ptr<ShaderProgram>               scene    = makeProgram();
-    const intrusive_ptr<Geometry>                    geometry = makeTriangle();
-    const intrusive_ptr<Material>                    red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<vn::graphics::ShaderProgram> copy     = vn::graphics::fullscreenCopyProgram(0);
+    const sptr<RenderTarget>                source   = makeTarget();
+    const sptr<ShaderProgram>               scene    = makeProgram();
+    const sptr<Geometry>                    geometry = makeTriangle();
+    const sptr<Material>                    red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<vn::graphics::ShaderProgram> copy     = vn::graphics::fullscreenCopyProgram(0);
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program              = scene;
@@ -1722,7 +1719,7 @@ TEST(VkContentDrawTest, AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays)
 
     // The destination carries depth (makeTarget attaches D24) and is never drawn into before: its depth is the
     // render pass' clear (far, 0.0), which is exactly what a TestAndWrite full-screen packet fails against.
-    const intrusive_ptr<RenderTarget> destination = makeTarget();
+    const sptr<RenderTarget> destination = makeTarget();
 
     DrawPacket fullscreen_draw;
     fullscreen_draw.kind                = DrawKind::Fullscreen;
@@ -1740,7 +1737,7 @@ TEST(VkContentDrawTest, AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays)
     frame.passes.push_back(std::move(entry));
     EXPECT_EQ(backend->executeFrame(frame), PresentOutcome::Skipped);
 
-    const ColorReadback read = backend->readColorImage(destination.get(), 0);
+    const ColorReadback read = backend->readColorImage(destination, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }))
         << "the full-screen packet was discarded by a depth test it does not have";
@@ -1764,13 +1761,13 @@ TEST(VkContentDrawTest, TheFragmentStageSeesTheSdksFrontFace)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kFacingFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kFacingFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
     // The SAME triangle as its geometry's own back: reversed indices, so the authored back is what faces the camera.
-    const intrusive_ptr<Geometry> authored_back = makeTriangle(true);
+    const sptr<Geometry> authored_back = makeTriangle(true);
 
-    const auto render = [&](const intrusive_ptr<Geometry>& shape, const vn::math::Mat4d& model, const RenderState& authored) {
+    const auto render = [&](const sptr<Geometry>& shape, const vn::math::Mat4d& model, const RenderState& authored) {
         DrawItem draw_item(shape, nullptr, model);
         draw_item.program              = program;
         draw_item.program_description  = program->description();
@@ -1796,7 +1793,7 @@ TEST(VkContentDrawTest, TheFragmentStageSeesTheSdksFrontFace)
         frame.passes.push_back(std::move(entry));
         (void)backend->executeFrame(frame);
 
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         EXPECT_TRUE(read.ok());
         return pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
     };
@@ -1849,11 +1846,11 @@ TEST(VkContentDrawTest, AMirroredPlacementIsLitAsItsUnmirroredTwin)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target  = makeTarget();
-    const intrusive_ptr<ShaderProgram> program = vn::graphics::forwardProgram();
-    const intrusive_ptr<Material>      white   = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    const intrusive_ptr<Geometry>      facing  = makeFillingQuad(false);
-    const intrusive_ptr<Geometry>      away    = makeFillingQuad(true);
+    const sptr<RenderTarget>  target  = makeTarget();
+    const sptr<ShaderProgram> program = vn::graphics::forwardProgram();
+    const sptr<Material>      white   = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const sptr<Geometry>      facing  = makeFillingQuad(false);
+    const sptr<Geometry>      away    = makeFillingQuad(true);
 
     // A light that travels along -z, so a surface facing +z is fully lit (`vnEvaluateLight` negates the direction).
     auto light = Light::createDirectional(vn::math::Vec3d(0.0, 0.0, -1.0));
@@ -1862,7 +1859,7 @@ TEST(VkContentDrawTest, AMirroredPlacementIsLitAsItsUnmirroredTwin)
     std::vector<LightValue>         lights{ light->value() };
     const vn::graphics::LightSetPtr light_set = vn::graphics::LightSet::create(std::move(lights));
 
-    const auto render = [&](const intrusive_ptr<Geometry>& shape, const vn::math::Mat4d& model) {
+    const auto render = [&](const sptr<Geometry>& shape, const vn::math::Mat4d& model) {
         DrawItem draw_item(shape, white, model);
         draw_item.program              = program;
         draw_item.program_description  = program->description();
@@ -1890,7 +1887,7 @@ TEST(VkContentDrawTest, AMirroredPlacementIsLitAsItsUnmirroredTwin)
         frame.passes.push_back(std::move(entry));
         (void)backend->executeFrame(frame);
 
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         EXPECT_TRUE(read.ok());
         return pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
     };
@@ -1928,9 +1925,9 @@ TEST(VkContentDrawTest, ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTr
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeNormalProbeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeFillingQuadWithNormal(0.0F, 0.7071068F, 0.7071068F);
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeNormalProbeProgram();
+    const sptr<Geometry>      geometry = makeFillingQuadWithNormal(0.0F, 0.7071068F, 0.7071068F);
 
     const auto render = [&](const vn::math::Mat4d& model) {
         DrawItem draw_item(geometry, nullptr, model);
@@ -1946,7 +1943,7 @@ TEST(VkContentDrawTest, ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTr
         draw.commands    = commands;
         backend->executeFrame(drawingFrame(target.get(), std::move(draw)));
 
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         EXPECT_TRUE(read.ok());
         return pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
     };
@@ -1982,12 +1979,12 @@ TEST(VkContentDrawTest, ABlendedDrawFollowsTheEngineOrder)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kAlphaFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kAlphaFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
 
-    const intrusive_ptr<Material> red   = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<Material> green = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
+    const sptr<Material> red   = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<Material> green = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
 
     DrawItem first(geometry, nullptr, vn::math::Mat4d{});
     first.program              = program;
@@ -2030,7 +2027,7 @@ TEST(VkContentDrawTest, ABlendedDrawFollowsTheEngineOrder)
     frame.passes.push_back(std::move(entry));
     backend->executeFrame(frame);
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
     EXPECT_LE(std::abs(centre[0] - 127), 2) << "the destination's red did not survive the half-opacity draw";
@@ -2056,11 +2053,11 @@ TEST(VkContentDrawTest, AStateChangeIsACommandNotAPipeline)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kAlphaFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    const intrusive_ptr<Material>      green    = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kAlphaFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<Material>      green    = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
     auto* device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
@@ -2110,7 +2107,7 @@ TEST(VkContentDrawTest, AStateChangeIsACommandNotAPipeline)
         frame.passes.push_back(std::move(entry));
         backend->executeFrame(frame);
 
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         EXPECT_TRUE(read.ok());
         return pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
     };
@@ -2160,11 +2157,11 @@ TEST(VkContentDrawTest, ACubeMapIsUploadedWithEveryFaceAndSampled)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> target   = makeTarget();
-    const intrusive_ptr<Geometry>     geometry = makeTriangle();
+    const sptr<RenderTarget> target   = makeTarget();
+    const sptr<Geometry>     geometry = makeTriangle();
 
     constexpr int                             kFaceSize = 4;
-    const intrusive_ptr<vn::graphics::CubeMap> cube(new vn::graphics::CubeMap(kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb));
+    const sptr<vn::graphics::CubeMap> cube = vn::make_shared<vn::graphics::CubeMap>(kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::uint8_t                        face_colors[6][4]{
         { 255U, 0U, 0U, 255U },   // PosX: red
         { 0U, 255U, 0U, 255U },   // NegX: green
@@ -2174,19 +2171,19 @@ TEST(VkContentDrawTest, ACubeMapIsUploadedWithEveryFaceAndSampled)
         { 0U, 255U, 255U, 255U }, // NegZ: cyan
     };
     for (int face = 0; face < cube->layerCount(); ++face) {
-        auto                       image  = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(kFaceSize, kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb));
+        auto                       image  = vn::make_shared<vn::imaging::Image>(kFaceSize, kFaceSize, vn::imaging::PixelFormat::Rgba8Srgb);
         const std::span<std::byte> pixels = image->mipData(0);
         for (std::size_t texel = 0; texel < pixels.size(); ++texel) {
             pixels[texel] = static_cast<std::byte>(face_colors[face][texel % 4U]);
         }
-        cube->setLayer(face, intrusive_ptr<const vn::imaging::Image>(image));
+        cube->setLayer(face, sptr<const vn::imaging::Image>(image));
     }
 
     const auto sampledCentre = [&](const char8_t* fragment) {
-        const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+        const sptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
         material->setTexture(TextureSlot::BaseColor, cube);
 
-        const intrusive_ptr<ShaderProgram> program = makeProgramWith(fragment);
+        const sptr<ShaderProgram> program = makeProgramWith(fragment);
         DrawItem                      command(geometry, nullptr, vn::math::Mat4d{});
         command.program              = program;
         command.program_description  = program->description();
@@ -2202,7 +2199,7 @@ TEST(VkContentDrawTest, ACubeMapIsUploadedWithEveryFaceAndSampled)
         draw.commands = commands;
         backend->executeFrame(drawingFrame(target.get(), std::move(draw)));
 
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         EXPECT_TRUE(read.ok());
         return pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
     };
@@ -2230,10 +2227,10 @@ TEST(VkContentDrawTest, AShadowedFullFullscreenPassGetsTheEngineShadowBindings)
 
     // The G-buffer stand-in: one colour attachment and one drawn frame - a full-screen draw samples a target the device
     // has BUILT, and the bindings past its single attachment read the white fallback.
-    const intrusive_ptr<RenderTarget>  source      = makeTarget();
-    const intrusive_ptr<RenderTarget>  destination = makeTarget();
-    const intrusive_ptr<ShaderProgram> scene       = makeProgram();
-    const intrusive_ptr<Geometry>      geometry    = makeTriangle();
+    const sptr<RenderTarget>  source      = makeTarget();
+    const sptr<RenderTarget>  destination = makeTarget();
+    const sptr<ShaderProgram> scene       = makeProgram();
+    const sptr<Geometry>      geometry    = makeTriangle();
     {
         DrawItem command(geometry, nullptr, vn::math::Mat4d{});
         command.program             = scene;
@@ -2248,7 +2245,7 @@ TEST(VkContentDrawTest, AShadowedFullFullscreenPassGetsTheEngineShadowBindings)
         backend->executeFrame(drawingFrame(source.get(), std::move(scene_draw)));
     }
 
-    const intrusive_ptr<ShaderProgram> lit = vn::graphics::shadowedDeferredLightProgram();
+    const sptr<ShaderProgram> lit = vn::graphics::shadowedDeferredLightProgram();
     ASSERT_NE(lit, nullptr);
 
     DrawPacket fullscreen_draw;
@@ -2288,17 +2285,17 @@ TEST(VkContentDrawTest, TwoMaterialsReadingOneTextureThroughTwoSamplersAreTwoSet
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr) << "the registry hands out the vk backend this case is about";
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
 
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte> texel = image->mipData(0);
     texel[0] = std::byte{ 255U };
     texel[1] = std::byte{ 255U };
     texel[2] = std::byte{ 255U };
     texel[3] = std::byte{ 255U };
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     texture->setImage(image);
 
     vn::graphics::Sampler nearest;
@@ -2307,7 +2304,7 @@ TEST(VkContentDrawTest, TwoMaterialsReadingOneTextureThroughTwoSamplersAreTwoSet
     const vn::graphics::Sampler linear{}; // the defaults: linear minification and magnification
 
     const auto frameWith = [&](const vn::graphics::Sampler& sampler) {
-        const intrusive_ptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+        const sptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
         material->setTexture(TextureSlot::BaseColor, texture, sampler);
 
         DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -2357,7 +2354,7 @@ TEST(VkContentDrawTest, APassEntryIsOneDependencyWhateverItWrites)
     ASSERT_NE(device, nullptr);
 
     // THREE COLOUR ATTACHMENTS, no depth: the pass' entry owes one barrier per attachment.
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_dependency_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -2403,10 +2400,10 @@ TEST(VkContentDrawTest, ARepeatedStateIsNotARepeatedCommand)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
 
     // TWO IDENTICAL COMMANDS: same pipeline, same resolved state, same rectangle - the only difference between the two
     // frames below is how many times the pass draws.
@@ -2462,11 +2459,11 @@ TEST(VkContentDrawTest, TwoAlternatingPipelinesRestateNoState)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<RenderTarget>           target   = makeTarget();
-    const intrusive_ptr<Geometry>               geometry = makeTriangle();
-    const intrusive_ptr<ShaderProgram>          first    = makeProgram();
-    const intrusive_ptr<ShaderProgram>          second   = makeProgramWith(kAlphaFragment);
-    const intrusive_ptr<vn::graphics::Material> material = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>           target   = makeTarget();
+    const sptr<Geometry>               geometry = makeTriangle();
+    const sptr<ShaderProgram>          first    = makeProgram();
+    const sptr<ShaderProgram>          second   = makeProgramWith(kAlphaFragment);
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
 
     // TWO PIPELINES, ONE STATE: the commands alternate their programs and share everything else, so the only thing a
     // later command can need is a bind.
@@ -2530,8 +2527,8 @@ TEST(VkContentDrawTest, AFrameAndItsPassesAreNamedToACaptureTool)
         GTEST_SKIP() << "this session did not resolve VK_EXT_debug_utils, so it names nothing to a tool";
     }
 
-    const intrusive_ptr<RenderTarget> first  = makeTarget();
-    const intrusive_ptr<RenderTarget> second = makeTarget();
+    const sptr<RenderTarget> first  = makeTarget();
+    const sptr<RenderTarget> second = makeTarget();
 
     FrameDescription frame;
     for (RenderTarget* target : { first.get(), second.get() }) {

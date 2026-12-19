@@ -13,8 +13,7 @@
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/WindowPresentTarget.hpp>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <gtest/gtest.h>
 
@@ -32,8 +31,8 @@
 
 using namespace vn::graphics;
 using vn::graphics::detail::planCodeText;
-using vn::intrusive_ptr;
-using vn::raw_ptr;
+using vn::sptr;
+using vn::rptr;
 using vn::String;
 
 namespace
@@ -88,7 +87,7 @@ class HeadlessBackend : public RenderBackend {
 
     // Counted so a case can prove a REMOVED pass still reached the device (see the take-back cases): the release is
     // the half of a removal that a refusal used to skip in silence.
-    void releasePass(raw_ptr<const RenderPass> pass) override
+    void releasePass(rptr<const RenderPass> pass) override
     {
         ++released;
         RenderDevice::releasePass(pass);
@@ -97,7 +96,7 @@ class HeadlessBackend : public RenderBackend {
     bool                            up       = true;
     int                             frames   = 0;
     int                             released = 0;
-    raw_ptr<const FrameDescription> last     = nullptr;
+    rptr<const FrameDescription> last     = nullptr;
 };
 
 /**
@@ -153,7 +152,7 @@ class GatedBackend : public HeadlessBackend {
 };
 
 /** @brief A scene declaration with a name, a target and an order (the fields a plan diffs on). */
-PassDesc namedPass(const char8_t* name, intrusive_ptr<RenderTarget> target, int order, intrusive_ptr<Camera> camera)
+PassDesc namedPass(const char8_t* name, sptr<RenderTarget> target, int order, sptr<Camera> camera)
 {
     PassDesc desc;
     desc.name   = name;
@@ -167,9 +166,9 @@ PassDesc namedPass(const char8_t* name, intrusive_ptr<RenderTarget> target, int 
 }
 
 /** @brief A fresh colour target of one attachment. */
-intrusive_ptr<RenderTarget> colourTarget()
+sptr<RenderTarget> colourTarget()
 {
-    auto target = vn::make_intrusive<RenderTarget>();
+    auto target = vn::make_shared<RenderTarget>();
     target->setSize(64, 64);
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     return target;
@@ -210,21 +209,21 @@ String numbered(const char8_t* prefix, std::size_t index)
  */
 TEST(PlanTest, APassIsAddedWithoutAnyAddCall)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     Plan shape;
     shape.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
     shape.passes.push_back(namedPass(u8"hud", colourTarget(), 60, camera));
 
-    EXPECT_TRUE(engine->applyPlan(shape).applied()) << "a valid shape is applied and answers no problem";
+    EXPECT_TRUE(engine->applyPlan(shape, engine).applied()) << "a valid shape is applied and answers no problem";
     EXPECT_EQ(engine->passCount(), 2u);
 
-    engine->frame();
+    engine->frame(engine);
 
     // The passes RUN: the frame the engine hands the backend is what the declared shape compiled to.
     ASSERT_NE(backend->last, nullptr);
@@ -241,12 +240,12 @@ TEST(PlanTest, APassIsAddedWithoutAnyAddCall)
  */
 TEST(PlanTest, TheShapeReadBackIsTheShapeThatReproducesIt)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     Plan shape;
     shape.passes.push_back(namedPass(u8"late", colourTarget(), 20, camera));
@@ -255,14 +254,14 @@ TEST(PlanTest, TheShapeReadBackIsTheShapeThatReproducesIt)
     by_stage.order.reset();
     by_stage.stage = PassStage::Depth;
     shape.passes.push_back(by_stage);
-    ASSERT_TRUE(engine->applyPlan(shape).applied());
+    ASSERT_TRUE(engine->applyPlan(shape, engine).applied());
 
     const Plan read_back = engine->plan();
     ASSERT_EQ(read_back.passes.size(), 2u);
     EXPECT_EQ(read_back.passes[0].name, u8"early") << "the table is ordered, not declaration-ordered";
     EXPECT_EQ(read_back.passes[0].order.value_or(0), passStageOrder(PassStage::Depth));
 
-    EXPECT_TRUE(engine->applyPlan(read_back).applied());
+    EXPECT_TRUE(engine->applyPlan(read_back, engine).applied());
     EXPECT_EQ(engine->passCount(), 2u);
     EXPECT_EQ(namesOf(engine->plan())[0], u8"early");
 }
@@ -272,22 +271,22 @@ TEST(PlanTest, TheShapeReadBackIsTheShapeThatReproducesIt)
  */
 TEST(PlanTest, ARenamedPassLeavesExactlyTheDeclaredNames)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     Plan first;
     first.passes.push_back(namedPass(u8"a", colourTarget(), 0, camera));
     first.passes.push_back(namedPass(u8"b", colourTarget(), 10, camera));
-    ASSERT_TRUE(engine->applyPlan(first).applied());
+    ASSERT_TRUE(engine->applyPlan(first, engine).applied());
 
     Plan second;
     second.passes.push_back(namedPass(u8"b", colourTarget(), 10, camera));
     second.passes.push_back(namedPass(u8"c", colourTarget(), 20, camera));
-    EXPECT_TRUE(engine->applyPlan(second).applied());
+    EXPECT_TRUE(engine->applyPlan(second, engine).applied());
 
     const std::vector<String> names = namesOf(engine->plan());
     ASSERT_EQ(names.size(), 2u);
@@ -304,12 +303,12 @@ TEST(PlanTest, ARenamedPassLeavesExactlyTheDeclaredNames)
  */
 TEST(PlanTest, AScopedReplaceDropsTheRowsItNoLongerStatesAndOnlyThose)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     int mine   = 0; // stands in for a chain / a view
     int theirs = 0; // stands in for another contributor on the same engine
@@ -317,23 +316,23 @@ TEST(PlanTest, AScopedReplaceDropsTheRowsItNoLongerStatesAndOnlyThose)
     Plan first;
     first.passes.push_back(namedPass(u8"a", colourTarget(), 0, camera));
     first.passes.push_back(namedPass(u8"b", colourTarget(), 10, camera));
-    ASSERT_TRUE(engine->applyPlan(first, &mine, PlanScope::Replace).applied());
+    ASSERT_TRUE(engine->applyPlan(first, &mine, PlanScope::Replace, engine).applied());
 
     Plan sibling;
     sibling.passes.push_back(namedPass(u8"host", colourTarget(), 20, camera));
-    ASSERT_TRUE(engine->applyPlan(sibling, &theirs, PlanScope::Merge).applied());
+    ASSERT_TRUE(engine->applyPlan(sibling, &theirs, PlanScope::Merge, engine).applied());
 
-    const raw_ptr<RenderPass> a_before = engine->pass(u8"a");
+    const sptr<RenderPass> a_before = engine->pass(u8"a");
     ASSERT_NE(a_before, nullptr);
 
     // A MERGE that omits "b" is an upsert: the row belongs to "not mine", so it stays.
     Plan fewer;
     fewer.passes.push_back(namedPass(u8"a", colourTarget(), 0, camera));
-    ASSERT_TRUE(engine->applyPlan(fewer, &mine, PlanScope::Merge).applied());
+    ASSERT_TRUE(engine->applyPlan(fewer, &mine, PlanScope::Merge, engine).applied());
     EXPECT_NE(engine->pass(u8"b"), nullptr) << "a scoped MERGE never speaks for the rows it does not name";
 
     // THE REPLACE: this scope's rows become the plan's rows.
-    ASSERT_TRUE(engine->applyPlan(fewer, &mine, PlanScope::Replace).applied());
+    ASSERT_TRUE(engine->applyPlan(fewer, &mine, PlanScope::Replace, engine).applied());
     EXPECT_EQ(engine->pass(u8"b"), nullptr) << "a row the new shape no longer states leaves the frame";
     EXPECT_EQ(engine->pass(u8"a"), a_before) << "the row it keeps is the same node (the backend state keyed by it survives)";
     EXPECT_NE(engine->pass(u8"host"), nullptr) << "another contributor's row is not this scope's to remove";
@@ -347,25 +346,25 @@ TEST(PlanTest, AScopedReplaceDropsTheRowsItNoLongerStatesAndOnlyThose)
  */
 TEST(PlanTest, AChangedTargetUpdatesTheSameNodeInPlace)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
     auto first  = colourTarget();
     auto second = colourTarget();
 
     Plan initial;
     initial.passes.push_back(namedPass(u8"main", first, 0, camera));
-    ASSERT_TRUE(engine->applyPlan(initial).applied());
+    ASSERT_TRUE(engine->applyPlan(initial, engine).applied());
 
-    const raw_ptr<const RenderPass> before = engine->frameTable().passes.at(0).pass;
+    const rptr<const RenderPass> before = engine->frameTable().passes.at(0).pass;
     ASSERT_NE(before, nullptr);
 
     Plan restated;
     restated.passes.push_back(namedPass(u8"main", second, 0, camera));
-    EXPECT_TRUE(engine->applyPlan(restated).applied());
+    EXPECT_TRUE(engine->applyPlan(restated, engine).applied());
 
     const FrameTable after = engine->frameTable();
     ASSERT_EQ(after.passes.size(), 1u);
@@ -453,9 +452,9 @@ TEST(PlanTest, ACycleIsRefusedWithItsCodeAndFeedbackIsNotACycle)
  */
 TEST(PlanTest, TheDescriptionSpellsEveryDeclaredInput)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(u8"composite");
-    auto image = intrusive_ptr<ImageRef>(new ImageRef(u8"albedo"));
+    auto image = vn::make_shared<ImageRef>(u8"albedo");
     image->bind(target, 1);
 
     PassDesc pass;
@@ -486,21 +485,21 @@ TEST(PlanTest, TooManyPassesIsRefusedWithItsCode)
  */
 TEST(PlanTest, ARefusedPlanLeavesTheShapeUntouched)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     Plan good;
     good.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
-    ASSERT_TRUE(engine->applyPlan(good).applied());
+    ASSERT_TRUE(engine->applyPlan(good, engine).applied());
 
     Plan bad;
     bad.passes.push_back(namedPass(u8"hud", colourTarget(), 60, camera));
     bad.passes.push_back(namedPass(u8"hud", colourTarget(), 70, camera));
-    EXPECT_TRUE(engine->applyPlan(bad).invalid()) << "two rows with one name is a shape defect";
+    EXPECT_TRUE(engine->applyPlan(bad, engine).invalid()) << "two rows with one name is a shape defect";
 
     const std::vector<String> names = namesOf(engine->plan());
     ASSERT_EQ(names.size(), 1u) << "the half-applied shape would be a shape nobody declared";
@@ -516,14 +515,14 @@ TEST(PlanTest, ARefusedPlanLeavesTheShapeUntouched)
  */
 TEST(PlanTest, AnUnnamedPassIsNotRoundTrippable)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
     PassDesc unnamed;
-    unnamed.camera                          = vn::make_intrusive<Camera>();
-    const PlanResult result                 = engine->applyPlan(Plan{ { unnamed } });
+    unnamed.camera                          = vn::make_shared<Camera>();
+    const PlanResult result                 = engine->applyPlan(Plan{ { unnamed } }, engine);
     ASSERT_TRUE(result.invalid()) << "a shape that cannot be diffed is refused, not guessed at";
     ASSERT_FALSE(result.problems.empty());
     EXPECT_EQ(result.problems.front().code, PlanProblemCode::EmptyPassName);
@@ -531,7 +530,7 @@ TEST(PlanTest, AnUnnamedPassIsNotRoundTrippable)
 
     // A named restatement of the same declaration is the expressible shape.
     unnamed.name = u8"named";
-    EXPECT_TRUE(engine->applyPlan(Plan{ { unnamed } }).applied());
+    EXPECT_TRUE(engine->applyPlan(Plan{ { unnamed } }, engine).applied());
     EXPECT_EQ(engine->passCount(), 1u);
     ASSERT_EQ(engine->plan().passes.size(), 1u);
     EXPECT_EQ(engine->plan().passes.front().name, u8"named");
@@ -547,20 +546,20 @@ TEST(PlanTest, AnUnnamedPassIsNotRoundTrippable)
  */
 TEST(PlanTest, AFieldTheKindDoesNotReadIsRefused)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto engine = vn::make_shared<RenderEngine>();
 
     // `content` is NOT one of them: a full-screen pass reads it for the scene's LIGHT SET (see FullscreenPass::describe),
     // so a composite pass naming its scene is the ordinary deferred recipe.
     PassDesc fullscreen_with_content;
     fullscreen_with_content.name    = u8"composite";
     fullscreen_with_content.kind    = DrawKind::Fullscreen;
-    fullscreen_with_content.camera  = vn::make_intrusive<Camera>();
-    fullscreen_with_content.content = vn::make_intrusive<Scene>();
+    fullscreen_with_content.camera  = vn::make_shared<Camera>();
+    fullscreen_with_content.content = vn::make_shared<Scene>();
 
     // What the kind really never reads: a layer mask that would select content the full-screen execution never walks.
     PassDesc fullscreen_with_mask = fullscreen_with_content;
     fullscreen_with_mask.layer_mask = 1U;
-    PlanResult result               = engine->applyPlan(Plan{ { fullscreen_with_mask } });
+    PlanResult result               = engine->applyPlan(Plan{ { fullscreen_with_mask } }, engine);
     ASSERT_TRUE(result.invalid()) << "a layer mask selects content, and the full-screen execution walks none";
     EXPECT_EQ(result.problems.front().code, PlanProblemCode::FieldUnusedByKind);
     EXPECT_EQ(engine->passCount(), 0u) << "a refused plan applies nothing";
@@ -570,25 +569,25 @@ TEST(PlanTest, AFieldTheKindDoesNotReadIsRefused)
     // so the full-screen pipeline would be compiled for a topology its three vertices never form.
     PassDesc fullscreen_with_topology = fullscreen_with_content;
     fullscreen_with_topology.state.topology = Topology::Points;
-    result                                  = engine->applyPlan(Plan{ { fullscreen_with_topology } });
+    result                                  = engine->applyPlan(Plan{ { fullscreen_with_topology } }, engine);
     ASSERT_TRUE(result.invalid()) << "a full-screen pass assembles no commands for a topology override to select";
     EXPECT_EQ(result.problems.front().code, PlanProblemCode::FieldUnusedByKind);
 
     // ...and on the kind that reads it, the same declaration is the expressible shape.
     PassDesc scene_with_topology;
     scene_with_topology.name           = u8"points";
-    scene_with_topology.camera         = vn::make_intrusive<Camera>();
+    scene_with_topology.camera         = vn::make_shared<Camera>();
     scene_with_topology.state.topology = Topology::Points;
-    EXPECT_TRUE(engine->applyPlan(Plan{ { scene_with_topology } }).applied())
+    EXPECT_TRUE(engine->applyPlan(Plan{ { scene_with_topology } }, engine).applied())
         << "a Scene pass draws the content a topology override reinterprets";
 
     // The program is ONE field with two readings by kind (PassDesc::program): a Scene pass states the program that
     // overrides every command's own, so it is an ordinary declaration - not a field only the other kind reads.
     PassDesc scene_with_program;
     scene_with_program.name    = u8"main";
-    scene_with_program.camera  = vn::make_intrusive<Camera>();
-    scene_with_program.program = vn::make_intrusive<ShaderProgram>();
-    EXPECT_TRUE(engine->applyPlan(Plan{ { scene_with_program } }).applied())
+    scene_with_program.camera  = vn::make_shared<Camera>();
+    scene_with_program.program = vn::make_shared<ShaderProgram>();
+    EXPECT_TRUE(engine->applyPlan(Plan{ { scene_with_program } }, engine).applied())
         << "a Scene pass shades its content through the program it names";
 }
 
@@ -615,25 +614,25 @@ TEST(PlanTest, TheCodeSpellingsAreStable)
  */
 TEST(PlanTest, ABusyEngineRefusesThePlanInsteadOfBlamingItsShape)
 {
-    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     Plan initial;
     initial.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
-    ASSERT_TRUE(engine->applyPlan(initial).applied());
+    ASSERT_TRUE(engine->applyPlan(initial, engine).applied());
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered();
 
     Plan next;
     next.passes.push_back(namedPass(u8"hud", colourTarget(), 60, camera));
-    const PlanResult refused = engine->applyPlan(next);
+    const PlanResult refused = engine->applyPlan(next, engine);
     EXPECT_TRUE(refused.refused());
     EXPECT_EQ(refused.refusal, PlanRefusal::Busy);
     EXPECT_TRUE(refused.problems.empty()) << "busy is not a shape defect";
@@ -642,11 +641,11 @@ TEST(PlanTest, ABusyEngineRefusesThePlanInsteadOfBlamingItsShape)
 
     backend->release();
     ASSERT_TRUE(engine->waitForFrame());
-    EXPECT_TRUE(engine->applyPlan(next).applied()) << "the same plan is applicable between frames";
+    EXPECT_TRUE(engine->applyPlan(next, engine).applied()) << "the same plan is applicable between frames";
     EXPECT_EQ(engine->passCount(), 1u) << "the whole-session form replaced main with hud";
     EXPECT_NE(engine->pass(String(u8"hud")), nullptr);
 
-    engine->setFrameThreading(FrameThreading::Inline);
+    engine->setFrameThreading(FrameThreading::Inline, engine);
 }
 
 /*
@@ -658,19 +657,19 @@ TEST(PlanTest, ABusyEngineRefusesThePlanInsteadOfBlamingItsShape)
  */
 TEST(PlanTest, AChainCommitInsideAFrameAnswersBusyInsteadOfBareFalse)
 {
-    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
-    auto chain  = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    auto camera = vn::make_shared<Camera>();
+    auto chain  = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
     ASSERT_TRUE(chain->addPass(namedPass(u8"main", colourTarget(), 0, camera), String(u8"main_role")));
     ASSERT_TRUE(chain->apply().applied());
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered();
 
     const ChainOutcome busy = chain->setPassEnabled(String(u8"main_role"), false);
@@ -681,7 +680,7 @@ TEST(PlanTest, AChainCommitInsideAFrameAnswersBusyInsteadOfBareFalse)
     backend->release();
     ASSERT_TRUE(engine->waitForFrame());
     EXPECT_TRUE(chain->setPassEnabled(String(u8"main_role"), false).applied()) << "the same commit works between frames";
-    engine->setFrameThreading(FrameThreading::Inline);
+    engine->setFrameThreading(FrameThreading::Inline, engine);
 }
 
 /*
@@ -689,7 +688,7 @@ TEST(PlanTest, AChainCommitInsideAFrameAnswersBusyInsteadOfBareFalse)
  */
 TEST(PlanTest, TheDescriptionNamesEveryFactADiffTurnsOn)
 {
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     Plan shape;
     shape.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
@@ -712,10 +711,10 @@ TEST(PlanTest, TheDescriptionNamesEveryFactADiffTurnsOn)
  */
 TEST(PlanTest, ATransientTargetWithNoIdentityIsRefused)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(u8"gbuffer");
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
-    auto image = intrusive_ptr<ImageRef>(new ImageRef(u8"gbuffer.color"));
+    auto image = vn::make_shared<ImageRef>(u8"gbuffer.color");
     image->bind(target, 0);
 
     PassDesc pass;
@@ -745,7 +744,7 @@ TEST(PlanTest, ATransientTargetWithNoIdentityIsRefused)
  */
 TEST(PlanTest, AnExplicitTargetThatNamesNothingIsRefused)
 {
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     PassDesc pass;
     pass.name    = u8"empty_explicit";
@@ -773,12 +772,12 @@ TEST(PlanTest, AnExplicitTargetThatNamesNothingIsRefused)
  */
 TEST(PlanTest, ThePlanReadsBackTheFormEachPassWasDeclaredWith)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera   = vn::make_intrusive<Camera>();
+    auto camera   = vn::make_shared<Camera>();
     auto explicit_target = colourTarget();
 
     Plan shape;
@@ -804,7 +803,7 @@ TEST(PlanTest, ThePlanReadsBackTheFormEachPassWasDeclaredWith)
         shape.passes.push_back(transient_pass);
     }
 
-    ASSERT_TRUE(engine->applyPlan(shape).applied());
+    ASSERT_TRUE(engine->applyPlan(shape, engine).applied());
 
     // The read-back is the ENGINE's order, so each row is found by its name rather than by its declaration index.
     const auto expect_forms = [&explicit_target](const Plan& read_back, const char* when) {
@@ -838,7 +837,7 @@ TEST(PlanTest, ThePlanReadsBackTheFormEachPassWasDeclaredWith)
 
     expect_forms(engine->plan(), "after the first statement");
     // The read-back re-applied is the same shape: no form moved, so the diff is empty and the nodes survive.
-    ASSERT_TRUE(engine->applyPlan(engine->plan()).applied());
+    ASSERT_TRUE(engine->applyPlan(engine->plan(), engine).applied());
     expect_forms(engine->plan(), "after re-stating the read-back");
     EXPECT_EQ(engine->passCount(), 3u);
 }
@@ -853,14 +852,14 @@ TEST(PlanTest, ThePlanReadsBackTheFormEachPassWasDeclaredWith)
  */
 TEST(PlanTest, OneTransientIdentityIsOneTargetAndTwoShapesAreRefused)
 {
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     TransientShape rgba8;
     rgba8.colors = { RenderTarget::ColorFormat::RGBA8 };
 
     PassDesc first;
     first.name    = u8"first";
-    first.camera  = camera.get();
+    first.camera  = camera;
     first.content = vn::test::emptySceneForTest();
     first.target  = Target::transient(u8"temp", rgba8);
 
@@ -907,19 +906,19 @@ TEST(PlanTest, OneTransientIdentityIsOneTargetAndTwoShapesAreRefused)
  */
 TEST(PlanTest, AFrameRefusesAPlanFromInsideItsOwnCompile)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera      = vn::make_intrusive<Camera>();
+    auto camera      = vn::make_shared<Camera>();
     // NEVER PUBLISHED, so this frame's compile reports it - from inside itself, which is the hook this case needs.
-    auto unpublished = vn::make_intrusive<Scene>();
+    auto unpublished = vn::make_shared<Scene>();
 
     Plan shape;
     shape.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
-    ASSERT_TRUE(engine->applyPlan(shape).applied());
-    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), unpublished).bound());
+    ASSERT_TRUE(engine->applyPlan(shape, engine).applied());
+    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), unpublished, engine).bound());
 
     PlanResult from_inside;
     bool       asked = false;
@@ -929,17 +928,17 @@ TEST(PlanTest, AFrameRefusesAPlanFromInsideItsOwnCompile)
         }
         asked       = true;
         // THE WORST THING A HOST COULD DO HERE: replace the whole session shape while it is being compiled.
-        from_inside = engine->applyPlan(Plan{});
+        from_inside = engine->applyPlan(Plan{}, engine);
     });
 
-    const FrameCallOutcome outcome = engine->frame();
+    const FrameCallOutcome outcome = engine->frame(engine);
     EXPECT_TRUE(outcome.ran()) << "inline, the frame is answered before frame() returns";
     ASSERT_TRUE(asked) << "the case rests on the compile reporting from inside its own build";
     EXPECT_TRUE(from_inside.refused()) << "a plan was APPLIED to the table the compile was walking";
     EXPECT_EQ(from_inside.refusal, PlanRefusal::Busy);
     EXPECT_EQ(engine->passCount(), 1U) << "the shape the frame was built from is still the shape it has";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 1U) << "one report for the episode";
-    EXPECT_TRUE(engine->applyPlan(Plan{}).applied()) << "and the same plan applies between frames";
+    EXPECT_TRUE(engine->applyPlan(Plan{}, engine).applied()) << "and the same plan applies between frames";
 }
 
 /*
@@ -952,20 +951,20 @@ TEST(PlanTest, AFrameRefusesAPlanFromInsideItsOwnCompile)
  */
 TEST(PlanTest, AFrameRefusesAContentBindFromInsideItsOwnCompile)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera      = vn::make_intrusive<Camera>();
+    auto camera      = vn::make_shared<Camera>();
     // NEVER PUBLISHED, so this frame's compile reports it - from inside itself, which is the hook this case needs.
-    auto bound       = vn::make_intrusive<Scene>();
-    auto replacement = vn::make_intrusive<Scene>();
+    auto bound       = vn::make_shared<Scene>();
+    auto replacement = vn::make_shared<Scene>();
 
     Plan shape;
     shape.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
-    ASSERT_TRUE(engine->applyPlan(shape).applied());
-    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), bound).bound());
+    ASSERT_TRUE(engine->applyPlan(shape, engine).applied());
+    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), bound, engine).bound());
 
     ContentBindOutcome from_inside;
     bool              asked = false;
@@ -974,17 +973,17 @@ TEST(PlanTest, AFrameRefusesAContentBindFromInsideItsOwnCompile)
             return; // the refusal's own report arrives through the same sink
         }
         asked       = true;
-        from_inside = engine->bindPassContent(engine->pass(u8"main"), replacement);
+        from_inside = engine->bindPassContent(engine->pass(u8"main"), replacement, engine);
     });
 
-    const FrameCallOutcome outcome = engine->frame();
+    const FrameCallOutcome outcome = engine->frame(engine);
     EXPECT_TRUE(outcome.ran()) << "inline, the frame is answered before frame() returns";
     ASSERT_TRUE(asked) << "the case rests on the compile reporting from inside its own build";
     EXPECT_TRUE(from_inside.refused()) << "the declaration a compile was walking was rewritten under it";
     EXPECT_EQ(engine->contentOf(engine->pass(u8"main")), bound.get()) << "the frame kept the declaration it was built from";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 1U) << "one report for the episode";
 
-    EXPECT_TRUE(engine->bindPassContent(engine->pass(u8"main"), replacement).bound()) << "and the same bind works between frames";
+    EXPECT_TRUE(engine->bindPassContent(engine->pass(u8"main"), replacement, engine).bound()) << "and the same bind works between frames";
     EXPECT_EQ(engine->contentOf(engine->pass(u8"main")), replacement.get());
 }
 
@@ -997,12 +996,12 @@ TEST(PlanTest, AFrameRefusesAContentBindFromInsideItsOwnCompile)
  */
 TEST(PlanTest, TwoPassesPublishingOneNameAreReportedAndTheLastOneServesIt)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -1014,9 +1013,9 @@ TEST(PlanTest, TwoPassesPublishingOneNameAreReportedAndTheLastOneServesIt)
     writer_b.output = Output::nameOnly(u8"SceneColor");
     shape.passes.push_back(std::move(writer_a));
     shape.passes.push_back(std::move(writer_b));
-    ASSERT_TRUE(engine->applyPlan(shape).applied());
+    ASSERT_TRUE(engine->applyPlan(shape, engine).applied());
 
-    engine->frame();
+    engine->frame(engine);
 
     bool collision = false;
     for (const RenderDiagnostic& diagnostic : reported) {
@@ -1041,26 +1040,24 @@ TEST(PlanTest, TwoPassesPublishingOneNameAreReportedAndTheLastOneServesIt)
  */
 TEST(PlanTest, APassThatAnnouncesNothingDoesNotFillItsTarget)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     // The declared "writer": a camera and the target, and no content - so it issues nothing at all.
-    PassDesc silent = namedPass(u8"silent", colourTarget(), -1, camera);
-    // `Target::target()` is BORROWED (see its note), so the test takes its own share: the reader outlives the
-    // declaration's own handle on it.
-    auto orphan = intrusive_ptr<RenderTarget>(silent.target.target());
+    auto target = colourTarget(); // the test's share: the reader outlives the declaration's own handle on it
+    PassDesc silent = namedPass(u8"silent", target, -1, camera);
     silent.content  = nullptr;
     // The reader samples that target.
     PassDesc reader = namedPass(u8"reader", colourTarget(), 10, camera);
-    reader.inputs   = { ImageInput::byTarget(orphan) };
-    ASSERT_NE(vn::test::applyPassForTest(*engine, std::move(silent)), nullptr);
-    ASSERT_NE(vn::test::applyPassForTest(*engine, std::move(reader)), nullptr);
+    reader.inputs   = { ImageInput::byTarget(target) };
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(silent)), nullptr);
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(reader)), nullptr);
 
-    engine->frame();
+    engine->frame(engine);
 
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), 1u)
         << "nobody fills the target, so the reader is told once";
@@ -1070,11 +1067,11 @@ TEST(PlanTest, APassThatAnnouncesNothingDoesNotFillItsTarget)
     EXPECT_FALSE(frame.passes[1].inputs[0].isProduced()) << "the producer never wrote it, so the input resolved to nothing";
 
     // The same declaration PLUS content: now it draws, and the wire is served.
-    const auto filled = vn::test::updatePassForTest(*engine, engine->pass(u8"silent"), [](PassDesc& stated) {
+    const auto filled = vn::test::updatePassForTest(engine, engine->pass(u8"silent"), [](PassDesc& stated) {
         stated.content = vn::test::emptySceneForTest();
     });
     ASSERT_NE(filled, nullptr);
-    engine->frame();
+    engine->frame(engine);
 
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), 1u) << "one more frame, nothing more to say";
     const FrameDescription& served = engine->frameDescription();
@@ -1094,20 +1091,20 @@ TEST(PlanTest, APassThatAnnouncesNothingDoesNotFillItsTarget)
  */
 TEST(PlanTest, ATakeBackAskedInsideAFrameLandsOnTheNextFrame)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
     // NEVER PUBLISHED, so this frame's compile reports it - and the sink below runs INSIDE that compile.
-    auto scene  = vn::make_intrusive<Scene>();
+    auto scene  = vn::make_shared<Scene>();
 
     int  scope = 0; // stands in for the owner a chain / a view passes as "my rows"
     Plan shape;
     shape.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
-    ASSERT_TRUE(engine->applyPlan(shape, &scope).applied());
-    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), scene).bound());
+    ASSERT_TRUE(engine->applyPlan(shape, &scope, PlanScope::Merge, engine).applied());
+    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), scene, engine).bound());
     ASSERT_EQ(engine->passCount(), 1U);
 
     std::size_t after_ask = 0;
@@ -1117,18 +1114,18 @@ TEST(PlanTest, ATakeBackAskedInsideAFrameLandsOnTheNextFrame)
             return; // later reports of the same frame are not this case's business
         }
         asked = true;
-        engine->passes().clearOwnedBy(&scope);
+        engine->passes(engine).clearOwnedBy(&scope);
         after_ask = engine->passCount();
     });
 
-    const FrameCallOutcome outcome = engine->frame();
+    const FrameCallOutcome outcome = engine->frame(engine);
     EXPECT_TRUE(outcome.ran()) << "inline, the frame is answered before frame() returns";
     ASSERT_TRUE(asked) << "the case rests on the compile reporting from inside its own build";
     EXPECT_EQ(after_ask, 1U) << "the take-back waits: it mutates nothing a compile is walking";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 0U)
         << "an accepted take-back is not the 'wait for the frame' refusal";
 
-    engine->frame(); // the head of this frame is where the waiting rows leave
+    engine->frame(engine); // the head of this frame is where the waiting rows leave
     EXPECT_EQ(engine->passCount(), 0U);
     EXPECT_EQ(engine->pass(u8"main"), nullptr);
     EXPECT_EQ(backend->released, 1) << "the deferral still runs removePass' backend release";
@@ -1143,20 +1140,20 @@ TEST(PlanTest, ATakeBackAskedInsideAFrameLandsOnTheNextFrame)
  */
 TEST(PlanTest, ATakeBackThatWaitedLeavesRowsRegisteredAfterTheAskAlone)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
-    auto scene  = vn::make_intrusive<Scene>();
+    auto camera = vn::make_shared<Camera>();
+    auto scene  = vn::make_shared<Scene>();
 
     int  scope = 0;
     Plan first;
     first.passes.push_back(namedPass(u8"left", colourTarget(), 0, camera));
     first.passes.push_back(namedPass(u8"right", colourTarget(), 10, camera));
-    ASSERT_TRUE(engine->applyPlan(first, &scope).applied());
-    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"left"), scene).bound());
+    ASSERT_TRUE(engine->applyPlan(first, &scope, PlanScope::Merge, engine).applied());
+    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"left"), scene, engine).bound());
 
     bool        asked = false;
     std::size_t seen  = 0;
@@ -1165,25 +1162,25 @@ TEST(PlanTest, ATakeBackThatWaitedLeavesRowsRegisteredAfterTheAskAlone)
             return;
         }
         asked = true;
-        engine->passes().clearOwnedBy(&scope);
+        engine->passes(engine).clearOwnedBy(&scope);
         seen = engine->passCount();
     });
-    engine->frame();
+    engine->frame(engine);
     ASSERT_TRUE(asked);
     ASSERT_EQ(seen, 2U) << "both rows wait";
 
     // THE ADDRESS IS REUSED: a host that destroys a view and builds the next one may land on the same memory.
     Plan second;
     second.passes.push_back(namedPass(u8"fresh", colourTarget(), 20, camera));
-    ASSERT_TRUE(engine->applyPlan(second, &scope).applied());
+    ASSERT_TRUE(engine->applyPlan(second, &scope, PlanScope::Merge, engine).applied());
 
-    engine->frame(); // the head drains what the first owner asked for, and only that
+    engine->frame(engine); // the head drains what the first owner asked for, and only that
     EXPECT_EQ(engine->pass(u8"left"), nullptr);
     EXPECT_EQ(engine->pass(u8"right"), nullptr);
     EXPECT_NE(engine->pass(u8"fresh"), nullptr) << "a row registered after the ask is the second object's";
     EXPECT_EQ(engine->passCount(), 1U);
 
-    engine->passes().clearOwnedBy(&scope); // between frames the same call is immediate
+    engine->passes(engine).clearOwnedBy(&scope); // between frames the same call is immediate
     EXPECT_EQ(engine->passCount(), 0U);
 }
 
@@ -1195,19 +1192,19 @@ TEST(PlanTest, ATakeBackThatWaitedLeavesRowsRegisteredAfterTheAskAlone)
  */
 TEST(PlanTest, ATakeBackStillWaitingWhenTheEngineStopsIsApplied)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
-    auto scene  = vn::make_intrusive<Scene>();
+    auto camera = vn::make_shared<Camera>();
+    auto scene  = vn::make_shared<Scene>();
 
     int  scope = 0;
     Plan shape;
     shape.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
-    ASSERT_TRUE(engine->applyPlan(shape, &scope).applied());
-    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), scene).bound());
+    ASSERT_TRUE(engine->applyPlan(shape, &scope, PlanScope::Merge, engine).applied());
+    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), scene, engine).bound());
 
     bool asked = false;
     engine->setDiagnosticSink([&](const RenderDiagnostic&) {
@@ -1215,13 +1212,13 @@ TEST(PlanTest, ATakeBackStillWaitingWhenTheEngineStopsIsApplied)
             return;
         }
         asked = true;
-        engine->passes().clearOwnedBy(&scope);
+        engine->passes(engine).clearOwnedBy(&scope);
     });
-    engine->frame();
+    engine->frame(engine);
     ASSERT_TRUE(asked);
     ASSERT_EQ(engine->passCount(), 1U) << "still waiting for a frame head";
 
-    engine->shutdown();
+    engine->shutdown(engine);
     EXPECT_EQ(engine->passCount(), 0U) << "a take-back never outlives the engine that held it";
     EXPECT_EQ(backend->released, 1);
 }
@@ -1236,34 +1233,34 @@ TEST(PlanTest, ATakeBackStillWaitingWhenTheEngineStopsIsApplied)
  */
 TEST(PlanTest, ATakeBackWhileAFrameIsAnsweredWaitsForTheNextHead)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<GatedBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
     int  scope = 0;
     Plan shape;
     shape.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
-    ASSERT_TRUE(engine->applyPlan(shape, &scope).applied());
+    ASSERT_TRUE(engine->applyPlan(shape, &scope, PlanScope::Merge, engine).applied());
     ASSERT_EQ(engine->passCount(), 1U);
 
     // THE ENGINE HALF IS HELD INSIDE THE DEVICE CALL: `recording()` is true for the whole time it answers.
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered();
 
     // The host's destructor, mid-answer: it cannot wait and cannot retry, so this is the call that used to be dropped.
-    engine->passes().clearOwnedBy(&scope);
+    engine->passes(engine).clearOwnedBy(&scope);
     EXPECT_EQ(engine->passCount(), 1U) << "the frame being answered keeps the shape it compiled";
 
     backend->release();
     ASSERT_TRUE(engine->waitForFrame(std::chrono::milliseconds(2000)));
     EXPECT_EQ(engine->passCount(), 1U) << "still waiting: the next frame head is where a take-back lands";
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->passCount(), 0U);
     EXPECT_EQ(backend->released, 1) << "the deferred take-back still reached the device";
 }
@@ -1277,18 +1274,18 @@ TEST(PlanTest, ATakeBackWhileAFrameIsAnsweredWaitsForTheNextHead)
  */
 TEST(PlanTest, APrepareRefusesAPlanFromInsideItsOwnCompile)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera      = vn::make_intrusive<Camera>();
-    auto unpublished = vn::make_intrusive<Scene>();
+    auto camera      = vn::make_shared<Camera>();
+    auto unpublished = vn::make_shared<Scene>();
 
     Plan shape;
     shape.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
-    ASSERT_TRUE(engine->applyPlan(shape).applied());
-    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), unpublished).bound());
+    ASSERT_TRUE(engine->applyPlan(shape, engine).applied());
+    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), unpublished, engine).bound());
 
     PlanResult from_inside;
     bool       asked = false;
@@ -1297,10 +1294,10 @@ TEST(PlanTest, APrepareRefusesAPlanFromInsideItsOwnCompile)
             return;
         }
         asked       = true;
-        from_inside = engine->applyPlan(Plan{});
+        from_inside = engine->applyPlan(Plan{}, engine);
     });
 
-    const PrepareReport report = engine->prepare();
+    const PrepareReport report = engine->prepare(engine);
     EXPECT_NE(report.outcome, PrepareReport::Outcome::NotReady) << "the engine was ready to prepare";
     ASSERT_TRUE(asked) << "prepare() compiles, so it reports like a frame does";
     EXPECT_TRUE(from_inside.refused());
@@ -1319,18 +1316,18 @@ TEST(PlanTest, APrepareRefusesAPlanFromInsideItsOwnCompile)
  */
 TEST(PlanTest, APlanFromAnotherThreadIsRefusedWhileThisOneCompiles)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera      = vn::make_intrusive<Camera>();
-    auto unpublished = vn::make_intrusive<Scene>();
+    auto camera      = vn::make_shared<Camera>();
+    auto unpublished = vn::make_shared<Scene>();
 
     Plan shape;
     shape.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
-    ASSERT_TRUE(engine->applyPlan(shape).applied());
-    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), unpublished).bound());
+    ASSERT_TRUE(engine->applyPlan(shape, engine).applied());
+    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), unpublished, engine).bound());
 
     std::mutex              gate;
     std::condition_variable changed;
@@ -1347,14 +1344,14 @@ TEST(PlanTest, APlanFromAnotherThreadIsRefusedWhileThisOneCompiles)
     });
 
     FrameCallOutcome outcome;
-    std::thread      driver([&] { outcome = engine->frame(); });
+    std::thread      driver([&] { outcome = engine->frame(engine); });
     {
         std::unique_lock<std::mutex> lock(gate);
         changed.wait(lock, [&] { return inside; });
     }
 
     // THE OTHER THREAD, WHILE THE COMPILE IS STOPPED INSIDE ITSELF.
-    const PlanResult while_building = engine->applyPlan(Plan{});
+    const PlanResult while_building = engine->applyPlan(Plan{}, engine);
     EXPECT_TRUE(while_building.refused()) << "a plan landed inside another thread's compile";
     EXPECT_EQ(while_building.refusal, PlanRefusal::Busy);
     EXPECT_EQ(engine->passCount(), 1U);
@@ -1368,5 +1365,5 @@ TEST(PlanTest, APlanFromAnotherThreadIsRefusedWhileThisOneCompiles)
 
     EXPECT_TRUE(outcome.ran());
     EXPECT_EQ(engine->passCount(), 1U) << "the frame kept the shape it was built from";
-    EXPECT_TRUE(engine->applyPlan(Plan{}).applied()) << "the same plan applies once the frame is answered";
+    EXPECT_TRUE(engine->applyPlan(Plan{}, engine).applied()) << "the same plan applies once the frame is answered";
 }

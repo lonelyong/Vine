@@ -191,10 +191,10 @@ void SceneObjectTreePanel::addObjectRow(QTreeWidgetItem* parent, const SceneSour
 }
 
 void SceneObjectTreePanel::addChainRows(QTreeWidgetItem* parent,
-                                        vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
+                                        vn::rptr<const vn::robotics::workcell::SceneObject> object,
                                         const vn::robotics::workcell::Device& device)
 {
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
+    const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device.links();
     std::vector<QTreeWidgetItem*> link_rows(links.size(), nullptr);
     for (const kit::ChainLink& node : kit::deviceChain(device)) {
         if (node.link_index >= links.size() || links[node.link_index] == nullptr) {
@@ -215,7 +215,7 @@ void SceneObjectTreePanel::addChainRows(QTreeWidgetItem* parent,
 }
 
 QTreeWidgetItem* SceneObjectTreePanel::addRow(QTreeWidgetItem* parent, const QString& text, const QString& kind,
-                                              vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
+                                              vn::rptr<const vn::robotics::workcell::SceneObject> object,
                                               std::uint32_t link, bool checkable, bool checked)
 {
     auto* item = parent != nullptr ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(tree_);

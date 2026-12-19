@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
@@ -9,7 +9,7 @@
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/math/Isometry3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
 #include "FramedObject.hpp"
@@ -74,7 +74,7 @@ class VN_ROBOTICS_CORE_API SceneObject : public FramedObject {
      *
      * @return The frames.
      */
-    const std::vector<raw_ptr<kinematics::Frame>>& frames() const
+    const std::vector<rptr<kinematics::Frame>>& frames() const
     {
         return frames_;
     }
@@ -84,7 +84,7 @@ class VN_ROBOTICS_CORE_API SceneObject : public FramedObject {
      *
      * @return The owning workcell, or null when the object is not in one.
      */
-    raw_ptr<Workcell> workcell() const
+    rptr<Workcell> workcell() const
     {
         return workcell_;
     }
@@ -99,14 +99,14 @@ class VN_ROBOTICS_CORE_API SceneObject : public FramedObject {
      *
      * @return The parent object, or null.
      */
-    raw_ptr<SceneObject> parentObject() const;
+    rptr<SceneObject> parentObject() const;
 
     /**
      * @brief Returns the objects directly mounted on this object.
      *
      * @return The child objects.
      */
-    std::vector<raw_ptr<SceneObject>> childObjects() const;
+    std::vector<rptr<SceneObject>> childObjects() const;
 
     /**
      * @brief Checks whether this object is a direct child of the given object.
@@ -114,7 +114,7 @@ class VN_ROBOTICS_CORE_API SceneObject : public FramedObject {
      * @param parent The candidate parent object.
      * @return true when the given object is the direct parent.
      */
-    bool isChildOf(raw_ptr<const SceneObject> parent) const;
+    bool isChildOf(rptr<const SceneObject> parent) const;
 
     /**
      * @brief Checks whether this object is a descendant of the given object.
@@ -126,7 +126,7 @@ class VN_ROBOTICS_CORE_API SceneObject : public FramedObject {
      * @param ancestor The candidate ancestor object.
      * @return true when the given object is an ancestor.
      */
-    bool isDescendantOf(raw_ptr<const SceneObject> ancestor) const;
+    bool isDescendantOf(rptr<const SceneObject> ancestor) const;
 
     /**
      * @brief Sets the fixed transform of the base frame.
@@ -165,8 +165,8 @@ class VN_ROBOTICS_CORE_API SceneObject : public FramedObject {
   protected:
     /// The base frame this object OWNS; the inherited `baseFrame()` borrows it.
     std::unique_ptr<kinematics::Frame>      owned_base_frame_;
-    std::vector<raw_ptr<kinematics::Frame>> frames_;
-    raw_ptr<Workcell>                       workcell_{ nullptr };
+    std::vector<rptr<kinematics::Frame>> frames_;
+    rptr<Workcell>                       workcell_{ nullptr };
 
     friend class Workcell;
 };

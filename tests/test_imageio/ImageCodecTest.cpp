@@ -8,15 +8,15 @@
 #include <utility>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 #include <vine/imageio/ImageCodec.hpp>
 #include <vine/imaging/Image.hpp>
 #include <vine/imaging/PixelFormat.hpp>
 #include <vine/io/IoError.hpp>
 
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::imageio::canRead;
 using vn::imageio::canWrite;
 using vn::imageio::decodeImage;
@@ -74,9 +74,9 @@ std::filesystem::path assetPath(const std::string& relative)
  * @param mip_count Number of mip levels.
  * @return The filled image.
  */
-intrusive_ptr<Image> patternImage(int width, int height, PixelFormat format, int mip_count = 1)
+sptr<Image> patternImage(int width, int height, PixelFormat format, int mip_count = 1)
 {
-    auto image = intrusive_ptr<Image>(new Image(width, height, format, mip_count));
+    auto image = vn::make_shared<Image>(width, height, format, mip_count);
 
     const int channels = static_cast<int>(bytesPerPixel(format));
 
@@ -500,8 +500,8 @@ TEST(ImageEncodeTest, RefusesAContainerItCannotWrite)
 
 TEST(ImageEncodeTest, RefusesAnImageALayoutAContainerCannotHold)
 {
-    const auto float_image = intrusive_ptr<Image>(new Image(4, 4, PixelFormat::Rgba16Float));
-    const auto two_channel = intrusive_ptr<Image>(new Image(4, 4, PixelFormat::Rg8Unorm));
+    const auto float_image = vn::make_shared<Image>(4, 4, PixelFormat::Rgba16Float);
+    const auto two_channel = vn::make_shared<Image>(4, 4, PixelFormat::Rg8Unorm);
 
     EXPECT_EQ(encodeImage(*float_image, ImageFileFormat::Png).error(), IoError::Unsupported);
     EXPECT_EQ(encodeImage(*two_channel, ImageFileFormat::Png).error(), IoError::Unsupported);

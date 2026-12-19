@@ -120,7 +120,7 @@ void appendEncodedBytes(void* context, void* data, int size)
 
 } // namespace
 
-vn::io::Result<intrusive_ptr<imaging::Image>> decodeImage(std::span<const std::byte> bytes, PixelFormat format)
+vn::io::Result<sptr<imaging::Image>> decodeImage(std::span<const std::byte> bytes, PixelFormat format)
 {
     const int channels = channelsForContainer(format);
     if (channels == 0) {
@@ -155,7 +155,7 @@ vn::io::Result<intrusive_ptr<imaging::Image>> decodeImage(std::span<const std::b
     };
     const std::unique_ptr<stbi_uc, decltype(free_decoded)> owned(decoded, free_decoded);
 
-    auto image = intrusive_ptr<imaging::Image>(new imaging::Image(width, height, format));
+    auto image = vn::make_shared<imaging::Image>(width, height, format);
 
     std::span<std::byte> destination = image->mipData(0);
     std::memcpy(destination.data(), decoded, destination.size());
@@ -168,7 +168,7 @@ vn::io::Result<intrusive_ptr<imaging::Image>> decodeImage(std::span<const std::b
     return image;
 }
 
-vn::io::Result<intrusive_ptr<imaging::Image>> loadImage(const std::filesystem::path& path, PixelFormat format)
+vn::io::Result<sptr<imaging::Image>> loadImage(const std::filesystem::path& path, PixelFormat format)
 {
     std::error_code ec;
     if (path.empty() || !std::filesystem::is_regular_file(path, ec) || ec) {

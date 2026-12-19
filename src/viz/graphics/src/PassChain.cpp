@@ -86,24 +86,24 @@ bool PassChain::isValid() const noexcept
     return registry_.isValid();
 }
 
-bool PassChain::draws(raw_ptr<const Scene> scene) const noexcept
+bool PassChain::draws(const sptr<const Scene>& scene) const noexcept
 {
     if (scene == nullptr) {
         return false;
     }
     // Every pass of the chain, not just the presenting one: a baked picture draws the scene far below and presents a
     // target (see the declaration).
-    return std::any_of(rows_.begin(), rows_.end(), [this, scene](const StatedPass& row) {
-        const raw_ptr<RenderPass> pass = registry_.findFor(row.declaration.name, scope_);
-        return pass != nullptr && pass->content() == scene;
+    return std::any_of(rows_.begin(), rows_.end(), [this, &scene](const StatedPass& row) {
+        const sptr<RenderPass> pass = registry_.findFor(row.declaration.name, scope_);
+        return pass != nullptr && pass->content() == scene.get();
     });
 }
 
-raw_ptr<RenderPass> PassChain::presentingPass() const
+sptr<RenderPass> PassChain::presentingPass() const
 {
     // Resolved on read, like picturePass(): the node is the engine's, so a cached pointer would be a second answer
     // that every apply() has to keep in step.
-    return window_name_.empty() ? nullptr : registry_.findFor(window_name_, scope_);
+    return window_name_.empty() ? sptr<RenderPass>() : registry_.findFor(window_name_, scope_);
 }
 
 void PassChain::setPicturePass(const String& name)
@@ -111,11 +111,11 @@ void PassChain::setPicturePass(const String& name)
     picture_name_ = name;
 }
 
-raw_ptr<RenderPass> PassChain::picturePass() const
+sptr<RenderPass> PassChain::picturePass() const
 {
     // Unset means the presenting pass: a chain that draws straight into the window has one pass for both.
     const String& name = picture_name_.empty() ? window_name_ : picture_name_;
-    return name.empty() ? nullptr : registry_.findFor(name, scope_);
+    return name.empty() ? sptr<RenderPass>() : registry_.findFor(name, scope_);
 }
 
 ShadingMode PassChain::shadingMode() const noexcept
@@ -125,7 +125,7 @@ ShadingMode PassChain::shadingMode() const noexcept
 
 bool PassChain::canExpress(ShadingMode mode) const
 {
-    const raw_ptr<RenderPass> picture = picturePass();
+    const sptr<RenderPass> picture = picturePass();
     if (picture == nullptr) {
         return false; // nothing draws: there is no picture pass to override
     }
@@ -142,7 +142,7 @@ ChainOutcome PassChain::setShadingMode(ShadingMode mode)
 
 ChainOutcome PassChain::restyle(ShadingMode mode, std::span<const PassDesc> rows)
 {
-    RenderPass* const picture = picturePass();
+    const sptr<RenderPass> picture = picturePass();
     if (picture == nullptr) {
         // NOTHING DRAWS: there is no picture pass to override, and the mode is not the problem - the shape is. Once
         // per episode, because a host that ignored it would be looking at a picture that did not change.
@@ -191,7 +191,7 @@ ChainOutcome PassChain::restyle(ShadingMode mode, std::span<const PassDesc> rows
     return outcome;
 }
 
-bool PassChain::addOverlay(const String& role, raw_ptr<Object> content, const PassDesc& desc, OverlayPlacement layout)
+bool PassChain::addOverlay(const String& role, rptr<Object> content, const PassDesc& desc, OverlayPlacement layout)
 {
     // A DECLARATION, like addPass: the pass and its overlay half become ONE row, and apply() commits the chain - so
     // an overlay may read a name a pass declared after it publishes (the plan is validated as a whole). The pass is
@@ -206,7 +206,7 @@ bool PassChain::addOverlay(const String& role, raw_ptr<Object> content, const Pa
     return true;
 }
 
-bool PassChain::setOverlayUpdater(const String& role, raw_ptr<FrameUpdate> updater)
+bool PassChain::setOverlayUpdater(const String& role, rptr<FrameUpdate> updater)
 {
     StatedPass* const row = rowForRole(role);
     if (row == nullptr) {
@@ -234,13 +234,13 @@ void PassChain::update(const FrameContext& context)
     }
 }
 
-raw_ptr<RenderPass> PassChain::pass(const String& role) const noexcept
+sptr<RenderPass> PassChain::pass(const String& role) const noexcept
 {
     const StatedPass* const row = rowForRole(role);
-    return row != nullptr ? registry_.findFor(row->declaration.name, scope_) : nullptr;
+    return row != nullptr ? registry_.findFor(row->declaration.name, scope_) : sptr<RenderPass>();
 }
 
-raw_ptr<Object> PassChain::overlayContent(const String& role) const noexcept
+rptr<Object> PassChain::overlayContent(const String& role) const noexcept
 {
     const StatedPass* const row = rowForRole(role);
     return row != nullptr ? row->content : nullptr;
@@ -266,7 +266,7 @@ ChainOutcome PassChain::setPassEnabled(const String& role, bool on)
 
 bool PassChain::isPassEnabled(const String& role) const noexcept
 {
-    const raw_ptr<RenderPass> pass = this->pass(role);
+    const sptr<RenderPass> pass = this->pass(role);
     return pass != nullptr && pass->isEnabled();
 }
 
@@ -314,7 +314,7 @@ void PassChain::resize(int width, int height, double pixel_ratio)
     (void)restate(std::span<const PassDesc>(laid_out));
 }
 
-void PassChain::addTarget(const String& name, intrusive_ptr<RenderTarget> target)
+void PassChain::addTarget(const String& name, sptr<RenderTarget> target)
 {
     const auto found = std::find_if(named_targets_.begin(), named_targets_.end(), [&name](const NamedTarget& named) { return named.name == name; });
     if (target == nullptr) {
@@ -330,24 +330,24 @@ void PassChain::addTarget(const String& name, intrusive_ptr<RenderTarget> target
     named_targets_.push_back(NamedTarget{ name, std::move(target) });
 }
 
-raw_ptr<RenderTarget> PassChain::target(const String& name) const noexcept
+sptr<RenderTarget> PassChain::target(const String& name) const noexcept
 {
     const auto found = std::find_if(named_targets_.begin(), named_targets_.end(), [&name](const NamedTarget& named) { return named.name == name; });
-    return found != named_targets_.end() ? found->target.get() : nullptr;
+    return found != named_targets_.end() ? found->target : sptr<RenderTarget>();
 }
 
-void PassChain::addOwnedScene(intrusive_ptr<Scene> scene)
+void PassChain::addOwnedScene(sptr<Scene> scene)
 {
     if (scene == nullptr) {
         return;
     }
-    const bool known = std::any_of(owned_scenes_.begin(), owned_scenes_.end(), [&scene](const intrusive_ptr<Scene>& owned) { return owned.get() == scene.get(); });
+    const bool known = std::any_of(owned_scenes_.begin(), owned_scenes_.end(), [&scene](const sptr<Scene>& owned) { return owned.get() == scene.get(); });
     if (!known) {
         owned_scenes_.push_back(std::move(scene));
     }
 }
 
-ChainOutcome PassChain::rebindContent(raw_ptr<const Scene> previous, intrusive_ptr<Scene> replacement)
+ChainOutcome PassChain::rebindContent(const sptr<Scene>& previous, sptr<Scene> replacement)
 {
     if (previous == nullptr) {
         return ChainOutcome{ ChainOutcome::Status::NotStated }; // nothing identifies the rows
@@ -356,7 +356,7 @@ ChainOutcome PassChain::rebindContent(raw_ptr<const Scene> previous, intrusive_p
     // name - so the edit is expressed once and every other part of each row is untouched.
     std::vector<std::size_t> rows;
     for (std::size_t index = 0; index < rows_.size(); ++index) {
-        if (rows_[index].declaration.content.get() == previous) {
+        if (rows_[index].declaration.content == previous) {
             rows.push_back(index);
         }
     }
@@ -381,7 +381,7 @@ void PassChain::publishContent()
     // ONE OWNER PER SCENE: this chain owns the scenes it draws that nobody else keeps alive (see addOwnedScene), so
     // publishing them is this call's job - the host publishes the content it owns (SceneView::publishContent), and a
     // frame only draws what was published.
-    for (const intrusive_ptr<Scene>& scene : owned_scenes_) {
+    for (const sptr<Scene>& scene : owned_scenes_) {
         if (scene != nullptr) {
             (void)scene->publish();
         }

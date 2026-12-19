@@ -1,5 +1,7 @@
 # core notes
 
+- **Shared ownership is the factory control-block handles `sptr` / `wptr` (2026-12-19)**: `src/base/core/sdk/vine/Ptr.hpp` holds `rptr`, `sptr`, `wptr`, `make_shared` and the casts. No `RefCounted` / `intrusive_ptr` / `weak_intrusive_ptr` / `make_intrusive` / `weakThis` / `weakRef` remains in the tree. `sptr` / `wptr` are 16-byte `{block, T*}` values created only by `vn::make_shared<T>`, copy/move, conversion or cast - a `T*` never converts. Self-keep is a **caller handle parameter**: a method that must keep `this` alive takes `const sptr<T>& self` (`RenderEngine::frame(self)`, `Window::processEvents(window)`) and copies it at entry. `Lease<T>` stays the separate liveness-only probe. Design: `.ai/design/base-shared-ownership.md`; ABI: render backend 32u, appfw plugin 42u.
+- **Migration traps**: a `doomed` vector of `sptr` keeps a removed pass alive through phase 2 where a borrowed vector did not (`SessionShape` resets each entry after `removePass`); a plugin loaded from two paths in one process hits GNU-unique guards for its inline statics (the second copy's `VN_DECLARE_COMMAND` `AutoRegistrar` is skipped).
 - **A type descriptor has exactly one entry point, `vn::Type::obtain()`**: it looks the registry up by
   `typeid`, creates the descriptor when it is missing and returns the registered one otherwise. However
   often one type is asked for (inline copies, a static library linked into several images) it yields one

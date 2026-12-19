@@ -49,7 +49,7 @@ Reference implementations keep the same split: RobWork's `invkin` package separa
 
 - **What**: `Frame` is a parent/child tree node with a `fixedTransform()` and virtual `transform(state)`. `State` keeps one `QState` per frame-tree root, and `State::qstate(frame)` answers through the root of the frame's tree; `QState` packs the joints of one tree into one flat `Q` (SmallVector inline for the common small chains) and maps each registered frame to a sub-range. `QState::setup(root)` registers every frame whose `dofInfos()` is non-empty and zero-fills the values.
 - **Why**: Joint values belong to a session/view state, not to the definition (`G14`): a device definition (`.rsdev`) stores no joint pose, while a scene (`.rscell`) does. Keying by tree root lets any frame of a tree answer its state and keeps two disjoint trees from sharing one vector (`G1`).
-- **Boundary**: `Frame` and the state are not thread-safe; the tree owns no frames (non-owning `raw_ptr`), so the owner (`Device` / `Workcell`) must outlive the state and any solver borrowing its frames (`G10`). `Frame::addChild` rejects null, already-parented, self and any ancestor, so no walk up the tree can cycle.
+- **Boundary**: `Frame` and the state are not thread-safe; the tree owns no frames (non-owning `rptr`), so the owner (`Device` / `Workcell`) must outlive the state and any solver borrowing its frames (`G10`). `Frame::addChild` rejects null, already-parented, self and any ancestor, so no walk up the tree can cycle.
 
 ### 2.3 `SerialKinematics` linearises the chain once at construction
 
@@ -222,7 +222,7 @@ Reference implementations keep the same split: RobWork's `invkin` package separa
 | C1 | A joint's motion is `origin · Rot(axis, q)` (revolute) or `origin · Translate(axis·q)` (prismatic) with the axis in the dof's own input frame; `Joint::transform`, `SerialKinematics` and both solvers use this composition. |
 | C2 | A joint range is bounded iff `lower < upper`; `lower >= upper` (including default 0/0) is unbounded. |
 | C3 | Revolute variables/limits are radians; prismatic variables/limits are the in-memory length unit (mm by default), scaled only at the XML file boundary. |
-| C4 | Frames and states are not thread-safe; frames are borrowed (`raw_ptr`) and must outlive any state, chain or solver that references them. |
+| C4 | Frames and states are not thread-safe; frames are borrowed (`rptr`) and must outlive any state, chain or solver that references them. |
 | C5 | `KinematicsBase::solveIK` returns zero, one or more feasible solutions — not an exhaustive enumeration; the iterative solver returns at most one. |
 | C6 | The solver instance always matches `ikSolverType()`; `None` means a null instance. |
 | C7 | `PieperIKSolver` accepts only six revolute joints with non-zero axes, rejects coaxial consecutive joints, and validates the Pieper class after MDH conversion. |

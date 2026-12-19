@@ -37,8 +37,8 @@ std::vector<vn::String> ProductInputForm::objectNames() const
     std::vector<vn::String> names;
 
     if (auto* document = dynamic_cast<WorkcellDocument*>(target_.document); document != nullptr) {
-        if (const vn::raw_ptr<vn::robotics::workcell::Workcell> cell = document->workcell(); cell != nullptr) {
-            for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : cell->objects()) {
+        if (const vn::rptr<vn::robotics::workcell::Workcell> cell = document->workcell(); cell != nullptr) {
+            for (const vn::rptr<vn::robotics::workcell::SceneObject> object : cell->objects()) {
                 if (object != nullptr) {
                     names.push_back(object->name());
                 }

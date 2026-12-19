@@ -1,9 +1,9 @@
 #pragma once
 
+#include <vine/Ptr.hpp>
 #include <vine/models/models_global.hpp>
 
 #include <vine/geom/spatial/SolidTessellation.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
 VN_MODELS_NS_BEGIN
@@ -22,6 +22,6 @@ VN_MODELS_NS_BEGIN
  * @param triangulation The triangles to adopt; an empty value answers null.
  * @return The mesh, or null when @p triangulation is empty.
  */
-[[nodiscard]] VN_MODELS_API vn::intrusive_ptr<TriangleMesh> meshFromTriangulation(vn::geom::spatial::Triangulationf triangulation);
+[[nodiscard]] VN_MODELS_API vn::sptr<TriangleMesh> meshFromTriangulation(vn::geom::spatial::Triangulationf triangulation);
 
 VN_MODELS_NS_END

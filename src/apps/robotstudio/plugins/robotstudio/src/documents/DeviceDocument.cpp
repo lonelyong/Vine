@@ -10,7 +10,7 @@
 
 #include <vine/String.hpp>
 #include <vine/logging/Log.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/QState.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Device.hpp>
@@ -71,7 +71,7 @@ kit::EditResult DeviceDocument::applyJointValues(const vn::robotics::workcell::M
     return result;
 }
 
-kit::EditResult DeviceDocument::addCollision(const vn::String& owner, const vn::intrusive_ptr<vn::models::Shape>& shape,
+kit::EditResult DeviceDocument::addCollision(const vn::String& owner, const vn::sptr<vn::models::Shape>& shape,
                                             const kit::GeometryPlacement& placement)
 {
     return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
@@ -79,7 +79,7 @@ kit::EditResult DeviceDocument::addCollision(const vn::String& owner, const vn::
     });
 }
 
-kit::EditResult DeviceDocument::addVisual(const vn::String& owner, const vn::intrusive_ptr<vn::models::Shape>& shape,
+kit::EditResult DeviceDocument::addVisual(const vn::String& owner, const vn::sptr<vn::models::Shape>& shape,
                                           const kit::GeometryPlacement& placement)
 {
     return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
@@ -102,7 +102,7 @@ kit::EditResult DeviceDocument::removeVisual(const vn::String& owner, std::size_
 }
 
 kit::EditResult DeviceDocument::setCollision(const vn::String& owner, std::size_t collision_index,
-                                            const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                            const vn::sptr<vn::models::Shape>& shape,
                                             const kit::GeometryPlacement& placement)
 {
     return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
@@ -111,7 +111,7 @@ kit::EditResult DeviceDocument::setCollision(const vn::String& owner, std::size_
 }
 
 kit::EditResult DeviceDocument::setVisual(const vn::String& owner, std::size_t visual_index,
-                                          const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                          const vn::sptr<vn::models::Shape>& shape,
                                           const kit::GeometryPlacement& placement)
 {
     return applyDefinitionEdit([&](const vn::robotics::workcell::Device& definition) {
@@ -164,7 +164,7 @@ kit::EditResult DeviceDocument::installDefinition(std::unique_ptr<vn::robotics::
     // The old joint frames die in init(), so the pose is captured by NAME before the replacement.
     std::vector<std::pair<vn::String, vn::robotics::kinematics::Q>> old_values;
     old_values.reserve(device_->joints().size());
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device_->joints()) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> joint : device_->joints()) {
         if (joint != nullptr && !joint->dofInfos().empty()) {
             old_values.emplace_back(joint->name(), state_.qstate(joint).getQ(joint));
         }
@@ -182,7 +182,7 @@ kit::EditResult DeviceDocument::installDefinition(std::unique_ptr<vn::robotics::
     const auto* motion = dynamic_cast<const vn::robotics::workcell::MotionDevice*>(device_.get());
     vn::robotics::kinematics::Q q;
     std::size_t offset = 0;
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device_->joints()) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> joint : device_->joints()) {
         if (joint == nullptr) {
             continue;
         }

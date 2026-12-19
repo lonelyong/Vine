@@ -64,7 +64,7 @@ and the record would be inside the bound, which is the same defect one step late
 are self-sufficient: `PassDesc` holds the camera, the content, the program and the target by `intrusive_ptr`, so a dead
 owner's pass is drawn once more at most (invisible in practice - the view's surface was dismissed first) and the next
 frame no longer announces it. The drain runs after `beginFrame`'s `waitIdle`, so no compiled frame still holds a
-`raw_ptr` to a row it removes.
+`rptr` to a row it removes.
 
 **The queue's lock.** `deferred_take_backs_` is appended from a destructor on any thread and swapped by a drain that
 runs inside a frame, so it has its own leaf `std::mutex`; the phase gate cannot be taken in the drain (the drain is the

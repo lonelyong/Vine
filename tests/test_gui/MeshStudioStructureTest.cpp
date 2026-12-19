@@ -47,16 +47,16 @@ struct StructureTreePayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
     vn::String                           name;
-    vn::intrusive_ptr<vn::models::Model> model;
+    vn::sptr<vn::models::Model> model;
 };
 
 VN_OBJECT_META_IMPL(StructureTreePayload, vn::Object)
 
 constexpr const char8_t* kModelType = meshstudio::ModelDocument::kTypeId;
 
-vn::intrusive_ptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, float cx)
+vn::sptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, float cx)
 {
-    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({
       vn::math::Vec3f{ cx - 0.5F, -0.5F, 0.0F },
       vn::math::Vec3f{ cx + 0.5F, -0.5F, 0.0F },
@@ -70,9 +70,9 @@ vn::intrusive_ptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, fl
 /**
  * @brief 根 + 左子节点 + 右子节点（索引 0 / 1 / 2，各画一个三角形，世界 x 分别偏 -1 / +1）。
  */
-vn::intrusive_ptr<vn::models::Model> makeTwoNodeModel()
+vn::sptr<vn::models::Model> makeTwoNodeModel()
 {
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
 
     vn::models::Model::Node root;
     root.name     = u8"root";
@@ -108,7 +108,7 @@ vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents)
     EXPECT_TRUE(documents.registerOpener<StructureTreePayload>({
       .type_id = kModelType,
       .open    = [](const StructureTreePayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          return std::make_unique<meshstudio::ModelDocument>(payload.name, vn::intrusive_ptr<vn::models::Model>(payload.model));
+          return std::make_unique<meshstudio::ModelDocument>(payload.name, vn::sptr<vn::models::Model>(payload.model));
       },
     }));
 
@@ -202,9 +202,9 @@ TEST(MeshStudioStructureTest, TheFrameSelectionCommandRefusesWithoutASelectionAn
     ASSERT_NE(view, nullptr);
     view->activate();
 
-    auto* scene_view = view->renderControl()->view();
+    const auto scene_view = view->renderControl()->view();
     ASSERT_NE(scene_view, nullptr);
-    auto* camera = scene_view->camera();
+    const auto camera = scene_view->camera();
     ASSERT_NE(camera, nullptr);
     camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
     camera->setPerspective(30.0, 0.1, 100.0);

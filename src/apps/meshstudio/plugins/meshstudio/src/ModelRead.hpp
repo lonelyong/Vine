@@ -7,10 +7,10 @@
 #include <utility>
 
 #include <meshstudio/kit/Operations.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/Mesh.hpp>
@@ -112,7 +112,7 @@ inline std::optional<vn::String> prepareModelForViewer(vn::models::Model& model)
  */
 struct ModelFileReadResult {
     /// The read model, or null when the read was refused or cancelled.
-    vn::intrusive_ptr<vn::models::Model> model;
+    vn::sptr<vn::models::Model> model;
     /// The document's display name; the file name on success.
     vn::String display_name;
     /// The document's source (`file` scheme plus the path); empty when the read did not succeed.

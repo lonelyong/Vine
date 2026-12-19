@@ -30,7 +30,7 @@ namespace detail
  * @param removed Triangle ordinals to drop.
  * @return The new mesh, or null when nothing survives or nothing was removed.
  */
-inline vn::intrusive_ptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models::Mesh& mesh, const std::unordered_set<std::size_t>& removed)
+inline vn::sptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models::Mesh& mesh, const std::unordered_set<std::size_t>& removed)
 {
     const std::size_t triangles = mesh.triangleCount();
     if (triangles == 0u || removed.empty()) {
@@ -57,7 +57,7 @@ inline vn::intrusive_ptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn
         return {}; // every triangle went (the caller prunes), or nothing did
     }
 
-    auto result = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto result = vn::make_shared<vn::models::TriangleMesh>();
     (void)result->setPositionsBuffer(mesh.positionsBuffer());
     const auto positions = mesh.positions();
     if (mesh.normals().size() == positions.size()) {

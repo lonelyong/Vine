@@ -52,16 +52,16 @@ void copyOverride(const std::uint32_t mask, const MaterialItem item, T& target, 
 
 } // namespace
 
-MaterialInstance::MaterialInstance(intrusive_ptr<Material> parent)
+MaterialInstance::MaterialInstance(sptr<Material> parent)
   : parent_(std::move(parent))
 {}
 
-raw_ptr<Material> MaterialInstance::parent() const
+rptr<Material> MaterialInstance::parent() const
 {
     return parent_.get();
 }
 
-void MaterialInstance::setParent(intrusive_ptr<Material> parent)
+void MaterialInstance::setParent(sptr<Material> parent)
 {
     if (parent_.get() == parent.get()) {
         return;
@@ -122,7 +122,7 @@ void MaterialInstance::setAlphaCutoff(float cutoff)
     assignOverride(MaterialItem::AlphaCutoff, overrides_.alpha_cutoff, cutoff, overrides_mask_, own_revision_);
 }
 
-void MaterialInstance::setTexture(TextureSlot slot, intrusive_ptr<Texture> texture, const Sampler& sampler)
+void MaterialInstance::setTexture(TextureSlot slot, sptr<Texture> texture, const Sampler& sampler)
 {
     const std::size_t   index   = static_cast<std::size_t>(slot);
     TextureSlotBinding& binding = overrides_.textures[index];

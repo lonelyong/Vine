@@ -4,7 +4,7 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-void applyCameraMirror(raw_ptr<Camera> dst, raw_ptr<Camera> src, MirrorMode mode)
+void applyCameraMirror(rptr<Camera> dst, rptr<Camera> src, MirrorMode mode)
 {
     if (mode == MirrorMode::None || dst == nullptr || src == nullptr) {
         return;

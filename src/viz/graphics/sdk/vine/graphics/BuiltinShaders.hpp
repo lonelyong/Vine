@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "RenderState.hpp"
 #include "ShaderProgram.hpp"
@@ -54,7 +54,7 @@ VN_GRAPHICS_NS_BEGIN
  *
  * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> forwardProgram();
+VN_GRAPHICS_API sptr<ShaderProgram> forwardProgram();
 
 /**
  * @brief The built-in scene-shading program with the per-FACE normal instead of the vertex normal.
@@ -71,7 +71,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> forwardProgram();
  *
  * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> flatForwardProgram();
+VN_GRAPHICS_API sptr<ShaderProgram> flatForwardProgram();
 
 /**
  * @brief The built-in UNLIT program: the surface colour, with no light term at all.
@@ -87,7 +87,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> flatForwardProgram();
  *
  * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> unlitForwardProgram();
+VN_GRAPHICS_API sptr<ShaderProgram> unlitForwardProgram();
 
 /**
  * @brief The built-in NORMALS program: the view-space normal as the pixel colour.
@@ -104,7 +104,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> unlitForwardProgram();
  *
  * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> normalsForwardProgram();
+VN_GRAPHICS_API sptr<ShaderProgram> normalsForwardProgram();
 
 /**
  * @brief The built-in DEPTH-ONLY program: the content's own vertex stage, and a fragment stage with no output that
@@ -132,14 +132,14 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> normalsForwardProgram();
  *
  * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> depthOnlyProgram();
+VN_GRAPHICS_API sptr<ShaderProgram> depthOnlyProgram();
 
 /**
  * @brief The built-in G-buffer geometry program (scene -> MRT) of the Deferred preset.
  *
  * @return The vertex + fragment program.
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> gbufferGeometryProgram();
+VN_GRAPHICS_API sptr<ShaderProgram> gbufferGeometryProgram();
 
 /**
  * @brief The built-in BACKGROUND (sky) program: an UNLIT cube-map lookup by direction, at the far plane.
@@ -177,7 +177,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> gbufferGeometryProgram();
  *
  * @return The vertex + fragment program: ONE object per text, shared for the process (see the type's note).
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> skyboxProgram();
+VN_GRAPHICS_API sptr<ShaderProgram> skyboxProgram();
 
 /**
  * @brief The render state a background is drawn with: the other half of skyboxProgram()'s contract.
@@ -216,7 +216,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> skyboxProgram();
  *
  * @return The vertex program (one object per process; a backend composes it with a fragment stage).
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> fullscreenVertexProgram();
+VN_GRAPHICS_API sptr<ShaderProgram> fullscreenVertexProgram();
 
 /**
  * @brief Which channels a fullscreen copy writes.
@@ -251,7 +251,7 @@ enum class FullscreenCopyChannels : std::uint8_t
  * @return The fragment program: one object per (attachment, channels), shared for the process (see
  *         fullscreenVertexProgram for the vertex stage).
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> fullscreenCopyProgram(int attachment = 0, FullscreenCopyChannels channels = FullscreenCopyChannels::All);
+VN_GRAPHICS_API sptr<ShaderProgram> fullscreenCopyProgram(int attachment = 0, FullscreenCopyChannels channels = FullscreenCopyChannels::All);
 
 /**
  * @brief The built-in fullscreen deferred-lighting program.
@@ -266,7 +266,7 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> fullscreenCopyProgram(int attachmen
  *
  * @return The fragment program (see fullscreenVertexProgram for the vertex stage).
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> deferredLightProgram();
+VN_GRAPHICS_API sptr<ShaderProgram> deferredLightProgram();
 
 /**
  * @brief The deferred lighting program that also shades a shadow map.
@@ -282,6 +282,6 @@ VN_GRAPHICS_API intrusive_ptr<ShaderProgram> deferredLightProgram();
  * @return The fragment program, or null when the source no longer carries the markers the shadowed
  *         variant is built from.
  */
-VN_GRAPHICS_API intrusive_ptr<ShaderProgram> shadowedDeferredLightProgram();
+VN_GRAPHICS_API sptr<ShaderProgram> shadowedDeferredLightProgram();
 
 VN_GRAPHICS_NS_END

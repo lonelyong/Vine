@@ -523,12 +523,12 @@ vn::async::Task<void> GuiApplication::startupEnd()
     window->activate();
 }
 
-raw_ptr<BootSplash> GuiApplication::bootSplash() const
+rptr<BootSplash> GuiApplication::bootSplash() const
 {
     return static_cast<const GuiApplicationData*>(dptr())->boot_splash.get();
 }
 
-raw_ptr<ProgressPresenter> GuiApplication::progressPresenter() const
+rptr<ProgressPresenter> GuiApplication::progressPresenter() const
 {
     return static_cast<const GuiApplicationData*>(dptr())->progress_presenter;
 }
@@ -562,19 +562,19 @@ void GuiApplication::setFollowSystemTheme(bool follow)
     }
 }
 
-raw_ptr<DocumentViewRegistry> GuiApplication::viewRegistry() const
+rptr<DocumentViewRegistry> GuiApplication::viewRegistry() const
 {
     const auto* d = static_cast<const GuiApplicationData*>(dptr());
     return d->view_registry.get();
 }
 
-raw_ptr<CommandInputFormRegistry> GuiApplication::commandInputFormRegistry() const
+rptr<CommandInputFormRegistry> GuiApplication::commandInputFormRegistry() const
 {
     const auto* d = static_cast<const GuiApplicationData*>(dptr());
     return d->input_form_registry.get();
 }
 
-raw_ptr<CentralDocumentHost> GuiApplication::centralDocumentHost() const
+rptr<CentralDocumentHost> GuiApplication::centralDocumentHost() const
 {
     const auto* d = static_cast<const GuiApplicationData*>(dptr());
     return d->central_host.get();
@@ -586,7 +586,7 @@ bool GuiApplication::followSystemTheme() const
     return d->follow_system;
 }
 
-raw_ptr<MainWindow> GuiApplication::mainWindow() const
+rptr<MainWindow> GuiApplication::mainWindow() const
 {
     const auto* d = static_cast<const GuiApplicationData*>(dptr());
     return d->main_window.get();

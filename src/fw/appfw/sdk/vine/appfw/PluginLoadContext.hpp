@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "appfw_global.hpp"
 
@@ -12,7 +12,7 @@
 
 #include <vine/String.hpp>
 #include <vine/Type.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "CommandOutputSerializer.hpp"
 #include "ConfigStandard.hpp"
@@ -46,7 +46,7 @@ class VN_APPFW_API PluginLoadContext {
      *            host (a tool or a test), which its accessors answer with nullptr.
      * @param plugin_name Name of the plugin this context belongs to.
      */
-    explicit PluginLoadContext(raw_ptr<Application> app, String plugin_name = {});
+    explicit PluginLoadContext(rptr<Application> app, String plugin_name = {});
     ~PluginLoadContext();
 
     /**
@@ -54,7 +54,7 @@ class VN_APPFW_API PluginLoadContext {
      *
      * @return The Application this context was created for, or nullptr if none.
      */
-    raw_ptr<Application> application() const;
+    rptr<Application> application() const;
 
     /**
      * @brief Returns the cancellation token of the boot this plugin is being loaded by.
@@ -76,7 +76,7 @@ class VN_APPFW_API PluginLoadContext {
      *
      * @return The registry owned by the host Application, or nullptr if none.
      */
-    raw_ptr<ConfigRegistry> configRegistry() const;
+    rptr<ConfigRegistry> configRegistry() const;
 
     /**
      * @brief Command manager: plugins register their commands here during load().
@@ -88,14 +88,14 @@ class VN_APPFW_API PluginLoadContext {
      *
      * @return The command manager, or nullptr if no Application is set.
      */
-    raw_ptr<CommandManager> commandManager() const;
+    rptr<CommandManager> commandManager() const;
 
     /**
      * @brief The host publish/subscribe bus.
      *
      * @return The EventBus owned by the host Application, or nullptr if none.
      */
-    raw_ptr<EventBus> eventBus() const;
+    rptr<EventBus> eventBus() const;
 
     /**
      * @brief Name of the plugin this context belongs to.
@@ -184,7 +184,7 @@ class VN_APPFW_API PluginLoadContext {
      *
      * @return Borrowed views of the plugin's registered items; each stays valid while its node is in the registry.
      */
-    std::vector<raw_ptr<const ConfigItem>> registeredConfigs() const;
+    std::vector<rptr<const ConfigItem>> registeredConfigs() const;
 
     /**
      * @brief Registers the serializer of an output format owned by this plugin.

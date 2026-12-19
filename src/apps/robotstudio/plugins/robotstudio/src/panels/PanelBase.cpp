@@ -51,7 +51,7 @@ const vn::robotics::workcell::Device* PanelBase::builderDevice()
     if (document_ == nullptr) {
         return nullptr;
     }
-    if (const vn::raw_ptr<const vn::robotics::workcell::Device> definition = document_->definitionDevice();
+    if (const vn::rptr<const vn::robotics::workcell::Device> definition = document_->definitionDevice();
         definition != nullptr) {
         return definition;
     }
@@ -102,7 +102,7 @@ void PanelBase::runCommandFromUi(const vn::String& command)
 
 std::uint32_t PanelBase::builderLink(const vn::robotics::workcell::Device& device)
 {
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
+    const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device.links();
     const std::uint32_t none = links.empty() ? kNoLink : 0u;
 
     const SceneRenderView* found = resolveView();

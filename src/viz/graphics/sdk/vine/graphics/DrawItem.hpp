@@ -1,9 +1,8 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ContentId.hpp"
 #include "Geometry.hpp"
@@ -244,7 +243,7 @@ struct VN_GRAPHICS_API DrawItem {
      * @param model         World-space model matrix.
      * @param primitive_index Which of @p g's primitives this command draws.
      */
-    DrawItem(intrusive_ptr<Geometry> g, MaterialValuesPtr m, const Mat4d& model, std::uint32_t primitive_index = 0);
+    DrawItem(sptr<Geometry> g, MaterialValuesPtr m, const Mat4d& model, std::uint32_t primitive_index = 0);
 
     /** @brief Gets the primitive this command draws (null when the geometry no longer has it).
      *
@@ -255,7 +254,7 @@ struct VN_GRAPHICS_API DrawItem {
      *
      * @return The primitive, or null when the geometry was edited under this command.
      */
-    [[nodiscard]] raw_ptr<const Primitive> primitive() const noexcept
+    [[nodiscard]] rptr<const Primitive> primitive() const noexcept
     {
         return geometry != nullptr ? geometry->primitive(primitive_index) : nullptr;
     }

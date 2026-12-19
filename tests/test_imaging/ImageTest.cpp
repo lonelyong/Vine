@@ -8,12 +8,12 @@
 #include <stdexcept>
 #include <string>
 
-#include <vine/intrusive_ptr.hpp>
 
+#include <vine/Ptr.hpp>
 #include <vine/imaging/Image.hpp>
 #include <vine/imaging/PixelFormat.hpp>
 
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::imaging::bytesPerPixel;
 using vn::imaging::channelCount;
 using vn::imaging::formatName;
@@ -303,7 +303,7 @@ TEST(ImageTest, GenerateMipChainAveragesLinearAndSrgbInTheRightSpace)
         }
     }
 
-    const intrusive_ptr<Image> chain = generateMipChain(base);
+    const sptr<Image> chain = generateMipChain(base);
     ASSERT_EQ(chain->mipCount(), 2);
     ASSERT_EQ(chain->mipData(0).size(), base.mipData(0).size());
     for (std::size_t byte = 0; byte < base.mipData(0).size(); ++byte) {
@@ -324,7 +324,7 @@ TEST(ImageTest, GenerateMipChainAveragesLinearAndSrgbInTheRightSpace)
         srgb.mipData(0)[texel * 4U + 2U] = static_cast<std::byte>(value);
         srgb.mipData(0)[texel * 4U + 3U] = std::byte{ 255U };
     }
-    const intrusive_ptr<Image> srgb_chain = generateMipChain(srgb);
+    const sptr<Image> srgb_chain = generateMipChain(srgb);
     ASSERT_EQ(srgb_chain->mipCount(), 2);
     EXPECT_NEAR(std::to_integer<int>(srgb_chain->mipData(1)[0]), 188, 1);
 }
@@ -336,7 +336,7 @@ TEST(ImageTest, GenerateMipChainCoversOddFootprintsAndRefusesDepth)
     base.mipData(0)[1] = std::byte{ 128U };
     base.mipData(0)[2] = std::byte{ 255U };
 
-    const intrusive_ptr<Image> chain = generateMipChain(base, 2);
+    const sptr<Image> chain = generateMipChain(base, 2);
     ASSERT_EQ(chain->mipCount(), 2);
     EXPECT_EQ(chain->mipWidth(1), 1);
     EXPECT_NEAR(std::to_integer<int>(chain->mipData(1)[0]), 128, 1) << "the 3-wide footprint is covered whole";
@@ -346,7 +346,7 @@ TEST(ImageTest, GenerateMipChainCoversOddFootprintsAndRefusesDepth)
     float b = 3.0F;
     std::memcpy(floats.mipData(0).data(), &a, sizeof(a));
     std::memcpy(floats.mipData(0).data() + sizeof(a), &b, sizeof(b));
-    const intrusive_ptr<Image> averaged = generateMipChain(floats);
+    const sptr<Image> averaged = generateMipChain(floats);
     float result = 0.0F;
     std::memcpy(&result, averaged->mipData(1).data(), sizeof(result));
     EXPECT_FLOAT_EQ(result, 2.0F);
@@ -392,17 +392,17 @@ TEST(ImageTest, GenerateMipChainRoundsHalfFloatsToNearestEven)
 
 TEST(ImageTest, IsAReferenceCountedObject)
 {
-    intrusive_ptr<Image> image(new Image(2, 2, PixelFormat::R8Unorm));
+    sptr<Image> image = vn::make_shared<Image>(2, 2, PixelFormat::R8Unorm);
 
     ASSERT_NE(Image::desc(), nullptr);
     EXPECT_EQ(image->getType(), Image::desc());
-    EXPECT_EQ(image->useCount(), 1u);
+    EXPECT_EQ(image.useCount(), 1u);
 
     {
-        intrusive_ptr<Image> second(image);
+        sptr<Image> second(image);
         EXPECT_EQ(second.get(), image.get());
-        EXPECT_EQ(image->useCount(), 2u);
+        EXPECT_EQ(image.useCount(), 2u);
     }
 
-    EXPECT_EQ(image->useCount(), 1u);
+    EXPECT_EQ(image.useCount(), 1u);
 }

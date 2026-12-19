@@ -1,3 +1,4 @@
+#include <vine/Ptr.hpp>
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/DiagnosticsHandle.hpp>
@@ -12,7 +13,6 @@
 #include <vine/graphics/Scene.hpp>
 
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 #include <gtest/gtest.h>
 
@@ -22,8 +22,8 @@
 #include "SessionShape.hpp"
 
 using namespace vn::graphics;
-using vn::intrusive_ptr;
-using vn::raw_ptr;
+using vn::sptr;
+using vn::rptr;
 using vn::String;
 
 /*
@@ -70,24 +70,24 @@ PassDesc overlayDeclaration(const char8_t* name)
  */
 TEST(ChainRegistrationTest, AChainTakesBackExactlyThePassesItRegistered)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto engine = vn::make_shared<RenderEngine>();
     EXPECT_EQ(engine->passCount(), 0u);
 
-    auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    auto chain = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
 
     EXPECT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
     EXPECT_TRUE(chain->addOverlay(String(u8"second"), nullptr, overlayDeclaration(u8"second_pass")));
     EXPECT_EQ(engine->passCount(), 0u) << "a declaration registers nothing: the chain commits once (see apply)";
     ASSERT_TRUE(chain->apply().applied());
     EXPECT_EQ(engine->passCount(), 2u) << "the engine holds each pass once, not copied into a second list";
-    const raw_ptr<RenderPass> hud = chain->pass(String(u8"hud"));
+    const sptr<RenderPass> hud = chain->pass(String(u8"hud"));
     ASSERT_NE(hud, nullptr);
     EXPECT_NE(chain->pass(String(u8"second")), nullptr) << "a named pass comes back by its role";
     EXPECT_NE(chain->pass(String(u8"hud")), chain->pass(String(u8"second")));
     EXPECT_EQ(chain->pass(String(u8"nothing")), nullptr);
 
     // A pass the host registered itself is not the chain's business, and both live in the one table.
-    EXPECT_NE(vn::test::applyPassForTest(*engine, overlayDeclaration(u8"outside")), nullptr);
+    EXPECT_NE(vn::test::applyPassForTest(engine, overlayDeclaration(u8"outside")), nullptr);
     EXPECT_EQ(engine->passCount(), 3u);
 
     chain = nullptr;
@@ -100,10 +100,10 @@ TEST(ChainRegistrationTest, AChainTakesBackExactlyThePassesItRegistered)
  */
 TEST(ChainRegistrationTest, AChainOutlivingItsEngineAnswersNothing)
 {
-    intrusive_ptr<PassChain> survivor;
+    sptr<PassChain> survivor;
     {
-        auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-        survivor    = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+        auto engine = vn::make_shared<RenderEngine>();
+        survivor    = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
         ASSERT_TRUE(survivor->addOverlay(String(u8"doomed"), nullptr, overlayDeclaration(u8"doomed")));
         ASSERT_TRUE(survivor->apply().applied());
         EXPECT_EQ(engine->passCount(), 1u);
@@ -127,8 +127,8 @@ TEST(ChainRegistrationTest, AChainOutlivingItsEngineAnswersNothing)
  */
 TEST(ChainRegistrationTest, ARoleNamesOnePassAndASecondDeclarationUnderItIsRefused)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto chain  = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    auto engine = vn::make_shared<RenderEngine>();
+    auto chain  = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
 
     ASSERT_TRUE(chain->addPass(overlayDeclaration(u8"one"), String(u8"layer")));
     EXPECT_TRUE(chain->addPass(overlayDeclaration(u8"one"), String(u8"layer"))) << "the same name is the same row, restated";
@@ -154,7 +154,7 @@ TEST(ChainRegistrationTest, ARoleNamesOnePassAndASecondDeclarationUnderItIsRefus
  */
 TEST(ChainRegistrationTest, ARefusedRestateLeavesTheChainStatingWhatTheEngineHolds)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto engine = vn::make_shared<RenderEngine>();
 
     // A ROW THE ENGINE WILL NOT TAKE: a transient target that names no identity is the one defect a closed
     // `Target` can still state (see its note), so every commit of the chain's shape is refused until the row is
@@ -174,7 +174,7 @@ TEST(ChainRegistrationTest, ARefusedRestateLeavesTheChainStatingWhatTheEngineHol
 
     // THE SWITCH: `setPassEnabled` is the chain's own caller of restate.
     {
-        auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+        auto chain = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
         ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
         ASSERT_TRUE(chain->apply().applied());
         breakTheShape(*chain);
@@ -188,7 +188,7 @@ TEST(ChainRegistrationTest, ARefusedRestateLeavesTheChainStatingWhatTheEngineHol
 
     // THE MODE: setShadingMode reaches the same path by the other verb, so a leak there is the same defect.
     {
-        auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+        auto chain = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
         ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
         chain->setWindowPass(String(u8"hud_pass"));
         ASSERT_TRUE(chain->apply().applied());
@@ -213,22 +213,22 @@ TEST(ChainRegistrationTest, ARefusedRestateLeavesTheChainStatingWhatTheEngineHol
  */
 TEST(ChainRegistrationTest, AnOverlayMayReadANameAPassDeclaredAfterItPublishes)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
-    auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    auto chain = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
 
     PassDesc producer;
     producer.name        = u8"producer";
     producer.stage       = PassStage::Shading;
     producer.kind        = DrawKind::Scene;
-    producer.camera      = cam.get();
+    producer.camera      = cam;
     producer.content = content;
     producer.output  = Output::nameOnly(u8"picture");
 
     PassDesc hud = overlayDeclaration(u8"hud_reading_the_picture");
-    hud.camera   = cam.get();
+    hud.camera   = cam;
     hud.inputs   = { ImageInput::byName(String(u8"picture")) };
 
     ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, hud)) << "the overlay is stated FIRST";
@@ -244,16 +244,16 @@ TEST(ChainRegistrationTest, AnOverlayMayReadANameAPassDeclaredAfterItPublishes)
  */
 TEST(ChainRegistrationTest, TheChainFindsItsHudPassesByRoleAndHandsThemAllBack)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc options;
-    options.camera              = cam.get();
+    options.camera              = cam;
     options.content             = content;
-    options.gizmo.source_camera = cam.get();
+    options.gizmo.source_camera = cam;
     options.fps.enabled         = true;
-    auto chain                  = BuiltinPipeline::build(engine.get(), options);
+    auto chain                  = BuiltinPipeline::build(engine, options);
     ASSERT_NE(chain, nullptr);
 
     EXPECT_NE(chain->pass(BuiltinPipeline::kGizmoRole), nullptr) << "the gizmo pass is registered under its role";
@@ -278,19 +278,19 @@ TEST(ChainRegistrationTest, TheChainFindsItsHudPassesByRoleAndHandsThemAllBack)
  */
 TEST(ChainRegistrationTest, AHostRegistersAThirdOverlayWithoutTouchingTheChain)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc options;
-    options.camera      = cam.get();
+    options.camera      = cam;
     options.content     = content;
     options.fps.enabled = true; // one overlay the recipe knows; the host's is a second readout
-    auto chain          = BuiltinPipeline::build(engine.get(), options);
+    auto chain          = BuiltinPipeline::build(engine, options);
     ASSERT_NE(chain, nullptr);
     const std::size_t recipe_passes = engine->passCount();
 
-    auto corner = intrusive_ptr<FpsOverlay>(new FpsOverlay());
+    auto corner = vn::make_shared<FpsOverlay>();
     corner->setSize(80, 24);
 
     PassDesc hud;
@@ -298,8 +298,8 @@ TEST(ChainRegistrationTest, AHostRegistersAThirdOverlayWithoutTouchingTheChain)
     hud.stage         = PassStage::Overlay;
     hud.order         = passStageOrder(PassStage::Overlay) + 50;
     hud.kind          = DrawKind::Scene;
-    hud.camera        = intrusive_ptr<Camera>(corner->camera());
-    hud.content       = intrusive_ptr<Scene>(corner->content());
+    hud.camera        = sptr<Camera>(corner->camera());
+    hud.content       = sptr<Scene>(corner->content());
     hud.viewport      = corner->boxViewport();
     hud.attachments   = AttachmentPolicy::drawOver();
 
@@ -319,7 +319,7 @@ TEST(ChainRegistrationTest, AHostRegistersAThirdOverlayWithoutTouchingTheChain)
                                                            });
     ASSERT_TRUE(declared) << "a host-owned overlay registers through the same entry the recipe uses";
     ASSERT_TRUE(chain->apply().applied()) << "and the same commit: a host layer is one more row of the same plan";
-    const raw_ptr<RenderPass> hud_pass = chain->pass(String(u8"corner"));
+    const sptr<RenderPass> hud_pass = chain->pass(String(u8"corner"));
     ASSERT_NE(hud_pass, nullptr);
     EXPECT_EQ(engine->passCount(), recipe_passes + 1) << "one more pass in the SAME table, under its own role";
     EXPECT_EQ(chain->overlayContent(String(u8"corner")), corner.get()) << "the content comes back untyped";
@@ -357,10 +357,10 @@ TEST(ChainRegistrationTest, TheHandlesOutliveTheirEngineAndThenAnswerNothing)
     OutputRegistry   outputs;
     DiagnosticsHandle diagnostics;
     {
-        auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-        registry    = engine->passes();
-        outputs     = engine->outputs();
-        diagnostics = engine->diagnostics();
+        auto engine = vn::make_shared<RenderEngine>();
+        registry    = engine->passes(engine);
+        outputs     = engine->outputs(engine);
+        diagnostics = engine->diagnostics(engine);
 
         EXPECT_TRUE(registry.isValid());
         EXPECT_TRUE(outputs.isValid());
@@ -392,19 +392,19 @@ TEST(ChainRegistrationTest, TheHandlesOutliveTheirEngineAndThenAnswerNothing)
  */
 TEST(ChainRegistrationTest, AChainRegistersThroughTheHandleItWasGiven)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto chain  = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    auto engine = vn::make_shared<RenderEngine>();
+    auto chain  = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
 
     ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
     ASSERT_TRUE(chain->apply().applied());
-    EXPECT_EQ(engine->passes().count(), 1u) << "one table: the handle and the engine answer the same number";
-    const raw_ptr<RenderPass> hud = chain->pass(String(u8"hud"));
+    EXPECT_EQ(engine->passes(engine).count(), 1u) << "one table: the handle and the engine answer the same number";
+    const sptr<RenderPass> hud = chain->pass(String(u8"hud"));
     ASSERT_NE(hud, nullptr);
     EXPECT_EQ(hud->name(), String(u8"hud_pass"));
 
     chain = nullptr;
-    EXPECT_EQ(engine->passes().count(), 0u);
-    EXPECT_TRUE(engine->passes().isValid()) << "the engine is still there; only the chain went";
+    EXPECT_EQ(engine->passes(engine).count(), 0u);
+    EXPECT_TRUE(engine->passes(engine).isValid()) << "the engine is still there; only the chain went";
 }
 
 /*
@@ -416,24 +416,24 @@ TEST(ChainRegistrationTest, AChainRegistersThroughTheHandleItWasGiven)
  */
 TEST(ChainRegistrationTest, AHostComposesAChainAndStatesItsPicturePass)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto scene  = intrusive_ptr<Scene>(new Scene());
-    auto cam    = intrusive_ptr<Camera>(new Camera());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto scene  = vn::make_shared<Scene>();
+    auto cam    = vn::make_shared<Camera>();
 
-    auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    auto chain = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
 
     PassDesc picture;
     picture.name    = u8"picture";
     picture.stage   = PassStage::Shading;
     picture.kind    = DrawKind::Scene;
-    picture.camera  = cam.get();
+    picture.camera  = cam;
     picture.content = scene;
 
     PassDesc present;
     present.name   = u8"present_picture";
     present.stage  = PassStage::Present;
     present.kind   = DrawKind::Scene;
-    present.camera = cam.get();
+    present.camera = cam;
 
     chain->addPass(picture, String(BuiltinPipeline::kMainRole));
     chain->addPass(present, String(u8"present"));
@@ -459,18 +459,18 @@ TEST(ChainRegistrationTest, AHostComposesAChainAndStatesItsPicturePass)
  */
 TEST(ChainRegistrationTest, RebindContentRenamesEveryPassAndResizeSizesTheNamedTarget)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto cam    = intrusive_ptr<Camera>(new Camera());
-    auto first  = intrusive_ptr<Scene>(new Scene());
-    auto second = intrusive_ptr<Scene>(new Scene());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto cam    = vn::make_shared<Camera>();
+    auto first  = vn::make_shared<Scene>();
+    auto second = vn::make_shared<Scene>();
 
-    auto chain = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    auto chain = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
 
     PassDesc a;
     a.name    = u8"content_a";
     a.stage   = PassStage::Shading;
     a.kind    = DrawKind::Scene;
-    a.camera  = cam.get();
+    a.camera  = cam;
     a.content = first;
 
     PassDesc b = a;
@@ -480,16 +480,16 @@ TEST(ChainRegistrationTest, RebindContentRenamesEveryPassAndResizeSizesTheNamedT
     chain->addPass(a, String(u8"a"));
     chain->addPass(b, String(u8"b"));
     ASSERT_TRUE(chain->apply().applied());
-    ASSERT_TRUE(chain->draws(first.get()));
+    ASSERT_TRUE(chain->draws(first));
 
-    EXPECT_TRUE(chain->rebindContent(first.get(), second).applied());
-    EXPECT_FALSE(chain->draws(first.get()));
-    EXPECT_TRUE(chain->draws(second.get()));
+    EXPECT_TRUE(chain->rebindContent(first, second).applied());
+    EXPECT_FALSE(chain->draws(first));
+    EXPECT_TRUE(chain->draws(second));
     EXPECT_EQ(chain->pass(String(u8"a"))->content(), second.get()) << "the presenting-side pass names it";
     EXPECT_EQ(chain->pass(String(u8"b"))->content(), second.get()) << "and so does the other one";
 
     // The target the host registered is the one resize keeps in step, with no field per recipe target.
-    auto picture_target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto picture_target = vn::make_shared<RenderTarget>();
     picture_target->setName(u8"picture_target");
     chain->addTarget(String(BuiltinPipeline::kGBufferTarget), picture_target);
     EXPECT_EQ(chain->target(String(BuiltinPipeline::kGBufferTarget)), picture_target.get());
@@ -507,14 +507,14 @@ TEST(ChainRegistrationTest, RebindContentRenamesEveryPassAndResizeSizesTheNamedT
  */
 TEST(ChainRegistrationTest, TheRecipeIsAddressedByItsOwnConstants)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc forward;
-    forward.camera  = cam.get();
+    forward.camera  = cam;
     forward.content = content;
-    auto chain      = BuiltinPipeline::build(engine.get(), forward);
+    auto chain      = BuiltinPipeline::build(engine, forward);
     ASSERT_NE(chain, nullptr);
     EXPECT_NE(chain->pass(String(BuiltinPipeline::kMainRole)), nullptr) << "the forward picture has a name a host can ask for";
     EXPECT_EQ(chain->picturePass(), chain->pass(String(BuiltinPipeline::kMainRole))) << "and it is the picture a mode overrides";
@@ -523,10 +523,10 @@ TEST(ChainRegistrationTest, TheRecipeIsAddressedByItsOwnConstants)
     chain = nullptr;
 
     BuiltinPipelineDesc deferred;
-    deferred.camera  = cam.get();
+    deferred.camera  = cam;
     deferred.content = content;
     deferred.path    = ShadingPath::Deferred;
-    auto deferred_chain = BuiltinPipeline::build(engine.get(), deferred);
+    auto deferred_chain = BuiltinPipeline::build(engine, deferred);
     ASSERT_NE(deferred_chain, nullptr);
     EXPECT_NE(deferred_chain->target(String(BuiltinPipeline::kGBufferTarget)), nullptr) << "the deferred picture's output is a named target";
     ASSERT_NE(deferred_chain->picturePass(), nullptr);

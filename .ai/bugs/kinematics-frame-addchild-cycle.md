@@ -14,7 +14,7 @@ ancestor of `this` as a child. That creates a parent cycle; `rootOf`, `frameInWo
 ## Root cause
 
 ```45:58:src/robotics/core/src/kinematics/Frame.cpp
-void Frame::addChild(raw_ptr<Frame> child)
+void Frame::addChild(rptr<Frame> child)
 {
     if (!child) {
         throw std::invalid_argument("Frame::addChild, child is null");
@@ -34,9 +34,9 @@ The "self" check is only the degenerate case of "child is an ancestor". `rootOf`
 until null:
 
 ```14:21:src/robotics/core/src/kinematics/Frame.cpp
-raw_ptr<const Frame> rootOf(raw_ptr<const Frame> frame)
+rptr<const Frame> rootOf(rptr<const Frame> frame)
 {
-    raw_ptr<const Frame> root = frame;
+    rptr<const Frame> root = frame;
     while (root->parent()) {
         root = root->parent();
     }

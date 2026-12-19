@@ -12,8 +12,7 @@
 #include <vine/graphics/Texture.hpp>
 #include <vine/graphics/WindowPresentTarget.hpp>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <gtest/gtest.h>
 
@@ -23,8 +22,8 @@
 #include "PlanTestSupport.hpp"
 
 using namespace vn::graphics;
-using vn::intrusive_ptr;
-using vn::raw_ptr;
+using vn::sptr;
+using vn::rptr;
 using vn::String;
 
 namespace
@@ -80,11 +79,11 @@ class HeadlessBackend : public RenderBackend {
 
     bool                            up     = true;
     int                             frames = 0;
-    raw_ptr<const FrameDescription> last   = nullptr;
+    rptr<const FrameDescription> last   = nullptr;
 };
 
 /** @brief A scene declaration that draws into @p target at an explicit order. */
-PassDesc writingPass(const char8_t* name, intrusive_ptr<RenderTarget> target, int order, intrusive_ptr<Camera> camera)
+PassDesc writingPass(const char8_t* name, sptr<RenderTarget> target, int order, sptr<Camera> camera)
 {
     PassDesc desc;
     desc.name          = name;
@@ -99,9 +98,9 @@ PassDesc writingPass(const char8_t* name, intrusive_ptr<RenderTarget> target, in
 }
 
 /** @brief A fresh colour target of one attachment. */
-intrusive_ptr<RenderTarget> colourTarget()
+sptr<RenderTarget> colourTarget()
 {
-    auto target = vn::make_intrusive<RenderTarget>();
+    auto target = vn::make_shared<RenderTarget>();
     target->setSize(64, 64);
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     return target;
@@ -114,16 +113,16 @@ intrusive_ptr<RenderTarget> colourTarget()
  */
 TEST(PassScheduleTest, PassesWithoutDependenciesKeepTheAnnouncedOrder)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
 
-    vn::test::registerPassForTest(*engine, writingPass(u8"late", colourTarget(), 10, camera));
-    vn::test::registerPassForTest(*engine, writingPass(u8"early", colourTarget(), -5, camera));
-    engine->frame();
+    vn::test::registerPassForTest(engine, writingPass(u8"late", colourTarget(), 10, camera));
+    vn::test::registerPassForTest(engine, writingPass(u8"early", colourTarget(), -5, camera));
+    engine->frame(engine);
 
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 2u);
@@ -139,20 +138,20 @@ TEST(PassScheduleTest, PassesWithoutDependenciesKeepTheAnnouncedOrder)
  */
 TEST(PassScheduleTest, AProducerRunsBeforeAConsumerAnnouncedEarlier)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
     auto source = colourTarget();
 
     PassDesc consumer = writingPass(u8"consumer", colourTarget(), -100, camera);
     consumer.inputs   = { ImageInput::byTarget(source) };
-    vn::test::registerPassForTest(*engine, consumer); // announced first, stacked first
-    vn::test::registerPassForTest(*engine, writingPass(u8"producer", source, 100, camera));
+    vn::test::registerPassForTest(engine, consumer); // announced first, stacked first
+    vn::test::registerPassForTest(engine, writingPass(u8"producer", source, 100, camera));
 
-    engine->frame();
+    engine->frame(engine);
 
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 2u);
@@ -167,12 +166,12 @@ TEST(PassScheduleTest, AProducerRunsBeforeAConsumerAnnouncedEarlier)
  */
 TEST(PassScheduleTest, ACycleIsSkippedAndTheRestOfTheFrameStillRuns)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
     auto first  = colourTarget();
     auto second = colourTarget();
 
@@ -181,11 +180,11 @@ TEST(PassScheduleTest, ACycleIsSkippedAndTheRestOfTheFrameStillRuns)
     PassDesc alone  = writingPass(u8"alone", colourTarget(), 20, camera);
     a.inputs        = { ImageInput::byTarget(second) };
     b.inputs        = { ImageInput::byTarget(first) };
-    vn::test::registerPassForTest(*engine, a);
-    vn::test::registerPassForTest(*engine, b);
-    vn::test::registerPassForTest(*engine, alone);
+    vn::test::registerPassForTest(engine, a);
+    vn::test::registerPassForTest(engine, b);
+    vn::test::registerPassForTest(engine, alone);
 
-    engine->frame();
+    engine->frame(engine);
 
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 1u) << "only the pass outside the cycle runs";
@@ -204,21 +203,21 @@ TEST(PassScheduleTest, ACycleIsSkippedAndTheRestOfTheFrameStillRuns)
  */
 TEST(PassScheduleTest, ThePlanKeepsTheDeclarationOrderAndTheFrameTheExecutionOrder)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = vn::make_intrusive<Camera>();
+    auto camera = vn::make_shared<Camera>();
     auto source = colourTarget();
 
     // Declared: the consumer at -10, the producer it reads at 50 - so the declaration order puts the reader
     // first, and only the edge can move the writer ahead of it.
     PassDesc consumer = writingPass(u8"consumer", colourTarget(), -10, camera);
     consumer.inputs   = { ImageInput::byTarget(source) };
-    vn::test::registerPassForTest(*engine, consumer);
-    vn::test::registerPassForTest(*engine, writingPass(u8"producer", source, 50, camera));
-    engine->frame();
+    vn::test::registerPassForTest(engine, consumer);
+    vn::test::registerPassForTest(engine, writingPass(u8"producer", source, 50, camera));
+    engine->frame(engine);
 
     const FrameTable plan = engine->frameTable();
     ASSERT_EQ(plan.passes.size(), 2u);
@@ -243,9 +242,9 @@ TEST(PassScheduleTest, ThePlanKeepsTheDeclarationOrderAndTheFrameTheExecutionOrd
  */
 TEST(PassScheduleTest, ATargetsSampleCountTravelsWithItAndDefaultsToOne)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
     auto target = colourTarget();
@@ -258,9 +257,9 @@ TEST(PassScheduleTest, ATargetsSampleCountTravelsWithItAndDefaultsToOne)
     EXPECT_EQ(target->samples(), 1u) << "0 means one sample - there is no such thing as a sample-less target";
 
     target->setSamples(4);
-    auto camera = vn::make_intrusive<Camera>();
-    vn::test::registerPassForTest(*engine, writingPass(u8"msaa", target, 0, camera));
-    engine->frame();
+    auto camera = vn::make_shared<Camera>();
+    vn::test::registerPassForTest(engine, writingPass(u8"msaa", target, 0, camera));
+    engine->frame(engine);
 
     // The count stays the TARGET's through a frame: nothing in the schedule copies it into a pass or a
     // pipeline, so there is exactly one place it can be wrong - and it is the place the host set.
@@ -281,12 +280,12 @@ TEST(PassScheduleTest, ATargetsSampleCountTravelsWithItAndDefaultsToOne)
  */
 TEST(PassScheduleTest, AClearOnlyPassRunsBeforeTheConsumerThatSamplesItsTarget)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera  = vn::make_intrusive<Camera>();
+    auto camera  = vn::make_shared<Camera>();
     auto cleared = colourTarget();
 
     // The reader is announced first AND stacks first: only the producer edge can put the clear ahead of it.
@@ -294,11 +293,11 @@ TEST(PassScheduleTest, AClearOnlyPassRunsBeforeTheConsumerThatSamplesItsTarget)
     composite.kind       = DrawKind::Fullscreen;
     composite.program    = vn::graphics::fullscreenCopyProgram();
     composite.inputs     = { ImageInput::byTarget(cleared) };
-    vn::test::registerPassForTest(*engine, composite);
+    vn::test::registerPassForTest(engine, composite);
     // The writer draws nothing at all: no camera, so its only effect is the clear it announces.
-    vn::test::registerPassForTest(*engine, writingPass(u8"clear", cleared, 100, nullptr));
+    vn::test::registerPassForTest(engine, writingPass(u8"clear", cleared, 100, nullptr));
 
-    engine->frame();
+    engine->frame(engine);
 
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 2u);
@@ -323,15 +322,15 @@ TEST(PassScheduleTest, AClearOnlyPassRunsBeforeTheConsumerThatSamplesItsTarget)
  */
 TEST(PassScheduleTest, TheWriterPredicateIsTheShapeOfTheAnnouncement)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<HeadlessBackend>(new HeadlessBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera  = vn::make_intrusive<Camera>();
+    auto camera  = vn::make_shared<Camera>();
     auto content = vn::test::emptySceneForTest();
     auto sampled = colourTarget();
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(4, 4, vn::imaging::PixelFormat::Rgba8Unorm));
+    auto texture = vn::make_shared<Texture2D>(4, 4, vn::imaging::PixelFormat::Rgba8Unorm);
 
     struct Shape
     {
@@ -376,7 +375,7 @@ TEST(PassScheduleTest, TheWriterPredicateIsTheShapeOfTheAnnouncement)
     textured.kind      = DrawKind::Fullscreen;
     textured.program   = vn::graphics::fullscreenCopyProgram(1);
     textured.inputs    = { ImageInput::byTexture(texture) };
-    shapes.push_back({ std::move(textured), { ImageSource::imported(texture.get()) }, "a full-screen pass with no produced input announces nothing", false });
+    shapes.push_back({ std::move(textured), { ImageSource::imported(texture) }, "a full-screen pass with no produced input announces nothing", false });
 
     // ⑦ no program, no packet - and the depth clear a HUD owns inside its own rectangle is still a write.
     PassDesc hud       = writingPass(u8"hud", colourTarget(), 0, camera);
@@ -387,9 +386,9 @@ TEST(PassScheduleTest, TheWriterPredicateIsTheShapeOfTheAnnouncement)
 
     for (std::size_t index = 0; index < shapes.size(); ++index) {
         // One pass at a time: an engine whose plan holds only this shape, so describe() sees exactly one declaration.
-        vn::test::clearPassesForTest(*engine);
+        vn::test::clearPassesForTest(engine);
         std::vector<ImageSource> resolved = shapes[index].resolved;
-        const auto               pass     = vn::test::applyPassForTest(*engine, shapes[index].desc);
+        const auto               pass     = vn::test::applyPassForTest(engine, shapes[index].desc);
         ASSERT_NE(pass, nullptr) << shapes[index].what;
         pass->resolveInputTextures(resolved);
 

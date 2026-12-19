@@ -241,7 +241,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | Interface | Contract | Note |
 | --- | --- | --- |
 | `rescan()` / `pluginEntries()` | scan / list | instantiates nothing; the list also reports a loaded plugin no location provides; each row carries one `PluginState` |
-| `load(name)` / `loadAll()` / `loadAllAsync()` | loading | dependency resolution / classification; returns a borrowed `raw_ptr<Plugin>` |
+| `load(name)` / `loadAll()` / `loadAllAsync()` | loading | dependency resolution / classification; returns a borrowed `rptr<Plugin>` |
 | `unloadAll()` | unload in reverse dependency order | idempotent |
 | `setPluginEnabled()` / `isPluginEnabled(name, library)` | user preference for every product | takes effect on the next start; the library argument lets a location-keyed policy apply, and the location is decided by that file (2.1), so the answer is the one `load()` takes for it |
 | `setPluginEnabledForProduct()` / `productDisabledConfigKey(product_id)` | the same preference narrowed to this process's product | writes `plugins.disabled.<product_id>`; refused without a product id, for a BuiltIn plugin, and for an enable the every-product key overrides |

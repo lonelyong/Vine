@@ -145,7 +145,7 @@ struct VisualUserIO::Impl {
     {}
 
     void setConsolePanel(ConsolePanel* console);
-    void setCommandManager(raw_ptr<vn::appfw::CommandManager> manager);
+    void setCommandManager(rptr<vn::appfw::CommandManager> manager);
     /**
      * @brief Recomputes the completion list from any thread; refreshCompletion() does the work on the application thread.
      */
@@ -468,12 +468,12 @@ void VisualUserIO::Impl::setConsolePanel(ConsolePanel* console)
     refreshCompletion();
 }
 
-void VisualUserIO::setCommandManager(raw_ptr<vn::appfw::CommandManager> manager)
+void VisualUserIO::setCommandManager(rptr<vn::appfw::CommandManager> manager)
 {
     d->setCommandManager(manager);
 }
 
-void VisualUserIO::Impl::setCommandManager(raw_ptr<vn::appfw::CommandManager> manager)
+void VisualUserIO::Impl::setCommandManager(rptr<vn::appfw::CommandManager> manager)
 {
     if (auto* previous = owner->commandManager(); previous != nullptr && previous != manager) {
         commands_handler.disconnect();

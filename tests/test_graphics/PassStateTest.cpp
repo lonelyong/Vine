@@ -16,6 +16,7 @@
  *   capability the declaration could not reach before.
  */
 
+#include <vine/Ptr.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/PassDesc.hpp>
@@ -26,20 +27,19 @@
 #include <vine/graphics/StateResolution.hpp>
 #include <vine/graphics/Topology.hpp>
 
-#include <vine/intrusive_ptr.hpp>
 
 #include <gtest/gtest.h>
 
 #include "PlanTestSupport.hpp"
 
 using namespace vn::graphics;
-using vn::intrusive_ptr;
+using vn::sptr;
 
 namespace
 {
 
 /// @brief A pass declaration of the ordinary kind (Scene) with the content and camera a describe() needs.
-PassDesc scenePass(const intrusive_ptr<Camera>& camera, const intrusive_ptr<Scene>& content, const intrusive_ptr<RenderTarget>& target)
+PassDesc scenePass(const sptr<Camera>& camera, const sptr<Scene>& content, const sptr<RenderTarget>& target)
 {
     PassDesc desc;
     desc.name    = u8"stated";
@@ -50,9 +50,9 @@ PassDesc scenePass(const intrusive_ptr<Camera>& camera, const intrusive_ptr<Scen
 }
 
 /// @brief A colour target with one colour attachment, so the pass has somewhere to draw.
-intrusive_ptr<RenderTarget> colourTarget()
+sptr<RenderTarget> colourTarget()
 {
-    auto target = vn::make_intrusive<RenderTarget>();
+    auto target = vn::make_shared<RenderTarget>();
     target->setSize(64, 36);
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     return target;
@@ -69,8 +69,8 @@ intrusive_ptr<RenderTarget> colourTarget()
  */
 TEST(PassStateTest, AStatedStateReachesTheFrameValueUnchanged)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto camera  = vn::make_intrusive<Camera>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto camera  = vn::make_shared<Camera>();
     auto content = vn::test::emptySceneForTest();
     auto target  = colourTarget();
 
@@ -81,7 +81,7 @@ TEST(PassStateTest, AStatedStateReachesTheFrameValueUnchanged)
     desc.state.lineWidth   = 2.5F;
     desc.state.topology    = Topology::Points;
 
-    const auto pass = vn::test::applyPassForTest(*engine, desc);
+    const auto pass = vn::test::applyPassForTest(engine, desc);
     ASSERT_NE(pass, nullptr);
 
     // ① the declaration's own value answers every item, so the narrow accessors are views of ONE home.

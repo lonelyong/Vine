@@ -1,15 +1,14 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <variant>
 
+#include <vine/Ptr.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
 #include <vine/geom/spatial/Ray.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Vector2.hpp>
 #include <vine/math/Vector3.hpp>
@@ -48,7 +47,7 @@ using vn::math::Vec3d;
  *   uses (frustum culling, view-dependent size, CPU-side math) and does NOT predict the picture's clip
  *   space.
  */
-class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
+class VN_GRAPHICS_API Camera : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -322,6 +321,6 @@ class VN_GRAPHICS_API Camera : public Object, public RefCounted<Camera> {
     double aspect_     = 1.0;
 };
 
-using CameraPtr = intrusive_ptr<Camera>;
+using CameraPtr = sptr<Camera>;
 
 VN_GRAPHICS_NS_END

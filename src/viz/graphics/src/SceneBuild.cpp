@@ -66,12 +66,12 @@ struct Conversion {
         const vn::models::Model::Node& source = model.nodes()[index];
         on_path[index]                          = true;
 
-        intrusive_ptr<Group> group;
+        sptr<Group> group;
         if (source.transform.isIdentity()) {
-            group = make_intrusive<Group>();
+            group = vn::make_shared<Group>();
         }
         else {
-            auto transform = make_intrusive<MatrixTransform>();
+            auto transform = vn::make_shared<MatrixTransform>();
             transform->setMatrix(source.transform);
             group = transform;
         }
@@ -97,7 +97,7 @@ struct Conversion {
             }
             // A mesh the converter cannot triangulate yields no geometry; one bad part must not cost the rest of
             // the model.
-            intrusive_ptr<Geometry> leaf = geometryFromShape(*entry.mesh);
+            sptr<Geometry> leaf = geometryFromShape(*entry.mesh);
             if (leaf == nullptr) {
                 ++scene.skipped_meshes;
                 continue;
@@ -165,9 +165,9 @@ SceneBuild sceneFromModel(const vn::models::Model& model)
     return scene;
 }
 
-intrusive_ptr<Material> materialFrom(const vn::models::Material& material)
+sptr<Material> materialFrom(const vn::models::Material& material)
 {
-    auto converted = make_intrusive<Material>();
+    auto converted = vn::make_shared<Material>();
     converted->setName(material.name());
 
     switch (material.materialType()) {

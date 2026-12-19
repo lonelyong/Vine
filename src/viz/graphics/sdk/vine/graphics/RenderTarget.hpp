@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
@@ -6,10 +6,8 @@
 #include <vector>
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "DepthView.hpp"
 #include "Light.hpp"
@@ -28,7 +26,7 @@ using vn::math::Mat4d;
  * - Readback belongs to the DEVICE (RenderDevice::readColorImage / readDepthImage), not to the target: a target
  *   says what the picture IS, it does not hold a copy of the pixels.
  */
-class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarget> {
+class VN_GRAPHICS_API RenderTarget : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -161,7 +159,7 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
      *
      * @return The depth source, or null when this target owns its depth.
      */
-    raw_ptr<RenderTarget> depthSource() const;
+    rptr<RenderTarget> depthSource() const;
 
     /** @brief Returns the borrowed depth as the VALUE it is stored as (see DepthView).
      *
@@ -339,13 +337,13 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
      *
      * @param light Light this target is the shadow of (null: this target is not a shadow map).
      */
-    void setShadowOf(intrusive_ptr<const Light> light);
+    void setShadowOf(sptr<const Light> light);
 
     /** @brief Gets the light this target is a shadow map of.
      *
      * @return The light, or null when this target is not a shadow map.
      */
-    raw_ptr<const Light> shadowOf() const;
+    rptr<const Light> shadowOf() const;
 
   private:
     // Optional identity label for diagnostics and logs (see setName()).
@@ -358,12 +356,12 @@ class VN_GRAPHICS_API RenderTarget : public Object, public RefCounted<RenderTarg
     // The view-projection the producer rendered this target with (see setProducerViewProjection), or nullopt when
     // nobody stated one - absence is not the identity matrix (see producerViewProjection).
     std::optional<Mat4d>       producer_view_projection_;
-    intrusive_ptr<const Light> shadow_of_; // whose shadow map this is, when it is one (held: see setShadowOf)
+    sptr<const Light> shadow_of_; // whose shadow map this is, when it is one (held: see setShadowOf)
     int                        width_   = 1;
     int                        height_  = 1;
     std::uint32_t              samples_ = 1; // samples per pixel (see setSamples; 1 = none)
 };
 
-using RenderTargetPtr = intrusive_ptr<RenderTarget>;
+using RenderTargetPtr = sptr<RenderTarget>;
 
 VN_GRAPHICS_NS_END

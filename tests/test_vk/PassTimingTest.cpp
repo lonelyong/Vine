@@ -27,7 +27,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::DeviceDesc;
@@ -42,20 +42,20 @@ namespace
 
 constexpr int kTargetSize = 32;
 
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const char8_t* name, const int size = kTargetSize)
+[[nodiscard]] sptr<RenderTarget> makeTarget(const char8_t* name, const int size = kTargetSize)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(name));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(size, size);
     return target;
 }
 
-[[nodiscard]] intrusive_ptr<RenderPass> makePass(const char8_t* name)
+[[nodiscard]] sptr<RenderPass> makePass(const char8_t* name)
 {
     vn::graphics::PassDesc desc;
     desc.name = String(name);
-    auto pass = intrusive_ptr<RenderPass>(new RenderPass());
+    auto pass = vn::make_shared<RenderPass>();
     vn::graphics::detail::PassNode::adopt(*pass, std::move(desc));
     return pass;
 }
@@ -63,13 +63,13 @@ constexpr int kTargetSize = 32;
 /**
  * @brief One frame with TWO passes, each clearing its own target: two spans the report must tell apart.
  */
-[[nodiscard]] FrameDescription twoPassFrame(const intrusive_ptr<RenderPass>& first,
+[[nodiscard]] FrameDescription twoPassFrame(const sptr<RenderPass>& first,
                                             RenderTarget*                     first_target,
-                                            const intrusive_ptr<RenderPass>&  second,
+                                            const sptr<RenderPass>&  second,
                                             RenderTarget*                     second_target)
 {
     FrameDescription frame;
-    const auto      add = [&frame](const intrusive_ptr<RenderPass>& pass, RenderTarget* target) {
+    const auto      add = [&frame](const sptr<RenderPass>& pass, RenderTarget* target) {
         FrameDescription::Pass entry;
         entry.pass = pass.get();
 
@@ -95,10 +95,10 @@ TEST(VkPassTimingTest, TheReportAttributesTheFrameToThePassesThatSpentIt)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> first_target  = makeTarget(u8"vk_timing_first_target");
-    const intrusive_ptr<RenderTarget> second_target = makeTarget(u8"vk_timing_second_target");
-    const intrusive_ptr<RenderPass>   first_pass    = makePass(u8"vk_timing_first_pass");
-    const intrusive_ptr<RenderPass>   second_pass   = makePass(u8"vk_timing_second_pass");
+    const sptr<RenderTarget> first_target  = makeTarget(u8"vk_timing_first_target");
+    const sptr<RenderTarget> second_target = makeTarget(u8"vk_timing_second_target");
+    const sptr<RenderPass>   first_pass    = makePass(u8"vk_timing_first_pass");
+    const sptr<RenderPass>   second_pass   = makePass(u8"vk_timing_second_pass");
 
     // THE FIRST FRAME OF A SESSION IS A SAMPLED ONE (see kTimestampSampleFrames: frames 1, 31, 61...), which is what
     // lets this case read the clock without driving thirty frames first.
@@ -158,10 +158,10 @@ TEST(VkPassTimingTest, AHeavyPassReportsMoreTimeThanACheapOne)
     }
 
     // 512x512 RGBA8 is 1 MiB of clear: enough that a device which really waits sees it, small enough to stay a test.
-    const intrusive_ptr<RenderTarget> heavy_target = makeTarget(u8"vk_timing_heavy_target", 512);
-    const intrusive_ptr<RenderTarget> light_target = makeTarget(u8"vk_timing_light_target", 4);
-    const intrusive_ptr<RenderPass>   heavy_pass   = makePass(u8"vk_timing_heavy_pass");
-    const intrusive_ptr<RenderPass>   light_pass   = makePass(u8"vk_timing_light_pass");
+    const sptr<RenderTarget> heavy_target = makeTarget(u8"vk_timing_heavy_target", 512);
+    const sptr<RenderTarget> light_target = makeTarget(u8"vk_timing_light_target", 4);
+    const sptr<RenderPass>   heavy_pass   = makePass(u8"vk_timing_heavy_pass");
+    const sptr<RenderPass>   light_pass   = makePass(u8"vk_timing_light_pass");
 
     // THE FIRST FRAME OF A SESSION IS A SAMPLED ONE (see kTimestampSampleFrames).
     (void)backend->executeFrame(twoPassFrame(heavy_pass, heavy_target.get(), light_pass, light_target.get()), nullptr);

@@ -51,7 +51,7 @@ using vn::graphics::detail::SceneRows;
 using vn::graphics::detail::selectSnapshot;
 using vn::graphics::detail::SnapshotSource;
 using vn::graphics::detail::SortKey;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::math::Mat4d;
 using vn::math::Point3d;
 using vn::math::Vec3d;
@@ -69,7 +69,7 @@ SortKey key(std::int32_t order, std::uint32_t layer, bool transparent, std::int6
 /** @brief One triangle geometry (positions only, one primitive). */
 GeometryPtr triangleGeometry()
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.6F, 0.0F, 0.0F), Vec3f(0.0F, 0.6F, 0.0F) });
     mesh->bumpRevision();
     return vn::graphics::geometryFromShape(*mesh);
@@ -83,14 +83,14 @@ GeometryPtr triangleGeometry()
  */
 void buildSelectScene(Scene& scene)
 {
-    auto root = intrusive_ptr<vn::graphics::Group>(new vn::graphics::Group());
+    auto root = vn::make_shared<vn::graphics::Group>();
     scene.setRoot(root);
 
-    auto transparent = intrusive_ptr<Material>(new Material());
+    auto transparent = vn::make_shared<Material>();
     transparent->setAlphaMode(vn::graphics::AlphaMode::Blend);
 
     for (int index = 0; index < 40; ++index) {
-        auto node     = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+        auto node     = vn::make_shared<MatrixTransform>();
         auto geometry = triangleGeometry();
         if (index % 5 == 0) {
             geometry->setMaterial(transparent);
@@ -110,7 +110,7 @@ void buildSelectScene(Scene& scene)
 /** @brief A view value looking at @p target from @p eye, with a stated device-pixel rectangle. */
 View viewFrom(const Vec3d& eye, const Vec3d& target, const Viewport& viewport)
 {
-    auto camera = intrusive_ptr<vn::graphics::Camera>(new vn::graphics::Camera());
+    auto camera = vn::make_shared<vn::graphics::Camera>();
     camera->lookAt(eye, target, Vec3d(0.0, 1.0, 0.0));
     camera->setPerspective(60.0, 0.1, 100.0);
 
@@ -304,9 +304,9 @@ TEST(SelectTest, AViewportlessCollectionIsNotReusedForAViewportView)
     };
     const auto collect = [](bool auto_scale) {
         Scene scene;
-        auto  root = intrusive_ptr<vn::graphics::Group>(new vn::graphics::Group());
+        auto  root = vn::make_shared<vn::graphics::Group>();
         scene.setRoot(root);
-        auto billboard = intrusive_ptr<vn::graphics::AutoTransform>(new vn::graphics::AutoTransform());
+        auto billboard = vn::make_shared<vn::graphics::AutoTransform>();
         billboard->setAutoRotateMode(vn::graphics::AutoTransform::AutoRotateMode::RotateToScreen);
         billboard->setAutoScaleToScreen(auto_scale);
         billboard->addChild(triangleGeometry());
@@ -364,9 +364,9 @@ TEST(SelectTest, AViewWhoseProductAgreesButWhoseBasisDiffersIsNotReused)
 {
     const auto collect = [](vn::graphics::AutoTransform::AutoRotateMode mode) {
         Scene scene;
-        auto  root = intrusive_ptr<vn::graphics::Group>(new vn::graphics::Group());
+        auto  root = vn::make_shared<vn::graphics::Group>();
         scene.setRoot(root);
-        auto billboard = intrusive_ptr<vn::graphics::AutoTransform>(new vn::graphics::AutoTransform());
+        auto billboard = vn::make_shared<vn::graphics::AutoTransform>();
         billboard->setAutoRotateMode(mode);
         billboard->addChild(triangleGeometry());
         root->addChild(billboard);
@@ -443,17 +443,17 @@ TEST(SelectTest, AViewWhoseProductAgreesButWhoseBasisDiffersIsNotReused)
 TEST(SelectTest, OneChunkCullsEachRowOnItsOwnBox)
 {
     Scene scene;
-    auto  root = intrusive_ptr<vn::graphics::Group>(new vn::graphics::Group());
+    auto  root = vn::make_shared<vn::graphics::Group>();
     scene.setRoot(root);
 
     const GeometryPtr outside_geometry = triangleGeometry();
-    auto              outside_parent   = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto              outside_parent   = vn::make_shared<MatrixTransform>();
     outside_parent->setMatrix(vn::math::translate(Vec3d(1000.0, 0.0, -3.0)));
     outside_parent->addChild(outside_geometry);
     root->addChild(outside_parent); // first in walk order: the block's first segment is the one OUT of view
 
     const GeometryPtr inside_geometry = triangleGeometry();
-    auto              inside_parent   = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto              inside_parent   = vn::make_shared<MatrixTransform>();
     inside_parent->setMatrix(vn::math::translate(Vec3d(0.0, 0.0, -3.0)));
     inside_parent->addChild(inside_geometry);
     root->addChild(inside_parent);
@@ -524,7 +524,7 @@ TEST(SelectTest, MeasureWhatOneSelectCostsWithAMovingCamera)
         const std::size_t     rows     = drawables / kColumns;
 
         Scene scene;
-        auto  root = intrusive_ptr<vn::graphics::Group>(new vn::graphics::Group());
+        auto  root = vn::make_shared<vn::graphics::Group>();
         scene.setRoot(root);
         // A grid that FILLS the view (a culled grid would time the prune), with per-node depth variation so the sort
         // has real work. The geometry is one triangle per node, each under its own placement.
@@ -532,7 +532,7 @@ TEST(SelectTest, MeasureWhatOneSelectCostsWithAMovingCamera)
             const double x = (static_cast<double>(index % kColumns) - 0.5 * static_cast<double>(kColumns)) * 0.05;
             const double y = (static_cast<double>(index / kColumns) - 0.5 * static_cast<double>(rows)) * 0.05;
             const double z = -4.0 - static_cast<double>((index / 7U) % 5U) * 0.25;
-            auto         node = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+            auto         node = vn::make_shared<MatrixTransform>();
             node->setMatrix(vn::math::translate(Vec3d(x, y, z)));
             node->addChild(triangleGeometry());
             root->addChild(node);

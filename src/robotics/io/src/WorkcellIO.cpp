@@ -276,7 +276,7 @@ void WorkcellIO::exportRigidObject(ExportContext& ctx, const workcell::RigidObje
     }
 }
 
-void WorkcellIO::parseObject(ParseContext& ctx, raw_ptr<workcell::SceneObject> parent, tinyxml2::XMLElement* xe)
+void WorkcellIO::parseObject(ParseContext& ctx, rptr<workcell::SceneObject> parent, tinyxml2::XMLElement* xe)
 {
     const String type = attr(xe, "type");
     const String name = attr(xe, "name");
@@ -308,10 +308,10 @@ void WorkcellIO::parseObject(ParseContext& ctx, raw_ptr<workcell::SceneObject> p
     // Resolve the parent frame: explicit parent_frame attribute or the parent's base frame. The enclosing object's
     // own frames win, so a joint name that also exists on another device resolves inside the subtree it is written
     // in; a top-level object (or a name outside that subtree) resolves against the whole workcell, world included.
-    raw_ptr<kinematics::Frame> parent_frame      = parent ? parent->baseFrame() : nullptr;
+    rptr<kinematics::Frame> parent_frame      = parent ? parent->baseFrame() : nullptr;
     const String               parent_frame_name = attr(xe, "parent_frame");
     if (!parent_frame_name.empty()) {
-        raw_ptr<kinematics::Frame> found = nullptr;
+        rptr<kinematics::Frame> found = nullptr;
         if (parent != nullptr) {
             for (const auto frame : parent->frames()) {
                 if (frame->name() == parent_frame_name) {

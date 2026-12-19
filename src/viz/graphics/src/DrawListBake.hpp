@@ -280,8 +280,9 @@ struct Row {
 struct SceneBake {
     std::vector<Row> rows{};
 
-    /// One per row: the node the row was read from. Content side only (a snapshot drops it).
-    std::vector<const Node*> nodes{};
+    /// One per row: the node the row was read from, held for the table's lifetime like the content a row names.
+    /// Content side only (a snapshot drops it).
+    std::vector<NodePtr> nodes{};
     /// One per row: the node's content epoch when its own facts were read (see refreshRow). Content side only.
     std::vector<std::uint64_t> node_epochs{};
 
@@ -306,11 +307,11 @@ struct SceneBake {
  *   resolves it from the view it is drawing (see ViewPlacement). No run is handed back to a graph walk, so a mirror
  *   (which owns no node) draws a billboard exactly like content does.
  *
- * @param root    Subtree root to build.
+ * @param root    Subtree root to build (kept by the table so every row's content stays owned).
  * @param bake    Receives the rows (its previous contents are dropped).
  * @param opacity Opacity accumulated above @p root (the scene's own).
  */
-void buildRows(const Node& root, SceneBake& bake, float opacity = 1.0F);
+void buildRows(const NodePtr& root, SceneBake& bake, float opacity = 1.0F);
 
 /**
  * @brief Re-resolves ONE row's subtree: the one fold, run by the build once and by a producer on every edit.

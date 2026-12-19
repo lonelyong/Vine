@@ -140,7 +140,7 @@ The full signatures and the meaning of each parameter are in the headers; mesh c
 - **D3** Borrowing OCCT's `BRepPrimAPI` + `Tessellation` to produce the mesh: `geometry` would depend on a backend from then on, and a backend-less build would lose the whole capability; an analytic solid is pure mathematics and needs no backend (`G2`, `G10`).
 - **D4** Adaptive subdivision: no consumer takes a mesh by error, and the error criterion itself needs curvature and a screen scale (`G8`).
 - **D5** Making it a member of `Solid<T>`: `TriangleMesh` is float only, so the memberized result is `Solid<double>` losing precision implicitly (`G4`). See `geometry-solid.md` D4.
-- **D6** Letting the geometry side return `TriangleMesh` directly, or return three channels of `intrusive_ptr<Buffer<T>>`: the former creates a back edge between geom and models; the latter costs the model side's `Mesh::setPositions()` (which takes `std::vector` only) one more copy, while no second consumer needs the Buffer form today (`G2`, `G8`, `G10`). See `../decisions/ADR-2026-11-09-solid-tessellation-in-geom.md`.
+- **D6** Letting the geometry side return `TriangleMesh` directly, or return three channels of `sptr<Buffer<T>>`: the former creates a back edge between geom and models; the latter costs the model side's `Mesh::setPositions()` (which takes `std::vector` only) one more copy, while no second consumer needs the Buffer form today (`G2`, `G8`, `G10`). See `../decisions/ADR-2026-11-09-solid-tessellation-in-geom.md`.
 
 ## 8. Tests and Acceptance
 

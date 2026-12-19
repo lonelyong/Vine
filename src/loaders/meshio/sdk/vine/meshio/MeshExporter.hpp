@@ -6,9 +6,9 @@
 #include <memory>
 #include <ostream>
 
+#include <vine/Ptr.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/Model.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/io/Stream.hpp>
 
@@ -169,7 +169,7 @@ class VN_MESHIO_API MeshExporter {
      * @param format The target format.
      * @return The source; never null. A refusal surfaces through the source's error(), not here.
      */
-    std::shared_ptr<vn::io::DataSource> createSource(vn::intrusive_ptr<const vn::models::Shape> mesh, MeshFormat format) const;
+    std::shared_ptr<vn::io::DataSource> createSource(vn::sptr<const vn::models::Shape> mesh, MeshFormat format) const;
 
     /**
      * @brief Creates a source that exports a whole model on demand.
@@ -181,7 +181,7 @@ class VN_MESHIO_API MeshExporter {
      * @param format The target format.
      * @return The source; never null. A refusal surfaces through the source's error(), not here.
      */
-    std::shared_ptr<vn::io::DataSource> createSource(vn::intrusive_ptr<const vn::models::Model> model, MeshFormat format) const;
+    std::shared_ptr<vn::io::DataSource> createSource(vn::sptr<const vn::models::Model> model, MeshFormat format) const;
 
   private:
     Options options_;

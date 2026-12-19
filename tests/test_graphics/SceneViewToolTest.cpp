@@ -86,7 +86,7 @@ class RecordingTool final : public vn::graphics::Tool {
 // the new one is activated, so no moment exists in which two tools think they are active (T6, C1).
 TEST(SceneViewToolTest, ReplacingAToolEndsItsGestureFirst)
 {
-    auto                      view = vn::make_intrusive<vn::graphics::SceneView>();
+    auto                      view = vn::make_shared<vn::graphics::SceneView>();
     RecordingTool             first;
     RecordingTool             second;
 
@@ -112,7 +112,7 @@ TEST(SceneViewToolTest, TeardownNeverCallsTheTool)
 {
     RecordingTool tool;
     {
-        auto view = vn::make_intrusive<vn::graphics::SceneView>();
+        auto view = vn::make_shared<vn::graphics::SceneView>();
         view->activateTool(&tool);
         view->pushEvent(pressAt(10.0, 10.0));
         ASSERT_EQ(tool.calls.size(), 2U); // activate, press
@@ -128,7 +128,7 @@ TEST(SceneViewToolTest, DeactivatingBeforeTeardownReportsCancelAndDeactivate)
 {
     RecordingTool tool;
     {
-        auto view = vn::make_intrusive<vn::graphics::SceneView>();
+        auto view = vn::make_shared<vn::graphics::SceneView>();
         view->activateTool(&tool);
         view->pushEvent(pressAt(10.0, 10.0));
         view->deactivateTool();
@@ -144,7 +144,7 @@ TEST(SceneViewToolTest, DeactivatingBeforeTeardownReportsCancelAndDeactivate)
 // manipulator, which the view creates lazily (R3).
 TEST(SceneViewToolTest, AViewWithNoToolStillNavigates)
 {
-    auto view = vn::make_intrusive<vn::graphics::SceneView>();
+    auto view = vn::make_shared<vn::graphics::SceneView>();
     ASSERT_NE(view->manipulator(), nullptr) << "the lazy default manipulator still exists";
 
     view->pushEvent(pressAt(10.0, 10.0));
@@ -157,9 +157,9 @@ TEST(SceneViewToolTest, AViewWithNoToolStillNavigates)
 // `graphics-threading.md` N17). The picker's own use of it is pinned by `PickerTest.APickUsesThePresentedPicture`.
 TEST(SceneViewToolTest, TheToolSeesThePictureTheUserSees)
 {
-    auto view = vn::make_intrusive<vn::graphics::SceneView>();
+    auto view = vn::make_shared<vn::graphics::SceneView>();
 
-    auto picture_camera = vn::make_intrusive<vn::graphics::Camera>();
+    auto picture_camera = vn::make_shared<vn::graphics::Camera>();
     picture_camera->lookAt(vn::math::Vec3d(3.0, 4.0, 5.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
     const vn::graphics::CameraSnapshot picture = vn::graphics::CameraSnapshot::of(*picture_camera);
     view->setPresentedCamera(picture);
@@ -211,7 +211,7 @@ TEST(SceneViewToolTest, TheToolSeesThePictureTheUserSees)
 // pick and the camera answer about one picture (T3 of the picker, seen from the view).
 TEST(SceneViewToolTest, TheToolReadsTheViewsOwnExtent)
 {
-    auto view = vn::make_intrusive<vn::graphics::SceneView>();
+    auto view = vn::make_shared<vn::graphics::SceneView>();
     view->resize(640, 480, 1.0);
 
     vn::math::Vec2i seen{ 0, 0 };

@@ -30,7 +30,7 @@ using namespace vn::robotics::proximity;
  */
 class MockGeometry : public CollisionGeometry {
   public:
-    bool buildFromShape(const vn::intrusive_ptr<const vn::models::Shape>& shape) override
+    bool buildFromShape(const vn::sptr<const vn::models::Shape>& shape) override
     {
         valid_ = shape != nullptr && shape->isValid();
         return valid_;
@@ -50,7 +50,7 @@ class MockGeometry : public CollisionGeometry {
  */
 class MockCollisionObject : public CollisionObject {
   public:
-    explicit MockCollisionObject(const vn::intrusive_ptr<CollisionGeometry>& geometry)
+    explicit MockCollisionObject(const vn::sptr<CollisionGeometry>& geometry)
       : CollisionObject(geometry)
     {}
 
@@ -104,20 +104,20 @@ class MockDetector : public CollisionDetector {
  */
 class MockGeometryManager : public CollisionGeometryManager {
   public:
-    vn::intrusive_ptr<CollisionGeometry> createCollisionGeometry(const vn::intrusive_ptr<const vn::models::Shape>& shape) const override
+    vn::sptr<CollisionGeometry> createCollisionGeometry(const vn::sptr<const vn::models::Shape>& shape) const override
     {
-        vn::intrusive_ptr<CollisionGeometry> geometry(new MockGeometry());
+        vn::sptr<CollisionGeometry> geometry = vn::make_shared<MockGeometry>();
         geometry->buildFromShape(shape);
         return geometry;
     }
 
-    vn::intrusive_ptr<CollisionObject> createCollisionObject(const vn::intrusive_ptr<const vn::models::Shape>& shape) const override
+    vn::sptr<CollisionObject> createCollisionObject(const vn::sptr<const vn::models::Shape>& shape) const override
     {
         const auto geometry = get(shape);
         if (geometry == nullptr) {
             return {};
         }
-        return vn::intrusive_ptr<CollisionObject>(new MockCollisionObject(geometry));
+        return vn::make_shared<MockCollisionObject>(geometry);
     }
 };
 
@@ -185,11 +185,11 @@ class TrackingDetector : public CollisionDetector {
 /**
  * @brief Creates one mock collision body.
  */
-vn::intrusive_ptr<CollisionObject> makeCollisionObject()
+vn::sptr<CollisionObject> makeCollisionObject()
 {
-    vn::intrusive_ptr<CollisionGeometry> geometry(new MockGeometry());
-    geometry->buildFromShape(vn::intrusive_ptr<const vn::models::Shape>(new vn::models::Sphere(0.5f)));
-    return vn::intrusive_ptr<CollisionObject>(new MockCollisionObject(geometry));
+    vn::sptr<CollisionGeometry> geometry = vn::make_shared<MockGeometry>();
+    geometry->buildFromShape(vn::make_shared<vn::models::Sphere>(0.5f));
+    return vn::make_shared<MockCollisionObject>(geometry);
 }
 
 /**
@@ -410,10 +410,10 @@ TEST(ProximityTest, CollisionObjectWorldTransform)
     vn::robotics::kinematics::State state;
     state.setup(&root);
 
-    vn::intrusive_ptr<CollisionGeometry> geometry(new MockGeometry());
-    geometry->buildFromShape(vn::intrusive_ptr<const vn::models::Shape>(new vn::models::Sphere(0.5f)));
+    vn::sptr<CollisionGeometry> geometry = vn::make_shared<MockGeometry>();
+    geometry->buildFromShape(vn::make_shared<vn::models::Sphere>(0.5f));
 
-    vn::intrusive_ptr<CollisionObject> object(new MockCollisionObject(geometry));
+    vn::sptr<CollisionObject> object = vn::make_shared<MockCollisionObject>(geometry);
     object->setFrame(&joint);
     object->setLocalTransform(translated(vn::math::Vec3d(0.0, 0.0, 3.0)));
 
@@ -432,13 +432,13 @@ TEST(ProximityTest, CollisionObjectWorldTransform)
 TEST(ProximityTest, CollisionGeometryManager)
 {
     MockGeometryManager manager;
-    const auto          shape = vn::intrusive_ptr<const vn::models::Shape>(new vn::models::Sphere(1.0f));
+    const auto          shape = vn::make_shared<vn::models::Sphere>(1.0f);
 
     EXPECT_TRUE(manager.add(shape));
     EXPECT_TRUE(manager.add(shape)); // cached
     EXPECT_NE(manager.get(shape), nullptr);
 
-    const auto missing = vn::intrusive_ptr<const vn::models::Shape>(new vn::models::Sphere(2.0f));
+    const auto missing = vn::make_shared<vn::models::Sphere>(2.0f);
     EXPECT_EQ(manager.get(missing), nullptr);
 
     EXPECT_TRUE(manager.update(shape));
@@ -459,9 +459,9 @@ TEST(ProximityTest, DetectorBookkeeping)
     vn::robotics::kinematics::State state;
     state.setup(&owner);
 
-    vn::intrusive_ptr<CollisionGeometry> geometry(new MockGeometry());
-    geometry->buildFromShape(vn::intrusive_ptr<const vn::models::Shape>(new vn::models::Sphere(0.5f)));
-    vn::intrusive_ptr<CollisionObject> object(new MockCollisionObject(geometry));
+    vn::sptr<CollisionGeometry> geometry = vn::make_shared<MockGeometry>();
+    geometry->buildFromShape(vn::make_shared<vn::models::Sphere>(0.5f));
+    vn::sptr<CollisionObject> object = vn::make_shared<MockCollisionObject>(geometry);
     object->setFrame(&owner);
 
     detector.beginUpdate();

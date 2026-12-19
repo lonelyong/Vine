@@ -41,7 +41,7 @@ namespace detail
  * @param pass Pass to name (may be null).
  * @return The pass' name, or `(unnamed)` when it has none.
  */
-[[nodiscard]] inline String reportedPassName(raw_ptr<const RenderPass> pass)
+[[nodiscard]] inline String reportedPassName(rptr<const RenderPass> pass)
 {
     if (pass == nullptr || pass->name().empty()) {
         return String(u8"(unnamed)");

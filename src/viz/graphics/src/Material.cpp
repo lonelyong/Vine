@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/Material.hpp>
+#include <vine/graphics/Material.hpp>
 
 #include <optional>
 
@@ -73,7 +73,7 @@ MaterialDescriptionPtr MaterialValues::description() const
     // describing one instance must not measure it concurrently either (see detail::DescriptionCache).
     return description_.get(
         [this] { return revision(); },
-        [this](const std::uint64_t revision) { return new MaterialDescription(revision, resolved()); });
+        [this](const std::uint64_t revision) { return vn::make_shared<MaterialDescription>(revision, resolved()); });
 }
 
 MaterialDescriptionPtr MaterialValues::cachedDescription() const noexcept
@@ -138,7 +138,7 @@ void Material::setAlphaCutoff(float cutoff)
     assignIfChanged(parameters_.alpha_cutoff, cutoff, revision_);
 }
 
-void Material::setTexture(TextureSlot slot, intrusive_ptr<Texture> texture, const Sampler& sampler)
+void Material::setTexture(TextureSlot slot, sptr<Texture> texture, const Sampler& sampler)
 {
     TextureSlotBinding& binding = parameters_.textures[static_cast<std::size_t>(slot)];
     // A slot is (map, state): either one changing is one edit, and re-stating what the material already holds

@@ -1,8 +1,8 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/appfw/ConfigManager.hpp>
 #include <vine/appfw/ConfigRegistry.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/appfw/gui/Window.hpp>
 
@@ -57,11 +57,11 @@ class VN_APPFW_API ConfigWindow : public Window {
     /**
      * @brief The associated registry.
      */
-    raw_ptr<ConfigRegistry> registry() const;
+    rptr<ConfigRegistry> registry() const;
     /**
      * @brief The associated config manager.
      */
-    raw_ptr<ConfigManager> config() const;
+    rptr<ConfigManager> config() const;
 
   private:
     struct Impl;

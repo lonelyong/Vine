@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "appfw_global.hpp"
 
 #include <filesystem>
@@ -13,7 +13,7 @@
 #include <vine/appfw/CommandInputRequest.hpp>
 #include <vine/async/Task.hpp>
 #include <vine/math/Point3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -188,7 +188,7 @@ class VN_APPFW_API UserIO : public Object {
      *
      * @param manager Command manager, or nullptr to unbind.
      */
-    virtual void setCommandManager(raw_ptr<CommandManager> manager);
+    virtual void setCommandManager(rptr<CommandManager> manager);
 
     /**
      * @brief Cancels the read that is currently waiting for user input, if any.
@@ -356,7 +356,7 @@ class VN_APPFW_API UserIO : public Object {
      *
      * @return The command manager, or nullptr if unbound.
      */
-    raw_ptr<CommandManager> commandManager() const;
+    rptr<CommandManager> commandManager() const;
 
   protected:
     /**
@@ -486,9 +486,9 @@ class VN_APPFW_API UserIO : public Object {
      */
     static PathCheckResult checkPath(const String& text, bool directory, const FileReadOptions& options);
 
-    raw_ptr<CommandManager> command_manager_{ nullptr };
+    rptr<CommandManager> command_manager_{ nullptr };
 };
 
-using UserIOPtr = raw_ptr<UserIO>;
+using UserIOPtr = rptr<UserIO>;
 
 VN_APPFW_NS_END

@@ -187,7 +187,7 @@ classDiagram
 #include <vine/appfw/gui/Viewer.hpp>          // 这条请求与建链
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
 
 int main(int argc, char** argv)
 {
@@ -203,7 +203,7 @@ int main(int argc, char** argv)
     // ② 配置（放在 new 之后的同步代码里，赶在 attach 之前）：设备不装就用应用点名的那个后端（`vntest` 是 "vk"，见
     //    RenderControl::setDefaultBackendName；VN_RENDER_BACKEND 覆盖）。应用没点名时只有在**唯一注册**时才自动用上，
     //    多个已注册则 attach 报出名字清单——控件不按名字序替你挑。
-    auto scene = vn::intrusive_ptr<vn::graphics::Scene>(new vn::graphics::Scene());
+    auto scene = vn::make_shared<vn::graphics::Scene>();
     control->view()->setScene(scene);          // 内容（相机是视图自带的）
 
     // ③ 一条 recipe = 一条链：建好、采纳、在区上声明（默认路径本来就有它，这一步只是改要求）
@@ -252,8 +252,8 @@ int main(int argc, char** argv)
 
 ```cpp
 // 区这一侧的读法（控件把区交出来：control->surface()）
-vn::raw_ptr<vn::graphics::SceneView> who = control->surface()->presentedView();   // 谁在画这块窗口（宿主自建 pass 时为 null）
-vn::raw_ptr<vn::graphics::RenderPass> which = control->surface()->presentingPass();  // 哪条 pass 在画
+vn::rptr<vn::graphics::SceneView> who = control->surface()->presentedView();   // 谁在画这块窗口（宿主自建 pass 时为 null）
+vn::rptr<vn::graphics::RenderPass> which = control->surface()->presentingPass();  // 哪条 pass 在画
 ```
 
 ## 6. 要多幅画面（分屏 / PiP / 叠加）怎么办

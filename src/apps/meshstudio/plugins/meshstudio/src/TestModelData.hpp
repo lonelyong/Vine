@@ -5,8 +5,8 @@
 #include <filesystem>
 #include <fstream>
 
+#include <vine/Ptr.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
 
 namespace meshstudio
@@ -28,7 +28,7 @@ namespace meshstudio
  *
  * @return 网格（永不为空）。
  */
-inline vn::intrusive_ptr<vn::models::TriangleMesh> makeBoxMesh()
+inline vn::sptr<vn::models::TriangleMesh> makeBoxMesh()
 {
     const vn::models::Vec3fArray positions{
         vn::math::Vec3f(-1.0f, -1.0f, -1.0f),
@@ -49,7 +49,7 @@ inline vn::intrusive_ptr<vn::models::TriangleMesh> makeBoxMesh()
         3u, 2u, 6u, 3u, 6u, 7u, // 上
     };
 
-    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions(positions);
     mesh->setIndices(indices);
     mesh->bumpRevision();
@@ -65,7 +65,7 @@ inline vn::intrusive_ptr<vn::models::TriangleMesh> makeBoxMesh()
  * @param segments 每边的格子数；0 当作 1。
  * @return 网格（永不为空）。
  */
-inline vn::intrusive_ptr<vn::models::TriangleMesh> makeGridMesh(std::size_t segments)
+inline vn::sptr<vn::models::TriangleMesh> makeGridMesh(std::size_t segments)
 {
     const std::size_t side = segments == 0 ? 1 : segments;
 
@@ -97,7 +97,7 @@ inline vn::intrusive_ptr<vn::models::TriangleMesh> makeGridMesh(std::size_t segm
         std::swap(previous, current);
     }
 
-    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions(std::move(positions));
     mesh->setIndices(std::move(indices));
     mesh->bumpRevision();

@@ -10,8 +10,8 @@
 #include <utility>
 #include <vector>
 
-#include "RefCounted.hpp"
-#include "intrusive_ptr.hpp"
+#include <vine/Ptr.hpp>
+
 
 VN_CORE_NS_BEGIN
 
@@ -29,9 +29,9 @@ VN_CORE_NS_BEGIN
  * through a vector reference is undefined behaviour, and passing it anywhere that takes `std::vector&`
  * SLICES the reference count away. Holding a vector as a member gets the same storage without either trap.
  *
- * WHY NOT A `std::shared_ptr<std::vector<T>>`. The repo's rule is `intrusive_ptr` for reference-counted
+ * WHY NOT A `std::shared_ptr<std::vector<T>>`. The repo's rule is `sptr` for reference-counted
  * Vine objects and `shared_ptr` for plain data. This is the former: it has identity, is not copyable, and
- * is meant to be shared — exactly the shape `RefCounted` describes.
+ * is meant to be shared — exactly the shape `sptr` describes.
  *
  * EVERY WRITE ANNOUNCES ITSELF, AND THERE IS ONE WRITE PATH. Growth is announced by this object, not by the
  * writer's memory: a modelling API appends (a mesh builder adds vertices one at a time), so there is an
@@ -60,7 +60,7 @@ VN_CORE_NS_BEGIN
  * @tparam T Element type. Must be trivially copyable for `bytes()` to be meaningful.
  */
 template <typename T>
-class Buffer : public RefCounted<Buffer<T>> {
+class Buffer {
   public:
     using value_type = T;
     using size_type  = std::size_t;
@@ -415,7 +415,7 @@ class Buffer : public RefCounted<Buffer<T>> {
 template <typename Element>
 struct BufferSlice {
     /// The buffer, or null when the segment holds nothing. Not snapshotted: every accessor reads through it.
-    intrusive_ptr<const Buffer<Element>> values;
+    sptr<const Buffer<Element>> values;
     /// First element of the segment (0 = the buffer's start). Past the end clamps to the end.
     std::size_t first{ 0 };
     /// Elements the segment covers, or 0 for "the rest of @p values from @p first" (the growing case).
@@ -442,7 +442,7 @@ struct BufferSlice {
      * @param buffer Buffer to read, or null for an empty segment.
      * @return The segment.
      */
-    [[nodiscard]] static BufferSlice whole(intrusive_ptr<const Buffer<Element>> buffer)
+    [[nodiscard]] static BufferSlice whole(sptr<const Buffer<Element>> buffer)
     {
         BufferSlice out;
         out.values = std::move(buffer);
@@ -460,7 +460,7 @@ struct BufferSlice {
      * @param count  Elements the segment covers, or 0 for the rest of @p buffer from @p first.
      * @return The segment.
      */
-    [[nodiscard]] static BufferSlice slice(intrusive_ptr<const Buffer<Element>> buffer, std::size_t first, std::size_t count)
+    [[nodiscard]] static BufferSlice slice(sptr<const Buffer<Element>> buffer, std::size_t first, std::size_t count)
     {
         BufferSlice out;
         out.values = std::move(buffer);

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/models/models_global.hpp>
 
@@ -13,7 +13,6 @@
 #include <vector>
 
 #include <vine/Buffer.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/math/Types.hpp>
 #include <vine/math/Vector2.hpp>
@@ -26,6 +25,7 @@
 #include <vine/geom/spatial/TriangleBvh.hpp>
 #include <vine/models/Array.hpp>
 #include <vine/models/Shape.hpp>
+#include <vine/Ptr.hpp>
 
 VN_MODELS_NS_BEGIN
 
@@ -43,7 +43,7 @@ VN_MODELS_NS_BEGIN
  *   grow one channel and leave the others behind.
  * - Geometry never advances a revision by itself: a holder that changes content reports it once the change is complete
  *   (Shape::bumpRevision() for the shape as a whole, Buffer::setRevision() for bytes it wrote in place).
- * - The channel handles are `intrusive_ptr<const Buffer<T>>`: a mesh REPLACES a channel, it never writes through one. A
+ * - The channel handles are `sptr<const Buffer<T>>`: a mesh REPLACES a channel, it never writes through one. A
  *   writer that edits bytes in place owns its own mutable handle and announces with Buffer::setRevision() - which is
  *   also why the buffers it shares with a geometry can change under that geometry.
  * - The optional triangle tree is a cache in the same sense as the box: it describes the stored triangles, holds no
@@ -143,7 +143,7 @@ class Mesh : public Shape {
      * @return Buffer containing three float scalars per vertex.
      */
     [[nodiscard]]
-    intrusive_ptr<const Buffer<float>> positionsBuffer() const
+    sptr<const Buffer<float>> positionsBuffer() const
     {
         return positions_;
     }
@@ -154,7 +154,7 @@ class Mesh : public Shape {
      * @return Buffer containing three T scalars per vertex, empty when unset.
      */
     [[nodiscard]]
-    intrusive_ptr<const Buffer<float>> normalsBuffer() const
+    sptr<const Buffer<float>> normalsBuffer() const
     {
         return normals_;
     }
@@ -165,7 +165,7 @@ class Mesh : public Shape {
      * @return Buffer containing two T scalars per vertex, empty when unset.
      */
     [[nodiscard]]
-    intrusive_ptr<const Buffer<float>> texcoordsBuffer() const
+    sptr<const Buffer<float>> texcoordsBuffer() const
     {
         return texcoords_;
     }
@@ -176,7 +176,7 @@ class Mesh : public Shape {
      * @return Buffer containing four linear RGBA T scalars per vertex, empty when unset.
      */
     [[nodiscard]]
-    intrusive_ptr<const Buffer<float>> colorsBuffer() const
+    sptr<const Buffer<float>> colorsBuffer() const
     {
         return colors_;
     }
@@ -198,7 +198,7 @@ class Mesh : public Shape {
      * @return Index buffer, or null when the mesh uses sequential vertices.
      */
     [[nodiscard]]
-    intrusive_ptr<const Buffer<std::uint32_t>> indicesBuffer() const
+    sptr<const Buffer<std::uint32_t>> indicesBuffer() const
     {
         return hasIndices() ? indices_ : nullptr;
     }
@@ -286,7 +286,7 @@ class Mesh : public Shape {
      * @param positions Packed positions, three scalars per vertex; must not be null.
      * @return true when the buffer was adopted; false when its scalar count is not a multiple of three.
      */
-    bool setPositionsBuffer(intrusive_ptr<const Buffer<float>> positions)
+    bool setPositionsBuffer(sptr<const Buffer<float>> positions)
     {
         if (positions == nullptr || positions->size() % kVec3Components != 0u) {
             return false;
@@ -303,7 +303,7 @@ class Mesh : public Shape {
      * @param normals Packed normals, three scalars per vertex; an empty buffer clears the channel.
      * @return true when the buffer was adopted; false when its scalar count is not a multiple of three.
      */
-    bool setNormalsBuffer(intrusive_ptr<const Buffer<float>> normals)
+    bool setNormalsBuffer(sptr<const Buffer<float>> normals)
     {
         if (normals == nullptr || normals->size() % kVec3Components != 0u) {
             return false;
@@ -318,7 +318,7 @@ class Mesh : public Shape {
      * @param texcoords Packed texture coordinates, two scalars per vertex; an empty buffer clears the channel.
      * @return true when the buffer was adopted; false when its scalar count is not a multiple of two.
      */
-    bool setTexcoordsBuffer(intrusive_ptr<const Buffer<float>> texcoords)
+    bool setTexcoordsBuffer(sptr<const Buffer<float>> texcoords)
     {
         if (texcoords == nullptr || texcoords->size() % kVec2Components != 0u) {
             return false;
@@ -333,7 +333,7 @@ class Mesh : public Shape {
      * @param colors Packed linear RGBA colours, four scalars per vertex; an empty buffer clears the channel.
      * @return true when the buffer was adopted; false when its scalar count is not a multiple of four.
      */
-    bool setColorsBuffer(intrusive_ptr<const Buffer<float>> colors)
+    bool setColorsBuffer(sptr<const Buffer<float>> colors)
     {
         if (colors == nullptr || colors->size() % kVec4Components != 0u) {
             return false;
@@ -624,17 +624,17 @@ class Mesh : public Shape {
      */
     template <typename U>
     [[nodiscard]]
-    static intrusive_ptr<Buffer<U>> makeBuffer(std::vector<U> values)
+    static sptr<Buffer<U>> makeBuffer(std::vector<U> values)
     {
-        return intrusive_ptr<Buffer<U>>(new Buffer<U>(std::move(values)));
+        return vn::make_shared<Buffer<U>>(std::move(values));
     }
 
   protected:
-    intrusive_ptr<const Buffer<float>> positions_; ///< Packed positions; three scalars per vertex. Replaced, never written through.
-    intrusive_ptr<const Buffer<float>> normals_; ///< Optional packed normals; three scalars per vertex.
-    intrusive_ptr<const Buffer<float>> texcoords_; ///< Optional packed texture coordinates; two scalars per vertex.
-    intrusive_ptr<const Buffer<float>> colors_; ///< Optional packed linear RGBA colours; four scalars per vertex.
-    intrusive_ptr<const Buffer<std::uint32_t>> indices_; ///< Optional face-corner indices; empty selects sequential vertices.
+    sptr<const Buffer<float>> positions_; ///< Packed positions; three scalars per vertex. Replaced, never written through.
+    sptr<const Buffer<float>> normals_; ///< Optional packed normals; three scalars per vertex.
+    sptr<const Buffer<float>> texcoords_; ///< Optional packed texture coordinates; two scalars per vertex.
+    sptr<const Buffer<float>> colors_; ///< Optional packed linear RGBA colours; four scalars per vertex.
+    sptr<const Buffer<std::uint32_t>> indices_; ///< Optional face-corner indices; empty selects sequential vertices.
 
   private:
     [[nodiscard]]

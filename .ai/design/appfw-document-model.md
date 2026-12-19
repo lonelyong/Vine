@@ -162,7 +162,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 ### 3.1.3 F3 Opening
 
-- **Behaviour**: `open(payload)` takes a `raw_ptr<const Object>` only; the key is `payload->getType()`; the opener is found by the payload's type.
+- **Behaviour**: `open(payload)` takes a `rptr<const Object>` only; the key is `payload->getType()`; the opener is found by the payload's type.
 - **Constraints** (C3): the payload derives from `Object` and has its own `desc()`; the framework does not interpret, copy or hold the payload object.
 - **Requirements** (R3): most specific first → `refine` score → `priority` → registration order; with nobody accepting, nullptr plus a warning.
 - **Acceptance** (T3): `AnOpenerBuildsADocumentFromAPayload…`, `TheFrameworkDoesNotCopyAPayload`.
@@ -317,7 +317,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 ### 6.1 Payload lifetime
 
 - How it fails: the document keeps a payload pointer, the payload is a temporary once `open()` returns → use-after-free.
-- How to detect it: ASan; a `raw_ptr<const Payload>` member inside a document.
+- How to detect it: ASan; a `rptr<const Payload>` member inside a document.
 - How to prevent it: the opener copies the pointer or handle it needs into the document or the source; bulk data goes into a payload field and a `shared_ptr` is copied.
 
 ### 6.2 Event order when a document closes

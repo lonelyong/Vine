@@ -130,7 +130,7 @@ struct TestModelTreePayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
     vn::String                             name;
-    vn::intrusive_ptr<vn::models::Model> model;
+    vn::sptr<vn::models::Model> model;
 };
 
 VN_OBJECT_META_IMPL(TestModelTreePayload, vn::Object)
@@ -140,7 +140,7 @@ bool registerModelTreeOpener(vn::appfw::DocumentManager& documents)
     return documents.registerOpener<TestModelTreePayload>({
       .type_id = kModelType,
       .open    = [](const TestModelTreePayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          return std::make_unique<meshstudio::ModelDocument>(payload.name, vn::intrusive_ptr<vn::models::Model>(payload.model));
+          return std::make_unique<meshstudio::ModelDocument>(payload.name, vn::sptr<vn::models::Model>(payload.model));
       },
     });
 }
@@ -148,7 +148,7 @@ bool registerModelTreeOpener(vn::appfw::DocumentManager& documents)
 /**
  * @brief 开一份模型文档并把它设为当前（"打开就显示这一份"是宿主的策略，用例里这样模拟）。
  */
-vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String name, vn::intrusive_ptr<vn::models::TriangleMesh> mesh)
+vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String name, vn::sptr<vn::models::TriangleMesh> mesh)
 {
     meshstudio::MeshPayload payload;
     payload.name = std::move(name);
@@ -268,9 +268,9 @@ void collectGeometries(const vn::graphics::Node& node, std::vector<const vn::gra
 /**
  * @brief 一个三角形，平移到 @p cx（两个部件并排，拾取能分清谁是谁）。
  */
-vn::intrusive_ptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, float cx)
+vn::sptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, float cx)
 {
-    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f{ cx - 0.5F, -0.5F, 0.0F }, vn::math::Vec3f{ cx + 0.5F, -0.5F, 0.0F }, vn::math::Vec3f{ cx, 0.5F, 0.0F } });
     mesh->setIndices({ 0u, 1u, 2u });
     mesh->setName(name);
@@ -280,9 +280,9 @@ vn::intrusive_ptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, fl
 /**
  * @brief 两个部件的模型：同一个节点下两个 entry（数据上是两份网格）。
  */
-vn::intrusive_ptr<vn::models::Model> makeTwoPartModel()
+vn::sptr<vn::models::Model> makeTwoPartModel()
 {
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
 
     vn::models::Model::Node node;
     node.name   = u8"parts";
@@ -302,9 +302,9 @@ vn::intrusive_ptr<vn::models::Model> makeTwoPartModel()
 /**
  * @brief 两个**节点**的模型（根 + 两个各带一个网格的子节点）：一行一个部件的形状。
  */
-vn::intrusive_ptr<vn::models::Model> makeTwoNodeModel()
+vn::sptr<vn::models::Model> makeTwoNodeModel()
 {
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
 
     vn::models::Model::Node root;
     root.name     = u8"root";
@@ -420,12 +420,12 @@ TEST(MeshStudioTest, TheInfoPanelShowsTheVertexAndTriangleCountsOfTheCurrentDocu
 
 TEST(MeshStudioTest, DocumentCountsQuadAndMixedMeshesAsTriangles)
 {
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
 
-    auto quad = vn::make_intrusive<vn::models::QuadMesh>();
+    auto quad = vn::make_shared<vn::models::QuadMesh>();
     quad->setPositions({ { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 } });
 
-    auto mixed = vn::make_intrusive<vn::models::MixedMesh>();
+    auto mixed = vn::make_shared<vn::models::MixedMesh>();
     mixed->setPositions({ { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 }, { -1, 0, 0 } });
     mixed->setFaceOffsets({ 0u, 5u });
 
@@ -448,7 +448,7 @@ TEST(MeshStudioTest, AContentChangeAnnouncesItselfAndUpdatesTheCounts)
     int  fired      = 0;
     auto connection = document.changed.connect([&fired](vn::appfw::ContentDocument&) { ++fired; });
 
-    document.replaceModel(vn::intrusive_ptr<vn::models::Model>{});
+    document.replaceModel(vn::sptr<vn::models::Model>{});
 
     EXPECT_EQ(fired, 1) << "一次替换只广播一次";
     EXPECT_TRUE(document.isDirty());
@@ -529,7 +529,7 @@ TEST(MeshStudioTest, TheInfoPanelFollowsAContentChange)
     // 同一份文档的内容被命令改过（这里是整体替换成空模型）：面板订阅文档的 changed，重读三个数。
     auto* model_document = dynamic_cast<meshstudio::ModelDocument*>(opened);
     ASSERT_NE(model_document, nullptr);
-    model_document->replaceModel(vn::intrusive_ptr<vn::models::Model>{});
+    model_document->replaceModel(vn::sptr<vn::models::Model>{});
 
     EXPECT_EQ(panel.trianglesText(), QStringLiteral("0"));
     EXPECT_EQ(panel.verticesText(), QStringLiteral("0"));
@@ -584,9 +584,9 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnLights)
     ASSERT_NE(view, nullptr);
     view->activate();
 
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(scene_view, nullptr);
     const auto scene = scene_view->scene();
     ASSERT_NE(scene, nullptr);
@@ -690,14 +690,14 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
 
     auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
-    auto* engine = control->engine();
+    const auto engine = control->engine();
     ASSERT_NE(engine, nullptr);
 
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(scene_view, nullptr);
-    auto* pipeline = scene_view->chain();
+    const auto pipeline = scene_view->chain();
     ASSERT_NE(pipeline, nullptr) << "上屏之后查看器该给视图一条链";
     // 预设说的是"这条链有没有读数"（结构决定），读数在不在是链上的 pass 说了算。
     EXPECT_TRUE(control->viewerOptions().recipe.stats_overlay) << "查看器的 recipe 要带这个 HUD 档";
@@ -711,7 +711,7 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
     EXPECT_EQ(static_cast<const void*>(readout),
               static_cast<const void*>(vn::obj_cast<vn::graphics::FpsOverlay>(pipeline->overlayContent(stats_role))))
         << "读数必须是那条链里的一个，不是另挂在引擎上的孤儿 pass";
-    auto* readout_pass = pipeline->pass(stats_role);
+    auto readout_pass = pipeline->pass(stats_role);
     ASSERT_NE(readout_pass, nullptr);
     EXPECT_TRUE(readout_pass->isEnabled());
     EXPECT_TRUE(pipeline->isPassEnabled(stats_role));
@@ -733,7 +733,7 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
     EXPECT_TRUE(readout_pass->isEnabled());
 
     // 关掉之后**重建**（预设加一个坐标轴 ⇒ 一条新链）不该把它偷偷点亮：重建读的是活着那条链的运行期选择。
-    vn::intrusive_ptr<vn::graphics::PassChain> old_pipeline(pipeline); // 拿住它：地址会因为回收而被重用，比对象才作数
+    vn::sptr<vn::graphics::PassChain> old_pipeline(pipeline); // 拿住它：地址会因为回收而被重用，比对象才作数
     // 关读数走 STYLE（记忆在 ViewStyle 里）：重建重放的是整份 style，不是"活链上碰巧关着的那个开关"。
     vn::appfw::gui::ViewStyle style = control->viewerOptions().style;
     style.show_stats                = false;
@@ -741,7 +741,7 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
     auto options          = control->viewerOptions().recipe;
     options.gizmo_overlay = true;
     ASSERT_TRUE(control->setRecipe(options)) << "结构变化 = 一次建链";
-    auto* rebuilt = scene_view->chain();
+    auto rebuilt = scene_view->chain();
     ASSERT_NE(rebuilt, nullptr);
     ASSERT_NE(rebuilt, old_pipeline.get()) << "结构变了，链是新的";
     EXPECT_TRUE(rebuilt->isPassEnabled(gizmo_role)) << "新要的坐标轴亮着";
@@ -845,9 +845,9 @@ TEST(MeshStudioTest, AFilePayloadReachesTheRenderSceneInTheSourceUnits)
     ASSERT_NE(view, nullptr);
     view->activate(); // 场景是懒建的：上屏（这里显式叫一次）才造
 
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(scene_view, nullptr);
     const auto scene = scene_view->scene();
     ASSERT_NE(scene, nullptr) << "视图必须真的给这份文档建了场景";
@@ -896,7 +896,7 @@ TEST(MeshStudioTest, ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor)
     // 当场补齐，画不出三角形的模型不收 —— 这条钉的是门口本身，而不是读取那一半。
     auto mesh = meshstudio::makeBoxMesh(); // 盒子只有位置与索引：没有法线正是要补的那条
 
-    auto                    model = vn::make_intrusive<vn::models::Model>();
+    auto                    model = vn::make_shared<vn::models::Model>();
     vn::models::Model::Node node;
     node.meshes = { 0U };
     vn::models::Model::Entry entry;
@@ -919,7 +919,7 @@ TEST(MeshStudioTest, ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor)
 
     // 一个没有三角面的模型（点云、纯 b-rep 的形状）没有东西可画：门口拒绝，原因进日志。
     meshstudio::LoadedModelPayload empty;
-    empty.model = vn::make_intrusive<vn::models::Model>();
+    empty.model = vn::make_shared<vn::models::Model>();
     EXPECT_EQ(meshstudio::openLoadedModelPayload(empty), nullptr);
 }
 
@@ -1000,15 +1000,15 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
     ASSERT_NE(view, nullptr);
     view->activate(); // 场景是懒建的（同文件载荷那条用例）
 
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(scene_view, nullptr);
     const auto scene = scene_view->scene();
     ASSERT_NE(scene, nullptr);
 
     // 相机与视口由用例定死（同点击用例）：世界 x = ±1 在 400×400 的画面上落在像素 93 / 307。
-    auto* camera = scene_view->camera();
+    const auto camera = scene_view->camera();
     ASSERT_NE(camera, nullptr);
     camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
     camera->setPerspective(30.0, 0.1, 100.0);
@@ -1029,8 +1029,8 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
     EXPECT_NE(std::find(names.begin(), names.end(), vn::String(u8"right")), names.end());
 
     // 两个部件的原材质：命中后只有一个节点（它的叶子）换高亮，另一个原样。
-    const vn::graphics::MaterialValues* const original_left  = parts[0]->material();
-    const vn::graphics::MaterialValues* const original_right = parts[1]->material();
+    const auto original_left  = parts[0]->material();
+    const auto original_right = parts[1]->material();
     const auto click = [&](double x, double y) {
         vn::windowing::MouseEvent press;
         press.button  = vn::windowing::MouseButton::Left;
@@ -1083,15 +1083,15 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
 
     auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(scene_view, nullptr);
 
     // 相机与视口由用例定死：这条判的是拾取与高亮，不是"视图自己怎么对准内容"（那条归 fitToScreen）。
     // 站位刻意留了余量：立方体是 2×2×2（半边长 1），相机拉到 z=7、fov 30 ⇒ 画面角落那条射线在 z=1 平面上
     // 偏出 1.6 左右，**真的落空**（判"点空白"必须真的落空，否则量到的是别的东西）。
-    auto* camera = scene_view->camera();
+    const auto camera = scene_view->camera();
     ASSERT_NE(camera, nullptr);
     camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
     camera->setPerspective(30.0, 0.1, 100.0);
@@ -1108,7 +1108,7 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     ASSERT_NE(root, nullptr);
     auto* geometry = const_cast<vn::graphics::Geometry*>(firstGeometry(*root));
     ASSERT_NE(geometry, nullptr);
-    const vn::graphics::MaterialValues* const original = geometry->material();
+    const auto original = geometry->material();
     ASSERT_NE(original, nullptr) << "模型几何自带那份中灰材质（见 ModelRenderView::applyDefaultMaterials）";
     EXPECT_FALSE(view->selectedNode().has_value()) << "一开始没有选中任何东西";
 
@@ -1131,8 +1131,8 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     EXPECT_EQ(*view->selectedNode(), 0u);
     ASSERT_NE(geometry->material(), nullptr);
     EXPECT_NE(geometry->material(), original) << "选中要看得见：材质换成了高亮那份";
-    const vn::graphics::MaterialValues* const highlight_material = geometry->material();
-    const vn::Colorf                        highlight_colour   = geometry->material()->baseColor();
+    const auto       highlight_material = geometry->material();
+    const vn::Colorf highlight_colour   = geometry->material()->baseColor();
     EXPECT_GT(highlight_colour.r, highlight_colour.b) << "高亮是暖色（橙），与中灰的模型分得开";
 
     // ③ 点空白（角落）：取消选择，材质**原样**还回去。
@@ -1201,11 +1201,11 @@ TEST(MeshStudioTest, CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick)
     auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(scene_view, nullptr);
-    auto* camera = scene_view->camera();
+    const auto camera = scene_view->camera();
     ASSERT_NE(camera, nullptr);
     camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
     camera->setPerspective(30.0, 0.1, 100.0);
@@ -1268,7 +1268,7 @@ TEST(MeshStudioTest, SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding)
     auto* first_view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(first_view, nullptr);
     first_view->activate();
-    auto* first_scene = first_view->renderControl()->view();
+    const auto first_scene = first_view->renderControl()->view();
     ASSERT_NE(first_scene, nullptr);
     first_scene->resize(400, 400, 1.0);
 
@@ -1341,11 +1341,11 @@ TEST(MeshStudioTest, TheViewFramesTheSceneItDraws)
     ASSERT_NE(view, nullptr);
     view->activate(); // 场景是懒建的：上屏（这里显式叫一次）才造
 
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(scene_view, nullptr);
-    auto* camera = scene_view->camera();
+    const auto camera = scene_view->camera();
     ASSERT_NE(camera, nullptr);
 
     const auto scene = scene_view->scene();
@@ -1624,9 +1624,9 @@ TEST(MeshStudioTest, FramingAPartAimsTheCameraAtItsBox)
     ASSERT_NE(view, nullptr);
     view->activate();
 
-    auto* scene_view = view->renderControl()->view();
+    const auto scene_view = view->renderControl()->view();
     ASSERT_NE(scene_view, nullptr);
-    auto* camera = scene_view->camera();
+    const auto camera = scene_view->camera();
     ASSERT_NE(camera, nullptr);
     camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
     camera->setPerspective(30.0, 0.1, 100.0);

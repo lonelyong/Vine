@@ -8,11 +8,11 @@
 
 #include <volk.h>
 
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/graphics/Sampler.hpp>
 #include <vine/graphics/Texture.hpp>
+#include <vine/Ptr.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -328,7 +328,7 @@ class VN_BACKEND_VK_API ContentImages final {
      * @param tally    Receives the barriers the upload recorded (see `RecordingTally`), or null.
      * @return The view and its share (`view == VK_NULL_HANDLE` when nothing can serve it).
      */
-    [[nodiscard]] TextureView viewFor(const vn::graphics::Texture& texture, VkCommandBuffer commands, BatchId batch, vn::String* why, RecordingTally* tally = nullptr);
+    [[nodiscard]] TextureView viewFor(const vn::sptr<const vn::graphics::Texture>& texture, VkCommandBuffer commands, BatchId batch, vn::String* why, RecordingTally* tally = nullptr);
 
     /**
      * @brief Gets (or creates) the sampler for @p sampler.

@@ -252,7 +252,7 @@ Zip                 one-shot compress/decompress/entries/readEntry
 | # | Option | Why not | ADR |
 | --- | --- | --- | --- |
 | D1 | a `VfsPath` value type | the gain of compile-time protection against a raw string does not pay for changing every API; validation was the gap. | — |
-| D2 | a core `IStream` hierarchy | `Result<VfsStream>` + `intrusive_ptr<Buffer>` is already enough. | — |
+| D2 | a core `IStream` hierarchy | `Result<VfsStream>` + `sptr<Buffer>` is already enough. | — |
 | D3 | a `MemoryVfs` type | `ZipArchive()` with no source tree + `toBytes()` already covers it; it cannot be lazy. | — |
 | D4 | one name `save(path)` | writing back to itself and saving elsewhere are different targets; split into `commit`/`saveAs`. | — |
 | D5 | push writing `openWrite()` | the libzip source is pull; push could only buffer or spool. | — |

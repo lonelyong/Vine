@@ -45,7 +45,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -108,9 +108,9 @@ void main()
 }
 )";
 
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
+[[nodiscard]] sptr<RenderTarget> makeTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_ring_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -128,7 +128,7 @@ void main()
     return camera;
 }
 
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
+[[nodiscard]] sptr<Geometry> makeTriangle()
 {
     std::vector<float> positions{
         -0.75F, -0.75F, 0.5F,
@@ -137,20 +137,20 @@ void main()
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
     Primitive primitive;
     primitive.topology = vn::graphics::Topology::Triangles;
-    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
     return geometry;
 }
 
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
+[[nodiscard]] sptr<ShaderProgram> makeProgram()
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_ring_program");
     program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(vn::graphics::ShaderStage{ vn::graphics::ShaderStageType::Fragment, String(kFragmentStage), String(u8"main") });
@@ -198,10 +198,10 @@ TEST(VkUniformRingTest, ASteadyFrameCreatesNoRingAndBuildsNoSet)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr) << "the registry hands out the vk backend this case is about";
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<Material>      material = intrusive_ptr<Material>(new Material());
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Material>      material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -220,7 +220,7 @@ TEST(VkUniformRingTest, ASteadyFrameCreatesNoRingAndBuildsNoSet)
     EXPECT_GE(first.set_builds, 2U) << "a content draw binds a content set and the per-draw set";
     EXPECT_GE(first.sets_live, 2U);
 
-    const ColorReadback before = backend->readColorImage(target.get(), 0);
+    const ColorReadback before = backend->readColorImage(target, 0);
     ASSERT_TRUE(before.ok());
     EXPECT_EQ(pixelAt(before.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
@@ -236,7 +236,7 @@ TEST(VkUniformRingTest, ASteadyFrameCreatesNoRingAndBuildsNoSet)
 
     // AND THE PICTURE IS STILL THE ONE THE FIRST FRAME DREW: the slices are rewritten every frame, so "no churn" must
     // not have been bought by drawing something else.
-    const ColorReadback after = backend->readColorImage(target.get(), 0);
+    const ColorReadback after = backend->readColorImage(target, 0);
     ASSERT_TRUE(after.ok());
     EXPECT_EQ(after.values, before.values) << "the steady frame drew a different picture";
 
@@ -256,12 +256,12 @@ TEST(VkUniformRingTest, TwoDrawablesWithDifferentMaterialsShareTheRing)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
 
     const auto make_command = [&](const Colorf& colour) {
-        auto material = intrusive_ptr<Material>(new Material());
+        auto material = vn::make_shared<Material>();
         material->setBaseColor(colour);
         DrawItem command(geometry, nullptr, vn::math::Mat4d{});
         command.program              = program;
@@ -301,10 +301,10 @@ TEST(VkDeviceClockTest, AFrameReportsItsDeviceTime)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<Material>      material = intrusive_ptr<Material>(new Material());
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Material>      material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -366,10 +366,10 @@ TEST(VkFrameHeadTest, AFramesCacheWorkDoesNotGrowWithItsDrawingCalls)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr) << "the registry hands out the vk backend this case is about";
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<Material>      material = intrusive_ptr<Material>(new Material());
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Material>      material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     const auto make_commands = [&](std::size_t count) {
@@ -412,7 +412,7 @@ TEST(VkFrameHeadTest, AFramesCacheWorkDoesNotGrowWithItsDrawingCalls)
     EXPECT_LE(six_delta, 8U) << "the per-frame cache work is the head plus the two book reads and the frame end";
 
     // AND THE SIX-COMMAND FRAME REALLY DREW: a cheaper head must not have been bought by skipping the picture.
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
@@ -434,10 +434,10 @@ TEST(VkFrameHeadTest, AFrameReportsWhatItSpentOnTheCacheLock)
 
     EXPECT_FALSE(backend->frameReport().locking.has_value()) << "no frame has run yet";
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<Material>      material = intrusive_ptr<Material>(new Material());
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Material>      material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     const auto make_commands = [&](std::size_t count) {
@@ -491,10 +491,10 @@ TEST(VkFrameHeadTest, ASteadyFrameDoesNotGrowTheHeadsStorage)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<Material>      material = intrusive_ptr<Material>(new Material());
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Material>      material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     std::vector<DrawItem> commands;

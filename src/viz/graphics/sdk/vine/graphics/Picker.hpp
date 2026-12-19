@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include <vine/math/Vector2.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "CameraSnapshot.hpp"
 #include "RayIntersection.hpp"
@@ -50,7 +50,7 @@ class VN_GRAPHICS_API Picker {
      *                        pick a miss.
      * @param presented       The picture the user sees, when it is not the live camera; empty to use @p camera.
      */
-    Picker(raw_ptr<Camera> camera, raw_ptr<Scene> scene, vn::math::Vec2i pixel_extent, CameraSnapshot presented = {}) noexcept;
+    Picker(rptr<Camera> camera, rptr<Scene> scene, vn::math::Vec2i pixel_extent, CameraSnapshot presented = {}) noexcept;
 
   public:
     /**
@@ -73,9 +73,9 @@ class VN_GRAPHICS_API Picker {
 
   private:
     /// The camera a pick aims with when no presented picture is given; borrowed.
-    raw_ptr<Camera> camera_ = nullptr;
+    rptr<Camera> camera_ = nullptr;
     /// The scene a pick queries; borrowed.
-    raw_ptr<Scene> scene_ = nullptr;
+    rptr<Scene> scene_ = nullptr;
     /// Pixels across (x) and down (y) the picture, in the unit the pointer's coordinates arrive in.
     vn::math::Vec2i pixel_extent_{};
     /// The picture the user is looking at when it is not the live camera; empty to aim with camera_.

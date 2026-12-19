@@ -7,7 +7,7 @@
 
 #include <vine/String.hpp>
 #include <vine/math/Vector3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
@@ -137,7 +137,7 @@ class SceneObjectPosePanel final : public PanelBase {
     /// The picker over `reference_`: the frames the shown scene offers and the one it states; created with the combo.
     std::unique_ptr<ReferenceFramePicker> reference_picker_;
     /// The object this panel states; identity is the workcell's own pointer (`2.9`).
-    vn::raw_ptr<const vn::robotics::workcell::SceneObject> shown_object_;
+    vn::rptr<const vn::robotics::workcell::SceneObject> shown_object_;
     /// The pose Reset writes back, in the workcell's world frame; captured on a new subject or by Ok.
     kit::ObjectPose baseline_;
     /// Whether the fields and both verbs accept an edit.

@@ -9,6 +9,7 @@
 #include <string>
 #include <utility>
 
+#include <vine/Ptr.hpp>
 #include <vine/Colorf.hpp>
 #include <vine/Object.hpp>
 #include <vine/models/ColorMaterial.hpp>
@@ -16,7 +17,6 @@
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Vector3.hpp>
@@ -46,9 +46,9 @@ namespace
  *
  * @return The cube mesh (12 triangles).
  */
-vn::intrusive_ptr<TriangleMesh> makeCube()
+vn::sptr<TriangleMesh> makeCube()
 {
-    auto mesh = vn::intrusive_ptr<TriangleMesh>(new TriangleMesh());
+    auto mesh = vn::make_shared<TriangleMesh>();
 
     // 8 corners of a cube spanning [-1, 1]^3.
     mesh->setPositions({ Vec3f(-1, -1, -1), Vec3f(1, -1, -1), Vec3f(1, 1, -1), Vec3f(-1, 1, -1),
@@ -238,7 +238,7 @@ TEST(MeshIoTest, QuadAndMixedMeshesExportAsTriangleMeshes)
     MeshLoader loader(noScaling());
     const auto path = std::filesystem::temp_directory_path() / "vn_meshio_polygons.obj";
 
-    auto quad = vn::make_intrusive<vn::models::QuadMesh>();
+    auto quad = vn::make_shared<vn::models::QuadMesh>();
     quad->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0) });
     ASSERT_TRUE(quad->isValid());
     EXPECT_EQ(quad->toTriangleMesh()->triangleCount(), 2u);
@@ -247,7 +247,7 @@ TEST(MeshIoTest, QuadAndMixedMeshesExportAsTriangleMeshes)
     ASSERT_TRUE(quad_result);
     EXPECT_EQ(vn::obj_cast<TriangleMesh>(*quad_result.value()).triangleCount(), 2u);
 
-    auto mixed = vn::make_intrusive<vn::models::MixedMesh>();
+    auto mixed = vn::make_shared<vn::models::MixedMesh>();
     mixed->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0), Vec3f(-1, 0, 0) });
     mixed->setFaceOffsets({ 0u, 5u });
     ASSERT_TRUE(mixed->isValid());
@@ -320,14 +320,14 @@ TEST(MeshIoTest, MergedEntryPadsMeshesThatAuthorNoColourWithWhite)
                                Vec4f(0.5f, 0.5f, 0.5f, 1.0f) });
     auto plain_cube = makeCube();
 
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
 
     vn::models::Model::Entry first;
     first.mesh     = coloured_cube;
-    first.material = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f));
+    first.material = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f));
     vn::models::Model::Entry second;
     second.mesh     = plain_cube;
-    second.material = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(0.0f, 1.0f, 0.0f));
+    second.material = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(0.0f, 1.0f, 0.0f));
     model->setMeshes({ first, second });
 
     vn::models::Model::Node root;
@@ -483,7 +483,7 @@ TEST(MeshIoTest, ModelToStlAppliesTransformsOnce)
     shifted.transform.element(0, 3) = 5.0; // +5 on x
     shifted.meshes                  = { 0u };
 
-    auto model = vn::make_intrusive<vn::models::Model>();
+    auto model = vn::make_shared<vn::models::Model>();
     model->setMeshes({ entry });
     model->setNodes({ root, shifted });
     model->setRoot(0u);

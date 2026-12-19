@@ -84,7 +84,7 @@ void main()
 // therefore declares every channel the geometry carries - which is why it has nothing to warn about.
 TEST(VkVertexInputTest, TheContentStageDeclaresPositionNormalAndItsTexcoordSlot)
 {
-    const vn::intrusive_ptr<ShaderProgram> program = vn::graphics::forwardProgram();
+    const vn::sptr<ShaderProgram> program = vn::graphics::forwardProgram();
     const ShaderStage* const                stage   = vertexStageOf(*program);
     ASSERT_NE(stage, nullptr);
 
@@ -95,7 +95,7 @@ TEST(VkVertexInputTest, TheContentStageDeclaresPositionNormalAndItsTexcoordSlot)
 // decoration (12) would drop columns 13-15, and the draw would then read the wrong rows of the instance matrix.
 TEST(VkVertexInputTest, AnInstancedStageOwnsTheWholeMatrixRange)
 {
-    const vn::intrusive_ptr<ShaderProgram> program = vn::graphics::forwardProgram();
+    const vn::sptr<ShaderProgram> program = vn::graphics::forwardProgram();
     const ShaderStage* const                stage   = vertexStageOf(*program);
     ASSERT_NE(stage, nullptr);
 
@@ -106,7 +106,7 @@ TEST(VkVertexInputTest, AnInstancedStageOwnsTheWholeMatrixRange)
 // also carries normals has one channel this program does not declare.
 TEST(VkVertexInputTest, TheSkyStageDoesNotDeclareANormalItNeverReads)
 {
-    const vn::intrusive_ptr<ShaderProgram> program = vn::graphics::skyboxProgram();
+    const vn::sptr<ShaderProgram> program = vn::graphics::skyboxProgram();
     const ShaderStage* const                stage   = vertexStageOf(*program);
     ASSERT_NE(stage, nullptr);
 

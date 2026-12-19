@@ -44,17 +44,17 @@ LightBasis lightBasis(const Light& light)
 
 } // namespace
 
-intrusive_ptr<ShaderProgram> defaultGbufferGeometryProgram()
+sptr<ShaderProgram> defaultGbufferGeometryProgram()
 {
     return gbufferGeometryProgram();
 }
 
-intrusive_ptr<ShaderProgram> defaultDeferredLightProgram()
+sptr<ShaderProgram> defaultDeferredLightProgram()
 {
     return deferredLightProgram();
 }
 
-intrusive_ptr<RenderTarget> defaultGbufferTarget(int width, int height)
+sptr<RenderTarget> defaultGbufferTarget(int width, int height)
 {
     if (width <= 0) {
         width = 640;
@@ -62,7 +62,7 @@ intrusive_ptr<RenderTarget> defaultGbufferTarget(int width, int height)
     if (height <= 0) {
         height = 360;
     }
-    auto gbuffer = make_intrusive<RenderTarget>();
+    auto gbuffer = vn::make_shared<RenderTarget>();
     gbuffer->setSize(width, height);
     // att 0: albedo - HALF FLOAT, not 8 bit (D5, wired 2026-09-25). What the extra bits buy was measured END
     // TO END, because the display is 8 bit too: with a DIM light (x0.5, the demo's regime) the output is
@@ -163,8 +163,8 @@ Mat4d spotShadowMatrix(const Light& light, const vn::geom::spatial::Aabbd& bound
 }
 
 bool addOffscreenToScreen(PassChain&               chain,
-                          Camera&                 camera,
-                          intrusive_ptr<Scene>    content,
+                          const sptr<Camera>&     camera,
+                          sptr<Scene>             content,
                           const String&           output_name,
                           int                     rt_width,
                           int                     rt_height,
@@ -178,7 +178,7 @@ bool addOffscreenToScreen(PassChain&               chain,
     }
 
     // Off-screen target + the scene pass that renders into it and publishes the result under the slot name.
-    auto target = make_intrusive<RenderTarget>();
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(output_name);
     target->setSize(rt_width, rt_height);
     target->attachColor(color_format);
@@ -189,7 +189,7 @@ bool addOffscreenToScreen(PassChain&               chain,
     PassDesc preview_desc;
     preview_desc.name          = String(output_name) + String(u8"_source");
     preview_desc.stage         = PassStage::Geometry;
-    preview_desc.camera        = intrusive_ptr<Camera>(&camera);
+    preview_desc.camera        = camera;
     preview_desc.content       = std::move(content);
     preview_desc.target        = Target::explicitTarget(target);
     preview_desc.output        = Output::wholeTarget(output_name); // its only writer: it owns the hand-off
@@ -200,7 +200,7 @@ bool addOffscreenToScreen(PassChain&               chain,
     pip_desc.name          = String(output_name) + String(u8"_pip");
     pip_desc.stage         = PassStage::Preview;
     pip_desc.kind          = DrawKind::Fullscreen;
-    pip_desc.camera        = intrusive_ptr<Camera>(&camera);
+    pip_desc.camera        = camera;
     // The recipe names the copy program: the SDK's own passes have no implicit shading either, so "present the baked
     // target" is an SDK program (BuiltinShaders::fullscreenCopyProgram) rather than a backend-side default.
     pip_desc.program       = fullscreenCopyProgram();

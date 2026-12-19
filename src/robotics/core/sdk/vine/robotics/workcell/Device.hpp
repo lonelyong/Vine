@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
@@ -10,8 +10,7 @@
 
 #include <vine/String.hpp>
 #include <vine/models/Material.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/KinematicsBase.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
@@ -93,7 +92,7 @@ struct VN_ROBOTICS_CORE_API DeviceMaterial {
     /// Material name (unique within a device).
     String name;
     /// The material object.
-    vn::intrusive_ptr<vn::models::Material> material;
+    vn::sptr<vn::models::Material> material;
 };
 
 /**
@@ -362,7 +361,7 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
      *
      * @return The links, non-owning views.
      */
-    std::vector<raw_ptr<Link>> links() const
+    std::vector<rptr<Link>> links() const
     {
         return links_;
     }
@@ -372,7 +371,7 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
      *
      * @return The joints, non-owning views.
      */
-    std::vector<raw_ptr<Joint>> joints() const
+    std::vector<rptr<Joint>> joints() const
     {
         return joints_;
     }
@@ -382,7 +381,7 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
      *
      * @return The base link, or null when the device is invalid.
      */
-    raw_ptr<Link> baseLink() const
+    rptr<Link> baseLink() const
     {
         return links_.empty() ? nullptr : links_.front();
     }
@@ -402,7 +401,7 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
      *
      * @return The end frames, non-owning views.
      */
-    std::vector<raw_ptr<kinematics::Frame>> getEnds() const
+    std::vector<rptr<kinematics::Frame>> getEnds() const
     {
         return ends_;
     }
@@ -413,7 +412,7 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
      * @param index The end index.
      * @return The end frame, or null when out of range.
      */
-    raw_ptr<kinematics::Frame> getEnd(std::size_t index) const
+    rptr<kinematics::Frame> getEnd(std::size_t index) const
     {
         return index < ends_.size() ? ends_[index] : nullptr;
     }
@@ -498,9 +497,9 @@ class VN_ROBOTICS_CORE_API Device : public SceneObject {
     DeviceKind                              device_kind_{ DeviceKind::Other };
     std::filesystem::path                   file_path_;
     std::unique_ptr<DeviceData>             owned_data_;
-    std::vector<raw_ptr<Link>>              links_;
-    std::vector<raw_ptr<Joint>>             joints_;
-    std::vector<raw_ptr<kinematics::Frame>> ends_;
+    std::vector<rptr<Link>>              links_;
+    std::vector<rptr<Joint>>             joints_;
+    std::vector<rptr<kinematics::Frame>> ends_;
     bool                                    is_valid_{ false };
 };
 

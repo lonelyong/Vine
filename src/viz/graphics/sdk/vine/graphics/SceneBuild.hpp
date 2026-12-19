@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Material.hpp"
 #include "Node.hpp"
@@ -131,6 +131,6 @@ VN_GRAPHICS_API SceneBuild sceneFromModel(const vn::models::Model& model);
  * @param material Material to convert.
  * @return The graphics material for that source material.
  */
-VN_GRAPHICS_API intrusive_ptr<Material> materialFrom(const vn::models::Material& material);
+VN_GRAPHICS_API sptr<Material> materialFrom(const vn::models::Material& material);
 
 VN_GRAPHICS_NS_END

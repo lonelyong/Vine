@@ -6,12 +6,12 @@
 #include <span>
 
 #include <vine/Buffer.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
 
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/models/Array.hpp>
 #include <vine/models/Shape.hpp>
+#include <vine/Ptr.hpp>
 
 VN_MODELS_NS_BEGIN
 
@@ -69,7 +69,7 @@ class VN_MODELS_API PointCloud : public Shape {
      * @return Buffer containing three float scalars per point.
      */
     [[nodiscard]]
-    vn::intrusive_ptr<const vn::Buffer<float>> positionsBuffer() const;
+    vn::sptr<const vn::Buffer<float>> positionsBuffer() const;
 
     /**
      * @brief Returns the borrowed per-point normals.
@@ -85,7 +85,7 @@ class VN_MODELS_API PointCloud : public Shape {
      * @return Buffer containing three float scalars per point, empty when unset.
      */
     [[nodiscard]]
-    vn::intrusive_ptr<const vn::Buffer<float>> normalsBuffer() const;
+    vn::sptr<const vn::Buffer<float>> normalsBuffer() const;
 
     /**
      * @brief Returns the borrowed per-point linear RGBA colours.
@@ -101,7 +101,7 @@ class VN_MODELS_API PointCloud : public Shape {
      * @return Buffer containing four float scalars per point, empty when unset.
      */
     [[nodiscard]]
-    vn::intrusive_ptr<const vn::Buffer<float>> colorsBuffer() const;
+    vn::sptr<const vn::Buffer<float>> colorsBuffer() const;
 
     /**
      * @brief Replaces the point positions and clears the cached box.
@@ -173,13 +173,13 @@ class VN_MODELS_API PointCloud : public Shape {
 
   private:
     /// Packed positions; three scalars per point. Never null, so an empty cloud has an empty buffer.
-    vn::intrusive_ptr<vn::Buffer<float>> positions_;
+    vn::sptr<vn::Buffer<float>> positions_;
 
     /// Optional packed normals; three scalars per point, empty when unset.
-    vn::intrusive_ptr<vn::Buffer<float>> normals_;
+    vn::sptr<vn::Buffer<float>> normals_;
 
     /// Optional packed linear RGBA colours; four scalars per point, empty when unset.
-    vn::intrusive_ptr<vn::Buffer<float>> colors_;
+    vn::sptr<vn::Buffer<float>> colors_;
 
     /// Cached box; empty until setAabb() or computeAabb() fills it.
     Aabb aabb_;

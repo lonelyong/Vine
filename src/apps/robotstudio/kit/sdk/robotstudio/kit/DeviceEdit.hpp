@@ -298,7 +298,7 @@ ROBOTSTUDIO_KIT_API DefinitionEditResult setAdditionalParameters(
  */
 ROBOTSTUDIO_KIT_API DefinitionEditResult addLinkCollision(const vn::robotics::workcell::Device& device,
                                                     const vn::String& link_name,
-                                                    const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                    const vn::sptr<vn::models::Shape>& shape,
                                                     const GeometryPlacement& placement);
 
 /**
@@ -318,7 +318,7 @@ ROBOTSTUDIO_KIT_API DefinitionEditResult addLinkCollision(const vn::robotics::wo
  */
 ROBOTSTUDIO_KIT_API DefinitionEditResult addLinkVisual(const vn::robotics::workcell::Device& device,
                                                  const vn::String& link_name,
-                                                 const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                 const vn::sptr<vn::models::Shape>& shape,
                                                  const GeometryPlacement& placement);
 
 /**
@@ -373,7 +373,7 @@ ROBOTSTUDIO_KIT_API DefinitionEditResult removeLinkVisual(const vn::robotics::wo
  */
 ROBOTSTUDIO_KIT_API DefinitionEditResult setLinkCollision(const vn::robotics::workcell::Device& device,
                                                     const vn::String& link_name, std::size_t collision_index,
-                                                    const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                    const vn::sptr<vn::models::Shape>& shape,
                                                     const GeometryPlacement& placement);
 
 /**
@@ -393,7 +393,7 @@ ROBOTSTUDIO_KIT_API DefinitionEditResult setLinkCollision(const vn::robotics::wo
  */
 ROBOTSTUDIO_KIT_API DefinitionEditResult setLinkVisual(const vn::robotics::workcell::Device& device,
                                                  const vn::String& link_name, std::size_t visual_index,
-                                                 const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                 const vn::sptr<vn::models::Shape>& shape,
                                                  const GeometryPlacement& placement);
 
 /**

@@ -40,7 +40,7 @@ bool InputRouter::anyButtonDown() const noexcept
     return false;
 }
 
-bool InputRouter::activateTool(raw_ptr<Tool> tool, raw_ptr<ToolContext> context)
+bool InputRouter::activateTool(rptr<Tool> tool, rptr<ToolContext> context)
 {
     if (tool == nullptr) {
         deactivateTool(); // "no tool" is one request, however a host spells it

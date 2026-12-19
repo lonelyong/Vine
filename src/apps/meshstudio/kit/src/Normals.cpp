@@ -26,7 +26,7 @@ namespace detail
  * @param mesh Mesh to author; must state a triangle topology.
  * @return A new non-indexed triangle mesh carrying flat normals.
  */
-inline vn::intrusive_ptr<vn::models::TriangleMesh> flatNormalMesh(const vn::models::Mesh& mesh)
+inline vn::sptr<vn::models::TriangleMesh> flatNormalMesh(const vn::models::Mesh& mesh)
 {
     const auto positions = mesh.positions();
     const auto texcoords = mesh.texcoords();
@@ -68,7 +68,7 @@ inline vn::intrusive_ptr<vn::models::TriangleMesh> flatNormalMesh(const vn::mode
         }
     }
 
-    auto result = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto result = vn::make_shared<vn::models::TriangleMesh>();
     result->setPositions(std::move(new_positions));
     result->setNormals(std::move(new_normals));
     if (carry_texcoords) {

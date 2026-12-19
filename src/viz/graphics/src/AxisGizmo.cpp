@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/AxisGizmo.hpp>
+#include <vine/graphics/AxisGizmo.hpp>
 
 #include <utility>
 
@@ -31,7 +31,7 @@ AxisGizmo::AxisGizmo()
     // mirror distance. The view is overwritten every frame by Orientation
     // mirroring; only the framing distance and projection are kept. Owned by
     // this gizmo so the pass' raw camera pointer never dangles.
-    camera_ = make_intrusive<Camera>();
+    camera_ = vn::make_shared<Camera>();
     // Framing distance chosen so the unit marker fills most of the square
     // sub-viewport (half-height = 3.3 * tan(22.5) ~ 1.37 world units maps a
     // length-1 arrow to ~73% of the half box).
@@ -56,9 +56,9 @@ AxisGizmo::AxisGizmo()
 
 AxisGizmo::~AxisGizmo() = default;
 
-raw_ptr<Camera> AxisGizmo::camera() const
+sptr<Camera> AxisGizmo::camera() const
 {
-    return camera_.get();
+    return camera_;
 }
 
 Viewport AxisGizmo::boxViewport() const
@@ -114,19 +114,19 @@ void AxisGizmo::setPixelRatio(double ratio)
     }
 }
 
-void AxisGizmo::setSourceCamera(raw_ptr<Camera> camera)
+void AxisGizmo::setSourceCamera(const sptr<Camera>& camera)
 {
     source_camera_ = camera;
 }
 
-raw_ptr<Camera> AxisGizmo::sourceCamera() const
+sptr<Camera> AxisGizmo::sourceCamera() const
 {
-    return source_camera_;
+    return source_camera_.lock();
 }
 
-raw_ptr<Scene> AxisGizmo::content() const
+sptr<Scene> AxisGizmo::content() const
 {
-    return content_.get();
+    return content_;
 }
 
 void AxisGizmo::onSurfaceResized(int width, int height)
@@ -181,7 +181,9 @@ void AxisGizmo::onFrame(const FrameContext&)
 
 void AxisGizmo::applyMirror()
 {
-    applyCameraMirror(camera_.get(), source_camera_, MirrorMode::Orientation);
+    if (const sptr<Camera> source = source_camera_.lock(); source != nullptr) {
+        applyCameraMirror(camera_.get(), source.get(), MirrorMode::Orientation);
+    }
 
     // The key light travels from the eye towards what the framing camera looks at, so the side the camera sees is the
     // lit one at every orbit (a world-fixed light would leave an arrow flat exactly when the view arrives from its far
@@ -202,10 +204,10 @@ void AxisGizmo::rebuild()
     auto axes = makeAxesMarker(style_);
     axes->setName(u8"axis_gizmo");
 
-    auto root = make_intrusive<Group>();
+    auto root = vn::make_shared<Group>();
     root->addChild(axes);
 
-    auto scene = make_intrusive<Scene>();
+    auto scene = vn::make_shared<Scene>();
     scene->setRoot(root);
     scene->addLight(ambient_);
     scene->addLight(key_light_);

@@ -1,4 +1,4 @@
-﻿#include "TestRenderLiveCommand.hpp"
+#include "TestRenderLiveCommand.hpp"
 
 #include <QCoreApplication>
 #include <QTimer>
@@ -26,7 +26,7 @@ namespace vn::test_plugin
 namespace
 {
 
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::math::Vec3d;
 using vn::math::Vec3f;
 
@@ -42,27 +42,27 @@ using vn::math::Vec3f;
  * @param at      World-space position.
  * @return The created node (kept alive by the scene).
  */
-intrusive_ptr<vn::graphics::MatrixTransform> addDemoTriangle(vn::graphics::Scene* scene, const vn::Colorf& diffuse, const vn::String& name, const Vec3d& at)
+sptr<vn::graphics::MatrixTransform> addDemoTriangle(vn::graphics::Scene* scene, const vn::Colorf& diffuse, const vn::String& name, const Vec3d& at)
 {
     // One triangle in the XY plane, authored directly as positions.
     const vn::models::Vec3fArray positions = { Vec3f(-1.0f, -1.0f, 0.0f), Vec3f(1.0f, -1.0f, 0.0f), Vec3f(0.0f, 1.0f, 0.0f) };
 
-    auto geometry = make_intrusive<vn::graphics::Geometry>();
+    auto geometry = vn::make_shared<vn::graphics::Geometry>();
     geometry->setName(name);
     geometry->setPositions(vn::graphics::packAttribute(positions));
 
-    auto material = make_intrusive<vn::graphics::Material>();
+    auto material = vn::make_shared<vn::graphics::Material>();
     material->setBaseColor(diffuse);
     geometry->setMaterial(material);
 
-    auto node = intrusive_ptr<vn::graphics::MatrixTransform>(new vn::graphics::MatrixTransform());
+    auto node = vn::make_shared<vn::graphics::MatrixTransform>();
     node->setName(name);
     node->setMatrix(vn::math::translate(at));
     node->addChild(geometry);
 
     vn::graphics::Group* root = dynamic_cast<vn::graphics::Group*>(scene->root().get());
     if (root == nullptr) {
-        auto group = make_intrusive<vn::graphics::Group>();
+        auto group = vn::make_shared<vn::graphics::Group>();
         scene->setRoot(group);
         root = group.get();
     }
@@ -97,8 +97,9 @@ vn::async::Task<vn::appfw::CommandResult> TestRenderLiveCommand::execute(vn::app
 
     // Each demo triangle lives under its own MatrixTransform as one leaf
     // Geometry child; grab the leaf for the visibility blink below.
-    auto* mover_geom = dynamic_cast<vn::graphics::Geometry*>(mover->children().front().get());
-    auto* base_mat   = dynamic_cast<vn::graphics::Material*>(dynamic_cast<vn::graphics::Geometry*>(base->children().front().get())->material());
+    auto* mover_geom     = dynamic_cast<vn::graphics::Geometry*>(mover->children().front().get());
+    const auto base_geom = vn::dynamic_pointer_cast<vn::graphics::Geometry>(base->children().front());
+    const auto base_mat  = base_geom != nullptr ? vn::dynamic_pointer_cast<vn::graphics::Material>(base_geom->material()) : sptr<vn::graphics::Material>{};
 
     s_timer  = new QTimer(QCoreApplication::instance());
     int tick = 0;

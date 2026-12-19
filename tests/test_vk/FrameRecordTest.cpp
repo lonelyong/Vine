@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/Buffer.hpp>
 #include <vine/Color.hpp>
 #include <vine/String.hpp>
@@ -46,7 +47,6 @@
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
 
 #include <vine/backend_vk/internal/Device.hpp>
@@ -54,7 +54,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -134,9 +134,9 @@ void main()
 /**
  * @brief Builds a two-stage program (a fresh object per call, like every SDK factory).
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source, const char8_t* name)
+[[nodiscard]] sptr<ShaderProgram> makeProgramWith(const char8_t* fragment_source, const char8_t* name)
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(String(name));
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(fragment_source), String(u8"main") });
@@ -146,9 +146,9 @@ void main()
 /**
  * @brief Builds an opaque material of one colour.
  */
-[[nodiscard]] intrusive_ptr<Material> makeMaterial(const Colorf& color)
+[[nodiscard]] sptr<Material> makeMaterial(const Colorf& color)
 {
-    auto material = intrusive_ptr<Material>(new Material());
+    auto material = vn::make_shared<Material>();
     material->setBaseColor(color);
     return material;
 }
@@ -159,7 +159,7 @@ void main()
  * The z values are inside (-1, 1): the identity projection leaves clip z as authored, and a fragment at the far plane
  * would fail every depth comparison.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle(float z)
+[[nodiscard]] sptr<Geometry> makeTriangle(float z)
 {
     std::vector<float> positions{
         -0.75F, -0.75F, z,
@@ -168,15 +168,15 @@ void main()
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     // Installing positions stated a default non-indexed draw; the triangle is drawn through its index stream, so the
     // default is replaced instead of appended to (see Geometry::addPrimitive).
     vn::graphics::Primitive primitive;
     primitive.topology = Topology::Triangles;
     primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(
-        intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+        vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -198,9 +198,9 @@ void main()
 /**
  * @brief One collected command: @p geometry through @p program, shaded with @p material.
  */
-[[nodiscard]] DrawItem commandOf(const intrusive_ptr<Geometry>& geometry,
-                                 const intrusive_ptr<ShaderProgram>& program,
-                                 const intrusive_ptr<Material>& material)
+[[nodiscard]] DrawItem commandOf(const sptr<Geometry>& geometry,
+                                 const sptr<ShaderProgram>& program,
+                                 const sptr<Material>& material)
 {
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -233,9 +233,9 @@ void main()
 /**
  * @brief A colour target the size every case in this file uses.
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeColourTarget()
+[[nodiscard]] sptr<RenderTarget> makeColourTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(kSide, kSide);
     return target;
@@ -254,7 +254,7 @@ struct Ran {
 /**
  * @brief Runs @p frame and reads @p target's colour attachment 0 back.
  */
-[[nodiscard]] Ran run(RenderBackend& backend, const FrameDescription& frame, const RenderTarget* target)
+[[nodiscard]] Ran run(RenderBackend& backend, const FrameDescription& frame, const sptr<RenderTarget>& target)
 {
     Ran ran;
     ran.present = backend.executeFrame(frame, nullptr);
@@ -290,7 +290,7 @@ void expectRecord(const Ran& ran, std::uint64_t passes, std::uint64_t packets, c
 /**
  * @brief Opens a backend for one case (the case skips when the machine has none).
  */
-[[nodiscard]] intrusive_ptr<RenderBackend> openBackend()
+[[nodiscard]] sptr<RenderBackend> openBackend()
 {
     return RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
 }
@@ -310,15 +310,15 @@ TEST(VkFrameRecordTest, ADepthOnlyClearKeepsTheDrawnPicture)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> shared = makeColourTarget();
+    const sptr<RenderTarget> shared = makeColourTarget();
 
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kFragmentStage, u8"record_depth_only_clear");
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(0.5F);
-    const intrusive_ptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<ShaderProgram> program  = makeProgramWith(kFragmentStage, u8"record_depth_only_clear");
+    const sptr<Geometry>      geometry = makeTriangle(0.5F);
+    const sptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     // Two passes are two identities (a backend keys retained per-pass state by the object), so the frame owns them.
-    const intrusive_ptr<RenderPass> painting_identity(new RenderPass());
-    const intrusive_ptr<RenderPass> overlay_identity(new RenderPass());
+    const sptr<RenderPass> painting_identity = vn::make_shared<RenderPass>();
+    const sptr<RenderPass> overlay_identity = vn::make_shared<RenderPass>();
 
     FrameDescription frame;
 
@@ -343,7 +343,7 @@ TEST(VkFrameRecordTest, ADepthOnlyClearKeepsTheDrawnPicture)
     overlay.draw = std::move(cleaned);
     frame.passes.push_back(std::move(overlay));
 
-    const Ran ran = run(*backend, frame, shared.get());
+    const Ran ran = run(*backend, frame, shared);
     expectRecord(ran, 2, 1, "depth-only clear over a drawn picture");
     ASSERT_TRUE(ran.read) << "the target a pass drew into must read back";
     EXPECT_EQ(pixelAt(ran.pixels, kSide / 2, kSide / 2), (std::array<int, 4>{ 255, 0, 0, 255 }))
@@ -367,11 +367,11 @@ TEST(VkFrameRecordTest, APrepareReportsTheShapeTheFrameRecords)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> shared = makeColourTarget();
+    const sptr<RenderTarget> shared = makeColourTarget();
 
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kFragmentStage, u8"record_prepare_shape");
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(0.5F);
-    const intrusive_ptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<ShaderProgram> program  = makeProgramWith(kFragmentStage, u8"record_prepare_shape");
+    const sptr<Geometry>      geometry = makeTriangle(0.5F);
+    const sptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     std::optional<AttachmentPolicy> clear = AttachmentPolicy{};
     clear->color                     = Colorf(0.0F, 0.0F, 0.25F, 1.0F);
@@ -394,9 +394,9 @@ TEST(VkFrameRecordTest, APrepareReportsTheShapeTheFrameRecords)
     });
 
     std::vector<FrameDescription::Pass> pass_entries;
-    std::vector<intrusive_ptr<RenderPass>> pass_objects;
+    std::vector<sptr<RenderPass>> pass_objects;
     auto                                   add = [&](std::optional<AttachmentPolicy> announced, std::vector<DrawPacket> draws) {
-        pass_objects.push_back(intrusive_ptr<RenderPass>(new RenderPass()));
+        pass_objects.push_back(vn::make_shared<RenderPass>());
         FrameDescription::Pass entry;
         entry.pass  = pass_objects.back().get();
         entry.order = static_cast<int>(pass_objects.size()) - 1;
@@ -422,7 +422,7 @@ TEST(VkFrameRecordTest, APrepareReportsTheShapeTheFrameRecords)
     EXPECT_EQ(asked.draw_packets, 1U) << "only the packet that issues something counts";
     EXPECT_EQ(asked.draws, 1U) << "the one effective packet submits one draw";
 
-    const Ran ran = run(*backend, frame, shared.get());
+    const Ran ran = run(*backend, frame, shared);
     expectRecord(ran, 2, 1, "clear + idle + drawing");
     ASSERT_TRUE(ran.report.counters.has_value());
     EXPECT_EQ(ran.report.counters->passes, asked.passes) << "the recorded pass count moved from the asked one";
@@ -443,11 +443,11 @@ TEST(VkFrameRecordTest, ADrawPacketCountsPacketsAndDrawsSeparately)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> shared = makeColourTarget();
+    const sptr<RenderTarget> shared = makeColourTarget();
 
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kFragmentStage, u8"record_draws");
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(0.5F);
-    const intrusive_ptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<ShaderProgram> program  = makeProgramWith(kFragmentStage, u8"record_draws");
+    const sptr<Geometry>      geometry = makeTriangle(0.5F);
+    const sptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     std::optional<AttachmentPolicy> clear = AttachmentPolicy{};
     clear->color                     = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
@@ -470,7 +470,7 @@ TEST(VkFrameRecordTest, ADrawPacketCountsPacketsAndDrawsSeparately)
     EXPECT_EQ(asked.draw_packets, 1U) << "one view's list is one draw packet";
     EXPECT_EQ(asked.draws, 2U) << "the packet carries two draws";
 
-    const Ran ran = run(*backend, frame, shared.get());
+    const Ran ran = run(*backend, frame, shared);
     expectRecord(ran, 1, 1, "one packet with two draws");
     ASSERT_TRUE(ran.report.counters.has_value());
     EXPECT_EQ(ran.report.counters->draw_packets, asked.draw_packets) << "the recorded packet count moved from the asked one";
@@ -489,7 +489,7 @@ TEST(VkFrameRecordTest, APassWithNoEffectIsNotAScope)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> shared = makeColourTarget();
+    const sptr<RenderTarget> shared = makeColourTarget();
 
     FrameDescription frame;
     FrameDescription::Pass entry;
@@ -497,7 +497,7 @@ TEST(VkFrameRecordTest, APassWithNoEffectIsNotAScope)
     entry.order = 0;
     frame.passes.push_back(std::move(entry));
 
-    const Ran ran = run(*backend, frame, shared.get());
+    const Ran ran = run(*backend, frame, shared);
     expectRecord(ran, 0, 0, "pass with no effect");
     EXPECT_FALSE(ran.read) << "a pass that announces no target cannot have produced a picture";
 
@@ -514,11 +514,11 @@ TEST(VkFrameRecordTest, AnEntryThatNamesNoPassIsNothingToRun)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> shared = makeColourTarget();
+    const sptr<RenderTarget> shared = makeColourTarget();
 
-    const intrusive_ptr<ShaderProgram> program  = makeProgramWith(kFragmentStage, u8"record_no_pass");
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(0.5F);
-    const intrusive_ptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<ShaderProgram> program  = makeProgramWith(kFragmentStage, u8"record_no_pass");
+    const sptr<Geometry>      geometry = makeTriangle(0.5F);
+    const sptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     FrameDescription frame;
     FrameDescription::Pass entry;
@@ -534,7 +534,7 @@ TEST(VkFrameRecordTest, AnEntryThatNamesNoPassIsNothingToRun)
     entry.draw = std::move(pass);
     frame.passes.push_back(std::move(entry));
 
-    const Ran ran = run(*backend, frame, shared.get());
+    const Ran ran = run(*backend, frame, shared);
     expectRecord(ran, 0, 0, "entry without a pass");
     EXPECT_FALSE(ran.read) << "an entry that names no pass must not have drawn anything";
 

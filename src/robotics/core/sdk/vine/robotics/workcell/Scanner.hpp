@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
@@ -9,7 +9,7 @@
 #include <vine/String.hpp>
 #include <vine/math/Isometry3.hpp>
 #include <vine/math/Matrix3x3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
 #include "Device.hpp"
@@ -83,7 +83,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
         /// Name of the frame this part is mounted on; kept while parsing, `frame` is non-null once bound.
         String frame_name;
         /// Borrowed: the part's frame in this device's frame tree.
-        raw_ptr<kinematics::Frame> frame{};
+        rptr<kinematics::Frame> frame{};
 
         /**
          * @brief Returns the design pose, relative to the frame's parent.
@@ -229,7 +229,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
         /// Name of the frame the volume is aligned to; kept while parsing, `origin_frame` is non-null once bound.
         String origin_frame_name;
         /// Borrowed: the frame the volume is aligned to.
-        raw_ptr<kinematics::Frame> origin_frame{};
+        rptr<kinematics::Frame> origin_frame{};
 
         /**
          * @brief One view plane: a rectangle centred on the optical axis at a distance.
@@ -305,7 +305,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
      *
      * @return The cameras.
      */
-    const std::vector<raw_ptr<Camera>>& cameras() const
+    const std::vector<rptr<Camera>>& cameras() const
     {
         return cameras_;
     }
@@ -317,7 +317,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
      *
      * @return The cameras.
      */
-    std::vector<raw_ptr<Camera>>& cameras()
+    std::vector<rptr<Camera>>& cameras()
     {
         return cameras_;
     }
@@ -327,7 +327,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
      *
      * @return The projectors.
      */
-    const std::vector<raw_ptr<Projector>>& projectors() const
+    const std::vector<rptr<Projector>>& projectors() const
     {
         return projectors_;
     }
@@ -340,7 +340,7 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
      *
      * @return The projectors.
      */
-    std::vector<raw_ptr<Projector>>& projectors()
+    std::vector<rptr<Projector>>& projectors()
     {
         return projectors_;
     }
@@ -393,8 +393,8 @@ class VN_ROBOTICS_CORE_API Scanner : public Device {
     void bindMeasurementOrigin();
 
   private:
-    std::vector<raw_ptr<Camera>>    cameras_;
-    std::vector<raw_ptr<Projector>> projectors_;
+    std::vector<rptr<Camera>>    cameras_;
+    std::vector<rptr<Projector>> projectors_;
 };
 
 /**

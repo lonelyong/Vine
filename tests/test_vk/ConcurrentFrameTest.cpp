@@ -30,7 +30,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::ColorReadback;
@@ -49,9 +49,9 @@ namespace
 constexpr int kTargetSize = 32;
 constexpr int kFrames     = 8;
 
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const char8_t* name)
+[[nodiscard]] sptr<RenderTarget> makeTarget(const char8_t* name)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(name));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(kTargetSize, kTargetSize);
@@ -86,8 +86,8 @@ TEST(VkConcurrentFrameTest, TwoThreadsDriveOneDeviceAndBothPicturesAreRight)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> target_a = makeTarget(u8"vk_concurrent_a");
-    const intrusive_ptr<RenderTarget> target_b = makeTarget(u8"vk_concurrent_b");
+    const sptr<RenderTarget> target_a = makeTarget(u8"vk_concurrent_a");
+    const sptr<RenderTarget> target_b = makeTarget(u8"vk_concurrent_b");
 
     std::atomic<int>  ready{ 0 };
     std::atomic<bool> go{ false };
@@ -124,13 +124,13 @@ TEST(VkConcurrentFrameTest, TwoThreadsDriveOneDeviceAndBothPicturesAreRight)
 
     // AND EACH PICTURE IS THE ONE ITS OWN THREAD DREW: serialising must not mix the frames up (that would be the
     // symptom of a shared command buffer carrying the other thread's pass).
-    const ColorReadback red = backend->readColorImage(target_a.get(), 0);
+    const ColorReadback red = backend->readColorImage(target_a, 0);
     ASSERT_TRUE(red.ok());
     ASSERT_GE(red.values.size(), 4U);
     EXPECT_EQ(red.values[0], 255) << "the first target is not the red its thread cleared it to";
     EXPECT_EQ(red.values[1], 0);
 
-    const ColorReadback green = backend->readColorImage(target_b.get(), 0);
+    const ColorReadback green = backend->readColorImage(target_b, 0);
     ASSERT_TRUE(green.ok());
     ASSERT_GE(green.values.size(), 4U);
     EXPECT_EQ(green.values[0], 0) << "the second target is not the green its thread cleared it to";
@@ -208,7 +208,7 @@ TEST(VkConcurrentFrameTest, TheFrameReportIsTheFrameThatEndedWhileTheNextOneRuns
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> target = makeTarget(u8"vk_report");
+    const sptr<RenderTarget> target = makeTarget(u8"vk_report");
     const FrameDescription            frame  = clearingFrame(target.get(), Colorf(0.0F, 0.0F, 1.0F, 1.0F));
 
     // THE DEVICE'S OWN DRIVER: what a RenderEngine drives frames through, and the object that keeps the books.

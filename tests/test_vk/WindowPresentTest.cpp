@@ -63,7 +63,7 @@
 #endif
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -184,16 +184,16 @@ void main()
 }
 )";
 
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
+[[nodiscard]] sptr<ShaderProgram> makeProgram()
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_m5_window");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(kGreenFragment), String(u8"main") });
     return program;
 }
 
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
+[[nodiscard]] sptr<Geometry> makeTriangle()
 {
     std::vector<float> positions{
         -0.75F, -0.75F, 0.5F,
@@ -202,12 +202,12 @@ void main()
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     Primitive primitive;
     primitive.topology = Topology::Triangles;
-    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -239,8 +239,8 @@ void main()
  */
 [[nodiscard]] FrameDescription windowFrame(Colorf clear = Colorf(1.0F, 0.0F, 1.0F, 1.0F))
 {
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -271,7 +271,7 @@ void main()
  * @brief Runs @p frame until it presents (a freshly created swapchain's first acquires may answer Lost while the surface settles), or answers the last
  *   outcome after @p attempts frames.
  */
-[[nodiscard]] PresentOutcome presentUntilReady(vn::graphics::RenderBackend& backend, const FrameDescription& frame, vn::raw_ptr<vn::graphics::WindowPresentTarget> target, int attempts)
+[[nodiscard]] PresentOutcome presentUntilReady(vn::graphics::RenderBackend& backend, const FrameDescription& frame, vn::rptr<vn::graphics::WindowPresentTarget> target, int attempts)
 {
     PresentOutcome outcome = PresentOutcome::Lost;
     for (int attempt = 0; attempt < attempts; ++attempt) {
@@ -323,7 +323,7 @@ TEST(VkWindowPresentTest, AWindowFrameIsDrawnAndPresented)
     const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
     ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
     EXPECT_EQ(answer.status, SurfaceTargetStatus::Ok);
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
+    vn::rptr<vn::graphics::WindowPresentTarget> target = answer.target;
 
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
@@ -454,7 +454,7 @@ TEST(VkWindowPresentTest, ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy)
     const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
     ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
     ASSERT_EQ(answer.status, SurfaceTargetStatus::Ok);
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
+    vn::rptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
@@ -464,8 +464,8 @@ TEST(VkWindowPresentTest, ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy)
     const Colorf magenta(1.0F, 0.0F, 1.0F, 1.0F);
     const Colorf white(1.0F, 1.0F, 1.0F, 1.0F);
 
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
     auto                               commands = std::make_shared<std::vector<DrawItem>>();
     DrawItem                           command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -479,8 +479,8 @@ TEST(VkWindowPresentTest, ALaterWindowPassKeepsOrResetsTheColourByItsOwnPolicy)
 
     // TWO PASSES ARE TWO IDENTITIES: a backend keys per-pass retained state by the object (see
     // ADepthOnlyClearKeepsTheDrawnPicture), so each role below owns its own.
-    const intrusive_ptr<vn::graphics::RenderPass> painting(new vn::graphics::RenderPass());
-    const intrusive_ptr<vn::graphics::RenderPass> overlay(new vn::graphics::RenderPass());
+    const sptr<vn::graphics::RenderPass> painting = vn::make_shared<vn::graphics::RenderPass>();
+    const sptr<vn::graphics::RenderPass> overlay = vn::make_shared<vn::graphics::RenderPass>();
 
     const auto add_pass = [&](std::vector<FrameDescription::Pass>& passes,
                               const vn::graphics::RenderPass*     identity,
@@ -596,7 +596,7 @@ TEST(VkWindowPresentTest, AFrameWhoseSubmitIsRefusedAnswersLostAndTheNextOnePres
 
     const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
     ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
+    vn::rptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
@@ -652,7 +652,7 @@ TEST(VkWindowPresentTest, ARebuildThatFailsIsRetriedByTheNextFrame)
 
     const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
     ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
+    vn::rptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
@@ -724,7 +724,7 @@ TEST(VkWindowPresentTest, AWindowHandleMovesWithoutRebuildingTheDevice)
 
     const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(first));
     ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
+    vn::rptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
@@ -784,7 +784,7 @@ TEST(VkWindowPresentTest, ADetachedPresenterAnswersItsOwnReasonInsteadOfAccusing
 
     const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
     ASSERT_TRUE(answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(answer.status);
-    vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
+    vn::rptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
@@ -867,11 +867,11 @@ TEST(VkWindowPresentTest, TwoWindowsOnOneDeviceKeepTheirOwnPictures)
     const SurfaceTargetResult first_answer = backend->createSurfaceTarget(testHandle(first));
     ASSERT_TRUE(first_answer.ok()) << "createSurfaceTarget answered " << static_cast<int>(first_answer.status);
     EXPECT_EQ(first_answer.status, SurfaceTargetStatus::Ok);
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> first_target = first_answer.target;
+    const vn::rptr<vn::graphics::WindowPresentTarget> first_target = first_answer.target;
     const SurfaceTargetResult second_answer = backend->createSurfaceTarget(testHandle(second));
     ASSERT_TRUE(second_answer.ok()) << "the second window was refused: " << static_cast<int>(second_answer.status);
     EXPECT_EQ(second_answer.status, SurfaceTargetStatus::Ok);
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> second_target = second_answer.target;
+    const vn::rptr<vn::graphics::WindowPresentTarget> second_target = second_answer.target;
     EXPECT_NE(first_target, second_target) << "two windows are two targets, not one target twice";
     EXPECT_EQ(first_target->nativeHandle(), testHandle(first));
     EXPECT_EQ(second_target->nativeHandle(), testHandle(second));

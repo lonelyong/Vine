@@ -34,7 +34,7 @@ namespace
 {
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -58,9 +58,9 @@ constexpr int kTargetSize = 32;
 /**
  * @brief A 32x32 RGBA8 + D24 target (its shape is irrelevant here; its IDENTITY is what is claimed).
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
+[[nodiscard]] sptr<RenderTarget> makeTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_claim_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -71,7 +71,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief A triangle in clip space; the pass is skipped before it is drawn, so the content is only a valid shape.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
+[[nodiscard]] sptr<Geometry> makeTriangle()
 {
     std::vector<float> positions{
         -0.75F, -0.75F, 0.5F,
@@ -80,12 +80,12 @@ constexpr int kTargetSize = 32;
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     Primitive primitive;
     primitive.topology = Topology::Triangles;
-    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -168,7 +168,7 @@ TEST(TargetClaimFrameTest, AFrameThatLostItsTargetSkipsThatPassAndSaysSoOncePerE
     std::vector<RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    const intrusive_ptr<RenderTarget> target = makeTarget();
+    const sptr<RenderTarget> target = makeTarget();
 
     // THE OTHER DRIVER: a session id the device's own driver does not have, holding the target for a "frame" of its
     // own. Until S6 hands out a second session, this claim set IS the second engine.
@@ -215,7 +215,7 @@ TEST(TargetClaimFrameTest, APreparationThatLostItsTargetIsSkippedAndReportedToo)
     std::vector<RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    const intrusive_ptr<RenderTarget> target = makeTarget();
+    const sptr<RenderTarget> target = makeTarget();
     const FrameDescription            frame  = drawingFrame(target.get(), makeDraw());
 
     auto other = device->targetTable().claim(9999U);
@@ -254,8 +254,8 @@ TEST(TargetClaimFrameTest, ABorrowedDepthIsTheLendersToHold)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr) << "the registry hands out the vk backend this case is about";
 
-    const intrusive_ptr<RenderTarget> lender = makeTarget(); // RGBA8 + D24
-    const intrusive_ptr<RenderTarget> borrower(new RenderTarget());
+    const sptr<RenderTarget> lender = makeTarget(); // RGBA8 + D24
+    const sptr<RenderTarget> borrower = vn::make_shared<RenderTarget>();
     borrower->setName(String(u8"vk_claim_borrower"));
     borrower->attachColor(RenderTarget::ColorFormat::RGBA8);
     borrower->setSize(kTargetSize, kTargetSize);

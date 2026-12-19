@@ -111,7 +111,7 @@ void LinkInfoJointPage::stateChoices(const vn::robotics::workcell::Device& devic
     // The parent field offers the definition's links and states the one the carrier joint hangs from.
     const QString parent = productText(joint->parentLink() != nullptr ? joint->parentLink()->name() : vn::String());
     widgets_.parent_link->clear();
-    for (const vn::raw_ptr<vn::robotics::workcell::Link> link : device.links()) {
+    for (const vn::rptr<vn::robotics::workcell::Link> link : device.links()) {
         if (link != nullptr) {
             widgets_.parent_link->addItem(productText(link->name()));
         }

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "appfw_global.hpp"
 
 #include <array>
@@ -17,7 +17,7 @@
 #include <vine/Object.hpp>
 #include <vine/Uuid.hpp>
 #include <vine/async/Task.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/appfw/CommandInfo.hpp>
 
 /**
@@ -269,7 +269,7 @@
  * `DocumentOpenerRegistration::open` and `DocumentViewRegistry::ViewFactory` answer `std::unique_ptr`, so the transfer
  * is checked by the compiler instead of a doc sentence. `ConfigManager` states it is a concrete manager, not a base
  * class (its virtual destructor is gone), `CommandExecutionContext::application()` answers
- * `raw_ptr<Application>`, and `ConfigItem::range()` no longer clears a step configured with `step()` - one setter
+ * `rptr<Application>`, and `ConfigItem::range()` no longer clears a step configured with `step()` - one setter
  * does not clear another's. `UserIO`'s path checks answer `std::optional` + message instead of a bool beside fields
  * that are only valid "when ok". Every symbol changed, so every plugin is rebuilt.
  *
@@ -278,11 +278,16 @@
  * `defaultValue()`, and its typed accessors throw `bad_optional_access` / `bad_variant_access` instead of
  * `bad_any_cast`), and `ConfigManager::setValue()` stores a scalar through the setter its alternative names.
  * `Application::createUserIO()` answers `std::unique_ptr<UserIO>`. A borrowed object that OUTLIVES THE CALL, or that
- * an entry point answers with, is spelled `raw_ptr`: `EventBus`'s dispatcher, `CommandTarget` /
+ * an entry point answers with, is spelled `rptr`: `EventBus`'s dispatcher, `CommandTarget` /
  * `CommandAvailabilityContext`, `CommandManager`'s command entries and event arguments, `UserIO::setCommandManager()`,
  * `OperationProgress`'s host, `ProgressHost::foregroundHost()` and `Plugin::configItems()` /
  * `PluginManager::configItemsForPlugin()`; a call-scoped context object (`Command::execute()`'s, a plugin hook's)
  * stays a plain pointer. The choice value's layout changed, so every plugin is rebuilt.
+ *
+ * 42u: shared ownership is the factory control-block handles. `intrusive_ptr` / `weak_intrusive_ptr` and the
+ * `RefCounted` base are gone from the SDK: `sptr` / `wptr` (16-byte `{block, T*}`) replace them in every plugin-facing
+ * type, signature and member, and a self-keep call takes the caller's own handle instead of `weakRef()`. Every plugin
+ * is rebuilt with the header.
  *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
@@ -293,7 +298,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 41u
+#define VN_APPFW_PLUGIN_ABI_VERSION 42u
 
 VN_APPFW_NS_BEGIN
 
@@ -1108,7 +1113,7 @@ class VN_APPFW_API Plugin : public Object {
      *
      * @return The plugin's config items (may be empty).
      */
-    std::vector<raw_ptr<const ConfigItem>> configItems() const;
+    std::vector<rptr<const ConfigItem>> configItems() const;
 
   public:
     /**

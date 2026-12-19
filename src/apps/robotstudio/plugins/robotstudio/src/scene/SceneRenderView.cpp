@@ -12,8 +12,7 @@
 
 #include <vine/Colorf.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
@@ -138,7 +137,7 @@ void SceneRenderView::deactivate()
     }
 }
 
-void SceneRenderView::selectObject(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object)
+void SceneRenderView::selectObject(vn::rptr<const vn::robotics::workcell::SceneObject> object)
 {
     if (object == nullptr) {
         clearSelection();
@@ -160,7 +159,7 @@ void SceneRenderView::selectObject(vn::raw_ptr<const vn::robotics::workcell::Sce
     selectionChanged.trigger(*this);
 }
 
-void SceneRenderView::selectLink(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link)
+void SceneRenderView::selectLink(vn::rptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link)
 {
     const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(object);
     const std::size_t index = object != nullptr ? indexOf(object) : kNoObject;
@@ -192,7 +191,7 @@ void SceneRenderView::clearSelection()
     selectionChanged.trigger(*this);
 }
 
-void SceneRenderView::setObjectVisible(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, bool visible)
+void SceneRenderView::setObjectVisible(vn::rptr<const vn::robotics::workcell::SceneObject> object, bool visible)
 {
     const std::size_t index = indexOf(object);
     if (index == kNoObject || build_.object_nodes[index] == nullptr) {
@@ -210,7 +209,7 @@ void SceneRenderView::setObjectVisible(vn::raw_ptr<const vn::robotics::workcell:
     }
 }
 
-bool SceneRenderView::frameObject(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object)
+bool SceneRenderView::frameObject(vn::rptr<const vn::robotics::workcell::SceneObject> object)
 {
     const std::size_t index = indexOf(object);
     if (view_ == nullptr || index == kNoObject || build_.object_nodes[index] == nullptr) {
@@ -242,7 +241,7 @@ std::size_t SceneRenderView::objectCount() const
     return count;
 }
 
-bool SceneRenderView::objectBounds(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
+bool SceneRenderView::objectBounds(vn::rptr<const vn::robotics::workcell::SceneObject> object,
                                    vn::geom::spatial::Aabbd& box) const
 {
     const std::size_t index = indexOf(object);
@@ -259,11 +258,13 @@ void SceneRenderView::buildScene()
 
     // The scene must be the one the control's view owns: the surface created its single SceneView up front, and a tree
     // attached to a different one would never reach the screen.
-    auto* control_view = control_ != nullptr ? control_->view() : nullptr;
-    if (control_view == nullptr) {
+    if (control_ == nullptr) {
         return;
     }
-    view_ = vn::intrusive_ptr<vn::graphics::SceneView>(control_view);
+    view_ = control_->view();
+    if (view_ == nullptr) {
+        return;
+    }
 
     // Clicks come back to this view; navigation is untouched (an unclaimed press still reaches the orbit manipulator).
     view_->activateTool(pick_tool_.get());
@@ -273,7 +274,7 @@ void SceneRenderView::buildScene()
     // A visual that states no material gets the view's fallback (one object, shared), so a file without materials does
     // not draw as the engine's default white.
     if (build_.root != nullptr) {
-        auto fallback = vn::make_intrusive<vn::graphics::Material>();
+        auto fallback = vn::make_shared<vn::graphics::Material>();
         fallback->setBaseColor(vn::Colorf(0.72f, 0.74f, 0.78f, 1.0f));
         fallback->setRoughness(0.2f);
         applyDefaultMaterials(*build_.root, fallback);
@@ -326,7 +327,7 @@ void SceneRenderView::onContentChanged()
         // The geometry the running gesture aimed at is about to be released: end the gesture, commit nothing.
         view_->cancelGesture(vn::graphics::Tool::CancelReason::ContentChanged);
         if (auto scene = view_->scene()) {
-            scene->setRoot(vn::intrusive_ptr<vn::graphics::Node>{});
+            scene->setRoot(vn::sptr<vn::graphics::Node>{});
         }
     }
     // The old nodes die with the old tree; drop what names them (highlight records and the raw posable pointers) before
@@ -401,12 +402,11 @@ void SceneRenderView::applyHighlight(std::size_t index)
     }
     highlight_ = ensureHighlightMaterial();
 
-    std::vector<vn::graphics::Geometry*> leaves;
+    std::vector<vn::sptr<vn::graphics::Geometry>> leaves;
     collectOwnLeaves(*build_.object_nodes[index], leaves);
     highlighted_.reserve(leaves.size());
-    for (vn::graphics::Geometry* leaf : leaves) {
-        highlighted_.emplace_back(vn::intrusive_ptr<vn::graphics::Geometry>(leaf),
-                                  vn::intrusive_ptr<vn::graphics::MaterialValues>(leaf->material()));
+    for (const vn::sptr<vn::graphics::Geometry>& leaf : leaves) {
+        highlighted_.emplace_back(leaf, leaf->material());
         leaf->setMaterial(highlight_);
     }
 }
@@ -423,17 +423,17 @@ void SceneRenderView::removeHighlight()
     highlighted_.clear();
 }
 
-vn::intrusive_ptr<vn::graphics::Material> SceneRenderView::ensureHighlightMaterial()
+vn::sptr<vn::graphics::Material> SceneRenderView::ensureHighlightMaterial()
 {
     if (highlight_ == nullptr) {
-        highlight_ = vn::make_intrusive<vn::graphics::Material>();
+        highlight_ = vn::make_shared<vn::graphics::Material>();
         highlight_->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
         highlight_->setRoughness(0.333f);
     }
     return highlight_;
 }
 
-void SceneRenderView::collectOwnLeaves(const vn::graphics::Node& node, std::vector<vn::graphics::Geometry*>& out) const
+void SceneRenderView::collectOwnLeaves(const vn::graphics::Node& node, std::vector<vn::sptr<vn::graphics::Geometry>>& out) const
 {
     const auto* group = dynamic_cast<const vn::graphics::Group*>(&node);
     if (group == nullptr) {
@@ -443,7 +443,7 @@ void SceneRenderView::collectOwnLeaves(const vn::graphics::Node& node, std::vect
         if (child == nullptr) {
             continue;
         }
-        if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(child.get())) {
+        if (const auto geometry = vn::dynamic_pointer_cast<vn::graphics::Geometry>(child); geometry != nullptr) {
             out.push_back(geometry);
         }
         else if (!isObjectNode(*child)) {
@@ -464,7 +464,7 @@ bool SceneRenderView::isObjectNode(const vn::graphics::Node& node) const
     return false;
 }
 
-std::size_t SceneRenderView::indexOf(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object) const
+std::size_t SceneRenderView::indexOf(vn::rptr<const vn::robotics::workcell::SceneObject> object) const
 {
     if (object == nullptr) {
         return kNoObject;
@@ -486,7 +486,7 @@ void SceneRenderView::addLighting(vn::graphics::Scene& scene)
 }
 
 void SceneRenderView::applyDefaultMaterials(vn::graphics::Node& node,
-                                            const vn::intrusive_ptr<vn::graphics::Material>& shared)
+                                            const vn::sptr<vn::graphics::Material>& shared)
 {
     if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(&node)) {
         if (geometry->material() == nullptr) {
@@ -507,7 +507,7 @@ void SceneRenderView::addRootFrame(vn::graphics::Group& root)
 {
     vn::graphics::AxesStyle style;
     style.length = kRootFrameLength;
-    vn::intrusive_ptr<vn::graphics::Geometry> marker = vn::graphics::makeAxesMarker(style);
+    vn::sptr<vn::graphics::Geometry> marker = vn::graphics::makeAxesMarker(style);
     marker->setName(vn::String(kRootFrameMarkerName));
     root.addChild(std::move(marker));
 }

@@ -186,7 +186,7 @@ Prototype buildPrototype(const AxesStyle& style)
         appendArrow(positions, normals, indices, colors, parts, vn::math::Vec3f(0.0f, 0.0f, 1.0f), style.z_color);
     }
 
-    auto geometry = make_intrusive<Geometry>();
+    auto geometry = vn::make_shared<Geometry>();
     geometry->setPositions(packAttribute(positions));
     geometry->setNormals(packAttribute(normals));
     geometry->addBuffer(Geometry::kColorLocation, AttributeChannel::packed(std::move(colors), 4u));
@@ -198,7 +198,7 @@ Prototype buildPrototype(const AxesStyle& style)
 
     // White and diffuse: a marker's colour IS its vertex colour (the shading multiplies the two), so a grey default
     // would dim every arrow and a glossy one would paint a highlight that reads as a second colour.
-    auto material = make_intrusive<Material>();
+    auto material = vn::make_shared<Material>();
     material->setBaseColor(Colorf::kWhite);
     material->setRoughness(1.0f);
     geometry->setMaterial(material);
@@ -220,7 +220,7 @@ Prototype buildPrototype(const AxesStyle& style)
  */
 GeometryPtr shareStreams(const Prototype& prototype)
 {
-    auto shared = make_intrusive<Geometry>();
+    auto shared = vn::make_shared<Geometry>();
     for (const std::uint32_t location : prototype.geometry->bufferLocations()) {
         const AttributeChannel* channel = prototype.geometry->buffer(location);
         if (channel != nullptr) {
@@ -243,7 +243,7 @@ GeometryPtr makeAxesMarker(const AxesStyle& style)
     if (key.length <= 0.0 || key.axis_mask == 0u) {
         // "A marker with no arrows" IS a geometry with no channels: it states nothing, uploads nothing and collects
         // no draw, which is the honest shape of "draw nothing".
-        return make_intrusive<Geometry>();
+        return vn::make_shared<Geometry>();
     }
 
     // The prototype is copied out under the lock and the new node is built after it is released: a prototype is

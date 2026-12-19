@@ -8,8 +8,8 @@
 #include <span>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
@@ -196,7 +196,7 @@ MESHSTUDIO_KIT_API vn::meshio::MeshFormat formatFromName(const vn::String& name)
  * @return The model, owned by the caller, or the failure class (see `MeshLoader::load`; `Cancelled` when the caller
  *         asked to stop).
  */
-MESHSTUDIO_KIT_API vn::io::Result<vn::intrusive_ptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress = {});
+MESHSTUDIO_KIT_API vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress = {});
 
 /**
  * @brief Writes an in-memory model to a file in the chosen format.

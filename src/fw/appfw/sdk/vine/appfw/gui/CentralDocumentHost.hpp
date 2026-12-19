@@ -3,7 +3,7 @@
 #include <vine/appfw/gui/Control.hpp>
 
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 class Document;
@@ -113,7 +113,7 @@ class VN_APPFW_API CentralDocumentHost : public Control {
      * @return The view (borrowed; it lives as long as its document), or nullptr when there is no current document or
      *         its type has no view.
      */
-    raw_ptr<DocumentView> currentView() const;
+    rptr<DocumentView> currentView() const;
 
     /**
      * @brief Returns what the central area is showing right now.
@@ -124,7 +124,7 @@ class VN_APPFW_API CentralDocumentHost : public Control {
      *
      * @return The element in the central area, or nullptr before the host has taken the area over.
      */
-    raw_ptr<UIElement> shownContent() const;
+    rptr<UIElement> shownContent() const;
 
     /**
      * @brief Finds the view built for a document, if it has one by now.
@@ -132,7 +132,7 @@ class VN_APPFW_API CentralDocumentHost : public Control {
      * @param document Document to look up.
      * @return The cached view, or nullptr when that document was never shown (views are built lazily).
      */
-    raw_ptr<DocumentView> findView(const vn::appfw::Document& document) const;
+    rptr<DocumentView> findView(const vn::appfw::Document& document) const;
 
     /**
      * @brief Floats a document's view into its own window, or docks it back into the tab strip.

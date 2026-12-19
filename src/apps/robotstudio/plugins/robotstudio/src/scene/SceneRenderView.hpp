@@ -16,8 +16,7 @@
 #include <vine/Colorf.hpp>
 #include <vine/Signal.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
@@ -215,7 +214,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @return The object this view highlights; borrowed from the document, null when nothing is selected.
      */
-    [[nodiscard]] vn::raw_ptr<const vn::robotics::workcell::SceneObject> selectedObject() const
+    [[nodiscard]] vn::rptr<const vn::robotics::workcell::SceneObject> selectedObject() const
     {
         return selected_;
     }
@@ -248,7 +247,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @param object The object to select, or null to clear the selection.
      */
-    void selectObject(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object);
+    void selectObject(vn::rptr<const vn::robotics::workcell::SceneObject> object);
 
     /**
      * @brief Selects one link of a device, without a picked leaf (a link-list row, a builder).
@@ -261,7 +260,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param object The device the link belongs to; must be part of the current build.
      * @param link   The index into `Device::links()`.
      */
-    void selectLink(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link);
+    void selectLink(vn::rptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link);
 
     /**
      * @brief Clears the selection and returns every highlighted leaf's own material.
@@ -280,7 +279,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param object  The object to show or hide.
      * @param visible false hides the object and everything mounted on it.
      */
-    void setObjectVisible(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, bool visible);
+    void setObjectVisible(vn::rptr<const vn::robotics::workcell::SceneObject> object, bool visible);
 
     /**
      * @brief Whether this object is drawn (an ancestor's flag is not folded in; the picture applies the gate).
@@ -288,7 +287,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param object The object to ask about.
      * @return true when the object is not hidden by this view.
      */
-    [[nodiscard]] bool isObjectVisible(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object) const
+    [[nodiscard]] bool isObjectVisible(vn::rptr<const vn::robotics::workcell::SceneObject> object) const
     {
         return !hidden_.contains(object);
     }
@@ -299,7 +298,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param object The object to frame.
      * @return true when the object is drawn and the camera was re-aimed.
      */
-    bool frameObject(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object);
+    bool frameObject(vn::rptr<const vn::robotics::workcell::SceneObject> object);
 
     /**
      * @brief Aims the camera at the selected object.
@@ -336,7 +335,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param box    Receives the box when the object is drawn.
      * @return true when the object has a drawn node and its box is valid.
      */
-    [[nodiscard]] bool objectBounds(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, vn::geom::spatial::Aabbd& box) const;
+    [[nodiscard]] bool objectBounds(vn::rptr<const vn::robotics::workcell::SceneObject> object, vn::geom::spatial::Aabbd& box) const;
 
   private:
     /**
@@ -398,7 +397,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @return The shared highlight material; never null.
      */
-    vn::intrusive_ptr<vn::graphics::Material> ensureHighlightMaterial();
+    vn::sptr<vn::graphics::Material> ensureHighlightMaterial();
 
     /**
      * @brief Collects the geometry leaves of one object's node, stopping at another object's node.
@@ -406,7 +405,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param node The object's scene node.
      * @param out  The leaves found (appended).
      */
-    void collectOwnLeaves(const vn::graphics::Node& node, std::vector<vn::graphics::Geometry*>& out) const;
+    void collectOwnLeaves(const vn::graphics::Node& node, std::vector<vn::sptr<vn::graphics::Geometry>>& out) const;
 
     /**
      * @brief Whether a child node is another object's node (the highlight walk stops there).
@@ -422,7 +421,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param object The object to find.
      * @return Its index, or `kNoObject`.
      */
-    [[nodiscard]] std::size_t indexOf(vn::raw_ptr<const vn::robotics::workcell::SceneObject> object) const;
+    [[nodiscard]] std::size_t indexOf(vn::rptr<const vn::robotics::workcell::SceneObject> object) const;
 
     /**
      * @brief Gives the view's scene its own lights.
@@ -443,7 +442,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param node   Subtree root.
      * @param shared The one fallback material the whole subtree shares, so the backend can batch it.
      */
-    static void applyDefaultMaterials(vn::graphics::Node& node, const vn::intrusive_ptr<vn::graphics::Material>& shared);
+    static void applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared);
 
     /**
      * @brief Adds the document's root frame as a coordinate-frame marker.
@@ -472,7 +471,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// Pose-change subscription: the same objects in another place (2.11).
     vn::Connection pose_connection_;
     /// The control's view (borrowed from the control): the scene and the camera live there.
-    vn::intrusive_ptr<vn::graphics::SceneView> view_;
+    vn::sptr<vn::graphics::SceneView> view_;
     /// Whether the camera has been aimed at the content once.
     bool fitted_{ false };
     /// The source the current build was made from; the build's address tables are indices into its object list.
@@ -482,13 +481,13 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// Objects this view hides: view state, kept by identity across a rebuild.
     std::unordered_set<const vn::robotics::workcell::SceneObject*> hidden_;
     /// The selected object, its link and its visual: view state, cleared when the object disappears.
-    vn::raw_ptr<const vn::robotics::workcell::SceneObject> selected_{ nullptr };
+    vn::rptr<const vn::robotics::workcell::SceneObject> selected_{ nullptr };
     std::uint32_t                                          selected_link_{ kNoLink };
     std::uint32_t                                          selected_visual_{ 0 };
     /// The leaves currently showing the highlight material, with the material each one had.
-    std::vector<std::pair<vn::intrusive_ptr<vn::graphics::Geometry>, vn::intrusive_ptr<vn::graphics::MaterialValues>>> highlighted_;
+    std::vector<std::pair<vn::sptr<vn::graphics::Geometry>, vn::sptr<vn::graphics::MaterialValues>>> highlighted_;
     /// The highlight material, created on the first selection.
-    vn::intrusive_ptr<vn::graphics::Material> highlight_;
+    vn::sptr<vn::graphics::Material> highlight_;
 };
 
 /**

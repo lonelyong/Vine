@@ -248,7 +248,7 @@ class RecordingManipulator : public vn::graphics::CameraManipulator {
     /**
      * @brief 需要一个相机（基类要它）：用哪个都行 —— 这个双只是"事件到了没有"的记录器，不驱动任何相机。
      */
-    explicit RecordingManipulator(vn::raw_ptr<vn::graphics::Camera> camera)
+    explicit RecordingManipulator(vn::rptr<vn::graphics::Camera> camera)
       : vn::graphics::CameraManipulator(camera)
     {}
 
@@ -337,8 +337,10 @@ class HostedControl {
         }
 
         if (with_backend) {
-            stub_ = new StubBackend();
-            control_->engine()->setDevice(vn::intrusive_ptr<vn::graphics::RenderBackend>(stub_));
+            auto stub         = vn::make_shared<StubBackend>();
+            stub_             = stub.get();
+            const auto engine = control_->engine();
+            engine->setDevice(std::move(stub), engine);
         }
 
         window_.resize(320, 240);
@@ -394,9 +396,9 @@ class HostedControl {
  * @param engine Engine the pane's passes are registered on (the control's, in these tests).
  * @return The view, ready to present.
  */
-vn::intrusive_ptr<vn::graphics::SceneView> secondPane(vn::graphics::RenderEngine* engine)
+vn::sptr<vn::graphics::SceneView> secondPane(const vn::sptr<vn::graphics::RenderEngine>& engine)
 {
-    auto view = vn::intrusive_ptr<vn::graphics::SceneView>(new vn::graphics::SceneView());
+    auto view = vn::make_shared<vn::graphics::SceneView>();
     view->setEngine(engine);
     vn::graphics::BuiltinPipelineDesc options;
     options.camera  = view->camera();
@@ -415,9 +417,9 @@ vn::intrusive_ptr<vn::graphics::SceneView> secondPane(vn::graphics::RenderEngine
  * @param engine Engine the pane's chain will be registered on (the control's, in these tests).
  * @return The view, ready to be added to a viewer.
  */
-vn::intrusive_ptr<vn::graphics::SceneView> barePane(vn::graphics::RenderEngine* engine)
+vn::sptr<vn::graphics::SceneView> barePane(const vn::sptr<vn::graphics::RenderEngine>& engine)
 {
-    auto view = vn::intrusive_ptr<vn::graphics::SceneView>(new vn::graphics::SceneView());
+    auto view = vn::make_shared<vn::graphics::SceneView>();
     view->setEngine(engine);
     return view;
 }
@@ -449,8 +451,8 @@ TEST(RenderControlTest, TheControlsSurfacePresentsItsOwnViewByDefault)
     host.show();
     ASSERT_TRUE(pumpUntil([&] { return host.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
 
-    auto* control = host.control();
-    auto* surface = control->area();
+    auto*      control = host.control();
+    const auto surface = control->area();
     ASSERT_NE(surface, nullptr);
     ASSERT_TRUE(surface->hasPresentation());
     EXPECT_EQ(surface->presentedView(), control->view());
@@ -482,13 +484,13 @@ TEST(RenderControlTest, ADeferredViewerRefusesANonLitModeAndKeepsItsPicture)
     vn::appfw::gui::PipelineRecipe recipe; // 宿主要的是延迟画面
     recipe.path = vn::graphics::ShadingPath::Deferred;
     ASSERT_TRUE(control->setRecipe(recipe));
-    auto* pipeline = control->view()->chain();
+    const auto pipeline = control->view()->chain();
     ASSERT_NE(pipeline, nullptr);
     EXPECT_NE(pipeline->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr) << "deferred = it draws a G-buffer";
     EXPECT_EQ(control->viewerOptions().recipe.path, vn::graphics::ShadingPath::Deferred);
 
     // 非 Lit 档：延迟链表达不了它 ⇒ **拒绝**，请求、链、样式都不动（请求与画面不许各说各的）。
-    vn::intrusive_ptr<vn::graphics::PassChain> held(pipeline);
+    const auto held = pipeline;
     EXPECT_FALSE(control->setShadingMode(vn::graphics::ShadingMode::Unlit));
     EXPECT_EQ(control->view()->chain(), held.get()) << "a refusal rebuilds nothing";
     EXPECT_EQ(control->viewerOptions().style.mode, vn::graphics::ShadingMode::Lit) << "and becomes nothing";
@@ -497,10 +499,10 @@ TEST(RenderControlTest, ADeferredViewerRefusesANonLitModeAndKeepsItsPicture)
     // 换到前向后，同一档是一次声明 diff：链还是那一条，画面的意思变了。
     recipe.path = vn::graphics::ShadingPath::Forward;
     ASSERT_TRUE(control->setRecipe(recipe));
-    auto* forward = control->view()->chain();
+    const auto forward = control->view()->chain();
     ASSERT_NE(forward, nullptr);
     EXPECT_EQ(forward->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr) << "forward = no G-buffer";
-    vn::intrusive_ptr<vn::graphics::PassChain> forward_held(forward);
+    const auto forward_held = forward;
     EXPECT_TRUE(control->setShadingMode(vn::graphics::ShadingMode::Unlit));
     EXPECT_EQ(control->view()->chain(), forward_held.get()) << "a style change never builds";
     EXPECT_EQ(forward->shadingMode(), vn::graphics::ShadingMode::Unlit);
@@ -568,7 +570,7 @@ TEST(RenderControlTest, TheViewReceivesInputAndADragKeepsSteeringIt)
     auto* control = host.control();
     ASSERT_TRUE(pumpUntil([&] { return control->width() > 0 && control->height() > 0; }, 3000));
 
-    auto own = vn::intrusive_ptr<vn::graphics::SceneView>(control->view());
+    auto own = vn::sptr<vn::graphics::SceneView>(control->view());
 
     QWindow* const surface = host.surface();
     ASSERT_NE(surface, nullptr);
@@ -765,8 +767,8 @@ TEST(RenderControlTest, ReportsFailedWhenNoRenderBackendIsRegistered)
 
     // 之后后端来了（插件晚加载 / 宿主自己设）：下一次 attach 就成功，而**旧判决要一起消失** ——
     // failureReason() 只在 Failed 那一格上是答案，会话起来了还留着它，宿主会一直显示一个早就不成立的失败原因。
-    auto* late = new StubBackend();
-    host.control()->engine()->setDevice(vn::intrusive_ptr<vn::graphics::RenderBackend>(late));
+    const auto late_engine = host.control()->engine();
+    late_engine->setDevice(vn::make_shared<StubBackend>(), late_engine);
 
     ASSERT_TRUE(pumpUntil([&] { return host.control()->init(); }, 3000));
     EXPECT_EQ(host.control()->state(), RenderControl::SurfaceState::Presenting);
@@ -829,11 +831,12 @@ TEST(RenderControlTest, AFrameAskedForBeforeAnySessionDoesNotPutTheSurfaceOnScre
 TEST(RenderControlTest, AFitThatFramesNothingLeavesTheViewAlone)
 {
     HostedControl host;
-    auto*        view = host.control()->view();
+    const auto   view = host.control()->view();
     ASSERT_NE(view, nullptr);
 
-    auto* manipulator = new RecordingManipulator(view->camera());
-    view->setManipulator(vn::intrusive_ptr<vn::graphics::CameraManipulator>(manipulator));
+    const auto camera      = view->camera();
+    auto       manipulator = vn::make_shared<RecordingManipulator>(camera.get());
+    view->setManipulator(manipulator);
 
     host.control()->fitToScreen();
 
@@ -948,9 +951,9 @@ TEST(RenderControlTest, TheViewerDrawsTheAreaFromItsRequest)
     host.show();
     ASSERT_TRUE(pumpUntil([&] { return host.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
 
-    auto* control = host.control();
-    auto* viewer  = control->viewer();
-    auto* surface = control->area();
+    auto*      control = host.control();
+    auto*      viewer  = control->viewer();
+    const auto surface = control->area();
     ASSERT_NE(viewer, nullptr);
     ASSERT_NE(surface, nullptr);
     EXPECT_TRUE(viewer->isActive()) << "默认路径：这块区由查看器的视图呈现";
@@ -963,7 +966,7 @@ TEST(RenderControlTest, TheViewerDrawsTheAreaFromItsRequest)
     vn::appfw::gui::PipelineRecipe wanted;
     wanted.gizmo_overlay = true;
     ASSERT_TRUE(viewer->setRecipe(wanted));
-    auto* pipeline = control->view()->chain();
+    const auto pipeline = control->view()->chain();
     ASSERT_NE(pipeline, nullptr);
     EXPECT_NE(obj_cast<vn::graphics::AxisGizmo>(pipeline->overlayContent(vn::graphics::BuiltinPipeline::kGizmoRole)), nullptr) << "请求要的是坐标轴";
     EXPECT_EQ(obj_cast<vn::graphics::FpsOverlay>(pipeline->overlayContent(vn::graphics::BuiltinPipeline::kStatsRole)), nullptr) << "请求没有读数这一档";
@@ -986,9 +989,9 @@ TEST(RenderControlTest, AHostPassTakesTheAreaAndTheViewerStandsDown)
 {
     // 前半：声明先落、attach 后到 —— 查看器连链都不建（默认画面不许在主人的 pass 旁边再画一遍）。
     HostedControl host;
-    auto*         control = host.control();
-    auto*         surface = control->area();
-    auto*         view    = control->view();
+    auto*      control = host.control();
+    const auto surface = control->area();
+    const auto view    = control->view();
     ASSERT_NE(control->viewer(), nullptr);
 
     vn::graphics::BuiltinPipelineDesc options;
@@ -1012,7 +1015,7 @@ TEST(RenderControlTest, AHostPassTakesTheAreaAndTheViewerStandsDown)
     ASSERT_TRUE(pumpUntil([&] { return live.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
     EXPECT_TRUE(live.control()->viewer()->isActive());
 
-    auto*                   live_view = live.control()->view();
+    const auto              live_view = live.control()->view();
     vn::graphics::BuiltinPipelineDesc live_options;
     live_options.camera  = live_view->camera();
     live_options.content = live_view->scene();
@@ -1031,8 +1034,8 @@ TEST(RenderControlTest, AHostPassTakesTheAreaAndTheViewerStandsDown)
 TEST(RenderControlTest, AHostChainAdoptedBeforeTheFirstBuildIsNotTheViewers)
 {
     HostedControl host;
-    auto*         control = host.control();
-    auto*         view    = control->view();
+    auto*      control = host.control();
+    const auto view    = control->view();
     ASSERT_NE(view, nullptr);
     ASSERT_NE(control->viewer(), nullptr);
 
@@ -1065,8 +1068,8 @@ TEST(RenderControlTest, ASecondViewersTakeAreaBuildsNothingOnAnAreaAnotherViewOw
     host.show();
     ASSERT_TRUE(pumpUntil([&] { return host.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
 
-    auto* control = host.control();
-    auto* engine  = control->engine();
+    auto*      control = host.control();
+    const auto engine  = control->engine();
     ASSERT_EQ(control->area()->presentedView(), control->view());
 
     auto second = barePane(engine);
@@ -1086,22 +1089,22 @@ TEST(RenderControlTest, ReleasingTheViewTakesItOutOfTheArea)
     host.show();
     ASSERT_TRUE(pumpUntil([&] { return host.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
 
-    auto* control = host.control();
-    auto* viewer  = control->viewer();
-    auto* surface = control->area();
-    auto  view    = vn::intrusive_ptr<vn::graphics::SceneView>(control->view());
+    auto*      control = host.control();
+    auto*      viewer  = control->viewer();
+    const auto surface = control->area();
+    const auto view    = control->view();
 
     EXPECT_TRUE(viewer->isActive());
     ASSERT_TRUE(surface->hasPresentation());
     EXPECT_EQ(surface->presentedView(), view.get());
 
-    EXPECT_TRUE(viewer->release(view.get())) << "这个视图是查看器的";
+    EXPECT_TRUE(viewer->release(view)) << "这个视图是查看器的";
     EXPECT_EQ(viewer->view(), nullptr);
     EXPECT_FALSE(viewer->isActive()) << "撤掉的就是它那条声明";
     EXPECT_FALSE(surface->hasPresentation());
     EXPECT_EQ(surface->presentedView(), nullptr);
     EXPECT_NE(view->chain(), nullptr) << "链是视图的：还给宿主的是那个视图，不是它的画";
-    EXPECT_FALSE(viewer->release(view.get())) << "已经不是查看器的视图了";
+    EXPECT_FALSE(viewer->release(view)) << "已经不是查看器的视图了";
 }
 
 // 重建把整份 STYLE 重放到新链（S7 的账，现在记在 `ViewStyle` 上）：关掉的读数由 style 记着（不是靠读活着的链），所以
@@ -1118,7 +1121,7 @@ TEST(RenderControlTest, ARebuildReplaysTheWholeStyleOnTheNewChain)
     recipe.gizmo_overlay = true;
     recipe.stats_overlay = true;
     ASSERT_TRUE(control->setRecipe(recipe));
-    auto* first = control->view()->chain();
+    const auto first = control->view()->chain();
     ASSERT_NE(first, nullptr);
     ASSERT_NE(obj_cast<vn::graphics::AxisGizmo>(first->overlayContent(vn::graphics::BuiltinPipeline::kGizmoRole)), nullptr);
     ASSERT_NE(obj_cast<vn::graphics::FpsOverlay>(first->overlayContent(vn::graphics::BuiltinPipeline::kStatsRole)), nullptr);
@@ -1131,11 +1134,11 @@ TEST(RenderControlTest, ARebuildReplaysTheWholeStyleOnTheNewChain)
     EXPECT_FALSE(first->isPassEnabled(vn::graphics::BuiltinPipeline::kStatsRole));
 
     // 一次重建（recipe 变了）⇒ 整份 style 被重放：读数仍然关着，坐标轴仍然亮着。
-    vn::intrusive_ptr<vn::graphics::PassChain> held(first);
+    const auto held = first;
     recipe.samples = 1; // 任何 recipe 字段都行：这里换一条 recipe 的声明
     recipe.shadows = false;
     ASSERT_TRUE(control->setRecipe(recipe));
-    auto* rebuilt = control->view()->chain();
+    const auto rebuilt = control->view()->chain();
     ASSERT_NE(rebuilt, nullptr);
     ASSERT_NE(rebuilt, held.get()) << "recipe 变了就得重建";
     EXPECT_TRUE(rebuilt->isPassEnabled(vn::graphics::BuiltinPipeline::kGizmoRole)) << "没被动过的档照旧亮着";
@@ -1143,7 +1146,7 @@ TEST(RenderControlTest, ARebuildReplaysTheWholeStyleOnTheNewChain)
     EXPECT_EQ(control->viewerOptions().style.show_stats, false) << "记忆在 style 里，不在链上";
 
     // 同一份 recipe 再送一次是空操作。
-    vn::intrusive_ptr<vn::graphics::PassChain> rebuilt_held(rebuilt);
+    const auto rebuilt_held = rebuilt;
     ASSERT_TRUE(control->setRecipe(recipe));
     EXPECT_EQ(control->view()->chain(), rebuilt_held.get()) << "同一份 recipe 不重建";
 }
@@ -1152,10 +1155,10 @@ TEST(RenderControlTest, ARebuildReplaysTheWholeStyleOnTheNewChain)
 TEST(RenderControlTest, TheControlAsksItsDeviceForTheTargetOfTheWindowItGot)
 {
     HostedControl host;
-    auto*         control = host.control();
+    auto*      control = host.control();
     ASSERT_TRUE(pumpUntil([&] { return control->state() == RenderControl::SurfaceState::Presenting; }, 3000));
 
-    auto* surface = control->area();
+    const auto surface = control->area();
     ASSERT_NE(surface, nullptr);
     ASSERT_NE(surface->target(), nullptr) << "区持有设备为这个窗口造的那把目标";
     EXPECT_EQ(surface->target(), &host.stub()->surface_half);
@@ -1195,9 +1198,9 @@ TEST(RenderControlTest, TheViewerOptionsLayerMaskReachesTheContentPassesAndNotTh
     host.show();
     ASSERT_TRUE(pumpUntil([&] { return host.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
 
-    auto* control = host.control();
-    auto* viewer  = control->viewer();
-    auto* engine  = control->engine();
+    auto*      control = host.control();
+    auto*      viewer  = control->viewer();
+    const auto engine  = control->engine();
     ASSERT_NE(viewer, nullptr);
     ASSERT_NE(engine, nullptr);
     EXPECT_EQ(viewer->viewerOptions().recipe.layer_mask, vn::graphics::kAllLayers) << "默认不选层：一切照旧";

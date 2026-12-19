@@ -1327,7 +1327,7 @@ class ScopedFlag {
  */
 struct LoadedPlugin {
     String                name;
-    raw_ptr<Plugin>       plugin;
+    rptr<Plugin>       plugin;
     std::filesystem::path path;    ///< Library file the plugin was loaded from.
     PluginScope           scope;   ///< Location class the library came from.
     PluginDomain          domain;  ///< Discovery root the library came from.
@@ -1528,7 +1528,7 @@ bool PluginManager::isPluginAbiCompatible(const PluginAbi& abi) noexcept
     return abi.abi_version == VN_APPFW_PLUGIN_ABI_VERSION;
 }
 
-raw_ptr<Plugin> PluginManager::load(const String& name_or_path)
+rptr<Plugin> PluginManager::load(const String& name_or_path)
 {
     // A path names a file and is taken as given. A name is answered by discovery - the sources and precedence a load
     // pass applies (this product's root before the shared one, the application's own roots before any registration) -
@@ -1620,7 +1620,7 @@ raw_ptr<Plugin> PluginManager::load(const String& name_or_path)
     LoadedPlugin loaded{
         info->name, nullptr, path, location.scope, location.domain, location.product_id, queried.framework_version, std::move(catalog)
     };
-    raw_ptr<Plugin> plugin = nullptr;
+    rptr<Plugin> plugin = nullptr;
     try {
         // A plugin whose construction throws is a failed load, not an exception escaping load(): the catalog goes away
         // with the entry, and the caller sees the same nullptr an unusable library produces.
@@ -2479,7 +2479,7 @@ std::vector<String> PluginManager::unloadOrder(const std::vector<PluginEntry>& e
     return order;
 }
 
-raw_ptr<Plugin> PluginManager::plugin(const String& name) const
+rptr<Plugin> PluginManager::plugin(const String& name) const
 {
     for (const auto& lp : d->plugins) {
         if (lp.name == name) {
@@ -3165,9 +3165,9 @@ std::vector<String> PluginManager::loadedNames() const
     return result;
 }
 
-std::vector<raw_ptr<Plugin>> PluginManager::loadedPlugins() const
+std::vector<rptr<Plugin>> PluginManager::loadedPlugins() const
 {
-    std::vector<raw_ptr<Plugin>> result;
+    std::vector<rptr<Plugin>> result;
     result.reserve(d->plugins.size());
     for (const auto& lp : d->plugins) {
         result.push_back(lp.plugin);
@@ -3181,10 +3181,10 @@ std::vector<CommandInfo> PluginManager::commandInfosForPlugin(const String& name
     return instance ? instance->commandInfos() : std::vector<CommandInfo>{};
 }
 
-std::vector<raw_ptr<const ConfigItem>> PluginManager::configItemsForPlugin(const String& name) const
+std::vector<rptr<const ConfigItem>> PluginManager::configItemsForPlugin(const String& name) const
 {
     auto* instance = plugin(name);
-    return instance ? instance->configItems() : std::vector<raw_ptr<const ConfigItem>>{};
+    return instance ? instance->configItems() : std::vector<rptr<const ConfigItem>>{};
 }
 
 VN_APPFW_NS_END

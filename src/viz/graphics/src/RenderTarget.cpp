@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/RenderTarget.hpp>
+#include <vine/graphics/RenderTarget.hpp>
 
 #include <vine/graphics/Light.hpp>
 
@@ -48,17 +48,17 @@ const std::optional<Mat4d>& RenderTarget::producerViewProjection() const noexcep
     return producer_view_projection_;
 }
 
-void RenderTarget::setShadowOf(intrusive_ptr<const Light> light)
+void RenderTarget::setShadowOf(sptr<const Light> light)
 {
     shadow_of_ = light;
 }
 
-raw_ptr<const Light> RenderTarget::shadowOf() const
+rptr<const Light> RenderTarget::shadowOf() const
 {
     return shadow_of_.get();
 }
 
-raw_ptr<RenderTarget> RenderTarget::depthSource() const
+rptr<RenderTarget> RenderTarget::depthSource() const
 {
     return depth_view_.target();
 }

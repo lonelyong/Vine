@@ -56,7 +56,7 @@ ShaderProgramDescriptionPtr ShaderProgram::description() const
     // detail::DescriptionCache); a stage edit is still the owning thread's act (graphics-threading.md C22).
     return description_.get(
         [this] { return revision_; },
-        [this](const std::uint64_t revision) { return new ShaderProgramDescription(id_, revision, name_, stages_); });
+        [this](const std::uint64_t revision) { return vn::make_shared<ShaderProgramDescription>(id_, revision, name_, stages_); });
 }
 
 ShaderProgramDescriptionPtr ShaderProgram::cachedDescription() const noexcept

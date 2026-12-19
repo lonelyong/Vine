@@ -51,7 +51,7 @@
 #      factories `window()` / `explicitTarget()` / `transient()` and read-only accessors). The frozen set reaches it
 #      through `RenderDevice.hpp` -> `RenderPass.hpp` -> `PassDesc.hpp` -> `Target.hpp`, so the hash moved although NO
 #      LAYOUT DID: the offsets and the size are the ones revision 12 read, and no backend reads a `Target` at all (a
-#      backend is handed `PassDraw::target`, a `raw_ptr<RenderTarget>`). The gate freezes declarations, not byte
+#      backend is handed `PassDraw::target`, a `rptr<RenderTarget>`). The gate freezes declarations, not byte
 #      offsets - a module that named `target.kind` would no longer compile - so the number moves with it.
 13 21b1fa234e613655f47ad673daf5626febd1c140b870b6916021adc5bf11c428
 # 14 - `PassDesc` states the state it imposes on its content as ONE value (`PassRenderState state`, the type the frame
@@ -86,7 +86,7 @@
 20 a4e3346ae40aff4e3d081ff4a7bcbf999efb4a34836a3650c5277a163850defb
 #      Every public graphics enum states std::uint8_t, so the value layouts that store one shrink.
 21 cead61866b0f87dd0d4fd0f2b7304b012fa7b1b963d435444efe05ba3dd73c9d
-#      Borrowed graphics object references are spelled raw_ptr<T> in the public signatures; no layout moved.
+#      Borrowed graphics object references are spelled rptr<T> in the public signatures; no layout moved.
 22 0eb6e26e22eb0f5a5df9360cd941a3ecb6319614752ce233319be7428b22c95e
 #      screenRay, pickAt and the virtual subtreeBounds answer one optional value; the subtreeBounds slot moved.
 23 07dd4c67e0fbc6fd6a1ab6379aaa612789dcfde16c47d3656fd1961cf56763a3
@@ -108,3 +108,7 @@
 # 31 - RefCounted is the single monitor-header mixin; every RefCounted-derived type moves layout and
 #      gains weakRef(), and the five watched types move from WeakRefCounted to RefCounted.
 31 3681e7055def47519b9fc287d62357024ffb72907740595455fe9d7aa529d970
+# 32 - the factory control-block handles (sptr/wptr) replace intrusive_ptr/weak_intrusive_ptr and the
+#      RefCounted base is deleted; self-keep takes the caller's handle; raw_ptr is renamed rptr.
+#      Layouts and signatures moved.
+32 74566acb40e4f55f06ea244fffac09d2fd27094d3898622eda6fa7ad9373dc8e

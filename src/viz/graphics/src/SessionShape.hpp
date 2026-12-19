@@ -11,8 +11,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/graphics/Diagnostics.hpp>
 #include <vine/graphics/FrameTable.hpp>
@@ -79,7 +78,7 @@ class SessionShape {
      *   through `frameTable`'s answer. A session-level cell here would be written by two threads at two moments.
      */
     struct Slot {
-        intrusive_ptr<RenderPass> pass;
+        sptr<RenderPass> pass;
         int                       order = 0;
         /// The object that registered this pass and takes it back when it dies (null = registered without an owner,
         /// e.g. straight on the engine). Opaque on purpose: the engine never calls into it, only compares it.
@@ -90,7 +89,7 @@ class SessionShape {
         /// The role that owner gave this pass (empty = anonymous).
         String role;
         /// The transient the compile allocated for this pass (null when it declares none).
-        intrusive_ptr<RenderTarget> transient;
+        sptr<RenderTarget> transient;
     };
 
   public:
@@ -116,13 +115,13 @@ class SessionShape {
     [[nodiscard]] std::size_t passCount() const noexcept;
 
     /** @brief Finds the registered pass whose name is @p name (the first row with that name). */
-    [[nodiscard]] raw_ptr<RenderPass> pass(const String& name) const;
+    [[nodiscard]] sptr<RenderPass> pass(const String& name) const;
 
-    /** @brief Finds the pass @p owner stated under @p name (null owner: any row, as pass(name)). */
-    [[nodiscard]] raw_ptr<RenderPass> passFor(const String& name, const void* owner) const;
+    /** @brief Finds the pass @p owner stated under @p name (empty owner: any row, as pass(name)). */
+    [[nodiscard]] sptr<RenderPass> passFor(const String& name, const void* owner) const;
 
     /** @brief Gets the order a registered pass runs at, or nullopt when no such pass is registered. */
-    [[nodiscard]] std::optional<int> passOrder(raw_ptr<RenderPass> pass) const;
+    [[nodiscard]] std::optional<int> passOrder(const sptr<RenderPass>& pass) const;
 
     /** @brief Answers the session shape this table runs, as a value (the inverse of applyPlan). */
     [[nodiscard]] Plan plan() const;
@@ -165,10 +164,10 @@ class SessionShape {
     [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device);
 
     /** @brief Rebinds which scene a registered pass renders (the declaration's one storage). */
-    bool bindPassContent(raw_ptr<RenderPass> pass, intrusive_ptr<Scene> content);
+    bool bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content);
 
     /** @brief Gets the content scene a registered pass renders, or null. */
-    [[nodiscard]] raw_ptr<Scene> contentOf(raw_ptr<RenderPass> pass) const;
+    [[nodiscard]] rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
 
     /**
      * @brief Removes every pass whose slot is owned by @p owner (each one as removePass).
@@ -221,7 +220,7 @@ class SessionShape {
     void applyDeferredTakeBacks(RenderBackend* device);
 
     /** @brief Gets the first enabled pass that names a render target, or null (the engine's capability check). */
-    [[nodiscard]] raw_ptr<const RenderPass> firstEnabledPassWithATarget() const noexcept;
+    [[nodiscard]] rptr<const RenderPass> firstEnabledPassWithATarget() const noexcept;
 
     /**
      * @brief Compiles this frame's declarations into @p frame (the ONE place a frame is decided).
@@ -253,8 +252,8 @@ class SessionShape {
 
     /** @brief One row of the compiled frame: what a pass will do, decided before the frame runs. */
     struct PlanRow {
-        raw_ptr<RenderPass> pass{ nullptr };
-        raw_ptr<Scene>      content{ nullptr };
+        rptr<RenderPass> pass{ nullptr };
+        rptr<Scene>      content{ nullptr };
         int                 order{ 0 };
         /// The declared inputs, resolved for this frame: one entry per declaration, in declaration order,
         /// Kind::None where nothing produced it (exactly what the pass and the backend are handed).
@@ -268,7 +267,7 @@ class SessionShape {
 
     /** @brief One pass whose rectangle and camera disagreed, and whether that episode was said. */
     struct ShapeMismatchEpisode {
-        raw_ptr<const RenderPass> pass = nullptr;
+        rptr<const RenderPass> pass = nullptr;
         ReportOnce                reported;
     };
 
@@ -304,22 +303,22 @@ class SessionShape {
     void resolveTransientTarget(Slot& slot, CompileContext& context);
 
     /** @brief Resolves one pass' declared inputs into @p out, for this frame. */
-    void resolveRowInputs(raw_ptr<RenderPass> pass, std::vector<ImageSource>& out);
+    void resolveRowInputs(rptr<RenderPass> pass, std::vector<ImageSource>& out);
 
     /** @brief Publishes a pass' output name for the rest of this frame. */
-    void publishRowOutput(raw_ptr<RenderPass> pass);
+    void publishRowOutput(rptr<RenderPass> pass);
 
     /** @brief Resolves one declared input image: the target it addresses, or null when nothing produced it. */
-    raw_ptr<RenderTarget> resolveDeclaredImage(raw_ptr<RenderPass> pass, const ImageRef& image);
+    rptr<RenderTarget> resolveDeclaredImage(rptr<RenderPass> pass, const ImageRef& image);
 
     /** @brief Resolves one declared input target, or null when nothing produced it this frame. */
-    raw_ptr<RenderTarget> resolveDeclaredTarget(raw_ptr<RenderPass> pass, raw_ptr<RenderTarget> target);
+    rptr<RenderTarget> resolveDeclaredTarget(rptr<RenderPass> pass, rptr<RenderTarget> target);
 
     /** @brief Reports a declared input nothing produced this frame (once per episode). */
-    void reportUnproducedInput(raw_ptr<RenderPass> pass, const OutputIdentity& identity, const String& what);
+    void reportUnproducedInput(rptr<RenderPass> pass, const OutputIdentity& identity, const String& what);
 
     /** @brief Whether the structural check already spoke about this declared input. */
-    [[nodiscard]] bool unusableInputReported(raw_ptr<const RenderPass> pass, const OutputIdentity& identity) const noexcept;
+    [[nodiscard]] bool unusableInputReported(rptr<const RenderPass> pass, const OutputIdentity& identity) const noexcept;
 
     /** @brief Reports the problems the compile found, once per episode, then remembers them. */
     void reportPlanProblems();
@@ -328,16 +327,16 @@ class SessionShape {
     void noteProblem(const vn::graphics::RenderDiagnostic& diagnostic);
 
     /** @brief Inserts a slot in the pass list, keeping it ascending by order. */
-    intrusive_ptr<RenderPass> insertSlot(Slot slot);
+    sptr<RenderPass> insertSlot(Slot slot);
 
     /** @brief Turns a declaration into its execution node, adjudicating the depth edge first. */
-    [[nodiscard]] intrusive_ptr<RenderPass> makePassNode(const PassDesc& desc);
+    [[nodiscard]] sptr<RenderPass> makePassNode(const PassDesc& desc);
 
     /** @brief Applies a plan that has already been validated (update, add, remove, re-order). */
     void applyPlanRows(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device);
 
     /** @brief Drops one registered pass and releases what the backend retained for it. */
-    void removePass(raw_ptr<RenderPass> pass, RenderBackend* device);
+    void removePass(const sptr<RenderPass>& pass, RenderBackend* device);
 
     /** @brief Removes every row @p owner registered before ticket @p before (the one walk both take-back forms use). */
     void removeOwnedRows(const void* owner, std::uint64_t before, RenderBackend* device);
@@ -376,14 +375,14 @@ class SessionShape {
     std::vector<CompileProblem> plan_problems_;
     std::vector<CompileProblem> previous_problems_;
     /// The declared inputs the structural check spoke about in THIS compile (see unusableInputReported).
-    std::set<std::pair<raw_ptr<const RenderPass>, OutputIdentity>> unusable_inputs_this_frame_;
+    std::set<std::pair<rptr<const RenderPass>, OutputIdentity>> unusable_inputs_this_frame_;
     /// The passes whose picture shape was reported, and this compile's rebuild of that list (the episode rule).
     std::vector<ShapeMismatchEpisode> shape_mismatches_this_frame_;
     std::vector<ShapeMismatchEpisode> shape_mismatches_last_frame_;
     /// "A pass names a layered depth view" is one condition, not a per-pass event (see PassDesc::depth_view).
     ReportOnce layered_depth_reported_{};
     /// The depth-view conflicts already said, keyed by (target, the image it was refused).
-    std::set<std::pair<raw_ptr<RenderTarget>, raw_ptr<RenderTarget>>> depth_view_conflicts_{};
+    std::set<std::pair<rptr<RenderTarget>, rptr<RenderTarget>>> depth_view_conflicts_{};
 };
 
 } // namespace detail

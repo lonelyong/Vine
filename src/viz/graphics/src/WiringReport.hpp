@@ -4,7 +4,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/graphics/graphics_global.hpp>
 
@@ -28,10 +28,10 @@ namespace detail
  *   different image from its first colour attachment.
  */
 struct OutputIdentity {
-    raw_ptr<const RenderTarget> target{ nullptr };   // set once the image is bound
+    rptr<const RenderTarget> target{ nullptr };   // set once the image is bound
     int                         attachment = 0;      // colour index; kWholeTarget = the whole target
     bool                        depth      = false;  // a depth attachment is NOT attachment 0
-    raw_ptr<const ImageRef>     declared{ nullptr }; // identity while unbound
+    rptr<const ImageRef>     declared{ nullptr }; // identity while unbound
 
     /// @brief The coarse form: a whole target, as a bundle declaration names it.
     static constexpr int kWholeTarget = -1;
@@ -46,17 +46,17 @@ struct OutputIdentity {
 
 /** @brief What one pass declared about one image or target, as the wiring checks compare it. */
 struct Declaration {
-    raw_ptr<const ImageRef>     image{ nullptr };
-    raw_ptr<const RenderTarget> target{ nullptr };
-    raw_ptr<const RenderPass>   pass{ nullptr };
+    rptr<const ImageRef>     image{ nullptr };
+    rptr<const RenderTarget> target{ nullptr };
+    rptr<const RenderPass>   pass{ nullptr };
     std::size_t                 index{ 0 };
     OutputIdentity              identity{};
 };
 
 /** @brief A declared image nobody bound to a target, and who declared it. */
 struct UnboundDeclaration {
-    raw_ptr<const ImageRef>   image{ nullptr };
-    raw_ptr<const RenderPass> pass{ nullptr };
+    rptr<const ImageRef>   image{ nullptr };
+    rptr<const RenderPass> pass{ nullptr };
     bool                      as_output{ false };
 };
 
@@ -93,7 +93,7 @@ struct WiringReport {
     /**
      * @brief Finds who fills @p target, or null.
      */
-    [[nodiscard]] const Declaration* findFilled(raw_ptr<const RenderTarget> target) const noexcept;
+    [[nodiscard]] const Declaration* findFilled(rptr<const RenderTarget> target) const noexcept;
 
     /**
      * @brief Records @p declaration as a filler, unless the target already has one.
@@ -118,18 +118,18 @@ struct WiringReport {
     /**
      * @brief Records that @p pass declared @p image without binding it to a target, once per image.
      */
-    void noteUnbound(raw_ptr<const ImageRef> image, raw_ptr<const RenderPass> pass, bool as_output);
+    void noteUnbound(rptr<const ImageRef> image, rptr<const RenderPass> pass, bool as_output);
 };
 
 /**
  * @brief Names a target in a wiring message: null reads as `(no target)`, an unnamed one as `(unnamed target)`.
  */
-[[nodiscard]] String targetName(raw_ptr<const RenderTarget> target);
+[[nodiscard]] String targetName(rptr<const RenderTarget> target);
 
 /**
  * @brief Names what a pass draws into for a promise message: null is the window, a wire of its own.
  */
-[[nodiscard]] String drawnIntoName(raw_ptr<const RenderPass> pass);
+[[nodiscard]] String drawnIntoName(rptr<const RenderPass> pass);
 
 /**
  * @brief Names a claimed image for a collision message ("the images of target 'x'", "the depth of target 'x'", ...).

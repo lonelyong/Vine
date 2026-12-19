@@ -5,11 +5,11 @@
 #include <sstream>
 #include <string>
 
+#include <vine/Ptr.hpp>
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
 #include <vine/brepio/BrepLoader.hpp>
 #include <vine/models/BrepShape.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/IoError.hpp>
 
 #if defined(VN_BREPIO_HAS_OCCT)
@@ -110,7 +110,7 @@ TEST(BrepIoTest, ExportWithoutAShapeIsInvalidData)
     std::ostringstream out;
     EXPECT_EQ(exporter.exportAs(shape, BrepFormat::Step, out), IoError::InvalidData);
 
-    auto source = exporter.createSource(vn::intrusive_ptr<const vn::models::BrepShape>{}, BrepFormat::Step);
+    auto source = exporter.createSource(vn::sptr<const vn::models::BrepShape>{}, BrepFormat::Step);
     ASSERT_NE(source, nullptr) << "the source contract is never-null; the refusal travels in error()";
     EXPECT_EQ(source->size(), 0u);
     EXPECT_EQ(source->error(), IoError::InvalidData);
@@ -122,7 +122,7 @@ TEST(BrepIoTest, AnEmptyShapeIsNotValid)
     EXPECT_EQ(shape.shape(), nullptr);
     EXPECT_FALSE(shape.isValid());
 
-    auto owned = vn::make_intrusive<vn::models::BrepShape>();
+    auto owned = vn::make_shared<vn::models::BrepShape>();
     owned->setShape({}); // clearing is allowed and leaves it invalid
     EXPECT_FALSE(owned->isValid());
 }
@@ -131,7 +131,7 @@ TEST(BrepIoTest, AnEmptyShapeIsNotValid)
 TEST(BrepIoTest, ExportsABoxAndReadsItBack)
 {
     // A real solid through every declared format: writer, reader, and the fingerprint cache that links them.
-    auto solid = vn::make_intrusive<vn::models::BrepShape>();
+    auto solid = vn::make_shared<vn::models::BrepShape>();
     solid->setShape(std::make_shared<const TopoDS_Shape>(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()));
     ASSERT_TRUE(solid->isValid());
 

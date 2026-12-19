@@ -1,10 +1,9 @@
-﻿#pragma once
+#pragma once
 
+#include <vine/Ptr.hpp>
 #include <vine/robotics/robot_core_global.hpp>
 
-#include <vine/RefCounted.hpp>
 #include <vine/models/Shape.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 VN_ROBOTICS_PROXIMITY_NS_BEGIN
 
@@ -16,10 +15,9 @@ VN_ROBOTICS_PROXIMITY_NS_BEGIN
  * shared by many CollisionObject instances. The concrete backend decides how
  * a Shape is converted; this base only defines the contract.
  *
- * @note Reference counted through vn::RefCounted; owned by
- *       intrusive_ptr<CollisionGeometry>.
+ * @note Shared through vn::sptr; owned by sptr<CollisionGeometry>.
  */
-class CollisionGeometry : public vn::RefCounted<CollisionGeometry> {
+class CollisionGeometry {
   protected:
     /**
      * @brief Constructs an empty collision geometry.
@@ -38,7 +36,7 @@ class CollisionGeometry : public vn::RefCounted<CollisionGeometry> {
      * @param shape The source geometry shape.
      * @return true when the shape was accepted, false otherwise.
      */
-    virtual bool buildFromShape(const vn::intrusive_ptr<const vn::models::Shape>& shape) = 0;
+    virtual bool buildFromShape(const vn::sptr<const vn::models::Shape>& shape) = 0;
 
     /**
      * @brief Checks whether the geometry holds valid, queryable data.

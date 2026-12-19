@@ -73,7 +73,7 @@ TEST(ShaderAbiTest, GeometryAttachesCanonicalChannelsWhereTheAbiSays)
     // a canonical channel AT the ABI's location, which is what this pins. A setter with a literal in
     // it fails the moment the ABI moves that role — and it fails HERE rather than as a geometry that
     // silently loses its normals in a backend.
-    auto geometry = GeometryPtr(new Geometry());
+    auto geometry = vn::make_shared<Geometry>();
     geometry->setPositions(packAttribute(std::vector<vn::math::Vec3f>{
       { 0.0f, 0.0f, 0.0f }
     }));

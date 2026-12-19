@@ -1,10 +1,8 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "AxesMarker.hpp"
 #include "FrameUpdate.hpp"
@@ -38,13 +36,13 @@ inline constexpr int kAxisGizmoBoxSize = 128;
  *
  * Example:
  * \code
- * auto gizmo = make_intrusive<AxisGizmo>();
+ * auto gizmo = vn::make_shared<AxisGizmo>();
  * gizmo->setSourceCamera(view->camera());          // the camera it mirrors
  * PassDesc hud;
  * hud.name            = u8"axis_gizmo";
  * hud.stage           = PassStage::Overlay;         // a HUD pass declared like any other
- * hud.camera          = intrusive_ptr<Camera>(gizmo->camera());
- * hud.content         = intrusive_ptr<Scene>(gizmo->content());
+ * hud.camera          = gizmo->camera();
+ * hud.content         = gizmo->content();
  * hud.viewport        = gizmo->boxViewport();
  * hud.attachments     = AttachmentPolicy::depthOnly(); // the picture it is drawn over stays; the box' depth is the marker's own
  * hud.state.depth     = DepthPolicy::TestAndWrite;     // so the arrows occlude each other like solids
@@ -52,7 +50,7 @@ inline constexpr int kAxisGizmoBoxSize = 128;
  * (void)chain->apply();                              // ...and one commit states every row of the chain
  * \endcode
  */
-class VN_GRAPHICS_API AxisGizmo : public Object, public RefCounted<AxisGizmo>, public FrameUpdate {
+class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
     VN_OBJECT_META_DECL;
 
   public:
@@ -127,24 +125,24 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public RefCounted<AxisGizmo>, p
      */
     void setPixelRatio(double ratio);
 
-    /** @brief Sets the camera the gizmo mirrors (non-owning).
+    /** @brief Sets the camera the gizmo mirrors (non-owning, through a weak handle).
      *
      * @details
      * - Usually the camera of the SceneView presenting the main content (e.g. view->camera()). The
-     *   gizmo follows @p camera's orientation each time it executes; pass nullptr to stop following.
+     *   gizmo follows @p camera's orientation each time it executes; pass an empty handle to stop following.
      *
-     * @param camera Source camera, or null to disable mirroring.
+     * @param camera Source camera, or an empty handle to disable mirroring.
      */
-    void setSourceCamera(raw_ptr<Camera> camera);
+    void setSourceCamera(const sptr<Camera>& camera);
 
-    /** @brief Gets the camera the gizmo mirrors, or nullptr when unset. */
-    raw_ptr<Camera> sourceCamera() const;
+    /** @brief Gets the camera the gizmo mirrors, or an empty handle when unset. */
+    sptr<Camera> sourceCamera() const;
 
-    /** @brief Gets the content scene drawn by the gizmo. */
-    raw_ptr<Scene> content() const;
+    /** @brief Gets the content scene drawn by the gizmo (shares ownership with the gizmo). */
+    sptr<Scene> content() const;
 
-    /** @brief Gets the camera that frames the arrows (the one a declaration states as its camera). */
-    raw_ptr<Camera> camera() const;
+    /** @brief Gets the camera that frames the arrows (the one a declaration states as its camera; shared with the gizmo). */
+    sptr<Camera> camera() const;
 
     /** @brief Gets the device-pixel rectangle the marker is drawn into (the viewport a declaration states).
      *
@@ -203,16 +201,16 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public RefCounted<AxisGizmo>, p
     void rebuild();
 
     /// Owned framing camera (the one a declaration states; the gizmo keeps it alive).
-    intrusive_ptr<Camera> camera_;
+    sptr<Camera> camera_;
     /// Content scene holding the marker (owned).
-    intrusive_ptr<Scene> content_;
+    sptr<Scene> content_;
     /// The box the marker is drawn into, in device pixels (see boxViewport).
     Viewport box_{};
-    /// Source camera followed each frame (non-owning).
-    raw_ptr<Camera> source_camera_ = nullptr;
+    /// Source camera followed each frame (weak; the view or host owns it).
+    wptr<Camera> source_camera_;
     /// The light rig the marker is shaded by; both are added to the content scene (see rebuild).
-    intrusive_ptr<Light> ambient_;
-    intrusive_ptr<Light> key_light_;
+    sptr<Light> ambient_;
+    sptr<Light> key_light_;
     /// How the marker looks; the content is rebuilt when it changes (see setStyle).
     AxesStyle style_{};
     double    pixel_ratio_ = 1.0;
@@ -224,6 +222,6 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public RefCounted<AxisGizmo>, p
     int             area_y_        = 0;
 };
 
-using AxisGizmoPtr = intrusive_ptr<AxisGizmo>;
+using AxisGizmoPtr = sptr<AxisGizmo>;
 
 VN_GRAPHICS_NS_END

@@ -7,9 +7,7 @@
 
 #include <vine/Colorf.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "DepthPolicy.hpp"
 #include "DepthRange.hpp"
@@ -31,7 +29,7 @@ class RenderTarget;
 class Scene;
 class ShaderProgram;
 
-using ShaderProgramPtr = intrusive_ptr<ShaderProgram>;
+using ShaderProgramPtr = sptr<ShaderProgram>;
 
 namespace detail
 {
@@ -61,7 +59,7 @@ struct PassNode;
  *   policy), NOT a Vulkan render pass. Several passes targeting one framebuffer are recorded into one backend render
  *   pass; the backend owns that distinction.
  */
-class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<RenderPass> {
+class VN_GRAPHICS_API RenderPass final : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -115,7 +113,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      *
      * @return The scene (null announces nothing).
      */
-    [[nodiscard]] raw_ptr<Scene> content() const noexcept
+    [[nodiscard]] rptr<Scene> content() const noexcept
     {
         return desc_.content.get();
     }
@@ -129,7 +127,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      *
      * @return The target, or null for the window / the frame's own presented image.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> renderTarget() const noexcept
+    [[nodiscard]] rptr<RenderTarget> renderTarget() const noexcept
     {
         return resolved_target_ != nullptr ? resolved_target_.get() : desc_.target.target();
     }
@@ -159,7 +157,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      *
      * @return The camera (null issues no draw).
      */
-    [[nodiscard]] raw_ptr<Camera> camera() const noexcept
+    [[nodiscard]] rptr<Camera> camera() const noexcept
     {
         return desc_.camera.get();
     }
@@ -301,7 +299,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      *
      * @return The declared output image, or null when none was declared.
      */
-    [[nodiscard]] raw_ptr<ImageRef> output() const noexcept
+    [[nodiscard]] rptr<ImageRef> output() const noexcept
     {
         return desc_.output.image();
     }
@@ -311,7 +309,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      *
      * @return The target the pass draws into when the whole-target claim is stated, or null.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> outputTarget() const noexcept
+    [[nodiscard]] rptr<RenderTarget> outputTarget() const noexcept
     {
         return desc_.output.kind() == Output::Kind::WholeTarget ? renderTarget() : nullptr;
     }
@@ -356,7 +354,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      *
      * @return The source target (borrowed), or null when the pass has none / is not full-screen.
      */
-    [[nodiscard]] raw_ptr<RenderTarget> sourceTarget() const noexcept
+    [[nodiscard]] rptr<RenderTarget> sourceTarget() const noexcept
     {
         return source_;
     }
@@ -371,7 +369,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      *
      * @return The program (borrowed), or null for the kind's default (per-geometry programs / no draw).
      */
-    [[nodiscard]] raw_ptr<ShaderProgram> program() const noexcept
+    [[nodiscard]] rptr<ShaderProgram> program() const noexcept
     {
         return desc_.program.get();
     }
@@ -453,7 +451,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      * @param out   Receives the description; untouched when this returns false.
      * @return true when this pass issues anything at all this frame.
      */
-    bool describe(raw_ptr<Scene> scene, PassDraw& out);
+    bool describe(rptr<Scene> scene, PassDraw& out);
 
     /**
      * @brief Executes this pass on its own: describes it, then hands the backend the one-pass frame that says so.
@@ -470,7 +468,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      * @param backend    Device to render with (null does nothing).
      * @param present_to Target the pass' default framebuffer resolves to, or nullptr for off-screen work.
      */
-    void execute(raw_ptr<Scene> scene, raw_ptr<RenderBackend> backend, raw_ptr<PresentTarget> present_to = nullptr);
+    void execute(rptr<Scene> scene, rptr<RenderBackend> backend, rptr<PresentTarget> present_to = nullptr);
 
   private:
     /**
@@ -524,7 +522,7 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
      *
      * @param target The target a transient declaration resolved to, or null to drop the resolution.
      */
-    void resolveTarget(intrusive_ptr<RenderTarget> target) noexcept
+    void resolveTarget(sptr<RenderTarget> target) noexcept
     {
         resolved_target_ = std::move(target);
     }
@@ -553,14 +551,14 @@ class VN_GRAPHICS_API RenderPass final : public Object, public RefCounted<Render
     ///
     /// EXECUTION STATE beside the declaration: set by the frame compile (see resolveTarget), cleared when the
     /// declaration changes, so renderTarget() answers the effect while declaration().target keeps the request.
-    intrusive_ptr<RenderTarget> resolved_target_{};
+    sptr<RenderTarget> resolved_target_{};
 
     /// The produced source a full-screen pass samples this frame (see resolveInputTextures), or null for a Scene
     /// pass / an unresolved input. EXECUTION STATE beside the declaration: cleared when the declaration changes.
-    raw_ptr<RenderTarget> source_ = nullptr;
+    rptr<RenderTarget> source_ = nullptr;
 };
 
-using RenderPassPtr = intrusive_ptr<RenderPass>;
+using RenderPassPtr = sptr<RenderPass>;
 
 namespace detail
 {
@@ -591,7 +589,7 @@ struct VN_GRAPHICS_API PassNode {
      * @param pass   Pass whose transient was resolved.
      * @param target The resolved target, or null to drop the resolution.
      */
-    static void resolveTarget(RenderPass& pass, intrusive_ptr<RenderTarget> target) noexcept;
+    static void resolveTarget(RenderPass& pass, sptr<RenderTarget> target) noexcept;
 
     /**
      * @brief States the device-pixel surface size a window pass draws into.

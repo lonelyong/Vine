@@ -17,7 +17,6 @@
 #include <volk.h>
 
 #include <vine/Buffer.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
@@ -34,6 +33,7 @@
 #include <vine/graphics/RetirementQueue.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
 #include <vine/graphics/StateResolution.hpp>
+#include <vine/Ptr.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -110,7 +110,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      * program is a whole full-screen program and no content program at all.
      */
     struct ProgramEntry {
-        vn::weak_intrusive_ptr<const vn::graphics::ShaderProgramDescription> source;
+        vn::wptr<const vn::graphics::ShaderProgramDescription> source;
         VkShaderModule                                    vertex{ VK_NULL_HANDLE };
         VkShaderModule                                    fragment{ VK_NULL_HANDLE };
         std::string                                       vertex_entry{ "main" };
@@ -168,7 +168,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      *   the weak handle first (`C8`), so a row whose buffer ended is never served - even when a later `Buffer` is
      *   allocated at the same address. A LIVE weak handle still proves the address belongs to that very object,
      *   because a live object cannot share its address with another one.
-     * - THE HOLD IS TYPED ON PURPOSE (`G4`). `RefCounted<Derived>` is CRTP and has no common base, so the honest
+     * - THE HOLD IS TYPED ON PURPOSE (`G4`). `sptr<Derived>` is per-type and has no common base, so the honest
      *   spelling of "a weak handle of one of the two buffer kinds" is a variant of the two typed weak handles - not a
      *   type-erased pointer that would have to be cast back at every use.
      * - A REFUSED UPLOAD IS REMEMBERED (@ref failed), keyed by the revision it failed at: a broken upload costs one
@@ -178,7 +178,7 @@ class VN_BACKEND_VK_API ContentCaches final {
         /// The buffer the bytes came from, as a WEAK HANDLE: the entry names it and never keeps it alive (see the type's
         /// note). A hold here would answer "the buffer is alive" for as long as the entry exists, so the entry
         /// could never learn that the host dropped it.
-        std::variant<vn::weak_intrusive_ptr<const vn::Buffer<float>>, vn::weak_intrusive_ptr<const vn::Buffer<std::uint32_t>>> source;
+        std::variant<vn::wptr<const vn::Buffer<float>>, vn::wptr<const vn::Buffer<std::uint32_t>>> source;
         /// The address the bytes came from, captured live at creation (kept for key/drop lookups after death).
         const void*   source_address{ nullptr };
         VkBuffer      buffer{ VK_NULL_HANDLE };
@@ -259,7 +259,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      *   frame that named it has ended - the same discipline `releaseStreams` follows for the announced release.
      */
     struct GeometryEntry {
-        vn::weak_intrusive_ptr<const vn::graphics::GeometryDescription> source;
+        vn::wptr<const vn::graphics::GeometryDescription> source;
         std::vector<ChannelBinding>                  streams;
         std::vector<IndexBinding>                    indices;
         std::uint32_t                                vertex_count{ 0 };
@@ -717,7 +717,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @param description The geometry's shape as the frame named it (the same value a released `Geometry` answers).
      * @return Entries dropped: 1 when a cache entry left, 0 when nothing was resident (already released).
      */
-    std::size_t releaseGeometry(const vn::graphics::GeometryDescription* description);
+    std::size_t releaseGeometry(const vn::graphics::GeometryDescriptionPtr& description);
 
     /**
      * @brief Drops @p description's compiled modules and every pipeline built from them.
@@ -725,7 +725,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @param description The program's text as the frame named it.
      * @return Entries dropped: the program plus the pipelines keyed by it (0 when nothing was resident).
      */
-    std::size_t releaseProgram(const vn::graphics::ShaderProgramDescription* description);
+    std::size_t releaseProgram(const vn::graphics::ShaderProgramDescriptionPtr& description);
 
     /**
      * @brief Drops every upload of @p buffer (its identity, not its bytes) that the cache still holds.
@@ -768,7 +768,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @param builds   This frame's book: every image entry served here is BORROWED for the frame's life.
      * @param tally    Receives the barriers the uploads recorded (see `RecordingTally`), or null.
      */
-    void resolveTextures(const vn::graphics::MaterialDescription* material,
+    void resolveTextures(const vn::graphics::MaterialDescriptionPtr& material,
                          VkCommandBuffer                          commands,
                          FrameHead&                               head,
                          FrameHead::DrawPlan&                     plan,
@@ -857,7 +857,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      *
      * @param command           The command to resolve.
      * @param pass              The pass drawing it (its program override and state are read).
-     * @param default_program   The program content without one of its own is drawn with, or null.
+     * @param default_program   The program content without one of its own is drawn with, or an empty handle.
      * @param compatibility     The target's pipeline compatibility (the attachment formats and the colour count).
      * @param plan              Receives what was resolved (untouched when this answers false).
      * @param refusal           Receives the reason a command could not be resolved, with its code and category.
@@ -868,7 +868,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     [[nodiscard]] bool planCommand(const vn::graphics::DrawItem&                  command,
                                    const vn::graphics::PassDraw&                       pass,
-                                   const vn::graphics::ShaderProgramDescription*       default_program,
+                                   const vn::graphics::ShaderProgramDescriptionPtr&     default_program,
                                    const vn::graphics::RenderPassCompatibility& compatibility,
                                    FrameHead::DrawPlan&                                plan,
                                    ContentRefusal&                                     refusal,

@@ -1,16 +1,14 @@
-﻿#pragma once
+#pragma once
 #include "graphics_global.hpp"
 
 #include <cstdint>
 #include <optional>
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ContentId.hpp"
 #include "ViewPlacement.hpp"
@@ -80,7 +78,7 @@ struct NodeCacheStats
  *   computed OUTSIDE those paths must call it too. A node that answers only in world space (an overridden boundingBox()) is left uncached - its
  *   ancestors compute from scratch, which is always sound (see subtreeBounds).
  */
-class VN_GRAPHICS_API Node : public Object, public RefCounted<Node> {
+class VN_GRAPHICS_API Node : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -223,7 +221,7 @@ class VN_GRAPHICS_API Node : public Object, public RefCounted<Node> {
      *
      * @return The parent, or null for a root node (a child does not own its parent).
      */
-    raw_ptr<Node> parent() const;
+    rptr<Node> parent() const;
 
     /** @brief Computes the world-space bounding box of this subtree.
      *
@@ -397,7 +395,7 @@ class VN_GRAPHICS_API Node : public Object, public RefCounted<Node> {
     /// This node's own draw order, or nullopt when it says nothing and inherits (see setDrawOrder).
     std::optional<int> draw_order_;
     float              opacity_ = 1.0f;
-    raw_ptr<Node>      parent_  = nullptr;
+    rptr<Node>      parent_  = nullptr;
 
     // The content announcement count of THIS SUBTREE (see announceContentChange): every edit below increments this
     // node and every ancestor up to the root, so a Scene reads its root's value to learn that its content changed.
@@ -425,6 +423,6 @@ class VN_GRAPHICS_API Node : public Object, public RefCounted<Node> {
     friend class Group;
 };
 
-using NodePtr = intrusive_ptr<Node>;
+using NodePtr = sptr<Node>;
 
 VN_GRAPHICS_NS_END

@@ -1,10 +1,10 @@
-﻿#pragma once
+#pragma once
 #include "di_global.hpp"
 
 #include <memory>
 
 #include <vine/di/ServiceBase.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_DI_NS_BEGIN
 
@@ -21,10 +21,9 @@ VN_DECLARE_PIMPL(Container)
  * creation; a transient instance is re-created on every resolve call.
  *
  * The container is Qt-free and depends only on the core runtime type system
- * (Type / ServiceBase / intrusive_ptr). resolve() returns a non-owning raw
- * pointer: the container keeps ownership of pre-set and singleton instances,
- * while a transient instance must be adopted by the caller through
- * intrusive_ptr.
+ * (Type / ServiceBase / sptr). resolve() returns a shared handle: the container
+ * keeps pre-set and singleton instances alive through its registrations and cache,
+ * and a transient instance is returned as the caller's own handle.
  */
 class VN_DI_API Container : public ServiceBase {
     VN_OBJECT_META_DECL
@@ -54,19 +53,19 @@ class VN_DI_API Container : public ServiceBase {
      * @brief Resolves the service registered for the given type.
      *
      * @param type Runtime type of the requested service.
-     * @return The resolved service instance, or nullptr when the type is not
+     * @return The resolved service instance, or an empty handle when the type is not
      *         registered or cannot be created.
      */
-    raw_ptr<ServiceBase> resolve(TypeId type) const;
+    sptr<ServiceBase> resolve(TypeId type) const;
 
     /**
      * @brief Resolves the service registered for T.
      *
      * @tparam T Service type; must derive from Object.
-     * @return The resolved service instance cast to T*, or nullptr.
+     * @return The resolved service instance cast to T, or an empty handle.
      */
     template <ObjectBased T>
-    raw_ptr<T> resolve() const;
+    sptr<T> resolve() const;
 
   private:
     struct Impl;
@@ -74,9 +73,9 @@ class VN_DI_API Container : public ServiceBase {
 };
 
 template <ObjectBased T>
-raw_ptr<T> Container::resolve() const
+sptr<T> Container::resolve() const
 {
-    return resolve(T::desc());
+    return vn::dynamic_pointer_cast<T>(resolve(T::desc()));
 }
 
 VN_DI_NS_END

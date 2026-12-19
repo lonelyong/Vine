@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/Light.hpp>
+#include <vine/graphics/Light.hpp>
 
 #include <cmath>
 #include <stdexcept>
@@ -81,12 +81,12 @@ void Light::setName(const String& name)
 
 LightPtr Light::createAmbient()
 {
-    return make_intrusive<Light>();
+    return vn::make_shared<Light>();
 }
 
 LightPtr Light::createDirectional(const vn::math::Vec3d& direction)
 {
-    auto light        = make_intrusive<Light>();
+    auto light        = vn::make_shared<Light>();
     light->type_      = LightType::Directional;
     light->direction_ = direction;
     return light;
@@ -94,7 +94,7 @@ LightPtr Light::createDirectional(const vn::math::Vec3d& direction)
 
 LightPtr Light::createPoint(const vn::math::Vec3d& position, float range)
 {
-    auto light       = make_intrusive<Light>();
+    auto light       = vn::make_shared<Light>();
     light->type_     = LightType::Point;
     light->position_ = position;
     light->range_    = range;
@@ -104,7 +104,7 @@ LightPtr Light::createPoint(const vn::math::Vec3d& position, float range)
 LightPtr Light::createSpot(const vn::math::Vec3d& position, const vn::math::Vec3d& direction, double inner_angle, double outer_angle, float range)
 {
     requireSpotCone(inner_angle, outer_angle);
-    auto light                 = make_intrusive<Light>();
+    auto light                 = vn::make_shared<Light>();
     light->type_               = LightType::Spot;
     light->position_           = position;
     light->direction_          = direction;

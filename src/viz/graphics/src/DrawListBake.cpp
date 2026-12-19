@@ -246,36 +246,36 @@ void foldUp(SceneBake& bake, std::uint32_t index)
  * @param node The node to read.
  * @return The node's own facts (see RowOwn).
  */
-RowOwn readRowOwn(const Node& node)
+RowOwn readRowOwn(const NodePtr& node)
 {
     RowOwn own;
-    own.fold.local      = node.localTransformMatrix();
-    own.fold.opacity    = node.opacity();
-    own.fold.layers     = node.layers();
-    own.fold.draw_order = node.drawOrder();
-    own.fold.placement  = node.viewPlacement();
+    own.fold.local      = node->localTransformMatrix();
+    own.fold.opacity    = node->opacity();
+    own.fold.layers     = node->layers();
+    own.fold.draw_order = node->drawOrder();
+    own.fold.placement  = node->viewPlacement();
 
-    if (const auto* state_node = obj_cast<StateNode>(&node)) {
+    if (const auto* state_node = obj_cast<StateNode>(node.get())) {
         own.body.owns_state = true;
         own.body.state      = state_node->renderState();
-        if (raw_ptr<MaterialValues> material = state_node->material()) {
+        if (MaterialValuesPtr material = state_node->material()) {
             own.body.material = material;
             // The values are taken WITH the identity, here, on the content side: the fold below only copies the value
             // pointer, which is what lets a side that owns no node resolve a material without reading the live object.
             own.body.material_description = material->description();
         }
-        if (raw_ptr<ShaderProgram> program = state_node->program()) {
+        if (ShaderProgramPtr program = state_node->program()) {
             own.body.program = program;
             // Its text travels with it, for the same reason the material's values do (see the fold's program copy).
             own.body.program_description = program->description();
         }
     }
-    if (const auto* geometry = obj_cast<Geometry>(&node)) {
-        own.body.geometry    = GeometryPtr(const_cast<Geometry*>(geometry));
+    if (const GeometryPtr geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+        own.body.geometry    = geometry;
         own.body.description = geometry->description();
-        const raw_ptr<MaterialValues> geometry_material = geometry->material();
-        const raw_ptr<ShaderProgram>  geometry_program  = geometry->program();
-        const std::size_t             primitive_count   = geometry->primitiveCount();
+        const MaterialValuesPtr geometry_material = geometry->material();
+        const ShaderProgramPtr  geometry_program  = geometry->program();
+        const std::size_t       primitive_count   = geometry->primitiveCount();
         own.body.draws.reserve(primitive_count);
         for (std::size_t ordinal = 0; ordinal < primitive_count; ++ordinal) {
             const Primitive* primitive = geometry->primitive(ordinal);
@@ -284,14 +284,10 @@ RowOwn readRowOwn(const Node& node)
             }
             ResolvedDraw draw;
             draw.primitive_index = static_cast<std::uint32_t>(ordinal);
-            draw.material        = primitive->material != nullptr
-                                       ? MaterialValuesPtr(primitive->material)
-                                       : (geometry_material != nullptr ? MaterialValuesPtr(geometry_material) : MaterialValuesPtr());
+            draw.material        = primitive->material != nullptr ? primitive->material : geometry_material;
             draw.material_description =
                 draw.material != nullptr ? draw.material->description() : MaterialDescriptionPtr();
-            draw.program         = primitive->program != nullptr
-                                       ? ShaderProgramPtr(primitive->program)
-                                       : (geometry_program != nullptr ? ShaderProgramPtr(geometry_program) : ShaderProgramPtr());
+            draw.program             = primitive->program != nullptr ? primitive->program : geometry_program;
             draw.program_description = draw.program != nullptr ? draw.program->description() : ShaderProgramDescriptionPtr();
             draw.drawn = !(primitive->hasInstances() && primitive->instanceCount() == 0u);
             if (primitive->hasInstances()) {
@@ -303,38 +299,38 @@ RowOwn readRowOwn(const Node& node)
             }
             own.body.draws.push_back(std::move(draw));
         }
-        (void)recordLeafBox(own.body, readLeafBox(node));
+        (void)recordLeafBox(own.body, readLeafBox(*node));
     }
-    else if (obj_cast<Group>(&node) == nullptr) {
+    else if (obj_cast<Group>(node.get()) == nullptr) {
         // A leaf the engine does not own: the same rule (see readLeafBox).
-        (void)recordLeafBox(own.body, readLeafBox(node));
+        (void)recordLeafBox(own.body, readLeafBox(*node));
     }
 
     return own;
 }
 
-std::uint32_t bakeSubtree(const Node& node, SceneBake& bake, std::uint32_t parent = RowLinks::kNoParent)
+std::uint32_t bakeSubtree(const NodePtr& node, SceneBake& bake, std::uint32_t parent = RowLinks::kNoParent)
 {
-    if (!node.isVisible()) {
+    if (!node->isVisible()) {
         return static_cast<std::uint32_t>(bake.rows.size());
     }
 
     const std::uint32_t index = static_cast<std::uint32_t>(bake.rows.size());
     bake.rows.emplace_back();
-    bake.nodes.push_back(&node);
-    bake.node_epochs.push_back(node.contentEpoch());
+    bake.nodes.push_back(node);
+    bake.node_epochs.push_back(node->contentEpoch());
 
     {
         Row& row         = bake.rows[index];
-        row.identity     = node.id();
+        row.identity     = node->id();
         row.links.parent = parent;
         row.own          = readRowOwn(node);
     }
 
     std::uint32_t children = 0U;
-    if (const auto* group = obj_cast<Group>(&node)) {
+    if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            (void)bakeSubtree(*child, bake, index);
+            (void)bakeSubtree(child, bake, index);
             ++children;
         }
     }
@@ -354,7 +350,7 @@ RowRefresh refreshRow(SceneBake& bake, std::uint32_t index)
     }
 
     Row&         row  = bake.rows[index];
-    const RowOwn next = readRowOwn(*bake.nodes[index]);
+    const RowOwn next = readRowOwn(bake.nodes[index]);
 
     // THE ONE QUESTION: with the row's BODY unchanged the fold can reach the new value by re-deriving this row's
     // subtree; a body change is what only a rebuilt table can carry (see RowRefresh). Asked of the two named groups,
@@ -367,7 +363,7 @@ RowRefresh refreshRow(SceneBake& bake, std::uint32_t index)
     return answer;
 }
 
-void buildRows(const Node& root, SceneBake& bake, float opacity)
+void buildRows(const NodePtr& root, SceneBake& bake, float opacity)
 {
     bake.rows.clear();
     bake.nodes.clear();
@@ -422,7 +418,7 @@ std::uint32_t refreshBoxes(SceneBake& bake)
     std::vector<std::uint32_t> changed;
     const std::size_t          count = std::min(bake.rows.size(), bake.nodes.size());
     for (std::size_t index = 0; index < count; ++index) {
-        const Node* node = bake.nodes[index];
+        const NodePtr& node = bake.nodes[index];
         if (node == nullptr || bake.rows[index].links.child_count != 0) {
             continue;
         }

@@ -564,7 +564,7 @@ bool LinkInfoPanel::applyGeometry(GeometryPage& fields)
 
     // EVERY OTHER EDIT KEEPS THE ROW'S OWN SHAPE when its source did not move, so a placement of a mesh, a BREP or a
     // point cloud is editable without its file and without a rebuild (`2.36`, `N17`).
-    vn::intrusive_ptr<vn::models::Shape> shape = slot->shape;
+    vn::sptr<vn::models::Shape> shape = slot->shape;
     if (delta.shapeChanged()) {
         const robotstudio::kit::ShapeBuildResult built = robotstudio::kit::buildShape(fields.source());
         if (!built) {
@@ -750,7 +750,7 @@ void LinkInfoPanel::refresh(Refresh kind, bool reseed)
         return;
     }
 
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = subject.device->links();
+    const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = subject.device->links();
     const vn::robotics::workcell::Link&                          link  = *links[subject.link_index];
     const vn::robotics::workcell::Joint* const parent_joint = kit::carrierJoint(*subject.device, link);
 
@@ -879,7 +879,7 @@ LinkInfoPanel::Subject LinkInfoPanel::resolveSubject()
     if (device == nullptr) {
         return subject;
     }
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
+    const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device->links();
     const std::uint32_t                                          index = builderLink(*device);
     if (index == kNoLink || index >= links.size() || links[index] == nullptr) {
         return subject;
@@ -973,7 +973,7 @@ void LinkInfoPanel::commitName()
     if (device == nullptr) {
         return;
     }
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
+    const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device->links();
     const std::uint32_t                                          index = builderLink(*device);
     if (index == kNoLink || index >= links.size() || links[index] == nullptr) {
         return;

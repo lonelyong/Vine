@@ -21,8 +21,8 @@
 VN_GRAPHICS_NS_BEGIN
 
 SceneView::SceneView()
-  : camera_(make_intrusive<Camera>())
-  , scene_(make_intrusive<Scene>())
+  : camera_(vn::make_shared<Camera>())
+  , scene_(vn::make_shared<Scene>())
 {}
 
 SceneView::~SceneView()
@@ -47,12 +47,12 @@ SceneView::~SceneView()
     // flight does not leave its rows behind. The lease answers "gone" when the engine went first, so this never reaches
     // into freed memory.
     pipeline_ = nullptr;
-    if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
-        engine->passes().clearOwnedBy(this);
+    if (const sptr<RenderEngine> engine = engine_.lock()) {
+        engine->passes(engine).clearOwnedBy(this);
     }
 }
 
-void SceneView::setSurface(raw_ptr<RenderArea> surface) noexcept
+void SceneView::setSurface(rptr<RenderArea> surface) noexcept
 {
     if (surface == nullptr && surface_ != nullptr) {
         // The size the surface owned becomes this view's own statement (see RenderArea::dismiss): a view that
@@ -63,7 +63,7 @@ void SceneView::setSurface(raw_ptr<RenderArea> surface) noexcept
     surface_ = surface;
 }
 
-void SceneView::setEngine(raw_ptr<RenderEngine> engine)
+void SceneView::setEngine(sptr<RenderEngine> engine)
 {
     if (this->engine() == engine) {
         return;
@@ -72,23 +72,22 @@ void SceneView::setEngine(raw_ptr<RenderEngine> engine)
     // (see Pipeline), and the host adopts one built on the new engine if it wants this view to keep drawing.
     setChain(nullptr);
     // A BORROW, not an ownership: the engine is the owner's to keep alive, and this weak handle only says whether that
-    // is still true (see weak_intrusive_ptr). Taking a strong reference here would invert ownership - a view would keep a
+    // is still true (see wptr). Taking a strong reference here would invert ownership - a view would keep a
     // whole device alive after its owner released it.
-    engine_ = (engine != nullptr) ? engine->weakRef() : weak_intrusive_ptr<RenderEngine>();
+    engine_ = wptr<RenderEngine>(engine);
 }
 
-raw_ptr<RenderEngine> SceneView::engine() const
+sptr<RenderEngine> SceneView::engine() const
 {
-    const intrusive_ptr<RenderEngine> engine = engine_.lock();
-    return engine.get();
+    return engine_.lock();
 }
 
-raw_ptr<PassChain> SceneView::chain() const
+sptr<PassChain> SceneView::chain() const
 {
-    return pipeline_.get();
+    return pipeline_;
 }
 
-void SceneView::setChain(intrusive_ptr<PassChain> pipeline)
+void SceneView::setChain(sptr<PassChain> pipeline)
 {
     if (pipeline_.get() == pipeline.get()) {
         return;
@@ -113,12 +112,12 @@ void SceneView::setChain(intrusive_ptr<PassChain> pipeline)
 
 void SceneView::checkChainContent()
 {
-    const intrusive_ptr<RenderEngine> engine = engine_.lock();
+    const sptr<RenderEngine> engine = engine_.lock();
     if (pipeline_ == nullptr || scene_ == nullptr || engine == nullptr) {
         content_mismatch_.rearm(); // nothing to be wrong about yet: a later break is a new episode
         return;
     }
-    if (pipeline_->draws(scene_.get())) {
+    if (pipeline_->draws(scene_)) {
         content_mismatch_.rearm();
         return;
     }
@@ -163,7 +162,7 @@ void SceneView::applySurfaceGeometry()
     // and a host that had to remember it would forget it once. Bounded, because this runs on the application thread:
     // a frame that never answers must not freeze it for the engine's default five seconds, and the wait is normally
     // already done (an inline engine, or a threaded one between frames).
-    if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
+    if (const sptr<RenderEngine> engine = engine_.lock()) {
         (void)engine->waitForFrame(std::chrono::milliseconds(250));
     }
 
@@ -213,17 +212,17 @@ void SceneView::publishContent()
     }
 }
 
-raw_ptr<Camera> SceneView::camera() const
+sptr<Camera> SceneView::camera() const
 {
-    return camera_.get();
+    return camera_;
 }
 
-intrusive_ptr<Scene> SceneView::scene() const
+sptr<Scene> SceneView::scene() const
 {
     return scene_;
 }
 
-SceneBindOutcome SceneView::setScene(intrusive_ptr<Scene> scene)
+SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
 {
     if (scene_ == scene) {
         return SceneBindOutcome{ SceneBindOutcome::Status::Bound };
@@ -235,16 +234,16 @@ SceneBindOutcome SceneView::setScene(intrusive_ptr<Scene> scene)
     // only part of it, because a baked picture draws the content far below its presenting pass (see
     // PassChain::rebindContent). Re-binding the presenting pass alone is the defect this replaces.
     if (pipeline_ != nullptr && scene_ != nullptr) {
-        if (const intrusive_ptr<RenderEngine> engine = engine_.lock()) {
+        if (const sptr<RenderEngine> engine = engine_.lock()) {
             // A BIND IS A SHAPE CHANGE, so a frame being recorded refuses it (see ChainOutcome and C20).
             // THE RULE'S OWN REMEDY IS TAKEN HERE, at the one place a host arrives by (the same way a resize
             // waits out the frame it cannot apply a plan into): wait the frame out and bind once more. Bounded,
             // because this runs on the application thread, and normally already done - an inline engine, or a
             // threaded one between frames, refuses nothing.
-            ChainOutcome rebound = pipeline_->rebindContent(scene_.get(), scene);
+            ChainOutcome rebound = pipeline_->rebindContent(scene_, scene);
             if (rebound.refused() && rebound.refusal == PlanRefusal::Busy) {
                 (void)engine->waitForFrame(std::chrono::milliseconds(250));
-                rebound = pipeline_->rebindContent(scene_.get(), scene);
+                rebound = pipeline_->rebindContent(scene_, scene);
             }
             if (!rebound.applied()) {
                 if (content_bind_.shouldReport()) {
@@ -288,13 +287,13 @@ SceneBindOutcome SceneView::setScene(intrusive_ptr<Scene> scene)
     return SceneBindOutcome{ SceneBindOutcome::Status::Bound };
 }
 
-raw_ptr<CameraManipulator> SceneView::manipulator()
+rptr<CameraManipulator> SceneView::manipulator()
 {
     if (manipulator_ == nullptr) {
         // Default orbit manipulator bound to this view's camera and content
         // scene; created lazily so it snapshots its home from the camera's
         // final placement (after the application has framed the view).
-        manipulator_ = intrusive_ptr<CameraManipulator>(new OrbitCameraManipulator(camera_.get(), scene_.get()));
+        manipulator_ = vn::make_shared<OrbitCameraManipulator>(camera_.get(), scene_.get());
         applyPresentedCamera();
     }
     // One place keeps the router pointed at the manipulator that is really here, including the lazy default -
@@ -303,7 +302,7 @@ raw_ptr<CameraManipulator> SceneView::manipulator()
     return manipulator_.get();
 }
 
-void SceneView::setManipulator(intrusive_ptr<CameraManipulator> manipulator)
+void SceneView::setManipulator(sptr<CameraManipulator> manipulator)
 {
     manipulator_ = std::move(manipulator);
     applyPresentedCamera();
@@ -383,12 +382,12 @@ class SceneView::ToolAdapter final : public ToolContext {
     {}
 
   public:
-    [[nodiscard]] raw_ptr<Camera> camera() const override
+    [[nodiscard]] rptr<Camera> camera() const override
     {
-        return view_->camera();
+        return view_->camera_.get();
     }
 
-    [[nodiscard]] raw_ptr<Scene> scene() const override
+    [[nodiscard]] rptr<Scene> scene() const override
     {
         return view_->scene_.get();
     }
@@ -410,7 +409,7 @@ class SceneView::ToolAdapter final : public ToolContext {
     SceneView* view_ = nullptr;
 };
 
-bool SceneView::activateTool(raw_ptr<Tool> tool)
+bool SceneView::activateTool(rptr<Tool> tool)
 {
     if (tool == nullptr) {
         deactivateTool();
@@ -428,7 +427,7 @@ void SceneView::deactivateTool()
     input_router_.deactivateTool();
 }
 
-raw_ptr<Tool> SceneView::tool() const noexcept
+rptr<Tool> SceneView::tool() const noexcept
 {
     return input_router_.tool();
 }

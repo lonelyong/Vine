@@ -1,9 +1,9 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Point3.hpp>
 
@@ -29,7 +29,7 @@ class ShaderProgram;
  *
  * @return The geometry program.
  */
-[[nodiscard]] VN_GRAPHICS_API intrusive_ptr<ShaderProgram> defaultGbufferGeometryProgram();
+[[nodiscard]] VN_GRAPHICS_API sptr<ShaderProgram> defaultGbufferGeometryProgram();
 
 /** @brief Builds the default deferred-lighting fragment program (fullscreen).
  *
@@ -42,7 +42,7 @@ class ShaderProgram;
  *
  * @return The lighting program (fragment stage only).
  */
-[[nodiscard]] VN_GRAPHICS_API intrusive_ptr<ShaderProgram> defaultDeferredLightProgram();
+[[nodiscard]] VN_GRAPHICS_API sptr<ShaderProgram> defaultDeferredLightProgram();
 
 /** @brief Builds the canonical G-buffer MRT target of the Deferred preset.
  *
@@ -54,7 +54,7 @@ class ShaderProgram;
  * @param height Target height in pixels (<= 0 uses 360).
  * @return A fresh target with the canonical colour + depth attachments.
  */
-[[nodiscard]] VN_GRAPHICS_API intrusive_ptr<RenderTarget> defaultGbufferTarget(int width, int height);
+[[nodiscard]] VN_GRAPHICS_API sptr<RenderTarget> defaultGbufferTarget(int width, int height);
 
 /** @brief The light camera a directional shadow is rendered with.
  *
@@ -125,7 +125,7 @@ inline constexpr double kMaxSpotShadowConeDegrees = 88.0;
  *   cannot be refused after the PiP row was taken.
  *
  * @param chain         Chain the two rows belong to; both leave with it when the chain is dropped.
- * @param camera        View camera both passes draw through (borrowed; each declaration holds its own reference).
+ * @param camera        View camera both passes draw through (each declaration holds its own shared reference).
  * @param content       Scene the preview pass draws (may be null: the pass then draws nothing).
  * @param output_name   Name the off-screen target is published under and the PiP pass is asked for by; must not be
  *                      empty.
@@ -138,8 +138,8 @@ inline constexpr double kMaxSpotShadowConeDegrees = 88.0;
  *         pass' role (in either case nothing is declared).
  */
 [[nodiscard]] VN_GRAPHICS_API bool addOffscreenToScreen(PassChain&               chain,
-                                                       Camera&                 camera,
-                                                       intrusive_ptr<Scene>    content,
+                                                       const sptr<Camera>&     camera,
+                                                       sptr<Scene>             content,
                                                        const String&           output_name,
                                                        int                     rt_width,
                                                        int                     rt_height,

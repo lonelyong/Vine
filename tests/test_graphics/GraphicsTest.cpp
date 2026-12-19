@@ -82,7 +82,7 @@
 using namespace vn::graphics;
 using vn::Color;
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 
 // The build identity this binary's backend factories declare: one definition per module (see
@@ -128,7 +128,7 @@ constexpr double kSceneAspect{ 1.0 };
  * @param camera Camera it should draw through.
  * @return true when the pass draws through the camera to the window.
  */
-bool drawsToWindow(vn::graphics::RenderPass* pass, vn::graphics::Camera* camera)
+bool drawsToWindow(const sptr<RenderPass>& pass, const sptr<Camera>& camera)
 {
     return pass != nullptr && pass->isEnabled() && pass->camera() == camera && pass->renderTarget() == nullptr;
 }
@@ -146,12 +146,12 @@ bool drawsToWindow(vn::graphics::RenderPass* pass, vn::graphics::Camera* camera)
  * @param options The build options (chain, mode, overlays; see BuiltinPipelineDesc).
  * @return The chain that was built and adopted; null when the build refused @p options.
  */
-intrusive_ptr<PassChain> buildFor(SceneView& view, RenderEngine* engine, const BuiltinPipelineDesc& options = {})
+sptr<PassChain> buildFor(SceneView& view, const sptr<RenderEngine>& engine, const BuiltinPipelineDesc& options = {})
 {
     BuiltinPipelineDesc desc                    = options;
     desc.camera                       = view.camera();
     desc.content                      = view.scene();
-    intrusive_ptr<PassChain> pipeline = BuiltinPipeline::build(engine, desc);
+    sptr<PassChain> pipeline = BuiltinPipeline::build(engine, desc);
     if (pipeline != nullptr) {
         view.setChain(pipeline);
     }
@@ -165,9 +165,9 @@ intrusive_ptr<PassChain> buildFor(SceneView& view, RenderEngine* engine, const B
  * @param mip_count Number of mip levels the image should have.
  * @return A new image matching the description.
  */
-intrusive_ptr<const Image> sourceImage(const Texture& texture, int mip_count)
+sptr<const Image> sourceImage(const Texture& texture, int mip_count)
 {
-    return intrusive_ptr<const Image>(new Image(texture.width(), texture.height(), texture.format(), mip_count));
+    return vn::make_shared<Image>(texture.width(), texture.height(), texture.format(), mip_count);
 }
 
 /**
@@ -175,9 +175,9 @@ intrusive_ptr<const Image> sourceImage(const Texture& texture, int mip_count)
  *
  * Vertices: (0,0,0), (1,0,0), (0,1,0).
  */
-intrusive_ptr<vn::models::TriangleMesh> makeUnitTriangle()
+sptr<vn::models::TriangleMesh> makeUnitTriangle()
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     mesh->bumpRevision();
     return mesh;
@@ -193,7 +193,7 @@ intrusive_ptr<vn::models::TriangleMesh> makeUnitTriangle()
  * @param mesh Source mesh.
  * @return New geometry holding the mesh's vertex data.
  */
-intrusive_ptr<Geometry> geometryOf(const vn::models::Mesh& mesh)
+sptr<Geometry> geometryOf(const vn::models::Mesh& mesh)
 {
     auto geom = geometryFromShape(mesh);
     EXPECT_NE(geom.get(), nullptr);
@@ -210,7 +210,7 @@ intrusive_ptr<Geometry> geometryOf(const vn::models::Mesh& mesh)
  * @param side Cells per axis; the draw holds `side * side * 2` triangles.
  * @return Geometry reading indexed positions, one triangle draw.
  */
-intrusive_ptr<Geometry> makeGridGeometry(std::size_t side)
+sptr<Geometry> makeGridGeometry(std::size_t side)
 {
     const std::size_t  row_length = side + 1u;
     std::vector<float> positions;
@@ -237,9 +237,9 @@ intrusive_ptr<Geometry> makeGridGeometry(std::size_t side)
         }
     }
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
-    auto arena = intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices)));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
+    auto arena = vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices));
     geometry->clearPrimitives();
     Primitive primitive;
     primitive.topology = Topology::Triangles;
@@ -257,9 +257,9 @@ intrusive_ptr<Geometry> makeGridGeometry(std::size_t side)
  * @param name     Name assigned to the geometry drawable.
  * @return Node with one triangle drawable.
  */
-intrusive_ptr<MatrixTransform> makeTriangleNode(const Vec3d& position, intrusive_ptr<Material> material, const vn::String& name = {})
+sptr<MatrixTransform> makeTriangleNode(const Vec3d& position, sptr<Material> material, const vn::String& name = {})
 {
-    auto node = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto node = vn::make_shared<MatrixTransform>();
     auto geom = geometryOf(*makeUnitTriangle());
     geom->setMaterial(std::move(material));
     geom->setName(name);
@@ -277,9 +277,9 @@ intrusive_ptr<MatrixTransform> makeTriangleNode(const Vec3d& position, intrusive
  * @param scene Scene receiving the root.
  * @return The root Group (tests attach content to it).
  */
-intrusive_ptr<Group> setIdentityRoot(Scene& scene)
+sptr<Group> setIdentityRoot(Scene& scene)
 {
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     scene.setRoot(root);
     return root;
 }
@@ -295,8 +295,8 @@ TEST(SceneTest, RootSetClearAndFind)
     EXPECT_EQ(scene.name(), u8"test-scene");
     EXPECT_EQ(scene.root(), nullptr);
 
-    auto root = intrusive_ptr<Group>(new Group());
-    auto node = intrusive_ptr<Node>(new Node());
+    auto root = vn::make_shared<Group>();
+    auto node = vn::make_shared<Node>();
     node->setName(u8"node1");
     root->addChild(node);
     scene.setRoot(root);
@@ -326,7 +326,7 @@ TEST(SceneTest, RootlessSceneIsEmpty)
 TEST(SceneTest, BoundingBoxAggregates)
 {
     Scene scene;
-    auto  node = intrusive_ptr<Group>(new Group());
+    auto  node = vn::make_shared<Group>();
     auto  geom = geometryOf(*makeUnitTriangle());
     node->addChild(geom);
     scene.setRoot(node);
@@ -341,7 +341,7 @@ TEST(SceneTest, BoundingBoxAggregates)
 TEST(SceneTest, InvisibleNodeExcludedFromBoundingBox)
 {
     Scene scene;
-    auto  node = intrusive_ptr<Group>(new Group());
+    auto  node = vn::make_shared<Group>();
     auto  geom = geometryOf(*makeUnitTriangle());
     node->addChild(geom);
     node->setVisible(false);
@@ -359,8 +359,8 @@ TEST(SceneTest, HiddenSubtreeContributesNothingToTheSceneBox)
     auto  root      = setIdentityRoot(scene);
     auto  near_geom = geometryOf(*makeUnitTriangle()); // 0..1 box at the origin
 
-    auto far_group = intrusive_ptr<Group>(new Group());
-    auto far_place = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto far_group = vn::make_shared<Group>();
+    auto far_place = vn::make_shared<MatrixTransform>();
     far_place->setMatrix(vn::math::translate(Vec3d(10.0, 0.0, 0.0)));
     far_place->addChild(geometryOf(*makeUnitTriangle())); // 10..11 box
     far_group->addChild(far_place);
@@ -394,14 +394,14 @@ TEST(SceneTest, TheSceneBoxFollowsTheLayerMask)
     auto  root      = setIdentityRoot(scene);
     auto  near_geom = geometryOf(*makeUnitTriangle()); // 0..1 box at the origin
 
-    auto far_group = intrusive_ptr<Group>(new Group());
+    auto far_group = vn::make_shared<Group>();
     far_group->setLayers(1u << 2); // everything below is a "caster" unless re-declared
-    auto far_place = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto far_place = vn::make_shared<MatrixTransform>();
     far_place->setMatrix(vn::math::translate(Vec3d(30.0, 0.0, 0.0)));
     far_place->addChild(geometryOf(*makeUnitTriangle())); // 30..31 box
     far_group->addChild(far_place);
 
-    auto override_place = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto override_place = vn::make_shared<MatrixTransform>();
     override_place->setMatrix(vn::math::translate(Vec3d(20.0, 0.0, 0.0)));
     auto override_geom = geometryOf(*makeUnitTriangle()); // 20..21 box
     override_geom->setLayers(kDefaultLayer);              // re-declared: not a caster
@@ -439,7 +439,7 @@ TEST(SceneTest, TheSubtreeLayerUnionPrunesAWholeExcludedSubtree)
     auto  root      = setIdentityRoot(scene);
     auto  near_node = makeTriangleNode(Vec3d(0.0, 0.0, 0.0), nullptr, u8"near");
 
-    auto far_group = intrusive_ptr<Group>(new Group());
+    auto far_group = vn::make_shared<Group>();
     far_group->setLayers(1u << 2);
     auto far_node = makeTriangleNode(Vec3d(30.0, 0.0, 0.0), nullptr, u8"far");
     far_group->addChild(far_node);
@@ -462,7 +462,7 @@ TEST(SceneTest, TheSubtreeLayerCacheInvalidatesOnDeclarationsAndStructure)
 {
     Scene scene;
     auto  root  = setIdentityRoot(scene);
-    auto  group = intrusive_ptr<Group>(new Group());
+    auto  group = vn::make_shared<Group>();
     group->addChild(geometryOf(*makeUnitTriangle()));
     root->addChild(group);
 
@@ -497,7 +497,7 @@ TEST(SceneTest, TheSubtreeLayerCacheIgnoresNonLayerMutations)
 {
     Scene scene;
     auto  root  = setIdentityRoot(scene);
-    auto  group = intrusive_ptr<Group>(new Group());
+    auto  group = vn::make_shared<Group>();
     group->addChild(geometryOf(*makeUnitTriangle()));
     root->addChild(group);
 
@@ -518,7 +518,7 @@ TEST(SceneTest, TheCacheStatsAreASnapshotAndReadingThemDisturbsNothing)
 {
     Scene scene;
     auto  root  = setIdentityRoot(scene);
-    auto  group = intrusive_ptr<Group>(new Group());
+    auto  group = vn::make_shared<Group>();
     group->addChild(geometryOf(*makeUnitTriangle()));
     root->addChild(group);
 
@@ -599,10 +599,10 @@ TEST(SceneTest, AReplacedRootIsNeverServedFromThePreviousTablesEpoch)
     // rows: `publish()` answered `Unchanged` and the frame kept drawing the old content, through node pointers that
     // tree no longer owns. The table must name the root it describes.
     const auto build_tree = [](const vn::String& name) {
-        auto root = intrusive_ptr<Group>(new Group());
+        auto root = vn::make_shared<Group>();
         auto tri  = makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr, name);
         root->addChild(tri);
-        return std::pair<intrusive_ptr<Group>, NodeId>{ root, tri->children().front()->id() };
+        return std::pair<sptr<Group>, NodeId>{ root, tri->children().front()->id() };
     };
 
     Scene scene;
@@ -639,10 +639,10 @@ TEST(SceneTest, AClearedSceneDoesNotInheritItsOldTablesAnswer)
     // stayed, so a root whose counter matched was served the EMPTY table - the new content never appeared, and every
     // `publish()` said `Unchanged`. The emptied table must be "not built", not "built and empty".
     const auto build_tree = [](const vn::String& name) {
-        auto root = intrusive_ptr<Group>(new Group());
+        auto root = vn::make_shared<Group>();
         auto tri  = makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr, name);
         root->addChild(tri);
-        return std::pair<intrusive_ptr<Group>, NodeId>{ root, tri->children().front()->id() };
+        return std::pair<sptr<Group>, NodeId>{ root, tri->children().front()->id() };
     };
 
     Scene scene;
@@ -709,7 +709,7 @@ TEST(SceneTest, AReplacedLightListDoesNotReuseTheOldAnswer)
     // remove + add of the SAME pointer states the rule without depending on the allocator: the address and the
     // revision match by construction, so only "a list edit ends the cache" can make the answer a new value.
     Scene scene;
-    auto  light = intrusive_ptr<Light>(new Light());
+    auto  light = vn::make_shared<Light>();
     scene.addLight(light);
 
     const auto before = scene.lightSet();
@@ -897,8 +897,8 @@ TEST(SceneTest, SettingAParentedNodeAsRootDetachesIt)
     // "Set this as my root" cannot mean "render this subtree at another tree's transform": a node that is still
     // a child of some Group is detached first, exactly like Group::addChild detaches from the old parent.
     Scene scene;
-    auto  host = intrusive_ptr<Group>(new Group());
-    auto  node = intrusive_ptr<Group>(new Group());
+    auto  host = vn::make_shared<Group>();
+    auto  node = vn::make_shared<Group>();
     host->addChild(node);
     ASSERT_EQ(node->parent(), host.get());
     ASSERT_EQ(host->children().size(), 1u);
@@ -930,7 +930,7 @@ TEST(SceneTest, ARootAttachedElsewhereTakesTheSceneOutOfThePicture)
     ASSERT_EQ(second.collectDrawItems(&cam)->size(), 1u);
     EXPECT_FALSE(first.boundingBox().isEmpty());
 
-    auto host = intrusive_ptr<Group>(new Group());
+    auto host = vn::make_shared<Group>();
     host->addChild(root);
     ASSERT_NE(root->parent(), nullptr) << "the node is no longer a root";
 
@@ -985,7 +985,7 @@ TEST(SceneTest, CollectCommandsHidesNode)
 TEST(SceneTest, CollectCommandsHidesDrawable)
 {
     Scene scene;
-    auto  node = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto  node = vn::make_shared<MatrixTransform>();
     auto  g1   = geometryOf(*makeUnitTriangle());
     g1->setName(u8"g1");
     auto g2 = geometryOf(*makeUnitTriangle());
@@ -1041,7 +1041,7 @@ TEST(SceneTest, CollectCommandsOpacityLeafAndNode)
 TEST(SceneTest, CollectCommandsOpacityMultipliesAlongHierarchy)
 {
     Scene scene;
-    auto  parent = intrusive_ptr<Group>(new Group());
+    auto  parent = vn::make_shared<Group>();
     auto  child  = makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri");
     parent->addChild(child);
     parent->setOpacity(0.5f);
@@ -1339,7 +1339,7 @@ TEST(CameraTest, AnOrthographicWindowThatCannotExistIsRefusedInsteadOfDrawingNot
 
 TEST(CameraManipulatorTest, OrbitKeepsTarget)
 {
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     // Z-up framing: eye in the x = 0 plane, elevated above the horizon, so a
     // yaw sweep rotates the eye off the original azimuth.
     cam->lookAt(Vec3d(0, 10, 6), Vec3d(0, 0, 0), Vec3d(0, 0, 1));
@@ -1357,7 +1357,7 @@ TEST(CameraManipulatorTest, OrbitKeepsTarget)
 
 TEST(CameraManipulatorTest, DollyChangesDistance)
 {
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0, 0, 10), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
 
     OrbitCameraManipulator manip(cam.get());
@@ -1373,7 +1373,7 @@ TEST(CameraManipulatorTest, PressOnGeometryKeepsCentre)
     Scene scene;
     scene.setRoot(makeTriangleNode(Vec3d(0, 0, 0), nullptr, u8"tri"));
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     // Aim at a point BEHIND the triangle plane, so the centre-pixel ray hits
     // the triangle surface at a point different from the current target.
     const Vec3d eye(0, 0, 5);
@@ -1411,7 +1411,7 @@ TEST(CameraManipulatorTest, PressOnEmptyKeepsCentre)
     Scene scene;
     scene.setRoot(makeTriangleNode(Vec3d(2, 0, -3), nullptr, u8"tri"));
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     // Look at the origin; the triangle sits off to the right, so the centre
     // pixel ray misses it.
     const Vec3d eye(0, 0, 5);
@@ -1441,7 +1441,7 @@ TEST(CameraManipulatorTest, PressOnEmptyKeepsCentre)
 
 TEST(CameraManipulatorTest, RotateDragOrbitsAboutTheCentre)
 {
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
     cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -1478,7 +1478,7 @@ TEST(CameraManipulatorTest, RotateDragOrbitsAboutTheCentre)
 
 TEST(CameraManipulatorTest, OrbitDragStopsAtThePoleAndKeepsTheHorizonLevel)
 {
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
     cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -1527,7 +1527,7 @@ TEST(CameraManipulatorTest, AHorizontalDragFollowsTheCursorAtEveryElevation)
     // never negative, so a right drag always sends the camera to the picture's
     // left and the model follows the cursor.
     for (const double pitch_deg : { 0.0, 45.0, 80.0 }) {
-        auto cam = intrusive_ptr<Camera>(new Camera());
+        auto cam = vn::make_shared<Camera>();
         cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
         cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -1564,7 +1564,7 @@ TEST(CameraManipulatorTest, ATrackballDragTumblesAboutTheCentreAndFollowsTheCurs
     // A Trackball is the same orbit sphere as the turntable, turned about the PICTURE's own axes: the centre and the
     // eye-to-centre distance are unchanged, but a horizontal drag still moves the camera to the picture's left (the
     // model follows the cursor). The up is carried with the rotation instead of being levelled.
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
     cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -1606,7 +1606,7 @@ TEST(CameraManipulatorTest, ATrackballCrossesThePoleWithoutFlippingItsUp)
 {
     // The free tumble's defining freedom: a long downward drag carries the up over the pole instead of stopping at
     // it. The up stays continuous through the crossing (no sudden 180 deg flip), and the orbit state is unchanged.
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
     cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -1672,7 +1672,7 @@ TEST(CameraManipulatorTest, ThePreferenceSeedsEveryManipulatorAndIsFollowedWhile
 
     CameraManipulator::setPreferredMode(CameraManipulator::Mode::Trackball);
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
     cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -1698,7 +1698,7 @@ TEST(CameraManipulatorTest, ATopViewFitPreservesTheCamerasUp)
     // The default camera looks straight down with up +Y. A fit must not turn
     // that picture 180 degrees: at the pole the azimuth is read from the up
     // (syncFromCamera), and the level frame then has the same up.
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
     cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -1717,7 +1717,7 @@ TEST(CameraManipulatorTest, SetCenterFromScreenRecentersOnPick)
     Scene scene;
     scene.setRoot(makeTriangleNode(Vec3d(0, 0, 0), nullptr, u8"tri"));
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     // Camera target is behind the triangle; explicit re-centring should move
     // the orbit centre onto the picked surface point while the eye stays.
     const Vec3d eye(0, 0, 5);
@@ -1738,7 +1738,7 @@ TEST(CameraManipulatorTest, SetCenterFromScreenRecentersOnPick)
 
 TEST(CameraManipulatorTest, DollyClampsAtMinOrbitDistance)
 {
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0, 0, 10), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
 
     OrbitCameraManipulator manip(cam.get());
@@ -1759,7 +1759,7 @@ TEST(CameraManipulatorTest, WheelZoomsByARatioAndNotByALength)
     };
 
     const auto one_notch = [](double orbit) -> Notch {
-        auto cam = intrusive_ptr<Camera>(new Camera());
+        auto cam = vn::make_shared<Camera>();
         // 30 deg above the horizon in a Z-up world: a basis the spherical model carries without the pole.
         cam->lookAt(Vec3d(0.0, orbit * 0.86602540378443865, orbit * 0.5), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
         cam->setPerspective(60.0, 0.1, 1000.0);
@@ -1808,7 +1808,7 @@ TEST(CameraManipulatorTest, WheelKeepsThePickedPointWhereItWasUnlessDollyToCurso
         Scene scene;
         scene.setRoot(makeTriangleNode(Vec3d(1.4, 0.0, 0.0), nullptr, u8"tri"));
 
-        auto        cam = intrusive_ptr<Camera>(new Camera());
+        auto        cam = vn::make_shared<Camera>();
         const Vec3d eye(0.0, 0.0, 5.0);
         cam->lookAt(eye, Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
         cam->setPerspective(60.0, 0.1, 1000.0);
@@ -1855,7 +1855,7 @@ TEST(CameraManipulatorTest, TheWheelIsOneFactorInBothProjections)
     };
 
     const auto one_notch = [](bool orthographic) -> Reading {
-        auto cam = intrusive_ptr<Camera>(new Camera());
+        auto cam = vn::make_shared<Camera>();
         cam->lookAt(Vec3d(0.0, 8.6602540378443865, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
         if (orthographic) {
             cam->setOrthographic(-4.0, 4.0, -3.0, 3.0, 0.1, 100.0);
@@ -1895,7 +1895,7 @@ TEST(CameraManipulatorTest, AnAuthoredOffCentreOrthographicWindowSurvivesGesture
     // An off-centre window is a legal picture (a tiled view, one eye of a stereo pair, a shifted shadow frustum) and the
     // camera keeps all four bounds on purpose. The manipulator used to rewrite it from the eye distance and the field of
     // view on EVERY gesture, so the first one erased it; the window is now only written where the user changes it.
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
     cam->setOrthographic(-2.0, 6.0, -1.0, 3.0, 0.1, 100.0);
 
@@ -1917,7 +1917,7 @@ TEST(CameraManipulatorTest, AnOrthographicPanMovesThePictureAtTheWindowsOwnScale
     // A parallel picture's scale is its WINDOW, so a pan reads the window's height over the picture's pixel height -
     // not the eye distance, and not a field of view an orthographic camera does not have. A drag of one picture height
     // moves the orbit centre by exactly the window's height, whatever the eye distance says.
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
     cam->setOrthographic(-2.0, 6.0, -1.0, 3.0, 0.1, 100.0); // height 4, authored off centre
     cam->setAspect(800.0 / 600.0);
@@ -1940,7 +1940,7 @@ TEST(CameraManipulatorTest, AFirstPersonLookTurnsAboutTheEye)
     // The first-person drag is a LOOK, not an orbit: the eye stays where it is and the view direction turns. Orbiting
     // the centre would carry the eye along an arc of the orbit radius (a 0.5 rad look on a 10 unit radius moves it
     // about 5 units), which is the turntable, not a walkthrough.
-    auto        cam = intrusive_ptr<Camera>(new Camera());
+    auto        cam = vn::make_shared<Camera>();
     const Vec3d eye(8.0, 0.0, 6.0);
     cam->lookAt(eye, Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
     cam->setPerspective(60.0, 0.1, 1000.0);
@@ -1977,7 +1977,7 @@ TEST(CameraManipulatorTest, AFirstPersonArrowKeyLooksAboutTheEyeWithoutTravellin
     // about the EYE. The arrows used to call `orbit()` - the turntable's verb - so the keyboard carried the eye round
     // an arc of the orbit radius while the mouse in the same mode looked, and the design page said the arrows travel:
     // one mode, three answers (review 19 Z8 / Z10).
-    auto        cam = intrusive_ptr<Camera>(new Camera());
+    auto        cam = vn::make_shared<Camera>();
     const Vec3d eye(8.0, 0.0, 6.0);
     cam->lookAt(eye, Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
     cam->setPerspective(60.0, 0.1, 1000.0);
@@ -2020,7 +2020,7 @@ TEST(CameraManipulatorTest, AnOrthographicFitToScreenSizesTheWindowToTheScene)
     const Aabbd  box    = scene.boundingBox();
     const double radius = (box.size() * 0.5).length();
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0, 0, 10), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
     cam->setOrthographic(-1.0, 1.0, -1.0, 1.0, 0.1, 1000.0);
     cam->setAspect(1.0);
@@ -2043,7 +2043,7 @@ TEST(CameraManipulatorTest, FitToScreenFramesScene)
     scene.setRoot(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
     const Aabbd box = scene.boundingBox();
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0, 0, 10), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
     cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -2062,7 +2062,7 @@ TEST(CameraManipulatorTest, FittingABoxFramesThatBoxNotTheScene)
     Scene scene;
     scene.setRoot(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0, 0, 10), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
     cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -2088,7 +2088,7 @@ TEST(CameraManipulatorTest, AFitKeepsTheCamerasDirectionAndRoll)
     // FRAMING IS NOT A VIEW CHANGE: the fit moves the orbit centre and the eye distance and leaves the camera's
     // direction and up exactly as the user left them - a trackball's roll is part of that view. The old fit levelled
     // the picture, which read as "fit to window changed my view".
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     const Vec3d rolled_up{ 0.0, 0.5, std::sqrt(3.0) * 0.5 }; // the level +Z up turned 30 degrees about the view axis
     cam->lookAt(Vec3d(10.0, 0.0, 0.0), Vec3d(0.0, 0.0, 0.0), rolled_up);
     cam->setPerspective(60.0, 0.1, 1000.0);
@@ -2118,7 +2118,7 @@ TEST(CameraManipulatorTest, AFitFramesTheSameWayInEveryModeAndOnlyTheTurntableLe
     const Aabbd box(vn::math::Point3d(-5.0, -5.0, -5.0), vn::math::Point3d(15.0, 5.0, 5.0));
 
     for (const auto mode : { CameraManipulator::Mode::Orbit, CameraManipulator::Mode::FirstPerson, CameraManipulator::Mode::Trackball }) {
-        auto cam = intrusive_ptr<Camera>(new Camera());
+        auto cam = vn::make_shared<Camera>();
         cam->lookAt(Vec3d(10.0, 0.0, 0.0), Vec3d(0.0, 0.0, 0.0), rolled_up);
         cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -2138,7 +2138,7 @@ TEST(CameraManipulatorTest, AFitFramesTheSameWayInEveryModeAndOnlyTheTurntableLe
     }
 
     // ...and the turntable is still the turntable: its NEXT rotate levels the horizon, where the mode says it does.
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(10.0, 0.0, 0.0), Vec3d(0.0, 0.0, 0.0), rolled_up);
     cam->setPerspective(60.0, 0.1, 1000.0);
 
@@ -2160,7 +2160,7 @@ TEST(CameraManipulatorTest, TheInteractionShapeIsTheCameraPictureNotThePane)
     // pointing at - gains, framing, and the orthographic window - and that shape is the camera's, the same number
     // the projection and the picking ray use. A manipulator that kept its own copy of the last resize would let
     // the two drift; what it keeps from a resize is the PIXEL extent (below), which is a different fact.
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->setOrthographic(-1.0, 1.0, -1.0, 1.0, 0.1, 100.0);
 
     Scene                  scene;
@@ -2184,7 +2184,7 @@ TEST(CameraManipulatorTest, TheInteractionShapeIsTheCameraPictureNotThePane)
 
 TEST(CameraManipulatorTest, HomeRestoresInitialView)
 {
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0, 0, 10), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
 
     OrbitCameraManipulator manip(cam.get());
@@ -2208,7 +2208,7 @@ TEST(RayIntersectionTest, HitsTriangle)
     auto geom = geometryOf(*makeUnitTriangle());
 
     vn::geom::spatial::Rayd ray(vn::math::Point3d(0.25, 0.25, 1.0), Vec3d(0, 0, -1));
-    RayIntersectionResult   result = RayIntersection::intersect(ray, geom.get(), Mat4d());
+    RayIntersectionResult   result = RayIntersection::intersect(ray, geom, Mat4d());
     EXPECT_TRUE(result.hit);
     EXPECT_NEAR(result.distance, 1.0, 1e-6);
     EXPECT_NEAR(result.point.x, 0.25, 1e-6);
@@ -2225,7 +2225,7 @@ TEST(RayIntersectionTest, AMirroredPlacementKeepsTheAuthoredNormal)
     Mat4d mirror;
     mirror(0, 0) = -1.0;
     vn::geom::spatial::Rayd ray(vn::math::Point3d(-0.25, 0.25, 1.0), Vec3d(0, 0, -1));
-    const RayIntersectionResult result = RayIntersection::intersect(ray, geom.get(), mirror);
+    const RayIntersectionResult result = RayIntersection::intersect(ray, geom, mirror);
     ASSERT_TRUE(result.hit);
     EXPECT_NEAR(result.normal.z, 1.0, 1e-6) << "the authored front normal transforms covariantly through a mirror";
 }
@@ -2236,7 +2236,7 @@ TEST(RayIntersectionTest, MissesTriangle)
 
     // vn::geom::spatial::Rayd aimed outside the triangle.
     vn::geom::spatial::Rayd ray(vn::math::Point3d(5, 5, 1), Vec3d(0, 0, -1));
-    RayIntersectionResult   result = RayIntersection::intersect(ray, geom.get(), Mat4d());
+    RayIntersectionResult   result = RayIntersection::intersect(ray, geom, Mat4d());
     EXPECT_FALSE(result.hit);
 }
 
@@ -2246,9 +2246,9 @@ TEST(RayIntersectionTest, AStripAndAFanAreSurfacesToo)
     // strip or a fan is just as much a surface as a list. The winding matters here too - a strip reverses it on
     // every other triangle, and the reported normal must be the one the GPU would rasterise.
     const auto make_mesh = [](Topology topology, std::vector<float> positions, std::vector<std::uint32_t> indices) {
-        auto geometry = intrusive_ptr<Geometry>(new Geometry());
-        geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
-        auto arena = intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices)));
+        auto geometry = vn::make_shared<Geometry>();
+        geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
+        auto arena = vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices));
         geometry->clearPrimitives();
         Primitive primitive;
         primitive.topology = topology;
@@ -2263,7 +2263,7 @@ TEST(RayIntersectionTest, AStripAndAFanAreSurfacesToo)
     // The count a consumer reads for its "is this worth a tree?" decision is the count the walk produces.
     EXPECT_EQ(strip->triangleCount(0), 2U) << "four strip corners make two triangles";
     const vn::geom::spatial::Rayd ray(vn::math::Point3d(0.25, 0.25, 1.0), Vec3d(0.0, 0.0, -1.0));
-    const RayIntersectionResult   strip_hit = RayIntersection::intersect(ray, strip.get(), Mat4d());
+    const RayIntersectionResult   strip_hit = RayIntersection::intersect(ray, strip, Mat4d());
     EXPECT_TRUE(strip_hit.hit) << "两条三角形都应该被走到";
     EXPECT_NEAR(strip_hit.normal.z, 1.0, 1e-6) << "strip 的奇偶翻转必须体现在法线上";
     EXPECT_NEAR(strip_hit.point.z, 0.0, 1e-6);
@@ -2272,7 +2272,7 @@ TEST(RayIntersectionTest, AStripAndAFanAreSurfacesToo)
     EXPECT_EQ(strip_hit.triangleIndex, 1U) << "the second strip triangle is the one on the x + y > 0 side";
 
     const RayIntersectionResult strip_first =
-        RayIntersection::intersect(vn::geom::spatial::Rayd(vn::math::Point3d(-0.25, -0.25, 1.0), Vec3d(0.0, 0.0, -1.0)), strip.get(), Mat4d());
+        RayIntersection::intersect(vn::geom::spatial::Rayd(vn::math::Point3d(-0.25, -0.25, 1.0), Vec3d(0.0, 0.0, -1.0)), strip, Mat4d());
     EXPECT_TRUE(strip_first.hit);
     EXPECT_EQ(strip_first.triangleIndex, 0U) << "the first strip triangle keeps the authored winding";
     EXPECT_NEAR(strip_first.normal.z, 1.0, 1e-6);
@@ -2282,7 +2282,7 @@ TEST(RayIntersectionTest, AStripAndAFanAreSurfacesToo)
     const auto                  fan     = make_mesh(Topology::TriangleFan,
                                                     { 0.0F, 0.0F, 0.0F, -1.0F, -1.0F, 0.0F, 1.0F, -1.0F, 0.0F, 1.0F, 1.0F, 0.0F, -1.0F, 1.0F, 0.0F },
                                                     { 0U, 1U, 2U, 3U, 4U });
-    const RayIntersectionResult fan_hit = RayIntersection::intersect(ray, fan.get(), Mat4d());
+    const RayIntersectionResult fan_hit = RayIntersection::intersect(ray, fan, Mat4d());
     EXPECT_TRUE(fan_hit.hit);
     EXPECT_NEAR(fan_hit.normal.z, 1.0, 1e-6);
     EXPECT_EQ(fan->triangleCount(0), 3U) << "five fan corners make three triangles around the centre";
@@ -2303,7 +2303,7 @@ TEST(RayIntersectionTest, APreparedTreeChangesTheCostAndNotTheAnswer)
     const vn::geom::spatial::Rayd ray(Point3d(0.25, 0.25, 1.0), Vec3d(0.0, 0.0, -1.0));
 
     const std::uint64_t         linear_before = grid->triangleTestCount();
-    const RayIntersectionResult linear        = RayIntersection::intersect(ray, grid.get(), Mat4d());
+    const RayIntersectionResult linear        = RayIntersection::intersect(ray, grid, Mat4d());
     const std::uint64_t         linear_tests  = grid->triangleTestCount() - linear_before;
     ASSERT_TRUE(linear.hit);
     EXPECT_EQ(linear.triangleIndex, 0u) << "the first authored triangle covers x + y < 1";
@@ -2317,7 +2317,7 @@ TEST(RayIntersectionTest, APreparedTreeChangesTheCostAndNotTheAnswer)
     ASSERT_NE(grid->bvh(0), nullptr);
 
     const std::uint64_t         tree_before = grid->triangleTestCount();
-    const RayIntersectionResult from_tree   = RayIntersection::intersect(ray, grid.get(), Mat4d());
+    const RayIntersectionResult from_tree   = RayIntersection::intersect(ray, grid, Mat4d());
     const std::uint64_t         tree_tests  = grid->triangleTestCount() - tree_before;
 
     // The tree's primitive id IS the draw's triangle ordinal, so the two walks cannot report different triangles.
@@ -2335,7 +2335,7 @@ TEST(RayIntersectionTest, APreparedTreeStillReportsEveryHit)
 {
     // AllHits is the SET of hits, not the cheapest one: the tree may cull by the ray itself, but it may not prune by
     // distance the way a closest-hit search does. Two triangles stacked along -Z are pierced by one ray.
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0f, 0.0f, 0.0f),
                          Vec3f(1.0f, 0.0f, 0.0f),
                          Vec3f(0.0f, 1.0f, 0.0f),
@@ -2345,11 +2345,11 @@ TEST(RayIntersectionTest, APreparedTreeStillReportsEveryHit)
     const auto                    geometry = geometryOf(*mesh);
     const vn::geom::spatial::Rayd ray(Point3d(0.25, 0.25, 1.0), Vec3d(0.0, 0.0, -1.0));
 
-    const auto linear = RayIntersection::intersect(ray, geometry.get(), Mat4d(), RayIntersection::Mode::AllHits);
+    const auto linear = RayIntersection::intersect(ray, geometry, Mat4d(), RayIntersection::Mode::AllHits);
     ASSERT_EQ(linear.size(), 2u) << "one triangle at z = 0, one at z = -2";
 
     ASSERT_TRUE(geometry->prepareBvh(0));
-    const auto from_tree = RayIntersection::intersect(ray, geometry.get(), Mat4d(), RayIntersection::Mode::AllHits);
+    const auto from_tree = RayIntersection::intersect(ray, geometry, Mat4d(), RayIntersection::Mode::AllHits);
     ASSERT_EQ(from_tree.size(), 2u) << "a tree may not prune an AllHits query";
 
     std::vector<std::size_t> linear_indices;
@@ -2367,8 +2367,8 @@ TEST(RayIntersectionTest, APreparedTreeStillReportsEveryHit)
 
 TEST(RayIntersectionTest, SceneQuery)
 {
-    auto scene = intrusive_ptr<Scene>(new Scene());
-    auto node  = intrusive_ptr<Group>(new Group());
+    auto scene = vn::make_shared<Scene>();
+    auto node  = vn::make_shared<Group>();
     auto geom  = geometryOf(*makeUnitTriangle());
     geom->setName(u8"tri");
     node->addChild(geom);
@@ -2390,7 +2390,7 @@ namespace
  * @param count Instances to build.
  * @return Storage whose slices cover whole matrices.
  */
-intrusive_ptr<vn::Buffer<float>> identityInstances(std::size_t count)
+sptr<vn::Buffer<float>> identityInstances(std::size_t count)
 {
     std::vector<float> values(count * static_cast<std::size_t>(kInstanceMatrixComponents), 0.0f);
     for (std::size_t instance = 0; instance < count; ++instance) {
@@ -2400,7 +2400,7 @@ intrusive_ptr<vn::Buffer<float>> identityInstances(std::size_t count)
         values[base + 10]      = 1.0f;
         values[base + 15]      = 1.0f;
     }
-    return vn::make_intrusive<vn::Buffer<float>>(std::move(values));
+    return vn::make_shared<vn::Buffer<float>>(std::move(values));
 }
 
 } // namespace
@@ -2412,7 +2412,7 @@ TEST(PrimitiveInstancingTest, AnInstancedPrimitiveDrawsEveryPlacement)
     auto  geom = geometryOf(*makeUnitTriangle());
     root->addChild(geom);
 
-    intrusive_ptr<vn::Buffer<float>> storage = identityInstances(2);
+    sptr<vn::Buffer<float>> storage = identityInstances(2);
     {
         auto edit     = storage->edit();
         edit[16 + 12] = 2.0f; // the second instance translates by +2 in x (column 3, row 0)
@@ -2447,7 +2447,7 @@ TEST(PrimitiveInstancingTest, TheInstanceCountIsTheDrawRangeAndCanChangeWithoutA
     auto  geom = geometryOf(*makeUnitTriangle());
     root->addChild(geom);
 
-    intrusive_ptr<vn::Buffer<float>> storage = identityInstances(3);
+    sptr<vn::Buffer<float>> storage = identityInstances(3);
     ASSERT_TRUE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::slice(storage, 16u, 16u)));
     ASSERT_NE(geom->primitive(0), nullptr);
     EXPECT_EQ(geom->primitive(0)->firstInstance(), 1u);
@@ -2485,7 +2485,7 @@ TEST(PrimitiveInstancingTest, WithoutAStreamItIsAPlainDrawAndMalformedStreamsAre
     EXPECT_FALSE(geom->primitive(0)->hasInstances());
 
     // A slice that is not a whole number of matrices is refused, not floored into one.
-    intrusive_ptr<vn::Buffer<float>> storage = identityInstances(1);
+    sptr<vn::Buffer<float>> storage = identityInstances(1);
     EXPECT_FALSE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::slice(storage, 0u, 8u)));
     EXPECT_FALSE(geom->primitive(0)->hasInstances());
     EXPECT_TRUE(scene.collectDrawItems(&cam)->size() == 1u);
@@ -2498,7 +2498,7 @@ TEST(PrimitiveInstancingTest, CullingUsesTheInstancesOwnBounds)
     auto  geom = geometryOf(*makeUnitTriangle());
     root->addChild(geom);
 
-    intrusive_ptr<vn::Buffer<float>> storage = identityInstances(1);
+    sptr<vn::Buffer<float>> storage = identityInstances(1);
     {
         auto edit = storage->edit();
         edit[12]  = 4000.0f;
@@ -2527,8 +2527,8 @@ TEST(PrimitiveInstancingTest, EachPrimitiveOwnsItsInstanceStream)
     geom->addPrimitive(*geom->primitive(0));
     ASSERT_EQ(geom->primitiveCount(), 2u);
 
-    intrusive_ptr<vn::Buffer<float>> first_stream  = identityInstances(2);
-    intrusive_ptr<vn::Buffer<float>> second_stream = identityInstances(3);
+    sptr<vn::Buffer<float>> first_stream  = identityInstances(2);
+    sptr<vn::Buffer<float>> second_stream = identityInstances(3);
     ASSERT_TRUE(geom->setInstanceTransforms(0u, vn::BufferSlice<float>::whole(first_stream)));
     ASSERT_TRUE(geom->setInstanceTransforms(1u, vn::BufferSlice<float>::whole(second_stream)));
     ASSERT_TRUE(geom->setInstanceCount(0u, 1u));
@@ -2550,7 +2550,7 @@ TEST(PrimitiveInstancingTest, ASameSliceAfterABufferEditStillInvalidatesTheDraw)
     auto  geom = geometryOf(*makeUnitTriangle());
     root->addChild(geom);
 
-    intrusive_ptr<vn::Buffer<float>> storage = identityInstances(1);
+    sptr<vn::Buffer<float>> storage = identityInstances(1);
     ASSERT_TRUE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::whole(storage)));
     const std::uint64_t before = geom->contentEpoch();
 
@@ -2571,7 +2571,7 @@ TEST(PrimitiveInstancingTest, PickingReportsThePrimitiveAndTheInstanceThatWasHit
     auto  geom = geometryOf(*makeUnitTriangle());
     root->addChild(geom);
 
-    intrusive_ptr<vn::Buffer<float>> storage = identityInstances(2);
+    sptr<vn::Buffer<float>> storage = identityInstances(2);
     {
         auto edit     = storage->edit();
         edit[16 + 12] = 2.0f;
@@ -2598,9 +2598,9 @@ TEST(RayIntersectionTest, AllHitsCollectsEveryTriangleSortedByDepth)
     // One geometry with two front-facing triangles stacked along -Z: a ray
     // through their centres pierces both, so AllHits returns both hits sorted
     // near to far while Nearest returns only the closer one.
-    auto scene = intrusive_ptr<Scene>(new Scene());
-    auto node  = intrusive_ptr<Group>(new Group());
-    auto mesh  = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto scene = vn::make_shared<Scene>();
+    auto node  = vn::make_shared<Group>();
+    auto mesh  = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f),
                          vn::math::Vec3f(1.0f, 0.0f, 0.0f),
                          vn::math::Vec3f(0.0f, 1.0f, 0.0f),
@@ -2640,37 +2640,37 @@ TEST(RayIntersectionTest, ASingularWorldTransformIsSkipped)
     // all and answered from that wrong space. A world transform that collapses an axis has no
     // volume to intersect, so the only honest answer is "miss".
     auto geom      = geometryOf(*makeUnitTriangle());
-    auto root      = intrusive_ptr<Group>(new Group());
-    auto transform = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto root      = vn::make_shared<Group>();
+    auto transform = vn::make_shared<MatrixTransform>();
     transform->setMatrix(vn::math::scale(Vec3d(0.0, 1.0, 1.0))); // x collapsed
     transform->addChild(geom);
     root->addChild(transform);
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     scene->setRoot(root);
 
     // The ray crosses the triangle's plane exactly on the collapsed axis, i.e. the AABB slab test
     // alone cannot reject it — the invertibility check is what has to.
     vn::geom::spatial::Rayd ray(vn::math::Point3d(0.0, 0.25, 1.0), Vec3d(0, 0, -1));
-    EXPECT_FALSE(RayIntersection::intersect(ray, geom.get(), transform->matrix()).hit);
+    EXPECT_FALSE(RayIntersection::intersect(ray, geom, transform->matrix()).hit);
     EXPECT_FALSE(RayIntersection::intersectScene(ray, scene.get()).hit);
 
     // Positive control: the same setup with a real (tiny) scale still hits, so the guard rejects
     // degeneracy rather than "everything that is not the identity".
-    auto thin = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto thin = vn::make_shared<MatrixTransform>();
     thin->setMatrix(vn::math::scale(Vec3d(1e-4, 1.0, 1.0)));
-    EXPECT_TRUE(RayIntersection::intersect(ray, geom.get(), thin->matrix()).hit);
+    EXPECT_TRUE(RayIntersection::intersect(ray, geom, thin->matrix()).hit);
 }
 
 TEST(RayIntersectionTest, TheLayerMaskSelectsWhatIsPicked)
 {
     // Picking is a second consumer of the layer declaration: the same selection the collection applies
     // (visible gate; the drawn node's resolved layers against the mask; a re-declaration counts).
-    auto scene = intrusive_ptr<Scene>(new Scene());
-    auto root  = intrusive_ptr<Group>(new Group());
+    auto scene = vn::make_shared<Scene>();
+    auto root  = vn::make_shared<Group>();
 
     auto near_geom = geometryOf(*makeUnitTriangle()); // hit at distance 1
     near_geom->setName(u8"near");
-    auto far_place = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto far_place = vn::make_shared<MatrixTransform>();
     far_place->setMatrix(vn::math::translate(Vec3d(0.0, 0.0, -2.0)));
     auto far_geom = geometryOf(*makeUnitTriangle()); // hit at distance 3
     far_geom->setName(u8"far");
@@ -2708,7 +2708,7 @@ TEST(RayIntersectionTest, AFadedOutSubtreeIsNeitherDrawnNorPicked)
     // Before this, a node at opacity 0 still produced a draw (blending nothing) and still answered a pick, so a part
     // faded all the way out still caught clicks; and two NEGATIVE multipliers down one fold came back out positive,
     // so the picture depended on how many nodes somebody had faded.
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     auto node  = makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr, u8"tri");
     root->addChild(node);
@@ -2791,34 +2791,34 @@ TEST(MaterialTest, Setters)
 
 TEST(MaterialTest, AMaterialsTwoSidedStatementReachesAuthoredCulling)
 {
-    auto material = vn::make_intrusive<Material>();
+    auto material = vn::make_shared<Material>();
     material->setDoubleSided(false);
-    DrawItem one_sided(intrusive_ptr<Geometry>(), material, Mat4d{});
+    DrawItem one_sided(sptr<Geometry>(), material, Mat4d{});
     ASSERT_TRUE(one_sided.authored_state.cullMode.has_value());
     EXPECT_EQ(*one_sided.authored_state.cullMode, CullMode::Back);
 
     material->setDoubleSided(true);
-    DrawItem two_sided(intrusive_ptr<Geometry>(), material, Mat4d{});
+    DrawItem two_sided(sptr<Geometry>(), material, Mat4d{});
     ASSERT_TRUE(two_sided.authored_state.cullMode.has_value());
     EXPECT_EQ(*two_sided.authored_state.cullMode, CullMode::None);
 
     // An explicit StateNode cull statement wins over the material's statement.
     material->setDoubleSided(false);
-    DrawItem explicit_cull(intrusive_ptr<Geometry>(), material, Mat4d{});
+    DrawItem explicit_cull(sptr<Geometry>(), material, Mat4d{});
     explicit_cull.authored_state.cullMode = CullMode::Front;
     explicit_cull.applyMaterialSides();
     ASSERT_TRUE(explicit_cull.authored_state.cullMode.has_value());
     EXPECT_EQ(*explicit_cull.authored_state.cullMode, CullMode::Front);
 
     material->clearDoubleSided();
-    DrawItem unspecified(intrusive_ptr<Geometry>(), material, Mat4d{});
+    DrawItem unspecified(sptr<Geometry>(), material, Mat4d{});
     EXPECT_FALSE(unspecified.authored_state.cullMode.has_value()) << "unstated leaves the engine default (no culling)";
 }
 
 TEST(MaterialTest, CarriesTheFiveTextureSlots)
 {
-    auto texture = intrusive_ptr<Texture>(new Texture2D(4, 4, PixelFormat::Rgba8Srgb));
-    auto other   = intrusive_ptr<Texture>(new Texture2D(2, 2, PixelFormat::Rgba8Unorm));
+    auto texture = vn::make_shared<Texture2D>(4, 4, PixelFormat::Rgba8Srgb);
+    auto other   = vn::make_shared<Texture2D>(2, 2, PixelFormat::Rgba8Unorm);
 
     Material mat;
     for (const TextureSlot slot :
@@ -2840,12 +2840,12 @@ TEST(MaterialTest, CarriesTheFiveTextureSlots)
     EXPECT_TRUE(mat.hasTexture(TextureSlot::BaseColor));
     EXPECT_EQ(mat.sampler(TextureSlot::BaseColor).address_u, Sampler::AddressMode::ClampToEdge)
         << "the slot carries its own read state, not the cache's default";
-    EXPECT_EQ(texture->useCount(), 2u);
+    EXPECT_EQ(texture.useCount(), 2u);
 
     mat.clearTexture(TextureSlot::BaseColor);
     EXPECT_EQ(mat.texture(TextureSlot::BaseColor), nullptr);
     EXPECT_FALSE(mat.hasTexture(TextureSlot::BaseColor));
-    EXPECT_EQ(texture->useCount(), 1u) << "clearing the slot released the material's reference";
+    EXPECT_EQ(texture.useCount(), 1u) << "clearing the slot released the material's reference";
 }
 
 /**
@@ -2859,7 +2859,7 @@ TEST(MaterialTest, CarriesTheFiveTextureSlots)
  */
 TEST(MaterialTest, TheRevisionMovesWhenAShadingValueChanges)
 {
-    auto     texture = intrusive_ptr<Texture>(new Texture2D(4, 4, PixelFormat::Rgba8Srgb));
+    auto     texture = vn::make_shared<Texture2D>(4, 4, PixelFormat::Rgba8Srgb);
     Material mat;
     EXPECT_EQ(mat.revision(), 0u) << "a material nobody changed has not changed";
 
@@ -2903,7 +2903,7 @@ namespace
 /**
  * @brief Collects the commands of a scene rooted at @p root.
  */
-std::vector<DrawItem> commandsOf(const intrusive_ptr<Node>& root, Camera& camera)
+std::vector<DrawItem> commandsOf(const sptr<Node>& root, Camera& camera)
 {
     Scene scene;
     scene.setRoot(root);
@@ -2915,8 +2915,8 @@ std::vector<DrawItem> commandsOf(const intrusive_ptr<Node>& root, Camera& camera
 TEST(MaterialInheritanceTest, ASubtreeMaterialCoversEveryGeometryUnderIt)
 {
     // The point of the feature: one material on a subtree instead of one per Geometry.
-    auto material = MaterialPtr(new Material());
-    auto state    = intrusive_ptr<StateNode>(new StateNode());
+    auto material = vn::make_shared<Material>();
+    auto state    = vn::make_shared<StateNode>();
     state->setMaterial(material);
     state->addChild(geometryOf(*makeUnitTriangle()));
 
@@ -2930,13 +2930,13 @@ TEST(MaterialInheritanceTest, ASubtreeMaterialCoversEveryGeometryUnderIt)
 
 TEST(MaterialInheritanceTest, AGeometrysOwnMaterialWinsOverAnAncestor)
 {
-    auto inherited = MaterialPtr(new Material());
-    auto own       = MaterialPtr(new Material());
+    auto inherited = vn::make_shared<Material>();
+    auto own       = vn::make_shared<Material>();
 
     auto geometry = geometryOf(*makeUnitTriangle());
     geometry->setMaterial(own);
 
-    auto state = intrusive_ptr<StateNode>(new StateNode());
+    auto state = vn::make_shared<StateNode>();
     state->setMaterial(inherited);
     state->addChild(geometry);
 
@@ -2950,14 +2950,14 @@ TEST(MaterialInheritanceTest, AGeometrysOwnMaterialWinsOverAnAncestor)
 
 TEST(MaterialInheritanceTest, TheNearestAncestorWinsWhenSeveralSetOne)
 {
-    auto outermost = MaterialPtr(new Material());
-    auto innermost = MaterialPtr(new Material());
+    auto outermost = vn::make_shared<Material>();
+    auto innermost = vn::make_shared<Material>();
 
-    auto inner = intrusive_ptr<StateNode>(new StateNode());
+    auto inner = vn::make_shared<StateNode>();
     inner->setMaterial(innermost);
     inner->addChild(geometryOf(*makeUnitTriangle()));
 
-    auto outer = intrusive_ptr<StateNode>(new StateNode());
+    auto outer = vn::make_shared<StateNode>();
     outer->setMaterial(outermost);
     outer->addChild(inner);
 
@@ -2971,13 +2971,13 @@ TEST(MaterialInheritanceTest, TheNearestAncestorWinsWhenSeveralSetOne)
 
 TEST(MaterialInheritanceTest, ClearingTheOverrideRestoresInheritance)
 {
-    auto inherited = MaterialPtr(new Material());
+    auto inherited = vn::make_shared<Material>();
 
-    auto inner = intrusive_ptr<StateNode>(new StateNode());
-    inner->setMaterial(MaterialPtr(new Material()));
+    auto inner = vn::make_shared<StateNode>();
+    inner->setMaterial(vn::make_shared<Material>());
     inner->addChild(geometryOf(*makeUnitTriangle()));
 
-    auto outer = intrusive_ptr<StateNode>(new StateNode());
+    auto outer = vn::make_shared<StateNode>();
     outer->setMaterial(inherited);
     outer->addChild(inner);
 
@@ -2994,18 +2994,18 @@ TEST(MaterialInheritanceTest, ClearingTheOverrideRestoresInheritance)
 TEST(MaterialInheritanceTest, TwoSubtreesWithDifferentMaterialsResolveSeparately)
 {
     // Resolution is per PATH, not a single "first one found": two branches of one tree keep their own.
-    auto left_material  = MaterialPtr(new Material());
-    auto right_material = MaterialPtr(new Material());
+    auto left_material  = vn::make_shared<Material>();
+    auto right_material = vn::make_shared<Material>();
 
-    auto left = intrusive_ptr<StateNode>(new StateNode());
+    auto left = vn::make_shared<StateNode>();
     left->setMaterial(left_material);
     left->addChild(geometryOf(*makeUnitTriangle()));
 
-    auto right = intrusive_ptr<StateNode>(new StateNode());
+    auto right = vn::make_shared<StateNode>();
     right->setMaterial(right_material);
     right->addChild(geometryOf(*makeUnitTriangle()));
 
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(left);
     root->addChild(right);
 
@@ -3021,7 +3021,7 @@ TEST(MaterialInheritanceTest, TwoSubtreesWithDifferentMaterialsResolveSeparately
 TEST(MaterialInheritanceTest, WithoutAnyMaterialTheCommandCarriesNone)
 {
     // Null has to stay reachable: that is how "let the engine default apply" is expressed.
-    auto state = intrusive_ptr<StateNode>(new StateNode());
+    auto state = vn::make_shared<StateNode>();
     state->addChild(geometryOf(*makeUnitTriangle()));
 
     Camera camera;
@@ -3078,14 +3078,14 @@ TEST(TextureTest, HoldsItsFacesByStrongReference)
 {
     CubeMap texture(4, PixelFormat::Rgba8Unorm);
 
-    intrusive_ptr<const Image> face = sourceImage(texture, 1);
+    sptr<const Image> face = sourceImage(texture, 1);
     texture.setLayer(2, face);
 
     EXPECT_EQ(texture.layer(2), face.get());
-    EXPECT_EQ(face->useCount(), 2u);
+    EXPECT_EQ(face.useCount(), 2u);
 
     texture.setLayer(2, nullptr);
-    EXPECT_EQ(face->useCount(), 1u);
+    EXPECT_EQ(face.useCount(), 1u);
     EXPECT_FALSE(texture.hasLayer(2));
 }
 
@@ -3110,9 +3110,9 @@ TEST(TextureTest, RejectsASourceThatDoesNotMatchTheDescription)
 
     // Each of these differs from the description in exactly one field, so the check that fires is the one
     // under test rather than an earlier one.
-    intrusive_ptr<const Image> wrong_format(new Image(8, 4, PixelFormat::Rgba32Float, 2));
-    intrusive_ptr<const Image> wrong_size(new Image(4, 4, PixelFormat::Rgba8Unorm, 2));
-    intrusive_ptr<const Image> wrong_mips(new Image(8, 4, PixelFormat::Rgba8Unorm, 1));
+    sptr<const Image> wrong_format = vn::make_shared<Image>(8, 4, PixelFormat::Rgba32Float, 2);
+    sptr<const Image> wrong_size = vn::make_shared<Image>(4, 4, PixelFormat::Rgba8Unorm, 2);
+    sptr<const Image> wrong_mips = vn::make_shared<Image>(8, 4, PixelFormat::Rgba8Unorm, 1);
 
     EXPECT_THROW(texture.setLayer(0, wrong_format), std::invalid_argument);
     EXPECT_THROW(texture.setLayer(0, wrong_size), std::invalid_argument);
@@ -3204,7 +3204,7 @@ TEST(Texture2DTest, RejectsAnImageThatDoesNotMatchTheDescription)
 {
     Texture2D texture(8, 4, PixelFormat::Rgba8Unorm, 2);
 
-    intrusive_ptr<const Image> wrong_size(new Image(4, 4, PixelFormat::Rgba8Unorm, 2));
+    sptr<const Image> wrong_size = vn::make_shared<Image>(4, 4, PixelFormat::Rgba8Unorm, 2);
     EXPECT_THROW(texture.setImage(wrong_size), std::invalid_argument);
     EXPECT_EQ(texture.image(), nullptr) << "a rejected image must not be stored";
 
@@ -3247,7 +3247,7 @@ TEST(CubeMapTest, EachFaceIsFilledAndReadBackByName)
 {
     CubeMap cube(4, PixelFormat::Rgba8Unorm);
 
-    intrusive_ptr<const Image> front = sourceImage(cube, 1);
+    sptr<const Image> front = sourceImage(cube, 1);
     cube.setFaceImage(CubeMap::Face::PosZ, front);
 
     EXPECT_EQ(cube.faceImage(CubeMap::Face::PosZ), front.get());
@@ -3312,7 +3312,7 @@ TEST(GeometryTest, MeshCounts)
 
 TEST(GeometryTest, NoShapeYieldsZero)
 {
-    auto geom = intrusive_ptr<Geometry>(new Geometry());
+    auto geom = vn::make_shared<Geometry>();
     EXPECT_EQ(geom->vertexCount(), 0u);
     EXPECT_FALSE(geom->hasPositions());
     EXPECT_FALSE(geom->hasNormals());
@@ -3325,7 +3325,7 @@ TEST(GeometryTest, NoShapeYieldsZero)
 TEST(NodeTest, LeafGeometryBinding)
 {
     Group node;
-    auto  geom = intrusive_ptr<Geometry>(new Geometry());
+    auto  geom = vn::make_shared<Geometry>();
     node.addChild(geom);
     EXPECT_EQ(node.children().size(), 1u);
     EXPECT_EQ(node.children()[0].get(), geom.get());
@@ -3336,8 +3336,8 @@ TEST(NodeTest, LeafGeometryBinding)
 TEST(NodeTest, MultipleLeafGeometries)
 {
     Group node;
-    auto  geom1 = intrusive_ptr<Geometry>(new Geometry());
-    auto  geom2 = intrusive_ptr<Geometry>(new Geometry());
+    auto  geom1 = vn::make_shared<Geometry>();
+    auto  geom2 = vn::make_shared<Geometry>();
     node.addChild(geom1);
     node.addChild(geom2);
 
@@ -3348,8 +3348,8 @@ TEST(NodeTest, MultipleLeafGeometries)
 
 TEST(NodeTest, ChildHierarchy)
 {
-    auto parent = intrusive_ptr<Group>(new Group());
-    auto child  = intrusive_ptr<Node>(new Node());
+    auto parent = vn::make_shared<Group>();
+    auto child  = vn::make_shared<Node>();
     parent->addChild(child);
 
     EXPECT_EQ(parent->children().size(), 1u);
@@ -3362,9 +3362,9 @@ TEST(NodeTest, ChildHierarchy)
 
 TEST(NodeTest, DestroyingParentDetachesSurvivingChild)
 {
-    auto child = intrusive_ptr<Node>(new Node());
+    auto child = vn::make_shared<Node>();
     {
-        auto parent = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+        auto parent = vn::make_shared<MatrixTransform>();
         parent->setMatrix(vn::math::translate(Vec3d(3, 0, 0)));
         parent->addChild(child);
 
@@ -3382,9 +3382,9 @@ TEST(NodeTest, DestroyingParentDetachesSurvivingChild)
 
 TEST(NodeTest, ChildHierarchyReparentsInsteadOfAdoptingTwice)
 {
-    auto first  = intrusive_ptr<Group>(new Group());
-    auto second = intrusive_ptr<Group>(new Group());
-    auto child  = intrusive_ptr<Node>(new Node());
+    auto first  = vn::make_shared<Group>();
+    auto second = vn::make_shared<Group>();
+    auto child  = vn::make_shared<Node>();
 
     first->addChild(child);
     second->addChild(child);
@@ -3401,9 +3401,9 @@ TEST(NodeTest, AddChildRejectsCycles)
     // A cyclic graph would make every tree traversal (command collection,
     // bounds, picking, find) recurse forever, so the add must be rejected and
     // leave the graph untouched.
-    auto outer  = intrusive_ptr<Group>(new Group());
-    auto middle = intrusive_ptr<Group>(new Group());
-    auto leaf   = intrusive_ptr<Group>(new Group());
+    auto outer  = vn::make_shared<Group>();
+    auto middle = vn::make_shared<Group>();
+    auto leaf   = vn::make_shared<Group>();
     outer->addChild(middle);
     middle->addChild(leaf);
 
@@ -3437,8 +3437,8 @@ TEST(NodeTest, AddChildRejectsCycles)
 
 TEST(NodeTest, WorldTransformCascades)
 {
-    auto parent = intrusive_ptr<MatrixTransform>(new MatrixTransform());
-    auto child  = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto parent = vn::make_shared<MatrixTransform>();
+    auto child  = vn::make_shared<MatrixTransform>();
     parent->addChild(child);
 
     // Parent translates by (1, 0, 0), child by (2, 0, 0).
@@ -3454,7 +3454,7 @@ TEST(NodeTest, WorldTransformCascades)
 
 TEST(NodeTest, BoundingBoxWithTransform)
 {
-    auto node = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto node = vn::make_shared<MatrixTransform>();
     auto geom = geometryOf(*makeUnitTriangle());
     node->addChild(geom);
     node->setMatrix(vn::math::translate(Vec3d(10, 0, 0)));
@@ -3483,9 +3483,9 @@ TEST(MatrixTransformTest, MatrixRoundTrip)
 
 TEST(MatrixTransformTest, WorldMatrixAccumulatesNested)
 {
-    auto outer = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto outer = vn::make_shared<MatrixTransform>();
     outer->setMatrix(vn::math::translate(Vec3d(1, 0, 0)));
-    auto inner = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto inner = vn::make_shared<MatrixTransform>();
     inner->setMatrix(vn::math::translate(Vec3d(0, 2, 0)));
     outer->addChild(inner);
 
@@ -3498,10 +3498,10 @@ TEST(MatrixTransformTest, WorldMatrixAccumulatesNested)
 
 TEST(MatrixTransformTest, PlainGroupPassesTransformThrough)
 {
-    auto root = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto root = vn::make_shared<MatrixTransform>();
     root->setMatrix(vn::math::translate(Vec3d(1, 0, 0)));
-    auto group = intrusive_ptr<Group>(new Group());
-    auto leaf  = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto group = vn::make_shared<Group>();
+    auto leaf  = vn::make_shared<MatrixTransform>();
     leaf->setMatrix(vn::math::translate(Vec3d(0, 0, 3)));
     root->addChild(group);
     group->addChild(leaf);
@@ -3515,9 +3515,9 @@ TEST(MatrixTransformTest, PlainGroupPassesTransformThrough)
 
 TEST(MatrixTransformTest, NestedBoundingBoxIsWorld)
 {
-    auto outer = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto outer = vn::make_shared<MatrixTransform>();
     outer->setMatrix(vn::math::translate(Vec3d(10, 0, 0)));
-    auto inner = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto inner = vn::make_shared<MatrixTransform>();
     inner->setMatrix(vn::math::translate(Vec3d(0, 5, 0)));
     outer->addChild(inner);
 
@@ -3541,9 +3541,9 @@ TEST(NodeTest, TheLocalBoxPlacedByTheWorldMatrixIsTheWorldBox)
     // box by its own worldMatrix(). On a chain with rotation, translation and non-uniform scale the two
     // must be the SAME box - if they could disagree, culling would decide differently depending on which
     // spelling asked.
-    auto outer = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto outer = vn::make_shared<MatrixTransform>();
     outer->setMatrix(vn::math::translate(Vec3d(3.0, -2.0, 1.0)) * vn::math::rotate(Vec3d(0.0, 0.0, 1.0), 0.7) * vn::math::scale(Vec3d(2.0, 0.5, 1.5)));
-    auto inner = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto inner = vn::make_shared<MatrixTransform>();
     inner->setMatrix(vn::math::rotate(Vec3d(1.0, 0.0, 0.0), 0.4) * vn::math::translate(Vec3d(0.0, 1.0, 0.0)));
     auto geom = geometryOf(*makeUnitTriangle());
     outer->addChild(inner);
@@ -3568,7 +3568,7 @@ TEST(MatrixTransformTest, WorldMatrixIsOwnMatrixForSingleNode)
 {
     // A lone MatrixTransform's worldMatrix is exactly its own matrix (no
     // self-doubling when folding the parent chain).
-    auto node = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto node = vn::make_shared<MatrixTransform>();
     node->setMatrix(vn::math::translate(Vec3d(4, 0, 0)));
     const auto p = node->worldMatrix() * vn::math::Point3d(0, 0, 0);
     EXPECT_NEAR(p.x, 4.0, 1e-9);
@@ -3625,9 +3625,9 @@ TEST(PositionAttitudeTransformTest, SetTransformTakesAnIsometryAndLeavesScaleAlo
 
 TEST(PositionAttitudeTransformTest, NestedTransformsAccumulate)
 {
-    auto outer = intrusive_ptr<PositionAttitudeTransform>(new PositionAttitudeTransform());
+    auto outer = vn::make_shared<PositionAttitudeTransform>();
     outer->setPosition(Point3d(1, 0, 0));
-    auto inner = intrusive_ptr<PositionAttitudeTransform>(new PositionAttitudeTransform());
+    auto inner = vn::make_shared<PositionAttitudeTransform>();
     inner->setPosition(Point3d(0, 2, 0));
     outer->addChild(inner);
 
@@ -3638,7 +3638,7 @@ TEST(PositionAttitudeTransformTest, NestedTransformsAccumulate)
 
 TEST(PositionAttitudeTransformTest, WorldBoxFollowsTheProperties)
 {
-    auto place = intrusive_ptr<PositionAttitudeTransform>(new PositionAttitudeTransform());
+    auto place = vn::make_shared<PositionAttitudeTransform>();
     place->addChild(geometryOf(*makeUnitTriangle()));
 
     place->setPosition(Point3d(10, 0, 0));
@@ -3660,7 +3660,7 @@ TEST(PositionAttitudeTransformTest, AnEditInvalidatesTheCollectedCommands)
 {
     Scene scene;
     auto  root  = setIdentityRoot(scene);
-    auto  place = intrusive_ptr<PositionAttitudeTransform>(new PositionAttitudeTransform());
+    auto  place = vn::make_shared<PositionAttitudeTransform>();
     root->addChild(place);
     place->addChild(makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"tri"));
 
@@ -3784,9 +3784,9 @@ TEST(AutoTransformTest, ParentTranslationAndRotationReachTheBillboard)
 {
     // OSG semantics: the parent transform is inherited; RotateToScreen cancels the parent's ROTATION in
     // world space, but its translation still places the billboard.
-    auto parent = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto parent = vn::make_shared<MatrixTransform>();
     parent->setMatrix(vn::math::translate(Vec3d(10, 0, 0)) * vn::math::rotate(Vec3d(0, 1, 0), vn::math::PI_HALF));
-    auto billboard = intrusive_ptr<AutoTransform>(new AutoTransform());
+    auto billboard = vn::make_shared<AutoTransform>();
     billboard->setAutoRotateMode(AutoTransform::AutoRotateMode::RotateToScreen);
     parent->addChild(billboard);
 
@@ -3804,9 +3804,9 @@ TEST(AutoTransformTest, ParentTranslationAndRotationReachTheBillboard)
 
 TEST(AutoTransformTest, RotateToCameraUnderARotatedParentFacesTheEye)
 {
-    auto parent = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto parent = vn::make_shared<MatrixTransform>();
     parent->setMatrix(vn::math::translate(Vec3d(1, 0, 0)) * vn::math::rotate(Vec3d(0, 1, 0), vn::math::PI_HALF));
-    auto billboard = intrusive_ptr<AutoTransform>(new AutoTransform());
+    auto billboard = vn::make_shared<AutoTransform>();
     billboard->setAutoRotateMode(AutoTransform::AutoRotateMode::RotateToCamera);
     parent->addChild(billboard);
 
@@ -3852,9 +3852,9 @@ TEST(AutoTransformTest, RotateToAxisKeepsTheAxisFixedAndTurnsToTheEye)
 
 TEST(AutoTransformTest, RotateToAxisUnderARotatedParentKeepsItsWorldAxis)
 {
-    auto parent = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto parent = vn::make_shared<MatrixTransform>();
     parent->setMatrix(vn::math::rotate(Vec3d(0, 1, 0), vn::math::PI_HALF));
-    auto billboard = intrusive_ptr<AutoTransform>(new AutoTransform());
+    auto billboard = vn::make_shared<AutoTransform>();
     billboard->setAutoRotateMode(AutoTransform::AutoRotateMode::RotateToAxis);
     parent->addChild(billboard);
 
@@ -3888,7 +3888,7 @@ TEST(AutoTransformTest, AutoScaleCancelsAUniformParentScale)
     Mat4d plain_world;
     ASSERT_EQ(resolveView(billboard, Mat4d(), view, plain_world), ViewDependence::ViewAndViewport);
 
-    auto parent = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto parent = vn::make_shared<MatrixTransform>();
     parent->setMatrix(vn::math::scale(Vec3d(2, 2, 2)));
     Mat4d scaled_world;
     ASSERT_EQ(resolveView(billboard, parent->worldMatrix(), view, scaled_world), ViewDependence::ViewAndViewport);
@@ -3901,7 +3901,7 @@ TEST(AutoTransformTest, TwoViewsGetTheirOwnCommandMatrices)
 {
     Scene scene;
     auto  root      = setIdentityRoot(scene);
-    auto  billboard = intrusive_ptr<AutoTransform>(new AutoTransform());
+    auto  billboard = vn::make_shared<AutoTransform>();
     billboard->setAutoRotateMode(AutoTransform::AutoRotateMode::RotateToScreen);
     billboard->addChild(makeTriangleNode(Vec3d(0, 0, 0), nullptr, u8"tri"));
     root->addChild(billboard);
@@ -4002,7 +4002,7 @@ TEST(AutoTransformTest, TwoViewportsGetTheirOwnCommandMatrices)
 {
     Scene scene;
     auto  root      = setIdentityRoot(scene);
-    auto  billboard = intrusive_ptr<AutoTransform>(new AutoTransform());
+    auto  billboard = vn::make_shared<AutoTransform>();
     billboard->setAutoRotateMode(AutoTransform::AutoRotateMode::RotateToScreen);
     billboard->setAutoScaleToScreen(true);
     billboard->addChild(makeTriangleNode(Vec3d(0, 0, 0), nullptr, u8"tri"));
@@ -4028,7 +4028,7 @@ TEST(AutoTransformTest, TwoViewportsGetTheirOwnCommandMatrices)
 
 TEST(AutoTransformTest, TheBoundingBoxCoversEveryOrientation)
 {
-    auto billboard = intrusive_ptr<AutoTransform>(new AutoTransform());
+    auto billboard = vn::make_shared<AutoTransform>();
     billboard->setAutoRotateMode(AutoTransform::AutoRotateMode::RotateToScreen);
     billboard->setPosition(Point3d(10, 0, 0));
     billboard->addChild(geometryOf(*makeUnitTriangle()));
@@ -4051,9 +4051,9 @@ TEST(AutoTransformTest, TheBoundingBoxCoversEveryOrientation)
 
 TEST(GroupTest, ReParentDetachesFromOldParent)
 {
-    auto first  = intrusive_ptr<Group>(new Group());
-    auto second = intrusive_ptr<Group>(new Group());
-    auto child  = intrusive_ptr<Node>(new Node());
+    auto first  = vn::make_shared<Group>();
+    auto second = vn::make_shared<Group>();
+    auto child  = vn::make_shared<Node>();
     first->addChild(child);
     second->addChild(child);
 
@@ -4066,7 +4066,7 @@ TEST(GroupTest, ReParentDetachesFromOldParent)
 TEST(SceneTest, CollectCommandsBakesNestedWorldMatrix)
 {
     Scene scene;
-    auto  root = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto  root = vn::make_shared<MatrixTransform>();
     root->setMatrix(vn::math::translate(Vec3d(0, 0, -5)));
     auto holder = makeTriangleNode(Vec3d(0, 0, 0), nullptr, u8"tri");
     root->addChild(holder);
@@ -4176,7 +4176,7 @@ TEST(GeometryTest, ProgramSlotDefaultsNull)
     Geometry geom;
     EXPECT_EQ(geom.program(), nullptr);
 
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"flat-red");
     geom.setProgram(program);
     EXPECT_EQ(geom.program(), program.get());
@@ -4266,7 +4266,7 @@ TEST(MeshTest, ColorsAreOptionalAndSharedLikeTheOtherAttributes)
 
 TEST(MeshTest, AttributeStorageIsSharedNotCopied)
 {
-    intrusive_ptr<vn::models::TriangleMesh> mesh(new vn::models::TriangleMesh());
+    sptr<vn::models::TriangleMesh> mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f) });
 
     // A second consumer (the renderer, here just a holder) takes the shareable handle rather than a copy.
@@ -4294,7 +4294,7 @@ TEST(MeshTest, ASetterInstallsNewStorageInsteadOfEdittingIt)
 {
     // One edit is one SET. Nothing in the mesh mutates a buffer it already handed out, so a setter needs no
     // announcement: the buffer it installs is a new object, and a cache keyed on (buffer, revision) sees a new key.
-    intrusive_ptr<vn::models::TriangleMesh> mesh(new vn::models::TriangleMesh());
+    sptr<vn::models::TriangleMesh> mesh = vn::make_shared<vn::models::TriangleMesh>();
     const auto                              first_positions = mesh->positionsBuffer();
     ASSERT_NE(first_positions, nullptr);
     EXPECT_EQ(mesh->indicesBuffer(), nullptr) << "sequential triangles expose no index buffer";
@@ -4522,7 +4522,7 @@ class MockBackend : public RenderBackend {
     /// The first light of the last announcement, AS A VALUE (a frame carries no Light object any more).
     std::optional<vn::graphics::LightValue> last_light;
     int                                default_content_program_sets = 0;
-    intrusive_ptr<const ShaderProgram> last_default_content_program;
+    sptr<const ShaderProgram> last_default_content_program;
     /// How many frame drivers the engine borrowed and returned (see RenderDevice::createFrameDriver). This double IS
     /// its own executor, which is the default shape: one driver per device.
     int sessions_created  = 0;
@@ -4543,7 +4543,7 @@ class MockBackend : public RenderBackend {
         return up;
     }
 
-    void setDefaultContentProgram(intrusive_ptr<const ShaderProgram> program) override
+    void setDefaultContentProgram(sptr<const ShaderProgram> program) override
     {
         last_default_content_program = std::move(program);
         ++default_content_program_sets;
@@ -4742,7 +4742,7 @@ class MockBackend : public RenderBackend {
     RenderTarget*     last_released_target = nullptr;
     const RenderPass* last_released_pass   = nullptr;
 
-    void releasePass(vn::raw_ptr<const RenderPass> pass) override
+    void releasePass(vn::rptr<const RenderPass> pass) override
     {
         ++pass_releases;
         last_released_pass = pass;
@@ -4760,23 +4760,23 @@ TEST(RenderEngineTest, AnEngineBorrowsADriverAndReturnsItWhenTheDeviceChangesOrI
     // OWNERSHIP OF THE FRAME DRIVER (see RenderDevice::createFrameDriver): the device owns it, the engine borrows it for
     // as long as it drives that device - and re-announcing the same device must not borrow a second one.
     {
-        const vn::intrusive_ptr<MockBackend> backend(new MockBackend());
-        auto                                 engine = vn::make_intrusive<RenderEngine>();
-        engine->setDevice(backend);
+        const vn::sptr<MockBackend> backend = vn::make_shared<MockBackend>();
+        auto                                 engine = vn::make_shared<RenderEngine>();
+        engine->setDevice(backend, engine);
         EXPECT_EQ(backend->sessions_created, 1) << "attaching a device did not borrow its frame driver";
         EXPECT_EQ(backend->sessions_released, 0);
 
-        engine->setDevice(backend); // idempotent: same device, same driver
+        engine->setDevice(backend, engine); // idempotent: same device, same driver
         EXPECT_EQ(backend->sessions_created, 1) << "re-announcing the same device borrowed another driver";
 
-        engine->setDevice(nullptr);
+        engine->setDevice(nullptr, engine);
         EXPECT_EQ(backend->sessions_released, 1) << "replacing the device did not return its driver";
     }
 
-    const vn::intrusive_ptr<MockBackend> backend(new MockBackend());
+    const vn::sptr<MockBackend> backend = vn::make_shared<MockBackend>();
     {
-        auto engine = vn::make_intrusive<RenderEngine>();
-        engine->setDevice(backend);
+        auto engine = vn::make_shared<RenderEngine>();
+        engine->setDevice(backend, engine);
         EXPECT_EQ(backend->sessions_created, 1);
     }
     EXPECT_EQ(backend->sessions_released, 1) << "a dying engine kept the driver it borrowed";
@@ -4806,7 +4806,7 @@ TEST(RenderEngineTest, TheFrameReportCrossesTheEngineWholeAndAbsentPartsStayAbse
     };
 
     // 1. No backend: nothing is measured and nothing can be claimed, so no part is engaged.
-    auto        engine = vn::make_intrusive<RenderEngine>();
+    auto        engine = vn::make_shared<RenderEngine>();
     FrameReport report = engine->frameReport();
     EXPECT_FALSE(report.counters.has_value());
     EXPECT_FALSE(report.retention.has_value());
@@ -4815,8 +4815,8 @@ TEST(RenderEngineTest, TheFrameReportCrossesTheEngineWholeAndAbsentPartsStayAbse
     EXPECT_FALSE(engine->capabilities().render_targets);
 
     // 2. A backend that keeps none: the contract's default, and it SAYS so (disengaged, not zeros).
-    const vn::intrusive_ptr<RenderBackend> silent(new MockBackend());
-    engine->setDevice(silent);
+    const vn::sptr<RenderBackend> silent = vn::make_shared<MockBackend>();
+    engine->setDevice(silent, engine);
     report = engine->frameReport();
     EXPECT_FALSE(report.counters.has_value()) << "the default is \"no counters\", not an empty frame";
     EXPECT_FALSE(report.retention.has_value());
@@ -4824,8 +4824,8 @@ TEST(RenderEngineTest, TheFrameReportCrossesTheEngineWholeAndAbsentPartsStayAbse
     EXPECT_FALSE(report.memory.has_value()) << "the default is \"no account\", not zero bytes";
 
     // 3. A backend that keeps them: the whole report crosses the engine unchanged.
-    const vn::intrusive_ptr<RenderBackend> reporting(new ReportingBackend());
-    engine->setDevice(reporting);
+    const vn::sptr<RenderBackend> reporting = vn::make_shared<ReportingBackend>();
+    engine->setDevice(reporting, engine);
     report = engine->frameReport();
     ASSERT_TRUE(report.counters.has_value());
     EXPECT_EQ(report.counters->passes, 7U);
@@ -4871,10 +4871,10 @@ TEST(CapabilitiesTest, OneFeatureIsOneBitAndAnUnansweredFeatureIsFalse)
     EXPECT_NE(Features::bit(Features::Feature::AnisotropicFiltering), Features::bit(Features::Feature::MemoryUsage));
 
     // The engine reports the backend's answer unchanged, feature bits included.
-    auto backend                 = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend                 = vn::make_shared<MockBackend>();
     backend->capability_features = Features::bit(Features::Feature::GpuTimings);
-    auto engine                  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto engine                  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     EXPECT_TRUE(engine->capabilities().features.supports(Features::Feature::GpuTimings));
     EXPECT_FALSE(engine->capabilities().features.supports(Features::Feature::Wireframe));
 }
@@ -4893,12 +4893,12 @@ TEST(CapabilitiesTest, TheLimitsAreOneValueAndTheFeaturesAnother)
     EXPECT_EQ(defaults.limits.max_target_extent, 1U) << "and a one-pixel extent, the smallest a target can be";
     EXPECT_FALSE(defaults.features.supports(Features::Feature::Wireframe)) << "the two values answer separately";
 
-    auto backend                              = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend                              = vn::make_shared<MockBackend>();
     backend->capability_features              = Features::bit(Features::Feature::AnisotropicFiltering);
     backend->capability_max_anisotropy        = 16.0F;
     backend->capability_max_color_attachments = 8U;
-    auto engine                               = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto engine                               = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
     const Capabilities caps = engine->capabilities();
     EXPECT_TRUE(caps.features.supports(Features::Feature::AnisotropicFiltering));
@@ -4914,13 +4914,13 @@ TEST(RenderEngineTest, EveryExecutedPassReachesTheBackendOnceAndADisabledOneDoes
     // for retained per-pass GPU state and the marker of "active this frame", see FrameDescription::Pass), and
     // every entry is walked to its end, so nothing a pass carried is dropped on the way. A disabled pass is not
     // executed and therefore has no entry.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
-    auto scene  = intrusive_ptr<Scene>(new Scene());
+    auto camera = vn::make_shared<Camera>();
+    auto scene  = vn::make_shared<Scene>();
     PassDesc a_desc;
     a_desc.camera  = camera;
     a_desc.content = scene;
@@ -4932,11 +4932,11 @@ TEST(RenderEngineTest, EveryExecutedPassReachesTheBackendOnceAndADisabledOneDoes
     hidden_desc.content = scene;
     hidden_desc.enabled = false;
 
-    const auto pass_a = vn::test::applyPassForTest(*engine, std::move(a_desc), 0);
-    const auto pass_b = vn::test::applyPassForTest(*engine, std::move(b_desc), 1);
-    const auto hidden = vn::test::applyPassForTest(*engine, std::move(hidden_desc), 2);
+    const auto pass_a = vn::test::applyPassForTest(engine, std::move(a_desc), 0);
+    const auto pass_b = vn::test::applyPassForTest(engine, std::move(b_desc), 1);
+    const auto hidden = vn::test::applyPassForTest(engine, std::move(hidden_desc), 2);
 
-    engine->frame();
+    engine->frame(engine);
 
     ASSERT_EQ(backend->pass_entries.size(), 2u);
     EXPECT_EQ(backend->pass_entries[0], pass_a.get());
@@ -4945,8 +4945,8 @@ TEST(RenderEngineTest, EveryExecutedPassReachesTheBackendOnceAndADisabledOneDoes
     EXPECT_EQ(backend->entries_closed, backend->entries);
 
     // Enabling the pass again brings its entry (and drawing) back: one declaration diff, re-stated in place.
-    vn::test::updatePassForTest(*engine, hidden, [](PassDesc& desc) { desc.enabled = true; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, hidden, [](PassDesc& desc) { desc.enabled = true; });
+    engine->frame(engine);
     ASSERT_EQ(backend->pass_entries.size(), 5u);
     EXPECT_EQ(backend->pass_entries[2], pass_a.get());
     EXPECT_EQ(backend->pass_entries[3], pass_b.get());
@@ -4959,12 +4959,12 @@ TEST(RenderEngineTest, RemovePassReleasesBackendPerPassState)
     // The primary closed loop: a removed pass' retained GPU state is released
     // by identity (releasePass), not only through the legacy camera-keyed
     // window-layer call.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
-    auto pass = vn::test::applyPassForTest(*engine, PassDesc{}, 0);
-    vn::test::removePassForTest(*engine, pass.get());
+    auto pass = vn::test::applyPassForTest(engine, PassDesc{}, 0);
+    vn::test::removePassForTest(engine, pass.get());
 
     EXPECT_EQ(backend->pass_releases, 1);
     EXPECT_EQ(backend->last_released_pass, pass.get());
@@ -4974,16 +4974,16 @@ TEST(RenderEngineTest, RemovePassReleasesBackendRenderTarget)
 {
     // Closed loop: dropping a pass that owns an off-screen target must tell
     // the backend to free that target's GPU resources before the target dies.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     PassDesc desc;
     desc.target = Target::explicitTarget(target);
-    const auto pass = vn::test::applyPassForTest(*engine, std::move(desc), 1);
+    const auto pass = vn::test::applyPassForTest(engine, std::move(desc), 1);
 
-    vn::test::removePassForTest(*engine, pass.get());
+    vn::test::removePassForTest(engine, pass.get());
     EXPECT_EQ(backend->target_releases, 1);
     EXPECT_EQ(backend->last_released_target, target.get());
 }
@@ -4993,18 +4993,18 @@ TEST(RenderEngineTest, RemovePassReleasesBackendStateAndTarget)
     // Closed loop: dropping a pass must tell the backend to free the per-pass
     // state it retained (keyed by the pass) AND any off-screen target the pass
     // owns.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto camera = vn::make_shared<Camera>();
+    auto target = vn::make_shared<RenderTarget>();
     PassDesc desc;
     desc.camera = camera;
     desc.target = Target::explicitTarget(target);
-    const auto pass = vn::test::applyPassForTest(*engine, std::move(desc), 1);
+    const auto pass = vn::test::applyPassForTest(engine, std::move(desc), 1);
 
-    vn::test::removePassForTest(*engine, pass.get());
+    vn::test::removePassForTest(engine, pass.get());
     EXPECT_EQ(backend->target_releases, 1);
     EXPECT_EQ(backend->last_released_target, target.get());
     EXPECT_EQ(backend->pass_releases, 1);
@@ -5016,24 +5016,24 @@ TEST(RenderEngineTest, ClearPassesReleasesEveryRegisteredPass)
     // Clearing the pipeline releases the backend resources of each removed
     // pass exactly once (a pass is registered at most once, so no dedupe is
     // needed).
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
-    auto cam_a  = intrusive_ptr<Camera>(new Camera());
+    auto cam_a  = vn::make_shared<Camera>();
     PassDesc a_desc;
     a_desc.camera = cam_a;
-    const auto pass_a = vn::test::applyPassForTest(*engine, std::move(a_desc), 0);
+    const auto pass_a = vn::test::applyPassForTest(engine, std::move(a_desc), 0);
 
-    auto cam_b  = intrusive_ptr<Camera>(new Camera());
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto cam_b  = vn::make_shared<Camera>();
+    auto target = vn::make_shared<RenderTarget>();
     PassDesc b_desc;
     b_desc.camera = cam_b;
     b_desc.target = Target::explicitTarget(target);
-    (void)vn::test::applyPassForTest(*engine, std::move(b_desc), 5);
+    (void)vn::test::applyPassForTest(engine, std::move(b_desc), 5);
 
     EXPECT_EQ(engine->passCount(), 2u);
-    vn::test::clearPassesForTest(*engine);
+    vn::test::clearPassesForTest(engine);
     EXPECT_EQ(engine->passCount(), 0u);
     EXPECT_EQ(backend->target_releases, 1);
     EXPECT_EQ(backend->last_released_target, target.get());
@@ -5048,10 +5048,10 @@ TEST(RenderEngineTest, ClearPassesReleasesEveryRegisteredPass)
  */
 TEST(RenderEngineTest, FrameTableDescribesThePassesInTheOrderTheyWillRun)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto camera  = intrusive_ptr<Camera>(new Camera());
-    auto target  = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto camera  = vn::make_shared<Camera>();
+    auto target  = vn::make_shared<RenderTarget>();
 
     PassDesc offscreen_desc;
     offscreen_desc.name          = u8"gbuffer";
@@ -5079,9 +5079,9 @@ TEST(RenderEngineTest, FrameTableDescribesThePassesInTheOrderTheyWillRun)
 
     // The producer first: a plan is checked for unknown inputs when it is applied, so the row that publishes
     // @c SceneColor has to exist when the row that reads it is stated (the ORDER they run at is a separate question).
-    const auto present   = vn::test::applyPassForTest(*engine, std::move(present_desc), 0);
-    const auto offscreen = vn::test::applyPassForTest(*engine, std::move(offscreen_desc), -40);
-    const auto hud       = vn::test::applyPassForTest(*engine, std::move(hud_desc), 60);
+    const auto present   = vn::test::applyPassForTest(engine, std::move(present_desc), 0);
+    const auto offscreen = vn::test::applyPassForTest(engine, std::move(offscreen_desc), -40);
+    const auto hud       = vn::test::applyPassForTest(engine, std::move(hud_desc), 60);
     (void)present;
     (void)hud;
 
@@ -5137,10 +5137,10 @@ TEST(RenderEngineTest, FrameTableDescribesThePassesInTheOrderTheyWillRun)
  */
 TEST(RenderEngineTest, APassMapsItsDrawsIntoItsOwnDepthBand)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto camera  = intrusive_ptr<Camera>(new Camera());
-    auto target  = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto camera  = vn::make_shared<Camera>();
+    auto target  = vn::make_shared<RenderTarget>();
 
     PassDesc plain_desc;
     plain_desc.name   = u8"geometry";
@@ -5152,8 +5152,8 @@ TEST(RenderEngineTest, APassMapsItsDrawsIntoItsOwnDepthBand)
     overlay_desc.camera      = camera;
     overlay_desc.depth_range = DepthRange{ 0.6F, 1.0F }; // the near half: in front of the geometry
 
-    const auto plain   = vn::test::applyPassForTest(*engine, std::move(plain_desc), -10);
-    const auto overlay = vn::test::applyPassForTest(*engine, std::move(overlay_desc), 10);
+    const auto plain   = vn::test::applyPassForTest(engine, std::move(plain_desc), -10);
+    const auto overlay = vn::test::applyPassForTest(engine, std::move(overlay_desc), 10);
     (void)plain;
 
     const FrameTable plan = engine->frameTable();
@@ -5172,7 +5172,7 @@ TEST(RenderEngineTest, APassMapsItsDrawsIntoItsOwnDepthBand)
     EXPECT_FALSE((DepthRange{ -0.1F, 0.5F }.isValid()));
 
     // Clearing it puts the pass back on the whole buffer: one declaration diff, re-stated in place.
-    vn::test::updatePassForTest(*engine, overlay, [](PassDesc& desc) { desc.depth_range.reset(); });
+    vn::test::updatePassForTest(engine, overlay, [](PassDesc& desc) { desc.depth_range.reset(); });
     EXPECT_FALSE(engine->frameTable().passes[1].depth_range.has_value());
 }
 
@@ -5181,12 +5181,12 @@ TEST(RenderEngineTest, TheFrameTableIsWhatTheFrameActuallyRan)
     // The plan is not a second opinion about the frame: the passes it lists as running, in the order it lists
     // them, are exactly the passes the backend was opened scopes for. Without this the dump would be a plausible
     // story, which is worse than no dump at all.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     PassDesc early_desc;
     early_desc.name    = u8"gbuffer";
     early_desc.content = scene;
@@ -5198,13 +5198,13 @@ TEST(RenderEngineTest, TheFrameTableIsWhatTheFrameActuallyRan)
     PassDesc late_desc;
     late_desc.name = u8"hud";
 
-    const auto late   = vn::test::applyPassForTest(*engine, std::move(late_desc), 60);
-    const auto hidden = vn::test::applyPassForTest(*engine, std::move(hidden_desc), 40);
-    const auto main   = vn::test::applyPassForTest(*engine, std::move(main_desc), 0);
-    const auto early  = vn::test::applyPassForTest(*engine, std::move(early_desc), -40);
+    const auto late   = vn::test::applyPassForTest(engine, std::move(late_desc), 60);
+    const auto hidden = vn::test::applyPassForTest(engine, std::move(hidden_desc), 40);
+    const auto main   = vn::test::applyPassForTest(engine, std::move(main_desc), 0);
+    const auto early  = vn::test::applyPassForTest(engine, std::move(early_desc), -40);
     (void)hidden;
 
-    engine->frame();
+    engine->frame(engine);
 
     std::vector<const RenderPass*> planned;
     for (const PassRow& pass : engine->frameTable().passes) {
@@ -5232,14 +5232,14 @@ TEST(RenderEngineTest, TheFrameTableCarriesWhatEachPassLastCost)
     //
     // A pass is slow by drawing a lot of content, which is what this pins: a scene big enough that describing and
     // expanding it is measurable, and a pass that did not run at all.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
     // A scene, so the pass really has something to describe and collect - and enough of it that the measurement is
     // above the microsecond clock's resolution.
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     for (int index = 0; index < 2000; ++index) {
         root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr));
@@ -5247,21 +5247,21 @@ TEST(RenderEngineTest, TheFrameTableCarriesWhatEachPassLastCost)
     (void)scene->publish();
     PassDesc busy_desc;
     busy_desc.name    = u8"busy";
-    busy_desc.camera  = intrusive_ptr<Camera>(new Camera());
+    busy_desc.camera  = vn::make_shared<Camera>();
     setupLookAtCamera(*busy_desc.camera);
     busy_desc.content = scene;
     PassDesc skipped_desc;
     skipped_desc.name    = u8"skipped";
     skipped_desc.enabled = false;
 
-    vn::test::registerPassForTest(*engine, busy_desc);
-    vn::test::registerPassForTest(*engine, skipped_desc, 10);
+    vn::test::registerPassForTest(engine, busy_desc);
+    vn::test::registerPassForTest(engine, skipped_desc, 10);
 
     const FrameTable before = engine->frameTable();
     ASSERT_EQ(before.passes.size(), 2u);
     EXPECT_EQ(before.passes[0].record_micros, 0u);
 
-    engine->frame();
+    engine->frame(engine);
 
     const FrameTable after = engine->frameTable();
     ASSERT_EQ(after.passes.size(), 2u);
@@ -5276,12 +5276,12 @@ TEST(RenderEngineTest, ARecycledPassAddressDoesNotInheritTheRemovedPassesCost)
     // node's block to the next node of the same kind - the same shape review 22 measured for a replaced light. A join
     // on the address then reports the removed pass' number for a pass that has never run, and every counter reads
     // healthy; the row's own registration ticket is the identity that survives.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     for (int index = 0; index < 2000; ++index) {
         root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr));
@@ -5290,13 +5290,13 @@ TEST(RenderEngineTest, ARecycledPassAddressDoesNotInheritTheRemovedPassesCost)
 
     PassDesc first;
     first.name    = u8"first";
-    first.camera  = intrusive_ptr<Camera>(new Camera());
+    first.camera  = vn::make_shared<Camera>();
     setupLookAtCamera(*first.camera);
     first.content = scene;
     Plan only_first;
     only_first.passes.push_back(first);
-    ASSERT_TRUE(engine->applyPlan(only_first).applied());
-    engine->frame();
+    ASSERT_TRUE(engine->applyPlan(only_first, engine).applied());
+    engine->frame(engine);
 
     const FrameTable measured = engine->frameTable();
     ASSERT_EQ(measured.passes.size(), 1u);
@@ -5307,7 +5307,7 @@ TEST(RenderEngineTest, ARecycledPassAddressDoesNotInheritTheRemovedPassesCost)
     second.name     = u8"second";
     Plan only_second;
     only_second.passes.push_back(second);
-    ASSERT_TRUE(engine->applyPlan(only_second).applied());
+    ASSERT_TRUE(engine->applyPlan(only_second, engine).applied());
 
     const FrameTable replaced = engine->frameTable();
     ASSERT_EQ(replaced.passes.size(), 1u);
@@ -5322,8 +5322,8 @@ TEST(RenderEngineTest, PassOrderAnswersWhereARegisteredPassRuns)
     // The order lives in the ENGINE (addPass places the pass in its slot list), so this is the only way to ask
     // where a pass sits in the frame - and an answer doubles as "this pass is registered at all", which is what
     // RenderArea's presentation table is ordered by and what a handle somebody remembers needs to know.
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto camera = vn::make_shared<Camera>();
     PassDesc desc;
     desc.camera = camera;
 
@@ -5331,16 +5331,16 @@ TEST(RenderEngineTest, PassOrderAnswersWhereARegisteredPassRuns)
     // stated: the engine answers null (see passFor).
     EXPECT_FALSE(engine->passOrder(nullptr).has_value());
 
-    const auto pass = vn::test::applyPassForTest(*engine, std::move(desc), 7);
-    ASSERT_TRUE(engine->passOrder(pass.get()).has_value());
-    EXPECT_EQ(*engine->passOrder(pass.get()), 7);
+    const auto pass = vn::test::applyPassForTest(engine, std::move(desc), 7);
+    ASSERT_TRUE(engine->passOrder(pass).has_value());
+    EXPECT_EQ(*engine->passOrder(pass), 7);
 
     // A disabled pass is still in the frame's schedule: it is skipped, not unregistered.
-    vn::test::updatePassForTest(*engine, pass, [](PassDesc& stated) { stated.enabled = false; });
-    EXPECT_EQ(*engine->passOrder(pass.get()), 7);
+    vn::test::updatePassForTest(engine, pass, [](PassDesc& stated) { stated.enabled = false; });
+    EXPECT_EQ(*engine->passOrder(pass), 7);
 
-    vn::test::removePassForTest(*engine, pass.get());
-    EXPECT_FALSE(engine->passOrder(pass.get()).has_value());
+    vn::test::removePassForTest(engine, pass.get());
+    EXPECT_FALSE(engine->passOrder(pass).has_value());
 }
 
 TEST(RenderEngineTest, StatingTheSameNameTwiceIsOneRowAndTheLastDeclarationWins)
@@ -5348,30 +5348,30 @@ TEST(RenderEngineTest, StatingTheSameNameTwiceIsOneRowAndTheLastDeclarationWins)
     // A PLAN'S IDENTITY IS THE NAME: stating it twice is one row whose declaration the second statement replaces (the
     // node survives, which is what keeps everything the backend keyed by it). The duplicate-instance rule of the old
     // addPass family has nothing left to refuse - there is no "same object twice", only "same name twice".
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto first  = intrusive_ptr<Scene>(new Scene());
-    auto second = intrusive_ptr<Scene>(new Scene());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto first  = vn::make_shared<Scene>();
+    auto second = vn::make_shared<Scene>();
 
     PassDesc desc;
     desc.name    = u8"restated";
     desc.content = first;
-    const auto registered = vn::test::applyPassForTest(*engine, desc, 1);
+    const auto registered = vn::test::applyPassForTest(engine, desc, 1);
     ASSERT_NE(registered, nullptr);
     EXPECT_EQ(engine->passCount(), 1u);
 
     desc.content          = second;
-    const auto restated = vn::test::applyPassForTest(*engine, std::move(desc), 2);
+    const auto restated = vn::test::applyPassForTest(engine, std::move(desc), 2);
     ASSERT_EQ(restated.get(), registered.get()) << "the node survives the restatement";
     EXPECT_EQ(engine->passCount(), 1u) << "one name, one row";
-    EXPECT_EQ(engine->passOrder(registered.get()), 2) << "the last declaration states the order";
-    EXPECT_EQ(engine->contentOf(registered.get()), second.get()) << "and the content";
+    EXPECT_EQ(engine->passOrder(registered), 2) << "the last declaration states the order";
+    EXPECT_EQ(engine->contentOf(registered), second.get()) << "and the content";
 }
 
 TEST(RenderEngineTest, InitializeAttachesToTheDeviceItsCreatorBroughtUp)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
     // A borrowed device is UP (its creator brought it up - RenderDevice::initialize), so the attach asks nothing of
     // the device's lifecycle: it binds to what is there.
@@ -5383,16 +5383,16 @@ TEST(RenderEngineTest, InitializeAttachesToTheDeviceItsCreatorBroughtUp)
 
 TEST(RenderEngineTest, AnAttachToADeviceThatIsNotUpIsRefusedOnce)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend = vn::make_shared<MockBackend>();
     backend->up  = false;
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
     EXPECT_FALSE(engine->initialize()) << "a frame driven through a device that is not up would draw nothing";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u);
     EXPECT_FALSE(engine->initialize()) << "the same condition is one report, not one per call";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u);
-    const FrameCallOutcome outcome = engine->frame();
+    const FrameCallOutcome outcome = engine->frame(engine);
     EXPECT_EQ(outcome.status, FrameCallOutcome::Status::NotReady);
     EXPECT_EQ(outcome.reason, EngineNotReadyReason::NotInitialized);
     EXPECT_EQ(backend->frames_executed, 0) << "and nothing runs until the creator brings the device up";
@@ -5400,26 +5400,26 @@ TEST(RenderEngineTest, AnAttachToADeviceThatIsNotUpIsRefusedOnce)
 
 TEST(RenderEngineTest, FrameSaysWhetherItRan)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto engine = vn::make_shared<RenderEngine>();
 
     // No device: nothing to hand a frame to, and that is a different answer from "ran and drew nothing".
-    const FrameCallOutcome no_device = engine->frame();
+    const FrameCallOutcome no_device = engine->frame(engine);
     EXPECT_EQ(no_device.status, FrameCallOutcome::Status::NotReady);
     EXPECT_EQ(no_device.reason, EngineNotReadyReason::NoDevice);
 
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
-    const FrameCallOutcome not_attached = engine->frame();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
+    const FrameCallOutcome not_attached = engine->frame(engine);
     EXPECT_EQ(not_attached.status, FrameCallOutcome::Status::NotReady) << "a frame through an engine that never attached is a frame nobody drove";
     EXPECT_EQ(not_attached.reason, EngineNotReadyReason::NotInitialized);
     EXPECT_EQ(backend->frames_executed, 0);
 
     ASSERT_TRUE(engine->initialize());
-    EXPECT_TRUE(engine->frame().ran()) << "no registered pass still means the frame ran";
+    EXPECT_TRUE(engine->frame(engine).ran()) << "no registered pass still means the frame ran";
     EXPECT_EQ(backend->frames_executed, 1);
 
-    engine->shutdown();
-    const FrameCallOutcome detached = engine->frame();
+    engine->shutdown(engine);
+    const FrameCallOutcome detached = engine->frame(engine);
     EXPECT_EQ(detached.status, FrameCallOutcome::Status::NotReady);
     EXPECT_EQ(detached.reason, EngineNotReadyReason::NotInitialized);
     EXPECT_EQ(backend->frames_executed, 1) << "a detached engine drives nothing";
@@ -5427,22 +5427,22 @@ TEST(RenderEngineTest, FrameSaysWhetherItRan)
 
 TEST(RenderEngineTest, FrameRunsPipeline)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
     // An explicit pipeline: a window pass (order 0, null render target)
     // carrying a camera and an explicit content scene, drawing to the
     // backbuffer.
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
     PassDesc desc;
     desc.camera  = cam;
     desc.content = content;
-    (void)vn::test::applyPassForTest(*engine, std::move(desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(desc), 0);
 
-    engine->frame();
+    engine->frame(engine);
 
     EXPECT_EQ(backend->pass_entries.size(), 1u) << "the pass arrived in the frame's value";
     EXPECT_EQ(backend->entries_closed, backend->entries);
@@ -5452,20 +5452,20 @@ TEST(RenderEngineTest, FrameRunsPipeline)
 
 TEST(RenderEngineTest, APassAnnouncesItsClearPolicyToTheBackend)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     // A pass that CLEARS announces its colour and its depth flag...
     PassDesc clearing_desc;
     clearing_desc.camera      = cam;
     clearing_desc.content     = content;
     clearing_desc.attachments = AttachmentPolicy(Color(10, 20, 30, 255).toLinear(), false);
-    (void)vn::test::applyPassForTest(*engine, std::move(clearing_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(clearing_desc), 0);
 
     // ...and a pass that states the policy which clears NOTHING announces NOTHING, so a backend can tell the two
     // apart and this pass does not overwrite what the first one said. It has to SAY it: a Scene pass whose
@@ -5474,9 +5474,9 @@ TEST(RenderEngineTest, APassAnnouncesItsClearPolicyToTheBackend)
     loading_desc.camera      = cam;
     loading_desc.content     = content;
     loading_desc.attachments = AttachmentPolicy::drawOver();
-    (void)vn::test::applyPassForTest(*engine, std::move(loading_desc), 1);
+    (void)vn::test::applyPassForTest(engine, std::move(loading_desc), 1);
 
-    engine->frame();
+    engine->frame(engine);
 
     EXPECT_EQ(backend->clear_calls, 1);
     const Colorf authored = Color(10, 20, 30, 255).toLinear();
@@ -5488,13 +5488,13 @@ TEST(RenderEngineTest, APassAnnouncesItsClearPolicyToTheBackend)
 
 TEST(RenderEngineTest, APassAnnouncesPerAttachmentOpsToTheBackend)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     // A pass that states ops but no group clear still ANNOUNCES a policy: "keep one, discard another" is a statement
     // the backend must receive, and it is the whole point of per-attachment ops (see AttachmentPolicy::color_ops).
@@ -5505,9 +5505,9 @@ TEST(RenderEngineTest, APassAnnouncesPerAttachmentOpsToTheBackend)
     desc.attachments->color_ops = {
         vn::graphics::AttachmentOps{ vn::graphics::LoadOp::Load, vn::graphics::StoreOp::DontCare }
     };
-    (void)vn::test::applyPassForTest(*engine, std::move(desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(desc), 0);
 
-    engine->frame();
+    engine->frame(engine);
 
     ASSERT_EQ(backend->clear_calls, 1) << "per-attachment ops are an announcement even without a group clear";
     ASSERT_EQ(backend->last_clear_policy.color_ops.size(), 1u);
@@ -5517,13 +5517,13 @@ TEST(RenderEngineTest, APassAnnouncesPerAttachmentOpsToTheBackend)
 
 TEST(RenderEngineTest, APassMayClearDepthAndKeepTheColourItIsDrawnOver)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     // A HUD pass: it KEEPS the colour it is drawn over and owns the depth inside its box. The two halves of a clear are
     // independent dimensions (see AttachmentPolicy), so that declaration reaches the backend as exactly that pair - which is
@@ -5533,9 +5533,9 @@ TEST(RenderEngineTest, APassMayClearDepthAndKeepTheColourItIsDrawnOver)
     hud_desc.content       = content;
     hud_desc.viewport      = Viewport{ 8, 8, 64, 64 };
     hud_desc.attachments   = AttachmentPolicy::depthOnly(); // the picture stays, the box' depth is the pass' own
-    (void)vn::test::applyPassForTest(*engine, std::move(hud_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(hud_desc), 0);
 
-    engine->frame();
+    engine->frame(engine);
 
     ASSERT_EQ(backend->clear_calls, 1) << "a depth-only clear IS a clear: the backend must be told";
     EXPECT_FALSE(backend->last_clear_policy.clear_color) << "the picture underneath stays";
@@ -5544,29 +5544,29 @@ TEST(RenderEngineTest, APassMayClearDepthAndKeepTheColourItIsDrawnOver)
 
 TEST(RenderEngineTest, ABackendThatCannotDrawTargetsIsToldOncePerEpisode)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    auto offscreen = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto offscreen = vn::make_shared<RenderTarget>();
     PassDesc desc;
     desc.name   = u8"GBuffer";
     desc.target = Target::explicitTarget(offscreen);
-    const auto pass = vn::test::applyPassForTest(*engine, std::move(desc), 0);
+    const auto pass = vn::test::applyPassForTest(engine, std::move(desc), 0);
 
     // This backend honours targets, so the pipeline means what it says and nothing is reported about it.
-    engine->frame();
+    engine->frame(engine);
     const std::size_t quiet           = engine->diagnosticCount();
     const std::size_t reported_before = reported.size();
 
     // The same pipeline on a backend that cannot draw into a target: the pass is recorded in the window
     // instead of where the pipeline put it (a wrong picture, not a slow one), so the engine says so.
     backend->supports_targets = false;
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(engine->diagnosticCount(), quiet + 1);
     ASSERT_EQ(reported.size(), reported_before + 1);
     const RenderDiagnostic& diagnostic = reported[reported_before];
@@ -5575,15 +5575,15 @@ TEST(RenderEngineTest, ABackendThatCannotDrawTargetsIsToldOncePerEpisode)
     EXPECT_NE(diagnostic.message.as_std_str().find("GBuffer"), std::string::npos) << "the report names the pass the host has to fix";
 
     // ONCE: a host looping on frames cannot fix this by drawing another one, so it is an episode.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), quiet + 1);
 
     // The ask stops (the pass is skipped), which re-arms the episode: asking again is a new problem.
-    vn::test::updatePassForTest(*engine, pass, [](PassDesc& stated) { stated.enabled = false; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, pass, [](PassDesc& stated) { stated.enabled = false; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), quiet + 1);
-    vn::test::updatePassForTest(*engine, pass, [](PassDesc& stated) { stated.enabled = true; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, pass, [](PassDesc& stated) { stated.enabled = true; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), quiet + 2);
 }
 
@@ -5592,7 +5592,7 @@ TEST(RenderEngineTest, AHostReportIsCountedApartFromTheEnginesOwnFindings)
     // CAP-87 / A-06: the route receives the engine's findings, its device's reports AND whatever the layer
     // above injects - and the host's report is not an engine finding. `diagnosticCount()` covers Engine +
     // Device, so a host bug no longer reads as "the engine found something" (BC-10).
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto engine = vn::make_shared<RenderEngine>();
     ASSERT_EQ(engine->diagnosticCount(), 0u);
     ASSERT_EQ(engine->diagnosticCount(DiagnosticOrigin::Host), 0u);
     ASSERT_TRUE(engine->diagnosticsClean());
@@ -5622,12 +5622,12 @@ TEST(RenderEngineTest, AHostReportIsCountedApartFromTheEnginesOwnFindings)
 
 TEST(RenderEngineTest, FrameBeforeInitializeIsNoOp)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
     // Not initialized: frame should do nothing.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(backend->surface_half.present_calls, 0);
     EXPECT_TRUE(backend->pass_entries.empty());
 }
@@ -5636,9 +5636,9 @@ TEST(RenderEngineTest, EngineStartsEmpty)
 {
     // Design C: the engine imposes no pipeline - no content scene, no camera,
     // no registered pass until the caller binds everything explicitly.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
     EXPECT_EQ(engine->passCount(), 0u);
 }
@@ -5714,8 +5714,8 @@ class RecordingManipulator : public CameraManipulator {
  */
 TEST(InputRouterTest, TheRouterTurnsEachWindowEventIntoTheCallTheManipulatorExpects)
 {
-    auto        camera      = intrusive_ptr<Camera>(new Camera());
-    auto        manipulator = intrusive_ptr<RecordingManipulator>(new RecordingManipulator(camera.get()));
+    auto        camera      = vn::make_shared<Camera>();
+    auto        manipulator = vn::make_shared<RecordingManipulator>(camera.get());
     InputRouter router(manipulator.get());
 
     vn::windowing::MouseEvent move;
@@ -5807,9 +5807,9 @@ TEST(ResizeParticipantTest, TheViewsOwnStepRunsBeforeTheRegisteredOnes)
  */
 TEST(SceneViewTest, InputIsRoutedThroughTheRouterToTheManipulatorTheViewOwns)
 {
-    auto camera      = intrusive_ptr<Camera>(new Camera());
-    auto view        = intrusive_ptr<SceneView>(new SceneView());
-    auto manipulator = intrusive_ptr<RecordingManipulator>(new RecordingManipulator(camera.get()));
+    auto camera      = vn::make_shared<Camera>();
+    auto view        = vn::make_shared<SceneView>();
+    auto manipulator = vn::make_shared<RecordingManipulator>(camera.get());
     view->setManipulator(manipulator);
 
     vn::windowing::MouseEvent press;
@@ -5820,7 +5820,7 @@ TEST(SceneViewTest, InputIsRoutedThroughTheRouterToTheManipulatorTheViewOwns)
     EXPECT_EQ(view->inputRouter().manipulator(), manipulator.get()) << "the router reads the view's manipulator";
 
     // The lazy default manipulator is still created on the first event, as it was before the split.
-    auto                   plain = intrusive_ptr<SceneView>(new SceneView());
+    auto                   plain = vn::make_shared<SceneView>();
     vn::windowing::MouseEvent move;
     move.button = vn::windowing::MouseButton::None;
     plain->pushEvent(move);
@@ -5832,13 +5832,13 @@ TEST(SceneViewTest, OwnsCameraAndContentScene)
 {
     // A SceneView owns a camera and a content scene; the engine it borrows
     // stays a pure scheduler (no content, no camera).
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
 
     ASSERT_NE(view->camera(), nullptr);
     ASSERT_NE(view->scene().get(), nullptr);
 
-    view->setEngine(engine.get());
+    view->setEngine(engine);
     EXPECT_EQ(view->engine(), engine.get());
     EXPECT_EQ(engine->passCount(), 0u); // no pass auto-registered yet
 }
@@ -5900,14 +5900,14 @@ TEST(SceneViewTest, AViewDrawsThePipelineItAdopted)
     // A view holds no recipe: a chain IS the recipe (built by BuiltinPipeline::build, which is where the options
     // live) and a view only adopts one (SceneView::setChain). So "this view presents a picture" is that two
     // steps and nothing else - before them there is no pass at all, after them exactly the pass that was built.
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
     EXPECT_EQ(view->chain(), nullptr);
     EXPECT_EQ(engine->passCount(), 0u);
 
-    auto pipeline = buildFor(*view, engine.get());
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 1u);
     EXPECT_EQ(view->chain(), pipeline.get());
@@ -5925,43 +5925,43 @@ TEST(SceneViewTest, AChainBuiltForOtherContentIsReportedOnceAndIsANewEpisodeOnce
     // "The view has content but the surface stays empty" has no other witness: every pass of the chain is legal, and
     // the engine compiles what it was handed. The view is the only object that holds BOTH halves, so the check lives
     // there (see SceneView::checkChainContent) and follows the episode rule like every other wiring report.
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
     ASSERT_NE(view->scene(), nullptr) << "a view is born with a scene, so there is something to disagree about";
 
-    auto other = intrusive_ptr<Scene>(new Scene());
+    auto other = vn::make_shared<Scene>();
 
     BuiltinPipelineDesc desc;
     desc.camera   = view->camera();
     desc.content  = other;
-    auto pipeline = BuiltinPipeline::build(engine.get(), desc, view.get());
+    auto pipeline = BuiltinPipeline::build(engine, desc, view.get());
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "building a chain is not a mistake";
 
     view->setChain(pipeline);
     EXPECT_EQ(engine->diagnosticCount(), 1u) << "no pass of that chain draws the view's scene";
-    ASSERT_FALSE(pipeline->draws(view->scene().get()));
-    ASSERT_TRUE(pipeline->draws(other.get()));
+    ASSERT_FALSE(pipeline->draws(view->scene()));
+    ASSERT_TRUE(pipeline->draws(other));
 
     // A second chain built for yet another scene: the same mistake in the same episode is said once.
-    auto      third = intrusive_ptr<Scene>(new Scene());
+    auto      third = vn::make_shared<Scene>();
     BuiltinPipelineDesc second_desc;
     second_desc.camera  = view->camera();
     second_desc.content = third;
-    view->setChain(BuiltinPipeline::build(engine.get(), second_desc, view.get()));
+    view->setChain(BuiltinPipeline::build(engine, second_desc, view.get()));
     EXPECT_EQ(engine->diagnosticCount(), 1u) << "one episode, one message";
 
     // The view's content catches up with the chain it adopted (setScene rebinds the window pass): the wire is right,
     // so the next break is a NEW episode rather than the same silence.
     ASSERT_TRUE(view->setScene(third).bound());
-    ASSERT_TRUE(view->chain()->draws(view->scene().get()));
+    ASSERT_TRUE(view->chain()->draws(view->scene()));
 
-    auto      fourth = intrusive_ptr<Scene>(new Scene());
+    auto      fourth = vn::make_shared<Scene>();
     BuiltinPipelineDesc third_desc;
     third_desc.camera  = view->camera();
     third_desc.content = fourth;
-    view->setChain(BuiltinPipeline::build(engine.get(), third_desc, view.get()));
+    view->setChain(BuiltinPipeline::build(engine, third_desc, view.get()));
     EXPECT_EQ(engine->diagnosticCount(), 2u) << "a break after a good frame is a new problem";
 }
 
@@ -5970,15 +5970,15 @@ TEST(SceneViewTest, AdoptingAPipelineDoesNotStandDownForSomebodyElsesPass)
     // suppress the view's default window pass, inferred from the engine's pass list (global, order-sensitive, and it
     // dropped the SECOND view sharing a camera). Which pass presents which SURFACE is declared on the surface now
     // (RenderArea) - so a view draws the chain it adopted, and the engine's list is only where passes live.
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
     PassDesc main_desc;
-    main_desc.camera = intrusive_ptr<Camera>(view->camera());
-    (void)vn::test::applyPassForTest(*engine, std::move(main_desc), 0);
+    main_desc.camera = sptr<Camera>(view->camera());
+    (void)vn::test::applyPassForTest(engine, std::move(main_desc), 0);
 
-    auto pipeline = buildFor(*view, engine.get());
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 2u) << "the adopted pipeline registers its passes beside whatever is there";
     EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), view->camera()));
@@ -6021,7 +6021,7 @@ TEST(LightRigTest, DirectionalFromViewFollowsTheDirectionItIsGiven)
 
 TEST(LightRigTest, AddToLightsTheSceneAndCreatesFreshLightsEveryTime)
 {
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     ASSERT_FALSE(scene->hasLights());
 
     LightRig::studio().addTo(*scene);
@@ -6048,8 +6048,8 @@ TEST(LightRigTest, AddToLightsTheSceneAndCreatesFreshLightsEveryTime)
 TEST(LightRigTest, TheOriginalLightApiIsUnchanged)
 {
     // The rig is a convenience in front of the same mechanism, not a replacement for it.
-    auto scene = intrusive_ptr<Scene>(new Scene());
-    auto light = intrusive_ptr<Light>(new Light());
+    auto scene = vn::make_shared<Scene>();
+    auto light = vn::make_shared<Light>();
 
     scene->addLight(light);
     EXPECT_EQ(scene->lights().size(), 1u);
@@ -6065,19 +6065,19 @@ TEST(SceneViewViewportTest, ADefaultBuildIsTheBehaviourBeforeAnyOptions)
 {
     // No options at all: forward, no HUD, the whole surface - and exactly one window pass, which is what every
     // existing host and test already relied on (J2). The view holds none of it: it holds a chain, or nothing.
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
 
 
-    auto pipeline = buildFor(*view, engine.get());
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 1u);
     EXPECT_EQ(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr) << "forward = it draws no G-buffer";
     EXPECT_EQ(pipeline->shadingMode(), ShadingMode::Lit);
-    EXPECT_EQ(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
-    EXPECT_EQ(obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
+    EXPECT_EQ(vn::obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
+    EXPECT_EQ(vn::obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
     EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kGizmoRole));
     EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
     // A full viewport is what "no viewport" already means: the pass is left without one, so the default path is
@@ -6088,9 +6088,9 @@ TEST(SceneViewViewportTest, ADefaultBuildIsTheBehaviourBeforeAnyOptions)
 
 TEST(SceneViewViewportTest, TheBuildOptionsDecideWhichOverlayPassesExist)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
     // The frame's SHAPE, not a count of it: which passes exist is the question, and the plan answers it by name.
     const auto pass_names = [&engine] {
@@ -6104,13 +6104,13 @@ TEST(SceneViewViewportTest, TheBuildOptionsDecideWhichOverlayPassesExist)
     BuiltinPipelineDesc both;
     both.gizmo.source_camera = view->camera();
     both.fps.enabled         = true;
-    auto pipeline            = buildFor(*view, engine.get(), both);
+    auto pipeline            = buildFor(*view, engine, both);
     ASSERT_NE(pipeline, nullptr);
 
     // Window pass + the two overlays, and both are visible as soon as they exist.
     EXPECT_EQ(pass_names(), (std::vector<String>{ u8"main", u8"axis_gizmo", u8"fps_overlay" }));
-    EXPECT_NE(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
-    EXPECT_NE(obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
+    EXPECT_NE(vn::obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
+    EXPECT_NE(vn::obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
     EXPECT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kGizmoRole));
     EXPECT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
@@ -6118,14 +6118,14 @@ TEST(SceneViewViewportTest, TheBuildOptionsDecideWhichOverlayPassesExist)
     // it replaced takes its own registrations with it.
     BuiltinPipelineDesc readout_only;
     readout_only.fps.enabled = true;
-    pipeline                 = buildFor(*view, engine.get(), readout_only);
+    pipeline                 = buildFor(*view, engine, readout_only);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(pass_names(), (std::vector<String>{ u8"main", u8"fps_overlay" }));
-    EXPECT_EQ(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
+    EXPECT_EQ(vn::obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
     EXPECT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
     // ... and one build with no overlays leaves exactly the window pass.
-    pipeline = buildFor(*view, engine.get());
+    pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(pass_names(), (std::vector<String>{ u8"main" })) << "one pass, still the window pass, and nothing else left over";
     EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), view->camera()));
@@ -6133,15 +6133,15 @@ TEST(SceneViewViewportTest, TheBuildOptionsDecideWhichOverlayPassesExist)
 
 TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
     BuiltinPipelineDesc with_readout;
     with_readout.fps.enabled = true;
-    auto pipeline            = buildFor(*view, engine.get(), with_readout);
+    auto pipeline            = buildFor(*view, engine, with_readout);
     ASSERT_NE(pipeline, nullptr);
 
-    RenderPass* const readout = pipeline->pass(BuiltinPipeline::kStatsRole);
+    const sptr<RenderPass> readout = pipeline->pass(BuiltinPipeline::kStatsRole);
     ASSERT_NE(readout, nullptr);
 
     for (int i = 0; i < 10; ++i) {
@@ -6166,7 +6166,7 @@ TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
     EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
     // A chain that has no readout says so - once - instead of silently doing nothing.
-    auto              bare        = buildFor(*view, engine.get());
+    auto              bare        = buildFor(*view, engine);
     const std::size_t diagnostics = engine->diagnosticCount();
     ASSERT_NE(bare, nullptr);
     EXPECT_FALSE(bare->setPassEnabled(BuiltinPipeline::kStatsRole, true).applied());
@@ -6182,13 +6182,13 @@ TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
 // 它重建前读的正是这条活着的链）。
 TEST(SceneViewViewportTest, AHiddenOverlayIsHiddenOnTheChainItWasStatedOnAndNowhereElse)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
     BuiltinPipelineDesc options;
     options.fps.enabled = true;
 
-    auto pipeline = buildFor(*view, engine.get(), options);
+    auto pipeline = buildFor(*view, engine, options);
     ASSERT_NE(pipeline, nullptr);
     ASSERT_TRUE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
 
@@ -6198,7 +6198,7 @@ TEST(SceneViewViewportTest, AHiddenOverlayIsHiddenOnTheChainItWasStatedOnAndNowh
     EXPECT_FALSE(pipeline->pass(BuiltinPipeline::kStatsRole)->isEnabled());
 
     // 一条新链（同样的选项）是亮着的，而被关掉的那条链原样留着 —— "关过"是它自己的状态。
-    auto rebuilt = buildFor(*view, engine.get(), options);
+    auto rebuilt = buildFor(*view, engine, options);
     ASSERT_NE(rebuilt, nullptr);
     EXPECT_TRUE(rebuilt->isPassEnabled(BuiltinPipeline::kStatsRole)) << "重建是按选项建的：链不知道使用者关过什么";
     EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole)) << "被关掉的那条链没有被动过";
@@ -6209,11 +6209,11 @@ TEST(SceneViewViewportTest, AHiddenOverlayIsHiddenOnTheChainItWasStatedOnAndNowh
 // 加一个档是**选项**（多一条 pass、一次建链），加完之后开关是**零重建**的旗标：两件事各钉一次。
 TEST(SceneViewViewportTest, AddingAnOverlayIsABuildOptionAndShowingItIsNot)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
-    auto pipeline = buildFor(*view, engine.get());
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
     ASSERT_EQ(engine->passCount(), 1u);
     EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
@@ -6223,7 +6223,7 @@ TEST(SceneViewViewportTest, AddingAnOverlayIsABuildOptionAndShowingItIsNot)
     pipeline = nullptr;
     BuiltinPipelineDesc with_readout;
     with_readout.fps.enabled = true;
-    auto readout             = buildFor(*view, engine.get(), with_readout);
+    auto readout             = buildFor(*view, engine, with_readout);
     ASSERT_NE(readout, nullptr);
     EXPECT_EQ(engine->passCount(), 2u);
     EXPECT_TRUE(readout->isPassEnabled(BuiltinPipeline::kStatsRole));
@@ -6241,31 +6241,31 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
     // A pass can say "draw everything as edges" (RenderPass::setPolygonModeOverride) - what a view's wireframe mode is.
     // The two things worth pinning: it really reaches the commands the backend sees, and CLEARING it puts the
     // content's own state back in charge (unset is not "force fill").
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
     // Content that asked for outlines itself (a StateNode subtree).
-    auto root = intrusive_ptr<StateNode>(new StateNode());
+    auto root = vn::make_shared<StateNode>();
     root->setPolygonMode(PolygonMode::Line);
     root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -2.0), nullptr, u8"geo"));
     view->scene()->setRoot(root);
 
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend = vn::make_shared<MockBackend>();
     backend->ok  = true;
-    engine->setDevice(backend);
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto pipeline = buildFor(*view, engine.get());
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
-    RenderPass* const window = pipeline->presentingPass();
+    const sptr<RenderPass> window = pipeline->presentingPass();
     ASSERT_NE(window, nullptr);
 
     // THE HOST PUBLISHES WHAT THE VIEW OWNS (SceneView::publishContent) before each frame it asks for.
     view->publishContent();
 
     // No override: the content's own Line reaches the backend (and the default is exactly that).
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(backend->last_polygon_modes.size(), 1u);
     EXPECT_EQ(backend->last_polygon_modes[0], PolygonMode::Line);
     EXPECT_FALSE(window->polygonModeOverride().has_value());
@@ -6277,7 +6277,7 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->polygonModeOverride(), PolygonMode::Fill);
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(backend->last_polygon_modes.size(), 1u);
     EXPECT_EQ(backend->last_polygon_modes[0], PolygonMode::Fill);
 
@@ -6288,7 +6288,7 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->polygonModeOverride().has_value());
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(backend->last_polygon_modes.size(), 1u);
     EXPECT_EQ(backend->last_polygon_modes[0], PolygonMode::Line);
 }
@@ -6299,30 +6299,30 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
     // one pixel cannot be read, so the pass may size it. What is pinned here is the same pair as above - the
     // override really reaches the commands the backend sees, and clearing it puts the content's value back -
     // plus the floor: a non-positive size resolves to one pixel from either side.
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
-    auto root = intrusive_ptr<StateNode>(new StateNode());
+    auto root = vn::make_shared<StateNode>();
     root->setPointSize(3.0F);
     root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -2.0), nullptr, u8"points"));
     view->scene()->setRoot(root);
 
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend = vn::make_shared<MockBackend>();
     backend->ok  = true;
-    engine->setDevice(backend);
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto pipeline = buildFor(*view, engine.get());
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
-    RenderPass* const window = pipeline->presentingPass();
+    const sptr<RenderPass> window = pipeline->presentingPass();
     ASSERT_NE(window, nullptr);
 
     // THE HOST PUBLISHES WHAT THE VIEW OWNS (SceneView::publishContent) before each frame it asks for.
     view->publishContent();
 
     // The content's own size reaches the backend, and the default is one pixel.
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(backend->last_point_sizes.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_point_sizes[0], 3.0F);
     EXPECT_FALSE(window->pointSizeOverride().has_value());
@@ -6334,7 +6334,7 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->pointSizeOverride(), 6.0F);
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(backend->last_point_sizes.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_point_sizes[0], 6.0F);
 
@@ -6345,7 +6345,7 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->pointSizeOverride().has_value());
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(backend->last_point_sizes.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_point_sizes[0], 3.0F);
 }
@@ -6354,28 +6354,28 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
 {
     // The CAD case: the content states a width per layer, and the viewer thickens every line it draws. Same
     // shape as the point-size and polygon-mode overrides, because they are the same kind of pass property.
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
-    auto root = intrusive_ptr<StateNode>(new StateNode());
+    auto root = vn::make_shared<StateNode>();
     root->setLineWidth(2.0F);
     root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -2.0), nullptr, u8"lines"));
     view->scene()->setRoot(root);
 
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend = vn::make_shared<MockBackend>();
     backend->ok  = true;
-    engine->setDevice(backend);
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto pipeline = buildFor(*view, engine.get());
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
-    RenderPass* const window = pipeline->presentingPass();
+    const sptr<RenderPass> window = pipeline->presentingPass();
     ASSERT_NE(window, nullptr);
 
     // THE HOST PUBLISHES WHAT THE VIEW OWNS (SceneView::publishContent) before each frame it asks for.
     view->publishContent();
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(backend->last_line_widths.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_line_widths[0], 2.0F);
     EXPECT_FALSE(window->lineWidthOverride().has_value());
@@ -6386,7 +6386,7 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->lineWidthOverride(), 5.0F);
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(backend->last_line_widths.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_line_widths[0], 5.0F);
 
@@ -6396,7 +6396,7 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->lineWidthOverride().has_value());
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(backend->last_line_widths.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_line_widths[0], 2.0F);
 }
@@ -6407,21 +6407,21 @@ TEST(RenderEngineTest, APassAnnouncesItsOwnStateForTheContentItDraws)
     // and its rasterisation override together. That is what lets a backend resolve each command's final state
     // without asking the pass anything (StateResolution.hpp), and what lets a rasterisation switch cost no command
     // rewrite at all.
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto scene  = intrusive_ptr<Scene>(new Scene());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto scene  = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -2.0), nullptr, u8"geo"));
     PassDesc pass_desc;
-    pass_desc.camera       = intrusive_ptr<Camera>(new Camera());
+    pass_desc.camera       = vn::make_shared<Camera>();
     pass_desc.state.depth       = DepthPolicy::TestOnly;
     pass_desc.state.polygonMode = PolygonMode::Line;
     pass_desc.content      = scene;
-    const auto pass        = vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    const auto pass        = vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
 
     EXPECT_EQ(backend->pass_state.depth, DepthPolicy::TestOnly);
     ASSERT_TRUE(backend->pass_state.polygonMode.has_value());
@@ -6439,14 +6439,14 @@ TEST(RenderEngineTest, APassAnnouncesItsOwnStateForTheContentItDraws)
 
 TEST(SceneViewViewportTest, WireframeIsAnEdgePassWithTheUnlitColourAndNoRebuild)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
-    auto pipeline = buildFor(*view, engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
 
     // Held for the length of the test: "the same chain" then means the same OBJECT, not the same address.
-    RenderPass* const window = pipeline->presentingPass();
+    const sptr<RenderPass> window = pipeline->presentingPass();
     ASSERT_NE(window, nullptr);
     const std::size_t pass_count = engine->passCount();
     ASSERT_FALSE(window->polygonModeOverride().has_value());
@@ -6469,15 +6469,15 @@ TEST(SceneViewViewportTest, WireframeIsAnEdgePassWithTheUnlitColourAndNoRebuild)
 
 TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
-    auto pipeline = buildFor(*view, engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
 
     // Held while the "no rebuild" claims are checked: identity here means the same OBJECT, so the claim cannot
     // pass on a recycled address.
-    RenderPass* const window = pipeline->presentingPass();
+    const sptr<RenderPass> window = pipeline->presentingPass();
     ASSERT_NE(window, nullptr);
     const std::size_t pass_count = engine->passCount();
 
@@ -6507,7 +6507,7 @@ TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
     pipeline = nullptr;
     BuiltinPipelineDesc with_readout;
     with_readout.fps.enabled = true;
-    auto rebuilt             = buildFor(*view, engine.get(), with_readout);
+    auto rebuilt             = buildFor(*view, engine, with_readout);
     ASSERT_NE(rebuilt, nullptr);
     EXPECT_EQ(engine->passCount(), pass_count + 1) << "结构变了才建链（读数档多出一条 pass）";
     EXPECT_EQ(rebuilt->shadingMode(), ShadingMode::Lit) << "重建是按选项建的：运行期那一档不跟着走";
@@ -6518,17 +6518,17 @@ TEST(SceneViewViewportTest, TheShadingModeIsAProgramOverrideNotARebuild)
 // 所以"四条配方 × 四种模式"里画不出来的那一格是一个**回答**，不是一张悄悄改成别的意思的画面。
 TEST(SceneViewViewportTest, ADeferredPictureRefusesANonLitModeAndKeepsItsChain)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
     BuiltinPipelineDesc options;
     options.path  = ShadingPath::Deferred;
-    auto pipeline = buildFor(*view, engine.get(), options);
+    auto pipeline = buildFor(*view, engine, options);
     ASSERT_NE(pipeline, nullptr);
     ASSERT_NE(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr) << "the recipe named the deferred picture";
 
-    RenderPass* const window     = pipeline->presentingPass();
+    const sptr<RenderPass> window = pipeline->presentingPass();
     const std::size_t pass_count = engine->passCount();
     ASSERT_NE(window, nullptr);
     const auto program_before = window->program();
@@ -6555,13 +6555,13 @@ TEST(SceneViewViewportTest, TheAreaSizeDrivesAspectAndLayoutSteps)
     // that one number - the layout steps, the camera's shape, the overlays' boxes. There is no second rectangle
     // anywhere (that was the multi-pane half, dropped: a host that wants two pictures brings its own passes and
     // their own sub-viewports).
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
     BuiltinPipelineDesc options;
     options.gizmo.source_camera = view->camera();
     options.fps.enabled         = true;
-    auto pipeline               = buildFor(*view, engine.get(), options);
+    auto pipeline               = buildFor(*view, engine, options);
     ASSERT_NE(pipeline, nullptr);
 
     int    layout_w           = 0;
@@ -6593,12 +6593,12 @@ TEST(SceneViewViewportTest, TheAreaSizeDrivesAspectAndLayoutSteps)
     // The picture IS the area: the window pass keeps no rectangle of its own (what a pass without a viewport already
     // means), so the default path is byte-for-byte the chain it was before viewports existed. A host that wants a
     // sub-rectangle states one on the pass itself, in device pixels (RenderPass::setViewport).
-    RenderPass* const window = pipeline->presentingPass();
+    const sptr<RenderPass> window = pipeline->presentingPass();
     ASSERT_NE(window, nullptr);
     EXPECT_FALSE(window->viewport().has_value());
 
     // The overlays land inside the AREA (they anchor to the corner of their area, in device pixels).
-    ASSERT_NE(obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
+    ASSERT_NE(vn::obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
     const std::optional<Viewport> readout = pipeline->pass(BuiltinPipeline::kStatsRole)->viewport();
     ASSERT_TRUE(readout.has_value());
     EXPECT_GT(readout->width, 0);
@@ -6623,17 +6623,17 @@ TEST(SceneViewViewportTest, TheAreaSizeHasOneOwnerAndTheViewReadsIt)
     // One owner for the size of the thing a picture ends up in (S6/S9): while a view presents an area, the AREA's
     // number is the one every consumer derives from, and the host feeding the view its own is not read. A view that
     // presents nothing is on its own and behaves exactly as it always did.
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto surface = engine->createArea();
-    auto view    = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto surface = engine->createArea(engine);
+    auto view    = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
     // 1) No area: the host's own announcement is the only size (a view used on its own is a legal configuration).
     view->resize(100, 100, 1.0);
     EXPECT_DOUBLE_EQ(view->camera()->aspect(), 1.0);
 
     // 2) Presented: the area's number wins (800x400 = 2:1), the view's own 100x100 stops being read.
-    ASSERT_NE(buildFor(*view, engine.get()), nullptr);
+    ASSERT_NE(buildFor(*view, engine), nullptr);
     surface->resize(800, 400, 1.0);
     ASSERT_TRUE(surface->present(*view));
     EXPECT_DOUBLE_EQ(view->camera()->aspect(), 2.0);
@@ -6647,7 +6647,7 @@ TEST(SceneViewViewportTest, TheAreaSizeHasOneOwnerAndTheViewReadsIt)
 
     // 4) Dismissed: the area hands its last size over to the view, which keeps drawing where it was rather than
     //    jumping back to the number from before it was presented.
-    ASSERT_TRUE(surface->dismiss(view.get()));
+    ASSERT_TRUE(surface->dismiss(view));
     EXPECT_EQ(view->areaWidth(), 320);
     EXPECT_EQ(view->areaHeight(), 400);
     surface->resize(1280, 720, 1.0);
@@ -6659,9 +6659,9 @@ TEST(SceneViewViewportTest, TheAreaSizeHasOneOwnerAndTheViewReadsIt)
 
     // 6) A view presented on an already-sized area is laid out at once - the host feeds nothing (the area remembers,
     //    and present() is what makes the view read it).
-    auto later = intrusive_ptr<SceneView>(new SceneView());
-    later->setEngine(engine.get());
-    ASSERT_NE(buildFor(*later, engine.get()), nullptr);
+    auto later = vn::make_shared<SceneView>();
+    later->setEngine(engine);
+    ASSERT_NE(buildFor(*later, engine), nullptr);
     int later_w = 0;
     int later_h = 0;
     later->addSurfaceResizeHandler([&](int w, int h) {
@@ -6679,9 +6679,9 @@ TEST(SceneViewViewportTest, ALayoutStepNeverRunsWhileTheViewIsTornDown)
     // INSIDE that control's widget-tree teardown - after the control's own Impl is gone. A step that ran from the
     // destructor therefore read a dead widget (the shutdown crash this records).
     // THE CONTRACT: a step runs on a size and when a chain is ADOPTED; dropping one - and dying - runs none.
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
     view->resize(800, 600, 1.0);
 
     int calls = 0;
@@ -6689,7 +6689,7 @@ TEST(SceneViewViewportTest, ALayoutStepNeverRunsWhileTheViewIsTornDown)
 
     BuiltinPipelineDesc options;
     options.gizmo.source_camera = view->camera();
-    ASSERT_NE(buildFor(*view, engine.get(), options), nullptr);
+    ASSERT_NE(buildFor(*view, engine, options), nullptr);
     EXPECT_EQ(calls, 1) << "adopting a chain sizes it at once: that is a geometry event, and a step is due";
 
     calls = 0;
@@ -6697,7 +6697,7 @@ TEST(SceneViewViewportTest, ALayoutStepNeverRunsWhileTheViewIsTornDown)
     EXPECT_EQ(calls, 0) << "a dropped chain has nothing to size, so no step runs for it";
 
     // Re-adopt, then let the view die with a chain still adopted: the teardown path the crash took.
-    ASSERT_NE(buildFor(*view, engine.get(), options), nullptr);
+    ASSERT_NE(buildFor(*view, engine, options), nullptr);
     calls = 0;
     view.reset();
     EXPECT_EQ(calls, 0) << "destroying the view must not run a creator's layout step";
@@ -6705,14 +6705,14 @@ TEST(SceneViewViewportTest, ALayoutStepNeverRunsWhileTheViewIsTornDown)
 
 TEST(SceneViewViewportTest, TheOverlayBoxSitsInTheAreaCorner)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
     BuiltinPipelineDesc options;
     options.gizmo.source_camera = view->camera();
-    auto pipeline               = buildFor(*view, engine.get(), options);
+    auto pipeline               = buildFor(*view, engine, options);
     ASSERT_NE(pipeline, nullptr);
-    ASSERT_NE(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
+    ASSERT_NE(vn::obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
 
     view->resize(400, 300, 1.0);
 
@@ -6730,16 +6730,16 @@ TEST(SceneViewViewportTest, TheOverlayBoxSitsInTheAreaCorner)
 // pass"，没有链就没有东西可指），拒绝会说出来 —— 不然宿主会以为窗口正在被画。
 TEST(SceneViewViewportTest, AnApplicationWindowPassLeavesTheViewWithNothingToDeclare)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
-    auto surface = engine->createArea();
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
+    auto surface = engine->createArea(engine);
 
     // The application presents this surface itself (its own deferred main pass) and DECLARES it.
     PassDesc main_desc;
-    main_desc.camera = intrusive_ptr<Camera>(view->camera());
-    const auto main  = vn::test::applyPassForTest(*engine, std::move(main_desc), 0);
-    ASSERT_TRUE(surface->present(main.get()));
+    main_desc.camera = sptr<Camera>(view->camera());
+    const auto main  = vn::test::applyPassForTest(engine, std::move(main_desc), 0);
+    ASSERT_TRUE(surface->present(main));
     ASSERT_TRUE(surface->hasPresentation());
 
     // The view adopted nothing, so nothing was built for it and there is no picture of its own.
@@ -6765,10 +6765,10 @@ TEST(SceneViewViewportTest, AnApplicationWindowPassLeavesTheViewWithNothingToDec
  */
 TEST(SceneViewViewportTest, AViewWhoseEngineWasReleasedReportsIt)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
-    auto pipeline = buildFor(*view, engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(view->engine(), engine.get());
     EXPECT_EQ(pipeline->isValid(), true);
@@ -6788,7 +6788,7 @@ TEST(SceneViewViewportTest, AViewWhoseEngineWasReleasedReportsIt)
 
 TEST(SceneViewTest, DefaultManipulatorBindsViewCameraAndScene)
 {
-    auto view = intrusive_ptr<SceneView>(new SceneView());
+    auto view = vn::make_shared<SceneView>();
 
     // The default orbit manipulator is created lazily on first access and is
     // bound to the view's camera.
@@ -6798,8 +6798,8 @@ TEST(SceneViewTest, DefaultManipulatorBindsViewCameraAndScene)
     EXPECT_EQ(view->manipulator(), manip); // cached
 
     // A custom manipulator replaces the default.
-    auto cam    = intrusive_ptr<Camera>(new Camera());
-    auto custom = intrusive_ptr<CameraManipulator>(new OrbitCameraManipulator(cam.get()));
+    auto cam    = vn::make_shared<Camera>();
+    auto custom = vn::make_shared<OrbitCameraManipulator>(cam.get());
     view->setManipulator(custom);
     EXPECT_EQ(view->manipulator(), custom.get());
 }
@@ -6811,27 +6811,27 @@ TEST(SceneViewTest, SetSceneReachesDefaultWindowPassAndSceneAwareManipulator)
     // view) and a scene-aware manipulator, which holds a NON-OWNING scene
     // pointer and would otherwise navigate a scene the host may have dropped
     // (a use-after-free once its last reference goes away).
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
 
-    auto view = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto view = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
     // Both scenes get a root: collectDrawItems() only counts a walk when
     // there is something to walk, so the count below is the observable.
     auto original = view->scene();
-    original->setRoot(intrusive_ptr<Group>(new Group()));
+    original->setRoot(vn::make_shared<Group>());
 
-    auto pipeline = buildFor(*view, engine.get());
+    auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
     ASSERT_EQ(engine->passCount(), 1u);
     auto* orbit = dynamic_cast<OrbitCameraManipulator*>(view->manipulator());
     ASSERT_NE(orbit, nullptr);
     EXPECT_EQ(orbit->scene(), original.get());
 
-    auto replacement = intrusive_ptr<Scene>(new Scene());
-    replacement->setRoot(intrusive_ptr<Group>(new Group()));
+    auto replacement = vn::make_shared<Scene>();
+    replacement->setRoot(vn::make_shared<Group>());
     const auto original_walks = engine->contentCollectCount();
 
     ASSERT_TRUE(view->setScene(replacement).bound());
@@ -6842,7 +6842,7 @@ TEST(SceneViewTest, SetSceneReachesDefaultWindowPassAndSceneAwareManipulator)
     // (its bound content) and no longer the scene it replaced.
     ASSERT_TRUE(engine->initialize());
     (void)replacement->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->contentCollectCount() - original_walks, 1u) << "the replacement scene's view was walked once";
     EXPECT_EQ(replacement->contentCollectCount(), 0u) << "the content's own collect is not called by a frame any more";
     EXPECT_EQ(original->contentCollectCount(), 0u);
@@ -6854,17 +6854,17 @@ TEST(SceneViewTest, ARefusedSceneRebindKeepsTheViewAndItsChainOnTheSameScene)
     // scene the chain still draws, and the reason must travel with the answer. The old order committed `scene_`
     // first, so a refused rebind left `scene()` and `chain()->draws(scene())` disagreeing - and the diagnostic's
     // own remedy ("set the scene between frames") was a no-op, because the same pointer early-returned.
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto view   = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
 
     auto original = view->scene();
-    original->setRoot(intrusive_ptr<Group>(new Group()));
+    original->setRoot(vn::make_shared<Group>());
 
-    auto replacement = intrusive_ptr<Scene>(new Scene());
-    replacement->setRoot(intrusive_ptr<Group>(new Group()));
+    auto replacement = vn::make_shared<Scene>();
+    replacement->setRoot(vn::make_shared<Group>());
     ASSERT_TRUE(view->setScene(replacement).bound());
-    ASSERT_NE(buildFor(*view, engine.get()), nullptr);
+    ASSERT_NE(buildFor(*view, engine), nullptr);
 
     // A ROW THE PLAN CANNOT STATE: a transient target with no identity is the one defect a closed `Target` can still
     // state (see its note), so every commit of this chain's shape is refused until it is repaired - the "not Busy"
@@ -6876,14 +6876,14 @@ TEST(SceneViewTest, ARefusedSceneRebindKeepsTheViewAndItsChainOnTheSameScene)
     ASSERT_TRUE(view->chain()->addPass(broken));
     ASSERT_TRUE(view->chain()->apply().invalid());
 
-    auto third = intrusive_ptr<Scene>(new Scene());
-    third->setRoot(intrusive_ptr<Group>(new Group()));
+    auto third = vn::make_shared<Scene>();
+    third->setRoot(vn::make_shared<Group>());
 
     const SceneBindOutcome refused = view->setScene(third);
     EXPECT_FALSE(refused.bound());
     EXPECT_TRUE(refused.chain.invalid()) << "the chain's answer is the reason, not a bare false";
     EXPECT_EQ(view->scene().get(), replacement.get()) << "the view did not name a scene its chain does not draw";
-    EXPECT_TRUE(view->chain()->draws(view->scene().get()));
+    EXPECT_TRUE(view->chain()->draws(view->scene()));
 
     // REPAIR AND RETRY WITH THE SAME SCENE: the view still names `replacement`, so the retry is a real one - the
     // same pointer early-returned under the old order, which is the defect this case pins.
@@ -6894,7 +6894,7 @@ TEST(SceneViewTest, ARefusedSceneRebindKeepsTheViewAndItsChainOnTheSameScene)
 
     EXPECT_TRUE(view->setScene(third).bound()) << "the retry with the same scene reaches the chain";
     EXPECT_EQ(view->scene().get(), third.get());
-    EXPECT_TRUE(view->chain()->draws(third.get()));
+    EXPECT_TRUE(view->chain()->draws(third));
 }
 
 TEST(RenderEngineTest, DefaultContentProgramForwardedToBackend)
@@ -6904,23 +6904,23 @@ TEST(RenderEngineTest, DefaultContentProgramForwardedToBackend)
     // (chosen once in the constructor), and whatever the host sets is what the backend is told —
     // both at initialize() and immediately on a running session, so the engine's accessor and the
     // picture cannot disagree.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
     ASSERT_NE(engine->defaultContentProgram(), nullptr);
     EXPECT_NE(engine->defaultContentProgram(), nullptr);
 
     const auto flat = vn::graphics::flatForwardProgram();
-    engine->setDefaultContentProgram(flat);
+    engine->setDefaultContentProgram(flat, engine);
     EXPECT_EQ(engine->defaultContentProgram(), flat);
 
-    engine->setDevice(backend);
+    engine->setDevice(backend, engine);
     EXPECT_TRUE(engine->initialize());
     EXPECT_EQ(backend->default_content_program_sets, 1);
     EXPECT_EQ(backend->last_default_content_program, flat);
 
     // A running session is told too (the backend rebuilds its shading side), and "none" is a legal
     // answer: content without its own program is then reported and skipped, not shaded with a guess.
-    engine->setDefaultContentProgram(nullptr);
+    engine->setDefaultContentProgram(nullptr, engine);
     EXPECT_EQ(backend->default_content_program_sets, 2);
     EXPECT_EQ(backend->last_default_content_program, nullptr);
     EXPECT_EQ(engine->defaultContentProgram(), nullptr);
@@ -6928,19 +6928,19 @@ TEST(RenderEngineTest, DefaultContentProgramForwardedToBackend)
 
 TEST(RenderEngineTest, RegisteredPassesRunInAscendingOrder)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
     // Passes are explicit: one content scene bound to three registered scene
     // passes (pre order<0, window pass order 0, post order>0).
-    auto content    = intrusive_ptr<Scene>(new Scene());
-    auto window_cam = intrusive_ptr<Camera>(new Camera());
+    auto content    = vn::make_shared<Scene>();
+    auto window_cam = vn::make_shared<Camera>();
     window_cam->setName(u8"window");
-    auto pre_cam = intrusive_ptr<Camera>(new Camera());
+    auto pre_cam = vn::make_shared<Camera>();
     pre_cam->setName(u8"shadow/pre");
-    auto post_cam = intrusive_ptr<Camera>(new Camera());
+    auto post_cam = vn::make_shared<Camera>();
     post_cam->setName(u8"postfx");
 
     PassDesc main_desc;
@@ -6953,30 +6953,30 @@ TEST(RenderEngineTest, RegisteredPassesRunInAscendingOrder)
     post_desc.camera  = post_cam;
     post_desc.content = content;
 
-    (void)vn::test::applyPassForTest(*engine, std::move(main_desc), 0); // window-present pass.
-    (void)vn::test::applyPassForTest(*engine, std::move(pre_desc), -5); // shadow-map style pass before the window pass.
-    const auto post = vn::test::applyPassForTest(*engine, std::move(post_desc), 5); // post-processing pass after the window pass.
+    (void)vn::test::applyPassForTest(engine, std::move(main_desc), 0); // window-present pass.
+    (void)vn::test::applyPassForTest(engine, std::move(pre_desc), -5); // shadow-map style pass before the window pass.
+    const auto post = vn::test::applyPassForTest(engine, std::move(post_desc), 5); // post-processing pass after the window pass.
     EXPECT_EQ(engine->passCount(), 3u);
 
     // THE HOST PUBLISHES (see Scene::publish): a frame draws the publication that stood when it was built.
     (void)content->publish();
 
     const int before = backend->render_calls;
-    engine->frame();
+    engine->frame(engine);
     // pre + main + post = three render calls per frame.
     EXPECT_EQ(backend->render_calls - before, 3);
     // The last rendered pass is the highest-order (post) pass: its own VIEW, which is what a frame carries now.
     EXPECT_TRUE(backend->last_camera.present);
     EXPECT_TRUE(backend->last_camera.view.isEqual(post->camera()->viewMatrix(), 1e-12)) << "the postfx pass' own camera";
 
-    vn::test::removePassForTest(*engine, post.get());
+    vn::test::removePassForTest(engine, post.get());
     EXPECT_EQ(engine->passCount(), 2u);
     const int before2 = backend->render_calls;
-    engine->frame();
+    engine->frame(engine);
     // Only pre + main now.
     EXPECT_EQ(backend->render_calls - before2, 2);
 
-    vn::test::clearPassesForTest(*engine);
+    vn::test::clearPassesForTest(engine);
     EXPECT_EQ(engine->passCount(), 0u);
 }
 
@@ -6984,55 +6984,55 @@ TEST(RenderEngineTest, PassContentLivesInThePassDeclaration)
 {
     // Content is one field of the pass' declaration (PassDesc::content): addPass states it, bindPassContent rewrites
     // it, and the engine keeps no second copy. An unregistered pass is refused rather than silently "bound".
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto sceneA = intrusive_ptr<Scene>(new Scene());
-    auto sceneB = intrusive_ptr<Scene>(new Scene());
-    auto cam    = intrusive_ptr<Camera>(new Camera());
+    auto sceneA = vn::make_shared<Scene>();
+    auto sceneB = vn::make_shared<Scene>();
+    auto cam    = vn::make_shared<Camera>();
     cam->setName(u8"pass-view");
 
     // Explicit content: pass A draws sceneA; pass B has no content.
     PassDesc a_desc;
     a_desc.camera  = cam;
     a_desc.content = sceneA;
-    const auto passA = vn::test::applyPassForTest(*engine, std::move(a_desc), 5);
+    const auto passA = vn::test::applyPassForTest(engine, std::move(a_desc), 5);
     PassDesc b_desc;
     b_desc.camera = cam;
-    const auto passB = vn::test::applyPassForTest(*engine, std::move(b_desc), -5);
+    const auto passB = vn::test::applyPassForTest(engine, std::move(b_desc), -5);
 
     EXPECT_EQ(engine->passCount(), 2u);
-    EXPECT_EQ(engine->contentOf(passA.get()), sceneA.get());
-    EXPECT_EQ(engine->contentOf(passB.get()), nullptr);
+    EXPECT_EQ(engine->contentOf(passA), sceneA.get());
+    EXPECT_EQ(engine->contentOf(passB), nullptr);
     // Unknown passes have no content.
     EXPECT_EQ(engine->contentOf(nullptr), nullptr);
 
     // Runtime rebind of the registered pass.
-    EXPECT_TRUE(engine->bindPassContent(passA.get(), sceneB).bound());
-    EXPECT_EQ(engine->contentOf(passA.get()), sceneB.get());
+    EXPECT_TRUE(engine->bindPassContent(passA, sceneB, engine).bound());
+    EXPECT_EQ(engine->contentOf(passA), sceneB.get());
 
     // Bind the previously content-less pass.
-    auto sceneC = intrusive_ptr<Scene>(new Scene());
-    EXPECT_TRUE(engine->bindPassContent(passB.get(), sceneC).bound());
-    EXPECT_EQ(engine->contentOf(passB.get()), sceneC.get());
-    EXPECT_EQ(engine->contentOf(passA.get()), sceneB.get());
+    auto sceneC = vn::make_shared<Scene>();
+    EXPECT_TRUE(engine->bindPassContent(passB, sceneC, engine).bound());
+    EXPECT_EQ(engine->contentOf(passB), sceneC.get());
+    EXPECT_EQ(engine->contentOf(passA), sceneB.get());
 
     // Clearing a binding leaves the pass content-less (draws nothing).
-    EXPECT_TRUE(engine->bindPassContent(passB.get(), nullptr).bound());
-    EXPECT_EQ(engine->contentOf(passB.get()), nullptr);
-    EXPECT_EQ(engine->contentOf(passA.get()), sceneB.get());
+    EXPECT_TRUE(engine->bindPassContent(passB, nullptr, engine).bound());
+    EXPECT_EQ(engine->contentOf(passB), nullptr);
+    EXPECT_EQ(engine->contentOf(passA), sceneB.get());
 
     // A pass the engine does not know is a binding that did not happen, and it says so.
-    auto unregistered = intrusive_ptr<RenderPass>(new RenderPass());
-    EXPECT_TRUE(engine->bindPassContent(unregistered.get(), sceneC).notRegistered());
-    EXPECT_TRUE(engine->bindPassContent(nullptr, sceneC).notRegistered());
+    auto unregistered = vn::make_shared<RenderPass>();
+    EXPECT_TRUE(engine->bindPassContent(unregistered, sceneC, engine).notRegistered());
+    EXPECT_TRUE(engine->bindPassContent(nullptr, sceneC, engine).notRegistered());
     EXPECT_EQ(unregistered->content(), nullptr) << "a refused bind must not edit the pass either";
 
     // The registry handle is the same call, so it answers the same thing.
-    EXPECT_TRUE(engine->passes().bindContent(passB.get(), sceneC).bound());
-    EXPECT_TRUE(engine->passes().bindContent(unregistered.get(), sceneC).notRegistered());
+    EXPECT_TRUE(engine->passes(engine).bindContent(passB, sceneC).bound());
+    EXPECT_TRUE(engine->passes(engine).bindContent(unregistered, sceneC).notRegistered());
 }
 
 TEST(RenderPassTest, NamedOutputAndInputSlots)
@@ -7088,23 +7088,23 @@ TEST(RenderEngineTest, ResizeDoesNotManagePassLayout)
     // The engine only rebuilds its own swapchain on a surface resize; it does
     // not touch target sizes or pass viewports - their creators maintain them
     // (e.g. via SceneView layout steps).
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(320, 180);
-    auto cam  = intrusive_ptr<Camera>(new Camera());
+    auto cam  = vn::make_shared<Camera>();
     PassDesc desc;
     desc.camera   = cam;
     desc.target   = Target::explicitTarget(target);
     desc.viewport = Viewport{ 10, 20, 100, 50 };
-    const auto pass = vn::test::applyPassForTest(*engine, std::move(desc), 5);
+    const auto pass = vn::test::applyPassForTest(engine, std::move(desc), 5);
 
     // The size the passes lay themselves out on is the AREA's announcement (see RenderArea).
-    auto area = engine->createArea();
+    auto area = engine->createArea(engine);
     area->resize(1600, 900);
 
     // The pass's viewport and the target size are untouched by the engine.
@@ -7120,20 +7120,20 @@ TEST(RenderEngineTest, ResizeDoesNotManagePassLayout)
 
 TEST(RenderEngineTest, NamedOutputRegistryPublishResolve)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto rt = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto rt = vn::make_shared<RenderTarget>();
     EXPECT_EQ(engine->resolve(u8"SceneColor"), nullptr);
 
-    engine->publish(u8"SceneColor", rt);
+    engine->publish(u8"SceneColor", rt, engine);
     EXPECT_EQ(engine->resolve(u8"SceneColor"), rt.get());
 
     // Publishing under the same name replaces the entry.
-    auto rt2 = intrusive_ptr<RenderTarget>(new RenderTarget());
-    engine->publish(u8"SceneColor", rt2);
+    auto rt2 = vn::make_shared<RenderTarget>();
+    engine->publish(u8"SceneColor", rt2, engine);
     EXPECT_EQ(engine->resolve(u8"SceneColor"), rt2.get());
 
     engine->unpublish(u8"SceneColor");
@@ -7142,19 +7142,19 @@ TEST(RenderEngineTest, NamedOutputRegistryPublishResolve)
 
 TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
     // An explicit producer pass: it renders into the off-screen target it
     // publishes as "SceneColor" (its content is null here; publishing only
     // needs the non-null target).
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
 
     // Producer: an off-full-screen pass rendering into a target it publishes as
     // "SceneColor" before the window pass.
-    auto rt = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto rt = vn::make_shared<RenderTarget>();
     rt->setSize(640, 360);
     rt->attachColor(RenderTarget::ColorFormat::RGBA8);
     rt->attachDepth(RenderTarget::DepthFormat::D24);
@@ -7163,7 +7163,7 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     off_desc.camera      = cam;
     off_desc.target      = Target::explicitTarget(rt);
     off_desc.output      = Output::nameOnly(u8"SceneColor");
-    (void)vn::test::applyPassForTest(*engine, std::move(off_desc), -2);
+    (void)vn::test::applyPassForTest(engine, std::move(off_desc), -2);
 
     // Consumer: a FullscreenPass declaring it wants the published "SceneColor", and NAMING the program it
     // draws it with — a full-screen pass has no implicit shading (see FullscreenPass).
@@ -7173,12 +7173,12 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     screen_desc.camera      = cam;
     screen_desc.program     = copy_program;
     screen_desc.inputs      = { ImageInput::byName(u8"SceneColor") };
-    const auto screen       = vn::test::applyPassForTest(*engine, std::move(screen_desc), 100);
+    const auto screen       = vn::test::applyPassForTest(engine, std::move(screen_desc), 100);
     // A full-screen pass composites over existing content, so it never clears.
     EXPECT_FALSE(screen->isClearEnabled());
 
     const int before = backend->program_draws;
-    engine->frame();
+    engine->frame(engine);
 
     // The FullscreenPass resolved "SceneColor" to the off-screen target and asked
     // the backend to composite it exactly once this frame, through its program.
@@ -7192,39 +7192,39 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     // A PRODUCER THAT DID NOT RUN THIS FRAME leaves nothing to resolve, so the FullscreenPass draws nothing. (A producer
     // the plan does not state at all is a different answer: the plan refuses an input no one publishes - see
     // PlanTest::AnUnknownInputIsRefusedWithItsCodeUnlessTheHostServesIt.)
-    auto engine2  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend2 = intrusive_ptr<MockBackend>(new MockBackend());
-    engine2->setDevice(backend2);
+    auto engine2  = vn::make_shared<RenderEngine>();
+    auto backend2 = vn::make_shared<MockBackend>();
+    engine2->setDevice(backend2, engine2);
     engine2->initialize();
     PassDesc idle_desc;
     idle_desc.name        = u8"idle_producer";
     idle_desc.output      = Output::nameOnly(u8"SceneColor");
     idle_desc.enabled     = false;
-    (void)vn::test::applyPassForTest(*engine2, std::move(idle_desc), -2);
+    (void)vn::test::applyPassForTest(engine2, std::move(idle_desc), -2);
     PassDesc orphan_desc;
     orphan_desc.kind        = DrawKind::Fullscreen;
     orphan_desc.camera      = cam;
     orphan_desc.program     = vn::graphics::fullscreenCopyProgram();
     orphan_desc.inputs      = { ImageInput::byName(u8"SceneColor") };
-    const auto orphan       = vn::test::applyPassForTest(*engine2, std::move(orphan_desc), 100);
-    engine2->frame();
+    const auto orphan       = vn::test::applyPassForTest(engine2, std::move(orphan_desc), 100);
+    engine2->frame(engine2);
     EXPECT_EQ(backend2->program_draws, 0);
     EXPECT_EQ(orphan->sourceTarget(), nullptr);
 
     // A FullscreenPass with NO program is the other half of the same rule: it draws nothing, and the
     // engine says so (once) instead of a backend picking a shading for it.
-    auto engine3  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend3 = intrusive_ptr<MockBackend>(new MockBackend());
-    engine3->setDevice(backend3);
+    auto engine3  = vn::make_shared<RenderEngine>();
+    auto backend3 = vn::make_shared<MockBackend>();
+    engine3->setDevice(backend3, engine3);
     engine3->initialize();
     PassDesc program_less_desc;
     program_less_desc.kind   = DrawKind::Fullscreen;
     program_less_desc.camera = cam;
     program_less_desc.inputs = { ImageInput::byName(u8"SceneColor") };
-    engine3->publish(u8"SceneColor", rt);
-    const auto program_less = vn::test::applyPassForTest(*engine3, std::move(program_less_desc), 100);
+    engine3->publish(u8"SceneColor", rt, engine3);
+    const auto program_less = vn::test::applyPassForTest(engine3, std::move(program_less_desc), 100);
     EXPECT_EQ(engine3->diagnosticCount(), 0u);
-    engine3->frame();
+    engine3->frame(engine3);
     EXPECT_EQ(backend3->program_draws, 0);
     EXPECT_EQ(engine3->diagnosticCount(), 1u);
     EXPECT_EQ(program_less->sourceTarget(), rt.get()); // it resolved the source, and still drew nothing
@@ -7236,20 +7236,20 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
 // 引擎今天走的 execute()（线），一边把它描述的 PassDraw（值）；描述里少填一项、或走错一条调用，这条就红。
 TEST(PassDrawTest, WhatAScenePassDescribesIsWhatItAnnounces)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
     // 内容：一颗三角形 + 一组非空的灯（灯非空才有意义：空列表也会被公告一次）
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"tri"));
     scene->addLighting(LightRig::studio());
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     setupLookAtCamera(*cam);
 
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setSize(64, 36);
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -7323,15 +7323,15 @@ TEST(PassDrawTest, WhatAScenePassDescribesIsWhatItAnnounces)
 
 TEST(PassDrawTest, WhatAFullscreenPassDescribesIsWhatItAnnounces)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     setupLookAtCamera(*cam);
 
-    auto source = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto source = vn::make_shared<RenderTarget>();
     source->setSize(64, 36);
     source->attachColor(RenderTarget::ColorFormat::RGBA8);
 
@@ -7377,12 +7377,12 @@ TEST(PassDrawTest, WhatAFullscreenPassDescribesIsWhatItAnnounces)
 // 一条没在画的 pass 不许宣称清屏、堆叠或占着目标），后者照发目标 / 视口 / 清屏，只是没有绘制。
 TEST(PassDrawTest, APassWithNothingToIssueAnnouncesNothingAtAll)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setSize(64, 36);
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
 
@@ -7411,7 +7411,7 @@ TEST(PassDrawTest, APassWithNothingToIssueAnnouncesNothingAtAll)
     EXPECT_EQ(backend->program_draws, 0);
 
     // ③ 场景档 + 有场景但没有相机：照发目标与状态，只是没有绘制（与今天一致）
-    auto scene     = intrusive_ptr<Scene>(new Scene());
+    auto scene     = vn::make_shared<Scene>();
     PassDesc no_camera_desc;
     no_camera_desc.target = Target::explicitTarget(target);
     RenderPass no_camera;
@@ -7426,25 +7426,25 @@ TEST(PassDrawTest, APassWithNothingToIssueAnnouncesNothingAtAll)
 
 TEST(RenderEngineTest, AStoppedEngineLeavesTheDeviceItBorrowsAlone)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     backend->ok = true; // the creator brought it up (the engine never does, see the attach cases)
     ASSERT_TRUE(engine->initialize());
     EXPECT_TRUE(backend->ok);
 
-    engine->shutdown();
+    engine->shutdown(engine);
     EXPECT_TRUE(backend->ok) << "the device belongs to its creator: an engine detaches, it never takes it down - a "
                                 "shared device must not be torn down under the other engine";
 }
 
 TEST(RenderEngineTest, OneDeviceReportsIntoEveryEngineThatBorrowsIt)
 {
-    auto backend  = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine_a = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto engine_b = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine_a->setDevice(backend);
-    engine_b->setDevice(backend);
+    auto backend  = vn::make_shared<MockBackend>();
+    auto engine_a = vn::make_shared<RenderEngine>();
+    auto engine_b = vn::make_shared<RenderEngine>();
+    engine_a->setDevice(backend, engine_a);
+    engine_b->setDevice(backend, engine_b);
 
     backend->emitDiagnostic(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"one for both");
 
@@ -7460,14 +7460,14 @@ TEST(RenderEngineTest, OneDeviceReportsIntoEveryEngineThatBorrowsIt)
 
 TEST(RenderEngineTest, FullscreenPassProgramCarriesTheAttachmentItReads)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
 
     // Producer: an MRT (multi-attachment) target published as one name.
-    auto rt = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto rt = vn::make_shared<RenderTarget>();
     rt->setSize(640, 360);
     rt->attachColor(RenderTarget::ColorFormat::RGBA8);   // att 0: albedo
     rt->attachColor(RenderTarget::ColorFormat::RGBA16F); // att 1: normal
@@ -7478,7 +7478,7 @@ TEST(RenderEngineTest, FullscreenPassProgramCarriesTheAttachmentItReads)
     producer_desc.camera      = cam;
     producer_desc.target      = Target::explicitTarget(rt);
     producer_desc.output      = Output::nameOnly(u8"GBuffer");
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -2);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -2);
 
     // Two consumers reading different colour attachments of the same target: the ATTACHMENT is the
     // program's sampler binding (the fullscreen program ABI — binding i reads attachment i), so the two
@@ -7492,17 +7492,17 @@ TEST(RenderEngineTest, FullscreenPassProgramCarriesTheAttachmentItReads)
     albedo_desc.camera      = cam;
     albedo_desc.program     = albedo_program;
     albedo_desc.inputs      = { ImageInput::byName(u8"GBuffer") };
-    const auto albedo       = vn::test::applyPassForTest(*engine, std::move(albedo_desc), 100);
+    const auto albedo       = vn::test::applyPassForTest(engine, std::move(albedo_desc), 100);
 
     PassDesc normal_desc;
     normal_desc.kind        = DrawKind::Fullscreen;
     normal_desc.camera      = cam;
     normal_desc.program     = normal_program;
     normal_desc.inputs      = { ImageInput::byName(u8"GBuffer") };
-    const auto normal       = vn::test::applyPassForTest(*engine, std::move(normal_desc), 101);
+    const auto normal       = vn::test::applyPassForTest(engine, std::move(normal_desc), 101);
 
     const int before = backend->program_draws;
-    engine->frame();
+    engine->frame(engine);
 
     // Both resolved the published target (the MRT target is handed over, not copied) and each drew
     // through its own program.
@@ -7515,14 +7515,14 @@ TEST(RenderEngineTest, FullscreenPassProgramCarriesTheAttachmentItReads)
 
 TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
 
     // Producer: an MRT G-buffer target published as one name.
-    auto rt = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto rt = vn::make_shared<RenderTarget>();
     rt->setSize(640, 360);
     rt->attachColor(RenderTarget::ColorFormat::RGBA8);
     rt->attachColor(RenderTarget::ColorFormat::RGBA16F);
@@ -7533,11 +7533,11 @@ TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
     producer_desc.camera      = cam;
     producer_desc.target      = Target::explicitTarget(rt);
     producer_desc.output      = Output::nameOnly(u8"GBuffer");
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -3);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -3);
 
     // Lighting consumer: a FullscreenPass carrying a fragment program samples the
     // whole MRT source (all attachments) through the backend.
-    auto        program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto        program = vn::make_shared<ShaderProgram>();
     ShaderStage fs;
     fs.type   = ShaderStageType::Fragment;
     fs.source = u8"#version 450\n"
@@ -7551,11 +7551,11 @@ TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
     light_desc.camera      = cam;
     light_desc.program     = program;
     light_desc.inputs      = { ImageInput::byName(u8"GBuffer") };
-    const auto light       = vn::test::applyPassForTest(*engine, std::move(light_desc), 100);
+    const auto light       = vn::test::applyPassForTest(engine, std::move(light_desc), 100);
     EXPECT_EQ(light->program(), program.get());
 
     const int before = backend->program_draws;
-    engine->frame();
+    engine->frame(engine);
 
     // The fullscreen program pass asked the backend to draw through the
     // lighting program, sampling the MRT source under the pass camera.
@@ -7696,9 +7696,9 @@ namespace
  */
 TEST(RenderPassTest, ExecuteIsSugarOverDescribeAndHandsOverAOnePassFrame)
 {
-    auto camera  = intrusive_ptr<Camera>(new Camera());
-    auto scene   = intrusive_ptr<Scene>(new Scene());
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto camera  = vn::make_shared<Camera>();
+    auto scene   = vn::make_shared<Scene>();
+    auto backend = vn::make_shared<MockBackend>();
 
     RenderPass pass;
     PassDesc   pass_desc;
@@ -7716,9 +7716,9 @@ TEST(RenderPassTest, ExecuteIsSugarOverDescribeAndHandsOverAOnePassFrame)
 
 TEST(RenderPassTest, ExecuteForwardsSceneLights)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto scene   = intrusive_ptr<Scene>(new Scene());
-    auto camera  = intrusive_ptr<Camera>(new Camera());
+    auto backend = vn::make_shared<MockBackend>();
+    auto scene   = vn::make_shared<Scene>();
+    auto camera  = vn::make_shared<Camera>();
     auto light   = Light::createAmbient();
 
     PassDesc pass_desc;
@@ -7765,7 +7765,7 @@ TEST(LightRigTest, CastingIsStatedByTheRigAndNoPresetCastsOnItsOwn)
     // A rig holds DESCRIPTIONS, so the only two things that can decide "this light casts" are the entry's own field and
     // the rig-level verb that marks the first directional entry. The presets must stay silent: a shadow is a whole
     // extra depth pass, and a preset that quietly turned it on would decide that for every host that adds it.
-    auto plain = intrusive_ptr<Scene>(new Scene());
+    auto plain = vn::make_shared<Scene>();
     LightRig::studio().addTo(*plain);
     ASSERT_EQ(plain->lights().size(), 3u) << "one ambient fill plus a key and a fill light";
     for (const auto& light : plain->lights()) {
@@ -7774,7 +7774,7 @@ TEST(LightRigTest, CastingIsStatedByTheRigAndNoPresetCastsOnItsOwn)
 
     // ONE caster, not every directional entry: the built-in shadow pass serves one light (one map per chain), so the
     // rig marks the light that pass would be built for.
-    auto casting = intrusive_ptr<Scene>(new Scene());
+    auto casting = vn::make_shared<Scene>();
     LightRig::studio().castShadow().addTo(*casting);
     ASSERT_EQ(casting->lights().size(), 3u);
     int casters = 0;
@@ -7790,13 +7790,13 @@ TEST(LightRigTest, CastingIsStatedByTheRigAndNoPresetCastsOnItsOwn)
     // The single-light preset answers the same way, and the mark can be taken back (the verb is a value, not a latch).
     LightRig single = LightRig::directionalFromView();
     single.castShadow();
-    auto lit = intrusive_ptr<Scene>(new Scene());
+    auto lit = vn::make_shared<Scene>();
     single.addTo(*lit);
     ASSERT_EQ(lit->lights().size(), 1u);
     EXPECT_TRUE(lit->lights().front()->isCastingShadow());
 
     single.castShadow(false);
-    auto unlit = intrusive_ptr<Scene>(new Scene());
+    auto unlit = vn::make_shared<Scene>();
     single.addTo(*unlit);
     ASSERT_EQ(unlit->lights().size(), 1u);
     EXPECT_FALSE(unlit->lights().front()->isCastingShadow());
@@ -7825,26 +7825,26 @@ TEST(RenderEngineTest, ShadowPassIsJustARegisteredScenePass)
     // RenderPass with its own light-view camera, a depth-only render target,
     // a negative order and the shadow-casting content - and is ordered before
     // the window pass by order alone.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
+    auto content = vn::make_shared<Scene>();
     content->setRoot(makeTriangleNode(Vec3d(0.0, 0.0, 0.0), nullptr));
 
-    auto cam  = intrusive_ptr<Camera>(new Camera());
+    auto cam  = vn::make_shared<Camera>();
     PassDesc main_desc;
     main_desc.camera  = cam;
     main_desc.content = content;
-    (void)vn::test::applyPassForTest(*engine, std::move(main_desc), 0); // window pass (null target).
+    (void)vn::test::applyPassForTest(engine, std::move(main_desc), 0); // window pass (null target).
 
     // Explicit depth-only shadow pass: a light-view camera + depth-only
     // target, running before the window pass (order < 0). No engine magic.
-    auto light_cam = intrusive_ptr<Camera>(new Camera());
+    auto light_cam = vn::make_shared<Camera>();
     light_cam->lookAt(Vec3d(5, 5, 5), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
     light_cam->setOrthographic(-3, 3, -3, 3, 0.1, 20.0);
-    auto depth = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto depth = vn::make_shared<RenderTarget>();
     depth->setSize(1024, 1024);
     depth->attachDepth(RenderTarget::DepthFormat::D24);
     PassDesc shadow_desc;
@@ -7853,7 +7853,7 @@ TEST(RenderEngineTest, ShadowPassIsJustARegisteredScenePass)
     shadow_desc.target      = Target::explicitTarget(depth);
     shadow_desc.attachments = AttachmentPolicy{}; // clear both: the map has no colour attachment to lose
     shadow_desc.content     = content;
-    (void)vn::test::applyPassForTest(*engine, std::move(shadow_desc), -5);
+    (void)vn::test::applyPassForTest(engine, std::move(shadow_desc), -5);
 
     EXPECT_EQ(engine->passCount(), 2u);
 
@@ -7861,7 +7861,7 @@ TEST(RenderEngineTest, ShadowPassIsJustARegisteredScenePass)
     (void)content->publish();
 
     const int renders_before = backend->render_calls;
-    engine->frame();
+    engine->frame(engine);
     // Depth-only shadow pass + window pass.
     EXPECT_EQ(backend->render_calls - renders_before, 2);
     EXPECT_TRUE(hasDepthOnlyShadow(backend->target_history));
@@ -7874,19 +7874,19 @@ TEST(RenderEngineTest, ShadowPassIsJustARegisteredScenePass)
 
 TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
     // The off-screen recipe needs an explicit view camera and explicit content
     // for its scene pass.
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
-    auto chain   = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
+    auto chain   = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
 
     ASSERT_TRUE(addOffscreenToScreen(*chain,
-                                     *cam,
+                                     cam,
                                      content,
                                      u8"SceneColor",
                                      640,
@@ -7900,7 +7900,7 @@ TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
     EXPECT_EQ(engine->passCount(), 2u);
 
     // The PiP row is asked for by the slot name it presents.
-    auto* screen = chain->pass(u8"SceneColor");
+    auto screen = chain->pass(u8"SceneColor");
     ASSERT_NE(screen, nullptr);
 
     // The recipe NAMES the copy program on the pass it just built (the SDK's own recipes do not get
@@ -7909,7 +7909,7 @@ TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
     EXPECT_EQ(screen->program()->name(), vn::graphics::fullscreenCopyProgram()->name());
 
     const int draws_before = backend->program_draws;
-    engine->frame();
+    engine->frame(engine);
     // The full-screen pass drew the published off-screen target exactly once, through that program.
     EXPECT_EQ(backend->program_draws - draws_before, 1);
     EXPECT_EQ(screen->sourceTarget(), engine->resolve(u8"SceneColor"));
@@ -7925,19 +7925,19 @@ TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
  */
 TEST(PassChainTest, TwoOffscreenPreviewsShareAChainWithoutLeakingRows)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
-    auto chain   = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
+    auto chain   = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
 
-    ASSERT_TRUE(addOffscreenToScreen(*chain, *cam, content, u8"First", 320, 180,
+    ASSERT_TRUE(addOffscreenToScreen(*chain, cam, content, u8"First", 320, 180,
                                      RenderTarget::ColorFormat::RGBA8, RenderTarget::DepthFormat::D24,
                                      Viewport{ 4, 4, 160, 90 }));
-    ASSERT_TRUE(addOffscreenToScreen(*chain, *cam, content, u8"Second", 320, 180,
+    ASSERT_TRUE(addOffscreenToScreen(*chain, cam, content, u8"Second", 320, 180,
                                      RenderTarget::ColorFormat::RGBA8, RenderTarget::DepthFormat::D24,
                                      Viewport{ 168, 4, 160, 90 }));
     ASSERT_TRUE(chain->apply().applied());
@@ -7958,20 +7958,20 @@ TEST(PassChainTest, TwoOffscreenPreviewsShareAChainWithoutLeakingRows)
  */
 TEST(PassChainTest, OffscreenToScreenReanchorAnswersTheChainCommit)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
     // NEVER PUBLISHED, so this frame's compile reports it - that report is the hook this case needs.
-    auto first_content = intrusive_ptr<Scene>(new Scene());
-    auto first_camera  = intrusive_ptr<Camera>(new Camera());
-    auto chain         = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
-    ASSERT_TRUE(addOffscreenToScreen(*chain, *first_camera, first_content, u8"SceneColor", 320, 180,
+    auto first_content = vn::make_shared<Scene>();
+    auto first_camera  = vn::make_shared<Camera>();
+    auto chain         = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
+    ASSERT_TRUE(addOffscreenToScreen(*chain, first_camera, first_content, u8"SceneColor", 320, 180,
                                      RenderTarget::ColorFormat::RGBA8, RenderTarget::DepthFormat::D24,
                                      Viewport{ 8, 8, 160, 90 }));
     ASSERT_TRUE(chain->apply().applied());
-    auto* screen = chain->pass(u8"SceneColor");
+    auto screen = chain->pass(u8"SceneColor");
     ASSERT_NE(screen, nullptr);
 
     PassDesc     moved = screen->declaration();
@@ -7986,7 +7986,7 @@ TEST(PassChainTest, OffscreenToScreenReanchorAnswersTheChainCommit)
         from_inside = chain->restate(moved);
     });
 
-    engine->frame();
+    engine->frame(engine);
     ASSERT_TRUE(asked) << "the case rests on the compile reporting from inside its own build";
     EXPECT_TRUE(from_inside.refused()) << "a chain commit inside a frame answers Busy, not a lookup's old node";
     EXPECT_EQ(from_inside.refusal, PlanRefusal::Busy);
@@ -8000,14 +8000,14 @@ TEST(PassChainTest, OffscreenToScreenReanchorAnswersTheChainCommit)
 
 TEST(PassChainTest, ForwardPathBuildsWindowPass)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
-    auto pipeline   = BuiltinPipeline::build(engine.get(), options);
+    auto pipeline   = BuiltinPipeline::build(engine, options);
 
     ASSERT_NE(pipeline, nullptr);
     ASSERT_NE(pipeline->presentingPass(), nullptr);
@@ -8017,7 +8017,7 @@ TEST(PassChainTest, ForwardPathBuildsWindowPass)
     // assertions about a handle.
     const FrameTable plan = engine->frameTable();
     ASSERT_EQ(plan.passes.size(), 1u);
-    EXPECT_EQ(plan.passes[0].pass, pipeline->presentingPass());
+    EXPECT_EQ(plan.passes[0].pass, pipeline->presentingPass().get());
     EXPECT_EQ(plan.passes[0].name, u8"main");
     EXPECT_EQ(plan.passes[0].content, content.get());
     EXPECT_EQ(plan.passes[0].camera, cam.get());
@@ -8054,21 +8054,21 @@ TEST(PassChainTest, StagesOrderThePasses)
  */
 TEST(PassChainTest, DroppingTheChainUnregistersItsPasses)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     {
         BuiltinPipelineDesc opts;
-        opts.camera           = cam.get();
+        opts.camera           = cam;
         opts.content          = content;
         opts.path             = ShadingPath::Deferred;
         opts.offscreen_width  = 64;
         opts.offscreen_height = 64;
-        auto pipeline         = BuiltinPipeline::build(engine.get(), opts);
+        auto pipeline         = BuiltinPipeline::build(engine, opts);
         ASSERT_NE(pipeline, nullptr);
         EXPECT_EQ(engine->passCount(), 2u); // G-buffer + lighting
-        EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam.get()));
+        EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam));
     }
     EXPECT_EQ(engine->passCount(), 0u) << "a dropped pipeline must not leave its passes registered";
 }
@@ -8085,23 +8085,21 @@ TEST(PassChainTest, DroppingTheChainUnregistersItsPasses)
  */
 TEST(PassChainTest, AChainOutlivingItsEngineNeitherHoldsNorCallsIntoIt)
 {
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
-    intrusive_ptr<PassChain> pipeline;
-    RenderEngine*            engine = nullptr;
+    sptr<PassChain> pipeline;
     {
-        auto owner = intrusive_ptr<RenderEngine>(new RenderEngine());
-        engine     = owner.get();
+        auto owner = vn::make_shared<RenderEngine>();
 
         BuiltinPipelineDesc desc;
-        desc.camera  = cam.get();
+        desc.camera  = cam;
         desc.content = content;
-        pipeline     = BuiltinPipeline::build(engine, desc);
+        pipeline     = BuiltinPipeline::build(owner, desc);
         ASSERT_NE(pipeline, nullptr);
 
         EXPECT_TRUE(pipeline->isValid());
-        EXPECT_EQ(engine->useCount(), 1u) << "a pipeline leases the engine it draws through, it does not own it";
+        EXPECT_EQ(owner.useCount(), 1u) << "a pipeline leases the engine it draws through, it does not own it";
     }
 
     EXPECT_FALSE(pipeline->isValid()) << "the engine is gone, so the borrow answers nothing rather than dangling";
@@ -8122,27 +8120,27 @@ TEST(PassChainTest, AShadowThisChainCannotShadeIsReported)
     // is shade with a map it was never given a program for, and THAT is what is reported: a host that
     // supplied its own deferred lighting program gets no shadow pass (the shading is theirs), and
     // saying so is the difference between a picture they asked for and one that quietly differs.
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
 
     // Nothing asked for: nothing to report.
-    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine, options), nullptr);
     EXPECT_TRUE(reported.empty());
 
     content->addLight(Light::createDirectional());
-    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine, options), nullptr);
     EXPECT_TRUE(reported.empty()) << "a light that casts no shadow asks for nothing";
 
     content->lights().front()->setCastShadow(true);
-    auto forward = BuiltinPipeline::build(engine.get(), options);
+    auto forward = BuiltinPipeline::build(engine, options);
     ASSERT_NE(forward, nullptr);
     // The FORWARD path HONOURS the request (S2b): the shadow pass is built and the content pass
     // declares its map as an input, so there is nothing to report. Whether that shadow then reaches
@@ -8169,12 +8167,12 @@ TEST(PassChainTest, AShadowThisChainCannotShadeIsReported)
     // not do.
     reported.clear();
     BuiltinPipelineDesc opts;
-    opts.camera           = cam.get();
+    opts.camera           = cam;
     opts.content          = content;
     opts.path             = ShadingPath::Deferred;
     opts.offscreen_width  = 64;
     opts.offscreen_height = 64;
-    auto deferred         = BuiltinPipeline::build(engine.get(), opts);
+    auto deferred         = BuiltinPipeline::build(engine, opts);
     ASSERT_NE(deferred, nullptr);
     EXPECT_TRUE(reported.empty()) << "the deferred path built the shadow, so it has nothing to report";
     EXPECT_NE(deferred->target(BuiltinPipeline::kGBufferTarget), nullptr);
@@ -8182,8 +8180,8 @@ TEST(PassChainTest, AShadowThisChainCannotShadeIsReported)
     // A host-supplied lighting program is the one case left: the shading is theirs, so the shadow map
     // they would not read is not built, and that IS reported.
     reported.clear();
-    opts.lighting_program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
-    ASSERT_NE(BuiltinPipeline::build(engine.get(), opts), nullptr);
+    opts.lighting_program = vn::make_shared<ShaderProgram>();
+    ASSERT_NE(BuiltinPipeline::build(engine, opts), nullptr);
     ASSERT_EQ(reported.size(), 1u);
     EXPECT_EQ(reported[0].severity, DiagnosticSeverity::Warning);
     EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
@@ -8192,7 +8190,7 @@ TEST(PassChainTest, AShadowThisChainCannotShadeIsReported)
     // A disabled light asks for nothing, even with the flag still set.
     reported.clear();
     content->lights().front()->setEnabled(false);
-    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine, options), nullptr);
     EXPECT_TRUE(reported.empty());
 }
 
@@ -8202,15 +8200,15 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     // reported in its own words: a SECOND caster (one map per chain), a POINT caster (six faces, backlog S6) and a
     // path with no shading to shadow (covered by AShadowThisChainCannotShadeIsReported). A single "N lights cast
     // nothing" leaves a host unable to tell a typo from a design limit.
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
 
     // ONE map per chain: the first caster is built, the second is what the report is about.
@@ -8221,7 +8219,7 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     content->addLight(sun);
     content->addLight(fill);
 
-    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine, options), nullptr);
     ASSERT_EQ(reported.size(), 1u) << "one report, and it is about the SECOND caster";
     EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
     EXPECT_NE(reported[0].message.find(u8"ONE shadow map"), vn::String::npos);
@@ -8235,7 +8233,7 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     point->setCastShadow(true);
     content->addLight(point);
 
-    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine, options), nullptr);
     ASSERT_EQ(reported.size(), 1u);
     EXPECT_NE(reported[0].message.find(u8"point light(s) cast nothing"), vn::String::npos);
     EXPECT_NE(reported[0].message.find(u8"backlog S6"), vn::String::npos);
@@ -8253,7 +8251,7 @@ TEST(PassChainTest, TheBuiltInChainsShadowBoundaryNamesItsThreeCases)
     content->addLight(second);
     content->addLight(point_light);
 
-    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine, options), nullptr);
     EXPECT_EQ(reported.size(), 2u) << "the second caster and the point caster are separate reasons";
 }
 
@@ -8263,9 +8261,9 @@ TEST(PassChainTest, APictureThatShowsNoShadowsBuildsNoneAndSaysNothing)
     // PICTURE states whether it shows shadows at all (BuiltinPipelineDesc::shadows). The default picture shows them, so
     // a gap is reported in its own words; the suppressed picture builds nothing, nominates nobody, and reports nothing -
     // telling a host its picture is unshadowed when it ASKED for that would be the one thing a diagnostic must not do.
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -8278,17 +8276,17 @@ TEST(PassChainTest, APictureThatShowsNoShadowsBuildsNoneAndSaysNothing)
     content->addLight(fill);
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
 
-    auto shadowed = BuiltinPipeline::build(engine.get(), options);
+    auto shadowed = BuiltinPipeline::build(engine, options);
     ASSERT_NE(shadowed, nullptr);
     EXPECT_NE(shadowed->pass(BuiltinPipeline::kShadowRole), nullptr) << "the default picture honours the light's request";
     ASSERT_EQ(reported.size(), 1u) << "one map per chain: the second caster is the gap it names";
 
     reported.clear();
     options.shadows = false;
-    auto unshadowed = BuiltinPipeline::build(engine.get(), options);
+    auto unshadowed = BuiltinPipeline::build(engine, options);
     ASSERT_NE(unshadowed, nullptr) << "a picture that shows no shadows is still a picture";
     EXPECT_EQ(unshadowed->pass(BuiltinPipeline::kShadowRole), nullptr) << "no map, so no pass to fill it";
     EXPECT_TRUE(reported.empty()) << "the request the picture itself switched off is not a gap";
@@ -8300,28 +8298,28 @@ TEST(PassChainTest, AMultisampledForwardPictureIsBakedAndPresented)
     // A swap chain's sample count belongs to the platform, so a multisampled forward picture is an OFF-SCREEN target
     // plus a copy - and the recipe must point the chain at the pass that DRAWS, or a shading mode would land on the
     // copy (which has one triangle and no geometry to shade).
-    auto backend                    = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend                    = vn::make_shared<MockBackend>();
     backend->capability_max_samples = 4;
-    auto engine                     = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto engine                     = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
     options.samples = 4;
 
-    auto picture = BuiltinPipeline::build(engine.get(), options);
+    auto picture = BuiltinPipeline::build(engine, options);
     ASSERT_NE(picture, nullptr) << "4 samples is inside what this device offers";
     EXPECT_TRUE(reported.empty());
 
-    const RenderTarget* const target = picture->target(BuiltinPipeline::kPictureTarget);
+    const sptr<RenderTarget> target = picture->target(BuiltinPipeline::kPictureTarget);
     ASSERT_NE(target, nullptr) << "the recipe publishes the picture it bakes";
     EXPECT_EQ(target->samples(), 4u) << "the target states the count the request asked for";
     EXPECT_TRUE(target->hasColor());
@@ -8348,7 +8346,7 @@ TEST(PassChainTest, AMultisampledForwardPictureIsBakedAndPresented)
 
     // One sample is the old shape: the window pass IS the picture, and nothing is baked.
     options.samples    = 1;
-    auto single_sample = BuiltinPipeline::build(engine.get(), options);
+    auto single_sample = BuiltinPipeline::build(engine, options);
     ASSERT_NE(single_sample, nullptr);
     EXPECT_TRUE(reported.empty());
     EXPECT_EQ(single_sample->target(BuiltinPipeline::kPictureTarget), nullptr);
@@ -8362,18 +8360,18 @@ TEST(PassChainTest, TheForwardRecipesThreePassesShareOneMultisampledPicture)
     // multisampled" cannot be the answer to "nobody reads these samples again". The pixels are pinned at the device
     // level (VkMsaaTest.ASecondPassIntoOneMultisampledPictureKeepsWhatTheFirstDrew); this case pins that the shipped
     // recipe IS that shape, which is why the defect was reachable from it and not only from a hand-built frame.
-    auto backend                    = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend                    = vn::make_shared<MockBackend>();
     backend->capability_max_samples = 4;
-    auto engine                     = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto engine                     = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto overlay = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto overlay = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc options;
-    options.camera      = cam.get();
+    options.camera      = cam;
     options.content     = content;
     options.transparent = overlay;
     // A BACKGROUND WITH NO MAP BUILDS ITS PASS DISABLED (an environment usually arrives late, see BackgroundOptions);
@@ -8381,17 +8379,17 @@ TEST(PassChainTest, TheForwardRecipesThreePassesShareOneMultisampledPicture)
     options.background = BackgroundOptions{};
     options.samples    = 4;
 
-    auto picture = BuiltinPipeline::build(engine.get(), options);
+    auto picture = BuiltinPipeline::build(engine, options);
     ASSERT_NE(picture, nullptr);
     ASSERT_TRUE(picture->setPassEnabled(String(BuiltinPipeline::kBackgroundRole), true).applied()) << "the background declares a pass to switch on";
     ASSERT_TRUE(picture->apply().applied());
 
-    const vn::raw_ptr<RenderTarget> shared = picture->target(BuiltinPipeline::kPictureTarget);
+    const sptr<RenderTarget> shared = picture->target(BuiltinPipeline::kPictureTarget);
     ASSERT_NE(shared, nullptr) << "the recipe publishes the picture it bakes";
     EXPECT_EQ(shared->samples(), 4u);
 
     const auto written_by = [&](const char8_t* role) {
-        const vn::raw_ptr<RenderPass> pass = picture->pass(String(role));
+        const sptr<RenderPass> pass = picture->pass(String(role));
         EXPECT_NE(pass, nullptr) << "the recipe states no pass for role " << std::string(reinterpret_cast<const char*>(role));
         return pass != nullptr ? pass->renderTarget() : nullptr;
     };
@@ -8400,10 +8398,10 @@ TEST(PassChainTest, TheForwardRecipesThreePassesShareOneMultisampledPicture)
     EXPECT_EQ(written_by(BuiltinPipeline::kTransparentRole), shared) << "and the transparent content is the THIRD";
 
     // ...and the frame runs them in that order into that one target (the compile's promise, not a second table).
-    engine->frame();
+    engine->frame(engine);
     std::vector<const RenderTarget*> into_picture;
     for (const auto& row : engine->frameTable().passes) {
-        if (row.target == shared) {
+        if (row.target == shared.get()) {
             into_picture.push_back(row.target);
         }
     }
@@ -8415,22 +8413,22 @@ TEST(PassChainTest, ADeferredPictureRefusesToBeDrawnMultisampled)
     // The deferred path rasterises geometry ONCE into the G-buffer and shades in a full-screen pass, so resolving the
     // G-buffer would average computed colours rather than shade per sample. The build refuses with a reason instead of
     // drawing at another count.
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
     BuiltinPipelineDesc deferred;
-    deferred.camera           = cam.get();
+    deferred.camera           = cam;
     deferred.content          = content;
     deferred.path             = ShadingPath::Deferred;
     deferred.offscreen_width  = 64;
     deferred.offscreen_height = 64;
     deferred.samples          = 4;
 
-    EXPECT_EQ(BuiltinPipeline::build(engine.get(), deferred), nullptr) << "a deferred picture cannot shade per sample";
+    EXPECT_EQ(BuiltinPipeline::build(engine, deferred), nullptr) << "a deferred picture cannot shade per sample";
     ASSERT_EQ(reported.size(), 1u);
     EXPECT_EQ(reported[0].code, String(u8"engine.recipe.samples_refused_on_deferred_path"));
     EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
@@ -8440,7 +8438,7 @@ TEST(PassChainTest, ADeferredPictureRefusesToBeDrawnMultisampled)
     // so the same shape stated FORWARD is multisampled - the refusal is about the path, not about a style.
     reported.clear();
     deferred.path = ShadingPath::Forward;
-    auto forward  = BuiltinPipeline::build(engine.get(), deferred);
+    auto forward  = BuiltinPipeline::build(engine, deferred);
     ASSERT_NE(forward, nullptr);
     EXPECT_TRUE(reported.empty());
     EXPECT_NE(forward->target(BuiltinPipeline::kPictureTarget), nullptr) << "the forward picture was baked and is shown";
@@ -8457,21 +8455,21 @@ TEST(PassChainTest, ADeferredPictureRefusesToBeDrawnMultisampled)
  */
 TEST(PassChainTest, TheBuildersModeAnswerAgreesWithTheChainItBuilds)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     const ShadingMode modes[] = { ShadingMode::Lit, ShadingMode::Flat, ShadingMode::Unlit, ShadingMode::Normals, ShadingMode::Wireframe };
 
     for (const ShadingPath path : { ShadingPath::Forward, ShadingPath::Deferred }) {
         BuiltinPipelineDesc options;
-        options.camera           = cam.get();
+        options.camera           = cam;
         options.content          = content;
         options.path             = path;
         options.offscreen_width  = 64;
         options.offscreen_height = 64;
 
-        auto built = BuiltinPipeline::build(engine.get(), options);
+        auto built = BuiltinPipeline::build(engine, options);
         ASSERT_NE(built, nullptr) << "path " << static_cast<int>(path);
 
         for (const ShadingMode mode : modes) {
@@ -8495,14 +8493,14 @@ TEST(PassChainTest, TheBuildersModeAnswerAgreesWithTheChainItBuilds)
  */
 TEST(PassChainTest, TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses)
 {
-    auto backend                    = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend                    = vn::make_shared<MockBackend>();
     backend->capability_max_samples = 4;
-    auto engine                     = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto engine                     = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     EXPECT_TRUE(BuiltinPipeline::canSample(ShadingPath::Forward, 4U));
     EXPECT_TRUE(BuiltinPipeline::canSample(ShadingPath::Deferred, 1U));
@@ -8510,7 +8508,7 @@ TEST(PassChainTest, TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses)
 
     for (const ShadingPath path : { ShadingPath::Forward, ShadingPath::Deferred }) {
         BuiltinPipelineDesc options;
-        options.camera           = cam.get();
+        options.camera           = cam;
         options.content          = content;
         options.path             = path;
         options.offscreen_width  = 64;
@@ -8518,7 +8516,7 @@ TEST(PassChainTest, TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses)
 
         for (const std::uint32_t samples : { 1U, 4U }) {
             options.samples                      = samples;
-            const intrusive_ptr<PassChain> built = BuiltinPipeline::build(engine.get(), options);
+            const sptr<PassChain> built = BuiltinPipeline::build(engine, options);
             EXPECT_EQ(BuiltinPipeline::canSample(path, samples), built != nullptr)
                 << "the ask and the build disagree about " << samples << " sample(s) on path " << static_cast<int>(path);
         }
@@ -8535,21 +8533,21 @@ TEST(PassChainTest, TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses)
  */
 TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc options;
-    options.camera              = cam.get();
+    options.camera              = cam;
     options.content             = content;
-    options.gizmo.source_camera = cam.get();
+    options.gizmo.source_camera = cam;
     options.fps.enabled         = true;
 
-    auto chain = BuiltinPipeline::build(engine.get(), options);
+    auto chain = BuiltinPipeline::build(engine, options);
     ASSERT_NE(chain, nullptr);
 
     const String gizmo(BuiltinPipeline::kGizmoRole);
@@ -8593,24 +8591,24 @@ TEST(PassChainTest, ASampleCountAboveTheDeviceLimitRefusesTheBuild)
 {
     // ASK BEFORE ASKING IT TO BUILD: a count above the limit the device states is refused here, once, carrying the pair
     // a host acts on - instead of leaving a chain whose picture target the device refuses on every frame.
-    auto backend                    = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend                    = vn::make_shared<MockBackend>();
     backend->capability_max_samples = 2;
-    auto engine                     = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto engine                     = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
     options.samples = 4;
 
-    EXPECT_EQ(BuiltinPipeline::build(engine.get(), options), nullptr);
+    EXPECT_EQ(BuiltinPipeline::build(engine, options), nullptr);
     ASSERT_EQ(reported.size(), 1u);
     EXPECT_EQ(reported[0].code, String(u8"engine.recipe.samples_above_limit"));
     EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
@@ -8621,7 +8619,7 @@ TEST(PassChainTest, ASampleCountAboveTheDeviceLimitRefusesTheBuild)
     // The count the device DOES offer builds (the refusal is about the pair, not about multisampling as such).
     reported.clear();
     options.samples = 2;
-    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine, options), nullptr);
     EXPECT_TRUE(reported.empty());
 }
 
@@ -8631,27 +8629,27 @@ TEST(PassChainTest, AnOffscreenShapeAboveTheDeviceLimitsRefusesTheBuild)
     // am about to bake" - so both are refused at BUILD time, each with its own code and its own requested / supported
     // pair. A build that pre-checked one field and left the other to the device would make the rule a property of the
     // field, and the host would get a chain whose target is refused on every frame instead of an answer.
-    auto backend                          = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend                          = vn::make_shared<MockBackend>();
     backend->capability_max_samples       = 2;
     backend->capability_max_target_extent = 512;
-    auto engine                           = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto engine                           = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
     BuiltinPipelineDesc options;
-    options.camera           = cam.get();
+    options.camera           = cam;
     options.content          = content;
     options.path             = ShadingPath::Deferred;
     options.offscreen_width  = 1024;
     options.offscreen_height = 1024;
 
-    EXPECT_EQ(BuiltinPipeline::build(engine.get(), options), nullptr) << "the G-buffer and composite cannot exist at this size";
+    EXPECT_EQ(BuiltinPipeline::build(engine, options), nullptr) << "the G-buffer and composite cannot exist at this size";
     ASSERT_EQ(reported.size(), 1u);
     EXPECT_EQ(reported[0].code, String(u8"engine.recipe.extent_above_limit"));
     EXPECT_EQ(reported[0].category, DiagnosticCategory::UnsupportedRequest);
@@ -8663,7 +8661,7 @@ TEST(PassChainTest, AnOffscreenShapeAboveTheDeviceLimitsRefusesTheBuild)
     reported.clear();
     options.offscreen_width  = 512;
     options.offscreen_height = 512;
-    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine, options), nullptr);
     EXPECT_TRUE(reported.empty());
 }
 
@@ -8673,9 +8671,9 @@ TEST(PassChainTest, AShadowPassFollowsTheRecipeAndNotTheShadingMode)
     // chain answers without re-assembling the picture (a chain styled Unlit keeps the pass its recipe declared, and
     // renders the map for nothing until it is styled back). The alternative - letting the mode decide the pass set -
     // is what made a style field structural and needed the `effectivePath` repair.
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     auto sun = Light::createDirectional();
     sun->setCastShadow(true);
@@ -8685,10 +8683,10 @@ TEST(PassChainTest, AShadowPassFollowsTheRecipeAndNotTheShadingMode)
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
 
-    auto lit = BuiltinPipeline::build(engine.get(), options);
+    auto lit = BuiltinPipeline::build(engine, options);
     ASSERT_NE(lit, nullptr);
     EXPECT_NE(lit->pass(BuiltinPipeline::kShadowRole), nullptr);
     EXPECT_TRUE(reported.empty());
@@ -8696,7 +8694,7 @@ TEST(PassChainTest, AShadowPassFollowsTheRecipeAndNotTheShadingMode)
     // THE RECIPE FIELD IS THE ONE THAT DECIDES: switched off, no pass is built and there is no gap to report.
     reported.clear();
     options.shadows = false;
-    auto unshadowed = BuiltinPipeline::build(engine.get(), options);
+    auto unshadowed = BuiltinPipeline::build(engine, options);
     ASSERT_NE(unshadowed, nullptr);
     EXPECT_EQ(unshadowed->pass(BuiltinPipeline::kShadowRole), nullptr) << "the picture switched its own shadows off";
     EXPECT_TRUE(reported.empty()) << "a request the picture honours is not a gap";
@@ -8708,10 +8706,10 @@ TEST(PassChainTest, ABlendedPassShadesWithTheSameMapAsTheOpaqueContent)
     // a pane standing in the opaque scene's shadow has to be dimmed by it. The block switches itself off when the map's
     // light is not one of the blended scene's (the backend matches it by identity), so declaring the input is safe for
     // a transparent scene with lights of its own - and required for one that shares the sun.
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto blended = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto blended = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     auto sun = Light::createDirectional();
     sun->setCastShadow(true);
@@ -8719,17 +8717,17 @@ TEST(PassChainTest, ABlendedPassShadesWithTheSameMapAsTheOpaqueContent)
     blended->addLight(sun); // one picture, one sun: the same light object lights both scenes
 
     BuiltinPipelineDesc options;
-    options.camera      = cam.get();
+    options.camera      = cam;
     options.content     = content;
     options.transparent = blended;
 
-    auto forward = BuiltinPipeline::build(engine.get(), options);
+    auto forward = BuiltinPipeline::build(engine, options);
     ASSERT_NE(forward, nullptr);
-    const vn::raw_ptr<RenderPass> forward_shadow = forward->pass(BuiltinPipeline::kShadowRole);
+    const sptr<RenderPass> forward_shadow = forward->pass(BuiltinPipeline::kShadowRole);
     ASSERT_NE(forward_shadow, nullptr);
     const RenderTarget* const map = forward_shadow->renderTarget();
     ASSERT_NE(map, nullptr) << "the shadow pass draws the map the others sample";
-    const vn::raw_ptr<RenderPass> forward_blend = forward->pass(BuiltinPipeline::kTransparentRole);
+    const sptr<RenderPass> forward_blend = forward->pass(BuiltinPipeline::kTransparentRole);
     ASSERT_NE(forward_blend, nullptr);
     ASSERT_EQ(forward_blend->declaration().inputs.size(), 1u) << "the blended pass declares the map it shades with";
     EXPECT_EQ(forward_blend->declaration().inputs.front().target(), map) << "the same map, not a second one";
@@ -8738,11 +8736,11 @@ TEST(PassChainTest, ABlendedPassShadesWithTheSameMapAsTheOpaqueContent)
     options.path             = ShadingPath::Deferred;
     options.offscreen_width  = 64;
     options.offscreen_height = 64;
-    auto deferred            = BuiltinPipeline::build(engine.get(), options);
+    auto deferred            = BuiltinPipeline::build(engine, options);
     ASSERT_NE(deferred, nullptr);
-    const vn::raw_ptr<RenderPass> deferred_shadow = deferred->pass(BuiltinPipeline::kShadowRole);
+    const sptr<RenderPass> deferred_shadow = deferred->pass(BuiltinPipeline::kShadowRole);
     ASSERT_NE(deferred_shadow, nullptr);
-    const vn::raw_ptr<RenderPass> deferred_blend = deferred->pass(BuiltinPipeline::kTransparentRole);
+    const sptr<RenderPass> deferred_blend = deferred->pass(BuiltinPipeline::kTransparentRole);
     ASSERT_NE(deferred_blend, nullptr);
     ASSERT_EQ(deferred_blend->declaration().inputs.size(), 1u);
     EXPECT_EQ(deferred_blend->declaration().inputs.front().target(), deferred_shadow->renderTarget());
@@ -8765,13 +8763,13 @@ TEST(PassChainTest, ABlendedPassShadesWithTheSameMapAsTheOpaqueContent)
  */
 TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
     auto sun = LightPtr(Light::createDirectional(Vec3d(0.0, -1.0, 0.0)));
     sun->setCastShadow(true);
@@ -8779,14 +8777,14 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
     content->addLight(sun);
 
     BuiltinPipelineDesc opts;
-    opts.camera           = cam.get();
+    opts.camera           = cam;
     opts.content          = content;
     opts.path             = ShadingPath::Deferred;
     opts.offscreen_width  = 32;
     opts.offscreen_height = 32;
     // The handle is HELD: dropping it unregisters its passes (PassChain's RAII), so a test that
     // measured a dropped chain would measure an empty frame.
-    auto pipeline         = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline         = BuiltinPipeline::build(engine, opts);
     ASSERT_NE(pipeline, nullptr);
     ASSERT_EQ(engine->passCount(), 3u) << "shadow + G-buffer + lighting (which IS the window pass "
                                           "while nothing is composited over it)";
@@ -8795,7 +8793,7 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
     backend->render_cameras.clear();
     const std::size_t problems_before = engine->diagnosticCount();
     (void)content->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
 
     ASSERT_GE(backend->target_history.size(), 2u);
     RenderTarget* shadow = backend->target_history.front();
@@ -8807,7 +8805,7 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
     EXPECT_TRUE(shadow->isDepthPromoted()) << "the lighting samples this depth, so the pass may not preserve it";
 
     // The stated matrix IS the one derivation, for this light and this content.
-    auto        light_camera = intrusive_ptr<Camera>(new Camera());
+    auto        light_camera = vn::make_shared<Camera>();
     const Mat4d expected     = directionalShadowMatrix(*sun, content->boundingBox(), *light_camera);
     ASSERT_TRUE(shadow->producerViewProjection().has_value());
     const Mat4d stated       = *shadow->producerViewProjection();
@@ -8856,13 +8854,13 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
  */
 TEST(PassChainTest, ARequestedShadowIsBuiltOnTheForwardPathToo)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
     auto sun = LightPtr(Light::createDirectional(Vec3d(0.0, -1.0, 0.0)));
     sun->setCastShadow(true);
@@ -8870,9 +8868,9 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheForwardPathToo)
     content->addLight(sun);
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
-    auto pipeline   = BuiltinPipeline::build(engine.get(), options);
+    auto pipeline   = BuiltinPipeline::build(engine, options);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 2u) << "shadow + the content pass (which IS the window pass)";
 
@@ -8880,7 +8878,7 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheForwardPathToo)
     backend->render_cameras.clear();
     const std::size_t problems_before = engine->diagnosticCount();
     (void)content->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
 
     // The frame OPENS with the shadow: it must be recorded before the pass that samples it.
     ASSERT_GE(backend->target_history.size(), 2u);
@@ -8894,7 +8892,7 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheForwardPathToo)
 
     // The one derivation, and an orthographic camera that is not the view camera (see the deferred
     // test: the same assertions, because it is the same pass builder).
-    auto        light_camera = intrusive_ptr<Camera>(new Camera());
+    auto        light_camera = vn::make_shared<Camera>();
     const Mat4d expected     = directionalShadowMatrix(*sun, content->boundingBox(), *light_camera);
     ASSERT_TRUE(shadow->producerViewProjection().has_value());
     const Mat4d stated       = *shadow->producerViewProjection();
@@ -8918,13 +8916,13 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
     // Same SINGLE-caster rule as a directional sun, different light camera: the map is stated with the spot's
     // perspective fit, the pass draws through a PERSPECTIVE camera, and nothing about the shading changes - a matrix
     // is a matrix (see ShaderAbi's VineShadowBlock). A point caster is still reported rather than built (backlog S6).
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
     auto spot = LightPtr(Light::createSpot(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, -1.0), 10.0, 20.0, 50.0F));
     spot->setCastShadow(true);
@@ -8932,9 +8930,9 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
     content->addLight(spot);
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
-    auto pipeline   = BuiltinPipeline::build(engine.get(), options);
+    auto pipeline   = BuiltinPipeline::build(engine, options);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 2u) << "shadow + the content pass (which IS the window pass)";
 
@@ -8942,7 +8940,7 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
     backend->render_cameras.clear();
     const std::size_t problems_before = engine->diagnosticCount();
     (void)content->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
 
     ASSERT_GE(backend->target_history.size(), 2u);
     RenderTarget* shadow = backend->target_history.front();
@@ -8952,7 +8950,7 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
     EXPECT_EQ(shadow->width(), 64) << "the map is the side length the spot asked for";
     EXPECT_TRUE(shadow->isDepthPromoted());
 
-    auto        light_camera = intrusive_ptr<Camera>(new Camera());
+    auto        light_camera = vn::make_shared<Camera>();
     const Mat4d expected     = spotShadowMatrix(*spot, content->boundingBox(), *light_camera);
     ASSERT_TRUE(shadow->producerViewProjection().has_value());
     const Mat4d stated       = *shadow->producerViewProjection();
@@ -8972,9 +8970,9 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
 
 TEST(PassChainTest, ASpotWiderThanTheShadowMapStaysLitAndReportsNoShadow)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -8986,9 +8984,9 @@ TEST(PassChainTest, ASpotWiderThanTheShadowMapStaysLitAndReportsNoShadow)
     content->addLight(spot);
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
-    auto pipeline   = BuiltinPipeline::build(engine.get(), options);
+    auto pipeline   = BuiltinPipeline::build(engine, options);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 1u) << "the content pass only: one perspective map cannot cover a 90-degree spot";
 
@@ -9003,14 +9001,14 @@ TEST(PassChainTest, ASpotWiderThanTheShadowMapStaysLitAndReportsNoShadow)
 
 TEST(PassChainTest, DeferredPresetBuildsGbufferAndLightingPasses)
 {
-    auto engine     = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content    = intrusive_ptr<Scene>(new Scene());
-    auto cam        = intrusive_ptr<Camera>(new Camera());
-    auto gbuf_prog  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
-    auto light_prog = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto engine     = vn::make_shared<RenderEngine>();
+    auto content    = vn::make_shared<Scene>();
+    auto cam        = vn::make_shared<Camera>();
+    auto gbuf_prog  = vn::make_shared<ShaderProgram>();
+    auto light_prog = vn::make_shared<ShaderProgram>();
 
     BuiltinPipelineDesc opts;
-    opts.camera           = cam.get();
+    opts.camera           = cam;
     opts.content          = content;
     opts.path             = ShadingPath::Deferred;
     opts.offscreen_width  = 640;
@@ -9018,16 +9016,16 @@ TEST(PassChainTest, DeferredPresetBuildsGbufferAndLightingPasses)
     opts.gbuffer_program  = gbuf_prog;
     opts.lighting_program = light_prog;
 
-    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine, opts);
 
     ASSERT_NE(pipeline, nullptr);
     // G-buffer (order < 0) + fullscreen lighting window pass (order 0).
     EXPECT_EQ(engine->passCount(), 2u);
     // The lighting pass presents the view camera, so a host that declares it owns the surface's presentation
     // (RenderArea) - no second forward window pass beside it.
-    EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam.get()));
+    EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam));
 
-    RenderPass* window = pipeline->presentingPass();
+    const sptr<RenderPass> window = pipeline->presentingPass();
     ASSERT_NE(window, nullptr);
     EXPECT_EQ(window->camera(), cam.get());
     EXPECT_EQ(window->renderTarget(), nullptr);
@@ -9043,7 +9041,7 @@ TEST(PassChainTest, DeferredPresetBuildsGbufferAndLightingPasses)
     EXPECT_EQ(geometry_pass->program(), gbuf_prog.get()) << "G-buffer 那条 pass 必须带着 MRT 的几何程序";
     EXPECT_EQ(window->program(), light_prog.get()) << "lighting 是 fullscreen pass：程序在它自己的 program 字段上";
 
-    RenderTarget* gbuffer = pipeline->target(BuiltinPipeline::kGBufferTarget);
+    const sptr<RenderTarget> gbuffer = pipeline->target(BuiltinPipeline::kGBufferTarget);
     ASSERT_NE(gbuffer, nullptr);
     EXPECT_EQ(gbuffer->width(), 640);
     EXPECT_EQ(gbuffer->height(), 360);
@@ -9075,7 +9073,7 @@ TEST(PassChainTest, TheDirectionalShadowCameraFramesTheContentFromTheLightSide)
     // A box that is not at the origin: the window has to follow the content, not the world.
     const vn::geom::spatial::Aabb<double> bounds(vn::math::Point3<double>(4.0, 2.0, 0.0), vn::math::Point3<double>(6.0, 4.0, 2.0));
 
-    auto                  camera          = intrusive_ptr<Camera>(new Camera());
+    auto                  camera          = vn::make_shared<Camera>();
     const vn::math::Mat4d view_projection = directionalShadowMatrix(*sun, bounds, *camera);
 
     // Every corner of the box lands inside the clip volume (the map has to cover the casters), and it
@@ -9108,7 +9106,7 @@ TEST(PassChainTest, TheSpotShadowCameraFramesTheConeFromTheLightsPosition)
     auto spot = LightPtr(Light::createSpot(vn::math::Vec3d(0.0, 0.0, 10.0), vn::math::Vec3d(0.0, 0.0, -1.0), 10.0, 20.0, 50.0F));
     const vn::geom::spatial::Aabb<double> bounds(vn::math::Point3<double>(-1.0, -1.0, -1.0), vn::math::Point3<double>(1.0, 1.0, 1.0));
 
-    auto                  camera          = intrusive_ptr<Camera>(new Camera());
+    auto                  camera          = vn::make_shared<Camera>();
     const vn::math::Mat4d view_projection = spotShadowMatrix(*spot, bounds, *camera);
 
     EXPECT_EQ(camera->projectionType(), Camera::ProjectionType::Perspective) << "a spot is a cone, not a box";
@@ -9158,7 +9156,7 @@ TEST(PassChainTest, ASpotAtTheShadowCeilingIsAConeItsShadowCameraCovers)
     const double edge_offset   = 10.0 * std::tan(outer_radians) * 0.999;
     const vn::geom::spatial::Aabb<double> bounds(vn::math::Point3<double>(-0.01, -0.01, -0.01),
                                                  vn::math::Point3<double>(0.01, 0.01, 0.01));
-    auto                  camera          = intrusive_ptr<Camera>(new Camera());
+    auto                  camera          = vn::make_shared<Camera>();
     const vn::math::Mat4d view_projection = spotShadowMatrix(*spot, bounds, *camera);
 
     const vn::math::Point3<double> inside = view_projection * vn::math::Point3<double>(0.0, edge_offset, 0.0);
@@ -9183,24 +9181,24 @@ TEST(PassChainTest, ASpotAtTheShadowCeilingIsAConeItsShadowCameraCovers)
  */
 TEST(PassChainTest, DeclaredPassInputsReachTheBackend)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize()) << "a frame runs nothing until the engine is initialized";
 
     BuiltinPipelineDesc options;
-    options.camera  = cam.get();
+    options.camera  = cam;
     options.content = content;
-    ASSERT_NE(BuiltinPipeline::build(engine.get(), options), nullptr);
+    ASSERT_NE(BuiltinPipeline::build(engine, options), nullptr);
 
     // The G-buffer of a deferred chain is a target a later pass can declare; here it stands in
     // for any producer's output.
-    auto produced = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto produced = vn::make_shared<RenderTarget>();
     produced->setName(u8"Produced");
     produced->setSize(64, 64);
-    engine->publish(u8"Produced", produced);
+    engine->publish(u8"Produced", produced, engine);
 
     // A producer that does not RUN this frame: the name is stated (a plan naming an input nobody publishes is refused,
     // see PlanTest), and the compile is what reports that nothing produced it this frame.
@@ -9208,14 +9206,14 @@ TEST(PassChainTest, DeclaredPassInputsReachTheBackend)
     idle_desc.name        = u8"idle";
     idle_desc.output      = Output::nameOnly(u8"NothingPublishesThis");
     idle_desc.enabled     = false;
-    (void)vn::test::applyPassForTest(*engine, std::move(idle_desc), -1);
+    (void)vn::test::applyPassForTest(engine, std::move(idle_desc), -1);
 
     PassDesc consumer_desc;
     consumer_desc.camera = cam;
     consumer_desc.inputs = { ImageInput::byName(u8"Produced"), ImageInput::byName(u8"NothingPublishesThis") };
-    (void)vn::test::applyPassForTest(*engine, std::move(consumer_desc), 1);
+    (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 1);
 
-    engine->frame();
+    engine->frame(engine);
 
     ASSERT_GE(backend->pass_input_sets, 1);
     ASSERT_NE(backend->last_pass_inputs.size(), 0u) << "the last pass declared two inputs";
@@ -9236,24 +9234,24 @@ TEST(PassChainTest, DeclaredPassInputsReachTheBackend)
  */
 TEST(PassChainTest, AnImportedTextureIsAnInputInDeclarationOrder)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto camera  = intrusive_ptr<Camera>(new Camera());
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto camera  = vn::make_shared<Camera>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize()) << "a frame runs nothing until the engine is initialized";
 
-    auto source = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto source = vn::make_shared<RenderTarget>();
     source->setSize(64, 64);
     source->attachColor(RenderTarget::ColorFormat::RGBA8);
-    const intrusive_ptr<Texture2D> texture(new Texture2D(4, 4, PixelFormat::Rgba8Unorm));
+    const sptr<Texture2D> texture = vn::make_shared<Texture2D>(4, 4, PixelFormat::Rgba8Unorm);
 
     PassDesc producer;
     producer.name    = u8"producer";
     producer.kind    = DrawKind::Scene;
     producer.camera  = camera;
-    producer.content = intrusive_ptr<Scene>(new Scene());
+    producer.content = vn::make_shared<Scene>();
     producer.target  = vn::graphics::Target::explicitTarget(source);
-    vn::test::registerPassForTest(*engine, producer);
+    vn::test::registerPassForTest(engine, producer);
 
     // The state belongs to the INPUT: a content pass may read this texture with point/clamp while another
     // declaration (or another pass) reads it with the backend default.
@@ -9269,9 +9267,9 @@ TEST(PassChainTest, AnImportedTextureIsAnInputInDeclarationOrder)
     compose.kind          = DrawKind::Scene;
     compose.camera        = camera;
     compose.inputs        = { ImageInput::byTexture(texture, point_clamp), ImageInput::byTarget(source) };
-    vn::test::registerPassForTest(*engine, compose);
+    vn::test::registerPassForTest(engine, compose);
 
-    engine->frame();
+    engine->frame(engine);
 
     const auto& inputs = backend->last_pass_inputs;
     ASSERT_EQ(inputs.size(), 2u) << "one entry per declaration, in declaration order";
@@ -9290,13 +9288,13 @@ TEST(PassChainTest, AFullscreenPassKeepsImportedTextureInputsForItsProgram)
     // A FullscreenPass may declare an imported texture next to its produced source. The full-screen ABI binds the
     // imported image at the sampler binding the program declares beyond the source's attachments; the engine
     // must hand both to the backend, in declaration order, instead of rejecting the pass.
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto camera  = intrusive_ptr<Camera>(new Camera());
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto camera  = vn::make_shared<Camera>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto source = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto source = vn::make_shared<RenderTarget>();
     source->setSize(64, 64);
     source->attachColor(RenderTarget::ColorFormat::RGBA8);
 
@@ -9306,19 +9304,19 @@ TEST(PassChainTest, AFullscreenPassKeepsImportedTextureInputsForItsProgram)
     producer.camera  = camera;
     producer.content = vn::test::emptySceneForTest();
     producer.target  = vn::graphics::Target::explicitTarget(source);
-    vn::test::registerPassForTest(*engine, producer);
+    vn::test::registerPassForTest(engine, producer);
 
-    const intrusive_ptr<Texture2D> texture(new Texture2D(4, 4, PixelFormat::Rgba8Unorm));
+    const sptr<Texture2D> texture = vn::make_shared<Texture2D>(4, 4, PixelFormat::Rgba8Unorm);
     PassDesc                       screen;
     screen.name          = u8"screen";
     screen.kind          = DrawKind::Fullscreen;
     screen.camera        = camera;
     screen.program       = fullscreenCopyProgram(1); // binding 1 is the imported texture's slot
     screen.inputs        = { ImageInput::byTexture(texture), ImageInput::byTarget(source) };
-    vn::test::registerPassForTest(*engine, screen);
+    vn::test::registerPassForTest(engine, screen);
 
     const std::size_t before = engine->diagnosticCount(DiagnosticCategory::ContentSkipped);
-    engine->frame();
+    engine->frame(engine);
 
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), before) << "the engine no longer rejects a FullscreenPass imported input";
     const auto& inputs = backend->last_pass_inputs;
@@ -9331,40 +9329,40 @@ TEST(PassChainTest, AFullscreenPassKeepsImportedTextureInputsForItsProgram)
 
 TEST(PassChainTest, DeferredPresetFallsBackToBuiltinPrograms)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     // No programs supplied: the build supplies its built-in temporary
     // G-buffer geometry + deferred-lighting programs.
     BuiltinPipelineDesc opts;
-    opts.camera           = cam.get();
+    opts.camera           = cam;
     opts.content          = content;
     opts.path             = ShadingPath::Deferred;
     opts.offscreen_width  = 640;
     opts.offscreen_height = 360;
 
-    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine, opts);
 
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 2u);
-    EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam.get()));
+    EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam));
     // The lighting window pass received the built-in default fragment program.
-    auto* light = pipeline->presentingPass();
+    const sptr<RenderPass> light = pipeline->presentingPass();
     ASSERT_NE(light, nullptr);
     EXPECT_NE(light->program(), nullptr);
 }
 
 TEST(PassChainTest, DeferredPathRefusesWithoutContent)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto cam    = intrusive_ptr<Camera>(new Camera());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto cam    = vn::make_shared<Camera>();
 
     // A Deferred main pass needs a content scene to fill its G-buffer.
     BuiltinPipelineDesc opts;
-    opts.camera   = cam.get();
+    opts.camera   = cam;
     opts.path     = ShadingPath::Deferred;
-    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine, opts);
 
     EXPECT_EQ(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 0u);
@@ -9380,10 +9378,10 @@ TEST(PassChainTest, DeferredPathRefusesWithoutContent)
  */
 TEST(DepthViewTest, APassStatesTheDepthEdgeAndItsTargetGetsTheMechanism)
 {
-    auto lender = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto lender = vn::make_shared<RenderTarget>();
     lender->attachDepth(RenderTarget::DepthFormat::D24);
     lender->setSize(64, 64);
-    auto borrower = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto borrower = vn::make_shared<RenderTarget>();
     borrower->attachColor(RenderTarget::ColorFormat::RGBA8);
     borrower->setSize(64, 64);
 
@@ -9401,19 +9399,19 @@ TEST(DepthViewTest, APassStatesTheDepthEdgeAndItsTargetGetsTheMechanism)
     EXPECT_FALSE(borrower->hasDepth()) << "and the target owns no depth again";
 
     // A pass states the edge; the engine applies the declaration to the target the pass draws into.
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto drawn_into = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto drawn_into = vn::make_shared<RenderTarget>();
     drawn_into->attachColor(RenderTarget::ColorFormat::RGBA8);
     drawn_into->setSize(64, 64);
     PassDesc desc;
     desc.kind       = DrawKind::Scene;
     desc.target     = vn::graphics::Target::explicitTarget(drawn_into);
     desc.depth_view = depthViewOf(lender);
-    const auto pass = vn::test::applyPassForTest(*engine, desc);
+    const auto pass = vn::test::applyPassForTest(engine, desc);
     ASSERT_NE(pass, nullptr);
     ASSERT_TRUE(pass->depthView().has_value());
     EXPECT_TRUE(pass->depthView()->isValid());
@@ -9422,17 +9420,17 @@ TEST(DepthViewTest, APassStatesTheDepthEdgeAndItsTargetGetsTheMechanism)
 
     // Moving the pass to another target carries the edge with it; the target it left keeps what it was told (a
     // second pass may still draw into it against the same depth).
-    auto moved = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto moved = vn::make_shared<RenderTarget>();
     moved->attachColor(RenderTarget::ColorFormat::RGBA8);
     moved->setSize(64, 64);
-    vn::test::updatePassForTest(*engine, pass, [&moved](PassDesc& stated) { stated.target = vn::graphics::Target::explicitTarget(moved); });
+    vn::test::updatePassForTest(engine, pass, [&moved](PassDesc& stated) { stated.target = vn::graphics::Target::explicitTarget(moved); });
     EXPECT_EQ(moved->depthSource(), lender.get()) << "the edge follows the pass";
     EXPECT_EQ(drawn_into->depthSource(), lender.get()) << "the target it left was not un-said by someone else";
 
     // Clearing the declaration is a statement of its own: the pass draws against its target's own depth again.
     // (An INVALID view is the stated form of "no borrowed depth"; a declaration that states nothing at all leaves
     // another pass' edge alone - see RenderPass::adoptDesc.)
-    vn::test::updatePassForTest(*engine, pass, [](PassDesc& stated) { stated.depth_view = DepthView{}; });
+    vn::test::updatePassForTest(engine, pass, [](PassDesc& stated) { stated.depth_view = DepthView{}; });
     ASSERT_TRUE(pass->depthView().has_value()) << "an explicit invalid view is still a stated view";
     EXPECT_FALSE(pass->depthView()->isValid());
     EXPECT_FALSE(moved->sharedDepth().isValid()) << "clearing the declaration clears the mechanism it set";
@@ -9447,15 +9445,15 @@ TEST(DepthViewTest, APassStatesTheDepthEdgeAndItsTargetGetsTheMechanism)
  */
 TEST(DepthViewTest, ALayeredDepthViewIsRefusedRatherThanPointingAtTheWholeImage)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto lender = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto lender = vn::make_shared<RenderTarget>();
     lender->attachDepth(RenderTarget::DepthFormat::D24);
     lender->setSize(64, 64);
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(64, 64);
 
@@ -9464,14 +9462,14 @@ TEST(DepthViewTest, ALayeredDepthViewIsRefusedRatherThanPointingAtTheWholeImage)
     desc.target     = vn::graphics::Target::explicitTarget(target);
     desc.depth_view = depthViewOf(lender, 2);
 
-    const auto pass = vn::test::applyPassForTest(*engine, desc);
+    const auto pass = vn::test::applyPassForTest(engine, desc);
     ASSERT_NE(pass, nullptr);
     EXPECT_FALSE(pass->depthView().has_value()) << "the declaration is refused, not stored";
     EXPECT_FALSE(target->sharedDepth().isValid()) << "and nothing was applied to the target";
     EXPECT_EQ(engine->diagnosticCount(), 1U) << "the refusal is said once";
 
     // The same condition, a second pass: no second sentence.
-    vn::test::registerPassForTest(*engine, desc);
+    vn::test::registerPassForTest(engine, desc);
     EXPECT_EQ(engine->diagnosticCount(), 1U);
 }
 
@@ -9484,18 +9482,18 @@ TEST(DepthViewTest, ALayeredDepthViewIsRefusedRatherThanPointingAtTheWholeImage)
  */
 TEST(DepthViewTest, TwoDifferentDepthViewsForOneTargetAreRefusedOnce)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto first = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto first = vn::make_shared<RenderTarget>();
     first->attachDepth(RenderTarget::DepthFormat::D24);
     first->setSize(64, 64);
-    auto second = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto second = vn::make_shared<RenderTarget>();
     second->attachDepth(RenderTarget::DepthFormat::D24);
     second->setSize(64, 64);
-    auto drawn_into = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto drawn_into = vn::make_shared<RenderTarget>();
     drawn_into->attachColor(RenderTarget::ColorFormat::RGBA8);
     drawn_into->setSize(64, 64);
 
@@ -9503,7 +9501,7 @@ TEST(DepthViewTest, TwoDifferentDepthViewsForOneTargetAreRefusedOnce)
     agrees.kind         = DrawKind::Scene;
     agrees.target       = vn::graphics::Target::explicitTarget(drawn_into);
     agrees.depth_view   = depthViewOf(first);
-    const auto accepted = vn::test::applyPassForTest(*engine, agrees);
+    const auto accepted = vn::test::applyPassForTest(engine, agrees);
     ASSERT_NE(accepted, nullptr);
     ASSERT_TRUE(accepted->depthView().has_value());
     EXPECT_TRUE(accepted->depthView()->isValid());
@@ -9512,18 +9510,18 @@ TEST(DepthViewTest, TwoDifferentDepthViewsForOneTargetAreRefusedOnce)
 
     PassDesc disagrees   = agrees;
     disagrees.depth_view = depthViewOf(second);
-    const auto refused   = vn::test::applyPassForTest(*engine, disagrees);
+    const auto refused   = vn::test::applyPassForTest(engine, disagrees);
     ASSERT_NE(refused, nullptr);
     EXPECT_FALSE(refused->depthView().has_value()) << "the conflicting declaration is refused";
     EXPECT_EQ(drawn_into->depthSource(), first.get()) << "the first one stands";
     EXPECT_EQ(engine->diagnosticCount(), 1U) << "the conflict is said once";
 
     // The same conflict again: the same sentence is not repeated.
-    vn::test::registerPassForTest(*engine, disagrees);
+    vn::test::registerPassForTest(engine, disagrees);
     EXPECT_EQ(engine->diagnosticCount(), 1U);
 
     // A pass that agrees with what the target already has is accepted silently.
-    const auto agreeing = vn::test::applyPassForTest(*engine, agrees);
+    const auto agreeing = vn::test::applyPassForTest(engine, agrees);
     ASSERT_NE(agreeing, nullptr);
     ASSERT_TRUE(agreeing->depthView().has_value());
     EXPECT_TRUE(agreeing->depthView()->isValid());
@@ -9555,17 +9553,17 @@ TEST(OwnedFrameTest, TheOwnedFrameKeepsWhatItsProducersReleased)
     {
         PassDesc pass_desc;
         pass_desc.name = u8"owned";
-        auto pass      = intrusive_ptr<RenderPass>(new RenderPass());
+        auto pass      = vn::make_shared<RenderPass>();
         vn::graphics::detail::PassNode::adopt(*pass, std::move(pass_desc));
-        auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+        auto target = vn::make_shared<RenderTarget>();
         target->attachColor(RenderTarget::ColorFormat::RGBA8);
         target->setSize(32, 32);
-        auto camera   = intrusive_ptr<Camera>(new Camera());
-        auto texture  = intrusive_ptr<Texture>(new Texture2D(2, 2, vn::imaging::PixelFormat::Rgba8Unorm));
-        auto geometry = intrusive_ptr<Geometry>(new Geometry());
-        auto material = intrusive_ptr<Material>(new Material());
+        auto camera   = vn::make_shared<Camera>();
+        auto texture  = vn::make_shared<Texture2D>(2, 2, vn::imaging::PixelFormat::Rgba8Unorm);
+        auto geometry = vn::make_shared<Geometry>();
+        auto material = vn::make_shared<Material>();
         auto commands = std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ DrawItem(geometry, material, Mat4d{}) });
-        auto program  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+        auto program  = vn::make_shared<ShaderProgram>();
         ShaderStage program_stage;
         program_stage.source = u8"void main() { }";
         program->addStage(program_stage);
@@ -9640,7 +9638,7 @@ TEST(OwnedFrameTest, TheOwnedFrameKeepsWhatItsProducersReleased)
 
     // The borrowed value drives the same executor entry a compiled frame uses: owned is an ownership rule, not a
     // second wire.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend = vn::make_shared<MockBackend>();
     backend->executeFrame(frame);
     ASSERT_EQ(backend->pass_entries.size(), 1U);
     EXPECT_EQ(backend->pass_entries[0], pass_raw);
@@ -9655,12 +9653,12 @@ TEST(OwnedFrameTest, TheOwnedFrameKeepsWhatItsProducersReleased)
  */
 TEST(RenderPassTest, EachAttachmentClearColourTravelsWithThePassPolicy)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(32, 32);
@@ -9671,7 +9669,7 @@ TEST(RenderPassTest, EachAttachmentClearColourTravelsWithThePassPolicy)
     desc.attachments = AttachmentPolicy(vn::Color(255, 0, 0, 255).toLinear(), true);
     desc.attachments->extra_colors.push_back(vn::Color(0, 255, 0, 255).toLinear());
 
-    const auto pass = vn::test::applyPassForTest(*engine, desc);
+    const auto pass = vn::test::applyPassForTest(engine, desc);
     ASSERT_NE(pass, nullptr);
     EXPECT_EQ(pass->clearColor(0), vn::Color(255, 0, 0, 255).toLinear()) << "the single colour is attachment 0";
     EXPECT_EQ(pass->clearColor(1), vn::Color(0, 255, 0, 255).toLinear()) << "the stated extra reaches its attachment";
@@ -9680,32 +9678,32 @@ TEST(RenderPassTest, EachAttachmentClearColourTravelsWithThePassPolicy)
 
 TEST(PassChainTest, DeferredPresetWithTransparentContentBuildsComposite)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto overlay = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto overlay = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc opts;
-    opts.camera           = cam.get();
+    opts.camera           = cam;
     opts.content          = content;
     opts.transparent      = overlay;
     opts.path             = ShadingPath::Deferred;
     opts.offscreen_width  = 640;
     opts.offscreen_height = 360;
 
-    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine, opts);
 
     ASSERT_NE(pipeline, nullptr);
     // G-buffer + lighting INTO the composite + forward transparent + present:
     // four registered passes (the opaque scene is rasterised once — the
     // composite reuses the G-buffer depth instead of re-rendering it).
     EXPECT_EQ(engine->passCount(), 4u);
-    EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam.get()));
+    EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam));
 
     // Both off-screen stages exist: the G-buffer (sampled by the lighting) and
     // the composite (baked off-screen, then presented to the window).
-    RenderTarget* gbuffer   = pipeline->target(BuiltinPipeline::kGBufferTarget);
-    RenderTarget* composite = pipeline->target(BuiltinPipeline::kCompositeTarget);
+    const sptr<RenderTarget> gbuffer   = pipeline->target(BuiltinPipeline::kGBufferTarget);
+    const sptr<RenderTarget> composite = pipeline->target(BuiltinPipeline::kCompositeTarget);
     ASSERT_NE(gbuffer, nullptr);
     ASSERT_NE(composite, nullptr);
     EXPECT_NE(composite, gbuffer);
@@ -9719,7 +9717,7 @@ TEST(PassChainTest, DeferredPresetWithTransparentContentBuildsComposite)
     // The window pass is the PRESENT pass: it carries the view camera (so
     // RenderControl / SceneView add no default forward pass), targets the
     // window, does not clear, and consumes the published composite.
-    auto* present = pipeline->presentingPass();
+    const sptr<RenderPass> present = pipeline->presentingPass();
     ASSERT_NE(present, nullptr);
     EXPECT_EQ(present->camera(), cam.get());
     EXPECT_EQ(present->renderTarget(), nullptr);
@@ -9748,18 +9746,18 @@ TEST(PassChainTest, DeferredPresetWithTransparentContentBuildsComposite)
  */
 TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto overlay = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto overlay = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
 
     BuiltinPipelineDesc opts;
-    opts.camera      = cam.get();
+    opts.camera      = cam;
     opts.content     = content;
     opts.transparent = overlay;
     opts.path        = ShadingPath::Forward;
@@ -9767,11 +9765,11 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
     // the shape an asset that streams in needs - see BackgroundOptions).
     opts.background  = BackgroundOptions{};
 
-    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine, opts);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 3u) << "main + background + forward transparent: one pass per drawing step";
 
-    RenderPass* sky = pipeline->pass(BuiltinPipeline::kBackgroundRole);
+    const sptr<RenderPass> sky = pipeline->pass(BuiltinPipeline::kBackgroundRole);
     ASSERT_NE(sky, nullptr) << "a declared background is a pass of the chain";
 
     // A BACKGROUND IS NOT CONTENT: its own scene, so no pass that walks the picture's content (and no query on its
@@ -9813,7 +9811,7 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
     pipeline->publishContent();
     (void)content->publish();
     const std::size_t problems_before = engine->diagnosticCount();
-    engine->frame();
+    engine->frame(engine);
 
     EXPECT_EQ(engine->diagnosticCount(), problems_before);
     const FrameTable& table = engine->frameTable();
@@ -9834,26 +9832,26 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
  */
 TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc opts;
-    opts.camera           = cam.get();
+    opts.camera           = cam;
     opts.content          = content;
     opts.path             = ShadingPath::Deferred;
     opts.offscreen_width  = 64;
     opts.offscreen_height = 64;
     opts.background       = BackgroundOptions{};
 
-    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine, opts);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 4u) << "G-buffer + lighting (into the composite) + background + present";
 
     ASSERT_NE(pipeline->target(BuiltinPipeline::kCompositeTarget), nullptr) << "a background that tests depth needs the composite";
     ASSERT_NE(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr);
 
-    RenderPass* sky = pipeline->pass(BuiltinPipeline::kBackgroundRole);
+    const sptr<RenderPass> sky = pipeline->pass(BuiltinPipeline::kBackgroundRole);
     ASSERT_NE(sky, nullptr);
     const PassDesc declaration = sky->declaration();
     // The composite owns no depth of its own, so the edge says whose depth the sky tests: the G-buffer's, exactly as the
@@ -9863,7 +9861,7 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     EXPECT_EQ(declaration.target.target(), pipeline->target(BuiltinPipeline::kCompositeTarget));
 
     // THE ENVIRONMENT ARRIVES LATER: one statement installs it, and it turns the pass on with it.
-    auto cube = intrusive_ptr<CubeMap>(new CubeMap(4, PixelFormat::Rgba8Unorm));
+    auto cube = vn::make_shared<CubeMap>(4, PixelFormat::Rgba8Unorm);
     EXPECT_TRUE(BuiltinPipeline::setBackgroundMap(*pipeline, cube));
     EXPECT_TRUE(sky->isEnabled());
     // ... and removing it turns the pass off, so what is sampled and what is drawn cannot disagree.
@@ -9873,10 +9871,10 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     // A CHAIN THAT DECLARED NONE HAS NOTHING TO INSTALL INTO: the refusal is the answer a host can act on, not a
     // silently ignored call.
     BuiltinPipelineDesc bare;
-    bare.camera  = cam.get();
+    bare.camera  = cam;
     bare.content = content;
     bare.path    = ShadingPath::Deferred;
-    auto without = BuiltinPipeline::build(engine.get(), bare);
+    auto without = BuiltinPipeline::build(engine, bare);
     ASSERT_NE(without, nullptr);
     EXPECT_EQ(without->pass(BuiltinPipeline::kBackgroundRole), nullptr);
     EXPECT_FALSE(BuiltinPipeline::setBackgroundMap(*without, cube));
@@ -9891,20 +9889,20 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
  */
 TEST(PassChainTest, TheRecipeIsAWrittenDeclarationAndThePlanSaysSo)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto overlay = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto overlay = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc opts;
-    opts.camera           = cam.get();
+    opts.camera           = cam;
     opts.content          = content;
     opts.transparent      = overlay;
     opts.path             = ShadingPath::Deferred;
     opts.offscreen_width  = 640;
     opts.offscreen_height = 360;
 
-    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine, opts);
     ASSERT_NE(pipeline, nullptr);
 
     const FrameTable plan = engine->frameTable();
@@ -9932,30 +9930,30 @@ TEST(PassChainTest, TheRecipeIsAWrittenDeclarationAndThePlanSaysSo)
  */
 TEST(PassChainTest, TheHudOverlaysAreDeclarationsToo)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc opts;
-    opts.camera              = cam.get();
+    opts.camera              = cam;
     opts.content             = content;
     opts.path                = ShadingPath::Forward;
-    opts.gizmo.source_camera = cam.get();
+    opts.gizmo.source_camera = cam;
     opts.gizmo.box_size      = 96;
     opts.fps.enabled         = true;
 
-    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine, opts);
     ASSERT_NE(pipeline, nullptr);
 
     // Two handles per overlay, and they answer different questions (see PassChain::overlayContent / pass).
-    AxisGizmo* const  gizmo        = obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole));
-    FpsOverlay* const readout      = obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole));
-    RenderPass* const gizmo_pass   = pipeline->pass(BuiltinPipeline::kGizmoRole);
-    RenderPass* const readout_pass = pipeline->pass(BuiltinPipeline::kStatsRole);
+    AxisGizmo* const  gizmo        = vn::obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole));
+    FpsOverlay* const readout      = vn::obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole));
+    const sptr<RenderPass> gizmo_pass = pipeline->pass(BuiltinPipeline::kGizmoRole);
+    const sptr<RenderPass> readout_pass = pipeline->pass(BuiltinPipeline::kStatsRole);
     ASSERT_NE(gizmo, nullptr);
     ASSERT_NE(readout, nullptr);
     ASSERT_NE(gizmo_pass, nullptr);
@@ -9981,17 +9979,17 @@ TEST(PassChainTest, TheHudOverlaysAreDeclarationsToo)
     EXPECT_EQ(readout_row->order, passStageOrder(PassStage::Overlay) + opts.fps.order);
     EXPECT_FALSE(gizmo_row->clears_color) << "a HUD draws over the picture it is on, it never washes it out";
     EXPECT_TRUE(gizmo_row->clears_depth) << "the marker owns the depth inside its box, so its arrows occlude each other";
-    EXPECT_EQ(gizmo_row->camera, gizmo->camera());
-    EXPECT_EQ(gizmo_row->content, gizmo->content());
-    EXPECT_EQ(readout_row->camera, readout->camera());
-    EXPECT_EQ(readout_row->content, readout->content());
+    EXPECT_EQ(gizmo_row->camera, gizmo->camera().get());
+    EXPECT_EQ(gizmo_row->content, gizmo->content().get());
+    EXPECT_EQ(readout_row->camera, readout->camera().get());
+    EXPECT_EQ(readout_row->content, readout->content().get());
     EXPECT_EQ(gizmo_pass->depthPolicy(), DepthPolicy::TestAndWrite) << "depth test + write: the arrows are solids that occlude each other";
 
     // And the per-frame work is LIVE: the mirror happens because the CHAIN updates its overlays before the frame
     // (FrameUpdate / PassChain::update), which is what SurfaceWindow::renderFrame does once per frame.
     cam->lookAt(vn::math::Vec3d(2.0, 3.0, 6.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
     pipeline->update(engine->frameContext());
-    engine->frame();
+    engine->frame(engine);
 
     const Vec3d source_forward = (cam->target() - cam->eye()).normalized();
     const Vec3d shown_forward  = (gizmo->camera()->target() - gizmo->camera()->eye()).normalized();
@@ -10009,7 +10007,7 @@ TEST(PassChainTest, TheHudOverlaysAreDeclarationsToo)
  */
 TEST(PassChainTest, AnOverlaysUpdateRunsWhenTheChainUpdatesAndNeverInsideAFrame)
 {
-    class CountingOverlay : public vn::Object, public vn::RefCounted<CountingOverlay>, public FrameUpdate {
+    class CountingOverlay : public vn::Object, public FrameUpdate {
       public:
         void onFrame(const FrameContext&) override
         {
@@ -10019,13 +10017,13 @@ TEST(PassChainTest, AnOverlaysUpdateRunsWhenTheChainUpdatesAndNeverInsideAFrame)
         int updates = 0;
     };
 
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto chain   = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
-    auto overlay = vn::make_intrusive<CountingOverlay>();
+    auto chain   = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
+    auto overlay = vn::make_shared<CountingOverlay>();
     PassDesc hud;
     hud.name          = u8"counted_overlay";
     hud.stage         = PassStage::Overlay;
@@ -10038,7 +10036,7 @@ TEST(PassChainTest, AnOverlaysUpdateRunsWhenTheChainUpdatesAndNeverInsideAFrame)
     chain->update(engine->frameContext());
     EXPECT_EQ(overlay->updates, 1) << "the chain runs its overlays' own per-frame work";
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(overlay->updates, 1) << "a frame does not run an object's per-frame work (BC-08)";
 
     chain->update(engine->frameContext());
@@ -10066,7 +10064,7 @@ TEST(PassChainTest, AnOverlaysWorkerCanBeStatedAsAnotherObject)
     };
 
     // A content that DOES update itself: proves the statement overrides the discovery rather than adding to it.
-    class CountingContent : public vn::Object, public vn::RefCounted<CountingContent>, public FrameUpdate {
+    class CountingContent : public vn::Object, public FrameUpdate {
       public:
         void onFrame(const FrameContext&) override
         {
@@ -10076,9 +10074,9 @@ TEST(PassChainTest, AnOverlaysWorkerCanBeStatedAsAnotherObject)
         int updates = 0;
     };
 
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto chain   = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
-    auto content = vn::make_intrusive<CountingContent>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto chain   = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
+    auto content = vn::make_shared<CountingContent>();
     CountingWorker worker;
 
     PassDesc hud;
@@ -10115,7 +10113,7 @@ TEST(PassChainTest, AnOverlaysWorkerCanBeStatedAsAnotherObject)
  */
 TEST(PassChainTest, OneUpdateHandsEveryOverlayTheSameFrameContext)
 {
-    class RecordingOverlay : public vn::Object, public vn::RefCounted<RecordingOverlay>, public FrameUpdate {
+    class RecordingOverlay : public vn::Object, public FrameUpdate {
       public:
         void onFrame(const FrameContext& context) override
         {
@@ -10127,10 +10125,10 @@ TEST(PassChainTest, OneUpdateHandsEveryOverlayTheSameFrameContext)
         int          count = 0;
     };
 
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto chain  = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
-    auto first  = vn::make_intrusive<RecordingOverlay>();
-    auto second = vn::make_intrusive<RecordingOverlay>();
+    auto engine = vn::make_shared<RenderEngine>();
+    auto chain  = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
+    auto first  = vn::make_shared<RecordingOverlay>();
+    auto second = vn::make_shared<RecordingOverlay>();
 
     PassDesc hud;
     hud.name          = u8"first_overlay";
@@ -10160,22 +10158,22 @@ TEST(PassChainTest, OneUpdateHandsEveryOverlayTheSameFrameContext)
 
 TEST(PassChainTest, ForwardPresetWithTransparentContentStacksDepthOnPass)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto overlay = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto overlay = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc options;
-    options.camera      = cam.get();
+    options.camera      = cam;
     options.content     = content;
     options.transparent = overlay;
-    auto pipeline       = BuiltinPipeline::build(engine.get(), options);
+    auto pipeline       = BuiltinPipeline::build(engine, options);
 
     ASSERT_NE(pipeline, nullptr);
     // Main order-0 window content pass + order-1 transparent content pass.
     EXPECT_EQ(engine->passCount(), 2u);
     ASSERT_NE(pipeline->presentingPass(), nullptr);
-    EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam.get()));
+    EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam));
     EXPECT_EQ(engine->contentOf(pipeline->presentingPass()), content.get());
     // Forward composites nothing off-screen: no composite target.
     EXPECT_EQ(pipeline->target(BuiltinPipeline::kCompositeTarget), nullptr);
@@ -10241,64 +10239,64 @@ TEST(PassChainTest, DefaultGbufferTargetIsCanonicalLayout)
 
 TEST(PassChainTest, GizmoOverlayConfiguredOnPreset)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
-    auto content = intrusive_ptr<Scene>(new Scene());
-    auto cam     = intrusive_ptr<Camera>(new Camera());
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
 
     BuiltinPipelineDesc opts;
-    opts.camera              = cam.get();
+    opts.camera              = cam;
     opts.content             = content;
-    opts.gizmo.source_camera = cam.get();
+    opts.gizmo.source_camera = cam;
     opts.gizmo.pixel_ratio   = 2.0;
     opts.gizmo.box_size      = 128;
 
-    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine, opts);
 
     ASSERT_NE(pipeline, nullptr);
-    ASSERT_NE(obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
+    ASSERT_NE(vn::obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole)), nullptr);
     // Window pass + the gizmo HUD pass.
     EXPECT_EQ(engine->passCount(), 2u);
-    EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam.get()));
+    EXPECT_TRUE(drawsToWindow(pipeline->presentingPass(), cam));
 
     // resize() re-anchors the gizmo even without an off-screen target; a
     // frame draws both the window and the gizmo without crashing.
     pipeline->resize(1600, 900, 2.0);
-    engine->frame();
+    engine->frame(engine);
 }
 
 TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
 {
-    auto engine     = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content    = intrusive_ptr<Scene>(new Scene());
-    auto cam        = intrusive_ptr<Camera>(new Camera());
-    auto gbuf_prog  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
-    auto light_prog = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto engine     = vn::make_shared<RenderEngine>();
+    auto content    = vn::make_shared<Scene>();
+    auto cam        = vn::make_shared<Camera>();
+    auto gbuf_prog  = vn::make_shared<ShaderProgram>();
+    auto light_prog = vn::make_shared<ShaderProgram>();
 
     BuiltinPipelineDesc opts;
-    opts.camera              = cam.get();
+    opts.camera              = cam;
     opts.content             = content;
     opts.path                = ShadingPath::Deferred;
     opts.offscreen_width     = 640;
     opts.offscreen_height    = 360;
     opts.gbuffer_program     = gbuf_prog;
     opts.lighting_program    = light_prog;
-    opts.gizmo.source_camera = cam.get();
+    opts.gizmo.source_camera = cam;
     opts.gizmo.pixel_ratio   = 2.0;
     opts.gizmo.box_size      = 128;
 
-    auto pipeline = BuiltinPipeline::build(engine.get(), opts);
+    auto pipeline = BuiltinPipeline::build(engine, opts);
     ASSERT_NE(pipeline, nullptr);
-    RenderTarget* gbuffer = pipeline->target(BuiltinPipeline::kGBufferTarget);
+    const sptr<RenderTarget> gbuffer = pipeline->target(BuiltinPipeline::kGBufferTarget);
     ASSERT_NE(gbuffer, nullptr);
-    AxisGizmo* gizmo = obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole));
+    AxisGizmo* gizmo = vn::obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole));
     ASSERT_NE(gizmo, nullptr);
     // The overlay's BOX is stated on the pass that draws it (a declaration, see PassDesc): the content object
     // computes it from the surface size, the pass states it, and this is where a reader sees what the frame does.
-    RenderPass* const gizmo_pass = pipeline->pass(BuiltinPipeline::kGizmoRole);
+    const sptr<RenderPass> gizmo_pass = pipeline->pass(BuiltinPipeline::kGizmoRole);
     ASSERT_NE(gizmo_pass, nullptr);
 
     // ONE call states the surface size the host HAS (logical - the number Qt reports and the number a
@@ -10334,8 +10332,8 @@ TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
  */
 TEST(PassChainTest, ARefusedSurfaceChangeStatesNothing)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto chain  = intrusive_ptr<PassChain>(new PassChain(engine->passes(), engine->diagnostics()));
+    auto engine = vn::make_shared<RenderEngine>();
+    auto chain  = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
 
     // Half the surface's width: a layout whose answer is visibly different for the two sizes below.
     const auto half_width = [](int width, int /*height*/, double /*ratio*/) { return Viewport{ 0, 0, width / 2, 100 }; };
@@ -10367,7 +10365,7 @@ TEST(PassChainTest, ARefusedSurfaceChangeStatesNothing)
     PassDesc fixed = broken;
     fixed.inputs.clear();
     ASSERT_TRUE(chain->restate(fixed).applied());
-    const vn::raw_ptr<RenderPass> overlay_pass = chain->pass(u8"overlay");
+    const sptr<RenderPass> overlay_pass = chain->pass(u8"overlay");
     ASSERT_NE(overlay_pass, nullptr);
     ASSERT_TRUE(overlay_pass->viewport().has_value());
     EXPECT_EQ(overlay_pass->viewport()->width, 100) << "the refused surface change is not published by a later apply()";
@@ -10382,23 +10380,23 @@ TEST(PassChainTest, ARefusedSurfaceChangeStatesNothing)
 
 TEST(HudPassTest, EngineDrawsPassesInOrderAndSkipsDisabled)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
     // A clearing window pass (explicit content scene) below the HUD passes, as
     // a real viewer would register; HUD passes draw on top.
-    auto win_content = intrusive_ptr<Scene>(new Scene());
-    auto master_cam  = intrusive_ptr<Camera>(new Camera());
+    auto win_content = vn::make_shared<Scene>();
+    auto master_cam  = vn::make_shared<Camera>();
     PassDesc window_desc;
     window_desc.camera  = master_cam;
     window_desc.content = win_content;
-    (void)vn::test::applyPassForTest(*engine, std::move(window_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(window_desc), 0);
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
 
     // Two enabled HUD passes at ascending orders plus a disabled one;
     // every HUD pass draws over the previous content (its policy clears nothing).
@@ -10406,47 +10404,47 @@ TEST(HudPassTest, EngineDrawsPassesInOrderAndSkipsDisabled)
     low_desc.camera      = cam;
     low_desc.content     = scene;
     low_desc.attachments = AttachmentPolicy::drawOver();
-    (void)vn::test::applyPassForTest(*engine, std::move(low_desc), 5);
+    (void)vn::test::applyPassForTest(engine, std::move(low_desc), 5);
 
     PassDesc high_desc;
     high_desc.camera      = cam;
     high_desc.content     = scene;
     high_desc.attachments = AttachmentPolicy::drawOver();
-    (void)vn::test::applyPassForTest(*engine, std::move(high_desc), 10);
+    (void)vn::test::applyPassForTest(engine, std::move(high_desc), 10);
 
     PassDesc hidden_desc;
     hidden_desc.camera      = cam;
     hidden_desc.content     = scene;
     hidden_desc.attachments = AttachmentPolicy::drawOver();
     hidden_desc.enabled     = false;
-    (void)vn::test::applyPassForTest(*engine, std::move(hidden_desc), 7);
+    (void)vn::test::applyPassForTest(engine, std::move(hidden_desc), 7);
 
     const int before = backend->render_calls;
     (void)win_content->publish(); // both scenes this frame draws are published by their owner (see Scene::publish)
     (void)scene->publish();
-    engine->frame();
+    engine->frame(engine);
     // Window pass + the two enabled HUD passes (the disabled one is skipped).
     EXPECT_EQ(backend->render_calls - before, 3);
 }
 
 TEST(HudPassTest, SubViewportAndClearPolicy)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->initialize();
 
     // A clearing window pass below the HUD pass (as a real viewer registers).
-    auto win_content = intrusive_ptr<Scene>(new Scene());
-    auto master_cam  = intrusive_ptr<Camera>(new Camera());
+    auto win_content = vn::make_shared<Scene>();
+    auto master_cam  = vn::make_shared<Camera>();
     PassDesc window_desc;
     window_desc.camera  = master_cam;
     window_desc.content = win_content;
-    (void)vn::test::applyPassForTest(*engine, std::move(window_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(window_desc), 0);
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
 
     // A top pass never clears the surface it draws over.
     PassDesc hud_desc;
@@ -10454,11 +10452,11 @@ TEST(HudPassTest, SubViewportAndClearPolicy)
     hud_desc.content       = scene;
     hud_desc.attachments   = AttachmentPolicy::drawOver();
     hud_desc.viewport      = Viewport{ 4, 5, 96, 96 };
-    const auto hud         = vn::test::applyPassForTest(*engine, std::move(hud_desc), 10);
+    const auto hud         = vn::test::applyPassForTest(engine, std::move(hud_desc), 10);
     EXPECT_FALSE(hud->isClearEnabled());
 
     const int before = backend->clear_calls;
-    engine->frame();
+    engine->frame(engine);
     // The HUD sub-viewport was forwarded to the backend.
     EXPECT_EQ(backend->viewport_sets, 1);
     EXPECT_EQ(backend->last_viewport[0], 4);
@@ -10478,7 +10476,7 @@ TEST(FpsOverlayTest, TheReadoutIsASingleCommandAndBlankUntilItHasAValue)
     // hiding the off ones was the only way to keep a dark "8" out of the picture. What this pins is that
     // the whole readout is one draw, that every bar is always present as vertices, and that it stays out
     // of the frame until it has a value.
-    auto   overlay = intrusive_ptr<FpsOverlay>(new FpsOverlay());
+    auto   overlay = vn::make_shared<FpsOverlay>();
     Camera camera;
     setupLookAtCamera(camera);
 
@@ -10489,7 +10487,7 @@ TEST(FpsOverlayTest, TheReadoutIsASingleCommandAndBlankUntilItHasAValue)
     // Two updates: the first carries no interval (a frame rate needs two samples), the second one closes a
     // sampling WINDOW. The interval is STATED rather than slept: the overlay reads the frame context, so this case
     // no longer measures a wall clock - only that a value was published.
-    auto backend                        = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend                        = vn::make_shared<MockBackend>();
     overlay->rateWindow().window_seconds = 0.05;
     overlay->onFrame(FrameContext{});
     FrameContext tick;
@@ -10510,7 +10508,7 @@ TEST(FpsOverlayTest, TheReadoutCameraIsShapedForTheBoxItDrawsInto)
     // is FITTED and scaled to the surface, so the shape the readout lands in is only known after a resize - and
     // the camera is given it there, because the shape of a picture is the camera's (see Camera; a pass whose
     // rectangle and camera disagree is a stretched picture, which the engine reports).
-    auto overlay = intrusive_ptr<FpsOverlay>(new FpsOverlay());
+    auto overlay = vn::make_shared<FpsOverlay>();
     overlay->setSize(160, 40);
     overlay->onSurfaceResized(800, 600);
 
@@ -10649,10 +10647,10 @@ TEST(FpsOverlayTest, AStallIsReportedAtItsTrueCostNotHidden)
 
 TEST(CameraMirrorTest, OrientationKeepsFraming)
 {
-    auto src = intrusive_ptr<Camera>(new Camera());
+    auto src = vn::make_shared<Camera>();
     src->lookAt(Vec3d(3, 4, 5), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0, 0, 4), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
 
     applyCameraMirror(cam.get(), src.get(), MirrorMode::Orientation);
@@ -10668,10 +10666,10 @@ TEST(CameraMirrorTest, OrientationKeepsFraming)
 
 TEST(CameraMirrorTest, FullViewAdoptsSourcePose)
 {
-    auto src = intrusive_ptr<Camera>(new Camera());
+    auto src = vn::make_shared<Camera>();
     src->lookAt(Vec3d(1, 2, 3), Vec3d(-1, 0, 0), Vec3d(0, 0, 1));
 
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     cam->lookAt(Vec3d(0, 0, 9), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
 
     applyCameraMirror(cam.get(), src.get(), MirrorMode::FullView);
@@ -10807,7 +10805,7 @@ TEST(AxesMarkerTest, MarkersOfOneStyleShareTheirStreams)
 
 TEST(AxisGizmoTest, BuildsOneAxesMarker)
 {
-    auto gizmo = intrusive_ptr<AxisGizmo>(new AxisGizmo());
+    auto gizmo = vn::make_shared<AxisGizmo>();
     ASSERT_NE(gizmo->content(), nullptr);
 
     // ONE geometry and ONE draw for the whole marker: the arrows differ by vertex colour, not by node. What the gizmo
@@ -10827,7 +10825,7 @@ TEST(AxisGizmoTest, BuildsOneAxesMarker)
 
 TEST(AxisGizmoTest, TheMarkerCarriesItsOwnLightRig)
 {
-    auto gizmo = intrusive_ptr<AxisGizmo>(new AxisGizmo());
+    auto gizmo = vn::make_shared<AxisGizmo>();
     ASSERT_NE(gizmo->content(), nullptr);
 
     // A marker is shaded by the gizmo's OWN rig, not by the host's scene and not by the backends' flat fallback: an
@@ -10843,9 +10841,9 @@ TEST(AxisGizmoTest, TheMarkerCarriesItsOwnLightRig)
 
     // The key light is locked to the camera: mirroring a view from -Z makes it travel towards +Z, so the side the
     // camera sees is the lit one at every orbit.
-    auto src = intrusive_ptr<Camera>(new Camera());
+    auto src = vn::make_shared<Camera>();
     src->lookAt(Vec3d(0.0, 0.0, -10.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
-    gizmo->setSourceCamera(src.get());
+    gizmo->setSourceCamera(src);
     gizmo->onFrame(FrameContext{});
 
     const Vec3d direction = (*key_light)->direction();
@@ -10856,7 +10854,7 @@ TEST(AxisGizmoTest, TheMarkerCarriesItsOwnLightRig)
 
 TEST(AxisGizmoTest, ViewportPlacedBottomLeft)
 {
-    auto gizmo = intrusive_ptr<AxisGizmo>(new AxisGizmo());
+    auto gizmo = vn::make_shared<AxisGizmo>();
     gizmo->onSurfaceResized(800, 600);
 
     const Viewport vp = gizmo->boxViewport();
@@ -10874,7 +10872,7 @@ TEST(AxisGizmoTest, ASurfaceTooSmallForTheBoxNeverYieldsANegativeViewport)
     // A window mid-layout can be smaller than the corner box plus its margins: measured 100x30 on the
     // demo's first shown frame, where the naive fit computed -2 pixels for the box side. "No room" must be spelled as a zero-area rectangle
     // - the backend's empty-rectangle rule then skips the draw packet - never as a negative one.
-    auto gizmo = intrusive_ptr<AxisGizmo>(new AxisGizmo());
+    auto gizmo = vn::make_shared<AxisGizmo>();
     gizmo->onSurfaceResized(100, 30);
 
     const Viewport vp = gizmo->boxViewport();
@@ -10891,15 +10889,15 @@ TEST(AxisGizmoTest, ASurfaceTooSmallForTheBoxNeverYieldsANegativeViewport)
 
 TEST(AxisGizmoTest, OrientationMirrorTracksSource)
 {
-    auto gizmo = intrusive_ptr<AxisGizmo>(new AxisGizmo());
-    auto src   = intrusive_ptr<Camera>(new Camera());
+    auto gizmo = vn::make_shared<AxisGizmo>();
+    auto src   = vn::make_shared<Camera>();
     src->lookAt(Vec3d(2, 3, 6), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
-    gizmo->setSourceCamera(src.get());
+    gizmo->setSourceCamera(src);
     // The mirror is applied by update() (the hook the declaration that shows the gizmo calls); no backend is
     // needed to observe the framing camera update.
     gizmo->onFrame(FrameContext{});
 
-    Camera*     cam = gizmo->camera();
+    const sptr<Camera> cam = gizmo->camera();
     const Vec3d sf  = (src->target() - src->eye()).normalized();
     const Vec3d cf  = (cam->target() - cam->eye()).normalized();
     EXPECT_NEAR(cf.x, sf.x, 1e-6);
@@ -10913,17 +10911,17 @@ TEST(RenderPassTest, ProgramOverrideReplacesEffectiveProgram)
 {
     // A single visible triangle with no per-geometry program.
     auto geometry = geometryOf(*makeUnitTriangle());
-    geometry->setMaterial(intrusive_ptr<Material>(new Material()));
-    auto group = intrusive_ptr<Group>(new Group());
+    geometry->setMaterial(vn::make_shared<Material>());
+    auto group = vn::make_shared<Group>();
     group->addChild(geometry);
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     scene->setRoot(group);
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     camera->lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
     camera->setPerspective(45.0, 0.1, 100.0);
 
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend = vn::make_shared<MockBackend>();
 
     // Without an override each command keeps its effective (per-geometry)
     // program; here it is null (no program set).
@@ -10937,7 +10935,7 @@ TEST(RenderPassTest, ProgramOverrideReplacesEffectiveProgram)
 
     // A pass-level override forces every command onto one program, so the
     // same content scene can be re-rendered with a different shader.
-    auto override_program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto override_program = vn::make_shared<ShaderProgram>();
     PassDesc override_desc;
     override_desc.camera  = camera;
     override_desc.program = override_program;
@@ -10971,13 +10969,13 @@ class MockBackendFactory : public RenderBackendFactory {
         return RenderBackendInfo{ name, name, u8"mock backend", u8"1.0.0", u8"test", RenderApi::Vulkan | RenderApi::OpenGL3 };
     }
 
-    vn::intrusive_ptr<RenderBackend> create(const DeviceDesc& desc) override
+    vn::sptr<RenderBackend> create(const DeviceDesc& desc) override
     {
         // The description is the CREATION INPUT (see DeviceDesc): a mock records what it was asked for, so the
         // registry's forwarding can be asserted rather than assumed.
         last_desc = desc;
         ++created;
-        return vn::intrusive_ptr<RenderBackend>(new MockBackend());
+        return vn::make_shared<MockBackend>();
     }
 
     DeviceDesc last_desc{};
@@ -11336,12 +11334,12 @@ TEST(StateNodeTest, ResolveAppliesDefaults)
 
 TEST(StateNodeTest, FoldInheritsFromAncestorStateNode)
 {
-    auto root = intrusive_ptr<StateNode>(new StateNode());
+    auto root = vn::make_shared<StateNode>();
     root->setCullMode(CullMode::Back);
     root->setPolygonMode(PolygonMode::Line);
 
-    auto child = intrusive_ptr<Group>(new Group());
-    auto leaf  = intrusive_ptr<Node>(new Node());
+    auto child = vn::make_shared<Group>();
+    auto leaf  = vn::make_shared<Node>();
     child->addChild(leaf);
     root->addChild(child);
 
@@ -11368,10 +11366,10 @@ TEST(StateNodeTest, FoldInheritsFromAncestorStateNode)
  */
 TEST(StateNodeTest, PolygonOffsetFoldsAndReplaces)
 {
-    auto root = intrusive_ptr<StateNode>(new StateNode());
+    auto root = vn::make_shared<StateNode>();
     root->setPolygonOffset(PolygonOffset{ 1.0F, 2.0F });
 
-    auto inner = intrusive_ptr<StateNode>(new StateNode());
+    auto inner = vn::make_shared<StateNode>();
     root->addChild(inner);
 
     // An inner node that says nothing inherits the offset.
@@ -11394,10 +11392,10 @@ TEST(StateNodeTest, PolygonOffsetFoldsAndReplaces)
 
 TEST(StateNodeTest, FoldDeeperNodeOverridesShallower)
 {
-    auto outer = intrusive_ptr<StateNode>(new StateNode());
+    auto outer = vn::make_shared<StateNode>();
     outer->setCullMode(CullMode::Back);
 
-    auto inner = intrusive_ptr<StateNode>(new StateNode());
+    auto inner = vn::make_shared<StateNode>();
     inner->setCullMode(CullMode::Front);
     inner->setBlend(BlendState());
     outer->addChild(inner);
@@ -11409,16 +11407,16 @@ TEST(StateNodeTest, FoldDeeperNodeOverridesShallower)
 
 TEST(StateNodeTest, FoldCombinesDifferentItemsAcrossLevels)
 {
-    auto       outer = intrusive_ptr<StateNode>(new StateNode());
+    auto       outer = vn::make_shared<StateNode>();
     DepthState no_write;
     no_write.write = false;
     outer->setDepth(no_write);
 
-    auto inner = intrusive_ptr<StateNode>(new StateNode());
+    auto inner = vn::make_shared<StateNode>();
     inner->setPolygonMode(PolygonMode::Line);
     outer->addChild(inner);
 
-    auto leaf = intrusive_ptr<Node>(new Node());
+    auto leaf = vn::make_shared<Node>();
     inner->addChild(leaf);
 
     const ResolvedRenderState effective = effectiveRenderState(leaf.get());
@@ -11430,8 +11428,8 @@ TEST(StateNodeTest, FoldCombinesDifferentItemsAcrossLevels)
 
 TEST(StateNodeTest, FoldEmptyWhenPathHasNoStateNode)
 {
-    auto root = intrusive_ptr<Group>(new Group());
-    auto leaf = intrusive_ptr<Node>(new Node());
+    auto root = vn::make_shared<Group>();
+    auto leaf = vn::make_shared<Node>();
     root->addChild(leaf);
 
     EXPECT_TRUE(collectRenderState(leaf.get()).empty());
@@ -11446,7 +11444,7 @@ TEST(StateNodeTest, ProgramSlotSetClear)
     StateNode state;
     EXPECT_EQ(state.program(), nullptr);
 
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"subtree");
     state.setProgram(program);
     EXPECT_EQ(state.program(), program.get());
@@ -11457,8 +11455,8 @@ TEST(StateNodeTest, ProgramSlotSetClear)
 
 TEST(StateNodeTest, EffectiveProgramLeafWinsOverAncestor)
 {
-    auto ancestor         = intrusive_ptr<StateNode>(new StateNode());
-    auto ancestor_program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto ancestor         = vn::make_shared<StateNode>();
+    auto ancestor_program = vn::make_shared<ShaderProgram>();
     ancestor_program->setName(u8"ancestor");
     ancestor->setProgram(ancestor_program);
 
@@ -11470,7 +11468,7 @@ TEST(StateNodeTest, EffectiveProgramLeafWinsOverAncestor)
     EXPECT_EQ(effectiveProgram(geom).get(), ancestor_program.get());
 
     // A leaf program overrides the ancestor.
-    auto leaf_program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto leaf_program = vn::make_shared<ShaderProgram>();
     leaf_program->setName(u8"leaf");
     geom->setProgram(leaf_program);
     EXPECT_EQ(effectiveProgram(geom).get(), leaf_program.get());
@@ -11482,7 +11480,7 @@ TEST(StateNodeTest, EffectiveProgramLeafWinsOverAncestor)
 
 TEST(StateNodeTest, EffectiveProgramDefaultsNull)
 {
-    auto root   = intrusive_ptr<Group>(new Group());
+    auto root   = vn::make_shared<Group>();
     auto holder = makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri");
     root->addChild(holder);
     Geometry* geom = dynamic_cast<Geometry*>(holder->children().front().get());
@@ -11493,8 +11491,8 @@ TEST(StateNodeTest, EffectiveProgramDefaultsNull)
 TEST(SceneTest, CollectCommandsCarriesEffectiveProgram)
 {
     Scene scene;
-    auto  state   = intrusive_ptr<StateNode>(new StateNode());
-    auto  program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto  state   = vn::make_shared<StateNode>();
+    auto  program = vn::make_shared<ShaderProgram>();
     program->setName(u8"scene-program");
     state->setProgram(program);
 
@@ -11519,9 +11517,9 @@ TEST(SceneTest, CollectCommandsCarriesEffectiveProgram)
 TEST(SceneTest, TheDrawResolvesPrimitiveThenGeometryThenStateNode)
 {
     Scene scene;
-    auto  state          = intrusive_ptr<StateNode>(new StateNode());
-    auto  state_material = intrusive_ptr<Material>(new Material());
-    auto  state_program  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto  state          = vn::make_shared<StateNode>();
+    auto  state_material = vn::make_shared<Material>();
+    auto  state_program  = vn::make_shared<ShaderProgram>();
     state->setMaterial(state_material);
     state->setProgram(state_program);
 
@@ -11533,8 +11531,8 @@ TEST(SceneTest, TheDrawResolvesPrimitiveThenGeometryThenStateNode)
     ASSERT_NE(geom, nullptr);
     ASSERT_EQ(geom->primitiveCount(), 1u);
 
-    auto geom_material = intrusive_ptr<Material>(new Material());
-    auto geom_program  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto geom_material = vn::make_shared<Material>();
+    auto geom_program  = vn::make_shared<ShaderProgram>();
     geom->setMaterial(geom_material);
     geom->setProgram(geom_program);
 
@@ -11548,8 +11546,8 @@ TEST(SceneTest, TheDrawResolvesPrimitiveThenGeometryThenStateNode)
     EXPECT_EQ(effectiveProgram(geom).get(), geom_program.get());
 
     // The draw's own choice beats the geometry default.
-    auto      draw_material = intrusive_ptr<Material>(new Material());
-    auto      draw_program  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto      draw_material = vn::make_shared<Material>();
+    auto      draw_program  = vn::make_shared<ShaderProgram>();
     Primitive draw          = *geom->primitive(0);
     draw.material           = draw_material;
     draw.program            = draw_program;
@@ -11639,7 +11637,7 @@ TEST(RenderStateTest, ThePriorityTableIsOnePlaceAndAppliesItemByItem)
 TEST(SceneTest, CollectCommandsCarriesStateFromAncestorStateNode)
 {
     Scene scene;
-    auto  root = intrusive_ptr<StateNode>(new StateNode());
+    auto  root = vn::make_shared<StateNode>();
     root->setCullMode(CullMode::Back);
     DepthState no_write;
     no_write.write = false;
@@ -11665,10 +11663,10 @@ TEST(SceneTest, CollectCommandsCarriesStateFromAncestorStateNode)
 TEST(SceneTest, CollectCommandsDeeperStateNodeOverrides)
 {
     Scene scene;
-    auto  outer = intrusive_ptr<StateNode>(new StateNode());
+    auto  outer = vn::make_shared<StateNode>();
     outer->setPolygonMode(PolygonMode::Line);
 
-    auto inner = intrusive_ptr<StateNode>(new StateNode());
+    auto inner = vn::make_shared<StateNode>();
     inner->setPolygonMode(PolygonMode::Point);
     outer->addChild(inner);
 
@@ -11787,8 +11785,8 @@ TEST(GeometryTest, RevisionCanBeReportedByHand)
 TEST(GeometryTest, MaterialAndProgramAreGeometryDefaultsNotBatchWrites)
 {
     Geometry geom;
-    auto     default_material = intrusive_ptr<Material>(new Material());
-    auto     default_program  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto     default_material = vn::make_shared<Material>();
+    auto     default_program  = vn::make_shared<ShaderProgram>();
 
     // Shading a leaf is not a draw: a geometry with no primitives keeps drawing nothing.
     EXPECT_EQ(geom.primitiveCount(), 0u);
@@ -11805,8 +11803,8 @@ TEST(GeometryTest, MaterialAndProgramAreGeometryDefaultsNotBatchWrites)
     EXPECT_EQ(geom.primitive(0)->program, nullptr);
 
     // A primitive's own choice wins, and a later geometry-default write leaves it alone.
-    auto      own_material = intrusive_ptr<Material>(new Material());
-    auto      own_program  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto      own_material = vn::make_shared<Material>();
+    auto      own_program  = vn::make_shared<ShaderProgram>();
     Primitive draw         = *geom.primitive(0);
     draw.material          = own_material;
     draw.program           = own_program;
@@ -11857,7 +11855,7 @@ TEST(GeometryTest, ConverterFillsBuffersFromTriangleMesh)
 
 TEST(GeometryTest, ConverterTriangulatesQuadAndMixedMeshes)
 {
-    auto quad = vn::make_intrusive<vn::models::QuadMesh>();
+    auto quad = vn::make_shared<vn::models::QuadMesh>();
     quad->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0) });
     const auto quad_geometry = geometryFromShape(*quad);
     ASSERT_NE(quad_geometry.get(), nullptr);
@@ -11868,7 +11866,7 @@ TEST(GeometryTest, ConverterTriangulatesQuadAndMixedMeshes)
     const auto quad_triangles = vn::obj_cast<vn::models::QuadMesh>(*quad).toTriangleMesh();
     EXPECT_EQ(quad_triangles->triangleCount(), 2u);
 
-    auto mixed = vn::make_intrusive<vn::models::MixedMesh>();
+    auto mixed = vn::make_shared<vn::models::MixedMesh>();
     mixed->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0), Vec3f(-1, 0, 0) });
     mixed->setFaceOffsets({ 0u, 5u });
     const auto mixed_geometry = geometryFromShape(*mixed);
@@ -11885,7 +11883,7 @@ TEST(GeometryTest, ConverterTessellatesAnAnalyticBox)
     // An analytic solid owns no vertices: geometryFromShape() tessellates it at this boundary, so the renderer sees
     // the same six flat faces (24 corners carrying per-face normals, an indexed triangle draw) a hand-built box
     // would state.
-    const auto box  = vn::make_intrusive<vn::models::Box>(2.0f, 4.0f, 6.0f);
+    const auto box  = vn::make_shared<vn::models::Box>(2.0f, 4.0f, 6.0f);
     const auto geom = geometryFromShape(*box);
 
     ASSERT_NE(geom.get(), nullptr);
@@ -11899,7 +11897,7 @@ TEST(GeometryTest, ConverterTessellatesAnAnalyticBox)
 
 TEST(GeometryTest, ConverterSharesTheMeshVertexStorage)
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     mesh->setNormals({ vn::math::Vec3f(0.0f, 0.0f, 1.0f), vn::math::Vec3f(0.0f, 0.0f, 1.0f), vn::math::Vec3f(0.0f, 0.0f, 1.0f) });
     mesh->setTexcoords({ vn::math::Vec2f(0.0f, 0.0f), vn::math::Vec2f(1.0f, 0.0f), vn::math::Vec2f(0.0f, 1.0f) });
@@ -11938,7 +11936,7 @@ TEST(GeometryTest, ConverterSharesTheMeshVertexStorage)
 
 TEST(GeometryTest, ConverterSharesTheMeshIndexStorage)
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     mesh->setIndices({ 0u, 1u, 2u });
 
@@ -11978,7 +11976,7 @@ TEST(GeometryTest, AHandBuiltDrawPreparesItsOwnTree)
 
     const std::uint64_t         before = geometry->triangleTestCount();
     const RayIntersectionResult hit =
-        RayIntersection::intersect(vn::geom::spatial::Rayd(Point3d(1.25, 0.1, 1.0), Vec3d(0.0, 0.0, -1.0)), geometry.get(), Mat4d());
+        RayIntersection::intersect(vn::geom::spatial::Rayd(Point3d(1.25, 0.1, 1.0), Vec3d(0.0, 0.0, -1.0)), geometry, Mat4d());
     ASSERT_TRUE(hit.hit);
     EXPECT_EQ(hit.triangleIndex, 2u) << "cell (1, 0)'s first triangle is ordinal 2 in row order";
     EXPECT_LT(geometry->triangleTestCount() - before, 8u) << "the pick ran through the tree, not over every triangle";
@@ -11989,8 +11987,8 @@ TEST(GeometryTest, AHandBuiltDrawPreparesItsOwnTree)
 
 TEST(GeometryTest, MovingTheStreamDropsThePreparedTree)
 {
-    auto positions = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>({ 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f }));
-    auto geometry  = intrusive_ptr<Geometry>(new Geometry());
+    auto positions = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f });
+    auto geometry  = vn::make_shared<Geometry>();
     geometry->setPositions(positions);
     ASSERT_TRUE(geometry->prepareBvh(0));
     ASSERT_NE(geometry->bvh(0), nullptr);
@@ -12078,7 +12076,7 @@ TEST(GeometryTest, ATriangulatedQuadMeshAdoptsNothing)
     // A QuadMesh's geometry reads a NEW triangle buffer produced by the converter. The values equal the source's
     // triangles, but the stream is not the same stream, and a tree keyed by identity must not be borrowed across
     // that boundary: the geometry prepares its own tree when someone asks for one.
-    auto quad = vn::make_intrusive<vn::models::QuadMesh>();
+    auto quad = vn::make_shared<vn::models::QuadMesh>();
     quad->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0) });
     ASSERT_TRUE(quad->buildBvh());
 
@@ -12258,7 +12256,7 @@ TEST(AttributeChannelTest, SharedChannelReadsTheBuffersOwnScalars)
     static_assert(sizeof(vn::math::Vec3f) == 3u * sizeof(float));
     static_assert(sizeof(vn::math::Vec2f) == 2u * sizeof(float));
 
-    auto buffer = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{ 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f }));
+    auto buffer = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f });
 
     const AttributeChannel channel = AttributeChannel::shared(buffer, 3u);
     EXPECT_EQ(channel.components, 3u);
@@ -12286,10 +12284,8 @@ TEST(AttributeChannelTest, SharedChannelReadsTheBuffersOwnScalars)
 
     // The channel has to keep the buffer alive — the scalars live inside it. (Reading them after dropping
     // the local handle would be a use-after-free, not a wrong value, if this reference were missing.)
-    const vn::Buffer<float>* const raw = buffer.get();
-    ASSERT_EQ(raw->useCount(), 2u);
+    ASSERT_EQ(buffer.useCount(), 2u);
     buffer = nullptr;
-    EXPECT_EQ(raw->useCount(), 1u);
     EXPECT_FLOAT_EQ(channel.scalars()[3], 4.0f);
 }
 
@@ -12354,9 +12350,9 @@ TEST(RayIntersectionTest, PicksVec4PositionGeometry)
     // Regression: picking assumed three floats per vertex, so vec4 positions
     // were read as a corrupted triangle soup and the ray missed (or hit the
     // wrong place).
-    auto scene = intrusive_ptr<Scene>(new Scene());
-    auto root  = intrusive_ptr<Group>(new Group());
-    auto geom  = intrusive_ptr<Geometry>(new Geometry());
+    auto scene = vn::make_shared<Scene>();
+    auto root  = vn::make_shared<Group>();
+    auto geom  = vn::make_shared<Geometry>();
     geom->setName(u8"vec4-tri");
     geom->addBuffer(0, makeVec4Positions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) }));
     root->addChild(geom);
@@ -12382,9 +12378,9 @@ TEST(SceneTest, CollectCommandsKeepsVec4PositionGeometryInView)
     // derived with the correct stride.
     Scene scene;
     auto  root = setIdentityRoot(scene);
-    auto  node = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto  node = vn::make_shared<MatrixTransform>();
     node->setMatrix(vn::math::translate(Vec3d(0.0, 0.0, -3.0)));
-    auto geom = intrusive_ptr<Geometry>(new Geometry());
+    auto geom = vn::make_shared<Geometry>();
     geom->setName(u8"vec4-tri");
     geom->addBuffer(0, makeVec4Positions({ vn::math::Vec3f(-0.5f, -0.5f, 0.0f), vn::math::Vec3f(0.5f, -0.5f, 0.0f), vn::math::Vec3f(0.0f, 0.5f, 0.0f) }));
     node->addChild(geom);
@@ -12406,9 +12402,9 @@ TEST(SceneTest, CollectCommandsKeepsVec4PositionGeometryInView)
 
 TEST(NodeTest, ChildrenRefMirrorsChildrenInOrder)
 {
-    auto group  = intrusive_ptr<Group>(new Group());
-    auto first  = intrusive_ptr<Node>(new Node());
-    auto second = intrusive_ptr<Node>(new Node());
+    auto group  = vn::make_shared<Group>();
+    auto first  = vn::make_shared<Node>();
+    auto second = vn::make_shared<Node>();
     first->setName(u8"first");
     second->setName(u8"second");
     group->addChild(second);
@@ -12423,7 +12419,7 @@ TEST(NodeTest, ChildrenRefMirrorsChildrenInOrder)
     EXPECT_EQ(group->children().size(), 1u);
     EXPECT_EQ(group->children()[0].get(), first.get());
 
-    auto empty = intrusive_ptr<Group>(new Group());
+    auto empty = vn::make_shared<Group>();
     EXPECT_TRUE(empty->children().empty());
 }
 
@@ -12434,14 +12430,14 @@ TEST(NodeTest, DeepHierarchyWorldMatrixFoldsWholeChain)
     // top-down. The previous recursive form produced the same matrix but
     // recomputed the ancestor chain at each level (O(depth^2)); this pins the
     // semantics of the iterative form.
-    auto                                        root   = intrusive_ptr<Group>(new Group());
-    intrusive_ptr<Group>                        parent = root;
+    auto                                        root   = vn::make_shared<Group>();
+    sptr<Group>                        parent = root;
     Mat4d                                       reference; // identity
     std::vector<Mat4d>                          expected_world;
-    std::vector<intrusive_ptr<MatrixTransform>> levels;
+    std::vector<sptr<MatrixTransform>> levels;
 
     for (int level = 0; level < 12; ++level) {
-        auto        transform = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+        auto        transform = vn::make_shared<MatrixTransform>();
         const Mat4d local     = vn::math::translate(Vec3d(0.1, 0.1, -0.2)) * vn::math::rotate(Vec3d(0.0, 1.0, 0.0), 0.3);
         transform->setMatrix(local);
         parent->addChild(transform);
@@ -12472,7 +12468,7 @@ TEST(NodeTest, DeepHierarchyWorldMatrixFoldsWholeChain)
 
     // The collection pass bakes the same accumulated matrix into the command,
     // so the traversal's top-down accumulation matches worldMatrix().
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     scene->setRoot(root);
     Camera cam;
     setupLookAtCamera(cam);
@@ -12490,10 +12486,10 @@ TEST(SceneTest, CollectCommandsAccumulatesWorldMatrixAcrossNesting)
     // matrix returns to the origin.
     Scene scene;
     auto  root  = setIdentityRoot(scene);
-    auto  outer = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto  outer = vn::make_shared<MatrixTransform>();
     outer->setMatrix(vn::math::translate(Vec3d(100.0, 0.0, 0.0)));
-    auto middle = intrusive_ptr<Group>(new Group());
-    auto inner  = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto middle = vn::make_shared<Group>();
+    auto inner  = vn::make_shared<MatrixTransform>();
     inner->setMatrix(vn::math::translate(Vec3d(-100.0, 0.0, -3.0)));
     auto geom = geometryOf(*makeUnitTriangle());
     geom->setName(u8"nested");
@@ -12523,7 +12519,7 @@ TEST(SceneTest, CollectCommandsCullsContainersByUnionOfChildren)
     // survives its own leaf test.
     Scene scene;
     auto  root      = setIdentityRoot(scene);
-    auto  group     = intrusive_ptr<Group>(new Group());
+    auto  group     = vn::make_shared<Group>();
     auto  near_node = makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr, u8"near");
     auto  far_node  = makeTriangleNode(Vec3d(500.0, 0.0, -3.0), nullptr, u8"far");
     group->addChild(near_node);
@@ -12622,10 +12618,10 @@ TEST(SceneTest, CollectCommandsAsksEachLeafForItsOwnBoxOnly)
     Scene                          scene;
     auto                           root = setIdentityRoot(scene);
     auto                           deep = root;
-    intrusive_ptr<CountingGroup>   counted_container;
-    intrusive_ptr<MatrixTransform> first_transform;
+    sptr<CountingGroup>   counted_container;
+    sptr<MatrixTransform> first_transform;
     for (int level = 0; level < 8; ++level) {
-        auto transform = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+        auto transform = vn::make_shared<MatrixTransform>();
         transform->setMatrix(vn::math::translate(Vec3d(0.0, 0.0, -0.1)));
         deep->addChild(transform);
         deep = transform;
@@ -12633,7 +12629,7 @@ TEST(SceneTest, CollectCommandsAsksEachLeafForItsOwnBoxOnly)
             first_transform = transform;
         }
         if (level == 4) {
-            counted_container = intrusive_ptr<CountingGroup>(new CountingGroup());
+            counted_container = vn::make_shared<CountingGroup>();
             deep->addChild(counted_container);
             deep = counted_container;
         }
@@ -12669,9 +12665,9 @@ TEST(SceneTest, ALeafThatOnlyAnswersInWorldSpaceStillCulls)
     Scene                          scene;
     auto                           root = setIdentityRoot(scene);
     auto                           deep = root;
-    intrusive_ptr<MatrixTransform> first_transform;
+    sptr<MatrixTransform> first_transform;
     for (int level = 0; level < 4; ++level) {
-        auto transform = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+        auto transform = vn::make_shared<MatrixTransform>();
         transform->setMatrix(vn::math::translate(Vec3d(0.0, 0.0, -0.1)));
         deep->addChild(transform);
         deep = transform;
@@ -12679,7 +12675,7 @@ TEST(SceneTest, ALeafThatOnlyAnswersInWorldSpaceStillCulls)
             first_transform = transform;
         }
     }
-    auto leaf = intrusive_ptr<CountingGeometry>(new CountingGeometry());
+    auto leaf = vn::make_shared<CountingGeometry>();
     // CountingGeometry is a Geometry subclass, so fill it through the per-channel setter (the Shape converter always
     // returns a plain Geometry).
     leaf->setPositions(packAttribute(makeUnitTriangle()->positions()));
@@ -12752,8 +12748,8 @@ TEST(SceneTest, TheRowsSurviveCameraMovesAndFollowAnnouncements)
     // announcement inside the graph is what makes the next collection build the rows again.
     Scene scene;
     auto  root      = setIdentityRoot(scene);
-    auto  container = intrusive_ptr<Group>(new Group());
-    auto  transform = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto  container = vn::make_shared<Group>();
+    auto  transform = vn::make_shared<MatrixTransform>();
     const auto leaf = geometryOf(*makeUnitTriangle());
     transform->addChild(leaf);
     container->addChild(transform);
@@ -12790,8 +12786,8 @@ TEST(SceneTest, ASubtreeMovedIntoViewIsNotHiddenByAStaleBox)
     // (correctly out of view); moving it to x = 5 must bring it back.
     Scene scene;
     auto  root      = setIdentityRoot(scene);
-    auto  container = intrusive_ptr<Group>(new Group());
-    auto  transform = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto  container = vn::make_shared<Group>();
+    auto  transform = vn::make_shared<MatrixTransform>();
     transform->addChild(geometryOf(*makeUnitTriangle()));
     container->addChild(transform);
     root->addChild(container);
@@ -12811,7 +12807,7 @@ TEST(SceneTest, AChildAddedLaterExtendsItsParentsBox)
 {
     Scene scene;
     auto  root      = setIdentityRoot(scene);
-    auto  container = intrusive_ptr<Group>(new Group());
+    auto  container = vn::make_shared<Group>();
     root->addChild(container);
 
     Camera camera;
@@ -12820,7 +12816,7 @@ TEST(SceneTest, AChildAddedLaterExtendsItsParentsBox)
     scene.setContentFrame(1);
     EXPECT_TRUE(scene.collectDrawItems(&camera)->empty()) << "an empty container draws nothing";
 
-    auto transform = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto transform = vn::make_shared<MatrixTransform>();
     transform->setMatrix(vn::math::translate(Vec3d(5.0, 0.0, 0.0)));
     transform->addChild(geometryOf(*makeUnitTriangle()));
     container->addChild(transform);
@@ -12832,8 +12828,8 @@ TEST(SceneTest, AnEditedGeometryAnnouncesItsBoundsThroughItsSetters)
 {
     Scene scene;
     auto  root      = setIdentityRoot(scene);
-    auto  container = intrusive_ptr<Group>(new Group());
-    auto  transform = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto  container = vn::make_shared<Group>();
+    auto  transform = vn::make_shared<MatrixTransform>();
     auto  leaf      = geometryOf(*makeUnitTriangle());
     transform->addChild(leaf);
     container->addChild(transform);
@@ -12848,7 +12844,7 @@ TEST(SceneTest, AnEditedGeometryAnnouncesItsBoundsThroughItsSetters)
     // The host replaces the data: the triangle moves +5 on X in the geometry's own frame, and the
     // revision announcement is what tells every cached box above the leaf to let go.
     leaf->setPositions(
-        intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{ 5.0F, 0.0F, 0.0F, 6.0F, 0.0F, 0.0F, 5.0F, 1.0F, 0.0F })));
+        vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 5.0F, 0.0F, 0.0F, 6.0F, 0.0F, 0.0F, 5.0F, 1.0F, 0.0F }));
     leaf->bumpRevision();
     scene.setContentFrame(2);
     EXPECT_EQ(scene.collectDrawItems(&camera)->size(), 1u) << "the data edit must reach the boxes above: an unannounced edit would hide the object";
@@ -12862,7 +12858,7 @@ TEST(SceneTest, ACustomPlacementAnnouncesThroughInvalidateBounds)
     // case part of the contract instead of a silent stale box.
     Scene scene;
     auto  root   = setIdentityRoot(scene);
-    auto  custom = intrusive_ptr<ShiftedGroup>(new ShiftedGroup());
+    auto  custom = vn::make_shared<ShiftedGroup>();
     custom->addChild(geometryOf(*makeUnitTriangle()));
     root->addChild(custom);
 
@@ -12881,7 +12877,7 @@ TEST(SceneTest, ACustomPlacementAnnouncesThroughInvalidateBounds)
 TEST(SceneTest, TheSharedCollectionIsOneListAndTheOwningSpellingCopiesIt)
 {
     // The passes of one frame draw the SAME commands, so the engine's pass path takes the list by
-    // reference (collectDrawItems): copying it per pass cost an intrusive_ptr increment per
+    // reference (collectDrawItems): copying it per pass cost an sptr increment per
     // command (three of them) plus a command-sized memcpy, on every pass of every frame, for a list
     // nobody was going to change. What must NOT change is the other half of that contract: a caller
     // that DOES change the list gets its own copy (that is what the pass-level program override relies
@@ -12940,7 +12936,7 @@ TEST(SceneTest, TheLocalDataBoxIsComputedOnceAndRecomputedWhenTheDataChanges)
     // fresh box, and everything else pays one scan instead of one per frame.
     Scene scene;
     auto  root     = setIdentityRoot(scene);
-    auto  geometry = vn::make_intrusive<Geometry>();
+    auto  geometry = vn::make_shared<Geometry>();
     // A writable handle as well as the channel's: announcing an edit is the WRITER's job, and a channel
     // hands its buffer out as const (the geometry reads it, it does not own the edit).
     auto positions = packAttribute(makeUnitTriangle()->positions());
@@ -12962,7 +12958,7 @@ TEST(SceneTest, TheLocalDataBoxIsComputedOnceAndRecomputedWhenTheDataChanges)
     // Moving the node recomputes nothing: the LOCAL box is what was cached, the world box is derived.
     const Aabbd local = geometry->boundingBox();
     const Aabbd moved = [&] {
-        auto transform = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+        auto transform = vn::make_shared<MatrixTransform>();
         transform->setMatrix(vn::math::translate(Vec3d(0.1, 0.0, 0.0)));
         transform->addChild(geometry);
         root->addChild(transform);
@@ -12998,13 +12994,13 @@ TEST(SceneTest, TheFoldedStateAgreesWithTheUpWalkingHelpers)
     // that authors its own material.
     Scene scene;
     auto  root     = setIdentityRoot(scene);
-    auto  outer    = vn::make_intrusive<StateNode>();
-    auto  inner    = vn::make_intrusive<StateNode>();
-    auto  geometry = vn::make_intrusive<Geometry>();
+    auto  outer    = vn::make_shared<StateNode>();
+    auto  inner    = vn::make_shared<StateNode>();
+    auto  geometry = vn::make_shared<Geometry>();
     geometry->setPositions(packAttribute(makeUnitTriangle()->positions()));
 
-    auto outer_material = vn::make_intrusive<Material>();
-    auto own_material   = vn::make_intrusive<Material>();
+    auto outer_material = vn::make_shared<Material>();
+    auto own_material   = vn::make_shared<Material>();
     auto inner_program  = flatForwardProgram();
     ASSERT_NE(inner_program, nullptr);
 
@@ -13072,20 +13068,20 @@ TEST(SceneTest, TheFoldedStateAgreesWithTheUpWalkingHelpers)
  */
 TEST(DiagnosticsTest, EngineForwardsSinkToCurrentAndFutureBackend)
 {
-    auto                          engine = vn::make_intrusive<RenderEngine>();
+    auto                          engine = vn::make_shared<RenderEngine>();
     std::vector<RenderDiagnostic> received;
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
 
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
 
     // The backend received the stored sink (installed after setBackend, the
     // engine applies it to the backend it currently holds).
     EXPECT_TRUE(static_cast<bool>(backend->diagnosticSink()));
 
     // A backend set later gets it too.
-    auto later = intrusive_ptr<MockBackend>(new MockBackend());
-    engine->setDevice(later);
+    auto later = vn::make_shared<MockBackend>();
+    engine->setDevice(later, engine);
     EXPECT_TRUE(static_cast<bool>(later->diagnosticSink()));
 
     // Emitting on the current backend reaches the host through that one route, and the engine reports
@@ -13104,7 +13100,7 @@ TEST(DiagnosticsTest, EngineForwardsSinkToCurrentAndFutureBackend)
     later->emitDiagnostic(DiagnosticSeverity::Error, DiagnosticCategory::GeometryRejected, u8"second");
     EXPECT_EQ(received.size(), 1u);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
-    engine->setDevice(nullptr);
+    engine->setDevice(nullptr, engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u) << "the route is the engine's, so the count outlives the backend";
 }
 
@@ -13300,7 +13296,7 @@ TEST(SceneContentCacheTest, TheEpochIsScopedToTheEditedNodesAncestors)
     EXPECT_EQ(second->contentEpoch(), second_before) << "a sibling subtree is not touched";
 
     // A detached tree has its own count: its edits never reach this scene's root.
-    auto                loose_root        = intrusive_ptr<Group>(new Group());
+    auto                loose_root        = vn::make_shared<Group>();
     const std::uint64_t scene_root_before = root->contentEpoch();
     loose_root->addChild(makeTriangleNode(Vec3d(3, 0, -2), nullptr, u8"loose"));
     loose_root->children().front()->setOpacity(0.25f);
@@ -13323,7 +13319,7 @@ TEST(SceneContentCacheTest, EditingADetachedSubtreeDoesNotEndTheScenesMemo)
     ASSERT_EQ(list->size(), 1u);
 
     // A subtree nobody draws, built and edited AFTER the list was collected.
-    auto loose_root = intrusive_ptr<Group>(new Group());
+    auto loose_root = vn::make_shared<Group>();
     auto loose      = makeTriangleNode(Vec3d(2, 0, -2), nullptr, u8"loose");
     loose_root->addChild(loose);
     loose->setOpacity(0.25f);
@@ -13351,7 +13347,7 @@ TEST(SceneContentCacheTest, SwappingTheRootEndsTheMemo)
     ASSERT_EQ(before->size(), 1u);
     ASSERT_EQ((*before)[0].geometry->name(), u8"first");
 
-    auto second_root = intrusive_ptr<Group>(new Group());
+    auto second_root = vn::make_shared<Group>();
     second_root->addChild(makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"second"));
     scene.setRoot(second_root);
 
@@ -13449,9 +13445,9 @@ TEST(SceneContentCacheTest, EveryMutationThatChangesACommandEndsTheMemo)
     //
     // 判据是**指针身份**：同一个 (视图, 掩码) 在没有改动时必须还是那张表，改动之后必须是新的一张。
     const auto build = [] {
-        auto scene = intrusive_ptr<Scene>(new Scene());
+        auto scene = vn::make_shared<Scene>();
         auto root  = setIdentityRoot(*scene);
-        auto group = intrusive_ptr<StateNode>(new StateNode());
+        auto group = vn::make_shared<StateNode>();
         auto leaf  = makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"tri");
         group->addChild(leaf);
         root->addChild(group);
@@ -13460,7 +13456,7 @@ TEST(SceneContentCacheTest, EveryMutationThatChangesACommandEndsTheMemo)
     Camera cam;
     setupLookAtCamera(cam);
 
-    using Mutation             = std::pair<const char*, std::function<void(intrusive_ptr<Group>&, intrusive_ptr<StateNode>&, intrusive_ptr<MatrixTransform>&)>>;
+    using Mutation             = std::pair<const char*, std::function<void(sptr<Group>&, sptr<StateNode>&, sptr<MatrixTransform>&)>>;
     const Mutation mutations[] = {
         { "a moved transform",   [](auto&,      auto&,       auto& leaf) { leaf->setMatrix(vn::math::translate(Vec3d(0.5, 0, 0))); }   },
         { "a hidden subtree",    [](auto&,      auto&,       auto& leaf) { leaf->setVisible(false); }                                  },
@@ -13475,7 +13471,7 @@ TEST(SceneContentCacheTest, EveryMutationThatChangesACommandEndsTheMemo)
          [](auto&,                              auto&,       auto& leaf) {
               for (const auto& child : leaf->children()) {
                   if (auto* geometry = dynamic_cast<Geometry*>(child.get()); geometry != nullptr) {
-                      geometry->setMaterial(intrusive_ptr<Material>(new Material()));
+                      geometry->setMaterial(vn::make_shared<Material>());
                   }
               }
           }                                                                      },
@@ -13521,9 +13517,9 @@ TEST(SceneContentCacheTest, EveryMutationThatChangesACommandEndsTheMemo)
  */
 TEST(SceneContentCacheTest, AMaterialAlphaModeEditRebatchesAndReorders)
 {
-    auto scene    = intrusive_ptr<Scene>(new Scene());
+    auto scene    = vn::make_shared<Scene>();
     auto root     = setIdentityRoot(*scene);
-    auto material = intrusive_ptr<Material>(new Material());
+    auto material = vn::make_shared<Material>();
     // Near and far. While both are opaque the near one is drawn first (front to back); once the NEAR one blends it
     // has to move behind the far one (transparent back to front) - an order only a re-sorted table can produce.
     root->addChild(makeTriangleNode(Vec3d(0, 0, -2), material, u8"near"));
@@ -13590,7 +13586,7 @@ TEST(ContentLayersTest, TheNearestDeclarationCoversItsSubtree)
 {
     Scene scene;
     auto  root  = setIdentityRoot(scene);
-    auto  group = intrusive_ptr<Group>(new Group());
+    auto  group = vn::make_shared<Group>();
     group->addChild(makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"inherited"));
     auto overridden = makeTriangleNode(Vec3d(1, 0, -2), nullptr, u8"redeclared");
     overridden->setLayers(1u << 2);
@@ -13658,7 +13654,7 @@ TEST(ContentLayersTest, VisibilityAndLayersAreTwoQuestions)
  */
 TEST(ContentLayersTest, TheDeclarationCarriesTheMaskOntoThePassAndIntoThePlan)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto engine = vn::make_shared<RenderEngine>();
 
     PassDesc direct_desc;
     direct_desc.name = u8"direct";
@@ -13672,7 +13668,7 @@ TEST(ContentLayersTest, TheDeclarationCarriesTheMaskOntoThePassAndIntoThePlan)
     PassDesc desc;
     desc.name       = u8"declared";
     desc.layer_mask = 0x9u;
-    vn::test::registerPassForTest(*engine, desc);
+    vn::test::registerPassForTest(engine, desc);
 
     const FrameTable plan = engine->frameTable();
     ASSERT_EQ(plan.passes.size(), 1u);
@@ -13682,8 +13678,8 @@ TEST(ContentLayersTest, TheDeclarationCarriesTheMaskOntoThePassAndIntoThePlan)
     // The dump carries it for a pass that says something other than the default, and stays quiet for the rest.
     const std::string one_pass = plan.describe().as_std_str();
     EXPECT_NE(one_pass.find("layers=0x9"), std::string::npos) << one_pass;
-    vn::test::clearPassesForTest(*engine);
-    (void)vn::test::applyPassForTest(*engine, vn::graphics::PassDesc{}, 0);
+    vn::test::clearPassesForTest(engine);
+    (void)vn::test::applyPassForTest(engine, vn::graphics::PassDesc{}, 0);
     EXPECT_EQ(engine->frameTable().describe().as_std_str().find("layers="), std::string::npos) << "a pass drawing every layer says nothing about them";
 }
 
@@ -13696,25 +13692,25 @@ TEST(ContentLayersTest, TheDeclarationCarriesTheMaskOntoThePassAndIntoThePlan)
  */
 TEST(ContentLayersTest, ARecipeStampsItsMaskOnEveryContentPassButNotOnTheOverlays)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto content = intrusive_ptr<Scene>(new Scene());
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
     setIdentityRoot(*content)->addChild(makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"only"));
-    auto cam = intrusive_ptr<Camera>(new Camera());
+    auto cam = vn::make_shared<Camera>();
     setupLookAtCamera(*cam);
 
     BuiltinPipelineDesc options;
-    options.camera              = cam.get();
+    options.camera              = cam;
     options.content             = content;
     options.layer_mask          = 1u << 1;
-    options.gizmo.source_camera = cam.get();
+    options.gizmo.source_camera = cam;
 
-    auto pipeline = BuiltinPipeline::build(engine.get(), options);
+    auto pipeline = BuiltinPipeline::build(engine, options);
     ASSERT_NE(pipeline, nullptr);
 
     std::size_t content_passes = 0;
     std::size_t overlay_passes = 0;
     for (const PassRow& pass : engine->frameTable().passes) {
-        if (pass.pass == pipeline->pass(BuiltinPipeline::kGizmoRole)) {
+        if (pass.pass == pipeline->pass(BuiltinPipeline::kGizmoRole).get()) {
             EXPECT_EQ(pass.layer_mask, kAllLayers) << "an overlay is UI: the content selection must not hide it";
             ++overlay_passes;
             continue;
@@ -13737,14 +13733,14 @@ TEST(ContentLayersTest, ARecipeStampsItsMaskOnEveryContentPassButNotOnTheOverlay
  */
 TEST(ContentLayersTest, APassThatSelectsNoLayerDrawsNothingAndSaysSoOnce)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"only"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     PassDesc pass_desc;
@@ -13752,18 +13748,18 @@ TEST(ContentLayersTest, APassThatSelectsNoLayerDrawsNothingAndSaysSoOnce)
     pass_desc.camera     = camera;
     pass_desc.layer_mask = 0u;
     pass_desc.content    = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), 0u) << "nothing ran yet";
 
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), 1u);
     ASSERT_FALSE(backend->draw_item_counts.empty());
     EXPECT_EQ(backend->draw_item_counts.back(), 0u) << "the pass ran and issued a draw packet with no command in it";
 
     // The same declaration, the same frame: the episode has been said.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), 1u) << "one condition, one report";
 
     ASSERT_EQ(engine->frameTable().passes.size(), 1u);
@@ -13875,7 +13871,7 @@ TEST(DrawOrderTest, TheNearestDeclarationCoversItsSubtree)
 {
     Scene scene;
     auto  root       = setIdentityRoot(scene);
-    auto  group      = intrusive_ptr<Group>(new Group());
+    auto  group      = vn::make_shared<Group>();
     auto  inherited  = makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"inherited");
     auto  overridden = makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"overridden");
     group->addChild(inherited);
@@ -13884,7 +13880,7 @@ TEST(DrawOrderTest, TheNearestDeclarationCoversItsSubtree)
 
     Camera cam;
     setupLookAtCamera(cam);
-    const auto resolved_order = [&scene, &cam](vn::raw_ptr<const Geometry> geometry) {
+    const auto resolved_order = [&scene, &cam](vn::rptr<const Geometry> geometry) {
         // The shared list is held for the loop: a range-for over `*temporary` would let the shared_ptr die with
         // the init-statement and leave the loop reading a freed list (this scene opens no content frame, so no
         // memo holds it either).
@@ -13896,8 +13892,8 @@ TEST(DrawOrderTest, TheNearestDeclarationCoversItsSubtree)
         }
         return -999;
     };
-    const auto geometry_of = [](const intrusive_ptr<MatrixTransform>& node) {
-        vn::raw_ptr<const Geometry> geometry = nullptr;
+    const auto geometry_of = [](const sptr<MatrixTransform>& node) {
+        vn::rptr<const Geometry> geometry = nullptr;
         for (const auto& child : node->children()) {
             if (const auto* leaf = dynamic_cast<const Geometry*>(child.get())) {
                 geometry = leaf;
@@ -13938,7 +13934,7 @@ TEST(DrawOrderTest, TheDeclarationAppliesAtTheDrawableToo)
     auto  marked                                = makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"marked");
     // The geometry is the drawn node; the helper's MatrixTransform is its parent. Declaring on the LEAF itself
     // is what this pins (the cases above declare on a parent and read the inherited value).
-    vn::raw_ptr<const Geometry> marked_geometry = nullptr;
+    vn::rptr<const Geometry> marked_geometry = nullptr;
     for (const auto& child : marked->children()) {
         if (const auto* leaf = dynamic_cast<const Geometry*>(child.get())) {
             marked_geometry = leaf;
@@ -13970,19 +13966,19 @@ TEST(DrawOrderTest, TheDeclarationAppliesAtTheDrawableToo)
  */
 TEST(RenderEngineTest, PassesSharingSceneAndCameraCollectOncePerCameraPerFrame)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"only"));
-    auto cam_a = intrusive_ptr<Camera>(new Camera());
+    auto cam_a = vn::make_shared<Camera>();
     setupLookAtCamera(*cam_a);
     // A genuinely different view (a shadow / reflection camera, say): an
     // identical view would legitimately share the first camera's entry.
-    auto cam_b = intrusive_ptr<Camera>(new Camera());
+    auto cam_b = vn::make_shared<Camera>();
     cam_b->lookAt(Vec3d(0, 0, 9), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
     cam_b->setPerspective(60.0, 0.1, 1000.0);
 
@@ -13995,9 +13991,9 @@ TEST(RenderEngineTest, PassesSharingSceneAndCameraCollectOncePerCameraPerFrame)
     PassDesc c_desc;
     c_desc.camera  = cam_b;
     c_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(a_desc), 0);
-    (void)vn::test::applyPassForTest(*engine, std::move(b_desc), 1);
-    (void)vn::test::applyPassForTest(*engine, std::move(c_desc), 2);
+    (void)vn::test::applyPassForTest(engine, std::move(a_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(b_desc), 1);
+    (void)vn::test::applyPassForTest(engine, std::move(c_desc), 2);
     (void)scene->publish(); // the host's verb (see Scene::publish)
 
     // Deltas: the pre-frame warm-up also executes passes and collects.
@@ -14009,20 +14005,20 @@ TEST(RenderEngineTest, PassesSharingSceneAndCameraCollectOncePerCameraPerFrame)
     // Each pass is described ONCE per frame: the compile describes it into the frame's value and the run announces
     // that value (see RenderEngine::buildFrameValue) - so the reuses are exactly the passes that shared the walk
     // this frame: pass_b's.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->contentCollectCount() - walks_before, 2u);       // one per view
     EXPECT_EQ(engine->contentCollectReuseCount() - reuses_before, 1u); // pass_b reused pass_a's
 
     // THE NEXT FRAME REUSES, because nothing in the graph changed: the memo outlives one frame and every view's
     // list is dropped only when the graph announces a change (Node::announceContentChange).
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->contentCollectCount() - walks_before, 2u) << "a still frame costs no walk";
     EXPECT_EQ(engine->contentCollectReuseCount() - reuses_before, 4u) << "every pass answered from the memo";
 
     // An EDIT is what buys the walk: one node setter, one announcement, one fresh list per view.
     root->addChild(makeTriangleNode(Vec3d(0.5, 0, -2), nullptr, u8"added"));
     (void)scene->publish(); // an edit is what the next frame draws, because the host published it
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->contentCollectCount() - walks_before, 4u) << "an edited frame collects again";
     EXPECT_EQ(engine->contentCollectReuseCount() - reuses_before, 5u)
         << "an edit drops every entry, so only the pass sharing a view with a walk in the same frame reuses one";
@@ -14034,21 +14030,21 @@ TEST(RenderEngineTest, AFrameLandedInsideAnEditBatchDrawsTheStateTheBatchStarted
     // picture. So the batch brackets the frames: every frame asked for inside it draws what the batch started from, and
     // the whole thing lands in the frame after it - as one publication, because the version a mirror compares is held
     // still until then.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     auto joint = makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"joint");
     root->addChild(joint);
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     const auto joint_x = [&engine]() {
         // Held BY NAME: `*collect(...)` inside a range-for would be a reference into a list whose shared_ptr is already
@@ -14064,29 +14060,29 @@ TEST(RenderEngineTest, AFrameLandedInsideAnEditBatchDrawsTheStateTheBatchStarted
     // THE HOST PUBLISHES BEFORE EACH FRAME (see Scene::publish), exactly as SceneView::publishContent does; inside the
     // batch the answer is `InsideBatch` and the picture the batch started from stays the one a frame takes.
     ASSERT_EQ(scene->publish().status, ScenePublishStatus::Posted);
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_NEAR(joint_x(), 0.0, 1e-9);
 
     scene->beginEdit();
     joint->setMatrix(vn::math::translate(0.4, 0.0, -3.0)); // half a configuration
     EXPECT_EQ(scene->publish().status, ScenePublishStatus::InsideBatch);
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_NEAR(joint_x(), 0.0, 1e-9) << "a frame inside the batch draws the state the batch started from";
 
     joint->setMatrix(vn::math::translate(0.8, 0.0, -3.0)); // the other half
     EXPECT_EQ(scene->publish().status, ScenePublishStatus::InsideBatch);
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_NEAR(joint_x(), 0.0, 1e-9) << "still: nothing of the batch has been published";
 
     scene->endEdit();
     ASSERT_EQ(scene->publish().status, ScenePublishStatus::Posted);
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_NEAR(joint_x(), 0.8, 1e-9) << "the whole batch lands in ONE frame";
 
     // AND EVERYTHING IS ORDINARY AGAIN: one edit, one publish, one frame, visible at once.
     joint->setMatrix(vn::math::translate(0.2, 0.0, -3.0));
     (void)scene->publish();
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_NEAR(joint_x(), 0.2, 1e-9);
 }
 
@@ -14096,19 +14092,19 @@ TEST(RenderEngineTest, AHiddenScenePublishesAnEmptyPicture)
     // publication, so a hidden scene kept being DRAWN while every query said "nothing". The publication is the
     // picture, so the flag has to reach it - and hiding must not withdraw residency (the entry stays held by the live
     // objects, the same share story VkResidencyTest's hidden-content cases pin down).
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     const auto command_count = [&engine]() -> std::size_t {
         const auto& draws = engine->frameDescription().passes.at(0).draw;
@@ -14119,24 +14115,24 @@ TEST(RenderEngineTest, AHiddenScenePublishesAnEmptyPicture)
     };
 
     ASSERT_TRUE(scene->publish().posted());
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     ASSERT_EQ(command_count(), 1u);
 
     scene->setVisible(false);
     EXPECT_TRUE(scene->collectDrawItems(camera.get())->empty()) << "the query says nothing";
     EXPECT_TRUE(scene->publish().posted()) << "a hidden scene posts the empty picture";
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(command_count(), 0u) << "and the picture a frame draws says the same";
 
     // THE STEADY STATE OF "NOTHING TO DRAW" IS FREE: the version moved once, when the table emptied, so a second
     // publish while hidden is `Unchanged` and no new empty publication is built per frame.
     EXPECT_EQ(scene->publish().status, ScenePublishStatus::Unchanged);
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(command_count(), 0u);
 
     scene->setVisible(true);
     EXPECT_TRUE(scene->publish().posted());
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(command_count(), 1u) << "showing it again draws the content it never lost";
 }
 
@@ -14144,25 +14140,25 @@ TEST(RenderEngineTest, TheAnsweredFramesCameraIsWhatAPointerQueryShouldAimWith)
 {
     // THE ENGINE HANDS OUT THE PICTURE'S CAMERA (design N17): the pass that presents the area is the picture, so its
     // camera - taken when the frame was built - is what a pointer query must aim with once that frame is answered.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
 
-    auto surface = engine->createArea();
-    auto view    = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto surface = engine->createArea(engine);
+    auto view    = vn::make_shared<SceneView>();
+    view->setEngine(engine);
     // A view's picture is a CHAIN (a view with none presents nowhere), so this asks for the default one before the area
     // can declare it - the same path a host takes in its first attach. The chain's passes draw THIS view's camera.
-    ASSERT_NE(buildFor(*view, engine.get()), nullptr);
+    ASSERT_NE(buildFor(*view, engine), nullptr);
     ASSERT_TRUE(surface->present(*view));
     const Camera& picture_camera = *view->camera();
 
     EXPECT_FALSE(engine->presentedCamera().has_value()) << "no frame has been answered yet";
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     const auto answered = engine->presentedCamera();
     ASSERT_TRUE(answered.has_value()) << "something presents this area, so the frame has a picture";
     EXPECT_NEAR(answered->eye.x, picture_camera.eye().x, 1e-9);
@@ -14177,7 +14173,7 @@ TEST(RenderEngineTest, TheAnsweredFramesCameraIsWhatAPointerQueryShouldAimWith)
 
     // A camera that moved between frames is the NEXT frame's picture, not this one's: the value follows the answer.
     view->camera()->lookAt(Vec3d(9, 9, 9), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     const auto moved = engine->presentedCamera();
     ASSERT_TRUE(moved.has_value());
     EXPECT_NEAR(moved->eye.x, 9.0, 1e-6);
@@ -14188,24 +14184,24 @@ TEST(RenderEngineTest, TheFrameResultIsThePictureThatWasAnswered)
     // ONE VALUE PER ANSWERED FRAME (design F12 / I7): which publication the picture came from, which camera took it,
     // what the frame consisted of and what it reported. A query aims with it; a host gates on it; and before any frame
     // is answered it says so instead of presenting zeros as facts.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
     EXPECT_FALSE(engine->frameResult().answered()) << "nothing has been answered yet";
     EXPECT_FALSE(engine->frameResult().query.snapshot.valid());
     EXPECT_FALSE(engine->frameResult().query.view.camera.present);
 
-    auto       scene = intrusive_ptr<Scene>(new Scene());
+    auto       scene = vn::make_shared<Scene>();
     const auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
 
-    auto surface = engine->createArea();
-    auto view    = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto surface = engine->createArea(engine);
+    auto view    = vn::make_shared<SceneView>();
+    view->setEngine(engine);
     ASSERT_TRUE(view->setScene(scene).bound()); // the view's picture is THIS scene: publishContent publishes what the chain draws
-    ASSERT_NE(buildFor(*view, engine.get()), nullptr);
+    ASSERT_NE(buildFor(*view, engine), nullptr);
     ASSERT_TRUE(surface->present(*view));
 
     // THE HOST VERB: a frame draws a PUBLICATION, so the content thread publishes before asking for the frame.
@@ -14214,7 +14210,7 @@ TEST(RenderEngineTest, TheFrameResultIsThePictureThatWasAnswered)
     ASSERT_TRUE(drawn.valid());
     const std::size_t diagnostics_before = engine->diagnosticCount();
 
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     const FrameResult result = engine->frameResult();
     EXPECT_TRUE(result.answered());
     EXPECT_EQ(result.frame, engine->frameNumber());
@@ -14232,7 +14228,7 @@ TEST(RenderEngineTest, TheFrameResultIsThePictureThatWasAnswered)
     EXPECT_EQ(engine->frameResult().query.snapshot.revision(), drawn.revision())
         << "nothing has been answered since; the published picture is not retroactively this frame's";
 
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(engine->frameResult().query.snapshot.revision(), scene->publishedSnapshot().revision());
     EXPECT_NE(engine->frameResult().query.snapshot.revision(), drawn.revision());
 }
@@ -14242,7 +14238,7 @@ TEST(CameraSnapshotTest, TheSnapshotsRayIsTheCamerasOwnRay)
     // THE VALUE ANSWERS THE PICTURE'S OWN QUESTION (design N17): which world ray does this picture see through this
     // point. It must agree with the camera it came from - otherwise a query that aims with the answered frame would
     // disagree with the picture that frame has on screen.
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera); // eye (0,0,5), fov 60, shape 1
 
     const CameraSnapshot picture = CameraSnapshot::of(*camera);
@@ -14302,14 +14298,14 @@ TEST(CameraSnapshotTest, AnOrthographicPicturePicksWhatItShows)
     // eye as the origin and was accidentally right there - measured, that mutation leaves the centre case green while
     // the origin sits 50.05 deep (half of 0.1..100). An off-centre line has no eye on it, so the origin is whatever the
     // projection says, which is what makes this case discriminate.
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     // The unit triangle spans +x/+y from its node's origin. Screen (0.2, 0.8) of this window is the view-space point
     // (-2.4, -1.8), so the offset puts the triangle's interior exactly under that pixel. Depth 10 from the eye is
     // inside the near HALF of the 0.1..100 range - where the middle-of-the-range origin cut the picture away.
     root->addChild(makeTriangleNode(Vec3d(-2.5, -1.9, -5.0), nullptr, u8"fitted"));
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     camera->setOrthographic(-4.0, 4.0, -3.0, 3.0, 0.1, 100.0);
     camera->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
 
@@ -14326,7 +14322,7 @@ TEST(CameraSnapshotTest, APointerQueryAimsWithThePictureNotTheLiveCamera)
 {
     // THE ONE PLACE THE ONE-FRAME LEAD IS A SEMANTIC ERROR (design N17): the camera moved on, the picture on screen has
     // not. A press must resolve against the pose the user is aiming at.
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     // The unit triangle spans +x/+y from its node's origin, so an offset of -0.1 puts the picture's CENTRE ray
     // through its interior (a vertex is not a hit worth pinning a rule on).
@@ -14335,13 +14331,13 @@ TEST(CameraSnapshotTest, APointerQueryAimsWithThePictureNotTheLiveCamera)
     // is NOT the point the picture's centre ray hits - which is what lets the two halves of this case differ.
     root->addChild(makeTriangleNode(Vec3d(3.0, 3.0, -5), nullptr, u8"corner"));
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     camera->setPerspective(60.0, 0.1, 1000.0);
     camera->setAspect(1.0);
     camera->lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
     const CameraSnapshot picture = CameraSnapshot::of(*camera); // the frame the user can see
 
-    auto manipulator = intrusive_ptr<OrbitCameraManipulator>(new OrbitCameraManipulator(camera.get(), scene.get()));
+    auto manipulator = vn::make_shared<OrbitCameraManipulator>(camera.get(), scene.get());
     manipulator->onResize(vn::windowing::ResizeEvent{ /*width*/ 800, /*height*/ 800 });
 
     // The user keeps dragging: the LIVE camera now looks from somewhere else entirely, while the picture is still the
@@ -14367,7 +14363,7 @@ TEST(CameraSnapshotTest, APointerQueryAimsWithThePictureNotTheLiveCamera)
 
     // A DIFFERENT PICTURE GIVES A DIFFERENT ANSWER, on that picture's own ray: the query follows the frame the user is
     // looking at, which is the whole rule - not a fixed correction towards anything.
-    auto elsewhere = intrusive_ptr<Camera>(new Camera());
+    auto elsewhere = vn::make_shared<Camera>();
     elsewhere->setPerspective(60.0, 0.1, 1000.0);
     elsewhere->setAspect(1.0);
     // A picture aimed at the OTHER piece (what the user sees after panning, say): its centre pixel lands on that piece,
@@ -14398,30 +14394,30 @@ TEST(RenderEngineTest, TheFramesPictureOutcomeIsAFactOfTheFrame)
     // WHAT BECAME OF THE PICTURE is a value about ONE frame (see PresentOutcome): a host acts on Lost (it re-attaches)
     // and must not read a device-wide counter to work out whether the frame it asked for reached the window. Skipped
     // is not a failure: it is a frame that named no target at all (a device that presents nothing, an offline bake).
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     EXPECT_EQ(engine->presentRecord().frame, 0U) << "no frame has been answered yet";
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(engine->presentRecord().frame, engine->frameNumber()) << "the answer belongs to the frame that produced it";
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
 
     // The surface could not take the next frame (the window went away under it): the frame is over and the picture is
     // lost - which is the one outcome a host has to act on.
     backend->surface_half.present_outcome = PresentOutcome::Lost;
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Lost);
     EXPECT_EQ(engine->presentRecord().frame, engine->frameNumber());
 
@@ -14431,24 +14427,24 @@ TEST(RenderEngineTest, TheFramesPictureOutcomeIsAFactOfTheFrame)
     // That is the fact `Outdated` carries on its own; folded into `Lost` it read as "re-attach", which is why a healthy
     // resize used to look like a fault.
     backend->surface_half.present_outcome = PresentOutcome::Outdated;
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Outdated);
     backend->surface_half.present_outcome = PresentOutcome::Presented;
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
 
     // And a frame that named NO target presents nowhere by design: Skipped, not Lost.
     backend->surface_half.present_outcome = PresentOutcome::Presented;
-    MockBackend* const windowless        = new MockBackend();
-    windowless->has_surface              = false;
-    auto               offline_engine    = intrusive_ptr<RenderEngine>(new RenderEngine());
-    offline_engine->setDevice(intrusive_ptr<MockBackend>(windowless));
+    auto windowless         = vn::make_shared<MockBackend>();
+    windowless->has_surface = false;
+    auto offline_engine     = vn::make_shared<RenderEngine>();
+    offline_engine->setDevice(windowless, offline_engine);
     ASSERT_TRUE(offline_engine->initialize());
     PassDesc offline_pass_desc; // the same declaration, stated on the windowless engine
     offline_pass_desc.camera  = camera;
     offline_pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*offline_engine, std::move(offline_pass_desc), 0);
-    ASSERT_TRUE(offline_engine->frame().ran());
+    (void)vn::test::applyPassForTest(offline_engine, std::move(offline_pass_desc), 0);
+    ASSERT_TRUE(offline_engine->frame(offline_engine).ran());
     EXPECT_EQ(offline_engine->presentRecord().outcome, PresentOutcome::Skipped)
         << "a device that presents nothing is a first-class state, not a lost frame";
 }
@@ -14463,34 +14459,34 @@ TEST(RenderEngineTest, TheFramesPictureOutcomeIsAFactOfTheFrame)
  */
 TEST(RenderEngineTest, AnOutOfDateChainReAnnouncesTheSizeOnTheNextFrame)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
-    auto area = engine->createArea();
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    auto area = engine->createArea(engine);
     area->resize(800, 600);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     ASSERT_EQ(backend->surface_half.resize_calls, 1) << "the frame's own head announces the size it is laid out on";
 
     // The surface moved under the frame that was already holding its image.
     backend->surface_half.present_outcome = PresentOutcome::Outdated;
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Outdated);
 
     // The next frame re-announces the same numbers (that IS the rebuild), and the picture lands.
     backend->surface_half.present_outcome = PresentOutcome::Presented;
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(backend->surface_half.resize_calls, 2)
         << "an out-of-date chain is repaired by re-announcing the size the next frame is built on";
     EXPECT_EQ(backend->surface_half.last_surface_width, 800);
@@ -14516,26 +14512,26 @@ TEST(RenderEngineTest, AThrowingEngineHalfIsAnsweredInsteadOfKillingTheThread)
     // inline the exception reached the host mid-frame(), and on a frame thread it left the thread function - which is
     // `std::terminate`, i.e. one frame took the whole process down. A frame is a value and is ALWAYS answered (design
     // 2.12), so the throw becomes a Failed outcome plus one coded report in both modes.
-    auto backend = intrusive_ptr<ThrowingFrameBackend>(new ThrowingFrameBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<ThrowingFrameBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     // Inline: the frame is answered and the host is TOLD, instead of being handed an exception out of frame().
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Failed);
     EXPECT_EQ(engine->presentRecord().frame, engine->frameNumber());
     EXPECT_EQ(engine->frameResult().present, PresentOutcome::Failed) << "the whole answer says the same thing";
@@ -14556,9 +14552,9 @@ TEST(RenderEngineTest, AThrowingEngineHalfIsAnsweredInsteadOfKillingTheThread)
 
     // On the frame thread the same throw used to escape the thread function; the completion a host waits on is now
     // exactly what it was always meant to be - a frame that finished, not one that vanished.
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     reported.clear();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     EXPECT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000))) << "the frame is answered, so the wait returns";
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Failed);
     EXPECT_EQ(engine->frameResult().present, PresentOutcome::Failed);
@@ -14608,22 +14604,22 @@ class ReportingFrameDriverBackend : public MockBackend {
  */
 TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame)
 {
-    auto backend = intrusive_ptr<ThrowingFrameBackend>(new ThrowingFrameBackend());
+    auto backend = vn::make_shared<ThrowingFrameBackend>();
     // THE HOST'S ONLY OWNER, reached from the sink: where a real host's reference lives.
-    auto holder  = std::make_shared<intrusive_ptr<RenderEngine>>(new RenderEngine());
-    (*holder)->setDevice(backend);
+    auto holder  = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
+    (*holder)->setDevice(backend, *holder);
     ASSERT_TRUE((*holder)->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(**holder, std::move(pass_desc), 0);
-    ASSERT_TRUE((*holder)->setFrameThreading(FrameThreading::EngineThread).applied());
+    (void)vn::test::applyPassForTest(*holder, std::move(pass_desc), 0);
+    ASSERT_TRUE((*holder)->setFrameThreading(FrameThreading::EngineThread, *holder).applied());
 
     auto              death     = std::make_shared<EngineDeath>();
     std::future<void> torn_down = death->promise.get_future();
@@ -14634,7 +14630,7 @@ TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame)
     });
     death.reset(); // the engine's route is the only owner now, so its death is the wait below
 
-    ASSERT_TRUE((*holder)->frame().submitted());
+    ASSERT_TRUE((*holder)->frame(*holder).submitted());
     EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
         << "the engine was torn down after its frame instead of leaving a joinable thread behind";
     EXPECT_EQ(holder->get(), nullptr) << "the reference the sink released was the host's last one";
@@ -14646,20 +14642,20 @@ TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame)
  */
 TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCallReturns)
 {
-    auto backend = intrusive_ptr<ThrowingFrameBackend>(new ThrowingFrameBackend());
-    auto holder  = std::make_shared<intrusive_ptr<RenderEngine>>(new RenderEngine());
-    (*holder)->setDevice(backend);
+    auto backend = vn::make_shared<ThrowingFrameBackend>();
+    auto holder  = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
+    (*holder)->setDevice(backend, *holder);
     ASSERT_TRUE((*holder)->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(**holder, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(*holder, std::move(pass_desc), 0);
 
     auto              death     = std::make_shared<EngineDeath>();
     std::future<void> torn_down = death->promise.get_future();
@@ -14671,7 +14667,7 @@ TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCal
     });
     death.reset();
 
-    ASSERT_TRUE((*holder)->frame().ran());
+    ASSERT_TRUE((*holder)->frame(*holder).ran());
     EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
         << "the engine died when frame() was over, and the report that released it ran to its end";
     EXPECT_EQ(holder->get(), nullptr);
@@ -14687,11 +14683,11 @@ TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCal
  */
 TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringInitializeIsTornDownWhenTheCallReturns)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
+    auto backend = vn::make_shared<MockBackend>();
     backend->up  = false; // the device its creator never brought up: the one state that reports
 
-    auto holder = std::make_shared<intrusive_ptr<RenderEngine>>(new RenderEngine());
-    (*holder)->setDevice(backend);
+    auto holder = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
+    (*holder)->setDevice(backend, *holder);
 
     auto              death     = std::make_shared<EngineDeath>();
     std::future<void> torn_down = death->promise.get_future();
@@ -14715,15 +14711,15 @@ TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringInitializeIsTornDownWhenTh
  */
 TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringSetDeviceIsTornDownWhenTheCallReturns)
 {
-    auto backend = intrusive_ptr<ReportingFrameDriverBackend>(new ReportingFrameDriverBackend());
-    auto holder  = std::make_shared<intrusive_ptr<RenderEngine>>(new RenderEngine());
+    auto backend = vn::make_shared<ReportingFrameDriverBackend>();
+    auto holder  = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
 
     auto              death     = std::make_shared<EngineDeath>();
     std::future<void> torn_down = death->promise.get_future();
     (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) { holder->reset(); });
     death.reset();
 
-    (*holder)->setDevice(backend); // borrows the driver, which reports once on the way
+    (*holder)->setDevice(backend, *holder); // borrows the driver, which reports once on the way
     EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
         << "the engine died when setDevice() was over, not underneath the report that released it";
     EXPECT_EQ(holder->get(), nullptr);
@@ -14736,26 +14732,26 @@ TEST(RenderEngineTest, AThrowingSinkStillLeavesTheFrameAnswered)
     // frame path reported: the answer was never published, so every `waitForFrame(N)` for that frame sat out its
     // timeout - the one thing "a frame is always answered" exists to forbid. The count is taken first, so the report
     // survives the throw even though the host's observation of it does not.
-    auto backend = intrusive_ptr<ThrowingFrameBackend>(new ThrowingFrameBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<ThrowingFrameBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
     engine->setDiagnosticSink([](const RenderDiagnostic&) { throw std::runtime_error("a sink that throws"); });
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish(); // so the only report the sink sees is the frame's own failure
 
     // The frame still runs: the exception belongs to the sink, not to the frame.
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(engine->presentRecord().frame, engine->frameNumber()) << "the answer was published anyway";
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Failed) << "the engine half threw, so nothing was drawn";
     EXPECT_EQ(engine->frameResult().present, PresentOutcome::Failed);
@@ -14763,8 +14759,8 @@ TEST(RenderEngineTest, AThrowingSinkStillLeavesTheFrameAnswered)
     EXPECT_EQ(engine->diagnosticCount(), 1u) << "the report is counted before the sink is called, so the throw cannot hide it";
 
     // The threaded position answers the same way: the sink's throw never escapes the frame thread.
-    engine->setFrameThreading(FrameThreading::EngineThread);
-    ASSERT_TRUE(engine->frame().submitted());
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    ASSERT_TRUE(engine->frame(engine).submitted());
     const std::uint64_t number = engine->frameNumber();
     EXPECT_TRUE(engine->waitForFrame(number, std::chrono::milliseconds(5000))) << "the threaded frame is answered too";
     EXPECT_EQ(engine->presentRecord().frame, number);
@@ -14776,24 +14772,24 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
     // THE ENGINE THREAD IS A PLACE, NOT A DIFFERENT PICTURE (design 2.12). frame() builds the content half and hands
     // the engine half over, so it RETURNS BEFORE the frame is on screen - the outcome says so (Submitted), the picture
     // follows one frame later, and waitForFrame is the one explicit "is it there yet".
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish(); // the host's verb (see Scene::publish)
 
     // The reference: the inline path, which is what every other case in this file measures.
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     const std::uint64_t inline_frame = engine->frameNumber();
     ASSERT_EQ(inline_frame, 1U) << "a frame's id is its place in this engine's sequence";
     EXPECT_TRUE(engine->waitForFrame(inline_frame)) << "inline, every built frame is already answered";
@@ -14802,9 +14798,9 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
     ASSERT_EQ(inline_commands->size(), 1U);
 
     // Now the same frame with a thread behind it.
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     EXPECT_EQ(engine->frameThreading(), FrameThreading::EngineThread);
-    EXPECT_TRUE(engine->frame().submitted()) << "the caller does not wait for the device";
+    EXPECT_TRUE(engine->frame(engine).submitted()) << "the caller does not wait for the device";
     const std::uint64_t threaded_frame = engine->frameNumber();
     ASSERT_EQ(threaded_frame, 2U);
     EXPECT_TRUE(engine->waitForFrame(threaded_frame)) << "waitForFrame is how a host asks for it";
@@ -14835,7 +14831,7 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
         root->addChild(makeTriangleNode(Vec3d(0.5, 0.0, -3.0 - 0.1 * step), nullptr, u8"step"));
         ++added;
         (void)scene->publish(); // the content half publishes while the engine half answers the previous frame
-        EXPECT_TRUE(engine->frame().submitted());
+        EXPECT_TRUE(engine->frame(engine).submitted());
         EXPECT_TRUE(engine->waitForFrame()) << "frame " << engine->frameNumber();
         const auto& commands = engine->frameDescription().passes.at(0).draw->packets.at(0).commands;
         ASSERT_NE(commands, nullptr);
@@ -14843,8 +14839,8 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
     }
 
     // Back to inline: the next frame is answered before frame() returns, and the thread is joined.
-    engine->setFrameThreading(FrameThreading::Inline);
-    EXPECT_TRUE(engine->frame().ran());
+    engine->setFrameThreading(FrameThreading::Inline, engine);
+    EXPECT_TRUE(engine->frame(engine).ran());
     EXPECT_TRUE(engine->waitForFrame());
     EXPECT_EQ(backend->frames_executed, 11) << "every frame reached the device exactly once, whichever thread drove it";
 }
@@ -14915,29 +14911,29 @@ TEST(RenderEngineTest, AFrameThreadedEnginesPassCostIsWholeOnceTheFrameIsAnswere
     // expansion, and both land on the frame value - so the number a host reads is the ANSWERED frame's, whole, and a
     // frame that has only been handed over publishes nothing. The gate makes "the frame is in flight" a fact instead of
     // a race: the engine half stops inside executeFrame, which is after its expansion was measured.
-    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
     // Enough content that describing AND expanding it is measurable at all: a 0 would let the assertions below pass for
     // the wrong reason.
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     for (int index = 0; index < 2000; ++index) {
         root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr));
     }
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered();
 
     // NOTHING HAS BEEN ANSWERED: the table has no number to report for this pass, and says so rather than reporting
@@ -14955,7 +14951,7 @@ TEST(RenderEngineTest, AFrameThreadedEnginesPassCostIsWholeOnceTheFrameIsAnswere
     // THE NEXT FRAME IS IN FLIGHT AND NOT ANSWERED: it publishes nothing, so the table keeps saying what the answered
     // frame cost (a frame folded in as it is built would show a mixture of two frames here).
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered();
     const FrameTable in_flight = engine->frameTable();
     ASSERT_EQ(in_flight.passes.size(), 1u);
@@ -14963,7 +14959,7 @@ TEST(RenderEngineTest, AFrameThreadedEnginesPassCostIsWholeOnceTheFrameIsAnswere
 
     backend->release();
     ASSERT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000)));
-    engine->setFrameThreading(FrameThreading::Inline);
+    engine->setFrameThreading(FrameThreading::Inline, engine);
 }
 
 TEST(RenderEngineTest, PreparingAFrameDoesNotRewriteTheLastFramesNumbers)
@@ -14971,32 +14967,32 @@ TEST(RenderEngineTest, PreparingAFrameDoesNotRewriteTheLastFramesNumbers)
     // A PREPARE IS NOT A FRAME (see RenderEngine::prepare): it compiles the value the next frame() would build so a host
     // can gate a load on it, and it measures that rehearsal - but the numbers a host reads describe a frame that RAN, so
     // the last answered frame's cost must survive it untouched.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     for (int index = 0; index < 2000; ++index) {
         root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr));
     }
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
-    ASSERT_TRUE(engine->frame().submitted());
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    ASSERT_TRUE(engine->frame(engine).submitted());
     ASSERT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000)));
     const FrameTable answered = engine->frameTable();
     ASSERT_EQ(answered.passes.size(), 1u);
     ASSERT_GT(answered.passes[0].record_micros, 0u);
 
-    const PrepareReport warmed = engine->prepare();
+    const PrepareReport warmed = engine->prepare(engine);
     // The outcome is the BACKEND's answer (a test double keeps nothing compiled, so it says Unsupported); what this case
     // is about is that the call ran and changed nothing a host reads as a frame's cost.
     EXPECT_NE(warmed.outcome, PrepareReport::Outcome::NotReady) << "the engine is ready, so the rehearsal ran";
@@ -15004,7 +15000,7 @@ TEST(RenderEngineTest, PreparingAFrameDoesNotRewriteTheLastFramesNumbers)
     const FrameTable afterwards = engine->frameTable();
     ASSERT_EQ(afterwards.passes.size(), 1u);
     EXPECT_EQ(afterwards.passes[0].record_micros, answered.passes[0].record_micros) << "the table reports frames that ran, not the one a prepare rehearsed";
-    engine->setFrameThreading(FrameThreading::Inline);
+    engine->setFrameThreading(FrameThreading::Inline, engine);
 }
 
 TEST(RenderEngineTest, APassAnswersItsOwnCostNotTheOneThatLeftItsSlot)
@@ -15012,18 +15008,18 @@ TEST(RenderEngineTest, APassAnswersItsOwnCostNotTheOneThatLeftItsSlot)
     // THE COST IS JOINED BY PASS IDENTITY (ADR-2026-11-26-a-pass-cost-belongs-to-the-frame): the answered frame's numbers
     // name the passes they were measured for. A pass that did not run in that frame therefore answers 0 even when it now
     // occupies the slot the measured pass used to occupy - a positional join would hand it a neighbour's number.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     for (int index = 0; index < 2000; ++index) {
         root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr));
     }
     (void)scene->publish();
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     // One pass that runs and costs something measurable, one that is registered but disabled - so the frame measured a
@@ -15036,10 +15032,10 @@ TEST(RenderEngineTest, APassAnswersItsOwnCostNotTheOneThatLeftItsSlot)
     idle_desc.name    = u8"idle";
     idle_desc.camera  = camera;
     idle_desc.enabled = false;
-    (void)vn::test::applyPassForTest(*engine, busy_desc, 0);
-    (void)vn::test::applyPassForTest(*engine, idle_desc, 10);
+    (void)vn::test::applyPassForTest(engine, busy_desc, 0);
+    (void)vn::test::applyPassForTest(engine, idle_desc, 10);
 
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     const FrameTable measured = engine->frameTable();
     ASSERT_EQ(measured.passes.size(), 2u);
     ASSERT_EQ(measured.passes[0].name, u8"busy");
@@ -15049,7 +15045,7 @@ TEST(RenderEngineTest, APassAnswersItsOwnCostNotTheOneThatLeftItsSlot)
     // THE MEASURED PASS LEAVES: "idle" is the only row left, in the position "busy" held when it was measured.
     Plan only_idle;
     only_idle.passes.push_back(idle_desc);
-    ASSERT_TRUE(engine->applyPlan(only_idle).applied());
+    ASSERT_TRUE(engine->applyPlan(only_idle, engine).applied());
 
     const FrameTable after = engine->frameTable();
     ASSERT_EQ(after.passes.size(), 1u);
@@ -15062,49 +15058,49 @@ TEST(RenderEngineTest, ASessionsShapeIsEditedBetweenFramesNotDuringOne)
     // A SESSION'S SHAPE BELONGS TO NO FRAME (design 2.12): the pass list, the resources table and the backend's retained
     // state are what the engine thread walks while it records, so a change that lands during a frame is refused - once
     // per episode, with a diagnostic that names the call - instead of editing a list something is already reading.
-    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    ASSERT_NE(vn::test::applyPassForTest(*engine, std::move(pass_desc), 0), nullptr);
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(pass_desc), 0), nullptr);
     const std::size_t passes_before = engine->passCount();
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered(); // the engine thread is now INSIDE the frame
 
     const std::size_t diagnostics_before = engine->diagnosticCount();
     PassDesc          extra_desc;
     extra_desc.camera = camera;
-    EXPECT_EQ(vn::test::applyPassForTest(*engine, extra_desc, 1), nullptr) << "refused while a frame is being recorded";
-    vn::test::clearPassesForTest(*engine);
+    EXPECT_EQ(vn::test::applyPassForTest(engine, extra_desc, 1), nullptr) << "refused while a frame is being recorded";
+    vn::test::clearPassesForTest(engine);
     EXPECT_EQ(engine->passCount(), passes_before) << "and the session keeps the shape the frame is drawing";
     EXPECT_EQ(engine->diagnosticCount(), diagnostics_before + 1U)
         << "one report for the episode, not one per call: the host hears it once";
 
-    EXPECT_EQ(vn::test::applyPassForTest(*engine, extra_desc, 1), nullptr) << "still refused";
+    EXPECT_EQ(vn::test::applyPassForTest(engine, extra_desc, 1), nullptr) << "still refused";
     EXPECT_EQ(engine->diagnosticCount(), diagnostics_before + 1U) << "and still one report";
 
     backend->release();
     EXPECT_TRUE(engine->waitForFrame());
-    const auto extra = vn::test::applyPassForTest(*engine, std::move(extra_desc), 1);
+    const auto extra = vn::test::applyPassForTest(engine, std::move(extra_desc), 1);
     ASSERT_NE(extra, nullptr) << "between frames the same call is nothing special";
     EXPECT_EQ(engine->passCount(), passes_before + 1U);
     EXPECT_EQ(engine->diagnosticCount(), diagnostics_before + 1U) << "an accepted change says nothing at all";
 
-    engine->setFrameThreading(FrameThreading::Inline);
-    vn::test::removePassForTest(*engine, extra.get());
-    engine->shutdown();
+    engine->setFrameThreading(FrameThreading::Inline, engine);
+    vn::test::removePassForTest(engine, extra.get());
+    engine->shutdown(engine);
 }
 
 TEST(RenderEngineTest, SwappingTheDeviceWaitsForTheFrameInFlight)
@@ -15113,31 +15109,31 @@ TEST(RenderEngineTest, SwappingTheDeviceWaitsForTheFrameInFlight)
     // be inside `session_->executeFrame`. Every other session change already obeys the rule (`applyPlan` refuses while
     // busy, `setFrameThreading` refuses while the interval is held, `shutdown` waits for the pump); this pins the one
     // lifecycle swap that returns the object a frame is running through.
-    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    ASSERT_NE(vn::test::applyPassForTest(*engine, std::move(pass_desc), 0), nullptr);
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(pass_desc), 0), nullptr);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered(); // the engine thread is INSIDE the frame, running through the driver this swap gives back
 
-    auto              later    = intrusive_ptr<MockBackend>(new MockBackend());
+    auto              later    = vn::make_shared<MockBackend>();
     std::atomic<bool> returned{ false };
     std::thread       swapper([&engine, &later, &returned]() {
-        engine->setDevice(later);
+        engine->setDevice(later, engine);
         returned.store(true);
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -15157,25 +15153,25 @@ TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)
     // flight instead of being refused. Two facts come out of it - the HUD keeps up with the window, and the log has no
     // refusal in it, because a resize is not a mistake. (Found by a demo run that resized while a frame was being
     // recorded: the surface went Pending at shutdown and the layout step was refused.)
-    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto view = intrusive_ptr<SceneView>(new SceneView());
-    view->setEngine(engine.get());
+    auto view = vn::make_shared<SceneView>();
+    view->setEngine(engine);
     BuiltinPipelineDesc request;
     request.camera              = view->camera();
     request.content             = view->scene();
     request.gizmo.source_camera = view->camera(); // the overlay whose box the resize re-lays out
-    intrusive_ptr<PassChain> pipeline = BuiltinPipeline::build(engine.get(), request, view.get());
+    sptr<PassChain> pipeline = BuiltinPipeline::build(engine, request, view.get());
     ASSERT_NE(pipeline, nullptr);
     view->setChain(pipeline);
     view->resize(320, 240, 1.0); // the first layout: nothing is in flight, so nothing to wait for
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered(); // the engine thread is inside a frame from here on
 
     const std::size_t diagnostics_before = engine->diagnosticCount();
@@ -15192,8 +15188,8 @@ TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)
     EXPECT_GE(waited, 40) << "the step waited for the frame it would have changed (the gate held it for 60 ms)";
 
     ASSERT_TRUE(engine->waitForFrame());
-    engine->setFrameThreading(FrameThreading::Inline);
-    engine->shutdown();
+    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->shutdown(engine);
 }
 
 TEST(RenderEngineTest, AMaterialEditLandsOnTheNextFrameEvenWhileTheEngineThreadRecords){
@@ -15202,23 +15198,23 @@ TEST(RenderEngineTest, AMaterialEditLandsOnTheNextFrameEvenWhileTheEngineThreadR
     // with (a mid-frame edit must not be half-drawn), and the next frame draws the new ones (an edit is never lost).
     // Both are read on the caller's thread AFTER the frame is answered, so the assertions share nothing with the engine
     // thread; what an edit crossing a recording thread would actually break is what scripts/tsan_check.sh watches.
-    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto material = intrusive_ptr<Material>(new Material());
+    auto material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), material, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    ASSERT_NE(vn::test::applyPassForTest(*engine, std::move(pass_desc), 0), nullptr);
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(pass_desc), 0), nullptr);
     (void)scene->publish(); // the host's verb (see Scene::publish)
 
     // The values the last answered frame drew, read through the command (which is what a backend reads).
@@ -15231,13 +15227,13 @@ TEST(RenderEngineTest, AMaterialEditLandsOnTheNextFrameEvenWhileTheEngineThreadR
         return values != nullptr ? values->values().base_color.r : -1.0F;
     };
 
-    ASSERT_TRUE(engine->frame().ran());
+    ASSERT_TRUE(engine->frame(engine).ran());
     ASSERT_TRUE(engine->waitForFrame());
     ASSERT_FLOAT_EQ(red_of(), 1.0F) << "the frame draws the values the material holds";
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered(); // the engine thread is now recording a frame
 
     material->setBaseColor(Colorf(0.0F, 1.0F, 0.0F, 1.0F)); // edited on the content thread, mid-frame
@@ -15248,12 +15244,12 @@ TEST(RenderEngineTest, AMaterialEditLandsOnTheNextFrameEvenWhileTheEngineThreadR
     ASSERT_TRUE(engine->waitForFrame());
     EXPECT_FLOAT_EQ(red_of(), 1.0F) << "the frame that was in flight keeps the values it was published with";
 
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     ASSERT_TRUE(engine->waitForFrame());
     EXPECT_FLOAT_EQ(red_of(), 0.0F) << "and the next frame draws the edit: nothing is lost across the thread";
 
-    engine->setFrameThreading(FrameThreading::Inline);
-    engine->shutdown();
+    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->shutdown(engine);
 }
 
 TEST(RenderEngineTest, OneCameraCullsWithItsOwnShapeInEveryRectangle)
@@ -15262,15 +15258,15 @@ TEST(RenderEngineTest, OneCameraCullsWithItsOwnShapeInEveryRectangle)
     // picture (see Camera), ONE shape. The rectangles differ, so one of the two pictures is drawn in a shape its
     // camera does not have (a stretched picture - reported, see the engine's mismatch diagnostic); what neither
     // rectangle buys is a different frustum or a walk of its own: the culling and the walk follow the CAMERA.
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(7, 0, -3), nullptr, u8"off-to-the-side"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera); // eye (0,0,5), vertical fov 60, shape 1.0: about +-4.6 wide at that distance
 
     PassDesc wide_desc;
@@ -15281,14 +15277,14 @@ TEST(RenderEngineTest, OneCameraCullsWithItsOwnShapeInEveryRectangle)
     square_desc.camera   = camera;
     square_desc.content  = scene;
     square_desc.viewport = Viewport{ 0, 0, 600, 600 }; // shape 1.0
-    (void)vn::test::applyPassForTest(*engine, std::move(wide_desc), 0);
-    (void)vn::test::applyPassForTest(*engine, std::move(square_desc), 1);
+    (void)vn::test::applyPassForTest(engine, std::move(wide_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(square_desc), 1);
     (void)scene->publish(); // the host's verb (see Scene::publish)
 
     const auto        walks_before  = engine->contentCollectCount();
     const auto        reuses_before = engine->contentCollectReuseCount();
     const std::size_t calls_before  = backend->draw_item_counts.size();
-    engine->frame();
+    engine->frame(engine);
 
     // The wide rectangle does not widen the frustum: both passes cull with the camera's own (square) shape, which
     // puts the object off to the side of both.
@@ -15303,7 +15299,7 @@ TEST(RenderEngineTest, OneCameraCullsWithItsOwnShapeInEveryRectangle)
     // Giving the camera a wider shape gives BOTH rectangles the wider view - and the new shape its own walk.
     camera->setAspect(8.0 / 3.0);
     const std::size_t walks_before_wide = engine->contentCollectCount();
-    engine->frame();
+    engine->frame(engine);
 
     ASSERT_EQ(backend->draw_item_counts.size() - calls_before, 4u);
     EXPECT_EQ(backend->draw_item_counts[calls_before + 2], 1u) << "the wide shape holds the off-centre object";
@@ -15324,21 +15320,21 @@ TEST(RenderEngineTest, OneCameraCullsWithItsOwnShapeInEveryRectangle)
  */
 TEST(RenderEngineTest, AFrameAnswersOneStateSoEveryPassSeesTheSamePublication)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     auto node  = makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"mover");
     root->addChild(node);
 
     // TWO VIEWS, so the two passes cannot share one collected list: a shared list would hide the question.
-    auto camera_a = intrusive_ptr<Camera>(new Camera());
+    auto camera_a = vn::make_shared<Camera>();
     camera_a->lookAt(Vec3d(0, 0, 9), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
     camera_a->setPerspective(60.0, 0.1, 1000.0);
-    auto camera_b = intrusive_ptr<Camera>(new Camera());
+    auto camera_b = vn::make_shared<Camera>();
     camera_b->lookAt(Vec3d(4, 0, 9), Vec3d(4, 0, 0), Vec3d(0, 1, 0));
     camera_b->setPerspective(60.0, 0.1, 1000.0);
 
@@ -15346,20 +15342,20 @@ TEST(RenderEngineTest, AFrameAnswersOneStateSoEveryPassSeesTheSamePublication)
     first.name    = u8"first";
     first.camera  = camera_a;
     first.content = scene;
-    ASSERT_NE(vn::test::applyPassForTest(*engine, first), nullptr);
+    ASSERT_NE(vn::test::applyPassForTest(engine, first), nullptr);
 
     PassDesc second;
     second.name    = u8"second";
     second.camera  = camera_b;
     second.content = scene;
-    ASSERT_NE(vn::test::applyPassForTest(*engine, second), nullptr);
+    ASSERT_NE(vn::test::applyPassForTest(engine, second), nullptr);
 
     // The write and its publication land BEFORE the frame is built: both passes must draw it (the frame takes the
     // publication that stood when it was built - see Scene::publish).
     node->setMatrix(vn::math::translate(Vec3d(1.5, 0, -3)));
     (void)scene->publish();
 
-    engine->frame();
+    engine->frame(engine);
 
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 2u);
@@ -15385,24 +15381,24 @@ TEST(RenderEngineTest, AFrameAnswersOneStateSoEveryPassSeesTheSamePublication)
  */
 TEST(RenderEngineTest, AFrameIsRebuiltFromThePublicationThatStood)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     (void)scene->publish();
     PassDesc desc;
     desc.name    = u8"hud";
     desc.camera  = camera;
     desc.content = scene;
-    ASSERT_NE(vn::test::applyPassForTest(*engine, desc), nullptr);
+    ASSERT_NE(vn::test::applyPassForTest(engine, desc), nullptr);
 
-    engine->frame();
+    engine->frame(engine);
     const FrameDescription& first = engine->frameDescription();
     ASSERT_EQ(first.passes.size(), 1u);
     ASSERT_TRUE(first.passes[0].draw.has_value());
@@ -15412,7 +15408,7 @@ TEST(RenderEngineTest, AFrameIsRebuiltFromThePublicationThatStood)
     // The content changes between frames and the host publishes it: the next frame draws what stands now.
     root->addChild(makeTriangleNode(Vec3d(0, 0, -6), nullptr, u8"readout"));
     (void)scene->publish();
-    engine->frame();
+    engine->frame(engine);
     ASSERT_TRUE(engine->frameDescription().passes[0].draw.has_value());
     EXPECT_EQ(engine->frameDescription().passes[0].draw->packets[0].commands->size(), 2u)
         << "the value is rebuilt per frame, never edited in place";
@@ -15429,19 +15425,19 @@ TEST(RenderEngineTest, AFrameIsRebuiltFromThePublicationThatStood)
  */
 TEST(RenderEngineTest, TheFrameValueIsEveryPassAndEveryDrawTheFrameRan)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
     scene->addLight(Light::createAmbient());
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     // ① a scene pass into an off-screen target, with a sub-viewport and a program override.
-    auto target = RenderTargetPtr(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setSize(320, 180);
     auto override_program = vn::graphics::forwardProgram();
     PassDesc first_desc;
@@ -15475,13 +15471,13 @@ TEST(RenderEngineTest, TheFrameValueIsEveryPassAndEveryDrawTheFrameRan)
     fifth_desc.content = scene;
     fifth_desc.enabled = false;
 
-    (void)vn::test::applyPassForTest(*engine, std::move(first_desc), 0);
-    (void)vn::test::applyPassForTest(*engine, std::move(second_desc), 1);
-    (void)vn::test::applyPassForTest(*engine, std::move(third_desc), 2);
-    (void)vn::test::applyPassForTest(*engine, std::move(fourth_desc), 3);
-    (void)vn::test::applyPassForTest(*engine, std::move(fifth_desc), 4);
+    (void)vn::test::applyPassForTest(engine, std::move(first_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(second_desc), 1);
+    (void)vn::test::applyPassForTest(engine, std::move(third_desc), 2);
+    (void)vn::test::applyPassForTest(engine, std::move(fourth_desc), 3);
+    (void)vn::test::applyPassForTest(engine, std::move(fifth_desc), 4);
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
 
     const FrameDescription& value = engine->frameDescription();
     ASSERT_EQ(value.passes.size(), 4u) << "the four enabled passes; the disabled one does not run";
@@ -15561,25 +15557,25 @@ TEST(RenderEngineTest, TheEngineRunsTheFrameValueAndDescribesEachPassOnce)
     // walks that value - so "described once, run once" is visible as one entry per pass per frame, not as a call
     // counter on the node (a plan identifies a pass by name and the engine builds the node; a custom describe() is not
     // a shape the plan expresses - see PassDesc).
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.name    = u8"counted";
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(engine->frameDescription().passes.size(), 1u) << "one entry for the one pass";
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(engine->frameDescription().passes.size(), 1u) << "and one again: the value is rebuilt, not appended to";
 
     EXPECT_EQ(backend->frames_executed, 2) << "one frame per call: the engine announces the value, and no pass is executed a second time";
@@ -15603,26 +15599,26 @@ TEST(RenderEngineTest, TheEngineRunsTheFrameValueAndDescribesEachPassOnce)
 TEST(RenderEngineTest, ACameraWhoseShapeIsNotThePassRectangleIsReportedOnce)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera); // shape 1.0
     PassDesc pass_desc;
     pass_desc.name    = u8"window";
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    const auto pass   = vn::test::applyPassForTest(*engine, pass_desc, 0);
-    auto area = engine->createArea();
+    const auto pass   = vn::test::applyPassForTest(engine, pass_desc, 0);
+    auto area = engine->createArea(engine);
     area->resize(800, 600); // the window pass' rectangle: shape 4:3
 
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::PassProtocolViolation);
     EXPECT_TRUE(received[0].code.std_u8str_view() == u8"engine.compile.picture_shape_mismatch")
@@ -15634,28 +15630,28 @@ TEST(RenderEngineTest, ACameraWhoseShapeIsNotThePassRectangleIsReportedOnce)
 
     // The same mismatch: said once, not once per frame - even when a resize moves the rectangle, which is the same
     // mistake in a new size, not a new mistake.
-    engine->frame();
+    engine->frame(engine);
     area->resize(1600, 1200);
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(received.size(), 1u);
 
     // The camera is given the rectangle's shape: there is nothing left to report, and the episode ends here.
     camera->setAspect(1600.0 / 1200.0);
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(received.size(), 1u);
 
     // Wrong again: a mismatch that was fixed and came back is a NEW episode, not one the engine remembers forever.
     camera->setAspect(1.0);
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(received.size(), 2u) << "a mismatch that was fixed and came back is reported again";
 
     // The pass is taken out of the frame, and comes back with the same mistake: a new episode, since the report is
     // about a pass IN a frame (there was no picture being stretched while it was gone).
-    vn::test::removePassForTest(*engine, pass.get());
-    engine->frame();
+    vn::test::removePassForTest(engine, pass.get());
+    engine->frame(engine);
     EXPECT_EQ(received.size(), 2u) << "a pass that is not in the frame draws no picture to stretch";
-    (void)vn::test::applyPassForTest(*engine, pass_desc, 0);
-    engine->frame();
+    (void)vn::test::applyPassForTest(engine, pass_desc, 0);
+    engine->frame(engine);
     EXPECT_EQ(received.size(), 3u) << "and the same pass back in the frame is a new episode";
 }
 
@@ -15671,15 +15667,15 @@ TEST(RenderEngineTest, ACameraWhoseShapeIsNotThePassRectangleIsReportedOnce)
 TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasured)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     // A corner preview: a sub-rectangle of the window, projected for its own shape - which is what it is given.
@@ -15688,12 +15684,12 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     preview_desc.camera   = camera;
     preview_desc.content  = scene;
     preview_desc.viewport = Viewport{ 600, 0, 400, 400 }; // shape 1.0, the camera's own
-    (void)vn::test::applyPassForTest(*engine, std::move(preview_desc), 0);
-    auto area = engine->createArea();
+    (void)vn::test::applyPassForTest(engine, std::move(preview_desc), 0);
+    auto area = engine->createArea(engine);
     area->resize(800, 600); // the SURFACE is 4:3, the pass draws into a square
 
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(received.size(), 0u) << "the camera is shaped for the box it draws into, not for the surface";
 
     // The same camera in the full window (4:3, its own picture 1:1): that IS a stretched picture.
@@ -15701,8 +15697,8 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     full_desc.name    = u8"full";
     full_desc.camera  = camera;
     full_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(full_desc), 1);
-    engine->frame();
+    (void)vn::test::applyPassForTest(engine, std::move(full_desc), 1);
+    engine->frame(engine);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_NE(received[0].message.find(u8"full"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"800x600"), vn::String::npos) << "the whole surface, no viewport named";
@@ -15710,7 +15706,7 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     // A FullscreenPass composites with a full-screen program: its camera states the view the shading is computed in,
     // and the rectangle it lands in cannot stretch what a clip-space triangle draws. Its input resolves, so it
     // really is a drawing pass in this frame - and it draws into the whole (4:3) window with a 1:1 camera.
-    auto source = RenderTargetPtr(new RenderTarget());
+    auto source = vn::make_shared<RenderTarget>();
     source->setSize(400, 400);
     PassDesc producer_desc;
     producer_desc.name        = u8"gbuffer";
@@ -15718,7 +15714,7 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     producer_desc.content     = scene;
     producer_desc.target      = Target::explicitTarget(source);
     producer_desc.output      = Output::nameOnly(u8"GBuffer");
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), 2);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), 2);
 
     PassDesc screen_desc;
     screen_desc.name        = u8"copy";
@@ -15727,9 +15723,9 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     screen_desc.content     = scene;
     screen_desc.program     = vn::graphics::fullscreenCopyProgram();
     screen_desc.inputs      = { ImageInput::byName(u8"GBuffer") };
-    (void)vn::test::applyPassForTest(*engine, std::move(screen_desc), 3);
+    (void)vn::test::applyPassForTest(engine, std::move(screen_desc), 3);
 
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(backend->program_draws, 1) << "the full-screen pass drew (its input resolved)";
     EXPECT_EQ(received.size(), 1u) << "a full-screen pass is not measured against its rectangle";
 }
@@ -15747,13 +15743,13 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
 TEST(RenderEngineTest, UnresolvedDeclaredInputIsReportedOnceAndRearmed)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     // A consumer of "GBuffer", and a producer of that name that does not RUN this frame. The plan is valid (the name
@@ -15769,13 +15765,13 @@ TEST(RenderEngineTest, UnresolvedDeclaredInputIsReportedOnceAndRearmed)
     PassDesc producer_desc;
     producer_desc.name        = u8"gbuffer";
     producer_desc.camera      = camera;
-    producer_desc.target      = Target::explicitTarget(RenderTargetPtr(new RenderTarget()));
+    producer_desc.target      = Target::explicitTarget(vn::make_shared<RenderTarget>());
     producer_desc.output      = Output::nameOnly(u8"GBuffer");
     producer_desc.enabled     = false;
-    const auto producer       = vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
-    (void)vn::test::applyPassForTest(*engine, std::move(consumer_desc), 0);
+    const auto producer       = vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
+    (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 0);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -15783,19 +15779,19 @@ TEST(RenderEngineTest, UnresolvedDeclaredInputIsReportedOnceAndRearmed)
     EXPECT_NE(received[0].message.find(u8"light"), vn::String::npos);
 
     // Still missing: reported once, not once per frame.
-    engine->frame();
-    engine->frame();
+    engine->frame(engine);
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(received.size(), 1u);
 
     // The producer runs: the input resolves, nothing more to say.
-    vn::test::updatePassForTest(*engine, producer, [](PassDesc& stated) { stated.enabled = true; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, producer, [](PassDesc& stated) { stated.enabled = true; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // The producer stops again: the same problem, so it is reported again.
-    vn::test::updatePassForTest(*engine, producer, [](PassDesc& stated) { stated.enabled = false; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, producer, [](PassDesc& stated) { stated.enabled = false; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -15811,13 +15807,13 @@ TEST(RenderEngineTest, UnresolvedDeclaredInputIsReportedOnceAndRearmed)
 TEST(RenderEngineTest, TwoProducersUnderOneOutputNameAreReportedOnce)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     const auto make_producer = [&camera](const vn::String& name, RenderTargetPtr target) {
@@ -15828,29 +15824,29 @@ TEST(RenderEngineTest, TwoProducersUnderOneOutputNameAreReportedOnce)
         desc.output      = Output::nameOnly(u8"shared");
         return desc;
     };
-    const auto first       = vn::test::applyPassForTest(*engine, make_producer(u8"first", RenderTargetPtr(new RenderTarget())), -2);
-    const PassDesc second_desc = make_producer(u8"second", RenderTargetPtr(new RenderTarget()));
-    const auto second      = vn::test::applyPassForTest(*engine, second_desc, -1);
+    const auto first       = vn::test::applyPassForTest(engine, make_producer(u8"first", vn::make_shared<RenderTarget>()), -2);
+    const PassDesc second_desc = make_producer(u8"second", vn::make_shared<RenderTarget>());
+    const auto second      = vn::test::applyPassForTest(engine, second_desc, -1);
     (void)first;
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
     EXPECT_NE(received[0].message.find(u8"shared"), vn::String::npos);
 
     // The same collision next frame is the SAME episode: not one message per frame.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // One producer leaves: the name is wired again, so the report re-arms...
-    vn::test::removePassForTest(*engine, second.get());
-    engine->frame();
+    vn::test::removePassForTest(engine, second.get());
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // ...and the collision coming back is reported again.
-    (void)vn::test::applyPassForTest(*engine, second_desc, -1);
-    engine->frame();
+    (void)vn::test::applyPassForTest(engine, second_desc, -1);
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -15867,22 +15863,22 @@ TEST(RenderEngineTest, TwoProducersUnderOneOutputNameAreReportedOnce)
 TEST(RenderEngineTest, PublishingANameWithoutARenderTargetIsReported)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     PassDesc presenter_desc;
     presenter_desc.name        = u8"presenter";
     presenter_desc.camera      = camera;
     presenter_desc.output      = Output::nameOnly(u8"SceneColor"); // renders into the window: nothing to publish
-    const auto presenter       = vn::test::applyPassForTest(*engine, std::move(presenter_desc), 0);
+    const auto presenter       = vn::test::applyPassForTest(engine, std::move(presenter_desc), 0);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -15890,16 +15886,16 @@ TEST(RenderEngineTest, PublishingANameWithoutARenderTargetIsReported)
     EXPECT_NE(received[0].message.find(u8"SceneColor"), vn::String::npos);
 
     // The same problem next frame is the same episode: one message, not one per frame.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // Giving the pass a target makes the publication possible, which ends the episode...
-    vn::test::updatePassForTest(*engine, presenter, [](PassDesc& stated) { stated.target = Target::explicitTarget(RenderTargetPtr(new RenderTarget())); });
-    engine->frame();
+    vn::test::updatePassForTest(engine, presenter, [](PassDesc& stated) { stated.target = Target::explicitTarget(vn::make_shared<RenderTarget>()); });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     // ...so taking it away again is a NEW episode, reported again.
-    vn::test::updatePassForTest(*engine, presenter, [](PassDesc& stated) { stated.target = Target{}; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, presenter, [](PassDesc& stated) { stated.target = Target{}; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -15917,52 +15913,52 @@ TEST(RenderEngineTest, PublishingANameWithoutARenderTargetIsReported)
  */
 TEST(RenderEngineTest, ADeclarationChangeLandsInTheFrameThatFollowsIt)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     PassDesc main_desc;
     main_desc.camera = camera;
-    const auto main_pass = vn::test::applyPassForTest(*engine, main_desc, 0);
+    const auto main_pass = vn::test::applyPassForTest(engine, main_desc, 0);
 
     // A steady frame stream says nothing, and stays that way when a declaration moves LEGALLY: the frame
     // simply uses the new declaration.
-    engine->frame();
-    engine->frame();
+    engine->frame(engine);
+    engine->frame(engine);
     const std::size_t quiet        = engine->diagnosticCount();
-    auto              first_target = RenderTargetPtr(new RenderTarget());
-    vn::test::updatePassForTest(*engine, main_pass, [&first_target](PassDesc& stated) { stated.target = Target::explicitTarget(first_target); });
-    engine->frame();
+    auto              first_target = vn::make_shared<RenderTarget>();
+    vn::test::updatePassForTest(engine, main_pass, [&first_target](PassDesc& stated) { stated.target = Target::explicitTarget(first_target); });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), quiet) << "a pass drawing into a target is not a problem to report";
 
     // A declaration that becomes WRONG in place is reported by the frame that sees it - no setter had to tell
     // the engine it moved - and it stays ONE episode while it lasts.
-    vn::test::updatePassForTest(*engine, main_pass, [](PassDesc& stated) { stated.output = Output::nameOnly(u8"SceneColor"); });
-    engine->frame();
+    vn::test::updatePassForTest(engine, main_pass, [](PassDesc& stated) { stated.output = Output::nameOnly(u8"SceneColor"); });
+    engine->frame(engine);
     const std::size_t problems_before = engine->diagnosticCount();
-    vn::test::updatePassForTest(*engine, main_pass, [](PassDesc& stated) { stated.target = Target{}; }); // publishes an output name while rendering into the window
-    engine->frame();
+    vn::test::updatePassForTest(engine, main_pass, [](PassDesc& stated) { stated.target = Target{}; }); // publishes an output name while rendering into the window
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), problems_before + 1u) << "promising an output while rendering into the window is reported by the next frame";
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), problems_before + 1u) << "still one episode, not one per frame";
 
     // Fixed, then broken again: that is a NEW episode (the compile forgot the problem when it went away).
-    vn::test::updatePassForTest(*engine, main_pass, [&first_target](PassDesc& stated) { stated.target = Target::explicitTarget(first_target); });
-    engine->frame();
-    vn::test::updatePassForTest(*engine, main_pass, [](PassDesc& stated) { stated.target = Target{}; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, main_pass, [&first_target](PassDesc& stated) { stated.target = Target::explicitTarget(first_target); });
+    engine->frame(engine);
+    vn::test::updatePassForTest(engine, main_pass, [](PassDesc& stated) { stated.target = Target{}; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), problems_before + 2u) << "a wire that breaks again is reported again";
 
     // The host's bindings are declarations the compile reads as well, and publish()/unpublish() have no pass to
     // state a revision through: what a frame resolves through a name is decided by the compile, so withdrawing
     // a binding is felt by the next frame with nothing to mark.
-    auto host_target = RenderTargetPtr(new RenderTarget());
-    engine->publish(u8"Host", host_target);
-    engine->frame();
+    auto host_target = vn::make_shared<RenderTarget>();
+    engine->publish(u8"Host", host_target, engine);
+    engine->frame(engine);
     EXPECT_EQ(engine->resolve(u8"Host"), host_target.get()) << "the compile reads the binding every frame";
     engine->unpublish(u8"Host");
     EXPECT_EQ(engine->resolve(u8"Host"), nullptr) << "and stops answering it as soon as the host withdraws it";
@@ -15977,15 +15973,15 @@ TEST(RenderEngineTest, ADeclarationChangeLandsInTheFrameThatFollowsIt)
  */
 TEST(RenderEngineTest, APassCanBeDeclaredAsAValueAndRunsLikeAnyOther)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto scene  = intrusive_ptr<Scene>(new Scene());
-    auto target = RenderTargetPtr(new RenderTarget());
+    auto scene  = vn::make_shared<Scene>();
+    auto target = vn::make_shared<RenderTarget>();
 
     PassDesc desc;
     desc.name          = u8"declared_pass";
@@ -15996,9 +15992,9 @@ TEST(RenderEngineTest, APassCanBeDeclaredAsAValueAndRunsLikeAnyOther)
     desc.target        = vn::graphics::Target::explicitTarget(target);
     desc.output        = Output::nameOnly(u8"SceneColor");
     desc.attachments   = AttachmentPolicy{};
-    vn::test::registerPassForTest(*engine, desc);
+    vn::test::registerPassForTest(engine, desc);
 
-    engine->frame();
+    engine->frame(engine);
 
     const FrameTable plan = engine->frameTable();
     ASSERT_EQ(plan.passes.size(), 1u);
@@ -16015,8 +16011,8 @@ TEST(RenderEngineTest, APassCanBeDeclaredAsAValueAndRunsLikeAnyOther)
     disabled.camera  = camera;
     disabled.content = scene;
     disabled.enabled = false;
-    vn::test::registerPassForTest(*engine, disabled);
-    engine->frame();
+    vn::test::registerPassForTest(engine, disabled);
+    engine->frame(engine);
     const FrameTable with_disabled = engine->frameTable();
     ASSERT_EQ(with_disabled.passes.size(), 2u);
     EXPECT_FALSE(with_disabled.passes[1].enabled);
@@ -16033,15 +16029,15 @@ TEST(RenderEngineTest, APassCanBeDeclaredAsAValueAndRunsLikeAnyOther)
  */
 TEST(RenderEngineTest, AFullscreenPassCanBeDeclaredAsAValueToo)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto scene  = intrusive_ptr<Scene>(new Scene());
-    auto source = RenderTargetPtr(new RenderTarget());
+    auto scene  = vn::make_shared<Scene>();
+    auto source = vn::make_shared<RenderTarget>();
 
     // The producer: an ordinary scene pass that publishes what the full-screen pass samples.
     PassDesc producer;
@@ -16051,7 +16047,7 @@ TEST(RenderEngineTest, AFullscreenPassCanBeDeclaredAsAValueToo)
     producer.content     = scene;
     producer.target      = vn::graphics::Target::explicitTarget(source);
     producer.output      = Output::nameOnly(u8"SceneColor");
-    vn::test::registerPassForTest(*engine, producer);
+    vn::test::registerPassForTest(engine, producer);
 
     // The consumer: a full-screen pass that samples the published name through a program.
     PassDesc compose;
@@ -16061,9 +16057,9 @@ TEST(RenderEngineTest, AFullscreenPassCanBeDeclaredAsAValueToo)
     compose.camera      = camera;
     compose.program     = fullscreenCopyProgram();
     compose.inputs      = { ImageInput::byName(vn::String(u8"SceneColor")) };
-    vn::test::registerPassForTest(*engine, compose);
+    vn::test::registerPassForTest(engine, compose);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(backend->program_draws, 1u) << "the declared full-screen pass drew through its program";
     EXPECT_EQ(backend->last_program_source, source.get()) << "with the target the compile resolved for it";
     EXPECT_TRUE(backend->last_program_camera.view.isEqual(camera->viewMatrix(), 1e-12));
@@ -16086,8 +16082,8 @@ TEST(RenderEngineTest, AFullscreenPassCanBeDeclaredAsAValueToo)
  */
 TEST(RenderEngineTest, ADeclaredPassClearsTheWayItsKindDoesUntilItSaysOtherwise)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto engine = vn::make_shared<RenderEngine>();
+    auto camera = vn::make_shared<Camera>();
 
     // Silently declared full-screen pass: it keeps the kind's "never clears" and the kind's depth policy.
     PassDesc copy;
@@ -16095,7 +16091,7 @@ TEST(RenderEngineTest, ADeclaredPassClearsTheWayItsKindDoesUntilItSaysOtherwise)
     copy.kind            = DrawKind::Fullscreen;
     copy.camera          = camera;
     copy.program         = fullscreenCopyProgram();
-    const auto copy_node = vn::test::applyPassForTest(*engine, copy);
+    const auto copy_node = vn::test::applyPassForTest(engine, copy);
     ASSERT_NE(copy_node, nullptr);
     EXPECT_FALSE(copy_node->isClearEnabled()) << "a silent declaration must not turn a full-screen pass' clear on";
     EXPECT_FALSE(copy_node->shouldClearDepth());
@@ -16104,7 +16100,7 @@ TEST(RenderEngineTest, ADeclaredPassClearsTheWayItsKindDoesUntilItSaysOtherwise)
     PassDesc opaque;
     opaque.name            = u8"opaque";
     opaque.camera          = camera;
-    const auto opaque_node = vn::test::applyPassForTest(*engine, opaque);
+    const auto opaque_node = vn::test::applyPassForTest(engine, opaque);
     ASSERT_NE(opaque_node, nullptr);
     EXPECT_TRUE(opaque_node->isClearEnabled());
     EXPECT_EQ(opaque_node->clearColor(), Color(51, 51, 51, 255).toLinear())
@@ -16115,7 +16111,7 @@ TEST(RenderEngineTest, ADeclaredPassClearsTheWayItsKindDoesUntilItSaysOtherwise)
     tinted.name            = u8"tinted";
     tinted.camera          = camera;
     tinted.attachments     = AttachmentPolicy(Color(10, 20, 30, 255).toLinear(), false);
-    const auto tinted_node = vn::test::applyPassForTest(*engine, tinted);
+    const auto tinted_node = vn::test::applyPassForTest(engine, tinted);
     ASSERT_NE(tinted_node, nullptr);
     EXPECT_TRUE(tinted_node->isClearEnabled());
     EXPECT_EQ(tinted_node->clearColor(), Color(10, 20, 30, 255).toLinear());
@@ -16133,16 +16129,16 @@ TEST(RenderEngineTest, ADeclaredPassClearsTheWayItsKindDoesUntilItSaysOtherwise)
  */
 TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
-    auto area = engine->createArea();
+    auto area = engine->createArea(engine);
     area->resize(320, 180);
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
 
     const auto declare = [&](const vn::String& name, int width, int height, bool depth) {
         PassDesc desc;
@@ -16158,14 +16154,14 @@ TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
                                                      shape,
                                                      width > 0 && height > 0 ? std::optional<vn::graphics::Extent>(vn::graphics::Extent{ width, height })
                                                                              : std::nullopt);
-        vn::test::registerPassForTest(*engine, desc);
+        vn::test::registerPassForTest(engine, desc);
     };
 
     // Declared with no explicit extent: the shape follows the surface the frame is presenting.
     declare(u8"gbuffer_pass", 0, 0, true);
     EXPECT_EQ(engine->transientTarget(u8"gbuffer"), nullptr)
         << "before the first compiled frame there is no transient: it is the compile's product, not the build's";
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(engine->transientTargetCount(), 1u) << "one declaration, one target";
     const RenderTarget* const first = engine->frameTable().passes[0].target;
     ASSERT_NE(first, nullptr) << "the declare-then-draw hand-off gives the pass the target it asked for";
@@ -16176,29 +16172,29 @@ TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
     EXPECT_TRUE(first->hasDepth()) << "the declaration asked for a depth attachment";
 
     for (int frame = 0; frame < 4; ++frame) {
-        engine->frame();
+        engine->frame(engine);
         ASSERT_EQ(engine->transientTargetCount(), 1u);
         EXPECT_EQ(engine->frameTable().passes[0].target, first) << "a steady frame stream reallocates nothing";
     }
 
     // A second pass declaring the SAME image and shape shares the target: one image, one attachment.
     declare(u8"gbuffer_second", 0, 0, true);
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->transientTargetCount(), 1u);
     ASSERT_EQ(engine->frameTable().passes.size(), 2u);
     EXPECT_EQ(engine->frameTable().passes[1].target, first) << "the same declaration is the same target";
-    vn::test::removePassForTest(*engine, const_cast<RenderPass*>(engine->frameTable().passes[1].pass));
-    engine->frame();
+    vn::test::removePassForTest(engine, const_cast<RenderPass*>(engine->frameTable().passes[1].pass));
+    engine->frame(engine);
     EXPECT_EQ(engine->transientTargetCount(), 1u) << "the first declaration still needs it";
 
     // A DIFFERENT shape is a different target: the attachments of a built one cannot change.
-    vn::test::clearPassesForTest(*engine);
-    engine->frame();
+    vn::test::clearPassesForTest(engine);
+    engine->frame(engine);
     EXPECT_EQ(engine->transientTargetCount(), 0u) << "nothing declares it any more, so the compile let it go";
     EXPECT_EQ(engine->transientTarget(u8"gbuffer"), nullptr) << "and the query answers with what is live now";
 
     declare(u8"gbuffer_pass", 640, 360, false);
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(engine->transientTargetCount(), 1u);
     const RenderTarget* const second = engine->frameTable().passes[0].target;
     EXPECT_NE(second, nullptr);
@@ -16216,7 +16212,7 @@ TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
     // REVIEW 6 / P1-3: the engine's OWN targets go back when it shuts down. The device is borrowed and may outlive the
     // engine (one device can serve several), so a table dropped in silence would leave it holding storage for targets
     // nothing will ever name again - and no `releaseRenderTarget` announcement would ever retire it.
-    engine->shutdown();
+    engine->shutdown(engine);
     EXPECT_EQ(engine->transientTargetCount(), 0u) << "a torn-down engine hands the device back what it declared";
 }
 
@@ -16231,15 +16227,15 @@ TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
  */
 TEST(RenderEngineTest, ATransientWithoutAnExtentIsSizedInDevicePixels)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
-    auto area = engine->createArea();
+    auto area = engine->createArea(engine);
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
 
     PassDesc desc;
     desc.name    = u8"blur_pass";
@@ -16248,11 +16244,11 @@ TEST(RenderEngineTest, ATransientWithoutAnExtentIsSizedInDevicePixels)
     desc.content = scene;
     // NO EXTENT: the declaration asks for "the frame's area", whose unit `Target::extent` states as DEVICE pixels.
     desc.target = vn::graphics::Target::transient(u8"blur");
-    vn::test::registerPassForTest(*engine, desc);
+    vn::test::registerPassForTest(engine, desc);
 
     area->resize(320, 200, 2.0);
-    engine->frame();
-    const vn::raw_ptr<RenderTarget> twice = engine->transientTarget(u8"blur");
+    engine->frame(engine);
+    const vn::rptr<RenderTarget> twice = engine->transientTarget(u8"blur");
     ASSERT_NE(twice, nullptr) << "the compile built the transient the declaration asked for";
     EXPECT_EQ(twice->width(), 640) << "a 320-logical-wide frame on a 2:1 surface is 640 device pixels wide";
     EXPECT_EQ(twice->height(), 400) << "a 200-logical-high frame on a 2:1 surface is 400 device pixels high";
@@ -16260,20 +16256,20 @@ TEST(RenderEngineTest, ATransientWithoutAnExtentIsSizedInDevicePixels)
     // THE ROUNDING IS toDeviceSize'S, so a transient and a pane of the same area cannot disagree by a texel: the
     // conversion truncates (320 * 1.5 and 200 * 1.5 land on whole pixels here; 201 * 1.5 does not).
     area->resize(320, 200, 1.5);
-    engine->frame();
-    const vn::raw_ptr<RenderTarget> one_and_a_half = engine->transientTarget(u8"blur");
+    engine->frame(engine);
+    const vn::rptr<RenderTarget> one_and_a_half = engine->transientTarget(u8"blur");
     ASSERT_NE(one_and_a_half, nullptr);
     EXPECT_EQ(one_and_a_half->width(), 480);
     EXPECT_EQ(one_and_a_half->height(), 300);
 
     area->resize(201, 101, 1.5); // 301.5 x 151.5: the conversion the rest of the module uses truncates
-    engine->frame();
-    const vn::raw_ptr<RenderTarget> fractional = engine->transientTarget(u8"blur");
+    engine->frame(engine);
+    const vn::rptr<RenderTarget> fractional = engine->transientTarget(u8"blur");
     ASSERT_NE(fractional, nullptr);
     EXPECT_EQ(fractional->width(), 301) << "a transient must round like PassChain::resize / AxisGizmo, not to nearest";
     EXPECT_EQ(fractional->height(), 151);
 
-    engine->shutdown();
+    engine->shutdown(engine);
 }
 
 /**
@@ -16286,13 +16282,13 @@ TEST(RenderEngineTest, ATransientWithoutAnExtentIsSizedInDevicePixels)
 TEST(RenderEngineTest, PublishingANullTargetIsReported)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    engine->publish(u8"External", RenderTargetPtr(nullptr));
+    engine->publish(u8"External", RenderTargetPtr(nullptr), engine);
 
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -16301,10 +16297,10 @@ TEST(RenderEngineTest, PublishingANullTargetIsReported)
 
     // The same call again is the same episode; a real target ends it, so the next failed publish
     // is a new episode.
-    engine->publish(u8"External", RenderTargetPtr(nullptr));
+    engine->publish(u8"External", RenderTargetPtr(nullptr), engine);
     EXPECT_EQ(received.size(), 1u);
-    engine->publish(u8"External", RenderTargetPtr(new RenderTarget()));
-    engine->publish(u8"External", RenderTargetPtr(nullptr));
+    engine->publish(u8"External", vn::make_shared<RenderTarget>(), engine);
+    engine->publish(u8"External", RenderTargetPtr(nullptr), engine);
     EXPECT_EQ(received.size(), 2u);
 }
 
@@ -16322,13 +16318,13 @@ TEST(RenderEngineTest, PublishingANullTargetIsReported)
 TEST(RenderEngineTest, OneWireIsReportedByOneCheckWhetherDeclaredByNameOrObject)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     const auto make_pass = [&camera](const vn::String& name, RenderTargetPtr target, RenderTargetPtr promise) {
@@ -16344,27 +16340,27 @@ TEST(RenderEngineTest, OneWireIsReportedByOneCheckWhetherDeclaredByNameOrObject)
     // map sees a single target under the name), so the object check reports it — once. The target
     // needs an attachment: a promise is validated per IMAGE, and a target with none has no image to
     // claim.
-    auto shared_target = RenderTargetPtr(new RenderTarget());
+    auto shared_target = vn::make_shared<RenderTarget>();
     shared_target->attachColor(RenderTarget::ColorFormat::RGBA8);
-    const auto first  = vn::test::applyPassForTest(*engine, make_pass(u8"first", shared_target, shared_target), -2);
-    const auto second = vn::test::applyPassForTest(*engine, make_pass(u8"second", shared_target, shared_target), -1);
-    engine->frame();
+    const auto first  = vn::test::applyPassForTest(engine, make_pass(u8"first", shared_target, shared_target), -2);
+    const auto second = vn::test::applyPassForTest(engine, make_pass(u8"second", shared_target, shared_target), -1);
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_NE(received[0].message.find(u8"claim"), vn::String::npos);
-    vn::test::removePassForTest(*engine, first.get());
-    vn::test::removePassForTest(*engine, second.get());
+    vn::test::removePassForTest(engine, first.get());
+    vn::test::removePassForTest(engine, second.get());
 
     // Two producers writing DIFFERENT targets under one name: the name map reports it — once — and
     // the claims are legal wiring (one pass each).
     received.clear();
-    auto third_target = RenderTargetPtr(new RenderTarget());
+    auto third_target = vn::make_shared<RenderTarget>();
     third_target->attachColor(RenderTarget::ColorFormat::RGBA8);
-    auto fourth_target = RenderTargetPtr(new RenderTarget());
+    auto fourth_target = vn::make_shared<RenderTarget>();
     fourth_target->attachColor(RenderTarget::ColorFormat::RGBA8);
-    (void)vn::test::applyPassForTest(*engine, make_pass(u8"third", third_target, nullptr), -2);
-    (void)vn::test::applyPassForTest(*engine, make_pass(u8"fourth", fourth_target, nullptr), -1);
-    engine->frame();
+    (void)vn::test::applyPassForTest(engine, make_pass(u8"third", third_target, nullptr), -2);
+    (void)vn::test::applyPassForTest(engine, make_pass(u8"fourth", fourth_target, nullptr), -1);
+    engine->frame(engine);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_NE(received[0].message.find(u8"shared"), vn::String::npos);
 }
@@ -16379,17 +16375,17 @@ TEST(ImageRefTest, LabelKindAndBindingRoundTrip)
 {
     // An ImageRef identifies one image: a label for diagnostics, a kind, and the image it currently
     // is. Unbound is the initial state (a producer that has not run yet), not an error.
-    auto color = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.color"));
+    auto color = vn::make_shared<ImageRef>(u8"GBuffer.color");
     EXPECT_EQ(color->label(), u8"GBuffer.color");
     EXPECT_EQ(color->kind(), ImageRef::Kind::Color);
     EXPECT_FALSE(color->isBound());
     EXPECT_EQ(color->target(), nullptr);
     EXPECT_EQ(color->attachment(), 0);
 
-    auto depth = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.depth", ImageRef::Kind::Depth));
+    auto depth = vn::make_shared<ImageRef>(u8"GBuffer.depth", ImageRef::Kind::Depth);
     EXPECT_EQ(depth->kind(), ImageRef::Kind::Depth);
 
-    auto target = RenderTargetPtr(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->setSize(320, 180);
     color->bind(target, 2);
@@ -16416,9 +16412,9 @@ TEST(ImageRefTest, LabelKindAndBindingRoundTrip)
  */
 TEST(ImageRefTest, HoldsItsTargetAlive)
 {
-    auto image = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.color"));
+    auto image = vn::make_shared<ImageRef>(u8"GBuffer.color");
     {
-        auto target = RenderTargetPtr(new RenderTarget());
+        auto target = vn::make_shared<RenderTarget>();
         target->setSize(64, 32);
         image->bind(target, 1);
     }
@@ -16433,9 +16429,9 @@ TEST(ImageRefTest, HoldsItsTargetAlive)
 TEST(RenderPassTest, ObjectTypedOutputAndInputImages)
 {
     // The object-typed output and input lists are two fields of the declaration, in declaration order.
-    auto color = intrusive_ptr<ImageRef>(new ImageRef(u8"SceneColor"));
-    auto depth = intrusive_ptr<ImageRef>(new ImageRef(u8"SceneDepth", ImageRef::Kind::Depth));
-    auto whole = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto color = vn::make_shared<ImageRef>(u8"SceneColor");
+    auto depth = vn::make_shared<ImageRef>(u8"SceneDepth", ImageRef::Kind::Depth);
+    auto whole = vn::make_shared<RenderTarget>();
 
     PassDesc desc;
     desc.output = Output::oneImage(u8"SceneColor", color);
@@ -16485,15 +16481,15 @@ TEST(RenderPassTest, ObjectTypedOutputAndInputImages)
 TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto image = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.color"));
+    auto image = vn::make_shared<ImageRef>(u8"GBuffer.color");
 
     // No output NAMES are declared, so the name registry stays silent: the single message can only
     // come from the image declarations (the two rules must not double-report one mistake).
@@ -16505,12 +16501,12 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
         desc.output = Output::oneImage(image);
         return desc;
     };
-    const PassDesc first_desc  = make_producer(u8"first", RenderTargetPtr(new RenderTarget()));
-    const PassDesc second_desc = make_producer(u8"second", RenderTargetPtr(new RenderTarget()));
-    const auto      first      = vn::test::applyPassForTest(*engine, first_desc, -2);
-    const auto      second     = vn::test::applyPassForTest(*engine, second_desc, -1);
+    const PassDesc first_desc  = make_producer(u8"first", vn::make_shared<RenderTarget>());
+    const PassDesc second_desc = make_producer(u8"second", vn::make_shared<RenderTarget>());
+    const auto      first      = vn::test::applyPassForTest(engine, first_desc, -2);
+    const auto      second     = vn::test::applyPassForTest(engine, second_desc, -1);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -16519,7 +16515,7 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
     EXPECT_NE(received[0].message.find(u8"second"), vn::String::npos);
 
     // The same collision next frame is the SAME episode: not one message per frame.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // One producer leaves: the collision is over, and what is left is the promise of an UNBOUND image - which
@@ -16527,8 +16523,8 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
     // as "already accounted for" in the frame that reported the COLLISION, so the declaration stayed silent
     // afterwards even though nothing had ever been said about it. In the compile, an episode is what was
     // actually reported, so a problem that was never spoken about is not treated as one that was.)
-    vn::test::removePassForTest(*engine, second.get());
-    engine->frame();
+    vn::test::removePassForTest(engine, second.get());
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     ASSERT_EQ(received.size(), 2u);
     EXPECT_NE(received[1].message.find(u8"not bound to a target"), vn::String::npos);
@@ -16536,16 +16532,16 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
 
     // The collision coming back is reported again (the episode re-arms), and it takes the place of the
     // unbound-promise message: one image, one message, whichever of the two rules speaks for it.
-    (void)vn::test::applyPassForTest(*engine, second_desc, -1);
-    engine->frame();
+    (void)vn::test::applyPassForTest(engine, second_desc, -1);
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 3u);
     EXPECT_EQ(received.size(), 3u);
     EXPECT_NE(received[2].message.find(u8"declared as the output of two passes"), vn::String::npos);
 
     // Two passes declaring the SAME object are one role, not a collision: only a second, DIFFERENT
     // pass on the image is. The same pass cannot collide with itself.
-    vn::test::removePassForTest(*engine, first.get());
-    engine->frame();
+    vn::test::removePassForTest(engine, first.get());
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 4u) << "the remaining promise is about an unbound image, and says so";
     ASSERT_EQ(received.size(), 4u);
     EXPECT_NE(received[3].message.find(u8"not bound to a target"), vn::String::npos);
@@ -16564,24 +16560,24 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
 TEST(RenderEngineTest, TwoImageRefsOfOneAttachmentAreReportedOnce)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto target = RenderTargetPtr(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
 
     // Two independent declarations of the SAME attachment (nothing shares the object).
-    auto declared_by_first  = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.albedo"));
-    auto declared_by_second = intrusive_ptr<ImageRef>(new ImageRef(u8"albedo_copy"));
+    auto declared_by_first  = vn::make_shared<ImageRef>(u8"GBuffer.albedo");
+    auto declared_by_second = vn::make_shared<ImageRef>(u8"albedo_copy");
     declared_by_first->bind(target, 0);
     declared_by_second->bind(target, 0);
 
-    const auto make_producer = [&camera, &target](const vn::String& name, intrusive_ptr<ImageRef> image) {
+    const auto make_producer = [&camera, &target](const vn::String& name, sptr<ImageRef> image) {
         PassDesc desc;
         desc.name   = name;
         desc.camera = camera;
@@ -16591,10 +16587,10 @@ TEST(RenderEngineTest, TwoImageRefsOfOneAttachmentAreReportedOnce)
     };
     const PassDesc first_desc  = make_producer(u8"first", declared_by_first);
     const PassDesc second_desc = make_producer(u8"second", declared_by_second);
-    const auto      first      = vn::test::applyPassForTest(*engine, first_desc, -2);
-    const auto      second     = vn::test::applyPassForTest(*engine, second_desc, -1);
+    const auto      first      = vn::test::applyPassForTest(engine, first_desc, -2);
+    const auto      second     = vn::test::applyPassForTest(engine, second_desc, -1);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -16604,17 +16600,17 @@ TEST(RenderEngineTest, TwoImageRefsOfOneAttachmentAreReportedOnce)
     EXPECT_NE(received[0].message.find(u8"first"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"second"), vn::String::npos);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // One producer leaves: the image has a single writer again, so the episode re-arms...
-    vn::test::removePassForTest(*engine, second.get());
-    engine->frame();
+    vn::test::removePassForTest(engine, second.get());
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // ...and the collision coming back is reported again.
-    (void)vn::test::applyPassForTest(*engine, second_desc, -1);
-    engine->frame();
+    (void)vn::test::applyPassForTest(engine, second_desc, -1);
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -16630,24 +16626,24 @@ TEST(RenderEngineTest, TwoImageRefsOfOneAttachmentAreReportedOnce)
 TEST(RenderEngineTest, TwoImagesOfOneTargetWithDifferentAttachmentsAreNotACollision)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto target = RenderTargetPtr(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachColor(RenderTarget::ColorFormat::RGBA16F);
 
-    auto albedo = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.albedo"));
-    auto normal = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.normal"));
+    auto albedo = vn::make_shared<ImageRef>(u8"GBuffer.albedo");
+    auto normal = vn::make_shared<ImageRef>(u8"GBuffer.normal");
     albedo->bind(target, 0);
     normal->bind(target, 1);
 
-    const auto make_pass = [&camera, &target](const vn::String& name, intrusive_ptr<ImageRef> image) {
+    const auto make_pass = [&camera, &target](const vn::String& name, sptr<ImageRef> image) {
         PassDesc desc;
         desc.name   = name;
         desc.camera = camera;
@@ -16655,10 +16651,10 @@ TEST(RenderEngineTest, TwoImagesOfOneTargetWithDifferentAttachmentsAreNotACollis
         desc.output = Output::oneImage(std::move(image));
         return desc;
     };
-    (void)vn::test::applyPassForTest(*engine, make_pass(u8"gbuffer", albedo), -2);
-    (void)vn::test::applyPassForTest(*engine, make_pass(u8"light", normal), -1);
+    (void)vn::test::applyPassForTest(engine, make_pass(u8"gbuffer", albedo), -2);
+    (void)vn::test::applyPassForTest(engine, make_pass(u8"light", normal), -1);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -16677,27 +16673,27 @@ TEST(RenderEngineTest, TwoImagesOfOneTargetWithDifferentAttachmentsAreNotACollis
 TEST(RenderEngineTest, TwoDistinctUnboundImagesAreNotACollision)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
-    const auto make_pass = [&camera](const vn::String& name, intrusive_ptr<ImageRef> image) {
+    const auto make_pass = [&camera](const vn::String& name, sptr<ImageRef> image) {
         PassDesc desc;
         desc.name   = name;
         desc.camera = camera;
-        desc.target = Target::explicitTarget(RenderTargetPtr(new RenderTarget()));
+        desc.target = Target::explicitTarget(vn::make_shared<RenderTarget>());
         desc.output = Output::oneImage(std::move(image));
         return desc;
     };
-    (void)vn::test::applyPassForTest(*engine, make_pass(u8"first", intrusive_ptr<ImageRef>(new ImageRef(u8"not_bound_yet"))), -2);
-    (void)vn::test::applyPassForTest(*engine, make_pass(u8"second", intrusive_ptr<ImageRef>(new ImageRef(u8"also_not_bound"))), -1);
+    (void)vn::test::applyPassForTest(engine, make_pass(u8"first", vn::make_shared<ImageRef>(u8"not_bound_yet")), -2);
+    (void)vn::test::applyPassForTest(engine, make_pass(u8"second", vn::make_shared<ImageRef>(u8"also_not_bound")), -1);
 
-    engine->frame();
+    engine->frame(engine);
 
     // One report per unbound image, neither of them about claiming an image: a collapsed identity
     // ("any unbound image") would make the two collide and say so instead.
@@ -16722,18 +16718,18 @@ TEST(RenderEngineTest, TwoDistinctUnboundImagesAreNotACollision)
 TEST(RenderEngineTest, DeclaredInputImageWithoutProducerIsReportedOnce)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto source = RenderTargetPtr(new RenderTarget());
+    auto source = vn::make_shared<RenderTarget>();
     source->setName(u8"gbuffer");
     source->attachColor(RenderTarget::ColorFormat::RGBA8);
-    auto image = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.albedo"));
+    auto image = vn::make_shared<ImageRef>(u8"GBuffer.albedo");
     image->bind(source, 0);
 
     PassDesc consumer_desc;
@@ -16744,9 +16740,9 @@ TEST(RenderEngineTest, DeclaredInputImageWithoutProducerIsReportedOnce)
     // pass has to be valid apart from the one thing under test.
     consumer_desc.program = vn::graphics::fullscreenCopyProgram();
     consumer_desc.inputs.push_back(ImageInput::byImage(image));
-    (void)vn::test::applyPassForTest(*engine, std::move(consumer_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 0);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -16754,7 +16750,7 @@ TEST(RenderEngineTest, DeclaredInputImageWithoutProducerIsReportedOnce)
     EXPECT_NE(received[0].message.find(u8"GBuffer.albedo"), vn::String::npos);
 
     // Still nobody: reported once, not once per frame.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // A producer appears BEFORE the consumer, drawing into the very target it promises: the wire is
@@ -16765,13 +16761,13 @@ TEST(RenderEngineTest, DeclaredInputImageWithoutProducerIsReportedOnce)
     producer_desc.content      = vn::test::emptySceneForTest(); // a pass with no content announces nothing, so it writes nothing
     producer_desc.target       = Target::explicitTarget(source);
     producer_desc.output       = Output::oneImage(image);
-    const auto producer        = vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
-    engine->frame();
+    const auto producer        = vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // The producer leaves again: the same problem, so it is reported again.
-    vn::test::removePassForTest(*engine, producer.get());
-    engine->frame();
+    vn::test::removePassForTest(engine, producer.get());
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -16787,18 +16783,18 @@ TEST(RenderEngineTest, DeclaredInputImageWithoutProducerIsReportedOnce)
 TEST(RenderEngineTest, AProducerRegisteredLaterIsScheduledFirstAndAWholeMissingProducerIsReported)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto source = RenderTargetPtr(new RenderTarget());
+    auto source = vn::make_shared<RenderTarget>();
     source->setName(u8"gbuffer");
     source->attachColor(RenderTarget::ColorFormat::RGBA8);
-    auto image = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.albedo"));
+    auto image = vn::make_shared<ImageRef>(u8"GBuffer.albedo");
     image->bind(source, 0);
 
     PassDesc consumer_desc;
@@ -16809,7 +16805,7 @@ TEST(RenderEngineTest, AProducerRegisteredLaterIsScheduledFirstAndAWholeMissingP
     // pass has to be valid apart from the one thing under test.
     consumer_desc.program = vn::graphics::fullscreenCopyProgram();
     consumer_desc.inputs.push_back(ImageInput::byImage(image));
-    (void)vn::test::applyPassForTest(*engine, std::move(consumer_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 0);
 
     // Registered AFTER the consumer (higher order), drawing into the target it promises.
     PassDesc producer_desc;
@@ -16818,22 +16814,22 @@ TEST(RenderEngineTest, AProducerRegisteredLaterIsScheduledFirstAndAWholeMissingP
     producer_desc.content      = vn::test::emptySceneForTest();
     producer_desc.target       = Target::explicitTarget(source);
     producer_desc.output       = Output::oneImage(image);
-    const auto producer        = vn::test::applyPassForTest(*engine, std::move(producer_desc), 5);
+    const auto producer        = vn::test::applyPassForTest(engine, std::move(producer_desc), 5);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "registration order is not execution order: the scheduler runs the producer first";
     EXPECT_TRUE(received.empty());
 
     // Removing the producer leaves the image with NO writer at all: that is a wiring problem, said once.
-    vn::test::removePassForTest(*engine, producer.get());
-    engine->frame();
+    vn::test::removePassForTest(engine, producer.get());
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
     EXPECT_NE(received[0].message.find(u8"light"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"GBuffer.albedo"), vn::String::npos);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u) << "the same missing writer is one episode, not one per frame";
 }
 
@@ -16848,18 +16844,18 @@ TEST(RenderEngineTest, AProducerRegisteredLaterIsScheduledFirstAndAWholeMissingP
 TEST(RenderEngineTest, PassReadingTheTargetItDrawsIntoIsLeftToTheBackend)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto target = RenderTargetPtr(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(u8"frame");
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
-    auto image = intrusive_ptr<ImageRef>(new ImageRef(u8"frame"));
+    auto image = vn::make_shared<ImageRef>(u8"frame");
     image->bind(target, 0);
 
     PassDesc pass_desc;
@@ -16872,9 +16868,9 @@ TEST(RenderEngineTest, PassReadingTheTargetItDrawsIntoIsLeftToTheBackend)
     pass_desc.target       = Target::explicitTarget(target); // it draws into the very target it reads
     pass_desc.output       = Output::oneImage(image);
     pass_desc.inputs.push_back(ImageInput::byImage(image));
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -16891,10 +16887,10 @@ TEST(RenderEngineTest, PassReadingTheTargetItDrawsIntoIsLeftToTheBackend)
  */
 TEST(RenderEngineTest, TheAreasSizeAnnouncedBeforeInitializeReachesTheBackend)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
-    auto area = engine->createArea();
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    auto area = engine->createArea(engine);
 
     // Announced first: the backend does not exist yet as far as the size is concerned.
     area->resize(800, 600);
@@ -16907,7 +16903,7 @@ TEST(RenderEngineTest, TheAreasSizeAnnouncedBeforeInitializeReachesTheBackend)
     ASSERT_TRUE(engine->initialize());
     EXPECT_EQ(backend->surface_half.resize_calls, 0);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(backend->surface_half.resize_calls, 1);
     EXPECT_EQ(backend->surface_half.last_surface_width, 800);
     EXPECT_EQ(backend->surface_half.last_surface_height, 600);
@@ -16918,13 +16914,13 @@ TEST(RenderEngineTest, TheAreasSizeAnnouncedBeforeInitializeReachesTheBackend)
     EXPECT_EQ(backend->surface_half.resize_calls, 1) << "a host may resize while a frame runs: nothing waits on the device";
     EXPECT_EQ(engine->areaWidth(), 1024) << "the layout the next frame reads is already the new number";
     area->resize(1280, 720);
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(backend->surface_half.resize_calls, 2) << "one resize for the frame, carrying the size it was built on";
     EXPECT_EQ(backend->surface_half.last_surface_width, 1280);
     EXPECT_EQ(backend->surface_half.last_surface_height, 720);
 
     // And a frame that does not change the size pays nothing: the window half is a device wait, not a per-frame tax.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(backend->surface_half.resize_calls, 2);
 }
 
@@ -16936,10 +16932,10 @@ TEST(RenderEngineTest, TheAreasSizeAnnouncedBeforeInitializeReachesTheBackend)
  */
 TEST(RenderEngineTest, NoSurfaceSizeAnnouncementIsNotForwarded)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
-    auto area = engine->createArea();
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    auto area = engine->createArea(engine);
 
     ASSERT_TRUE(engine->initialize());
     EXPECT_EQ(backend->surface_half.resize_calls, 0);
@@ -16961,15 +16957,15 @@ TEST(RenderEngineTest, NoSurfaceSizeAnnouncementIsNotForwarded)
 TEST(RenderEngineTest, WholeTargetPromiseSatisfiesAFineImageRead)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto gbuffer = RenderTargetPtr(new RenderTarget());
+    auto gbuffer = vn::make_shared<RenderTarget>();
     gbuffer->setName(u8"gbuffer");
     gbuffer->attachColor(RenderTarget::ColorFormat::RGBA8);
     gbuffer->attachColor(RenderTarget::ColorFormat::RGBA16F);
@@ -16982,10 +16978,10 @@ TEST(RenderEngineTest, WholeTargetPromiseSatisfiesAFineImageRead)
     producer_desc.content             = vn::test::emptySceneForTest();
     producer_desc.target              = Target::explicitTarget(gbuffer);
     producer_desc.output              = Output::wholeTarget();
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -3);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -3);
 
     // Consumer: the one image it samples (attachment 2), declared at its own grain.
-    auto sampled = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.position"));
+    auto sampled = vn::make_shared<ImageRef>(u8"GBuffer.position");
     sampled->bind(gbuffer, 2);
     PassDesc consumer_desc;
     consumer_desc.name    = u8"preview";
@@ -16995,9 +16991,9 @@ TEST(RenderEngineTest, WholeTargetPromiseSatisfiesAFineImageRead)
     // pass has to be valid apart from the one thing under test.
     consumer_desc.program = vn::graphics::fullscreenCopyProgram();
     consumer_desc.inputs.push_back(ImageInput::byImage(sampled));
-    (void)vn::test::applyPassForTest(*engine, std::move(consumer_desc), 10);
+    (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 10);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -17012,15 +17008,15 @@ TEST(RenderEngineTest, WholeTargetPromiseSatisfiesAFineImageRead)
 TEST(RenderEngineTest, WholeTargetReadWithoutAnyWriterIsReported)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto orphan = RenderTargetPtr(new RenderTarget());
+    auto orphan = vn::make_shared<RenderTarget>();
     orphan->setName(u8"never_written");
     orphan->attachColor(RenderTarget::ColorFormat::RGBA8);
 
@@ -17032,16 +17028,16 @@ TEST(RenderEngineTest, WholeTargetReadWithoutAnyWriterIsReported)
     // pass has to be valid apart from the one thing under test.
     light_desc.program       = vn::graphics::fullscreenCopyProgram();
     light_desc.inputs        = { ImageInput::byTarget(orphan) };
-    (void)vn::test::applyPassForTest(*engine, std::move(light_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(light_desc), 0);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
     EXPECT_NE(received[0].message.find(u8"deferred_lighting"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"never_written"), vn::String::npos);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // A writer appears (it fills the target; no promise needed): the read is answered.
@@ -17050,13 +17046,13 @@ TEST(RenderEngineTest, WholeTargetReadWithoutAnyWriterIsReported)
     producer_desc.camera  = camera;
     producer_desc.content = vn::test::emptySceneForTest();
     producer_desc.target  = Target::explicitTarget(orphan);
-    const auto producer   = vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
-    engine->frame();
+    const auto producer   = vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // The writer leaves: reported again.
-    vn::test::removePassForTest(*engine, producer.get());
-    engine->frame();
+    vn::test::removePassForTest(engine, producer.get());
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
 }
 
@@ -17071,15 +17067,15 @@ TEST(RenderEngineTest, WholeTargetReadWithoutAnyWriterIsReported)
 TEST(RenderEngineTest, DepthReadIsReportedWhenTheTargetHasNoDepth)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto color_only = RenderTargetPtr(new RenderTarget());
+    auto color_only = vn::make_shared<RenderTarget>();
     color_only->setName(u8"composite");
     color_only->attachColor(RenderTarget::ColorFormat::RGBA8);
 
@@ -17088,9 +17084,9 @@ TEST(RenderEngineTest, DepthReadIsReportedWhenTheTargetHasNoDepth)
     producer_desc.camera  = camera;
     producer_desc.content = vn::test::emptySceneForTest();
     producer_desc.target  = Target::explicitTarget(color_only); // fills the target, but it has no depth
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
 
-    auto depth_image = intrusive_ptr<ImageRef>(new ImageRef(u8"Composite.depth", ImageRef::Kind::Depth));
+    auto depth_image = vn::make_shared<ImageRef>(u8"Composite.depth", ImageRef::Kind::Depth);
     depth_image->bind(color_only, 0);
     PassDesc consumer_desc;
     consumer_desc.name    = u8"reconstruct";
@@ -17100,9 +17096,9 @@ TEST(RenderEngineTest, DepthReadIsReportedWhenTheTargetHasNoDepth)
     // pass has to be valid apart from the one thing under test.
     consumer_desc.program = vn::graphics::fullscreenCopyProgram();
     consumer_desc.inputs.push_back(ImageInput::byImage(depth_image));
-    (void)vn::test::applyPassForTest(*engine, std::move(consumer_desc), 1);
+    (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 1);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -17123,19 +17119,19 @@ TEST(RenderEngineTest, DepthReadIsReportedWhenTheTargetHasNoDepth)
 TEST(RenderEngineTest, AnUnboundDeclaredImageIsReportedAtWiringTime)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
-    auto target = RenderTargetPtr(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
 
-    auto unbound = intrusive_ptr<ImageRef>(new ImageRef(u8"SceneColor"));
+    auto unbound = vn::make_shared<ImageRef>(u8"SceneColor");
 
     PassDesc producer_desc;
     producer_desc.name         = u8"scene";
@@ -17143,7 +17139,7 @@ TEST(RenderEngineTest, AnUnboundDeclaredImageIsReportedAtWiringTime)
     producer_desc.content      = vn::test::emptySceneForTest();
     producer_desc.target       = Target::explicitTarget(target);
     producer_desc.output       = Output::oneImage(unbound); // declared, but never bound to that target
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
 
     PassDesc consumer_desc;
     consumer_desc.name    = u8"present";
@@ -17151,10 +17147,10 @@ TEST(RenderEngineTest, AnUnboundDeclaredImageIsReportedAtWiringTime)
     consumer_desc.camera  = camera;
     consumer_desc.program = vn::graphics::fullscreenCopyProgram();
     consumer_desc.inputs.push_back(ImageInput::byImage(unbound));
-    (void)vn::test::applyPassForTest(*engine, std::move(consumer_desc), 1);
+    (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 1);
 
     const int draws_before = backend->program_draws;
-    engine->frame();
+    engine->frame(engine);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
     EXPECT_NE(received[0].message.find(u8"SceneColor"), vn::String::npos);
@@ -17163,12 +17159,12 @@ TEST(RenderEngineTest, AnUnboundDeclaredImageIsReportedAtWiringTime)
     EXPECT_EQ(backend->program_draws - draws_before, 0);
 
     // Same problem next frame: one episode, one message (the runtime path stays silent about it).
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // Binding the image wires the wire: the report stops and the consumer samples the target.
     unbound->bind(target, 0);
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(backend->program_draws - draws_before, 1);
     EXPECT_EQ(backend->last_program_source, target.get());
@@ -17190,18 +17186,18 @@ TEST(RenderEngineTest, AnUnboundDeclaredImageIsReportedAtWiringTime)
 TEST(RenderEngineTest, FullscreenPassWithoutAProgramIsReportedAndDrawsNothing)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     // A producer that fills a target with a colour attachment AND depth: the declaration below is
     // fine, the missing program is the only problem.
-    auto target = RenderTargetPtr(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(u8"composite");
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -17210,18 +17206,18 @@ TEST(RenderEngineTest, FullscreenPassWithoutAProgramIsReportedAndDrawsNothing)
     producer_desc.camera  = camera;
     producer_desc.content = vn::test::emptySceneForTest();
     producer_desc.target  = Target::explicitTarget(target);
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
 
-    auto depth_image = intrusive_ptr<ImageRef>(new ImageRef(u8"Composite.depth", ImageRef::Kind::Depth));
+    auto depth_image = vn::make_shared<ImageRef>(u8"Composite.depth", ImageRef::Kind::Depth);
     depth_image->bind(target, 0);
     PassDesc consumer_desc;
     consumer_desc.name   = u8"reconstruct";
     consumer_desc.kind   = DrawKind::Fullscreen;
     consumer_desc.camera = camera;
     consumer_desc.inputs.push_back(ImageInput::byImage(depth_image));
-    const auto consumer  = vn::test::applyPassForTest(*engine, std::move(consumer_desc), 1);
+    const auto consumer  = vn::test::applyPassForTest(engine, std::move(consumer_desc), 1);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -17232,15 +17228,15 @@ TEST(RenderEngineTest, FullscreenPassWithoutAProgramIsReportedAndDrawsNothing)
     EXPECT_EQ(backend->program_draws, 0);
 
     // Same problem next frame: one episode, one message.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(backend->program_draws, 0);
 
     // Naming a program ends the episode, and the pass draws — depth-only declaration and all, which is
     // what the deleted "a full-screen pass cannot sample that" rule used to refuse.
     auto program = vn::graphics::fullscreenCopyProgram();
-    vn::test::updatePassForTest(*engine, consumer, [&program](PassDesc& stated) { stated.program = program; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, consumer, [&program](PassDesc& stated) { stated.program = program; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(backend->program_draws, 1);
     EXPECT_EQ(backend->last_program_source, target.get());
@@ -17257,22 +17253,22 @@ TEST(RenderEngineTest, FullscreenPassWithoutAProgramIsReportedAndDrawsNothing)
 TEST(RenderEngineTest, DepthAndColorAttachmentZeroAreDistinctImages)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto target = RenderTargetPtr(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(u8"composed");
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
 
-    auto depth_image = intrusive_ptr<ImageRef>(new ImageRef(u8"composed.depth", ImageRef::Kind::Depth));
+    auto depth_image = vn::make_shared<ImageRef>(u8"composed.depth", ImageRef::Kind::Depth);
     depth_image->bind(target, 0);
-    auto color_image = intrusive_ptr<ImageRef>(new ImageRef(u8"composed.color"));
+    auto color_image = vn::make_shared<ImageRef>(u8"composed.color");
     color_image->bind(target, 0);
 
     PassDesc depths_desc;
@@ -17286,10 +17282,10 @@ TEST(RenderEngineTest, DepthAndColorAttachmentZeroAreDistinctImages)
     colors_desc.camera       = camera;
     colors_desc.target       = Target::explicitTarget(target); // a promise has to be about what the pass writes
     colors_desc.output       = Output::oneImage(color_image);
-    (void)vn::test::applyPassForTest(*engine, std::move(depths_desc), 0);
-    (void)vn::test::applyPassForTest(*engine, std::move(colors_desc), 1);
+    (void)vn::test::applyPassForTest(engine, std::move(depths_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(colors_desc), 1);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -17304,19 +17300,19 @@ TEST(RenderEngineTest, DepthAndColorAttachmentZeroAreDistinctImages)
 TEST(RenderEngineTest, WholeTargetPromiseCollidingWithAFineOneIsReported)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto shared = RenderTargetPtr(new RenderTarget());
+    auto shared = vn::make_shared<RenderTarget>();
     shared->setName(u8"shared");
     shared->attachColor(RenderTarget::ColorFormat::RGBA8);
 
-    auto promised_one = intrusive_ptr<ImageRef>(new ImageRef(u8"shared.color0"));
+    auto promised_one = vn::make_shared<ImageRef>(u8"shared.color0");
     promised_one->bind(shared, 0);
 
     PassDesc fine_desc;
@@ -17330,10 +17326,10 @@ TEST(RenderEngineTest, WholeTargetPromiseCollidingWithAFineOneIsReported)
     whole_desc.camera              = camera;
     whole_desc.target              = Target::explicitTarget(shared);
     whole_desc.output              = Output::wholeTarget();
-    (void)vn::test::applyPassForTest(*engine, std::move(fine_desc), 0);
-    (void)vn::test::applyPassForTest(*engine, std::move(whole_desc), 1);
+    (void)vn::test::applyPassForTest(engine, std::move(fine_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(whole_desc), 1);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -17341,7 +17337,7 @@ TEST(RenderEngineTest, WholeTargetPromiseCollidingWithAFineOneIsReported)
     EXPECT_NE(received[0].message.find(u8"whole_owner"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"shared"), vn::String::npos);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 }
 
@@ -17355,15 +17351,15 @@ TEST(RenderEngineTest, WholeTargetPromiseCollidingWithAFineOneIsReported)
 TEST(RenderEngineTest, DeclaredImageDecidesWhichAttachmentIsSampled)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto source = RenderTargetPtr(new RenderTarget());
+    auto source = vn::make_shared<RenderTarget>();
     source->setName(u8"gbuffer");
     source->attachColor(RenderTarget::ColorFormat::RGBA8);
     source->attachColor(RenderTarget::ColorFormat::RGBA16F);
@@ -17375,12 +17371,12 @@ TEST(RenderEngineTest, DeclaredImageDecidesWhichAttachmentIsSampled)
     producer_desc.content             = vn::test::emptySceneForTest();
     producer_desc.target              = Target::explicitTarget(source);
     producer_desc.output              = Output::wholeTarget();
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -3);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -3);
 
     // Declares the third image and NOTHING else: no input name, no pass-side index. The DECLARATION
     // carries which target (and which image of it the host means); the PROGRAM carries which attachment
     // it reads, because in the fullscreen ABI that IS the sampler binding.
-    auto sampled = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.emissive"));
+    auto sampled = vn::make_shared<ImageRef>(u8"GBuffer.emissive");
     sampled->bind(source, 2);
     PassDesc preview_desc;
     preview_desc.name    = u8"preview";
@@ -17388,9 +17384,9 @@ TEST(RenderEngineTest, DeclaredImageDecidesWhichAttachmentIsSampled)
     preview_desc.camera  = camera;
     preview_desc.program = vn::graphics::fullscreenCopyProgram(2);
     preview_desc.inputs.push_back(ImageInput::byImage(sampled));
-    const auto preview   = vn::test::applyPassForTest(*engine, std::move(preview_desc), 10);
+    const auto preview   = vn::test::applyPassForTest(engine, std::move(preview_desc), 10);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_EQ(preview->sourceTarget(), source.get());
     EXPECT_EQ(backend->last_program_source, source.get());
@@ -17407,15 +17403,15 @@ TEST(RenderEngineTest, DeclaredImageDecidesWhichAttachmentIsSampled)
 TEST(RenderEngineTest, CoarseDeclarationAndTheProgramsBindingPickTheAttachment)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto baked = RenderTargetPtr(new RenderTarget());
+    auto baked = vn::make_shared<RenderTarget>();
     baked->setName(u8"baked");
     baked->attachColor(RenderTarget::ColorFormat::RGBA8);
     baked->attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -17425,7 +17421,7 @@ TEST(RenderEngineTest, CoarseDeclarationAndTheProgramsBindingPickTheAttachment)
     producer_desc.camera  = camera;
     producer_desc.content = vn::test::emptySceneForTest();
     producer_desc.target  = Target::explicitTarget(baked);
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
 
     PassDesc pip_desc;
     pip_desc.name          = u8"pip";
@@ -17433,9 +17429,9 @@ TEST(RenderEngineTest, CoarseDeclarationAndTheProgramsBindingPickTheAttachment)
     pip_desc.camera        = camera;
     pip_desc.program       = vn::graphics::fullscreenCopyProgram(1);
     pip_desc.inputs        = { ImageInput::byTarget(baked) };
-    const auto pip         = vn::test::applyPassForTest(*engine, std::move(pip_desc), 100);
+    const auto pip         = vn::test::applyPassForTest(engine, std::move(pip_desc), 100);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_EQ(pip->sourceTarget(), baked.get());
     EXPECT_EQ(backend->last_program_source, baked.get());
@@ -17451,15 +17447,15 @@ TEST(RenderEngineTest, CoarseDeclarationAndTheProgramsBindingPickTheAttachment)
 TEST(RenderEngineTest, DeclaredInputNotProducedThisFrameIsReportedOnce)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto source = RenderTargetPtr(new RenderTarget());
+    auto source = vn::make_shared<RenderTarget>();
     source->setName(u8"gbuffer");
     source->attachColor(RenderTarget::ColorFormat::RGBA8);
 
@@ -17469,9 +17465,9 @@ TEST(RenderEngineTest, DeclaredInputNotProducedThisFrameIsReportedOnce)
     producer_desc.content             = vn::test::emptySceneForTest();
     producer_desc.target              = Target::explicitTarget(source);
     producer_desc.output              = Output::wholeTarget();
-    const auto producer               = vn::test::applyPassForTest(*engine, std::move(producer_desc), -3);
+    const auto producer               = vn::test::applyPassForTest(engine, std::move(producer_desc), -3);
 
-    auto sampled = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.albedo"));
+    auto sampled = vn::make_shared<ImageRef>(u8"GBuffer.albedo");
     sampled->bind(source, 0);
     PassDesc preview_desc;
     preview_desc.name    = u8"preview";
@@ -17479,15 +17475,15 @@ TEST(RenderEngineTest, DeclaredInputNotProducedThisFrameIsReportedOnce)
     preview_desc.camera  = camera;
     preview_desc.program = vn::graphics::fullscreenCopyProgram();
     preview_desc.inputs.push_back(ImageInput::byImage(sampled));
-    (void)vn::test::applyPassForTest(*engine, std::move(preview_desc), 10);
+    (void)vn::test::applyPassForTest(engine, std::move(preview_desc), 10);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u); // wired and produced: silent
     const int draws_before_pause = backend->program_draws;
 
     // The producer is paused (a legitimate runtime toggle, not a wiring mistake).
-    vn::test::updatePassForTest(*engine, producer, [](PassDesc& stated) { stated.enabled = false; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, producer, [](PassDesc& stated) { stated.enabled = false; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -17496,16 +17492,16 @@ TEST(RenderEngineTest, DeclaredInputNotProducedThisFrameIsReportedOnce)
     EXPECT_EQ(backend->program_draws, draws_before_pause); // nothing to draw from
 
     // Still paused: one message for this episode, not one per frame.
-    engine->frame();
-    engine->frame();
+    engine->frame(engine);
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // It runs again, and breaks again later: a new episode, reported again.
-    vn::test::updatePassForTest(*engine, producer, [](PassDesc& stated) { stated.enabled = true; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, producer, [](PassDesc& stated) { stated.enabled = true; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
-    vn::test::updatePassForTest(*engine, producer, [](PassDesc& stated) { stated.enabled = false; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, producer, [](PassDesc& stated) { stated.enabled = false; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
 }
 
@@ -17519,15 +17515,15 @@ TEST(RenderEngineTest, DeclaredInputNotProducedThisFrameIsReportedOnce)
 TEST(RenderEngineTest, NameAndObjectDeclarationResolveTheWireOnce)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto source = RenderTargetPtr(new RenderTarget());
+    auto source = vn::make_shared<RenderTarget>();
     source->setName(u8"gbuffer");
     source->attachColor(RenderTarget::ColorFormat::RGBA8);
 
@@ -17537,9 +17533,9 @@ TEST(RenderEngineTest, NameAndObjectDeclarationResolveTheWireOnce)
     producer_desc.content             = vn::test::emptySceneForTest();
     producer_desc.target              = Target::explicitTarget(source);
     producer_desc.output              = Output::wholeTarget(u8"GBuffer");
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -3);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -3);
 
-    auto sampled = intrusive_ptr<ImageRef>(new ImageRef(u8"GBuffer.albedo"));
+    auto sampled = vn::make_shared<ImageRef>(u8"GBuffer.albedo");
     sampled->bind(source, 0);
     PassDesc preview_desc;
     preview_desc.name        = u8"preview";
@@ -17549,9 +17545,9 @@ TEST(RenderEngineTest, NameAndObjectDeclarationResolveTheWireOnce)
     // ONE declaration: the image the sampler binding reads (a name next to it would be a second statement of
     // the same wire, which is what the one-list rule removes).
     preview_desc.inputs      = { ImageInput::byImage(sampled) };
-    const auto preview       = vn::test::applyPassForTest(*engine, std::move(preview_desc), 10);
+    const auto preview       = vn::test::applyPassForTest(engine, std::move(preview_desc), 10);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_EQ(preview->sourceTarget(), source.get());
     EXPECT_EQ(backend->last_program_source, source.get());
@@ -17568,25 +17564,25 @@ TEST(RenderEngineTest, NameAndObjectDeclarationResolveTheWireOnce)
 TEST(RenderEngineTest, PromiseAboutATargetThePassDoesNotWriteIsReported)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto drawn_into = RenderTargetPtr(new RenderTarget());
+    auto drawn_into = vn::make_shared<RenderTarget>();
     drawn_into->setName(u8"drawn_into");
     drawn_into->attachColor(RenderTarget::ColorFormat::RGBA8);
     // TWO LIES A VALUE CAN EXPRESS. A whole-target claim names the target the pass draws into, so "promises one
     // target but draws into another" is unrepresentable now (see Output::Kind); what remains is a whole
     // claim on a WINDOW pass (no target to promise), and a fine image of a target the pass does not draw into.
-    auto promised_fine = RenderTargetPtr(new RenderTarget());
+    auto promised_fine = vn::make_shared<RenderTarget>();
     promised_fine->setName(u8"promised_fine");
     promised_fine->attachColor(RenderTarget::ColorFormat::RGBA8);
 
-    auto fine_image = intrusive_ptr<ImageRef>(new ImageRef(u8"promised_fine.color"));
+    auto fine_image = vn::make_shared<ImageRef>(u8"promised_fine.color");
     fine_image->bind(promised_fine, 0);
 
     PassDesc coarse_desc;
@@ -17600,10 +17596,10 @@ TEST(RenderEngineTest, PromiseAboutATargetThePassDoesNotWriteIsReported)
     fine_desc.camera = camera;
     fine_desc.target = Target::explicitTarget(drawn_into);
     fine_desc.output = Output::oneImage(fine_image);
-    const auto coarse      = vn::test::applyPassForTest(*engine, std::move(coarse_desc), 0);
-    const auto fine        = vn::test::applyPassForTest(*engine, std::move(fine_desc), 1);
+    const auto coarse      = vn::test::applyPassForTest(engine, std::move(coarse_desc), 0);
+    const auto fine        = vn::test::applyPassForTest(engine, std::move(fine_desc), 1);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u); // one per declaration form
     ASSERT_EQ(received.size(), 2u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -17614,18 +17610,18 @@ TEST(RenderEngineTest, PromiseAboutATargetThePassDoesNotWriteIsReported)
     EXPECT_NE(received[1].message.find(u8"promised_fine"), vn::String::npos);
 
     // The same broken promise next frame is the same episode: one message each, not one per frame.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
 
     // Promising what it draws into is what the rule asks for: silent.
-    vn::test::updatePassForTest(*engine, coarse, [&drawn_into](PassDesc& stated) { stated.target = Target::explicitTarget(drawn_into); });
-    vn::test::updatePassForTest(*engine, fine, [&promised_fine](PassDesc& stated) { stated.target = Target::explicitTarget(promised_fine); });
-    engine->frame();
+    vn::test::updatePassForTest(engine, coarse, [&drawn_into](PassDesc& stated) { stated.target = Target::explicitTarget(drawn_into); });
+    vn::test::updatePassForTest(engine, fine, [&promised_fine](PassDesc& stated) { stated.target = Target::explicitTarget(promised_fine); });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
 
     // Breaking it again is a new episode: the coarse pass stops drawing into the target it claims.
-    vn::test::updatePassForTest(*engine, coarse, [](PassDesc& stated) { stated.target = Target{}; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, coarse, [](PassDesc& stated) { stated.target = Target{}; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 3u);
 }
 
@@ -17641,19 +17637,19 @@ TEST(RenderEngineTest, PromiseAboutATargetThePassDoesNotWriteIsReported)
 TEST(RenderEngineTest, HostPublishedTargetSurvivesTheFrame)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     // A target the host filled itself (an imported frame, an editor preview): no pass draws into it.
-    auto external = RenderTargetPtr(new RenderTarget());
+    auto external = vn::make_shared<RenderTarget>();
     external->setName(u8"external");
     external->attachColor(RenderTarget::ColorFormat::RGBA8);
-    engine->publish(u8"External", external);
+    engine->publish(u8"External", external, engine);
 
     // A consumer that resolves the name.
     PassDesc by_name_desc;
@@ -17664,11 +17660,11 @@ TEST(RenderEngineTest, HostPublishedTargetSurvivesTheFrame)
     // pass has to be valid apart from the one thing under test.
     by_name_desc.program     = vn::graphics::fullscreenCopyProgram();
     by_name_desc.inputs      = { ImageInput::byName(u8"External") };
-    (void)vn::test::applyPassForTest(*engine, std::move(by_name_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(by_name_desc), 0);
 
     // A consumer that declares the image it samples (the object path checks "was it produced this
     // frame", and a host binding is available every frame).
-    auto declared = intrusive_ptr<ImageRef>(new ImageRef(u8"External.color"));
+    auto declared = vn::make_shared<ImageRef>(u8"External.color");
     declared->bind(external, 0);
     PassDesc by_object_desc;
     by_object_desc.name    = u8"by_object";
@@ -17676,10 +17672,10 @@ TEST(RenderEngineTest, HostPublishedTargetSurvivesTheFrame)
     by_object_desc.camera  = camera;
     by_object_desc.program = vn::graphics::fullscreenCopyProgram();
     by_object_desc.inputs.push_back(ImageInput::byImage(declared));
-    (void)vn::test::applyPassForTest(*engine, std::move(by_object_desc), 1);
+    (void)vn::test::applyPassForTest(engine, std::move(by_object_desc), 1);
 
     for (int frame_index = 0; frame_index < 3; ++frame_index) {
-        engine->frame();
+        engine->frame(engine);
         EXPECT_EQ(engine->diagnosticCount(), 0u) << "frame " << frame_index;
     }
     EXPECT_EQ(engine->resolve(u8"External"), external.get());
@@ -17688,7 +17684,7 @@ TEST(RenderEngineTest, HostPublishedTargetSurvivesTheFrame)
     // unpublish() is what ends a host binding.
     engine->unpublish(u8"External");
     EXPECT_EQ(engine->resolve(u8"External"), nullptr);
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u); // both consumers now have nothing
     EXPECT_TRUE(received.empty() || received.size() >= 2u);
 }
@@ -17705,23 +17701,23 @@ TEST(RenderEngineTest, HostPublishedTargetSurvivesTheFrame)
 TEST(RenderEngineTest, FullscreenPassWithAProgramAndNoCameraIsReported)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     PassDesc producer_desc;
     producer_desc.name        = u8"scene";
     producer_desc.camera      = camera;
-    producer_desc.target      = Target::explicitTarget(RenderTargetPtr(new RenderTarget()));
+    producer_desc.target      = Target::explicitTarget(vn::make_shared<RenderTarget>());
     producer_desc.output      = Output::nameOnly(u8"SceneColor");
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
 
-    auto        program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto        program = vn::make_shared<ShaderProgram>();
     ShaderStage stage;
     stage.type   = ShaderStageType::Fragment;
     stage.source = u8"#version 450\nvoid main() {}\n";
@@ -17733,10 +17729,10 @@ TEST(RenderEngineTest, FullscreenPassWithAProgramAndNoCameraIsReported)
     light_desc.inputs  = { ImageInput::byName(u8"SceneColor") };
     light_desc.program = program;
     // NO camera: the program path has no view to build.
-    const auto light = vn::test::applyPassForTest(*engine, std::move(light_desc), 1);
+    const auto light = vn::test::applyPassForTest(engine, std::move(light_desc), 1);
 
     const int draws_before = backend->program_draws;
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -17746,12 +17742,12 @@ TEST(RenderEngineTest, FullscreenPassWithAProgramAndNoCameraIsReported)
     EXPECT_EQ(backend->program_draws - draws_before, 0);
 
     // Same problem next frame: one episode, one message.
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // Giving it a camera ends the episode, and the pass draws.
-    vn::test::updatePassForTest(*engine, light, [&camera](PassDesc& stated) { stated.camera = camera; });
-    engine->frame();
+    vn::test::updatePassForTest(engine, light, [&camera](PassDesc& stated) { stated.camera = camera; });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(backend->program_draws - draws_before, 1);
 }
@@ -17759,13 +17755,13 @@ TEST(RenderEngineTest, FullscreenPassWithAProgramAndNoCameraIsReported)
 TEST(RenderEngineTest, FullscreenPassWithoutAnyInputIsReportedOnce)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
 
     PassDesc consumer_desc;
@@ -17775,24 +17771,24 @@ TEST(RenderEngineTest, FullscreenPassWithoutAnyInputIsReportedOnce)
     // A drawable FullscreenPass names its program (see FullscreenPass): this test is about the wiring, so the
     // pass has to be valid apart from the one thing under test.
     consumer_desc.program = vn::graphics::fullscreenCopyProgram();
-    const auto consumer   = vn::test::applyPassForTest(*engine, std::move(consumer_desc), 0);
+    const auto consumer   = vn::test::applyPassForTest(engine, std::move(consumer_desc), 0);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
     EXPECT_NE(received[0].message.find(u8"overlay"), vn::String::npos);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // An input appears (a bound image with a producer registered earlier): the pass can draw, so
     // nothing more to say. The producer matters — an input image nobody produces is its own
     // report (see the declared-input-image tests below).
-    auto source = RenderTargetPtr(new RenderTarget());
-    auto image  = intrusive_ptr<ImageRef>(new ImageRef(u8"SceneColor"));
+    auto source = vn::make_shared<RenderTarget>();
+    auto image  = vn::make_shared<ImageRef>(u8"SceneColor");
     image->bind(source, 0);
-    vn::test::updatePassForTest(*engine, consumer, [&image](PassDesc& stated) { stated.inputs.push_back(ImageInput::byImage(image)); });
+    vn::test::updatePassForTest(engine, consumer, [&image](PassDesc& stated) { stated.inputs.push_back(ImageInput::byImage(image)); });
 
     PassDesc producer_desc;
     producer_desc.name         = u8"fill";
@@ -17800,13 +17796,13 @@ TEST(RenderEngineTest, FullscreenPassWithoutAnyInputIsReportedOnce)
     producer_desc.content      = vn::test::emptySceneForTest();
     producer_desc.target       = Target::explicitTarget(source);
     producer_desc.output       = Output::oneImage(image);
-    (void)vn::test::applyPassForTest(*engine, std::move(producer_desc), -1);
-    engine->frame();
+    (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // Its input leaves again: the same problem, so it is reported again.
-    vn::test::updatePassForTest(*engine, consumer, [](PassDesc& stated) { stated.inputs.clear(); });
-    engine->frame();
+    vn::test::updatePassForTest(engine, consumer, [](PassDesc& stated) { stated.inputs.clear(); });
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -17820,21 +17816,21 @@ TEST(RenderEngineTest, FullscreenPassWithoutAnyInputIsReportedOnce)
 TEST(RenderEngineTest, ScenePassWithoutInputIsNotReported)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.name   = u8"scene";
     pass_desc.camera = camera;
-    pass_desc.target = Target::explicitTarget(RenderTargetPtr(new RenderTarget()));
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    pass_desc.target = Target::explicitTarget(vn::make_shared<RenderTarget>());
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -17842,15 +17838,15 @@ TEST(RenderEngineTest, ScenePassWithoutInputIsNotReported)
 TEST(RenderEngineTest, PublishingOneTargetUnderOneNameTwiceIsNotACollision)
 {
     std::vector<RenderDiagnostic> received;
-    auto                          backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto                          engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
     ASSERT_TRUE(engine->initialize());
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
-    auto shared_target = RenderTargetPtr(new RenderTarget());
+    auto shared_target = vn::make_shared<RenderTarget>();
 
     const auto make_producer = [&camera, &shared_target](const vn::String& name, int order) {
         PassDesc desc;
@@ -17862,10 +17858,10 @@ TEST(RenderEngineTest, PublishingOneTargetUnderOneNameTwiceIsNotACollision)
     };
     auto first  = make_producer(u8"first", -2);
     auto second = make_producer(u8"second", -1);
-    (void)vn::test::applyPassForTest(*engine, first.first, first.second);
-    (void)vn::test::applyPassForTest(*engine, second.first, second.second);
+    (void)vn::test::applyPassForTest(engine, first.first, first.second);
+    (void)vn::test::applyPassForTest(engine, second.first, second.second);
 
-    engine->frame();
+    engine->frame(engine);
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -17889,7 +17885,7 @@ TEST(SceneTest, MeasureWhatOneCollectionCostsWithAMovingCamera)
         const long long budget_us = static_cast<long long>(drawables) * 3 + 1000;
 
         Scene                scene;
-        intrusive_ptr<Group> root = setIdentityRoot(scene);
+        sptr<Group> root = setIdentityRoot(scene);
         // A grid of unit triangles five units in front of the camera: all inside the frustum, at DIFFERENT
         // distances (so the sort has real work), and small enough that the walk's culling cannot remove any.
         for (std::size_t index = 0; index < drawables; ++index) {
@@ -17962,7 +17958,7 @@ TEST(SceneTest, MeasureWhatOneCollectionCostsWithAMovingCamera)
         EXPECT_EQ(scene.contentCollectReuseCount(), per_frame_reuses + static_cast<std::uint64_t>(kRepetitions));
 
         // And an EDIT is what buys a new walk: one node setter, one announcement, one fresh list.
-        intrusive_ptr<Group> moved = setIdentityRoot(scene);
+        sptr<Group> moved = setIdentityRoot(scene);
         scene.setContentFrame(static_cast<std::uint64_t>(kRepetitions) + 2U);
         root->children().front()->setOpacity(0.5f);
         const auto after_edit = scene.collectDrawItems(&camera);
@@ -18045,7 +18041,7 @@ TEST(SceneTest, MeasureWhereACollectionSpendsItsTime)
 
     /// Builds a scene of @p drawables unit triangles that fills the standard camera's view.
     const auto make_scene = [](std::size_t drawables) {
-        auto scene = intrusive_ptr<Scene>(new Scene());
+        auto scene = vn::make_shared<Scene>();
         auto root  = setIdentityRoot(*scene);
         for (std::size_t index = 0; index < drawables; ++index) {
             const double x = static_cast<double>(index % 50U) * 0.04 - 1.0;
@@ -18206,9 +18202,9 @@ TEST(SceneMutationTest, ReparentingMovesTheCommandAndBothSubtreeBoxes){
     Scene scene;
     auto  root = setIdentityRoot(scene);
 
-    auto left = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto left = vn::make_shared<MatrixTransform>();
     left->setMatrix(vn::math::translate(Vec3d(-2.0, 0.0, 0.0)));
-    auto right = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto right = vn::make_shared<MatrixTransform>();
     right->setMatrix(vn::math::translate(Vec3d(2.0, 0.0, 0.0)));
     root->addChild(left);
     root->addChild(right);
@@ -18257,23 +18253,23 @@ TEST(SceneMutationTest, ReparentingSwapsWhichStateOverridesApply)
     Scene scene;
     auto  root = setIdentityRoot(scene);
 
-    auto material_a = MaterialPtr(new Material());
-    auto material_b = MaterialPtr(new Material());
-    auto program_a  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto material_a = vn::make_shared<Material>();
+    auto material_b = vn::make_shared<Material>();
+    auto program_a  = vn::make_shared<ShaderProgram>();
     program_a->setName(u8"program-a");
-    auto program_b = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program_b = vn::make_shared<ShaderProgram>();
     program_b->setName(u8"program-b");
 
-    auto state_a = intrusive_ptr<StateNode>(new StateNode());
+    auto state_a = vn::make_shared<StateNode>();
     state_a->setMaterial(material_a);
     state_a->setProgram(program_a);
     state_a->setOpacity(0.25f);
-    auto state_b = intrusive_ptr<StateNode>(new StateNode());
+    auto state_b = vn::make_shared<StateNode>();
     state_b->setMaterial(material_b);
     state_b->setProgram(program_b);
     state_b->setOpacity(0.5f);
 
-    auto holder = intrusive_ptr<Group>(new Group());
+    auto holder = vn::make_shared<Group>();
     holder->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
     state_a->addChild(holder);
     root->addChild(state_a);
@@ -18318,13 +18314,13 @@ TEST(SceneMutationTest, SwappingMaterialAndProgramTakesEffectOnTheNextCollection
     Camera cam;
     setupLookAtCamera(cam);
 
-    auto material_x = MaterialPtr(new Material());
-    auto material_y = MaterialPtr(new Material());
+    auto material_x = vn::make_shared<Material>();
+    auto material_y = vn::make_shared<Material>();
     material_x->setDoubleSided(false);
     material_y->setDoubleSided(true);
-    auto program_x  = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program_x  = vn::make_shared<ShaderProgram>();
     program_x->setName(u8"program-x");
-    auto program_y = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program_y = vn::make_shared<ShaderProgram>();
     program_y->setName(u8"program-y");
 
     geom->setMaterial(material_x);
@@ -18424,7 +18420,7 @@ TEST(RenderEngineTest, AFrameAskedFromInsideAFrameIsRefusedInsteadOfWaitingForIt
     class ReentrantBackend : public MockBackend
     {
       public:
-        RenderEngine*    reenter_engine = nullptr;
+        sptr<RenderEngine> reenter_engine;
         bool             asked{ false };
         FrameCallOutcome nested_frame{};
         PrepareReport    nested_prepare{};
@@ -18434,33 +18430,33 @@ TEST(RenderEngineTest, AFrameAskedFromInsideAFrameIsRefusedInsteadOfWaitingForIt
         {
             if (!asked && reenter_engine != nullptr) {
                 asked          = true;
-                nested_frame   = reenter_engine->frame();
-                nested_prepare = reenter_engine->prepare();
+                nested_frame   = reenter_engine->frame(reenter_engine);
+                nested_prepare = reenter_engine->prepare(reenter_engine);
                 nested_wait    = reenter_engine->waitForFrame(std::chrono::milliseconds(0));
             }
             return MockBackend::executeFrame(frame, present_to);
         }
     };
 
-    auto backend = intrusive_ptr<ReentrantBackend>(new ReentrantBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<ReentrantBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish(); // the host's verb (see Scene::publish)
 
-    backend->reenter_engine = engine.get();
-    engine->setFrameThreading(FrameThreading::EngineThread);
-    ASSERT_TRUE(engine->frame().submitted());
+    backend->reenter_engine = engine;
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    ASSERT_TRUE(engine->frame(engine).submitted());
     ASSERT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000)))
         << "the outer frame is answered: the ask from inside it did not take the engine down";
 
@@ -18480,19 +18476,19 @@ TEST(RenderEngineTest, AFrameFromASecondHostThreadIsRefusedInsteadOfRacingTheCom
     // could rotate the same slot. It is refused now, and so is a call from the thread that already holds the interval -
     // which is what the peers do at their entry point (WebGPU: thread-affine; Unity: throws; Godot: thread guard) and
     // what the queue-less design allows (UE/Godot accept several producers only through a command queue).
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
     // A PASS NAMED A SCENE NOBODY PUBLISHED: the compile says so, which is the one report this test can stop inside
     // (the same trick `PlanTest.APlanFromAnotherThreadIsRefusedWhileThisOneCompiles` uses).
-    auto     camera      = vn::make_intrusive<Camera>();
-    auto     unpublished = vn::make_intrusive<Scene>();
+    auto     camera      = vn::make_shared<Camera>();
+    auto     unpublished = vn::make_shared<Scene>();
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = unpublished;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     std::mutex              gate;
     std::condition_variable changed;
@@ -18504,7 +18500,7 @@ TEST(RenderEngineTest, AFrameFromASecondHostThreadIsRefusedInsteadOfRacingTheCom
         if (!nested_asked) {
             // THE SAME THREAD, INSIDE THE CONTENT HALF: "I already hold it" is the other refusal (`Reentrant`).
             nested_asked = true;
-            nested       = engine->frame();
+            nested       = engine->frame(engine);
         }
         std::unique_lock<std::mutex> lock(gate);
         if (inside) {
@@ -18516,7 +18512,7 @@ TEST(RenderEngineTest, AFrameFromASecondHostThreadIsRefusedInsteadOfRacingTheCom
     });
 
     FrameCallOutcome outer{};
-    std::thread      driver([&] { outer = engine->frame(); });
+    std::thread      driver([&] { outer = engine->frame(engine); });
     {
         std::unique_lock<std::mutex> lock(gate);
         const bool                   entered = changed.wait_for(lock, std::chrono::seconds(5), [&] { return inside; });
@@ -18524,10 +18520,10 @@ TEST(RenderEngineTest, AFrameFromASecondHostThreadIsRefusedInsteadOfRacingTheCom
     }
 
     // THE OTHER HOST THREAD, WHILE THE FIRST ONE IS STOPPED INSIDE ITS COMPILE.
-    const FrameCallOutcome second = engine->frame();
+    const FrameCallOutcome second = engine->frame(engine);
     EXPECT_EQ(second.status, FrameCallOutcome::Status::NotReady) << "nothing was driven";
     EXPECT_EQ(second.reason, EngineNotReadyReason::Concurrent);
-    const PrepareReport second_prepare = engine->prepare();
+    const PrepareReport second_prepare = engine->prepare(engine);
     EXPECT_EQ(second_prepare.outcome, PrepareReport::Outcome::NotReady);
     EXPECT_EQ(second_prepare.reason, EngineNotReadyReason::Concurrent);
     EXPECT_EQ(engine->frameNumber(), 1U) << "a refused call takes no frame number";
@@ -18555,17 +18551,17 @@ TEST(RenderEngineTest, AFrameFromASecondHostThreadIsRefusedInsteadOfRacingTheCom
  */
 TEST(RenderEngineTest, APrepareFromInsideAPreparesCompileIsRefusedInsteadOfWaitingForItself)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto     camera      = vn::make_intrusive<Camera>();
-    auto     unpublished = vn::make_intrusive<Scene>();
+    auto     camera      = vn::make_shared<Camera>();
+    auto     unpublished = vn::make_shared<Scene>();
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = unpublished;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     bool             nested_asked{ false };
     FrameCallOutcome nested_frame{};
@@ -18575,11 +18571,11 @@ TEST(RenderEngineTest, APrepareFromInsideAPreparesCompileIsRefusedInsteadOfWaiti
             return;
         }
         nested_asked   = true;
-        nested_frame   = engine->frame();
-        nested_prepare = engine->prepare();
+        nested_frame   = engine->frame(engine);
+        nested_prepare = engine->prepare(engine);
     });
 
-    const PrepareReport outer = engine->prepare();
+    const PrepareReport outer = engine->prepare(engine);
     EXPECT_TRUE(nested_asked) << "the compile reported, so the interval was held while the sink ran";
     EXPECT_EQ(nested_frame.status, FrameCallOutcome::Status::NotReady) << "a frame asked from inside the prepare drove nothing";
     EXPECT_EQ(nested_frame.reason, EngineNotReadyReason::Reentrant);
@@ -18587,7 +18583,7 @@ TEST(RenderEngineTest, APrepareFromInsideAPreparesCompileIsRefusedInsteadOfWaiti
     EXPECT_EQ(nested_prepare.reason, EngineNotReadyReason::Reentrant) << "and a prepare asked from inside it says the same";
     EXPECT_NE(outer.outcome, PrepareReport::Outcome::NotReady) << "the outer prepare is the one that ran";
     EXPECT_EQ(engine->frameNumber(), 0U) << "a prepare takes no frame number, and the refusals took none either";
-    EXPECT_TRUE(engine->frame().ran()) << "the interval was released: the next frame is not refused";
+    EXPECT_TRUE(engine->frame(engine).ran()) << "the interval was released: the next frame is not refused";
 }
 
 /*
@@ -18599,17 +18595,17 @@ TEST(RenderEngineTest, APrepareFromInsideAPreparesCompileIsRefusedInsteadOfWaiti
  */
 TEST(RenderEngineTest, TwoHostThreadsPreparingAtOnceLeaveOneAnswered)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto     camera      = vn::make_intrusive<Camera>();
-    auto     unpublished = vn::make_intrusive<Scene>();
+    auto     camera      = vn::make_shared<Camera>();
+    auto     unpublished = vn::make_shared<Scene>();
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = unpublished;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     std::mutex              gate;
     std::condition_variable changed;
@@ -18628,13 +18624,13 @@ TEST(RenderEngineTest, TwoHostThreadsPreparingAtOnceLeaveOneAnswered)
     });
 
     PrepareReport first{};
-    std::thread   driver([&] { first = engine->prepare(); });
+    std::thread   driver([&] { first = engine->prepare(engine); });
     {
         std::unique_lock<std::mutex> lock(gate);
         ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [&] { return inside; })) << "the driver is inside";
     }
 
-    const PrepareReport second = engine->prepare();
+    const PrepareReport second = engine->prepare(engine);
     EXPECT_EQ(second.outcome, PrepareReport::Outcome::NotReady) << "nothing was prepared by the second caller";
     EXPECT_EQ(second.reason, EngineNotReadyReason::Concurrent) << "and it was told why, at once";
     EXPECT_EQ(engine->frameNumber(), 0U);
@@ -18646,7 +18642,7 @@ TEST(RenderEngineTest, TwoHostThreadsPreparingAtOnceLeaveOneAnswered)
     changed.notify_all();
     driver.join();
     EXPECT_NE(first.outcome, PrepareReport::Outcome::NotReady) << "the prepare that held the interval still answered";
-    EXPECT_TRUE(engine->frame().ran()) << "and it released it";
+    EXPECT_TRUE(engine->frame(engine).ran()) << "and it released it";
 }
 
 /*
@@ -18658,35 +18654,35 @@ TEST(RenderEngineTest, TwoHostThreadsPreparingAtOnceLeaveOneAnswered)
  */
 TEST(RenderEngineTest, ASecondHostThreadDrivesTheNextFrameOnceTheIntervalIsFree)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     constexpr int              kFrames = 6;
     std::vector<std::uint64_t> numbers;
     numbers.reserve(kFrames);
     for (int frame = 0; frame < kFrames; ++frame) {
         std::thread driver([&] {
-            EXPECT_TRUE(engine->frame().submitted()) << "turn " << frame << " drove a frame";
+            EXPECT_TRUE(engine->frame(engine).submitted()) << "turn " << frame << " drove a frame";
             EXPECT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000))) << "turn " << frame << " was answered";
             numbers.push_back(engine->frameNumber());
         });
         driver.join();
     }
-    engine->setFrameThreading(FrameThreading::Inline);
+    engine->setFrameThreading(FrameThreading::Inline, engine);
 
     ASSERT_EQ(numbers.size(), static_cast<std::size_t>(kFrames));
     for (int frame = 0; frame < kFrames; ++frame) {
@@ -18707,25 +18703,25 @@ TEST(RenderEngineTest, ASecondHostThreadDrivesTheNextFrameOnceTheIntervalIsFree)
  */
 TEST(RenderEngineTest, TwoThreadsWaitingForOneFrameAreBothAnswered)
 {
-    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered(); // the frame is IN FLIGHT, and cannot finish on its own
 
     std::atomic<int> answered{ 0 };
@@ -18745,7 +18741,7 @@ TEST(RenderEngineTest, TwoThreadsWaitingForOneFrameAreBothAnswered)
     EXPECT_EQ(answered.load(), 2) << "both waiters were answered by the same completion";
     EXPECT_EQ(engine->presentRecord().frame, 1U);
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
-    engine->setFrameThreading(FrameThreading::Inline);
+    engine->setFrameThreading(FrameThreading::Inline, engine);
 }
 
 /*
@@ -18757,33 +18753,33 @@ TEST(RenderEngineTest, TwoThreadsWaitingForOneFrameAreBothAnswered)
  */
 TEST(RenderEngineTest, ASinkDrivingAnotherEngineLeavesTheFirstOneWhole)
 {
-    auto backend_a = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine_a  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine_a->setDevice(backend_a);
+    auto backend_a = vn::make_shared<MockBackend>();
+    auto engine_a  = vn::make_shared<RenderEngine>();
+    engine_a->setDevice(backend_a, engine_a);
     ASSERT_TRUE(engine_a->initialize());
 
-    auto scene_b = intrusive_ptr<Scene>(new Scene());
+    auto scene_b = vn::make_shared<Scene>();
     auto root_b  = setIdentityRoot(*scene_b);
     root_b->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri_b"));
-    auto camera_b = intrusive_ptr<Camera>(new Camera());
+    auto camera_b = vn::make_shared<Camera>();
     setupLookAtCamera(*camera_b);
-    auto backend_b = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine_b  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine_b->setDevice(backend_b);
+    auto backend_b = vn::make_shared<MockBackend>();
+    auto engine_b  = vn::make_shared<RenderEngine>();
+    engine_b->setDevice(backend_b, engine_b);
     ASSERT_TRUE(engine_b->initialize());
     PassDesc pass_b;
     pass_b.camera  = camera_b;
     pass_b.content = scene_b;
-    (void)vn::test::applyPassForTest(*engine_b, std::move(pass_b), 0);
+    (void)vn::test::applyPassForTest(engine_b, std::move(pass_b), 0);
     (void)scene_b->publish();
 
     // A's picture is the one whose compile reports (see the case above): the sink is where the nesting happens.
-    auto     camera_a      = vn::make_intrusive<Camera>();
-    auto     unpublished_a = vn::make_intrusive<Scene>();
+    auto     camera_a      = vn::make_shared<Camera>();
+    auto     unpublished_a = vn::make_shared<Scene>();
     PassDesc pass_a;
     pass_a.camera  = camera_a;
     pass_a.content = unpublished_a;
-    (void)vn::test::applyPassForTest(*engine_a, std::move(pass_a), 0);
+    (void)vn::test::applyPassForTest(engine_a, std::move(pass_a), 0);
 
     bool             nested_asked{ false };
     FrameCallOutcome nested_other{};
@@ -18794,13 +18790,13 @@ TEST(RenderEngineTest, ASinkDrivingAnotherEngineLeavesTheFirstOneWhole)
             return;
         }
         nested_asked        = true;
-        nested_other        = engine_b->frame();
+        nested_other        = engine_b->frame(engine_b);
         nested_other_number = engine_b->frameNumber();
         // ...AND THE OUTER ENGINE'S INTERVAL IS STILL ITS OWN, which is what the restore has to get right.
-        nested_own          = engine_a->frame();
+        nested_own          = engine_a->frame(engine_a);
     });
 
-    const FrameCallOutcome outer = engine_a->frame();
+    const FrameCallOutcome outer = engine_a->frame(engine_a);
     EXPECT_TRUE(outer.ran()) << "the interrupted frame still ran";
     EXPECT_TRUE(nested_asked) << "the sink ran inside A's compile";
     EXPECT_TRUE(nested_other.ran()) << "another engine's interval is not A's - it ran whole, inline";
@@ -18822,17 +18818,17 @@ TEST(RenderEngineTest, ASinkDrivingAnotherEngineLeavesTheFirstOneWhole)
  */
 TEST(RenderEngineTest, ASecondThreadCannotChangeTheFrameThreadWhileAFrameIsInFlight)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto     camera      = vn::make_intrusive<Camera>();
-    auto     unpublished = vn::make_intrusive<Scene>();
+    auto     camera      = vn::make_shared<Camera>();
+    auto     unpublished = vn::make_shared<Scene>();
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = unpublished;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     std::mutex              gate;
     std::condition_variable changed;
@@ -18853,15 +18849,15 @@ TEST(RenderEngineTest, ASecondThreadCannotChangeTheFrameThreadWhileAFrameIsInFli
     });
 
     FrameCallOutcome outer{};
-    std::thread      driver([&] { outer = engine->frame(); });
+    std::thread      driver([&] { outer = engine->frame(engine); });
     {
         std::unique_lock<std::mutex> lock(gate);
         ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [&] { return inside; })) << "the driver is inside its compile";
     }
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     EXPECT_EQ(engine->frameThreading(), FrameThreading::Inline) << "the mode did not change under the frame";
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     {
         const std::lock_guard<std::mutex> lock(gate);
         EXPECT_EQ(refusals, 1) << "the same refusal is reported once per episode, not once per call";
@@ -18877,9 +18873,9 @@ TEST(RenderEngineTest, ASecondThreadCannotChangeTheFrameThreadWhileAFrameIsInFli
     }
 
     // BETWEEN FRAMES THE SAME CALL LANDS, and the mode is readable from any thread.
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     EXPECT_EQ(engine->frameThreading(), FrameThreading::EngineThread);
-    engine->setFrameThreading(FrameThreading::Inline);
+    engine->setFrameThreading(FrameThreading::Inline, engine);
     EXPECT_EQ(engine->frameThreading(), FrameThreading::Inline);
 }
 
@@ -18910,28 +18906,28 @@ TEST(RenderEngineTest, AShutdownFromTheFrameThreadIsRefusedAndTheEngineKeepsRunn
         bool report_next = false;
     };
 
-    auto backend = intrusive_ptr<ReportingBackend>(new ReportingBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<ReportingBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
 
     std::atomic<int> refusals{ 0 };
     engine->setDiagnosticSink([&](const RenderDiagnostic& diagnostic) {
         if (diagnostic.category == DiagnosticCategory::SubmissionFailed) {
             // THE HOST'S REACTION, ON THE THREAD THE BACKEND REPORTED FROM: the frame asking for its own teardown.
-            engine->shutdown();
+            engine->shutdown(engine);
             return;
         }
         if (diagnostic.code == u8"engine.shutdown.refused_from_frame") {
@@ -18940,20 +18936,20 @@ TEST(RenderEngineTest, AShutdownFromTheFrameThreadIsRefusedAndTheEngineKeepsRunn
     });
 
     backend->report_next = true;
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     ASSERT_TRUE(engine->waitForFrame(std::chrono::seconds(5))) << "the frame that reported is answered";
     EXPECT_EQ(refusals.load(), 1) << "the refusal is said once, with the cause";
     EXPECT_EQ(engine->frameThreading(), FrameThreading::EngineThread) << "nothing was torn down: the pump still has its thread";
 
     // THE WEDGE THIS RECORDS: with a runner that had left its loop, this frame was handed over, never run, and every
     // later frame blocked in `beginFrame`'s `waitIdle`.
-    ASSERT_TRUE(engine->frame().submitted()) << "the engine still drives frames";
+    ASSERT_TRUE(engine->frame(engine).submitted()) << "the engine still drives frames";
     EXPECT_TRUE(engine->waitForFrame(std::chrono::seconds(5))) << "the frame after the refusal is answered";
     EXPECT_EQ(engine->presentRecord().frame, 2U);
 
     // AND THE SAME CALL LANDS BETWEEN FRAMES.
-    engine->shutdown();
-    EXPECT_EQ(engine->frame().status, FrameCallOutcome::Status::NotReady) << "the engine is detached";
+    engine->shutdown(engine);
+    EXPECT_EQ(engine->frame(engine).status, FrameCallOutcome::Status::NotReady) << "the engine is detached";
 }
 
 /*
@@ -18965,17 +18961,17 @@ TEST(RenderEngineTest, AShutdownFromTheFrameThreadIsRefusedAndTheEngineKeepsRunn
  */
 TEST(RenderEngineTest, ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBuilt)
 {
-    auto backend = intrusive_ptr<MockBackend>(new MockBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto camera      = vn::make_intrusive<Camera>();
-    auto unpublished = vn::make_intrusive<Scene>();
+    auto camera      = vn::make_shared<Camera>();
+    auto unpublished = vn::make_shared<Scene>();
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = unpublished; // never published: the compile reports from inside itself
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     std::mutex              gate;
     std::condition_variable changed;
@@ -18996,14 +18992,14 @@ TEST(RenderEngineTest, ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBui
     });
 
     FrameCallOutcome outer{};
-    std::thread      driver([&] { outer = engine->frame(); });
+    std::thread      driver([&] { outer = engine->frame(engine); });
     {
         std::unique_lock<std::mutex> lock(gate);
         ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [&] { return inside; }))
             << "the driver is inside its compile";
     }
 
-    engine->shutdown();
+    engine->shutdown(engine);
     {
         const std::lock_guard<std::mutex> lock(gate);
         EXPECT_EQ(refusals.load(), 1) << "the refusal is said once, with the cause";
@@ -19014,8 +19010,8 @@ TEST(RenderEngineTest, ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBui
     EXPECT_TRUE(outer.ran()) << "the frame that held the interval was left alone";
 
     // BETWEEN FRAMES THE SAME CALL LANDS, and the detach is visible: a frame is no longer driven.
-    engine->shutdown();
-    EXPECT_EQ(engine->frame().status, FrameCallOutcome::Status::NotReady);
+    engine->shutdown(engine);
+    EXPECT_EQ(engine->frame(engine).status, FrameCallOutcome::Status::NotReady);
 }
 
 /*
@@ -19028,30 +19024,30 @@ TEST(RenderEngineTest, ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBui
  */
 TEST(RenderEngineTest, SwitchingBackToInlineWaitsForAnAnswerInsteadOfRefusingIt)
 {
-    auto backend = intrusive_ptr<GatedBackend>(new GatedBackend());
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    engine->setDevice(backend);
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
     ASSERT_TRUE(engine->initialize());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
     PassDesc pass_desc;
     pass_desc.camera  = camera;
     pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*engine, std::move(pass_desc), 0);
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread);
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
     backend->arm();
-    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered(); // the ANSWER half is inside the device
 
     std::atomic<bool> returned{ false };
     std::thread       switcher([&] {
-        engine->setFrameThreading(FrameThreading::Inline);
+        engine->setFrameThreading(FrameThreading::Inline, engine);
         returned.store(true);
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(50));

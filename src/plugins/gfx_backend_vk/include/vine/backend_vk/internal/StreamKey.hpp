@@ -7,7 +7,7 @@
 #include <functional>
 
 #include <vine/Buffer.hpp>
-#include <vine/intrusive_ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -71,7 +71,7 @@ struct StreamKeyHash {
  *   which no entry is ever filed under because a stream is only built from bytes that exist.
  * - THE REVISION IS READ HERE, so the caller that uploads afterwards records AT LEAST the revision it keyed on: a
  *   writer landing in between costs one extra upload, never stale bytes filed under a newer number.
- * - THE POINTER IS BORROWED (a `Buffer` is reached through `intrusive_ptr`; the key only names it), and it is a
+ * - THE POINTER IS BORROWED (a `Buffer` is reached through `sptr`; the key only names it), and it is a
  *   `Buffer<T> const*` so one definition serves a mutable and a read-only holder - the identity does not care which.
  *
  * @param buffer The buffer whose bytes are read (borrowed; null names nothing).

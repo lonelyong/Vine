@@ -52,7 +52,7 @@ class MixedMesh : public Mesh {
      * @return Buffer containing the corner boundary offsets, or null when unset.
      */
     [[nodiscard]]
-    intrusive_ptr<const Buffer<std::uint32_t>> faceOffsetsBuffer() const noexcept
+    sptr<const Buffer<std::uint32_t>> faceOffsetsBuffer() const noexcept
     {
         return face_offsets_;
     }
@@ -65,7 +65,7 @@ class MixedMesh : public Mesh {
      *
      * @param offsets Buffer containing boundaries from zero to the corner count; null clears the offsets.
      */
-    void setFaceOffsets(intrusive_ptr<const Buffer<std::uint32_t>> offsets)
+    void setFaceOffsets(sptr<const Buffer<std::uint32_t>> offsets)
     {
         face_offsets_ = std::move(offsets);
         this->clearBvh();
@@ -193,7 +193,7 @@ class MixedMesh : public Mesh {
      * @return The converted triangle mesh.
      */
     [[nodiscard]]
-    intrusive_ptr<TriangleMesh> toTriangleMesh() const
+    sptr<TriangleMesh> toTriangleMesh() const
     {
         if (!isValid()) {
             throw std::invalid_argument("MixedMesh::toTriangleMesh requires a valid mesh");
@@ -219,7 +219,7 @@ class MixedMesh : public Mesh {
             }
         }
 
-        auto triangle_mesh = intrusive_ptr<TriangleMesh>(new TriangleMesh());
+        auto triangle_mesh = vn::make_shared<TriangleMesh>();
         const auto positions = this->positions();
         triangle_mesh->setPositions({ positions.begin(), positions.end() });
         const auto normals = this->normals();
@@ -276,7 +276,7 @@ class MixedMesh : public Mesh {
         return this->hasIndices() ? this->indices()[corner] : corner;
     }
 
-    intrusive_ptr<const Buffer<std::uint32_t>> face_offsets_;
+    sptr<const Buffer<std::uint32_t>> face_offsets_;
 };
 
 VN_MODELS_NS_END

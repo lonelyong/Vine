@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
@@ -6,7 +6,7 @@
 #include <vector>
 
 #include <vine/math/Vector3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/DofInfo.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
@@ -124,7 +124,7 @@ class VN_ROBOTICS_CORE_API Joint : public kinematics::Frame {
      *
      * @return The parent link, or null.
      */
-    raw_ptr<Link> parentLink() const
+    rptr<Link> parentLink() const
     {
         return parent_link_;
     }
@@ -134,7 +134,7 @@ class VN_ROBOTICS_CORE_API Joint : public kinematics::Frame {
      *
      * @param link The parent link, or null.
      */
-    void setParentLink(raw_ptr<Link> link)
+    void setParentLink(rptr<Link> link)
     {
         parent_link_ = link;
     }
@@ -144,7 +144,7 @@ class VN_ROBOTICS_CORE_API Joint : public kinematics::Frame {
      *
      * @return The child link, or null.
      */
-    raw_ptr<Link> childLink() const
+    rptr<Link> childLink() const
     {
         return child_link_;
     }
@@ -154,7 +154,7 @@ class VN_ROBOTICS_CORE_API Joint : public kinematics::Frame {
      *
      * @param link The child link, or null.
      */
-    void setChildLink(raw_ptr<Link> link)
+    void setChildLink(rptr<Link> link)
     {
         child_link_ = link;
     }
@@ -172,8 +172,8 @@ class VN_ROBOTICS_CORE_API Joint : public kinematics::Frame {
 
   private:
     std::vector<kinematics::DofInfo> dof_infos_;
-    raw_ptr<Link>                    parent_link_{ nullptr };
-    raw_ptr<Link>                    child_link_{ nullptr };
+    rptr<Link>                    parent_link_{ nullptr };
+    rptr<Link>                    child_link_{ nullptr };
 };
 
 VN_ROBOTICS_WORKCELL_NS_END

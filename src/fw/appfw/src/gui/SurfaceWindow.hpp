@@ -67,16 +67,16 @@ class SurfaceWindow : public QWindow {
     /**
      * @brief Gets the render engine this surface drives.
      *
-     * @return The engine, or nullptr when creation failed.
+     * @return The engine, or an empty handle when creation failed.
      */
-    vn::graphics::RenderEngine* engine() const;
+    vn::sptr<vn::graphics::RenderEngine> engine() const;
 
     /**
      * @brief Gets the interactive primary view bound to the engine.
      *
-     * @return The view (never null while the surface is alive).
+     * @return The view (shared with this surface), or an empty handle when there is none.
      */
-    vn::graphics::SceneView* view() const;
+    vn::sptr<vn::graphics::SceneView> view() const;
 
     /**
      * @brief Gets the render surface of this window.
@@ -85,9 +85,9 @@ class SurfaceWindow : public QWindow {
      * and a host that builds its own main pass declares that pass instead - which is what keeps the default
      * pipeline from being built beside it.
      *
-     * @return The surface (never null while the surface is alive).
+     * @return The surface (shared with this window), or an empty handle when there is none.
      */
-    vn::graphics::RenderArea* area() const;
+    vn::sptr<vn::graphics::RenderArea> area() const;
 
     /**
      * @brief Gets the viewer managing this area's picture (see Viewer).

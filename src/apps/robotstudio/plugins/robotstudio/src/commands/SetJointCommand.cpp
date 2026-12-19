@@ -119,7 +119,7 @@ vn::async::Task<vn::appfw::CommandResult> SetJointCommand::execute(vn::appfw::Co
     }
 
     const vn::robotics::workcell::Joint* joint = nullptr;
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> candidate : device->joints()) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> candidate : device->joints()) {
         if (candidate != nullptr && candidate->name() == joint_name) {
             joint = candidate;
             break;

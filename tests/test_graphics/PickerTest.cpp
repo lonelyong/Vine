@@ -22,7 +22,7 @@
 namespace
 {
 
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::math::Vec2i;
 using vn::math::Vec3d;
 
@@ -40,7 +40,7 @@ using vn::math::Vec3d;
  * @param z    Depth the quad stands at.
  * @return Geometry reading indexed positions, one triangle draw.
  */
-intrusive_ptr<vn::graphics::Geometry> makeQuad(double x0, double x1, double y0, double y1, const vn::String& name, float z = 0.0F)
+sptr<vn::graphics::Geometry> makeQuad(double x0, double x1, double y0, double y1, const vn::String& name, float z = 0.0F)
 {
     const auto f = [](double value) { return static_cast<float>(value); };
     std::vector<float> positions{
@@ -51,10 +51,10 @@ intrusive_ptr<vn::graphics::Geometry> makeQuad(double x0, double x1, double y0, 
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 3U, 0U, 3U, 2U };
 
-    auto geometry = vn::make_intrusive<vn::graphics::Geometry>();
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<vn::graphics::Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
-    auto arena = intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices)));
+    auto arena = vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices));
     vn::graphics::Primitive primitive;
     primitive.topology = vn::graphics::Topology::Triangles;
     primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(std::move(arena));
@@ -72,9 +72,9 @@ intrusive_ptr<vn::graphics::Geometry> makeQuad(double x0, double x1, double y0, 
  * @param distance Eye height above the plane (the picture keeps the same shape for every distance).
  * @return Camera looking straight down at @p target.
  */
-intrusive_ptr<vn::graphics::Camera> makeCamera(const Vec3d& target, double distance = 5.0)
+sptr<vn::graphics::Camera> makeCamera(const Vec3d& target, double distance = 5.0)
 {
-    auto camera = vn::make_intrusive<vn::graphics::Camera>();
+    auto camera = vn::make_shared<vn::graphics::Camera>();
     camera->lookAt(Vec3d(target.x, target.y, distance), target, Vec3d(0.0, 1.0, 0.0));
     camera->setPerspective(45.0, 0.1, 100.0);
     camera->setAspect(1.0);
@@ -86,7 +86,7 @@ intrusive_ptr<vn::graphics::Camera> makeCamera(const Vec3d& target, double dista
  */
 class FactsOnlyContext final : public vn::graphics::ToolContext {
   public:
-    FactsOnlyContext(vn::raw_ptr<vn::graphics::Camera> camera, vn::raw_ptr<vn::graphics::Scene> scene, Vec2i extent,
+    FactsOnlyContext(vn::rptr<vn::graphics::Camera> camera, vn::rptr<vn::graphics::Scene> scene, Vec2i extent,
                      vn::graphics::CameraSnapshot presented) noexcept
       : camera_(camera)
       , scene_(scene)
@@ -95,12 +95,12 @@ class FactsOnlyContext final : public vn::graphics::ToolContext {
     {}
 
   public:
-    [[nodiscard]] vn::raw_ptr<vn::graphics::Camera> camera() const override
+    [[nodiscard]] vn::rptr<vn::graphics::Camera> camera() const override
     {
         return camera_;
     }
 
-    [[nodiscard]] vn::raw_ptr<vn::graphics::Scene> scene() const override
+    [[nodiscard]] vn::rptr<vn::graphics::Scene> scene() const override
     {
         return scene_;
     }
@@ -116,8 +116,8 @@ class FactsOnlyContext final : public vn::graphics::ToolContext {
     }
 
   private:
-    vn::raw_ptr<vn::graphics::Camera> camera_;
-    vn::raw_ptr<vn::graphics::Scene>  scene_;
+    vn::rptr<vn::graphics::Camera> camera_;
+    vn::rptr<vn::graphics::Scene>  scene_;
     Vec2i                             extent_;
     vn::graphics::CameraSnapshot      presented_;
 };
@@ -140,7 +140,7 @@ constexpr double centreY(int height)
 TEST(PickerTest, APickHitsTheTriangleUnderThePixel)
 {
     vn::graphics::Scene scene;
-    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    auto                root = vn::make_shared<vn::graphics::Group>();
     scene.setRoot(root);
     root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"quad"));
 
@@ -161,11 +161,11 @@ TEST(PickerTest, APickHitsTheTriangleUnderThePixel)
 TEST(PickerTest, TheMaskExcludesTheOverlay)
 {
     vn::graphics::Scene scene;
-    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    auto                root = vn::make_shared<vn::graphics::Group>();
     scene.setRoot(root);
     root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"base"));
 
-    auto state = vn::make_intrusive<vn::graphics::StateNode>();
+    auto state = vn::make_shared<vn::graphics::StateNode>();
     state->setLayers(1U << 3); // the overlay's own layer, exactly like the product view's highlight
     state->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"overlay", 0.5F));
     root->addChild(state);
@@ -189,7 +189,7 @@ TEST(PickerTest, TheMaskExcludesTheOverlay)
 TEST(PickerTest, ThePixelExtentIsTheEventsOwnUnit)
 {
     vn::graphics::Scene scene;
-    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    auto                root = vn::make_shared<vn::graphics::Group>();
     scene.setRoot(root);
     root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"quad"));
 
@@ -211,7 +211,7 @@ TEST(PickerTest, ThePixelExtentIsTheEventsOwnUnit)
 TEST(PickerTest, APickUsesThePresentedPicture)
 {
     vn::graphics::Scene scene;
-    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    auto                root = vn::make_shared<vn::graphics::Group>();
     scene.setRoot(root);
     root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"left"));
     root->addChild(makeQuad(2.0, 3.0, 0.0, 1.0, u8"right"));
@@ -235,7 +235,7 @@ TEST(PickerTest, APickUsesThePresentedPicture)
 TEST(PickerTest, AContextDerivesItsPickerFromTheFourFacts)
 {
     vn::graphics::Scene scene;
-    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    auto                root = vn::make_shared<vn::graphics::Group>();
     scene.setRoot(root);
     root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"left"));
     root->addChild(makeQuad(2.0, 3.0, 0.0, 1.0, u8"right"));
@@ -255,7 +255,7 @@ TEST(PickerTest, AContextDerivesItsPickerFromTheFourFacts)
 TEST(PickerTest, AnUnsizedPicturePicksNothing)
 {
     vn::graphics::Scene scene;
-    auto                root = vn::make_intrusive<vn::graphics::Group>();
+    auto                root = vn::make_shared<vn::graphics::Group>();
     scene.setRoot(root);
     root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"quad"));
 

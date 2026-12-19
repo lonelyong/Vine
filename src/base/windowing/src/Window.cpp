@@ -10,11 +10,11 @@ Window::~Window() = default;
 
 VN_OBJECT_META_IMPL(Window, Object)
 
-void Window::processEvents()
+void Window::processEvents(const sptr<Window>& self)
 {
     // THE WINDOW OUTLIVES ITS OWN DISPATCH (`N6`, see the header): a handler may release the owner's last reference,
     // and this local is what makes the window die after the platform half returned - never between two of its events.
-    const intrusive_ptr<Window> keep_alive(this);
+    const sptr<Window> keep_alive = self;
     dispatchPlatformEvents();
 }
 

@@ -17,7 +17,7 @@ FrameResources::FrameResources() = default;
 
 FrameResources::~FrameResources() = default;
 
-String FrameResources::publish(const String& name, intrusive_ptr<RenderTarget> target)
+String FrameResources::publish(const String& name, sptr<RenderTarget> target)
 {
     if (name.empty()) {
         return {}; // no name: nothing to serve, and nothing a consumer could have asked for
@@ -52,7 +52,7 @@ void FrameResources::unpublish(const String& name)
     unpublishable_host_names_.erase(name);
 }
 
-const std::map<String, intrusive_ptr<RenderTarget>>& FrameResources::frameBindings() const noexcept
+const std::map<String, sptr<RenderTarget>>& FrameResources::frameBindings() const noexcept
 {
     // The compile's own copy: written by beginFrame, read only by the frame that took it (see the class note).
     return frame_bindings_;
@@ -91,12 +91,12 @@ void FrameResources::seedFromHostBindings()
     }
 }
 
-bool FrameResources::wasProduced(raw_ptr<const RenderTarget> target) const noexcept
+bool FrameResources::wasProduced(rptr<const RenderTarget> target) const noexcept
 {
     return std::find(produced_.begin(), produced_.end(), target) != produced_.end();
 }
 
-void FrameResources::recordProduced(raw_ptr<const RenderTarget> target)
+void FrameResources::recordProduced(rptr<const RenderTarget> target)
 {
     if (target == nullptr) {
         return;
@@ -106,7 +106,7 @@ void FrameResources::recordProduced(raw_ptr<const RenderTarget> target)
     }
 }
 
-raw_ptr<RenderTarget> FrameResources::recordPublication(raw_ptr<const RenderPass> pass, raw_ptr<RenderTarget> target)
+rptr<RenderTarget> FrameResources::recordPublication(rptr<const RenderPass> pass, rptr<RenderTarget> target)
 {
     if (pass == nullptr) {
         return nullptr;
@@ -115,7 +115,7 @@ raw_ptr<RenderTarget> FrameResources::recordPublication(raw_ptr<const RenderPass
     const std::lock_guard<std::mutex> lock(tables_mutex_);
     for (FramePublication& publication : publications_) {
         if (publication.pass != nullptr && publication.pass->outputName() == name) {
-            raw_ptr<RenderTarget> previous = publication.target; // what the collision report compares against
+            rptr<RenderTarget> previous = publication.target; // what the collision report compares against
             publication.target             = target;             // the latest publisher serves the name from here on
             return previous;
         }
@@ -124,7 +124,7 @@ raw_ptr<RenderTarget> FrameResources::recordPublication(raw_ptr<const RenderPass
     return nullptr;
 }
 
-raw_ptr<RenderTarget> FrameResources::resolve(const String& name) const noexcept
+rptr<RenderTarget> FrameResources::resolve(const String& name) const noexcept
 {
     // THE HOST'S ANSWER: this frame's publications (locked, because the compile is writing them) and the LIVE
     // standing binding - a host that just published asks what it just published.
@@ -138,7 +138,7 @@ raw_ptr<RenderTarget> FrameResources::resolve(const String& name) const noexcept
     return (bound != host_outputs_.end()) ? bound->second.get() : nullptr;
 }
 
-raw_ptr<RenderTarget> FrameResources::resolveForFrame(const String& name) const noexcept
+rptr<RenderTarget> FrameResources::resolveForFrame(const String& name) const noexcept
 {
     // THE FRAME'S ANSWER: the same publications, but the bindings the head took - so a host publish landing
     // mid-compile answers on the next frame instead of answering one row of this one.
@@ -160,13 +160,13 @@ void FrameResources::beginTransientCompile()
     }
 }
 
-intrusive_ptr<RenderTarget> FrameResources::resolveTransient(const String& identity, const TransientShape& shape, int width, int height, RenderDevice* device)
+sptr<RenderTarget> FrameResources::resolveTransient(const String& identity, const TransientShape& shape, int width, int height, RenderDevice* device)
 {
     if (identity.empty()) {
         return nullptr;
     }
-    intrusive_ptr<RenderTarget> replaced; // let go by a shape change: told to the device AFTER the lock
-    intrusive_ptr<RenderTarget> answer;
+    sptr<RenderTarget> replaced; // let go by a shape change: told to the device AFTER the lock
+    sptr<RenderTarget> answer;
     {
         const std::lock_guard<std::mutex> lock(tables_mutex_);
         TransientTarget*                  declared = nullptr;
@@ -207,7 +207,7 @@ intrusive_ptr<RenderTarget> FrameResources::resolveTransient(const String& ident
 
 void FrameResources::retireUndeclared(RenderDevice* device)
 {
-    std::vector<intrusive_ptr<RenderTarget>> retired; // emptied normally; a shape change is what fills it
+    std::vector<sptr<RenderTarget>> retired; // emptied normally; a shape change is what fills it
     {
         const std::lock_guard<std::mutex> lock(tables_mutex_);
         for (auto transient = transients_.begin(); transient != transients_.end();) {
@@ -219,7 +219,7 @@ void FrameResources::retireUndeclared(RenderDevice* device)
             transient = transients_.erase(transient);
         }
     }
-    for (const intrusive_ptr<RenderTarget>& target : retired) {
+    for (const sptr<RenderTarget>& target : retired) {
         release(target.get(), device);
     }
 }
@@ -230,7 +230,7 @@ std::size_t FrameResources::transientCount() const noexcept
     return transients_.size();
 }
 
-raw_ptr<RenderTarget> FrameResources::transient(const String& identity) const noexcept
+rptr<RenderTarget> FrameResources::transient(const String& identity) const noexcept
 {
     if (identity.empty()) {
         return nullptr;
@@ -244,7 +244,7 @@ raw_ptr<RenderTarget> FrameResources::transient(const String& identity) const no
     return nullptr;
 }
 
-bool FrameResources::owns(raw_ptr<const RenderTarget> target) const noexcept
+bool FrameResources::owns(rptr<const RenderTarget> target) const noexcept
 {
     const std::lock_guard<std::mutex> lock(tables_mutex_);
     return std::any_of(transients_.begin(), transients_.end(), [target](const TransientTarget& transient) { return transient.target.get() == target; });
@@ -252,7 +252,7 @@ bool FrameResources::owns(raw_ptr<const RenderTarget> target) const noexcept
 
 void FrameResources::releaseAll(RenderDevice* device)
 {
-    std::vector<intrusive_ptr<RenderTarget>> released;
+    std::vector<sptr<RenderTarget>> released;
     {
         const std::lock_guard<std::mutex> lock(tables_mutex_);
         released.reserve(transients_.size());
@@ -261,14 +261,14 @@ void FrameResources::releaseAll(RenderDevice* device)
         }
         transients_.clear();
     }
-    for (const intrusive_ptr<RenderTarget>& target : released) {
+    for (const sptr<RenderTarget>& target : released) {
         release(target.get(), device);
     }
 }
 
-intrusive_ptr<RenderTarget> FrameResources::makeTransientTarget(const String& identity, int width, int height, const TransientShape& shape)
+sptr<RenderTarget> FrameResources::makeTransientTarget(const String& identity, int width, int height, const TransientShape& shape)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(identity);
     for (const RenderTarget::ColorFormat format : shape.colors) {
         target->attachColor(format);
@@ -281,7 +281,7 @@ intrusive_ptr<RenderTarget> FrameResources::makeTransientTarget(const String& id
     return target;
 }
 
-void FrameResources::release(raw_ptr<RenderTarget> target, RenderDevice* device)
+void FrameResources::release(rptr<RenderTarget> target, RenderDevice* device)
 {
     if (target == nullptr || device == nullptr) {
         return;

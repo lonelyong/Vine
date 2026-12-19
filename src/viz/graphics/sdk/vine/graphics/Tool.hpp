@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include <vine/math/Vector2.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/windowing/windowing_global.hpp>
 
 #include "Picker.hpp"
@@ -51,10 +51,10 @@ class VN_GRAPHICS_API ToolContext {
 
   public:
     /** @brief Gets the camera of the view that activated the tool (borrowed; null when it has none). */
-    [[nodiscard]] virtual raw_ptr<Camera> camera() const = 0;
+    [[nodiscard]] virtual rptr<Camera> camera() const = 0;
 
     /** @brief Gets the scene drawn by the view that activated the tool (borrowed; null when it has none). */
-    [[nodiscard]] virtual raw_ptr<Scene> scene() const = 0;
+    [[nodiscard]] virtual rptr<Scene> scene() const = 0;
 
     /** @brief Gets the pixel extent the pointer's coordinates are expressed in - across (x) and down (y); 0 when
      *         nothing was sized yet. */
@@ -115,7 +115,7 @@ class VN_GRAPHICS_API ToolContext {
  *   view's camera while the other's router calls it; the trigger to change that is a tool that must span panes.
  *
  * @warning
- * - A DESTRUCTOR NEVER REPORTS A TERMINAL. The tool is BORROWED by the router (`raw_ptr`), and the owner deactivates
+ * - A DESTRUCTOR NEVER REPORTS A TERMINAL. The tool is BORROWED by the router (`rptr`), and the owner deactivates
  *   it while every participant is still whole; a destroyed view or router calls no tool method (`R4`), so an owner
  *   whose tool holds a preview must drop it in `onDeactivate` (or before destroying the view), never in the tool's
  *   destructor on the view's behalf.

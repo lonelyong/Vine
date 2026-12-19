@@ -100,7 +100,7 @@ class QuadMesh : public Mesh {
      * @return The converted triangle mesh.
      */
     [[nodiscard]]
-    intrusive_ptr<TriangleMesh> toTriangleMesh() const
+    sptr<TriangleMesh> toTriangleMesh() const
     {
         if (!isValid()) {
             throw std::invalid_argument("QuadMesh::toTriangleMesh requires a valid mesh");
@@ -118,7 +118,7 @@ class QuadMesh : public Mesh {
             triangle_indices.insert(triangle_indices.end(), { a, b, c, a, c, d });
         }
 
-        auto triangle_mesh = intrusive_ptr<TriangleMesh>(new TriangleMesh());
+        auto triangle_mesh = vn::make_shared<TriangleMesh>();
         const auto positions = this->positions();
         triangle_mesh->setPositions({ positions.begin(), positions.end() });
         const auto normals = this->normals();

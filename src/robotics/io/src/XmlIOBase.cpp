@@ -1,4 +1,4 @@
-﻿#include <vine/robotics/io/XmlIOBase.hpp>
+#include <vine/robotics/io/XmlIOBase.hpp>
 
 #include <cstring>
 #include <span>
@@ -224,9 +224,9 @@ void scaleMeshPositions(vn::models::Mesh& mesh, double scale)
  * @param scale The factor from the in-memory unit into the written unit.
  * @return The scaled copy.
  */
-vn::intrusive_ptr<vn::models::TriangleMesh> scaledMeshCopy(const vn::models::TriangleMesh& mesh, double scale)
+vn::sptr<vn::models::TriangleMesh> scaledMeshCopy(const vn::models::TriangleMesh& mesh, double scale)
 {
-    auto copy = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto copy = vn::make_shared<vn::models::TriangleMesh>();
 
     const auto             positions = mesh.positions();
     vn::models::Vec3fArray scaled_positions(positions.begin(), positions.end());
@@ -261,17 +261,17 @@ vn::intrusive_ptr<vn::models::TriangleMesh> scaledMeshCopy(const vn::models::Tri
  *
  * @param vfs The active VFS.
  * @param geom_seq Sequence counter for unique names (incremented).
- * @param mesh The mesh to write.
+ * @param mesh The mesh to write (shared handle).
  * @return The virtual path of the file ("geoms/meshN.stl" or "geoms/meshN.vmesh"), which the description points at.
  */
-String writeMeshFile(vn::io::Vfs& vfs, std::size_t& geom_seq, const vn::models::Mesh& mesh)
+String writeMeshFile(vn::io::Vfs& vfs, std::size_t& geom_seq, const vn::sptr<const vn::models::Mesh>& mesh)
 {
     const std::string seq_str = std::to_string(geom_seq++);
     const String      prefix  = String(u8"geoms/mesh") + String::fromUtf8(seq_str);
 
     String                              path;
     std::shared_ptr<vn::io::DataSource> source;
-    if (detail::stlWouldLose(mesh)) {
+    if (detail::stlWouldLose(*mesh)) {
         path   = prefix + String(u8".vmesh");
         source = std::make_shared<detail::MeshBinSource>(mesh);
     }
@@ -286,7 +286,7 @@ String writeMeshFile(vn::io::Vfs& vfs, std::size_t& geom_seq, const vn::models::
     // The triangle tree is a CACHE beside the mesh file - separate, optional, and never part of the mesh's own format.
     // An older reader ignores it and a newer one may find it missing, so writing it changes nothing about the mesh; a
     // mesh with no prepared tree writes none, and building one for export is the caller's decision.
-    (void)detail::writeBvhCache(vfs, detail::vfsPath(path), mesh);
+    (void)detail::writeBvhCache(vfs, detail::vfsPath(path), *mesh);
     return path;
 }
 
@@ -370,7 +370,7 @@ void XmlIOBase::exportPose(ExportContext& ctx, const math::Isometry3d& pose, tin
     xe->LinkEndChild(origin);
 }
 
-vn::intrusive_ptr<vn::models::Material> XmlIOBase::parseMaterial(ParseContext& ctx, const tinyxml2::XMLElement* xe)
+vn::sptr<vn::models::Material> XmlIOBase::parseMaterial(ParseContext& ctx, const tinyxml2::XMLElement* xe)
 {
     (void)ctx;
     const String color_str = attr(xe, "color");
@@ -378,13 +378,13 @@ vn::intrusive_ptr<vn::models::Material> XmlIOBase::parseMaterial(ParseContext& c
         float              r = 0.0f, g = 0.0f, b = 0.0f, a = 1.0f;
         std::istringstream stream(color_str.as_std_str());
         if (stream >> r >> g >> b >> a) {
-            return vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(r, g, b, a));
+            return vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(r, g, b, a));
         }
     }
     return {};
 }
 
-vn::intrusive_ptr<vn::models::Shape> XmlIOBase::parseGeometry(ParseContext& ctx, const tinyxml2::XMLElement* xe)
+vn::sptr<vn::models::Shape> XmlIOBase::parseGeometry(ParseContext& ctx, const tinyxml2::XMLElement* xe)
 {
     const tinyxml2::XMLElement* const child = xe->FirstChildElement();
     if (child == nullptr) {
@@ -402,7 +402,7 @@ vn::intrusive_ptr<vn::models::Shape> XmlIOBase::parseGeometry(ParseContext& ctx,
         if (!(stream >> w >> h >> d)) {
             return {};
         }
-        return vn::make_intrusive<vn::models::Box>(
+        return vn::make_shared<vn::models::Box>(
             static_cast<float>(w * s), static_cast<float>(h * s), static_cast<float>(d * s));
     }
     if (tag == "sphere") {
@@ -410,7 +410,7 @@ vn::intrusive_ptr<vn::models::Shape> XmlIOBase::parseGeometry(ParseContext& ctx,
         if (!getAttrFloat(child, "radius", r)) {
             return {};
         }
-        return vn::make_intrusive<vn::models::Sphere>(static_cast<float>(r * s));
+        return vn::make_shared<vn::models::Sphere>(static_cast<float>(r * s));
     }
     if (tag == "cylinder" || tag == "cone") {
         float r = 0.0f, h = 0.0f;
@@ -418,9 +418,9 @@ vn::intrusive_ptr<vn::models::Shape> XmlIOBase::parseGeometry(ParseContext& ctx,
             return {};
         }
         if (tag == "cylinder") {
-            return vn::make_intrusive<vn::models::Cylinder>(static_cast<float>(r * s), static_cast<float>(h * s));
+            return vn::make_shared<vn::models::Cylinder>(static_cast<float>(r * s), static_cast<float>(h * s));
         }
-        return vn::make_intrusive<vn::models::Cone>(static_cast<float>(r * s), static_cast<float>(h * s));
+        return vn::make_shared<vn::models::Cone>(static_cast<float>(r * s), static_cast<float>(h * s));
     }
     if (tag == "ellipsoid") {
         const String radii_str = attr(child, "radii");
@@ -428,7 +428,7 @@ vn::intrusive_ptr<vn::models::Shape> XmlIOBase::parseGeometry(ParseContext& ctx,
         if (radii_str.empty() || !detail::strToVec3(radii_str, radii)) {
             return {};
         }
-        return vn::make_intrusive<vn::models::Ellipsoid>(
+        return vn::make_shared<vn::models::Ellipsoid>(
             static_cast<float>(radii.x * s), static_cast<float>(radii.y * s), static_cast<float>(radii.z * s));
     }
     if (tag == "triangle_mesh" || tag == "indexed_triangle_mesh") {
@@ -458,23 +458,23 @@ vn::intrusive_ptr<vn::models::Shape> XmlIOBase::parseGeometry(ParseContext& ctx,
     return {};
 }
 
-void XmlIOBase::exportGeometry(ExportContext& ctx, const vn::models::Shape& shape, tinyxml2::XMLElement* xe)
+void XmlIOBase::exportGeometry(ExportContext& ctx, const vn::sptr<vn::models::Shape>& shape, tinyxml2::XMLElement* xe)
 {
     auto xe_geom = xe->GetDocument()->NewElement("geometry");
 
     // A primitive is one class holding an analytic solid: the kind belongs to the geometry, so the writer visits it
     // instead of asking for a tag and casting back to the class that tag was supposed to describe.
-    if (const auto* primitive = vn::obj_cast<vn::models::Primitive>(&shape)) {
+    if (const auto* primitive = vn::obj_cast<vn::models::Primitive>(shape.get())) {
         vn::models::visitPrimitive(*primitive, PrimitiveWriter{ xe_geom, ctx.options.len_unit_scaling });
         xe->LinkEndChild(xe_geom);
         return;
     }
 
-    switch (shape.shapeType()) {
+    switch (shape->shapeType()) {
     case vn::models::ShapeType::TriangleMesh:
     {
-        const vn::models::Mesh* mesh          = vn::obj_cast<vn::models::Mesh>(&shape);
-        const auto*               triangle_mesh = mesh != nullptr ? vn::obj_cast<vn::models::TriangleMesh>(mesh) : nullptr;
+        const vn::sptr<const vn::models::TriangleMesh> triangle_mesh =
+            vn::dynamic_pointer_cast<const vn::models::TriangleMesh>(shape);
         if (triangle_mesh == nullptr) {
             detail::appendWarning(ctx.msgs, "XmlIOBase::exportGeometry, package mesh export requires TriangleMesh, skipped.");
             return;
@@ -485,26 +485,25 @@ void XmlIOBase::exportGeometry(ExportContext& ctx, const vn::models::Shape& shap
         }
 
         String     path;
-        const auto it = ctx.mesh_paths.find(&shape);
+        const auto it = ctx.mesh_paths.find(shape.get());
         if (it != ctx.mesh_paths.end()) {
             path = it->second; // a mesh several visuals or collisions share is written once
         }
         else {
             // A unit-sized export writes the buffers as they are; another target unit pays one scaled copy, because a
             // vertex is a length and the file's unit tag describes it too.
-            vn::intrusive_ptr<vn::models::TriangleMesh> scaled;
-            const vn::models::TriangleMesh*             source = triangle_mesh;
+            vn::sptr<const vn::models::Mesh> source = triangle_mesh;
             if (ctx.options.len_unit_scaling != 1.0) {
-                scaled = scaledMeshCopy(*triangle_mesh, ctx.options.len_unit_scaling);
-                source = scaled.get();
+                const vn::sptr<vn::models::TriangleMesh> scaled = scaledMeshCopy(*triangle_mesh, ctx.options.len_unit_scaling);
+                source = scaled;
             }
-            path                   = writeMeshFile(*ctx.vfs, ctx.geom_seq, *source);
-            ctx.mesh_paths[&shape] = path;
+            path                        = writeMeshFile(*ctx.vfs, ctx.geom_seq, source);
+            ctx.mesh_paths[shape.get()] = path;
         }
 
         // The element describes the FILE, not the shape in memory: a binary STL file is a soup whatever the mesh is, and
         // it holds no per-vertex arrays, so only the triangle count is worth stating.
-        const detail::MeshArrays counts             = detail::MeshArrays::take(*triangle_mesh);
+        const detail::MeshArrays counts             = detail::MeshArrays::take(triangle_mesh);
         const bool               soup_file          = detail::isStlPath(detail::vfsPath(path));
         const bool               indexed_file       = !soup_file && triangle_mesh->hasIndices();
         auto                     xe_mesh            = xe->GetDocument()->NewElement(indexed_file ? "indexed_triangle_mesh" : "triangle_mesh");
@@ -559,7 +558,7 @@ void XmlIOBase::exportVisual(ExportContext& ctx, const workcell::Visual& visual,
     auto xe_visual = xe->GetDocument()->NewElement("visual");
     exportPose(ctx, visual.tf(), xe_visual);
     if (visual.shape()) {
-        exportGeometry(ctx, *visual.shape(), xe_visual);
+        exportGeometry(ctx, visual.shape(), xe_visual);
     }
     if (!visual.materialName().empty()) {
         // Reference to a device-level material by name.
@@ -595,7 +594,7 @@ void XmlIOBase::exportCollision(ExportContext& ctx, const workcell::Collision& c
     auto xe_collision = xe->GetDocument()->NewElement("collision");
     exportPose(ctx, collision.tf(), xe_collision);
     if (collision.shape()) {
-        exportGeometry(ctx, *collision.shape(), xe_collision);
+        exportGeometry(ctx, collision.shape(), xe_collision);
     }
     xe->LinkEndChild(xe_collision);
 }
@@ -630,7 +629,7 @@ void XmlIOBase::exportLink(ExportContext& ctx, const workcell::Link& link, tinyx
 }
 
 std::unique_ptr<workcell::Joint>
-XmlIOBase::parseJoint(ParseContext& ctx, tinyxml2::XMLElement* xe, const std::map<String, raw_ptr<workcell::Link>>& link_by_name)
+XmlIOBase::parseJoint(ParseContext& ctx, tinyxml2::XMLElement* xe, const std::map<String, rptr<workcell::Link>>& link_by_name)
 {
     const String name = attr(xe, "name");
 

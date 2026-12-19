@@ -36,7 +36,7 @@ PluginLoadContext::PluginLoadContext(Application* app, String plugin_name)
 
 PluginLoadContext::~PluginLoadContext() = default;
 
-raw_ptr<Application> PluginLoadContext::application() const
+rptr<Application> PluginLoadContext::application() const
 {
     return d->app;
 }
@@ -51,17 +51,17 @@ std::stop_token PluginLoadContext::stopToken() const
     return {};
 }
 
-raw_ptr<ConfigRegistry> PluginLoadContext::configRegistry() const
+rptr<ConfigRegistry> PluginLoadContext::configRegistry() const
 {
     return d->app ? d->app->configRegistry() : nullptr;
 }
 
-raw_ptr<CommandManager> PluginLoadContext::commandManager() const
+rptr<CommandManager> PluginLoadContext::commandManager() const
 {
     return d->app ? d->app->commandManager() : nullptr;
 }
 
-raw_ptr<EventBus> PluginLoadContext::eventBus() const
+rptr<EventBus> PluginLoadContext::eventBus() const
 {
     return d->app ? d->app->eventBus() : nullptr;
 }

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
@@ -7,7 +7,7 @@
 #include <vector>
 
 #include <vine/math/Isometry3.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/DofInfo.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/IKSolver.hpp>
@@ -54,7 +54,7 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
      *
      * @return The joints, non-owning views.
      */
-    const std::vector<raw_ptr<Frame>>& joints() const
+    const std::vector<rptr<Frame>>& joints() const
     {
         return joints_;
     }
@@ -169,7 +169,7 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
      *
      * @return The IK solver, or null when none is set.
      */
-    raw_ptr<const IKSolver> ikSolver() const
+    rptr<const IKSolver> ikSolver() const
     {
         return ik_solver_.get();
     }
@@ -182,7 +182,7 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
      *
      * @return The IK solver, or null when none is set.
      */
-    raw_ptr<IKSolver> ikSolver()
+    rptr<IKSolver> ikSolver()
     {
         return ik_solver_.get();
     }
@@ -252,7 +252,7 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
      * @param guess The initial configuration (see the virtual overload).
      * @return Zero, one or more feasible joint-state solutions; empty when the frames do not match the chain.
      */
-    std::vector<Q> solveIK(const math::Isometry3d& pose, raw_ptr<const Frame> end, raw_ptr<const Frame> base, const State& state, const Q& guess = {});
+    std::vector<Q> solveIK(const math::Isometry3d& pose, rptr<const Frame> end, rptr<const Frame> base, const State& state, const Q& guess = {});
 
     /**
      * @brief Writes the joint values of this chain into a scene state.
@@ -284,10 +284,10 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
     Q                           velocity_limits_;
     Q                           acceleration_limits_;
     Q                           resolutions_;
-    raw_ptr<Frame>              common_base_{ nullptr };
+    rptr<Frame>              common_base_{ nullptr };
     /// The chain's own end frame, whose pose the virtual solveIK() overload targets.
-    raw_ptr<Frame>              chain_end_{ nullptr };
-    std::vector<raw_ptr<Frame>> joints_;
+    rptr<Frame>              chain_end_{ nullptr };
+    std::vector<rptr<Frame>> joints_;
     IKSolverType                default_ik_solver_type_{ IKSolverType::Iterative };
     std::unique_ptr<IKSolver>   ik_solver_;
 };

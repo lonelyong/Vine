@@ -174,7 +174,7 @@ class SceneObjectTreePanel final : public PanelBase {
     /// What one row stands for; a borrowed object and, inside a device, the link it names.
     struct RowInfo {
         QTreeWidgetItem*                             item{ nullptr };
-        vn::raw_ptr<const vn::robotics::workcell::SceneObject> object{ nullptr };
+        vn::rptr<const vn::robotics::workcell::SceneObject> object{ nullptr };
         /// Index into `Device::links()`, or `kNoLink` for the object row itself.
         std::uint32_t link{ kNoLink };
     };
@@ -202,7 +202,7 @@ class SceneObjectTreePanel final : public PanelBase {
      * @param object  The device as a scene object.
      * @param device  The device whose chain to show.
      */
-    void addChainRows(QTreeWidgetItem* parent, vn::raw_ptr<const vn::robotics::workcell::SceneObject> object,
+    void addChainRows(QTreeWidgetItem* parent, vn::rptr<const vn::robotics::workcell::SceneObject> object,
                       const vn::robotics::workcell::Device& device);
 
     /**
@@ -218,7 +218,7 @@ class SceneObjectTreePanel final : public PanelBase {
      * @return The new row's item.
      */
     QTreeWidgetItem* addRow(QTreeWidgetItem* parent, const QString& text, const QString& kind,
-                            vn::raw_ptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link,
+                            vn::rptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link,
                             bool checkable, bool checked);
 
     /// Moves the selection marker to the view's selection.

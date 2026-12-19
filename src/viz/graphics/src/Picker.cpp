@@ -12,7 +12,7 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-Picker::Picker(raw_ptr<Camera> camera, raw_ptr<Scene> scene, vn::math::Vec2i pixel_extent, CameraSnapshot presented) noexcept
+Picker::Picker(rptr<Camera> camera, rptr<Scene> scene, vn::math::Vec2i pixel_extent, CameraSnapshot presented) noexcept
   : camera_(camera)
   , scene_(scene)
   , pixel_extent_(pixel_extent)

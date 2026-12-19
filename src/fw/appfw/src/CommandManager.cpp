@@ -48,12 +48,12 @@ VN_APPFW_NS_BEGIN
 
 VN_OBJECT_META_IMPL(CommandExecutingEventArgs, EventArgs)
 
-CommandExecutingEventArgs::CommandExecutingEventArgs(raw_ptr<Command> command, const CommandArguments& arguments)
+CommandExecutingEventArgs::CommandExecutingEventArgs(rptr<Command> command, const CommandArguments& arguments)
   : command_(command)
   , arguments_(arguments)
 {}
 
-raw_ptr<Command> CommandExecutingEventArgs::command() const
+rptr<Command> CommandExecutingEventArgs::command() const
 {
     return command_;
 }
@@ -65,13 +65,13 @@ const CommandArguments& CommandExecutingEventArgs::arguments() const
 
 VN_OBJECT_META_IMPL(CommandExecutedEventArgs, EventArgs)
 
-CommandExecutedEventArgs::CommandExecutedEventArgs(raw_ptr<Command> command, const CommandResult& result, const CommandArguments& arguments)
+CommandExecutedEventArgs::CommandExecutedEventArgs(rptr<Command> command, const CommandResult& result, const CommandArguments& arguments)
   : command_(command)
   , result_(&result)
   , arguments_(arguments)
 {}
 
-raw_ptr<Command> CommandExecutedEventArgs::command() const
+rptr<Command> CommandExecutedEventArgs::command() const
 {
     return command_;
 }
@@ -2172,7 +2172,7 @@ class CommandManager::Context : public CommandExecutionContext {
     bool child_running_ = false;
 };
 
-CommandManager::CommandManager(raw_ptr<Application> app)
+CommandManager::CommandManager(rptr<Application> app)
   : d(new Impl(app))
 {
     d->watchAmbientHosts(*this);
@@ -2218,12 +2218,12 @@ CommandManager::~CommandManager()
     }
 }
 
-raw_ptr<Application> CommandManager::application() const noexcept
+rptr<Application> CommandManager::application() const noexcept
 {
     return d->app;
 }
 
-CommandResult CommandManager::executeCommandAndWait(raw_ptr<Command> command, const CommandTarget& target)
+CommandResult CommandManager::executeCommandAndWait(rptr<Command> command, const CommandTarget& target)
 {
     return executeCommandAsync(command, target).result();
 }
@@ -2238,7 +2238,7 @@ CommandResult CommandManager::executeCommandAndWait(const String& name, const Co
     return executeCommandAsync(name, args, target).result();
 }
 
-vn::async::Task<CommandResult> CommandManager::executeCommandAsync(raw_ptr<Command> command, const CommandTarget& target)
+vn::async::Task<CommandResult> CommandManager::executeCommandAsync(rptr<Command> command, const CommandTarget& target)
 {
     // The disabled-instance check is inside the funnel on purpose: it calls
     // command->name() (user code) and copies the name (allocates).
@@ -2912,7 +2912,7 @@ std::shared_ptr<CommandManager::Chain> CommandManager::currentChain() const
     return d->current_chain;
 }
 
-raw_ptr<Command> CommandManager::currentCommand() const
+rptr<Command> CommandManager::currentCommand() const
 {
     const std::shared_ptr<Chain> chain = currentChain();
     return chain ? chain->innermost() : nullptr;
@@ -3142,7 +3142,7 @@ bool CommandManager::unregisterCommandOutputSerializer(const String& name)
     return true;
 }
 
-raw_ptr<const ICommandOutputSerializer> CommandManager::commandOutputSerializer(const String& name) const
+rptr<const ICommandOutputSerializer> CommandManager::commandOutputSerializer(const String& name) const
 {
     const std::lock_guard<std::mutex> lock(d->registry_mutex);
     const auto                        entry = d->output_serializers.find(name);

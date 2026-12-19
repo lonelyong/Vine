@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/Group.hpp>
+#include <vine/graphics/Group.hpp>
 
 #include <algorithm>
 
@@ -24,7 +24,7 @@ Group::~Group()
     }
 }
 
-void Group::addChild(intrusive_ptr<Node> child)
+void Group::addChild(sptr<Node> child)
 {
     if (child == nullptr) {
         return;
@@ -55,7 +55,7 @@ void Group::addChild(intrusive_ptr<Node> child)
     invalidateBounds();
 }
 
-void Group::removeChild(raw_ptr<Node> child)
+void Group::removeChild(rptr<Node> child)
 {
     if (child == nullptr) {
         return;

@@ -55,7 +55,7 @@ struct ROBOTSTUDIO_KIT_API EditResult {
  * @return Whether the object was added.
  */
 ROBOTSTUDIO_KIT_API EditResult addRigidObject(vn::robotics::workcell::Workcell& cell, std::unique_ptr<vn::robotics::workcell::RigidObject> object,
-                                              vn::raw_ptr<vn::robotics::kinematics::Frame> parent = nullptr);
+                                              vn::rptr<vn::robotics::kinematics::Frame> parent = nullptr);
 
 /**
  * @brief Adds one device to a workcell at a mount frame.
@@ -76,7 +76,7 @@ ROBOTSTUDIO_KIT_API EditResult addRigidObject(vn::robotics::workcell::Workcell& 
  */
 ROBOTSTUDIO_KIT_API EditResult addDevice(vn::robotics::workcell::Workcell& cell,
                                          std::unique_ptr<vn::robotics::workcell::Device> device,
-                                         vn::raw_ptr<vn::robotics::kinematics::Frame> parent = nullptr);
+                                         vn::rptr<vn::robotics::kinematics::Frame> parent = nullptr);
 
 /**
  * @brief Adds one coordinate (reference frame) to a workcell at a mount frame.
@@ -96,7 +96,7 @@ ROBOTSTUDIO_KIT_API EditResult addDevice(vn::robotics::workcell::Workcell& cell,
  * @return `changed == true` when the coordinate was added, or the sentence that refused it.
  */
 ROBOTSTUDIO_KIT_API EditResult addCoordinate(vn::robotics::workcell::Workcell& cell, const vn::String& name,
-                                             vn::raw_ptr<vn::robotics::kinematics::Frame> parent = nullptr);
+                                             vn::rptr<vn::robotics::kinematics::Frame> parent = nullptr);
 
 /**
  * @brief One rigid object read from a mesh file.
@@ -143,7 +143,7 @@ ROBOTSTUDIO_KIT_API RigidObjectReadResult readRigidObject(const std::filesystem:
  * @return Whether the object was added, and why not.
  */
 ROBOTSTUDIO_KIT_API EditResult addRigidObjectFromFile(vn::robotics::workcell::Workcell& cell, const std::filesystem::path& path, const vn::String& name,
-                                                      vn::raw_ptr<vn::robotics::kinematics::Frame> parent = nullptr,
+                                                      vn::rptr<vn::robotics::kinematics::Frame> parent = nullptr,
                                                       vn::progress::ProgressRange progress = {});
 
 /**
@@ -179,7 +179,7 @@ ROBOTSTUDIO_KIT_API EditResult renameObject(vn::robotics::workcell::Workcell& ce
  * @return Whether the object was re-parented.
  */
 ROBOTSTUDIO_KIT_API EditResult mountObject(vn::robotics::workcell::Workcell& cell, vn::robotics::workcell::SceneObject& object,
-                                           vn::raw_ptr<vn::robotics::kinematics::Frame> parent);
+                                           vn::rptr<vn::robotics::kinematics::Frame> parent);
 
 /**
  * @brief A scene object's base frame as six numbers in a reference frame.
@@ -195,7 +195,7 @@ ROBOTSTUDIO_KIT_API EditResult mountObject(vn::robotics::workcell::Workcell& cel
  */
 struct ROBOTSTUDIO_KIT_API ObjectPose {
     /// The frame the numbers are read in and written against; never null in a value this kit produced.
-    vn::raw_ptr<const vn::robotics::kinematics::Frame> reference;
+    vn::rptr<const vn::robotics::kinematics::Frame> reference;
     /// The object's base frame in `reference`, millimetres.
     vn::math::Vec3d offset_mm{ 0.0, 0.0, 0.0 };
     /// The object's base frame in `reference`, degrees, extrinsic XYZ (X applied first).
@@ -221,7 +221,7 @@ struct ROBOTSTUDIO_KIT_API ObjectPose {
  * @return The object's base frame in @p reference, and that frame.
  */
 ROBOTSTUDIO_KIT_API ObjectPose objectPose(const vn::robotics::workcell::SceneObject& object,
-                                          vn::raw_ptr<const vn::robotics::kinematics::Frame> reference,
+                                          vn::rptr<const vn::robotics::kinematics::Frame> reference,
                                           const vn::robotics::kinematics::State& state);
 
 /**
@@ -266,7 +266,7 @@ ROBOTSTUDIO_KIT_API EditResult setObjectPose(vn::robotics::workcell::Workcell& c
  * @return `changed == true` when the geometry was appended, or the sentence that refused it.
  */
 ROBOTSTUDIO_KIT_API EditResult addObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
-                                                  const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                  const vn::sptr<vn::models::Shape>& shape,
                                                   const GeometryPlacement& placement);
 
 /**
@@ -283,7 +283,7 @@ ROBOTSTUDIO_KIT_API EditResult addObjectCollision(vn::robotics::workcell::Workce
  * @return `changed == true` when the geometry was appended, or the sentence that refused it.
  */
 ROBOTSTUDIO_KIT_API EditResult addObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
-                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const vn::sptr<vn::models::Shape>& shape,
                                                const GeometryPlacement& placement);
 
 /**
@@ -335,7 +335,7 @@ ROBOTSTUDIO_KIT_API EditResult removeObjectVisual(vn::robotics::workcell::Workce
  */
 ROBOTSTUDIO_KIT_API EditResult setObjectCollision(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
                                                   std::size_t collision_index,
-                                                  const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                                  const vn::sptr<vn::models::Shape>& shape,
                                                   const GeometryPlacement& placement);
 
 /**
@@ -354,7 +354,7 @@ ROBOTSTUDIO_KIT_API EditResult setObjectCollision(vn::robotics::workcell::Workce
  */
 ROBOTSTUDIO_KIT_API EditResult setObjectVisual(vn::robotics::workcell::Workcell& cell, const vn::String& object_name,
                                                std::size_t visual_index,
-                                               const vn::intrusive_ptr<vn::models::Shape>& shape,
+                                               const vn::sptr<vn::models::Shape>& shape,
                                                const GeometryPlacement& placement);
 
 /**

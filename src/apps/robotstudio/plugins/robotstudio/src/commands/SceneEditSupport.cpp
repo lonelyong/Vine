@@ -24,7 +24,7 @@ WorkcellDocument* sceneDocumentOf(vn::appfw::CommandExecutionContext* context)
     return context != nullptr ? dynamic_cast<WorkcellDocument*>(context->target().document) : nullptr;
 }
 
-vn::raw_ptr<vn::robotics::workcell::SceneObject> sceneObjectOf(vn::appfw::CommandExecutionContext* context,
+vn::rptr<vn::robotics::workcell::SceneObject> sceneObjectOf(vn::appfw::CommandExecutionContext* context,
                                                               const vn::robotics::workcell::Workcell& cell,
                                                               const std::optional<vn::String>& argument)
 {
@@ -33,12 +33,12 @@ vn::raw_ptr<vn::robotics::workcell::SceneObject> sceneObjectOf(vn::appfw::Comman
     }
 
     SceneRenderView* const                                       view     = sceneViewOf(context);
-    const vn::raw_ptr<const vn::robotics::workcell::SceneObject> selected =
+    const vn::rptr<const vn::robotics::workcell::SceneObject> selected =
       view != nullptr ? view->selectedObject() : nullptr;
     if (selected == nullptr) {
         return nullptr;
     }
-    for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : cell.objects()) {
+    for (const vn::rptr<vn::robotics::workcell::SceneObject> object : cell.objects()) {
         if (object == selected) {
             return object;
         }
@@ -65,7 +65,7 @@ void selectCreatedObject(vn::appfw::CommandExecutionContext* context, const vn::
     if (view == nullptr) {
         return;
     }
-    if (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object = cell.findObject(name); object != nullptr) {
+    if (const vn::rptr<vn::robotics::workcell::SceneObject> object = cell.findObject(name); object != nullptr) {
         view->selectObject(object);
     }
 }

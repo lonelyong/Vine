@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/models/models_global.hpp>
 
@@ -6,7 +6,7 @@
 
 #include <vine/INameable.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/math/Math.hpp>
 
 VN_MODELS_NS_BEGIN
@@ -79,7 +79,7 @@ enum class ShapeType
  * - The revision belongs to the holder: nothing here advances it, because a setter does not know where an edit
  *   begins and ends.
  */
-class VN_MODELS_API Shape : public vn::Object, public vn::RefCounted<Shape>, public vn::INameable {
+class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
     VN_OBJECT_META_DECL;
 
   protected:

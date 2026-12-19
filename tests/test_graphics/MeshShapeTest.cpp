@@ -4,12 +4,12 @@
 #include <cstdint>
 #include <stdexcept>
 
+#include <vine/Ptr.hpp>
 #include <vine/Object.hpp>
 #include <vine/models/Primitive.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector2.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/math/Vector4.hpp>
@@ -23,7 +23,7 @@ using vn::math::Vec4f;
 
 TEST(MeshShapeTest, AnIndexedMeshIsValidOnlyInWholeTriangles)
 {
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     EXPECT_FALSE(mesh->isValid()) << "a mesh with no vertices draws nothing and is not valid";
     EXPECT_EQ(mesh->triangleCount(), 0u);
 
@@ -50,7 +50,7 @@ TEST(MeshShapeTest, AnIndexedMeshIsValidOnlyInWholeTriangles)
 
 TEST(MeshShapeTest, ANonIndexedMeshIsValidOnlyInWholeTriangles)
 {
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     EXPECT_FALSE(mesh->isValid());
     EXPECT_EQ(mesh->triangleCount(), 0u);
 
@@ -72,7 +72,7 @@ TEST(MeshShapeTest, ANonIndexedMeshIsValidOnlyInWholeTriangles)
 
 TEST(MeshShapeTest, QuadMeshUsesFourCornersAndTriangulates)
 {
-    auto mesh = vn::make_intrusive<QuadMesh>();
+    auto mesh = vn::make_shared<QuadMesh>();
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0) });
     mesh->setIndices({ 0u, 1u, 2u, 3u });
 
@@ -89,7 +89,7 @@ TEST(MeshShapeTest, QuadMeshUsesFourCornersAndTriangulates)
 
 TEST(MeshShapeTest, QuadMeshConvertsSequentialCorners)
 {
-    auto mesh = vn::make_intrusive<QuadMesh>();
+    auto mesh = vn::make_shared<QuadMesh>();
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0) });
 
     ASSERT_TRUE(mesh->isValid());
@@ -111,7 +111,7 @@ TEST(MeshShapeTest, QuadMeshConvertsSequentialCorners)
 
 TEST(MeshShapeTest, QuadMeshRequiresWholeFacesOfFourCorners)
 {
-    auto mesh = vn::make_intrusive<QuadMesh>();
+    auto mesh = vn::make_shared<QuadMesh>();
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0), Vec3f(2, 0, 0) });
     EXPECT_FALSE(mesh->isValid()) << "five corners are not whole quads";
     EXPECT_THROW((void)mesh->toTriangleMesh(), std::invalid_argument);
@@ -122,7 +122,7 @@ TEST(MeshShapeTest, QuadMeshRequiresWholeFacesOfFourCorners)
 
 TEST(MeshShapeTest, MixedMeshValidatesOffsetsAndConvertsToTriangleMesh)
 {
-    auto mesh = vn::make_intrusive<MixedMesh>();
+    auto mesh = vn::make_shared<MixedMesh>();
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0), Vec3f(-1, 0, 0) });
     mesh->setFaceOffsets({ 0u, 4u, 5u });
     EXPECT_FALSE(mesh->isValid()) << "the second face has fewer than three corners";
@@ -140,8 +140,7 @@ TEST(MeshShapeTest, MixedMeshValidatesOffsetsAndConvertsToTriangleMesh)
     EXPECT_EQ(vn::models::UInt32Array(triangle_mesh->indices().begin(), triangle_mesh->indices().end()),
               (vn::models::UInt32Array{ 0u, 1u, 2u, 0u, 2u, 3u, 0u, 3u, 4u }));
 
-    vn::intrusive_ptr<vn::Buffer<std::uint32_t>> shared_offsets(
-        new vn::Buffer<std::uint32_t>(vn::models::UInt32Array{ 0u, 5u }));
+    vn::sptr<vn::Buffer<std::uint32_t>> shared_offsets = vn::make_shared<vn::Buffer<std::uint32_t>>(vn::models::UInt32Array{ 0u, 5u });
     mesh->setFaceOffsets(shared_offsets);
     EXPECT_EQ(mesh->faceOffsetsBuffer().get(), shared_offsets.get());
     EXPECT_EQ(vn::models::UInt32Array(mesh->faceOffsets().begin(), mesh->faceOffsets().end()),
@@ -150,7 +149,7 @@ TEST(MeshShapeTest, MixedMeshValidatesOffsetsAndConvertsToTriangleMesh)
 
 TEST(MeshShapeTest, MixedMeshWithSeveralFacesConvertsEveryFace)
 {
-    auto mesh = vn::make_intrusive<MixedMesh>();
+    auto mesh = vn::make_shared<MixedMesh>();
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0), Vec3f(-1, 0, 0) });
     mesh->setIndices({ 0u, 1u, 2u, 0u, 1u, 2u, 3u, 0u, 1u, 2u, 3u, 4u });
     mesh->setFaceOffsets({ 0u, 3u, 7u, 12u });
@@ -164,7 +163,7 @@ TEST(MeshShapeTest, MixedMeshWithSeveralFacesConvertsEveryFace)
 
 TEST(MeshShapeTest, AnAttributeHangsOffTheSharedStorageNotTheCaller)
 {
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
     mesh->setIndices({ 0u, 1u, 2u });
 
@@ -187,7 +186,7 @@ TEST(MeshShapeTest, AnAttributeHangsOffTheSharedStorageNotTheCaller)
 
 TEST(MeshShapeTest, EmptyArraysClearEveryChannelAndTheBox)
 {
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(2, 0, 0), Vec3f(0, 2, 0) });
     mesh->setIndices({ 0u, 1u, 2u });
     mesh->setNormals({ Vec3f(0, 0, 1), Vec3f(0, 0, 1), Vec3f(0, 0, 1) });
@@ -212,7 +211,7 @@ TEST(MeshShapeTest, EmptyArraysClearEveryChannelAndTheBox)
 
 TEST(MeshShapeTest, TheCachedBoxFollowsTheVertices)
 {
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
     ASSERT_TRUE(mesh->computeAabb().isValid());
     EXPECT_FLOAT_EQ(mesh->aabb().max().x, 1.0f);
@@ -225,7 +224,7 @@ TEST(MeshShapeTest, TheCachedBoxFollowsTheVertices)
 
 TEST(MeshShapeTest, TheRevisionIsReportedByTheHolderNotByASetter)
 {
-    auto mesh = vn::make_intrusive<TriangleMesh>();
+    auto mesh = vn::make_shared<TriangleMesh>();
     EXPECT_EQ(mesh->revision(), 0u);
 
     mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
@@ -244,9 +243,9 @@ TEST(MeshShapeTest, EveryMeshTypeReportsItsOwnClassAndFamily)
 {
     // The tag is written once by the construction chain, so a consumer that dispatches on the closed set (an
     // exporter, a UI row) gets the class, and a consumer that groups shapes gets the branch it is in.
-    const auto triangles = vn::make_intrusive<TriangleMesh>();
-    const auto quads     = vn::make_intrusive<QuadMesh>();
-    const auto mixed     = vn::make_intrusive<MixedMesh>();
+    const auto triangles = vn::make_shared<TriangleMesh>();
+    const auto quads     = vn::make_shared<QuadMesh>();
+    const auto mixed     = vn::make_shared<MixedMesh>();
 
     EXPECT_EQ(triangles->shapeType(), vn::models::ShapeType::TriangleMesh);
     EXPECT_EQ(quads->shapeType(), vn::models::ShapeType::QuadMesh);

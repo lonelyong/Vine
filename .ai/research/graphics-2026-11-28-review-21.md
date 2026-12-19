@@ -52,7 +52,7 @@ Two consequences, and they are different defects of one rule:
    builds the next one, and `Device::releaseContent` can only ever name the CURRENT one. The previous revision's entry is
    therefore not merely unannounced; **it cannot be announced**.
 2. **A dropped object is unreachable too.** A host that closes a document drops the last `intrusive_ptr<Geometry>`; there is
-   no object left to hand `releaseContent` (`raw_ptr<const Object>` - it needs a live object), so the entry, its streams and
+   no object left to hand `releaseContent` (`rptr<const Object>` - it needs a live object), so the entry, its streams and
    (through the entry's hold on the description, which holds `AttributeChannel::values`) **the host's own vertex buffers**
    stay for the session's life.
 

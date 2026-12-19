@@ -122,18 +122,18 @@ std::filesystem::path demoAssetDirectory()
  *               images, so the sRGB spelling is the one the colour-space contract calls for (see
  *               `vn::imaging::PixelFormat`) - the sampler decodes each texel it reads.
  * @param side   Edge length of the result, in texels.
- * @return The filtered image (the source itself when it is already that size or smaller).
+ * @return The filtered image (the source handle itself when it is already that size or smaller).
  */
-vn::intrusive_ptr<vn::imaging::Image> boxFilterRgba(const vn::imaging::Image& source, int side)
+vn::sptr<vn::imaging::Image> boxFilterRgba(const vn::sptr<vn::imaging::Image>& source, int side)
 {
-    if (source.width() <= side || source.height() <= side) {
-        return vn::intrusive_ptr<vn::imaging::Image>(const_cast<vn::imaging::Image*>(&source));
+    if (source->width() <= side || source->height() <= side) {
+        return source;
     }
-    auto       filtered    = vn::make_intrusive<vn::imaging::Image>(side, side, vn::imaging::PixelFormat::Rgba8Srgb, 1);
-    const auto source_px   = source.mipData(0);
+    auto       filtered    = vn::make_shared<vn::imaging::Image>(side, side, vn::imaging::PixelFormat::Rgba8Srgb, 1);
+    const auto source_px   = source->mipData(0);
     const auto filtered_px = filtered->mipData(0);
-    const int  step_x      = source.width() / side;
-    const int  step_y      = source.height() / side;
+    const int  step_x      = source->width() / side;
+    const int  step_y      = source->height() / side;
     for (int y = 0; y < side; ++y) {
         for (int x = 0; x < side; ++x) {
             int sum[4] = { 0, 0, 0, 0 };
@@ -141,7 +141,7 @@ vn::intrusive_ptr<vn::imaging::Image> boxFilterRgba(const vn::imaging::Image& so
             for (int sy = 0; sy < step_y; ++sy) {
                 for (int sx = 0; sx < step_x; ++sx) {
                     const std::size_t at =
-                        (static_cast<std::size_t>(y * step_y + sy) * static_cast<std::size_t>(source.width()) + static_cast<std::size_t>(x * step_x + sx)) * 4u;
+                        (static_cast<std::size_t>(y * step_y + sy) * static_cast<std::size_t>(source->width()) + static_cast<std::size_t>(x * step_x + sx)) * 4u;
                     for (int c = 0; c < 4; ++c) {
                         sum[c] += std::to_integer<int>(source_px[at + static_cast<std::size_t>(c)]);
                     }
@@ -208,7 +208,7 @@ constexpr DemoCubeFace kSkyCubeFaces[] = {
  * @param side Edge length, in texels, to box-filter the face down to.
  * @return The filtered image, or null when the file could not be read.
  */
-vn::intrusive_ptr<vn::imaging::Image> readDemoFace(const std::filesystem::path& file, int side)
+vn::sptr<vn::imaging::Image> readDemoFace(const std::filesystem::path& file, int side)
 {
     const auto loaded = vn::imageio::loadImage(file, vn::imaging::PixelFormat::Rgba8Srgb);
     if (!loaded) {
@@ -218,7 +218,7 @@ vn::intrusive_ptr<vn::imaging::Image> readDemoFace(const std::filesystem::path& 
                      vn::io::ioErrorName(loaded.error()));
         return {};
     }
-    return boxFilterRgba(*loaded.value(), side);
+    return boxFilterRgba(loaded.value(), side);
 }
 
 /// Edge length of the BOX cube map's faces, in texels.
@@ -239,10 +239,10 @@ constexpr int kSkyCubeSide = 512;
  * @param what   What samples the map, for the one-line success report.
  * @return The cube map.
  */
-vn::intrusive_ptr<vn::graphics::CubeMap>
-makeDemoCubeMap(int side, std::span<const DemoCubeFace> faces, const std::array<vn::intrusive_ptr<vn::imaging::Image>, 6>& staged, const char* what)
+vn::sptr<vn::graphics::CubeMap>
+makeDemoCubeMap(int side, std::span<const DemoCubeFace> faces, const std::array<vn::sptr<vn::imaging::Image>, 6>& staged, const char* what)
 {
-    auto cube = vn::make_intrusive<vn::graphics::CubeMap>(side, vn::imaging::PixelFormat::Rgba8Srgb, 1);
+    auto cube = vn::make_shared<vn::graphics::CubeMap>(side, vn::imaging::PixelFormat::Rgba8Srgb, 1);
     for (std::size_t i = 0; i < faces.size(); ++i) {
         cube->setFaceImage(faces[i].face, staged[i]);
     }
@@ -281,7 +281,7 @@ makeDemoCubeMap(int side, std::span<const DemoCubeFace> faces, const std::array<
  * @param half Half extents along X / Y / Z.
  * @return The geometry, with its texcoord channel in the map's frame.
  */
-vn::intrusive_ptr<vn::graphics::Geometry> makeDirectionBox(const vn::String& name, const vn::math::Vec3d& half)
+vn::sptr<vn::graphics::Geometry> makeDirectionBox(const vn::String& name, const vn::math::Vec3d& half)
 {
     using vn::math::Vec3f;
 
@@ -300,7 +300,7 @@ vn::intrusive_ptr<vn::graphics::Geometry> makeDirectionBox(const vn::String& nam
 
     // The RAW channel path, kept on purpose: this geometry carries a custom 3-scalar texcoord channel, which the
     // shape bridge does not author. setPositions states a default draw, so the indexed one has to replace it.
-    auto geometry = vn::make_intrusive<vn::graphics::Geometry>();
+    auto geometry = vn::make_shared<vn::graphics::Geometry>();
     geometry->setName(name);
     geometry->setPositions(vn::graphics::packAttribute(box.positions));
     geometry->setNormals(vn::graphics::packAttribute(box.normals));
@@ -325,15 +325,15 @@ vn::intrusive_ptr<vn::graphics::Geometry> makeDirectionBox(const vn::String& nam
  * @param half    Half extents along X / Y / Z.
  * @return The created node (kept alive by the root group).
  */
-vn::intrusive_ptr<vn::graphics::MatrixTransform> addCubeMappedBox(vn::graphics::Group*                     root,
-                                                                  vn::intrusive_ptr<vn::graphics::Texture> texture,
+vn::sptr<vn::graphics::MatrixTransform> addCubeMappedBox(vn::graphics::Group*                     root,
+                                                                  vn::sptr<vn::graphics::Texture> texture,
                                                                   const vn::String&                        name,
                                                                   const vn::math::Vec3d&                   centre,
                                                                   const vn::math::Vec3d&                   half)
 {
     auto geometry = makeDirectionBox(name, half);
 
-    auto material = vn::make_intrusive<vn::graphics::Material>();
+    auto material = vn::make_shared<vn::graphics::Material>();
     // The material is a mid grey, not white: the cube map is the ALBEDO here (the content geometry stage
     // multiplies it by the material and the lighting then shades it), and a white albedo against the
     // skybox's own bright sky made the sun's shading invisible - the box looked lit by nothing. A mid
@@ -350,7 +350,7 @@ vn::intrusive_ptr<vn::graphics::MatrixTransform> addCubeMappedBox(vn::graphics::
     material->setTexture(vn::graphics::TextureSlot::BaseColor, std::move(texture));
     geometry->setMaterial(material);
 
-    auto node = vn::make_intrusive<vn::graphics::MatrixTransform>();
+    auto node = vn::make_shared<vn::graphics::MatrixTransform>();
     node->setName(name);
     node->setMatrix(vn::math::translate(centre));
     node->addChild(geometry);
@@ -377,7 +377,7 @@ vn::intrusive_ptr<vn::graphics::MatrixTransform> addCubeMappedBox(vn::graphics::
  * @param centre World-space centre of the box.
  * @param half   Half extents along X / Y / Z.
  */
-void addDemoCubeMappedBox(vn::graphics::Group* root, vn::intrusive_ptr<vn::graphics::CubeMap> cube, const vn::math::Vec3d& centre, const vn::math::Vec3d& half)
+void addDemoCubeMappedBox(vn::graphics::Group* root, vn::sptr<vn::graphics::CubeMap> cube, const vn::math::Vec3d& centre, const vn::math::Vec3d& half)
 {
     if (cube != nullptr) {
         addCubeMappedBox(root, std::move(cube), u8"env_box", centre, half);
@@ -399,17 +399,17 @@ void addDemoCubeMappedBox(vn::graphics::Group* root, vn::intrusive_ptr<vn::graph
  * @param half    Half extents along X / Y / Z.
  * @return The created node (kept alive by the root group).
  */
-vn::intrusive_ptr<vn::graphics::MatrixTransform>
+vn::sptr<vn::graphics::MatrixTransform>
 addBox(vn::graphics::Group* root, const vn::Colorf& diffuse, const vn::String& name, const vn::math::Vec3d& centre, const vn::math::Vec3d& half)
 {
     // The analytic box IS the mesh: geometryFromShape() tessellates it and states the indexed draw, so this
     // function carries no face table, no winding rule and no vertex loop.
-    auto box      = vn::make_intrusive<vn::models::Box>(
+    auto box      = vn::make_shared<vn::models::Box>(
         static_cast<float>(half.x * 2.0), static_cast<float>(half.y * 2.0), static_cast<float>(half.z * 2.0));
     auto geometry = vn::graphics::geometryFromShape(*box);
     geometry->setName(name);
 
-    auto material = vn::make_intrusive<vn::graphics::Material>();
+    auto material = vn::make_shared<vn::graphics::Material>();
     // Matte plastic: a low roughness keeps the highlight tight while the default dielectric reflectance
     // (0.04) stops it from painting the broad white patches that read as glass / see-through on opaque
     // boxes. Roughness from the shininess this box used to state (64), by sqrt(2 / (n + 2)).
@@ -419,7 +419,7 @@ addBox(vn::graphics::Group* root, const vn::Colorf& diffuse, const vn::String& n
 
     // Place the box with a MatrixTransform: the transform node carries the
     // position and owns the leaf geometry.
-    auto node = vn::make_intrusive<vn::graphics::MatrixTransform>();
+    auto node = vn::make_shared<vn::graphics::MatrixTransform>();
     node->setName(name);
     node->setMatrix(vn::math::translate(centre));
     node->addChild(geometry);
@@ -439,14 +439,14 @@ addBox(vn::graphics::Group* root, const vn::Colorf& diffuse, const vn::String& n
  *
  * @return Configured star program.
  */
-vn::intrusive_ptr<vn::graphics::ShaderProgram> makeStarPointProgram()
+vn::sptr<vn::graphics::ShaderProgram> makeStarPointProgram()
 {
-    using vn::intrusive_ptr;
+    using vn::sptr;
     using vn::graphics::ShaderProgram;
     using vn::graphics::ShaderStage;
     using vn::graphics::ShaderStageType;
 
-    auto program = make_intrusive<ShaderProgram>();
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"star_sprite");
     ShaderStage vs;
     vs.type   = ShaderStageType::Vertex;
@@ -568,7 +568,7 @@ void addForwardShowcase(vn::graphics::Group* root)
     // A WIREFRAME BOX: the state node turns polygon mode to lines for the box under it.
     // Each box is attached under ITS state node only (single parent).
     {
-        auto state = make_intrusive<StateNode>();
+        auto state = vn::make_shared<StateNode>();
         state->setPolygonMode(vn::graphics::PolygonMode::Line);
         addBox(state.get(), vn::Colorf(1.0f, 0.68f, 0.12f, 1.0f), u8"wire_box", Vec3d(-2.3, 0.6, 0.35), Vec3d(0.35, 0.35, 0.35));
         root->addChild(state);
@@ -576,7 +576,7 @@ void addForwardShowcase(vn::graphics::Group* root)
 
     // A SINGLE-SIDED BOX: back-face culling is this node's contribution, so the geometry shows one side of each face.
     {
-        auto state = make_intrusive<StateNode>();
+        auto state = vn::make_shared<StateNode>();
         state->setCullMode(vn::graphics::CullMode::Back);
         addBox(state.get(), vn::Colorf(0.20f, 0.75f, 0.85f, 1.0f), u8"culled_box", Vec3d(-1.6, -0.8, 0.4), Vec3d(0.4, 0.4, 0.4));
         root->addChild(state);
@@ -585,7 +585,7 @@ void addForwardShowcase(vn::graphics::Group* root)
     // A CUSTOM PROGRAM ON ONE BOX (Geometry::setProgram): the geometry carries its own magenta fragment instead of
     // the library's, which is what the per-geometry program slot is for.
     {
-        auto program = make_intrusive<ShaderProgram>();
+        auto program = vn::make_shared<ShaderProgram>();
         program->setName(u8"demo_magenta");
         ShaderStage vs;
         vs.type   = ShaderStageType::Vertex;
@@ -610,7 +610,7 @@ void addForwardShowcase(vn::graphics::Group* root)
 
     // A POINT CLOUD: its own cyan program and a primitive whose topology is Points.
     {
-        auto program = make_intrusive<ShaderProgram>();
+        auto program = vn::make_shared<ShaderProgram>();
         program->setName(u8"demo_cyan_points");
         ShaderStage vs;
         vs.type   = ShaderStageType::Vertex;
@@ -628,7 +628,7 @@ void addForwardShowcase(vn::graphics::Group* root)
                     u8"void main(){ outColor = vec4(0.1, 0.9, 0.95, 1.0); }\n";
         program->addStage(fs);
 
-        auto cloud = make_intrusive<Geometry>();
+        auto cloud = vn::make_shared<Geometry>();
         cloud->setName(u8"point_cloud");
         vn::models::Vec3fArray  points;
         // Four stacked rings in the Z-up world: horizontal rings at rising
@@ -654,7 +654,7 @@ void addForwardShowcase(vn::graphics::Group* root)
 
     // A WORLD-MATRIX CHAIN: two nested transforms, so the inner box is placed by both.
     {
-        auto outer = make_intrusive<MatrixTransform>();
+        auto outer = vn::make_shared<MatrixTransform>();
         outer->setName(u8"nested_outer");
         outer->setMatrix(vn::math::translate(Vec3d(1.5, 0.9, 0.0)));
         // Inner box built directly under the outer transform (single parent);
@@ -722,7 +722,7 @@ void addBlendedPair(vn::graphics::Group* root, const BlendedPlacement& at)
     // Translucent box: forward alpha blend. addBox attaches its node under the given group, so the box
     // hangs under the blend StateNode only and is never also drawn unblended as a sibling.
     {
-        auto       state = make_intrusive<StateNode>();
+        auto       state = vn::make_shared<StateNode>();
         BlendState blend;
         blend.enabled = true;
         blend.src     = vn::graphics::BlendFactor::SrcAlpha;
@@ -743,7 +743,7 @@ void addBlendedPair(vn::graphics::Group* root, const BlendedPlacement& at)
     {
         auto program = makeStarPointProgram();
 
-        auto stars = make_intrusive<Geometry>();
+        auto stars = vn::make_shared<Geometry>();
         stars->setName(u8"star_cloud");
         vn::models::Vec3fArray  points;
         // Three stacked rings (radius and height growing per ring) in the Z-up world: horizontal rings
@@ -785,11 +785,11 @@ void addBlendedPair(vn::graphics::Group* root, const BlendedPlacement& at)
  * @return true when the engine adopted the row; false when it refused the plan (a frame being recorded, or a
  *         problem the engine reported) - the caller that re-states a row to change it (a layout step) has to know.
  */
-bool addDemoPass(vn::graphics::RenderEngine& engine,
-                 vn::raw_ptr<vn::Object>     owner,
-                 vn::graphics::PassDesc      desc,
-                 vn::intrusive_ptr<vn::graphics::Scene> content,
-                 int                                    order)
+bool addDemoPass(const vn::sptr<vn::graphics::RenderEngine>& engine,
+                 vn::rptr<vn::Object>                       owner,
+                 vn::graphics::PassDesc                        desc,
+                 vn::sptr<vn::graphics::Scene>                 content,
+                 int                                           order)
 {
     desc.content = std::move(content);
     desc.order   = order;
@@ -799,13 +799,13 @@ bool addDemoPass(vn::graphics::RenderEngine& engine,
     // content assembly runs on a pool. The wait is bounded because the application thread is one of those callers: a
     // frame that never answers must not freeze it for the engine's default five seconds.
     const vn::graphics::Plan plan{ { desc } };
-    (void)engine.waitForFrame(std::chrono::milliseconds(250));
-    vn::graphics::PlanResult result = engine.applyPlan(plan, owner);
+    (void)engine->waitForFrame(std::chrono::milliseconds(250));
+    vn::graphics::PlanResult result = engine->applyPlan(plan, owner, vn::graphics::PlanScope::Merge, engine);
     if (result.refusal == vn::graphics::PlanRefusal::Busy) {
         // A frame started between the wait and the call: the same remedy once more, and the second answer is the one
         // the caller reads (a still-busy engine keeps refusing, which is what the caller must see).
-        (void)engine.waitForFrame(std::chrono::milliseconds(250));
-        result = engine.applyPlan(plan, owner);
+        (void)engine->waitForFrame(std::chrono::milliseconds(250));
+        result = engine->applyPlan(plan, owner, vn::graphics::PlanScope::Merge, engine);
     }
     return result.applied();
 }
@@ -913,7 +913,7 @@ void addDemoLighting(vn::appfw::gui::RenderControl* render_control)
     // Raise the camera to an elevated 3/4 view of the stack (Z-up: the up
     // vector is +Z). Runs before RenderControl::init() creates the orbit
     // manipulator, so the manipulator home syncs to this vantage.
-    auto* camera = render_control->view()->camera();
+    const auto camera = render_control->view()->camera();
     if (camera != nullptr) {
         camera->lookAt(vn::math::Vec3d(6.5, 6.5, 5.0),  // eye: front-right, elevated
                        vn::math::Vec3d(0.0, 0.0, 0.6),  // target: mid-stack
@@ -944,12 +944,12 @@ void addOffscreenValidationPass(vn::appfw::gui::RenderControl* render_control)
     if (enabled == nullptr || enabled[0] == '\0') {
         return;
     }
-    auto* engine = render_control->engine();
-    auto* view   = render_control->view();
+    const auto engine = render_control->engine();
+    const auto view   = render_control->view();
     if (engine == nullptr || view == nullptr || view->camera() == nullptr) {
         return;
     }
-    auto* chain = view->chain();
+    const auto chain = view->chain();
     if (chain == nullptr) {
         return; // addOffscreenValidationPass runs after the demo chain is adopted (see install)
     }
@@ -967,7 +967,7 @@ void addOffscreenValidationPass(vn::appfw::gui::RenderControl* render_control)
     // display is half the drawing surface: anchoring device-sized numbers against it put the PiP in the
     // middle of the window instead of its corner.
     const auto anchorRect = [render_control, margin, dpr](int w, int h, int& out_x, int& out_y) {
-        auto* engine_ptr = render_control->engine();
+        const auto engine_ptr = render_control->engine();
         int   sw         = (engine_ptr != nullptr) ? engine_ptr->areaWidth() : 0;
         int   sh         = (engine_ptr != nullptr) ? engine_ptr->areaHeight() : 0;
         sw               = static_cast<int>(sw * dpr);
@@ -993,7 +993,7 @@ void addOffscreenValidationPass(vn::appfw::gui::RenderControl* render_control)
     anchorRect(pip_w, pip_h, px, py);
 
     const bool declared = vn::graphics::addOffscreenToScreen(*chain,
-                                                             *view->camera(),
+                                                             view->camera(),
                                                              view->scene(),
                                                              u8"SceneColor",
                                                              640,
@@ -1007,16 +1007,16 @@ void addOffscreenValidationPass(vn::appfw::gui::RenderControl* render_control)
 
     // Re-anchor once the backend surface is realized and sized.
     QTimer::singleShot(600, [render_control, pip_w, pip_h, margin, dpr] {
-        auto* view_ptr = render_control->view();
-        auto* chain_ptr = view_ptr != nullptr ? view_ptr->chain() : nullptr;
+        const auto view_ptr = render_control->view();
+        const auto chain_ptr = view_ptr != nullptr ? view_ptr->chain() : vn::sptr<vn::graphics::PassChain>{};
         if (chain_ptr == nullptr) {
             return;
         }
-        auto* screen = chain_ptr->pass(u8"SceneColor");
+        const auto screen = chain_ptr->pass(u8"SceneColor");
         if (screen == nullptr) {
             return;
         }
-        auto* engine_ptr = render_control->engine();
+        const auto engine_ptr = render_control->engine();
         int   sw         = (engine_ptr != nullptr) ? engine_ptr->areaWidth() : 0;
         int   sh         = (engine_ptr != nullptr) ? engine_ptr->areaHeight() : 0;
         sw               = static_cast<int>(sw * dpr); // the viewport below is device pixels (see anchorRect)
@@ -1064,7 +1064,7 @@ void addSlotOverlayDemo(vn::appfw::gui::RenderControl* render_control)
     if (std::getenv("VN_VSG_SLOT_DEMO") == nullptr) {
         return;
     }
-    auto* engine = render_control->engine();
+    const auto engine = render_control->engine();
     if (engine == nullptr || render_control->view()->camera() == nullptr) {
         return;
     }
@@ -1072,12 +1072,12 @@ void addSlotOverlayDemo(vn::appfw::gui::RenderControl* render_control)
     // Register after RenderControl::init() has provisioned the default window
     // pass (order 0), so the extra slot stacks on top of the real main view.
     QTimer::singleShot(300, [render_control] {
-        auto* engine = render_control->engine();
+        const auto engine = render_control->engine();
         if (engine == nullptr || render_control->view()->camera() == nullptr) {
             return;
         }
-        auto overlay      = vn::make_intrusive<vn::graphics::Scene>();
-        auto overlay_root = vn::make_intrusive<vn::graphics::Group>();
+        auto overlay      = vn::make_shared<vn::graphics::Scene>();
+        auto overlay_root = vn::make_shared<vn::graphics::Group>();
         overlay->setRoot(overlay_root);
         const auto add_overlay_box = [overlay_root](const vn::Colorf& color, const vn::math::Vec3d& centre, double half) {
             addBox(overlay_root.get(), color, u8"slot_overlay", centre, vn::math::Vec3d(half, half, half));
@@ -1091,10 +1091,10 @@ void addSlotOverlayDemo(vn::appfw::gui::RenderControl* render_control)
 
         vn::graphics::PassDesc pass;
         pass.name        = u8"slot_overlay";
-        pass.camera      = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
+        pass.camera      = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
         pass.attachments = vn::graphics::AttachmentPolicy::drawOver(); // overlay: no clear + no depth -> on-top
         pass.state.depth = vn::graphics::DepthPolicy::Disabled;
-        addDemoPass(*engine, render_control, pass, overlay, 20); // its own (master camera, order 20) slot
+        addDemoPass(engine, render_control, pass, overlay, 20); // its own (master camera, order 20) slot
     });
 }
 
@@ -1122,13 +1122,13 @@ void addOffscreenMultiSlotDemo(vn::appfw::gui::RenderControl* render_control)
     if (std::getenv("VN_VSG_OFFSCREEN_MULTISLOT") == nullptr) {
         return;
     }
-    auto* engine = render_control->engine();
+    const auto engine = render_control->engine();
     if (engine == nullptr || render_control->view()->camera() == nullptr) {
         return;
     }
 
     // Shared off-screen target: two content slots bake into it.
-    auto target = vn::make_intrusive<vn::graphics::RenderTarget>();
+    auto target = vn::make_shared<vn::graphics::RenderTarget>();
     target->setSize(640, 360);
     target->attachColor(vn::graphics::RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(vn::graphics::RenderTarget::DepthFormat::D24);
@@ -1136,14 +1136,14 @@ void addOffscreenMultiSlotDemo(vn::appfw::gui::RenderControl* render_control)
     // Slot 0: the main engine scene, cleared (depth-on).
     vn::graphics::PassDesc pass_main;
     pass_main.name        = u8"multislot_main";
-    pass_main.camera      = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
+    pass_main.camera      = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
     pass_main.target      = vn::graphics::Target::explicitTarget(target);
     pass_main.output      = vn::graphics::Output::nameOnly(u8"MultiColor");
-    addDemoPass(*engine, render_control, pass_main, render_control->view()->scene(), -2); // content = view scene
+    addDemoPass(engine, render_control, pass_main, render_control->view()->scene(), -2); // content = view scene
 
     // Slot 1: an extra scene drawn on top (no clear -> on-top, depth-off).
-    auto overlay      = vn::make_intrusive<vn::graphics::Scene>();
-    auto overlay_root = vn::make_intrusive<vn::graphics::Group>();
+    auto overlay      = vn::make_shared<vn::graphics::Scene>();
+    auto overlay_root = vn::make_shared<vn::graphics::Group>();
     overlay->setRoot(overlay_root);
     const auto add_overlay_box = [overlay_root](const vn::Colorf& color, const vn::math::Vec3d& centre, const vn::math::Vec3d& half) {
         addBox(overlay_root.get(), color, u8"mslot_overlay", centre, half);
@@ -1155,12 +1155,12 @@ void addOffscreenMultiSlotDemo(vn::appfw::gui::RenderControl* render_control)
 
     vn::graphics::PassDesc pass_top;
     pass_top.name          = u8"multislot_top";
-    pass_top.camera        = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
+    pass_top.camera        = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
     pass_top.target        = vn::graphics::Target::explicitTarget(target);
     pass_top.output        = vn::graphics::Output::nameOnly(u8"MultiColor"); // publishes the same baked target
     pass_top.attachments   = vn::graphics::AttachmentPolicy::drawOver();     // no clear + no depth -> on-top slot
     pass_top.state.depth   = vn::graphics::DepthPolicy::Disabled;
-    addDemoPass(*engine, render_control, pass_top, overlay, -1); // slot = (master, -1)
+    addDemoPass(engine, render_control, pass_top, overlay, -1); // slot = (master, -1)
 
     // PiP full-screen pass sampling the baked texture into the window.
     const double dpr   = render_control->devicePixelRatio();
@@ -1184,19 +1184,19 @@ void addOffscreenMultiSlotDemo(vn::appfw::gui::RenderControl* render_control)
     screen.kind  = vn::graphics::DrawKind::Fullscreen;
     // A full-screen pass names its program and carries the view camera: there is no implicit copy, and a
     // fullscreen program is drawn through the pass' view (SDK copy program for the plain copy).
-    screen.camera        = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
+    screen.camera        = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
     screen.program       = vn::graphics::fullscreenCopyProgram();
     // The two bake passes above accumulate into one target, so neither of them owns the hand-off
     // (a promise is a claim about WHOSE content a consumer gets): the consumer reads the whole baked
     // target, and the engine answers it from "a pass draws into it", not from a promise.
     screen.inputs        = { vn::graphics::ImageInput::byTarget(target) };
     screen.viewport      = vn::graphics::Viewport{ sx, sy, pip_w, pip_h };
-    addDemoPass(*engine, render_control, screen, nullptr, 100);
+    addDemoPass(engine, render_control, screen, nullptr, 100);
 }
 
 // The deferred / G-buffer previews reuse the PassChain Deferred
 // preset's built-in shaders and canonical G-buffer target (single source).
-vn::intrusive_ptr<vn::graphics::RenderTarget> makeGbufferTarget();
+vn::sptr<vn::graphics::RenderTarget> makeGbufferTarget();
 
 /**
  * @brief Previews the Deferred G-buffer's colour attachments (env
@@ -1216,7 +1216,7 @@ void addGbufferDemo(vn::appfw::gui::RenderControl* render_control)
     if (std::getenv("VN_VSG_GBUFFER") == nullptr) {
         return;
     }
-    auto* engine = render_control->engine();
+    const auto engine = render_control->engine();
     if (engine == nullptr || render_control->view()->camera() == nullptr) {
         return;
     }
@@ -1227,12 +1227,12 @@ void addGbufferDemo(vn::appfw::gui::RenderControl* render_control)
     auto target = makeGbufferTarget();
     vn::graphics::PassDesc gbuf;
     gbuf.name              = u8"gbuffer_pass";
-    gbuf.camera            = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
+    gbuf.camera            = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
     gbuf.target            = vn::graphics::Target::explicitTarget(target);
     gbuf.program           = vn::graphics::defaultGbufferGeometryProgram();
     // The G-buffer's only writer owns the hand-off (design §14).
     gbuf.output            = vn::graphics::Output::wholeTarget(u8"GBuffer");
-    addDemoPass(*engine, render_control, gbuf, render_control->view()->scene(), -3);
+    addDemoPass(engine, render_control, gbuf, render_control->view()->scene(), -3);
 
     // Preview each colour attachment of the same published target: each preview declares the SAME wire
     // at the grain it really is — one image, not "a name plus an attachment index". The identity is
@@ -1251,17 +1251,17 @@ void addGbufferDemo(vn::appfw::gui::RenderControl* render_control)
         vn::graphics::PassDesc screen;
         screen.name   = u8"gbuffer_preview";
         screen.kind   = vn::graphics::DrawKind::Fullscreen;
-        screen.camera = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
+        screen.camera = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
         // One copy program PER attachment: which attachment a fullscreen program reads is its
         // sampler binding (fullscreenCopyProgram(n) writes binding n), and the declared image below says
         // which target it is that binding of.
         screen.program     = vn::graphics::fullscreenCopyProgram(attachment, previewChannelsOf(attachment));
-        auto image = vn::make_intrusive<vn::graphics::ImageRef>(preview_labels[attachment]);
+        auto image = vn::make_shared<vn::graphics::ImageRef>(preview_labels[attachment]);
         image->bind(target, attachment);
         screen.inputs.push_back(vn::graphics::ImageInput::byImage(image));
         const int x     = 8 + attachment * (pip_w + 8);
         screen.viewport = vn::graphics::Viewport{ x, 8, pip_w, pip_h };
-        addDemoPass(*engine, render_control, screen, nullptr, 120 + attachment);
+        addDemoPass(engine, render_control, screen, nullptr, 120 + attachment);
     }
 }
 
@@ -1284,7 +1284,7 @@ void addDeferredDemo(vn::appfw::gui::RenderControl* render_control)
     if (std::getenv("VN_VSG_DEFERRED") == nullptr) {
         return;
     }
-    auto* engine = render_control->engine();
+    const auto engine = render_control->engine();
     if (engine == nullptr || render_control->view()->camera() == nullptr) {
         return;
     }
@@ -1293,12 +1293,12 @@ void addDeferredDemo(vn::appfw::gui::RenderControl* render_control)
     auto target = makeGbufferTarget();
     vn::graphics::PassDesc gbuf;
     gbuf.name                = u8"deferred_gbuffer";
-    gbuf.camera              = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
+    gbuf.camera              = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
     gbuf.target              = vn::graphics::Target::explicitTarget(target);
     gbuf.program             = vn::graphics::defaultGbufferGeometryProgram();
     // The G-buffer's only writer owns the hand-off (design §14).
     gbuf.output              = vn::graphics::Output::wholeTarget(u8"GBuffer");
-    addDemoPass(*engine, render_control, gbuf, render_control->view()->scene(), -3);
+    addDemoPass(engine, render_control, gbuf, render_control->view()->scene(), -3);
 
     // Deferred-lighting preview: a fullscreen program sampling the G-buffer.
     const double dpr   = render_control->devicePixelRatio();
@@ -1308,13 +1308,13 @@ void addDeferredDemo(vn::appfw::gui::RenderControl* render_control)
     light.name          = u8"deferred_lighting";
     light.kind          = vn::graphics::DrawKind::Fullscreen;
     light.inputs        = { vn::graphics::ImageInput::byTarget(target) }; // a fullscreen program reads the whole source target
-    light.camera        = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
+    light.camera        = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
     light.program       = vn::graphics::defaultDeferredLightProgram();
     light.viewport      = vn::graphics::Viewport{ 8, 8, pw, ph };
     // The content scene must be bound to THIS pass too: FullscreenPass forwards a scene's lights to the
     // fullscreen program, and a program pass with no scene is handed the backend's default ambient
     // only (no directional term) - a flat image contradicting this function's own documentation.
-    addDemoPass(*engine, render_control, light, render_control->view()->scene(), 130);
+    addDemoPass(engine, render_control, light, render_control->view()->scene(), 130);
 }
 
 /**
@@ -1327,7 +1327,7 @@ void addDeferredDemo(vn::appfw::gui::RenderControl* render_control)
  *
  * @return The target with four colour attachments + depth.
  */
-vn::intrusive_ptr<vn::graphics::RenderTarget> makeGbufferTarget()
+vn::sptr<vn::graphics::RenderTarget> makeGbufferTarget()
 {
     // The A/B preview shares the Deferred preset's canonical G-buffer layout
     // (single source in ChainPresets).
@@ -1405,10 +1405,10 @@ bool demoUsesDeferred()
  *
  * @param render_control Render view whose engine receives the passes.
  */
-void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::intrusive_ptr<vn::graphics::Scene> transparent)
+void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::sptr<vn::graphics::Scene> transparent)
 {
-    auto* engine = render_control->engine();
-    auto* view   = render_control->view();
+    const auto engine = render_control->engine();
+    const auto view   = render_control->view();
     if (engine == nullptr || view == nullptr || view->camera() == nullptr) {
         return;
     }
@@ -1472,7 +1472,7 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::intrusiv
     // pass beside it (see RenderArea): the main pass of this pipeline draws to the backbuffer, so two such
     // passes would draw over each other. Declared here rather than in the control because the demo - not the
     // control - owns this pipeline.
-    if (auto* surface = render_control->area(); surface != nullptr) {
+    if (const auto surface = render_control->area(); surface != nullptr) {
         surface->present(pipeline->presentingPass());
     }
 
@@ -1487,7 +1487,7 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::intrusiv
     // window: a preview copies the WHOLE attachment, so its rectangle takes the
     // source's aspect (see fitPreviewRect) instead of squeezing it into the slot.
     std::vector<vn::graphics::PassDesc>                      previews;
-    vn::intrusive_ptr<vn::graphics::RenderTarget>            preview_source;
+    vn::sptr<vn::graphics::RenderTarget>            preview_source;
     int                                                      pip_w = 0;
     int                                                      pip_h = 0;
     if (path == ShadingPath::Deferred) {
@@ -1497,8 +1497,8 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::intrusiv
         // The G-buffer the builder created, reached through the pipeline handle: the previews declare
         // the one image they sample (target + attachment) instead of a name plus an index — the same
         // wire the builder's producer promised as a whole target.
-        auto* gbuffer    = pipeline->target(vn::graphics::BuiltinPipeline::kGBufferTarget);
-        preview_source   = vn::intrusive_ptr<vn::graphics::RenderTarget>(gbuffer);
+        const vn::sptr<vn::graphics::RenderTarget> gbuffer = pipeline->target(vn::graphics::BuiltinPipeline::kGBufferTarget);
+        preview_source   = gbuffer;
         // A PASS IS KEYED BY (owner, name): four previews that share one name are ONE row, and the last
         // declaration stated wins - which is how only the last attachment ever reached the frame. One name per
         // channel (what the tile shows, see previewChannelsOf) also makes the rows readable in a frame table.
@@ -1512,14 +1512,14 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::intrusiv
             vn::graphics::PassDesc preview;
             preview.name   = kPreviewNames[attachment];
             preview.kind   = vn::graphics::DrawKind::Fullscreen;
-            preview.camera = vn::intrusive_ptr<vn::graphics::Camera>(render_control->view()->camera());
+            preview.camera = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
             // One copy program per attachment: the sampler binding IS the attachment (see
             // BuiltinShaders::fullscreenCopyProgram), which is what the declared image below is that of, and the
             // CHANNELS it shows are the strip's (see previewChannelsOf).
             preview.program     = vn::graphics::fullscreenCopyProgram(attachment, previewChannelsOf(attachment));
             if (gbuffer != nullptr) {
-                auto image = vn::make_intrusive<vn::graphics::ImageRef>(u8"GBuffer.preview");
-                image->bind(vn::intrusive_ptr<vn::graphics::RenderTarget>(gbuffer), attachment);
+                auto image = vn::make_shared<vn::graphics::ImageRef>(u8"GBuffer.preview");
+                image->bind(gbuffer, attachment);
                 preview.inputs.push_back(vn::graphics::ImageInput::byImage(image));
             }
             else {
@@ -1529,7 +1529,7 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::intrusiv
             const int x      = 8 + attachment * (pip_w + 8);
             preview.viewport = vn::graphics::Viewport{ x, 8, pip_w, pip_h }; // the layout step re-fits it to the source's aspect
             previews.push_back(preview);
-            addDemoPass(*engine, render_control, preview, nullptr, 120 + attachment);
+            addDemoPass(engine, render_control, preview, nullptr, 120 + attachment);
         }
     }
 
@@ -1573,7 +1573,7 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::intrusiv
             const vn::graphics::Viewport rect   = fitPreviewRect(source_width, source_height, slot_x, 8, pip_w, pip_h);
             // ONE FIELD OF ONE DECLARATION: the row the demo stated is re-stated with the fitted rectangle.
             previews[index].viewport = rect;
-            (void)addDemoPass(*engine, render_control, previews[index], nullptr, 120 + static_cast<int>(index));
+            (void)addDemoPass(engine, render_control, previews[index], nullptr, 120 + static_cast<int>(index));
         }
     });
 }
@@ -1646,9 +1646,9 @@ DemoScene::DemoScene(vn::appfw::gui::RenderControl* control)
   : control_(control)
 {}
 
-vn::intrusive_ptr<vn::graphics::Scene> DemoScene::buildScene(bool deferred)
+vn::sptr<vn::graphics::Scene> DemoScene::buildScene(bool deferred)
 {
-    using vn::intrusive_ptr;
+    using vn::sptr;
     using vn::graphics::Group;
     using vn::graphics::Scene;
 
@@ -1656,7 +1656,7 @@ vn::intrusive_ptr<vn::graphics::Scene> DemoScene::buildScene(bool deferred)
     // its feature showcase and the blended pair in the same scene (it has one pass that writes depth and
     // one that blends); the Deferred path draws neither, because its G-buffer geometry program would
     // override the showcase's per-drawable programs and has no destination to blend against.
-    auto root = vn::make_intrusive<Group>();
+    auto root = vn::make_shared<Group>();
     addOpaqueBase(root.get());
     if (deferred) {
         addGbufferVariety(root.get());
@@ -1674,12 +1674,12 @@ vn::intrusive_ptr<vn::graphics::Scene> DemoScene::buildScene(bool deferred)
     // off, so it composites over what the path already drew. The SKY is NOT here: it is the chain's
     // background (see addDemoPipeline), drawn first among the forward-only passes, so this content blends
     // onto it instead of over an empty pixel (graphics-rendering.md §2.15).
-    auto overlay_root = vn::make_intrusive<Group>();
+    auto overlay_root = vn::make_shared<Group>();
     if (deferred) {
         addBlendedPair(overlay_root.get(), kOverlayBlended);
     }
 
-    auto overlay = vn::make_intrusive<Scene>();
+    auto overlay = vn::make_shared<Scene>();
     overlay->setRoot(overlay_root);
     if (deferred) {
         addOverlayLightRig(*overlay);
@@ -1720,7 +1720,8 @@ void DemoScene::install()
     // Dev switch: setting VN_SHADER_PRESET names the FLAT program as the default content program,
     // exercising the whole engine/backend path (default = forwardProgram(), set by the engine).
     if (std::getenv("VN_SHADER_PRESET") != nullptr) {
-        render_control->engine()->setDefaultContentProgram(vn::graphics::flatForwardProgram());
+        const auto engine = render_control->engine();
+        engine->setDefaultContentProgram(vn::graphics::flatForwardProgram(), engine);
     }
 }
 
@@ -1745,7 +1746,7 @@ bool DemoScene::runFrameBenchmark()
         return false;
     }
 
-    auto* const engine = control_->engine();
+    const auto engine = control_->engine();
 
     // THE WARM-UP IS A QUERY WITH A SIDE EFFECT (see PrepareReport): a production host is expected to gate a load
     // on it, so the load-time budget includes that batch. Called TWICE on purpose - the second answer is the
@@ -1754,12 +1755,12 @@ bool DemoScene::runFrameBenchmark()
         // A FRAME DRAWS A PUBLICATION, and the host's publish step normally rides on RenderControl::renderFrame
         // once per frame. A load path that warms up BEFORE its first frame has to publish first, or the warm-up
         // warms the picture that was already on screen (measured 2026-11-14: every build count read zero).
-        if (auto* const view = control_->view(); view != nullptr) {
+        if (const auto view = control_->view(); view != nullptr) {
             view->publishContent();
         }
         const auto timed_prepare = [engine] {
             const auto began  = std::chrono::steady_clock::now();
-            const auto report = engine->prepare();
+            const auto report = engine->prepare(engine);
             const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began).count();
             return std::pair{ report, micros };
         };
@@ -1807,7 +1808,7 @@ bool DemoScene::runFrameBenchmark()
 
 void DemoScene::reportFrameBenchmark(const std::vector<double>& millis) const
 {
-    auto* const engine = control_ != nullptr ? control_->engine() : nullptr;
+    const auto engine = control_ != nullptr ? control_->engine() : sptr<vn::graphics::RenderEngine>{};
     if (engine == nullptr || millis.empty()) {
         return;
     }
@@ -1890,9 +1891,9 @@ void DemoScene::installContent(const DemoCubeImages& images)
     // declaration diff: the wait below is the same remedy addDemoPass takes - bounded, and repeated once when a frame
     // started between the wait and the call.
     if (images.sky_complete) {
-        if (auto* chain = control_->view()->chain(); chain != nullptr) {
+        if (const auto chain = control_->view()->chain(); chain != nullptr) {
             auto        sky    = makeDemoCubeMap(kSkyCubeSide, kSkyCubeFaces, images.sky, "the chain's background samples it by direction");
-            auto* const engine = control_->engine();
+            const auto engine = control_->engine();
             if (engine != nullptr) {
                 (void)engine->waitForFrame(std::chrono::milliseconds(250));
             }

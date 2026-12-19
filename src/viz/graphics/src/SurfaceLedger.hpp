@@ -1,7 +1,6 @@
 #pragma once
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/graphics/Diagnostics.hpp>
 #include <vine/graphics/ReportOnce.hpp>
@@ -61,10 +60,10 @@ class SurfaceLedger {
      * - A SECOND ask is answered null and said once per episode: two areas on one engine would both declare the
      *   picture for one frame, and only one of them is the frame's default framebuffer.
      *
-     * @param engine The engine the area borrows (it stays alive through a lease).
+     * @param engine The caller's owning handle to the engine the area borrows.
      * @return The area (also owned here), or null when one already exists.
      */
-    [[nodiscard]] intrusive_ptr<RenderArea> createArea(RenderEngine& engine);
+    [[nodiscard]] sptr<RenderArea> createArea(const sptr<RenderEngine>& engine);
 
     /**
      * @brief Records the size the host announced for this engine's own area.
@@ -77,7 +76,7 @@ class SurfaceLedger {
      * @param width  Surface width in logical pixels (> 0).
      * @param height Surface height in logical pixels (> 0).
      */
-    void announce(raw_ptr<const RenderArea> from, int width, int height);
+    void announce(rptr<const RenderArea> from, int width, int height);
 
     /**
      * @brief Asks @p device for the window target the frame presents through (once, at attach).
@@ -96,13 +95,13 @@ class SurfaceLedger {
     void detach();
 
     /** @brief Gets the area this engine drives, or null. */
-    [[nodiscard]] raw_ptr<RenderArea> area() const noexcept;
+    [[nodiscard]] rptr<RenderArea> area() const noexcept;
 
     /** @brief Gets whether an area exists. */
     [[nodiscard]] bool hasArea() const noexcept;
 
     /** @brief Gets the target this frame resolves to: the area's window, else the device's own, else null. */
-    [[nodiscard]] raw_ptr<PresentTarget> frameTarget() const noexcept;
+    [[nodiscard]] rptr<PresentTarget> frameTarget() const noexcept;
 
     /**
      * @brief Hands the size a frame was LAID OUT on to the window half, when it changed.
@@ -115,7 +114,7 @@ class SurfaceLedger {
      * @param width  Width the frame was laid out on.
      * @param height Height the frame was laid out on.
      */
-    void applyFrameSize(raw_ptr<PresentTarget> target, int width, int height);
+    void applyFrameSize(rptr<PresentTarget> target, int width, int height);
 
     /**
      * @brief Forgets what the target was told, so the next frame hands it the size again.
@@ -146,9 +145,9 @@ class SurfaceLedger {
     /// The engine's one diagnostic route (borrowed; outlives every ledger).
     Diagnostics& diagnostics_;
     /// The one area this engine drives (owned; the 1:1 relation needs an owner).
-    intrusive_ptr<RenderArea> area_;
+    sptr<RenderArea> area_;
     /// The target the device made for itself when this engine has no area (borrowed; null when it presents nothing).
-    raw_ptr<PresentTarget> own_target_{ nullptr };
+    rptr<PresentTarget> own_target_{ nullptr };
     /// What the host announced: the number the passes and their targets are laid out on.
     int width_{ 0 };
     /// What the host announced: the number the passes and their targets are laid out on.

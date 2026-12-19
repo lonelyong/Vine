@@ -8,11 +8,11 @@
 #include <span>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/Buffer.hpp>
 #include <vine/models/Array.hpp>
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/models/Mesh.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/io/Stream.hpp>
 #include <vine/io/Vfs.hpp>
 #include <vine/math/Vector3.hpp>
@@ -245,12 +245,12 @@ inline bool parseMeshHeader(std::span<const std::byte> bytes, MeshHeader& out) n
  * number per index. Keeping that in one place is what keeps the two forms describing the same mesh.
  */
 struct MeshArrays {
-    vn::intrusive_ptr<const vn::Buffer<float>>         positions;
-    vn::intrusive_ptr<const vn::Buffer<float>>         normals;
-    vn::intrusive_ptr<const vn::Buffer<float>>         texcoords;
-    vn::intrusive_ptr<const vn::Buffer<float>>         colors;
-    vn::intrusive_ptr<const vn::Buffer<std::uint32_t>> indices;
-    vn::intrusive_ptr<const vn::models::Shape>       shape;      ///< The mesh itself; a source compares its revision.
+    vn::sptr<const vn::Buffer<float>>         positions;
+    vn::sptr<const vn::Buffer<float>>         normals;
+    vn::sptr<const vn::Buffer<float>>         texcoords;
+    vn::sptr<const vn::Buffer<float>>         colors;
+    vn::sptr<const vn::Buffer<std::uint32_t>> indices;
+    vn::sptr<const vn::models::Shape>       shape;      ///< The mesh itself; a source compares its revision.
     std::uint64_t                                      revision{ 0 }; ///< Shape revision when the arrays were taken.
     std::uint64_t                                      vertex_count{ 0 };
     std::uint64_t                                      triangle_count{ 0 };
@@ -269,25 +269,28 @@ struct MeshArrays {
      * A mesh of another shape type (a B-rep, say) and one without positions or triangles take nothing, which valid()
      * then reports.
      *
-     * @param mesh The mesh to take the arrays of.
+     * @param mesh The mesh to take the arrays of (shared handle; kept as the source's revision probe).
      * @return The arrays; empty when the mesh is not one this module writes.
      */
-    [[nodiscard]] static MeshArrays take(const vn::models::Mesh& mesh) noexcept
+    [[nodiscard]] static MeshArrays take(const vn::sptr<const vn::models::Mesh>& mesh) noexcept
     {
         MeshArrays arrays;
-        if (mesh.shapeType() != vn::models::ShapeType::TriangleMesh || !mesh.isValid()) {
+        if (mesh == nullptr || mesh->shapeType() != vn::models::ShapeType::TriangleMesh || !mesh->isValid()) {
             return arrays;
         }
 
-        const auto& triangle_mesh = obj_cast<vn::models::TriangleMesh>(mesh);
-        arrays.positions          = triangle_mesh.positionsBuffer();
-        arrays.normals            = triangle_mesh.normalsBuffer();
-        arrays.texcoords          = triangle_mesh.texcoordsBuffer();
-        arrays.colors             = triangle_mesh.colorsBuffer();
-        arrays.indices            = triangle_mesh.indicesBuffer();
-        arrays.triangle_count     = triangle_mesh.triangleCount();
-        arrays.shape              = &mesh;
-        arrays.revision           = mesh.revision();
+        const vn::models::TriangleMesh* const triangle_mesh = vn::obj_cast<vn::models::TriangleMesh>(mesh.get());
+        if (triangle_mesh == nullptr) {
+            return arrays;
+        }
+        arrays.positions      = triangle_mesh->positionsBuffer();
+        arrays.normals        = triangle_mesh->normalsBuffer();
+        arrays.texcoords      = triangle_mesh->texcoordsBuffer();
+        arrays.colors         = triangle_mesh->colorsBuffer();
+        arrays.indices        = triangle_mesh->indicesBuffer();
+        arrays.triangle_count = triangle_mesh->triangleCount();
+        arrays.shape          = mesh;
+        arrays.revision       = mesh->revision();
 
         if (arrays.positions == nullptr) {
             return arrays;
@@ -358,9 +361,9 @@ class MeshBinSource final : public vn::io::DataSource {
      * it go as soon as it has been written. A null, invalid, empty or unsupported mesh is reported through error() rather
      * than by throwing here.
      *
-     * @param mesh The mesh to write; this reads its arrays and holds those.
+     * @param mesh The mesh to write (shared handle); this reads its arrays and holds those.
      */
-    explicit MeshBinSource(const vn::models::Mesh& mesh)
+    explicit MeshBinSource(const vn::sptr<const vn::models::Mesh>& mesh)
     {
         const MeshArrays arrays = MeshArrays::take(mesh);
         if (!arrays.valid()) {
@@ -496,7 +499,7 @@ class MeshBinSource final : public vn::io::DataSource {
      * @param element Bytes one of those elements takes.
      */
     template <typename T>
-    void addBlock(const vn::intrusive_ptr<const vn::Buffer<T>>& buffer, MeshFlag flag, std::uint64_t count, std::uint64_t element) noexcept
+    void addBlock(const vn::sptr<const vn::Buffer<T>>& buffer, MeshFlag flag, std::uint64_t count, std::uint64_t element) noexcept
     {
         const std::uint64_t bytes = buffer == nullptr ? 0 : buffer->size() * sizeof(T);
         if (buffer == nullptr || bytes != count * element) {
@@ -526,13 +529,13 @@ class MeshBinSource final : public vn::io::DataSource {
                (indices_ == nullptr || indices_->revision() == revisions_[4]);
     }
 
-    vn::intrusive_ptr<const vn::models::Shape>       shape_;
+    vn::sptr<const vn::models::Shape>       shape_;
     std::uint64_t                                      shape_revision_{ 0 };
-    vn::intrusive_ptr<const vn::Buffer<float>>         positions_;
-    vn::intrusive_ptr<const vn::Buffer<float>>         normals_;
-    vn::intrusive_ptr<const vn::Buffer<float>>         texcoords_;
-    vn::intrusive_ptr<const vn::Buffer<float>>         colors_;
-    vn::intrusive_ptr<const vn::Buffer<std::uint32_t>> indices_;
+    vn::sptr<const vn::Buffer<float>>         positions_;
+    vn::sptr<const vn::Buffer<float>>         normals_;
+    vn::sptr<const vn::Buffer<float>>         texcoords_;
+    vn::sptr<const vn::Buffer<float>>         colors_;
+    vn::sptr<const vn::Buffer<std::uint32_t>> indices_;
 
     MeshHeader                        header_{};
     std::array<char, kMeshHeaderSize> header_bytes_{};
@@ -577,9 +580,9 @@ class StlMeshSource final : public vn::io::DataSource {
      * Only the mesh's arrays are taken, and they are held: the mesh itself is not needed afterwards. A null, invalid,
      * empty, unsupported or too-large mesh is reported through error() rather than by throwing here.
      *
-     * @param mesh The mesh to write; this reads its arrays and holds those.
+     * @param mesh The mesh to write (shared handle); this reads its arrays and holds those.
      */
-    explicit StlMeshSource(const vn::models::Mesh& mesh)
+    explicit StlMeshSource(const vn::sptr<const vn::models::Mesh>& mesh)
     {
         arrays_ = MeshArrays::take(mesh);
         if (!arrays_.valid()) {
@@ -898,7 +901,7 @@ inline bool readMeshBin(vn::io::Vfs& vfs, const std::filesystem::path& path, Mes
  * @param indexed Whether the description says the mesh is an indexed one.
  * @return The mesh, or null when the file cannot be read.
  */
-inline vn::intrusive_ptr<vn::models::Mesh> meshFromBin(vn::io::Vfs& vfs, const std::filesystem::path& path, bool indexed)
+inline vn::sptr<vn::models::Mesh> meshFromBin(vn::io::Vfs& vfs, const std::filesystem::path& path, bool indexed)
 {
     MeshBinData data;
     if (!readMeshBin(vfs, path, data)) {
@@ -909,7 +912,7 @@ inline vn::intrusive_ptr<vn::models::Mesh> meshFromBin(vn::io::Vfs& vfs, const s
     }
 
     if (!indexed) {
-        auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
         mesh->setPositions(std::move(data.positions));
         if (!data.normals.empty()) {
             mesh->setNormals(std::move(data.normals));
@@ -923,7 +926,7 @@ inline vn::intrusive_ptr<vn::models::Mesh> meshFromBin(vn::io::Vfs& vfs, const s
         return mesh;
     }
 
-    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions(std::move(data.positions));
     if (!data.normals.empty()) {
         mesh->setNormals(std::move(data.normals));
@@ -1031,13 +1034,13 @@ inline bool readStl(vn::io::Vfs& vfs, const std::filesystem::path& path, MeshBin
  * @param path The virtual path of the STL file.
  * @return The mesh, or null when the file cannot be read.
  */
-inline vn::intrusive_ptr<vn::models::Mesh> meshFromStl(vn::io::Vfs& vfs, const std::filesystem::path& path)
+inline vn::sptr<vn::models::Mesh> meshFromStl(vn::io::Vfs& vfs, const std::filesystem::path& path)
 {
     MeshBinData data;
     if (!readStl(vfs, path, data)) {
         return {};
     }
-    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions(std::move(data.positions));
     mesh->setNormals(std::move(data.normals));
     return mesh;
@@ -1054,7 +1057,7 @@ inline vn::intrusive_ptr<vn::models::Mesh> meshFromStl(vn::io::Vfs& vfs, const s
  * @param indexed Whether the description says the mesh is an indexed one.
  * @return The mesh, or null when the file cannot be read or is not what the description promised.
  */
-inline vn::intrusive_ptr<vn::models::Mesh> meshFromFile(vn::io::Vfs& vfs, const std::filesystem::path& path, bool indexed)
+inline vn::sptr<vn::models::Mesh> meshFromFile(vn::io::Vfs& vfs, const std::filesystem::path& path, bool indexed)
 {
     if (!isStlPath(path)) {
         return meshFromBin(vfs, path, indexed);

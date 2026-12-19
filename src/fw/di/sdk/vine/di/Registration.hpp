@@ -1,9 +1,9 @@
-﻿#pragma once
+#pragma once
 
 #include <functional>
 
+#include <vine/Ptr.hpp>
 #include <vine/Type.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 #include <vine/di/ServiceBase.hpp>
 
@@ -20,9 +20,9 @@ class Container;
  * @param type Concrete type the factory is expected to create: the impl type
  *             when one is set, otherwise the service type.
  * @param container The container being resolved, so the factory can resolve dependencies.
- * @return A newly created ServiceBase instance.
+ * @return A newly created ServiceBase instance (shared handle).
  */
-using InstanceFactory = std::function<ServiceBase*(TypeId, Container&)>;
+using InstanceFactory = std::function<sptr<ServiceBase>(TypeId, Container&)>;
 
 /**
  * @brief Describes how to provide a service: a pre-set instance, an instance
@@ -52,23 +52,23 @@ class VN_DI_API Registration final {
     /**
      * @brief Provides a pre-built singleton instance.
      *
-     * The container takes ownership of inst through intrusive_ptr and the lifetime
+     * The container shares ownership of @p inst through the handle and the lifetime
      * is forced to Singleton.
      *
-     * @param inst Instance to serve; must be kind of the service type.
+     * @param inst Instance to serve (an empty handle clears the pre-set instance); must be kind of the service type.
      * @return *this for chaining.
      * @throws vn::Exception with INVALID_ARGUMENTS when inst is not kind of the service type.
      */
-    Registration& instance(ServiceBase* inst);
+    Registration& instance(sptr<ServiceBase> inst);
 
     /**
      * @brief Returns the pre-set instance.
      *
-     * @return The pre-set instance, or nullptr when none was set.
+     * @return The pre-set instance, or an empty handle when none was set.
      */
-    ServiceBase* instance() const
+    sptr<ServiceBase> instance() const
     {
-        return inst_.get();
+        return inst_;
     }
 
     /**
@@ -171,7 +171,7 @@ class VN_DI_API Registration final {
   private:
     TypeId                     service_type_{};
     TypeId                     service_impl_type_{};
-    intrusive_ptr<ServiceBase> inst_;
+    sptr<ServiceBase> inst_;
     InstanceFactory            inst_fac_;
     Lifetime                   lifetime_ = Lifetime::Transient;
 };

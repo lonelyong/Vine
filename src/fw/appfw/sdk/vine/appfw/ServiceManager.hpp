@@ -1,11 +1,11 @@
-﻿#pragma once
+#pragma once
 #include "appfw_global.hpp"
 
 #include <memory>
 
 #include <vine/di/Registration.hpp>
 #include <vine/di/ServiceBase.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -39,15 +39,16 @@ class VN_APPFW_API ServiceManager {
      * @param reg Registration to add.
      * @return This manager, borrowed; never null.
      */
-    raw_ptr<ServiceManager> registerService(const di::Registration& reg);
+    rptr<ServiceManager> registerService(const di::Registration& reg);
 
     /**
      * @brief Resolves a registered service by type.
      *
      * @param type Service type to resolve.
-     * @return The service, borrowed from the container; nullptr when no registration answers @p type.
+     * @return The service, sharing ownership with the container; an empty handle when no registration answers
+     *         @p type.
      */
-    raw_ptr<vn::di::ServiceBase> service(TypeId type) const;
+    sptr<vn::di::ServiceBase> service(TypeId type) const;
 
   private:
     struct Impl;

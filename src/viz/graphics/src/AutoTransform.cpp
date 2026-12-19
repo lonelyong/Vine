@@ -537,16 +537,16 @@ void AutoTransform::recompose()
         placement_.reset();
     }
     else {
-        placement_ = ViewPlacementPtr(new AutoTransformPlacement(mode_,
-                                                                 auto_scale_to_screen_,
-                                                                 position_,
-                                                                 rotation_,
-                                                                 scale_,
-                                                                 pivot_,
-                                                                 axis_,
-                                                                 normal_,
-                                                                 minimum_scale_,
-                                                                 maximum_scale_));
+        placement_ = vn::make_shared<AutoTransformPlacement>(mode_,
+                                                              auto_scale_to_screen_,
+                                                              position_,
+                                                              rotation_,
+                                                              scale_,
+                                                              pivot_,
+                                                              axis_,
+                                                              normal_,
+                                                              minimum_scale_,
+                                                              maximum_scale_);
     }
     // The placement changed: every box above is stale and every collected command would say a different
     // matrix (see Node::invalidateBounds).

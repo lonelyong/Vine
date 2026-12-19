@@ -1,9 +1,7 @@
 #pragma once
 #include "graphics_global.hpp"
 
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "RenderDiagnostic.hpp"
 #include "ReportOnce.hpp"
@@ -51,7 +49,7 @@ class SurfaceLedger; // the ONE creator (createArea), which owns the result (see
  *   picture), does not divide into panes, route input or hold a focus - one area draws one view, and layout, hit
  *   testing and focus belong to the host (multi-pane was landed, then deliberately dropped).
  */
-class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
+class VN_GRAPHICS_API RenderArea {
   public:
     friend class RenderEngine;        // answers whether this area is the one its engine drives
     friend class detail::SurfaceLedger; // the ONE creator (createArea), which owns the result
@@ -97,27 +95,27 @@ class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
      *   (RenderEngine::applyPlan - a pipeline registers its own when built); a pass outside the frame is the same
      *   silence present(SceneView&) refuses.
      *
-     * @param pass Pass that presents this area; null is a no-op, and a pass that is not registered on this
-     *             area's engine is refused.
+     * @param pass Pass that presents this area; an empty handle is a no-op, and a pass that is not registered on
+     *             this area's engine is refused.
      * @return true when this declared the area's presentation; false when @p pass already presented this area,
      *         was not the engine's, or a presentation was already there.
      */
-    bool present(raw_ptr<RenderPass> pass);
+    bool present(sptr<RenderPass> pass);
 
     /** @brief Drops the presentation @p view declared: the view keeps its pipeline (that is the view's) and the
      * pass stays registered - what leaves is the statement that this area is theirs.
      *
-     * @param view View whose presentation to drop.
+     * @param view View whose presentation to drop (an empty handle answers false).
      * @return true when a presentation was dropped.
      */
-    bool dismiss(raw_ptr<SceneView> view);
+    bool dismiss(const sptr<SceneView>& view);
 
-    /** @brief Drops the presentation @p pass declared (see dismiss(SceneView*)).
+    /** @brief Drops the presentation @p pass declared (see dismiss(const sptr<SceneView>&)).
      *
      * @param pass Pass whose presentation to drop.
      * @return true when a presentation was dropped.
      */
-    bool dismiss(raw_ptr<RenderPass> pass);
+    bool dismiss(const sptr<RenderPass>& pass);
 
     /** @brief Whether anything PRESENTS this area (not merely "something was declared").
      *
@@ -137,10 +135,10 @@ class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
      *   this is the answer a host names the engine's pass with. A declared pass no longer registered answers null
      *   as well - "declared" is not "drawn", and this is one answer the area must never invent.
      *
-     * @return The presenting pass, or null (nothing presents this area, the view has no window pass yet, or the
-     *         declared pass left the frame).
+     * @return The presenting pass, or an empty handle (nothing presents this area, the view has no window pass yet,
+     *         or the declared pass left the frame).
      */
-    [[nodiscard]] raw_ptr<RenderPass> presentingPass() const;
+    [[nodiscard]] sptr<RenderPass> presentingPass() const;
 
     /** @brief Gets the view this area is presented by, or null.
      *
@@ -150,7 +148,7 @@ class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
      *
      * @return The presented view, or null.
      */
-    [[nodiscard]] raw_ptr<SceneView> presentedView() const noexcept;
+    [[nodiscard]] rptr<SceneView> presentedView() const noexcept;
 
     /** @brief Records the size of this area and gives it to the view that presents it.
      *
@@ -202,7 +200,7 @@ class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
      *               the device that made it owns it, and it lives until that device is destroyed or this area is
      *               unbound.
      */
-    void bindTarget(raw_ptr<WindowPresentTarget> target);
+    void bindTarget(rptr<WindowPresentTarget> target);
 
     /** @brief Gets the target this area is presented through, or nullptr when it is bound to none.
      *
@@ -213,7 +211,7 @@ class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
      *
      * @return The bound target, or nullptr.
      */
-    [[nodiscard]] raw_ptr<WindowPresentTarget> target() const noexcept;
+    [[nodiscard]] rptr<WindowPresentTarget> target() const noexcept;
 
     /** @brief Whether this area is bound to a window (see bindTarget).
      *
@@ -224,6 +222,10 @@ class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
   private:
     friend class SceneView; // reads the size it lays its geometry out with (see resize)
 
+    /// The one factory the private constructor is reachable from (see RenderEngine::createArea).
+    template <typename T, typename... Args>
+    friend sptr<T> vn::make_shared(Args&&... args);
+
     /** @brief Creates the presentation of one area rendered through @p engine (see RenderEngine::createArea).
      *
      * @details
@@ -232,27 +234,34 @@ class VN_GRAPHICS_API RenderArea : public RefCounted<RenderArea> {
      * - The engine is a BORROW through a lease: an area kept past its engine reports no presentation and lays nothing
      *   out instead of calling into freed memory.
      *
-     * @param engine Engine this area is driven by (must be the engine creating it).
+     * @param engine The caller's owning handle to the engine creating the area.
      */
-    explicit RenderArea(RenderEngine& engine);
+    explicit RenderArea(const sptr<RenderEngine>& engine);
+
+    /** @brief Drops @p view's presentation, the destructor's entry (~SceneView); @p view is non-null.
+     *
+     * @param view View whose presentation to drop.
+     * @return true when a presentation was dropped.
+     */
+    bool dismiss(rptr<SceneView> view);
 
     /** @brief The pass a presented view draws this area through: the window pass of its live pipeline.
      *
      * @param view View to resolve.
      * @return The pass, or nullptr when there is none to resolve (no pipeline, no window pass).
      */
-    raw_ptr<RenderPass> passOf(raw_ptr<SceneView> view) const;
+    sptr<RenderPass> passOf(rptr<SceneView> view) const;
 
     /** @brief Reports "this area already draws a picture" once per episode (the second-presentation refusal). */
     void reportSecondPresentation();
 
     /// The engine this area is registered on, BORROWED THROUGH A WEAK HANDLE: the area does not own its engine, and an
     /// area that outlives it (a host that kept one) locks an empty handle instead of a pointer into freed memory -
-    /// the same rule the view and the pipeline follow (see weak_intrusive_ptr and SceneView::engine_).
-    weak_intrusive_ptr<RenderEngine> engine_;
-    raw_ptr<SceneView>           view_ = nullptr;
-    intrusive_ptr<RenderPass>    pass_;
-    raw_ptr<WindowPresentTarget> target_      = nullptr;
+    /// the same rule the view and the pipeline follow (see wptr and SceneView::engine_).
+    wptr<RenderEngine> engine_;
+    rptr<SceneView>           view_ = nullptr;
+    sptr<RenderPass>    pass_;
+    rptr<WindowPresentTarget> target_      = nullptr;
     int                          width_       = 0;
     int                          height_      = 0;
     double                       pixel_ratio_ = 1.0;

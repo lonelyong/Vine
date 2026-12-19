@@ -97,7 +97,7 @@ void KinematicsBase::setJointResolutions(const Q& limits)
     resolutions_ = limits;
 }
 
-std::vector<Q> KinematicsBase::solveIK(const math::Isometry3d& pose, raw_ptr<const Frame> end, raw_ptr<const Frame> base, const State& state, const Q& guess)
+std::vector<Q> KinematicsBase::solveIK(const math::Isometry3d& pose, rptr<const Frame> end, rptr<const Frame> base, const State& state, const Q& guess)
 {
     if (!end || !base || default_ik_solver_type_ == IKSolverType::None || joints_.empty() || common_base_ == nullptr
         || chain_end_ == nullptr) {

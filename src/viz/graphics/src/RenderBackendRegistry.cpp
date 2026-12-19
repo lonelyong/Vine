@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/RenderBackendRegistry.hpp>
+#include <vine/graphics/RenderBackendRegistry.hpp>
 
 #include <map>
 #include <mutex>
@@ -125,7 +125,7 @@ void reportAbiMismatch(Diagnostics& route, const RenderBackendAbi& abi)
 
 } // namespace
 
-BackendRegistrationResult RenderBackendRegistry::registerFactory(raw_ptr<RenderBackendFactory> factory, const RenderBackendAbi* abi)
+BackendRegistrationResult RenderBackendRegistry::registerFactory(rptr<RenderBackendFactory> factory, const RenderBackendAbi* abi)
 {
     if (factory == nullptr) {
         return BackendRegistrationResult::InvalidFactory;
@@ -149,7 +149,7 @@ BackendRegistrationResult RenderBackendRegistry::registerFactory(raw_ptr<RenderB
     return BackendRegistrationResult::Ok;
 }
 
-BackendRegistrationResult RenderBackendRegistry::registerFactory(raw_ptr<RenderBackendFactory> factory)
+BackendRegistrationResult RenderBackendRegistry::registerFactory(rptr<RenderBackendFactory> factory)
 {
     if (factory == nullptr) {
         return BackendRegistrationResult::InvalidFactory;
@@ -160,7 +160,7 @@ BackendRegistrationResult RenderBackendRegistry::registerFactory(raw_ptr<RenderB
     return BackendRegistrationResult::AbiMissing;
 }
 
-vn::intrusive_ptr<RenderBackend> RenderBackendRegistry::create(const String& name, const DeviceDesc& desc) const
+vn::sptr<RenderBackend> RenderBackendRegistry::create(const String& name, const DeviceDesc& desc) const
 {
     std::lock_guard<std::mutex> lock(d->mutex);
     const auto                  it = d->factories.find(name);

@@ -141,7 +141,7 @@ void UserIO::cancelPendingInput()
     // something it can signal (an event a UI thread sets) can unblock it.
 }
 
-void UserIO::setCommandManager(raw_ptr<CommandManager> manager)
+void UserIO::setCommandManager(rptr<CommandManager> manager)
 {
     command_manager_ = manager;
 }
@@ -149,7 +149,7 @@ void UserIO::setCommandManager(raw_ptr<CommandManager> manager)
 void UserIO::clear()
 {}
 
-raw_ptr<CommandManager> UserIO::commandManager() const
+rptr<CommandManager> UserIO::commandManager() const
 {
     return command_manager_;
 }

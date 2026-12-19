@@ -46,7 +46,7 @@
 
 using vn::BufferSlice;
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -79,9 +79,9 @@ constexpr int kTargetSize = 64;
 /**
  * @brief A 64x64 RGBA8 + D24 target (the shape every device case in this suite uses).
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
+[[nodiscard]] sptr<RenderTarget> makeTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_builtin_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -96,43 +96,43 @@ constexpr int kTargetSize = 64;
  * backend that leaves a declared attribute unfed draws undefined values (validation says so, and the picture would
  * be the driver's interpretation). The colour and texcoord channels are the variant switches.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle(bool with_colour, bool with_texcoords2, float half_extent = 0.75F,
+[[nodiscard]] sptr<Geometry> makeTriangle(bool with_colour, bool with_texcoords2, float half_extent = 0.75F,
                                                    float colour_alpha = 1.0F)
 {
     const float x = half_extent;
-    auto        geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto        geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         -x,   -0.75F, 0.5F,
         x,    -0.75F, 0.5F,
         0.0F, 0.25F,  0.5F,
-    })));
-    geometry->setNormals(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    }));
+    geometry->setNormals(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
-    })));
+    }));
     if (with_colour) {
         // An AUTHORED red colour: the shaded albedo is the material's white times this.
-        geometry->setColors(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+        geometry->setColors(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
             1.0F, 0.0F, 0.0F, colour_alpha,
             1.0F, 0.0F, 0.0F, colour_alpha,
             1.0F, 0.0F, 0.0F, colour_alpha,
-        })));
+        }));
     }
     if (with_texcoords2) {
-        geometry->setTexcoords2(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+        geometry->setTexcoords2(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
             0.0F, 0.0F,
             1.0F, 0.0F,
             0.5F, 1.0F,
-        })));
+        }));
     }
     geometry->bumpRevision();
     return geometry;
 }
 
-[[nodiscard]] intrusive_ptr<Material> makeMaterial(const Colorf& colour, intrusive_ptr<Texture2D> map = nullptr)
+[[nodiscard]] sptr<Material> makeMaterial(const Colorf& colour, sptr<Texture2D> map = nullptr)
 {
-    auto material = intrusive_ptr<Material>(new Material());
+    auto material = vn::make_shared<Material>();
     material->setBaseColor(colour);
     if (map != nullptr) {
         material->setTexture(TextureSlot::BaseColor, std::move(map));
@@ -143,15 +143,15 @@ constexpr int kTargetSize = 64;
 /**
  * @brief A 1x1 map of one colour (no filtering freedom, so "sampled" is a byte-exact claim).
  */
-[[nodiscard]] intrusive_ptr<Texture2D> makePixel(const std::uint8_t r, const std::uint8_t g, const std::uint8_t b)
+[[nodiscard]] sptr<Texture2D> makePixel(const std::uint8_t r, const std::uint8_t g, const std::uint8_t b)
 {
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte> texel = image->mipData(0);
     texel[0]                         = static_cast<std::byte>(r);
     texel[1]                         = static_cast<std::byte>(g);
     texel[2]                         = static_cast<std::byte>(b);
     texel[3]                         = std::byte{ 255U };
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     texture->setImage(image);
     return texture;
 }
@@ -160,7 +160,7 @@ constexpr int kTargetSize = 64;
  * @brief The engine's UNLIT forward program: the surface colour is the answer, so each case's pixel is the variant's own evidence (a lighting term would
  *   blur "the define arrived" into "the lights were packed").
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> unlitProgram()
+[[nodiscard]] sptr<ShaderProgram> unlitProgram()
 {
     auto program = vn::graphics::unlitForwardProgram();
     EXPECT_NE(program, nullptr) << "the engine ships its unlit forward program";
@@ -170,7 +170,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief One command of @p geometry through @p program, shaded with @p material.
  */
-[[nodiscard]] DrawItem commandOf(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program, const intrusive_ptr<Material>& material)
+[[nodiscard]] DrawItem commandOf(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program, const sptr<Material>& material)
 {
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program              = program;
@@ -221,7 +221,7 @@ constexpr int kTargetSize = 64;
 /**
  * @brief An instance buffer holding ONE column-major identity matrix translated to @p x (16 floats).
  */
-[[nodiscard]] intrusive_ptr<vn::Buffer<float>> oneInstanceAt(const float x)
+[[nodiscard]] sptr<vn::Buffer<float>> oneInstanceAt(const float x)
 {
     std::vector<float> matrix(16U, 0.0F);
     matrix[0]  = 1.0F;
@@ -229,7 +229,7 @@ constexpr int kTargetSize = 64;
     matrix[10] = 1.0F;
     matrix[12] = x; // the translation: column 3's first row
     matrix[15] = 1.0F;
-    return intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::move(matrix)));
+    return vn::make_shared<vn::Buffer<float>>(std::move(matrix));
 }
 
 /**
@@ -258,14 +258,14 @@ TEST(VkBuiltinProgramTest, TheEngineUnlitProgramDrawsItsMaterialColour)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget> target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program = unlitProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(false, false);
-    const intrusive_ptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget> target   = makeTarget();
+    const sptr<ShaderProgram> program = unlitProgram();
+    const sptr<Geometry>      geometry = makeTriangle(false, false);
+    const sptr<Material>      red      = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     backend->executeFrame(frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ commandOf(geometry, program, red) })));
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }))
         << "the engine's unlit program did not shade the centre with the material's base colour";
@@ -284,14 +284,14 @@ TEST(VkBuiltinProgramTest, ABaseColorMapCompilesAndSamplesTheTexturedVariant)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = unlitProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(false, true);
-    const intrusive_ptr<Material>      material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F), makePixel(0U, 0U, 255U));
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = unlitProgram();
+    const sptr<Geometry>      geometry = makeTriangle(false, true);
+    const sptr<Material>      material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F), makePixel(0U, 0U, 255U));
 
     backend->executeFrame(frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ commandOf(geometry, program, material) })));
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 0, 255, 255 }))
         << "the engine's `VN_TEXTURED` variant did not sample the base-colour map";
@@ -308,14 +308,14 @@ TEST(VkBuiltinProgramTest, AVertexColourChannelModulatesTheAlbedoOnItsOwnVariant
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = unlitProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(true, false); // feeds the red colour channel
-    const intrusive_ptr<Material>      material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = unlitProgram();
+    const sptr<Geometry>      geometry = makeTriangle(true, false); // feeds the red colour channel
+    const sptr<Material>      material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
 
     backend->executeFrame(frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ commandOf(geometry, program, material) })));
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }))
         << "the engine's `VN_VERTEX_COLOR` variant did not modulate the white material with the authored colour";
@@ -332,16 +332,16 @@ TEST(VkBuiltinProgramTest, AVertexColourAlphaParticipatesInMaskCoverage)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = unlitProgram();
-    const intrusive_ptr<Material>      material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = unlitProgram();
+    const sptr<Material>      material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     material->setAlphaMode(vn::graphics::AlphaMode::Mask);
     material->setAlphaCutoff(0.75F);
 
-    const auto draw = [&](const intrusive_ptr<Geometry>& geometry) {
+    const auto draw = [&](const sptr<Geometry>& geometry) {
         backend->executeFrame(frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(
             std::vector<DrawItem>{ commandOf(geometry, program, material) })));
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         EXPECT_TRUE(read.ok());
         return read.ok() ? pixelAt(read.values, kTargetSize / 2, kTargetSize / 2) : std::array<int, 4>{};
     };
@@ -366,13 +366,13 @@ TEST(VkBuiltinProgramTest, EveryInstanceIsDrawnWhereItsMatrixPlacesIt)
     // A NARROW triangle placed twice: -0.5 and +0.5 on x. The engine's `VN_INSTANCED` vertex stage multiplies the
     // instance matrix into the drawable's model, so the two copies must land where the matrices say and the
     // un-instanced position must stay clear.
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = unlitProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(false, false, 0.25F);
-    const intrusive_ptr<Material>      material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = unlitProgram();
+    const sptr<Geometry>      geometry = makeTriangle(false, false, 0.25F);
+    const sptr<Material>      material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     // Two column-major translation matrices (four vec4 columns each).
-    auto instances = intrusive_ptr<vn::Buffer<float>>(new vn::Buffer<float>(std::vector<float>{
+    auto instances = vn::make_shared<vn::Buffer<float>>(std::vector<float>{
         1.0F, 0.0F, 0.0F, 0.0F,
         0.0F, 1.0F, 0.0F, 0.0F,
         0.0F, 0.0F, 1.0F, 0.0F,
@@ -381,7 +381,7 @@ TEST(VkBuiltinProgramTest, EveryInstanceIsDrawnWhereItsMatrixPlacesIt)
         0.0F, 1.0F, 0.0F, 0.0F,
         0.0F, 0.0F, 1.0F, 0.0F,
         0.5F, 0.0F, 0.0F, 1.0F,
-    }));
+    });
 
     DrawItem command = commandOf(geometry, program, material);
     command.instance_transforms = BufferSlice<float>::whole(instances);
@@ -390,7 +390,7 @@ TEST(VkBuiltinProgramTest, EveryInstanceIsDrawnWhereItsMatrixPlacesIt)
 
     backend->executeFrame(frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ command })));
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, 12, 54), (std::array<int, 4>{ 255, 0, 0, 255 })) << "the first instance is not where its matrix places it";
     EXPECT_EQ(pixelAt(read.values, 51, 54), (std::array<int, 4>{ 255, 0, 0, 255 })) << "the second instance is not where its matrix places it";
@@ -407,7 +407,7 @@ TEST(VkBuiltinProgramTest, EveryInstanceIsDrawnWhereItsMatrixPlacesIt)
     EXPECT_EQ(streamsLive(backend->frameReport()), before - 1U) << "the released instance stream stayed resident";
 
     backend->executeFrame(frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ command })));
-    const ColorReadback reread = backend->readColorImage(target.get(), 0);
+    const ColorReadback reread = backend->readColorImage(target, 0);
     ASSERT_TRUE(reread.ok());
     EXPECT_EQ(pixelAt(reread.values, 12, 54), (std::array<int, 4>{ 255, 0, 0, 255 })) << "the re-uploaded instance stream drew nothing";
     EXPECT_EQ(pixelAt(reread.values, 51, 54), (std::array<int, 4>{ 255, 0, 0, 255 }));
@@ -424,12 +424,12 @@ TEST(VkBuiltinProgramTest, AnInstanceStreamNamesItsBufferAndEndsWhenItDies)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = unlitProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(false, false, 0.25F);
-    const intrusive_ptr<Material>      material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = unlitProgram();
+    const sptr<Geometry>      geometry = makeTriangle(false, false, 0.25F);
+    const sptr<Material>      material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
-    intrusive_ptr<vn::Buffer<float>> instances = oneInstanceAt(-0.5F);
+    sptr<vn::Buffer<float>> instances = oneInstanceAt(-0.5F);
 
     DrawItem command            = commandOf(geometry, program, material);
     command.instance_transforms = BufferSlice<float>::whole(instances);
@@ -446,7 +446,7 @@ TEST(VkBuiltinProgramTest, AnInstanceStreamNamesItsBufferAndEndsWhenItDies)
     // answers without owning, which leaves the count at this test's own reference.
     frame                       = FrameDescription{};
     command.instance_transforms = BufferSlice<float>{};
-    EXPECT_EQ(instances->useCount(), 1U) << "the instance stream names this buffer's address without keeping it alive";
+    EXPECT_EQ(instances.useCount(), 1U) << "the instance stream names this buffer's address without keeping it alive";
 
     // THE HOST LETS GO, AND NOTHING ANNOUNCES A RELEASE: a frame's end is where the cache withdraws a stream whose
     // buffer died (see ContentCaches::endFrame and StreamEntry::sourceIsStale).
@@ -468,13 +468,13 @@ TEST(VkBuiltinProgramTest, ARecycledAddressDoesNotInheritThePreviousInstanceByte
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = unlitProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(false, false, 0.25F);
-    const intrusive_ptr<Material>      material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = unlitProgram();
+    const sptr<Geometry>      geometry = makeTriangle(false, false, 0.25F);
+    const sptr<Material>      material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
     // ONE matrix that TRANSLATES the triangle to x: whichever buffer's bytes reach the GPU is what the picture says.
-    const auto frameDrawing = [&](const intrusive_ptr<vn::Buffer<float>>& instances) {
+    const auto frameDrawing = [&](const sptr<vn::Buffer<float>>& instances) {
         DrawItem command            = commandOf(geometry, program, material);
         command.instance_transforms = BufferSlice<float>::whole(instances);
         command.first_instance      = 0U;
@@ -484,10 +484,10 @@ TEST(VkBuiltinProgramTest, ARecycledAddressDoesNotInheritThePreviousInstanceByte
     const FrameDescription plain =
         frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ commandOf(geometry, program, material) }));
 
-    intrusive_ptr<vn::Buffer<float>> first         = oneInstanceAt(-0.5F);
+    sptr<vn::Buffer<float>> first         = oneInstanceAt(-0.5F);
     const void* const                first_address = first.get();
     backend->executeFrame(frameDrawing(first), nullptr);
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     ASSERT_EQ(pixelAt(read.values, 12, 54), (std::array<int, 4>{ 255, 0, 0, 255 })) << "the first buffer's matrix did not place the triangle at -x";
 
@@ -495,8 +495,8 @@ TEST(VkBuiltinProgramTest, ARecycledAddressDoesNotInheritThePreviousInstanceByte
     // holds that buffer, so only a frame's end (and the park behind it) can give the address back - which is the whole
     // difference the fixed rule makes, because the defect needed no announcement at all.
     first.reset();
-    intrusive_ptr<vn::Buffer<float>>              second;
-    std::vector<intrusive_ptr<vn::Buffer<float>>> candidates;
+    sptr<vn::Buffer<float>>              second;
+    std::vector<sptr<vn::Buffer<float>>> candidates;
     for (int round = 0; round < 6 && second == nullptr; ++round) {
         for (int ask = 0; ask < 8 && second == nullptr; ++ask) {
             candidates.push_back(oneInstanceAt(0.5F));
@@ -514,7 +514,7 @@ TEST(VkBuiltinProgramTest, ARecycledAddressDoesNotInheritThePreviousInstanceByte
     }
 
     backend->executeFrame(frameDrawing(second), nullptr);
-    const ColorReadback recycled = backend->readColorImage(target.get(), 0);
+    const ColorReadback recycled = backend->readColorImage(target, 0);
     ASSERT_TRUE(recycled.ok());
     EXPECT_EQ(pixelAt(recycled.values, 51, 54), (std::array<int, 4>{ 255, 0, 0, 255 })) << "the new buffer's matrix did not place the triangle at +x";
     EXPECT_EQ(pixelAt(recycled.values, 12, 54), (std::array<int, 4>{ 0, 0, 0, 255 }))
@@ -537,14 +537,14 @@ TEST(VkBuiltinProgramTest, TwoDrawsOfOneRevisionPlaceTheirOwnInstances)
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<RenderTarget>  target   = makeTarget();
-    const intrusive_ptr<ShaderProgram> program  = unlitProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle(false, false, 0.25F);
-    const intrusive_ptr<Material>      material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = unlitProgram();
+    const sptr<Geometry>      geometry = makeTriangle(false, false, 0.25F);
+    const sptr<Material>      material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
-    const intrusive_ptr<vn::Buffer<float>> left  = oneInstanceAt(-0.5F);
-    const intrusive_ptr<vn::Buffer<float>> right = oneInstanceAt(0.5F);
-    const auto                             placed = [&](const intrusive_ptr<vn::Buffer<float>>& instances) {
+    const sptr<vn::Buffer<float>> left  = oneInstanceAt(-0.5F);
+    const sptr<vn::Buffer<float>> right = oneInstanceAt(0.5F);
+    const auto                             placed = [&](const sptr<vn::Buffer<float>>& instances) {
         DrawItem command            = commandOf(geometry, program, material);
         command.instance_transforms = BufferSlice<float>::whole(instances);
         command.first_instance      = 0U;
@@ -554,7 +554,7 @@ TEST(VkBuiltinProgramTest, TwoDrawsOfOneRevisionPlaceTheirOwnInstances)
 
     backend->executeFrame(frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ placed(left), placed(right) })));
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, 12, 54), (std::array<int, 4>{ 255, 0, 0, 255 })) << "the first draw did not read its own instance buffer";
     EXPECT_EQ(pixelAt(read.values, 51, 54), (std::array<int, 4>{ 255, 0, 0, 255 }))

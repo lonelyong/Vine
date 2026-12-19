@@ -125,7 +125,7 @@ function keeps the backend inside `brep` and `geometry` free of third parties (`
 
 ### 2.7 Construction is the second operation, dispatched on `shapeType()`
 
-- **What**: `brep::makeBrep(const geom::spatial::Primitive&) → intrusive_ptr<BrepShape>`; there is one public entry
+- **What**: `brep::makeBrep(const geom::spatial::Primitive&) → sptr<BrepShape>`; there is one public entry
   point, and internally it dispatches on `shapeType()` to the per-type constructor (`Box` / `Sphere` / `Cylinder` /
   `Cone` / `Ellipsoid`).
 - **Why**: `G1`, `G2`, `G6` - it is the same kind of "operation on a solid" as `tessellate()`, so it lives in the same

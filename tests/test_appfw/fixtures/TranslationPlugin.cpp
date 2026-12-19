@@ -28,7 +28,7 @@ VN_OBJECT_META_IMPL(TranslationPlugin, Plugin)
 
 vn::async::Task<void> TranslationPlugin::load(PluginLoadContext* context)
 {
-    raw_ptr<Application> app    = context != nullptr ? context->application() : nullptr;
+    rptr<Application> app    = context != nullptr ? context->application() : nullptr;
     ConfigManager*       config = app != nullptr ? app->configManager() : nullptr;
     if (config != nullptr) {
         // 键是夹具自己的探针，正常运行时不会有人读它。

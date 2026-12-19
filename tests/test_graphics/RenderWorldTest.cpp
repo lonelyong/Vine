@@ -11,8 +11,8 @@
 #include <malloc.h>
 #endif
 
+#include <vine/Ptr.hpp>
 #include <vine/Buffer.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/math/Transform3.hpp>
 #include <vine/math/Vector3.hpp>
@@ -47,7 +47,7 @@ using vn::graphics::detail::refreshRow;
 using vn::graphics::detail::Row;
 using vn::graphics::detail::RowRefresh;
 using vn::graphics::detail::SceneBake;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::math::Vec3d;
 using vn::math::Vec3f;
 
@@ -72,7 +72,7 @@ View clipBoxView()
  */
 GeometryPtr triangle()
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.5F, 0.0F, 0.0F), Vec3f(0.0F, 0.5F, 0.0F) });
     mesh->bumpRevision();
     return vn::graphics::geometryFromShape(*mesh);
@@ -81,9 +81,9 @@ GeometryPtr triangle()
 /**
  * @brief A transform node at @p x, @p y, @p z.
  */
-intrusive_ptr<MatrixTransform> placed(double x, double y, double z)
+sptr<MatrixTransform> placed(double x, double y, double z)
 {
-    auto node = intrusive_ptr<MatrixTransform>(new MatrixTransform());
+    auto node = vn::make_shared<MatrixTransform>();
     node->setMatrix(vn::math::translate(x, y, z));
     return node;
 }
@@ -143,9 +143,9 @@ class WorldAnswerLeaf : public Geometry {
  * @brief A root with one two-deep chain and a second leaf beside it: a small articulated assembly.
  */
 struct Assembly {
-    intrusive_ptr<Group>           root;
-    intrusive_ptr<MatrixTransform> arm;
-    intrusive_ptr<MatrixTransform> link;
+    sptr<Group>           root;
+    sptr<MatrixTransform> arm;
+    sptr<MatrixTransform> link;
     GeometryPtr                    link_geometry;
     GeometryPtr                    loose_geometry;
 };
@@ -153,7 +153,7 @@ struct Assembly {
 Assembly makeAssembly()
 {
     Assembly assembly;
-    assembly.root          = intrusive_ptr<Group>(new Group());
+    assembly.root          = vn::make_shared<Group>();
     assembly.arm           = placed(0.2, 0.0, 0.0);
     assembly.link          = placed(0.1, 0.0, 0.0);
     assembly.link_geometry = triangle();
@@ -190,10 +190,10 @@ TEST(SnapshotTest, AnOlderSnapshotKeepsTheMaterialValuesItWasPublishedWith)
     // copied before the edit must keep the immutable MaterialDescription value it was published with; a snapshot
     // taken after the edit must carry the new revision. Without this, an in-flight frame would silently read the
     // new values and R9/I1 would be false.
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     auto leaf = triangle();
 
-    auto material = vn::graphics::MaterialPtr(new vn::graphics::Material());
+    auto material = vn::make_shared<vn::graphics::Material>();
     material->setMetallic(0.0F);
     leaf->setMaterial(material);
     root->addChild(leaf);
@@ -232,7 +232,7 @@ TEST(SnapshotTest, MeasureWhatOneEditCostsToPublishAndSelect)
     // how that is checked, and it means the same thing on a fast machine and a slow one; the microseconds are
     // printed as the record (`../memory/graphics.md`), because an absolute time is a property of the hardware - the
     // rule `SelectTest`'s measurement states as "the times are the record, not a CI gate".
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     for (std::size_t index = 0; index < 2000U; ++index) {
         root->addChild(triangle());
     }
@@ -320,19 +320,19 @@ TEST(SnapshotTest, APlacementThatMovedOutsideTheFoldIsNotShared)
         }
     };
 
-    auto billboard = intrusive_ptr<vn::graphics::AutoTransform>(new vn::graphics::AutoTransform());
+    auto billboard = vn::make_shared<vn::graphics::AutoTransform>();
     billboard->setAutoRotateMode(vn::graphics::AutoTransform::AutoRotateMode::RotateToScreen);
     billboard->setPosition(vn::math::Point3d(0.0, 0.0, -3.0));
     billboard->addChild(triangle());
 
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     root->addChild(billboard);
     for (int index = 0; index < 40; ++index) {
         root->addChild(triangle());
     }
 
     SceneBake bake;
-    buildRows(*root, bake);
+    buildRows(root, bake);
     const auto first =
         vn::graphics::detail::makeSceneSnapshot(bake, vn::graphics::detail::RowsVersion{ 1U, 1U, 0U, 0U }, nullptr);
     ASSERT_GE(first->chunks.size(), 2U) << "the fixture must span several chunks, or sharing says nothing";
@@ -346,7 +346,7 @@ TEST(SnapshotTest, APlacementThatMovedOutsideTheFoldIsNotShared)
     ASSERT_LT(billboard_row, bake.rows.size()) << "the bake read no per-view placement at all";
     ASSERT_LT(billboard_row, vn::graphics::detail::SceneSnapshot::kRowsPerChunk) << "the fixture puts the billboard in the first chunk";
 
-    bake.rows[billboard_row].own.fold.placement = vn::graphics::ViewPlacementPtr(new IdlePlacement());
+    bake.rows[billboard_row].own.fold.placement = vn::make_shared<IdlePlacement>();
     const auto second =
         vn::graphics::detail::makeSceneSnapshot(bake, vn::graphics::detail::RowsVersion{ 1U, 2U, 0U, 0U }, first);
 
@@ -384,7 +384,7 @@ TEST(SnapshotTest, AnEditRefoldsEveryDescendantAcrossChunkBoundaries)
     //
     // The expectation is computed from the EDIT, not from a snapshot: every leaf below the edited transform sits at
     // x = 0.5 once the edit landed, whatever any chunk happens to hold.
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     auto arm  = placed(0.0, 0.0, 0.0);
     root->addChild(arm);
 
@@ -429,8 +429,8 @@ TEST(SnapshotTest, AnEditBelowAStateNodeKeepsWhatTheStateNodeContributes)
     // container row held nothing - while the incremental path reads the parent's row back as the seed of a re-fold.
     // Editing a transform under a StateNode therefore dropped everything the StateNode contributed for the whole
     // edited subtree, and the command lost the state, the material and the program it was drawn with.
-    auto root = intrusive_ptr<Group>(new Group());
-    auto hud  = intrusive_ptr<vn::graphics::StateNode>(new vn::graphics::StateNode());
+    auto root = vn::make_shared<Group>();
+    auto hud  = vn::make_shared<vn::graphics::StateNode>();
     auto arm  = placed(0.1, 0.0, 0.0);
     const GeometryPtr leaf = triangle();
 
@@ -438,7 +438,7 @@ TEST(SnapshotTest, AnEditBelowAStateNodeKeepsWhatTheStateNodeContributes)
     depth.test    = false;
     depth.write   = false;
     hud->setDepth(depth);
-    auto material = vn::graphics::MaterialPtr(new vn::graphics::Material());
+    auto material = vn::make_shared<vn::graphics::Material>();
     material->setMetallic(0.0F);
     hud->setMaterial(material);
 
@@ -477,7 +477,7 @@ TEST(SnapshotTest, MeasureWhatASnapshotKeepsResident)
     // covers the chunk vectors and the ResolvedDraw allocations; the row-table estimate uses the same capacities, so the
     // ratio is the comparison the audit asks for rather than a machine-specific absolute byte count.
 #if defined(__GLIBC__)
-    auto root = intrusive_ptr<Group>(new Group());
+    auto root = vn::make_shared<Group>();
     for (std::size_t index = 0; index < 2000U; ++index) {
         root->addChild(triangle());
     }
@@ -519,10 +519,10 @@ TEST(DrawListBakeTest, ARefreshFoldsOnlyWhatChanged)
     // A box climbs, but only when it MOVED: a collection over unchanged boxes folds nothing, and one changed leaf
     // costs its own answer plus the chain above it. That is the content side of the same rule a published snapshot
     // follows on an edit, and it is what keeps a streaming buffer's per-frame cost at its chain instead of the table.
-    auto root  = intrusive_ptr<Group>(new Group());
+    auto root  = vn::make_shared<Group>();
     auto left  = placed(-0.6, 0.0, 0.0);
     auto right = placed(0.6, 0.0, 0.0);
-    auto leaf  = intrusive_ptr<WorldAnswerLeaf>(new WorldAnswerLeaf());
+    auto leaf  = vn::make_shared<WorldAnswerLeaf>();
     const GeometryPtr other = triangle(); // the engine's own leaf: answers in its own frame
     left->addChild(leaf);
     right->addChild(other);
@@ -530,7 +530,7 @@ TEST(DrawListBakeTest, ARefreshFoldsOnlyWhatChanged)
     root->addChild(right);
 
     SceneBake bake;
-    buildRows(*root, bake);
+    buildRows(root, bake);
 
     const auto row_of = [&bake](vn::graphics::NodeId identity) -> const Row* {
         for (const Row& row : bake.rows) {
@@ -570,14 +570,14 @@ TEST(DrawListBakeTest, ARefreshClassifiesWhatMoved)
     // rebuilt? The answer is derived from the two `RowOwn` groups (defaulted equality on `Fold` / `Body`), never from
     // a hand-written field list - which is what this test pins: a field added to `RowOwn` has to land on one side of
     // the line deliberately, not by being forgotten.
-    auto              root = intrusive_ptr<Group>(new Group());
+    auto              root = vn::make_shared<Group>();
     auto              arm  = placed(0.1, 0.0, 0.0);
     const GeometryPtr leaf = triangle();
     arm->addChild(leaf);
     root->addChild(arm);
 
     SceneBake bake;
-    buildRows(*root, bake);
+    buildRows(root, bake);
 
     const auto index_of = [&bake](vn::graphics::NodeId identity) {
         for (std::size_t index = 0; index < bake.rows.size(); ++index) {
@@ -607,7 +607,7 @@ TEST(DrawListBakeTest, ARefreshClassifiesWhatMoved)
     EXPECT_EQ(refreshRow(bake, leaf_index), RowRefresh::RefoldSubtree) << "a layer declaration is part of it too";
 
     // EVERYTHING ELSE changes the row's meaning: only a rebuilt table can carry it.
-    auto material = vn::graphics::MaterialPtr(new vn::graphics::Material());
+    auto material = vn::make_shared<vn::graphics::Material>();
     leaf->setMaterial(material);
     EXPECT_EQ(refreshRow(bake, leaf_index), RowRefresh::RebuildTable) << "a new material cannot be replayed";
 

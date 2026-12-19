@@ -21,8 +21,8 @@
 #include <thread>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/Colorf.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
@@ -40,7 +40,7 @@
 #include "PublicationStore.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::graphics::Camera;
 using vn::graphics::CameraSnapshot;
 using vn::graphics::DrawPacket;
@@ -74,7 +74,7 @@ namespace
  * The pass states the view and the store says whose publication answers it - exactly the two steps a frame's
  * content half performs (see detail::bindSceneDraws).
  */
-FrameDescription describedFrame(RenderPass& pass, const intrusive_ptr<Scene>& scene, PublicationStore& store)
+FrameDescription describedFrame(RenderPass& pass, const sptr<Scene>& scene, PublicationStore& store)
 {
     PassDraw description;
     EXPECT_TRUE(pass.describe(scene.get(), description));
@@ -102,9 +102,9 @@ const std::vector<DrawItem>& commandsOf(const FrameDescription& frame)
 /**
  * @brief A two-stage program whose text says which revision it is (the stage source is the witness).
  */
-intrusive_ptr<ShaderProgram> programWhoseTextSays(const char8_t* text)
+sptr<ShaderProgram> programWhoseTextSays(const char8_t* text)
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->replaceStages({ ShaderStage{ ShaderStageType::Vertex, vn::String(text), vn::String(u8"main") },
                              ShaderStage{ ShaderStageType::Fragment, vn::String(text), vn::String(u8"main") } });
     return program;
@@ -113,9 +113,9 @@ intrusive_ptr<ShaderProgram> programWhoseTextSays(const char8_t* text)
 /**
  * @brief One triangle, so the frame has a real draw to collect.
  */
-intrusive_ptr<Geometry> oneTriangle()
+sptr<Geometry> oneTriangle()
 {
-    auto mesh = intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.5F, 0.0F, 0.0F), Vec3f(0.0F, 0.5F, 0.0F) });
     mesh->bumpRevision();
     return geometryFromShape(*mesh);
@@ -127,21 +127,21 @@ TEST(ValueChannelTest, AFrameInFlightKeepsItsValuesWhileTheContentIsEdited)
 {
     // THE CONTENT (content thread): a leaf under a state node carrying a material and a program, one sun.
     auto program  = programWhoseTextSays(u8"program text v1");
-    auto material = intrusive_ptr<Material>(new Material());
+    auto material = vn::make_shared<Material>();
     material->setBaseColor(Colorf{ 0.9F, 0.1F, 0.1F, 1.0F });
 
-    auto state_node = intrusive_ptr<StateNode>(new StateNode());
+    auto state_node = vn::make_shared<StateNode>();
     state_node->setProgram(program);
     state_node->setMaterial(material);
     state_node->addChild(oneTriangle());
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     scene->setRoot(state_node);
     auto light = Light::createDirectional(Vec3d(0.0, 0.0, -1.0));
     light->setColor(Colorf{ 0.5F, 0.5F, 1.0F, 1.0F });
     scene->addLight(light);
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     // THE DECLARATION IS THE AUTHORING SHAPE (see E-04): the node below is what a frame's compile builds from it.
     PassDesc desc;
     desc.content    = scene;
@@ -234,13 +234,13 @@ TEST(ValueChannelTest, EveryPassOfOneFrameHoldsTheSameLightSetUntilALightMoves)
     // per frame - a heap allocation outside the frame arena whose count was a function of the PASS count while the
     // light set is a function of the SCENE. Now the scene owns one immutable set (`Scene::lightSet`) and every pass of
     // a frame holds the same shared value.
-    auto scene = intrusive_ptr<Scene>(new Scene());
+    auto scene = vn::make_shared<Scene>();
     scene->setRoot(oneTriangle());
     auto light = Light::createDirectional(Vec3d(0.0, 0.0, -1.0));
     light->setColor(Colorf{ 0.5F, 0.5F, 1.0F, 1.0F });
     scene->addLight(light);
 
-    auto camera = intrusive_ptr<Camera>(new Camera());
+    auto camera = vn::make_shared<Camera>();
     PassDesc first_desc;
     first_desc.content = scene;
     first_desc.camera  = camera;

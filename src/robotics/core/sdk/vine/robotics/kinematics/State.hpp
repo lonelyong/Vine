@@ -1,11 +1,11 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
 #include <cstddef>
 #include <unordered_map>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "QState.hpp"
 

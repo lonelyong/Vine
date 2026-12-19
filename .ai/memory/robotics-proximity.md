@@ -24,8 +24,7 @@ Location: `src/robotics/core/sdk/vine/robotics/proximity/` (10 pure-header inter
 
 - **A pure-header interface must not carry `VN_ROBOTICS_CORE_API`** (dllimport → 48 unresolved
   symbols, LNK2019); header-only code takes no export macro.
-- `RefCounted<Derived>` has a protected non-virtual destructor → an interface class declares its own
-  `virtual ~X() = default;`.
+- A shared interface base declares its own `virtual ~X() = default;` (`CollisionGeometry` does), so a base-typed `sptr` destroys the concrete backend type.
 - A mock overriding `doCheckCollision` must fully qualify `vn::robotics::kinematics::State` (under a
   using-directive the name resolves differently, the pure virtual does not match, and the error reads
   "abstract member").

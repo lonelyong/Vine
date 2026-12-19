@@ -19,7 +19,7 @@ Workcell::~Workcell()
     }
 }
 
-raw_ptr<SceneObject> Workcell::addObject(std::unique_ptr<SceneObject> object, raw_ptr<kinematics::Frame> parent_frame)
+rptr<SceneObject> Workcell::addObject(std::unique_ptr<SceneObject> object, rptr<kinematics::Frame> parent_frame)
 {
     if (!object) {
         return nullptr;
@@ -77,13 +77,13 @@ bool Workcell::removeObject(const String& name)
     return true;
 }
 
-raw_ptr<SceneObject> Workcell::findObject(const String& name) const
+rptr<SceneObject> Workcell::findObject(const String& name) const
 {
     const auto it = std::find_if(objects_.begin(), objects_.end(), [&name](const auto& object) { return object->name() == name; });
     return it == objects_.end() ? nullptr : it->get();
 }
 
-raw_ptr<SceneObject> Workcell::findObject(raw_ptr<const kinematics::Frame> frame) const
+rptr<SceneObject> Workcell::findObject(rptr<const kinematics::Frame> frame) const
 {
     if (!frame) {
         return nullptr;
@@ -97,9 +97,9 @@ raw_ptr<SceneObject> Workcell::findObject(raw_ptr<const kinematics::Frame> frame
     return nullptr;
 }
 
-std::vector<raw_ptr<SceneObject>> Workcell::objects() const
+std::vector<rptr<SceneObject>> Workcell::objects() const
 {
-    std::vector<raw_ptr<SceneObject>> result;
+    std::vector<rptr<SceneObject>> result;
     result.reserve(objects_.size());
     for (const auto& object : objects_) {
         result.push_back(object.get());
@@ -107,9 +107,9 @@ std::vector<raw_ptr<SceneObject>> Workcell::objects() const
     return result;
 }
 
-std::vector<raw_ptr<SceneObject>> Workcell::descendantsOf(raw_ptr<const SceneObject> object) const
+std::vector<rptr<SceneObject>> Workcell::descendantsOf(rptr<const SceneObject> object) const
 {
-    std::vector<raw_ptr<SceneObject>> descendants;
+    std::vector<rptr<SceneObject>> descendants;
     if (!object) {
         return descendants;
     }
@@ -121,10 +121,10 @@ std::vector<raw_ptr<SceneObject>> Workcell::descendantsOf(raw_ptr<const SceneObj
     return descendants;
 }
 
-std::vector<raw_ptr<kinematics::Frame>> Workcell::allFrames() const
+std::vector<rptr<kinematics::Frame>> Workcell::allFrames() const
 {
-    std::vector<raw_ptr<kinematics::Frame>> frames;
-    std::queue<raw_ptr<kinematics::Frame>>  queue;
+    std::vector<rptr<kinematics::Frame>> frames;
+    std::queue<rptr<kinematics::Frame>>  queue;
     queue.push(world_frame_.get());
 
     while (!queue.empty()) {
@@ -139,7 +139,7 @@ std::vector<raw_ptr<kinematics::Frame>> Workcell::allFrames() const
     return frames;
 }
 
-bool Workcell::changeObjectParent(raw_ptr<SceneObject> object, raw_ptr<kinematics::Frame> new_parent_frame)
+bool Workcell::changeObjectParent(rptr<SceneObject> object, rptr<kinematics::Frame> new_parent_frame)
 {
     if (!object || !new_parent_frame) {
         return false;
@@ -164,7 +164,7 @@ bool Workcell::changeObjectParent(raw_ptr<SceneObject> object, raw_ptr<kinematic
     return true;
 }
 
-bool Workcell::isMountableOn(raw_ptr<const SceneObject> object, raw_ptr<const kinematics::Frame> frame) const
+bool Workcell::isMountableOn(rptr<const SceneObject> object, rptr<const kinematics::Frame> frame) const
 {
     // The parent frame must be world or a frame of an object in this workcell; a foreign frame would mount the object
     // on a tree this workcell cannot see and leave a dangling parent() pointer.
@@ -175,7 +175,7 @@ bool Workcell::isMountableOn(raw_ptr<const SceneObject> object, raw_ptr<const ki
     return frame != object->baseFrame() && !object->baseFrame()->isAncestorOf(frame);
 }
 
-bool Workcell::changeObjectName(raw_ptr<SceneObject> object, const String& new_name)
+bool Workcell::changeObjectName(rptr<SceneObject> object, const String& new_name)
 {
     if (!object || object->workcell_ != this) {
         return false;

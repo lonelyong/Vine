@@ -2,10 +2,10 @@
 
 #include <filesystem>
 
+#include <vine/Ptr.hpp>
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
@@ -32,7 +32,7 @@ struct MeshPayload : public vn::Object {
     vn::String name;
 
     /// The parsed mesh; null means "this payload holds no model", and the opener refuses it.
-    vn::intrusive_ptr<vn::models::TriangleMesh> mesh;
+    vn::sptr<vn::models::TriangleMesh> mesh;
 };
 
 /**
@@ -81,7 +81,7 @@ struct LoadedModelPayload : public vn::Object {
     vn::appfw::DocumentSource source;
 
     /// The already-read model; null means "this payload holds no model", and the opener refuses it.
-    vn::intrusive_ptr<vn::models::Model> model;
+    vn::sptr<vn::models::Model> model;
 };
 
 } // namespace meshstudio

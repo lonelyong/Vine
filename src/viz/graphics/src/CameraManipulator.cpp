@@ -38,7 +38,7 @@ vn::Signal<CameraManipulator::Mode>& preferredModeSignalSlot()
 
 } // namespace
 
-CameraManipulator::CameraManipulator(raw_ptr<Camera> camera)
+CameraManipulator::CameraManipulator(rptr<Camera> camera)
   : camera_(camera)
   , mode_(preferredMode())
 {
@@ -50,7 +50,7 @@ CameraManipulator::CameraManipulator(raw_ptr<Camera> camera)
 
 CameraManipulator::~CameraManipulator() = default;
 
-raw_ptr<Camera> CameraManipulator::camera() const
+rptr<Camera> CameraManipulator::camera() const
 {
     return camera_;
 }

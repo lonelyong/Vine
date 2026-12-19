@@ -266,7 +266,7 @@ vn::io::IoError BrepExporter::exportAs(const vn::models::BrepShape& shape, BrepF
 #endif
 }
 
-std::shared_ptr<vn::io::DataSource> BrepExporter::createSource(vn::intrusive_ptr<const vn::models::BrepShape> shape, BrepFormat format) const
+std::shared_ptr<vn::io::DataSource> BrepExporter::createSource(vn::sptr<const vn::models::BrepShape> shape, BrepFormat format) const
 {
     if (!shape) {
         return std::make_shared<RefusedSource>(vn::io::IoError::InvalidData); // nothing to write, in any build

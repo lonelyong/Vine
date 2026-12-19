@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "appfw_global.hpp"
 
 #include <cstddef>
@@ -9,7 +9,7 @@
 
 #include <vine/String.hpp>
 #include <vine/async/Task.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include <vine/appfw/CommandInfo.hpp>
 #include <vine/appfw/Plugin.hpp>
@@ -475,7 +475,7 @@ class VN_APPFW_API PluginManager {
      * @return The plugin instance (borrowed: it belongs to its library and lives for the rest of the process), or
      *         nullptr on failure.
      */
-    [[nodiscard]] raw_ptr<Plugin> load(const String& name_or_path);
+    [[nodiscard]] rptr<Plugin> load(const String& name_or_path);
 
     /**
      * @brief Loads every plugin library found in the configured locations.
@@ -609,7 +609,7 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return The plugin instance (borrowed: it belongs to its library), or nullptr if not loaded.
      */
-    [[nodiscard]] raw_ptr<Plugin> plugin(const String& name) const;
+    [[nodiscard]] rptr<Plugin> plugin(const String& name) const;
 
     /**
      * @brief Returns whether a plugin with the given name is loaded.
@@ -666,7 +666,7 @@ class VN_APPFW_API PluginManager {
      *
      * @return The plugin instances (borrowed: they belong to their libraries).
      */
-    [[nodiscard]] std::vector<raw_ptr<Plugin>> loadedPlugins() const;
+    [[nodiscard]] std::vector<rptr<Plugin>> loadedPlugins() const;
 
     /**
      * @brief Reports the commands registered by the given plugin.
@@ -688,7 +688,7 @@ class VN_APPFW_API PluginManager {
      * @param name Plugin name.
      * @return The plugin's config items (may be empty).
      */
-    [[nodiscard]] std::vector<raw_ptr<const ConfigItem>> configItemsForPlugin(const String& name) const;
+    [[nodiscard]] std::vector<rptr<const ConfigItem>> configItemsForPlugin(const String& name) const;
 
     /**
      * @brief Returns the effective enabled state of a plugin.

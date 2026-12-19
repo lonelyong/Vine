@@ -208,7 +208,7 @@ void DockPanel::setContent(UIElement* c)
     dptr()->content = c;
 }
 
-raw_ptr<UIElement> DockPanel::content() const
+rptr<UIElement> DockPanel::content() const
 {
     return dptr()->content;
 }

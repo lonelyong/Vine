@@ -1,4 +1,4 @@
-﻿#include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/Geometry.hpp>
 
 #include <algorithm>
 #include <array>
@@ -87,7 +87,7 @@ GeometryPtr geometryFromMesh(const vn::models::TriangleMesh& mesh)
     }
 
     // The mesh already holds float in the upload layout, so every channel is SHARED with the mesh, not copied.
-    auto       geometry  = make_intrusive<Geometry>();
+    auto       geometry  = vn::make_shared<Geometry>();
     const auto positions = mesh.positions();
     geometry->setPositions(mesh.positionsBuffer());
 
@@ -191,7 +191,7 @@ std::vector<std::uint32_t> Geometry::bufferLocations() const
     return locations;
 }
 
-void Geometry::setPositions(intrusive_ptr<const vn::Buffer<float>> positions, std::size_t first_vertex, std::size_t vertex_count)
+void Geometry::setPositions(sptr<const vn::Buffer<float>> positions, std::size_t first_vertex, std::size_t vertex_count)
 {
     // The location is the shader ABI's (ShaderAbi.hpp), never a number written here: the built-in
     // shaders declare the attribute where attributeLocation() says, so the two move together.
@@ -211,7 +211,7 @@ std::size_t Geometry::positionCount() const
     return positions != nullptr ? positions->vertexCount() : 0u;
 }
 
-void Geometry::setNormals(intrusive_ptr<const vn::Buffer<float>> normals, std::size_t first_vertex, std::size_t vertex_count)
+void Geometry::setNormals(sptr<const vn::Buffer<float>> normals, std::size_t first_vertex, std::size_t vertex_count)
 {
     addBuffer(attributeLocation(VertexAttribute::Normal), AttributeChannel::slice(std::move(normals), kVec3Components, first_vertex, vertex_count));
 }
@@ -227,7 +227,7 @@ std::size_t Geometry::normalCount() const
     return normals != nullptr ? normals->vertexCount() : 0u;
 }
 
-void Geometry::setTexcoords2(intrusive_ptr<const vn::Buffer<float>> texcoords, std::size_t first_vertex, std::size_t vertex_count)
+void Geometry::setTexcoords2(sptr<const vn::Buffer<float>> texcoords, std::size_t first_vertex, std::size_t vertex_count)
 {
     // Two scalars per vertex here, and a caller states VERTICES: a segment of three vertices is six scalars.
     addBuffer(kTexCoordLocation, AttributeChannel::slice(std::move(texcoords), kVec2Components, first_vertex, vertex_count));
@@ -252,7 +252,7 @@ std::uint32_t Geometry::texcoordComponents() const
     return texcoords != nullptr ? texcoords->components : 0u;
 }
 
-void Geometry::setTexcoords3(intrusive_ptr<const vn::Buffer<float>> texcoords, std::size_t first_vertex, std::size_t vertex_count)
+void Geometry::setTexcoords3(sptr<const vn::Buffer<float>> texcoords, std::size_t first_vertex, std::size_t vertex_count)
 {
     // The SAME slot as setTexcoords2, with the other width: three scalars per vertex, which is what a cube
     // map is sampled by direction with. What the width MEANS stays the sampler's business (a user program
@@ -260,7 +260,7 @@ void Geometry::setTexcoords3(intrusive_ptr<const vn::Buffer<float>> texcoords, s
     addBuffer(kTexCoordLocation, AttributeChannel::slice(std::move(texcoords), kVec3Components, first_vertex, vertex_count));
 }
 
-void Geometry::setColors(intrusive_ptr<const vn::Buffer<float>> colors, std::size_t first_vertex, std::size_t vertex_count)
+void Geometry::setColors(sptr<const vn::Buffer<float>> colors, std::size_t first_vertex, std::size_t vertex_count)
 {
     // Four scalars per vertex, the width the canonical colour attribute is DECLARED with (a `vec4` in the
     // engine's stages): a caller states VERTICES and the stride is the ABI's, as with every other role.
@@ -395,9 +395,9 @@ bool Geometry::clearInstanceTransforms(std::size_t index)
     });
 }
 
-raw_ptr<MaterialValues> Geometry::material() const
+MaterialValuesPtr Geometry::material() const
 {
-    return material_.get();
+    return material_;
 }
 
 void Geometry::setMaterial(MaterialValuesPtr m)
@@ -411,12 +411,12 @@ void Geometry::setMaterial(MaterialValuesPtr m)
     announceContentChange();
 }
 
-raw_ptr<ShaderProgram> Geometry::program() const
+ShaderProgramPtr Geometry::program() const
 {
-    return program_.get();
+    return program_;
 }
 
-void Geometry::setProgram(intrusive_ptr<ShaderProgram> program)
+void Geometry::setProgram(sptr<ShaderProgram> program)
 {
     if (program_.get() == program.get()) {
         return;
@@ -446,7 +446,7 @@ GeometryDescriptionPtr Geometry::description() const
             for (const auto& [location, channel] : attributes_) {
                 channels.push_back(GeometryChannel{ location, channel });
             }
-            return new GeometryDescription(contentRefOf(id(), revision), std::move(channels), primitives_);
+            return vn::make_shared<GeometryDescription>(contentRefOf(id(), revision), std::move(channels), primitives_);
         });
 }
 
@@ -714,7 +714,7 @@ std::uint64_t Geometry::triangleTestCount() const noexcept
     return triangle_tests_;
 }
 
-intrusive_ptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec3f> vertices)
+sptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec3f> vertices)
 {
     std::vector<float> scalars;
     scalars.reserve(vertices.size() * kVec3Components);
@@ -723,10 +723,10 @@ intrusive_ptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec3f> vert
         scalars.push_back(v.y);
         scalars.push_back(v.z);
     }
-    return intrusive_ptr<Buffer<float>>(new Buffer<float>(std::move(scalars)));
+    return vn::make_shared<Buffer<float>>(std::move(scalars));
 }
 
-intrusive_ptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec2f> vertices)
+sptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec2f> vertices)
 {
     std::vector<float> scalars;
     scalars.reserve(vertices.size() * kVec2Components);
@@ -734,12 +734,12 @@ intrusive_ptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec2f> vert
         scalars.push_back(v.x);
         scalars.push_back(v.y);
     }
-    return intrusive_ptr<Buffer<float>>(new Buffer<float>(std::move(scalars)));
+    return vn::make_shared<Buffer<float>>(std::move(scalars));
 }
 
-intrusive_ptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uint32_t> indices)
+sptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uint32_t> indices)
 {
-    return intrusive_ptr<Buffer<std::uint32_t>>(new Buffer<std::uint32_t>(std::vector<std::uint32_t>(indices.begin(), indices.end())));
+    return vn::make_shared<Buffer<std::uint32_t>>(std::vector<std::uint32_t>(indices.begin(), indices.end()));
 }
 
 GeometryPtr geometryFromShape(const vn::models::Shape& shape)

@@ -54,7 +54,7 @@
 #endif
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -106,9 +106,9 @@ void main()
 }
 )";
 
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeProgram()
+[[nodiscard]] sptr<ShaderProgram> makeProgram()
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_probe_window");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(kGreenFragment), String(u8"main") });
@@ -118,7 +118,7 @@ void main()
 /**
  * @brief Builds a triangle in clip space, indexed, as the one primitive of its geometry.
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
+[[nodiscard]] sptr<Geometry> makeTriangle()
 {
     std::vector<float> positions{
         -0.75F, -0.75F, 0.5F,
@@ -127,12 +127,12 @@ void main()
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     Primitive primitive;
     primitive.topology = Topology::Triangles;
-    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -144,8 +144,8 @@ void main()
  */
 [[nodiscard]] FrameDescription windowFrame()
 {
-    const intrusive_ptr<ShaderProgram> program  = makeProgram();
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
 
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
     command.program             = program;
@@ -182,7 +182,7 @@ void main()
  * @brief Runs @p frame until it presents (a freshly mapped window's first acquires may answer Lost while the surface settles), or answers the last
  *   outcome after @p attempts frames.
  */
-[[nodiscard]] PresentOutcome presentUntilReady(vn::graphics::RenderBackend& backend, const FrameDescription& frame, vn::raw_ptr<vn::graphics::WindowPresentTarget> target, int attempts)
+[[nodiscard]] PresentOutcome presentUntilReady(vn::graphics::RenderBackend& backend, const FrameDescription& frame, vn::rptr<vn::graphics::WindowPresentTarget> target, int attempts)
 {
     PresentOutcome outcome = PresentOutcome::Lost;
     for (int attempt = 0; attempt < attempts; ++attempt) {
@@ -213,7 +213,7 @@ TEST(VkProbeTest, AProbeDeviceBringsUpItsOwnWindowAndPresents)
         GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(answer.status) << ")";
     }
     ASSERT_EQ(answer.status, SurfaceTargetStatus::Ok);
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
+    const vn::rptr<vn::graphics::WindowPresentTarget> target = answer.target;
 
     // THE WINDOW IS THE MODULE'S (`windowing::createWindow()`), and its handle states which API created it: Xlib on
     // an X11 build (the module's X11 half is Xlib), Win32 on a Win32 build. A bare pointer could not say that.
@@ -264,7 +264,7 @@ TEST(VkProbeTest, AProbeDeviceBringsUpItsOwnWindowAndPresents)
     const SurfaceTargetResult rebuilt_answer = backend->createSurfaceTarget({});
     ASSERT_TRUE(rebuilt_answer.ok()) << "the rebuilt session did not bring its window up (result "
                                      << static_cast<int>(rebuilt_answer.status) << ")";
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> rebuilt = rebuilt_answer.target;
+    const vn::rptr<vn::graphics::WindowPresentTarget> rebuilt = rebuilt_answer.target;
     ASSERT_TRUE(backend->initialize()) << "a Probe device has to come up again after shutdown()";
     EXPECT_EQ(presentUntilReady(*backend, windowFrame(), rebuilt, 40), PresentOutcome::Presented);
 
@@ -286,7 +286,7 @@ TEST(VkProbeTest, AWindowAlreadyServedIsRefusedWithItsReason)
         GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(first.status) << ")";
     }
     ASSERT_EQ(first.status, SurfaceTargetStatus::Ok);
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = first.target;
+    const vn::rptr<vn::graphics::WindowPresentTarget> target = first.target;
     EXPECT_EQ(backend->diagnosticCount(), 0U) << "the first window is not an episode";
 
     // THE SECOND ASK: refused, and said once.
@@ -349,7 +349,7 @@ TEST(VkProbeTest, AFailedMoveDropsTheBindingAndTheSameWindowCanBeAnnouncedAgain)
         GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(answer.status) << ")";
     }
     ASSERT_EQ(answer.status, SurfaceTargetStatus::Ok);
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
+    const vn::rptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no display a Probe window can be brought up on";
     }
@@ -402,7 +402,7 @@ TEST(VkProbeTest, ACloseRequestOnTheProbeWindowEndsThePresentation)
         GTEST_SKIP() << "this machine cannot bring a device-owned window up (result " << static_cast<int>(answer.status) << ")";
     }
     ASSERT_EQ(answer.status, SurfaceTargetStatus::Ok);
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> target = answer.target;
+    const vn::rptr<vn::graphics::WindowPresentTarget> target = answer.target;
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no display a Probe window can be brought up on";
     }
@@ -463,7 +463,7 @@ TEST(VkProbeTest, ACloseRequestOnTheProbeWindowEndsThePresentation)
     const SurfaceTargetResult rebuilt_answer = backend->createSurfaceTarget({});
     ASSERT_TRUE(rebuilt_answer.ok()) << "the device did not bring its window up again (result "
                                      << static_cast<int>(rebuilt_answer.status) << ")";
-    const vn::raw_ptr<vn::graphics::WindowPresentTarget> rebuilt = rebuilt_answer.target;
+    const vn::rptr<vn::graphics::WindowPresentTarget> rebuilt = rebuilt_answer.target;
     EXPECT_TRUE(backend->capabilities().presentation) << "a served window is a presenting session again";
     EXPECT_EQ(presentUntilReady(*backend, windowFrame(), rebuilt, 40), PresentOutcome::Presented);
 

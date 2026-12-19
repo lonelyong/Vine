@@ -22,7 +22,7 @@ vn::async::Task<void> TestPlugin::load(vn::appfw::PluginLoadContext* context)
 {
     // Test hook (see the header): a normal run never sets this key.
     if (context != nullptr) {
-        if (vn::raw_ptr<vn::appfw::Application> app = context->application(); app != nullptr) {
+        if (vn::rptr<vn::appfw::Application> app = context->application(); app != nullptr) {
             if (vn::appfw::ConfigManager* config = app->configManager(); config != nullptr) {
                 if (config->getBool(u8"plugins.test_plugin.fail_load", false)) {
                     throw std::runtime_error("test_plugin: plugins.test_plugin.fail_load is set");

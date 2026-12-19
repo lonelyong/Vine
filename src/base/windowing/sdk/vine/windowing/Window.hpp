@@ -2,11 +2,10 @@
 
 #include "windowing_global.hpp"
 
+#include <vine/Ptr.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/Signal.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 #include "NativeWindowHandle.hpp"
 
@@ -37,15 +36,15 @@ struct WindowOptions {
  * - WHY THIS TYPE EXISTS (`windowing-design.md` 2.5). The module owns the concept, and the implementation is one file
  *   per OS compiled into it. A host without a window of its own - a tool, a headless-ish test host, a second render
  *   backend - gets one from `createWindow()` instead of from a render backend.
- * - WHO OWNS IT. The caller holds an `intrusive_ptr`. The window outlives every device that presents into it, so the
+ * - WHO OWNS IT. The caller holds an `sptr`. The window outlives every device that presents into it, so the
  *   destroy order is surfaces -> devices -> window; a host that destroys it first sees surface creation fail rather
  *   than a crash.
  * - WHEN EVENTS ARRIVE. The module never starts a thread and never polls on its own: `processEvents()` dispatches
  *   what the platform queued, on the thread that owns the window. A host with an event loop calls it per iteration;
  *   on Win32 a host's own `GetMessage` loop already dispatches this window's messages, so the call is optional there.
- * - WHO MAY RELEASE THE WINDOW. A signal handler runs inside `processEvents()`, which holds a reference to the window
- *   until it returns: a handler MAY drop the owner's last `intrusive_ptr` (the natural answer to `closeRequested`),
- *   and the window is destroyed as the pump returns - never in the middle of its own dispatch.
+ * - WHO MAY RELEASE THE WINDOW. A signal handler runs inside `processEvents()`, which takes the caller's handle to
+ *   the window and keeps it alive until it returns: a handler MAY drop the owner's last `sptr` (the natural answer to
+ *   `closeRequested`), and the window is destroyed as the pump returns - never in the middle of its own dispatch.
  * - WHAT IT DOES NOT DO. No decoration policy, no placement, no input translation yet: the first round reports the
  *   lifecycle a presentation target consumes (size, position, close request). Input mapping waits for a consumer
  *   (backlog `W3`).
@@ -53,7 +52,7 @@ struct WindowOptions {
  * @warning Not thread-safe: create, use, pump and destroy on one thread. The X11 half owns a display connection and
  *          the Win32 half a message queue, and both belong to the calling thread.
  */
-class VN_WINDOWING_API Window : public Object, public RefCounted<Window> {
+class VN_WINDOWING_API Window : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -137,7 +136,7 @@ class VN_WINDOWING_API Window : public Object, public RefCounted<Window> {
      *
      * @details
      * - Raises `closeRequested` exactly as the user's close button does, and never destroys anything: the owner decides
-     *   whether to drop its `intrusive_ptr`, hide the window, or ignore the request.
+     *   whether to drop its `sptr`, hide the window, or ignore the request.
      */
     virtual void requestClose() = 0;
 
@@ -148,13 +147,15 @@ class VN_WINDOWING_API Window : public Object, public RefCounted<Window> {
      * - The owner decides when events are delivered: the module holds no loop and starts no thread. One call per
      *   event-loop iteration is enough, and a call with nothing queued returns immediately.
      * - On Win32 the pump is scoped to this window's messages, so a host's own loop keeps its own.
-     * - SIGNAL HANDLERS RUN INSIDE THIS CALL, and it holds a reference to the window until it returns: a handler may
-     *   drop the owner's last `intrusive_ptr`, and the window is then destroyed as this call returns - never between
+     * - SIGNAL HANDLERS RUN INSIDE THIS CALL, and the `self` handle keeps the window alive until it returns: a handler
+     *   may drop the owner's last `sptr`, and the window is then destroyed as this call returns - never between
      *   two events of the same pump.
      * - THE HOLD IS THE CONTRACT'S, not each half's (`N6`): this method is NOT virtual and dispatches through
      *   @ref dispatchPlatformEvents, so a future platform half cannot forget it.
+     *
+     * @param self The caller's own handle to this window, kept alive for the call.
      */
-    void processEvents();
+    void processEvents(const sptr<Window>& self);
 
   protected:
     /**
@@ -182,7 +183,7 @@ class VN_WINDOWING_API Window : public Object, public RefCounted<Window> {
  *   failure shape (`ModelFileReadResult`, `IoError`), not a `bool` with the reason left in a log.
  */
 struct WindowCreateResult {
-    intrusive_ptr<Window> window; ///< The created window; null when the platform refused.
+    sptr<Window> window; ///< The created window; null when the platform refused.
     String                reason; ///< Why no window exists; empty when @ref window is set.
 };
 

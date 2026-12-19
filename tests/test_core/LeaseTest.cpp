@@ -5,13 +5,11 @@
 #include <memory>
 #include <thread>
 
+#include <vine/Ptr.hpp>
 #include <vine/Lease.hpp>
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
 
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::Lease;
-using vn::RefCounted;
 
 namespace
 {
@@ -22,7 +20,7 @@ namespace
  * It is reference counted so a test can show the two halves separately - "the owner is read while it lives" and "the
  * lease did not keep it alive".
  */
-struct Counted : RefCounted<Counted> {
+struct Counted {
     static inline int live = 0;
 
     Counted()
@@ -52,7 +50,7 @@ struct Counted : RefCounted<Counted> {
  */
 TEST(LeaseTest, ALeaseReadsItsOwnerWhileItLives)
 {
-    intrusive_ptr<Counted> owner(new Counted());
+    sptr<Counted> owner = vn::make_shared<Counted>();
     Lease<Counted>         lease = owner->lease();
 
     EXPECT_EQ(lease.get(), owner.get());
@@ -80,7 +78,7 @@ TEST(LeaseTest, ALeaseAnswersNothingAfterItsOwnerIsGone)
 {
     Lease<Counted> lease;
     {
-        intrusive_ptr<Counted> owner(new Counted());
+        sptr<Counted> owner = vn::make_shared<Counted>();
         lease = owner->lease();
         ASSERT_TRUE(static_cast<bool>(lease));
     }
@@ -101,7 +99,7 @@ TEST(LeaseTest, EveryCopyOfALeaseGoesInvalidWithItsOwner)
     Lease<Counted> first;
     Lease<Counted> second;
     {
-        intrusive_ptr<Counted> owner(new Counted());
+        sptr<Counted> owner = vn::make_shared<Counted>();
         first  = owner->lease();
         second = first;
         ASSERT_EQ(first.get(), second.get());
@@ -123,11 +121,11 @@ TEST(LeaseTest, ALeaseDoesNotKeepItsOwnerAlive)
 {
     Lease<Counted> lease;
     {
-        intrusive_ptr<Counted> owner(new Counted());
+        sptr<Counted> owner = vn::make_shared<Counted>();
         lease = owner->lease();
 
         EXPECT_EQ(Counted::live, 1);
-        EXPECT_EQ(owner->useCount(), 1u) << "the lease itself must not touch the reference count";
+        EXPECT_EQ(owner.useCount(), 1u) << "the lease itself must not touch the reference count";
     }
 
     EXPECT_EQ(Counted::live, 0) << "a lease is a borrow: it never decides when the owner dies";
@@ -142,7 +140,7 @@ bool s_probe_saw_alive{ false };
 /**
  * @brief An owner asked for its own liveness by a member's destructor: the ordering witness below.
  */
-struct Ordered : RefCounted<Ordered>
+struct Ordered
 {
     /**
      * @brief A member that asks the lease while IT is being destroyed.
@@ -193,13 +191,13 @@ TEST(LeaseTest, EveryHolderOfOneCellSeesTheDeathAtOnce)
     constexpr std::size_t                 k_holders = 4;
     std::array<Lease<Counted>, k_holders> holders{};
     {
-        intrusive_ptr<Counted> owner(new Counted());
+        sptr<Counted> owner = vn::make_shared<Counted>();
         for (Lease<Counted>& holder : holders) {
             holder = owner->lease();
             ASSERT_EQ(holder.get(), owner.get());
         }
 
-        EXPECT_EQ(owner->useCount(), 1u) << "four holders take no reference of their own";
+        EXPECT_EQ(owner.useCount(), 1u) << "four holders take no reference of their own";
     }
 
     for (const Lease<Counted>& holder : holders) {
@@ -219,7 +217,7 @@ TEST(LeaseTest, GoneIsStatedBeforeTheOwnersMembersAreDestroyed)
 {
     s_probe_saw_alive = true; // sentinel: the prober overwrites it with what it actually read
     {
-        intrusive_ptr<Ordered> owner(new Ordered());
+        sptr<Ordered> owner = vn::make_shared<Ordered>();
         ASSERT_NE(owner->lease().get(), nullptr);
     }
 
@@ -239,7 +237,7 @@ TEST(LeaseTest, AHolderMayAskFromAnotherThreadWhileTheOwnerDies)
     std::atomic<bool> saw_gone{ false };
 
     {
-        intrusive_ptr<Counted> owner(new Counted());
+        sptr<Counted> owner = vn::make_shared<Counted>();
         lease = owner->lease();
 
         std::thread reader([&] {
@@ -254,7 +252,7 @@ TEST(LeaseTest, AHolderMayAskFromAnotherThreadWhileTheOwnerDies)
 
         while (asks.load(std::memory_order_relaxed) < 1000L) {
         }
-        owner = intrusive_ptr<Counted>(); // the last release happens HERE, on this thread
+        owner = sptr<Counted>(); // the last release happens HERE, on this thread
         reader.join();
     }
 

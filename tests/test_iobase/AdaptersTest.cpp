@@ -507,7 +507,7 @@ TEST(AdaptersTest, CopyOfDamagedContentFailsInsteadOfWritingIt)
 
 TEST(AdaptersTest, BufferSliceSourceWritesTheBufferItHolds)
 {
-    auto buffer = vn::make_intrusive<vn::Buffer<float>>(std::vector<float>{ 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f });
+    auto buffer = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f });
 
     const auto source = std::make_shared<BufferSliceSource<float>>(buffer);
     EXPECT_EQ(source->size(), 6u * sizeof(float));
@@ -524,12 +524,12 @@ TEST(AdaptersTest, BufferSliceSourceWritesTheBufferItHolds)
 
     // The source holds the buffer, so dropping every other handle does not take the content away - which is what lets a
     // package that pulls at save time write geometry that nobody else keeps alive.
-    EXPECT_EQ(buffer->useCount(), 2u) << "the source counts as a holder";
+    EXPECT_EQ(buffer.useCount(), 2u) << "the source counts as a holder";
 }
 
 TEST(AdaptersTest, BufferSliceSourceRefusesABufferEditedAfterHandover)
 {
-    auto                     buffer = vn::make_intrusive<vn::Buffer<float>>(std::vector<float>{ 1.0f, 2.0f, 3.0f });
+    auto                     buffer = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 1.0f, 2.0f, 3.0f });
     BufferSliceSource<float> source(buffer);
     std::array<std::byte, 4> piece{};
 

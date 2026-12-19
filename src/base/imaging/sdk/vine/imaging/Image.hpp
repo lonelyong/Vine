@@ -6,9 +6,8 @@
 #include <span>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 #include "PixelFormat.hpp"
 
@@ -41,7 +40,7 @@ VN_IMAGING_NS_BEGIN
  * is where an out-of-range request is rejected, and it throws rather than quietly allocating a smaller image
  * than the caller asked for.
  */
-class VN_IMAGING_API Image : public Object, public RefCounted<Image> {
+class VN_IMAGING_API Image : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -178,6 +177,6 @@ class VN_IMAGING_API Image : public Object, public RefCounted<Image> {
  * @return A new image holding the requested chain; the base level is copied verbatim.
  * @throws std::invalid_argument for a depth/Unknown format or an out-of-range @p mip_count.
  */
-[[nodiscard]] VN_IMAGING_API intrusive_ptr<Image> generateMipChain(const Image& base, int mip_count = 0);
+[[nodiscard]] VN_IMAGING_API sptr<Image> generateMipChain(const Image& base, int mip_count = 0);
 
 VN_IMAGING_NS_END

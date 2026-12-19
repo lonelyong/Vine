@@ -4,7 +4,7 @@
 
 #include <QString>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
 #include "SceneSource.hpp"
@@ -25,7 +25,7 @@ namespace robotstudio
  */
 struct ReferenceFrame {
     /// The frame the numbers are read in and written against; borrowed.
-    vn::raw_ptr<const vn::robotics::kinematics::Frame> frame;
+    vn::rptr<const vn::robotics::kinematics::Frame> frame;
     /// The name a picker shows: the product's word for the world, else the owning object's name.
     QString label;
 };
@@ -78,7 +78,7 @@ class ReferenceFramePicker {
     void setScene(const SceneSource& source);
 
     /// The frame the combo states; null when it lists nothing.
-    [[nodiscard]] vn::raw_ptr<const vn::robotics::kinematics::Frame> current() const;
+    [[nodiscard]] vn::rptr<const vn::robotics::kinematics::Frame> current() const;
 
     /// How many frames the combo lists.
     [[nodiscard]] int count() const;

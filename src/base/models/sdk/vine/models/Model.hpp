@@ -6,13 +6,12 @@
 #include <vector>
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
 
 #include <vine/models/Material.hpp>
 #include <vine/models/Mesh.hpp>
+#include <vine/Ptr.hpp>
 
 VN_MODELS_NS_BEGIN
 
@@ -35,10 +34,10 @@ VN_MODELS_NS_BEGIN
  * beyond the node names.
  *
  * The setters exist for the reader that fills a model in; a holder only reads
- * it (the loader builds a model once and hands it out through an intrusive_ptr,
+ * it (the loader builds a model once and hands it out through an sptr,
  * so one model is shared rather than copied).
  */
-class VN_MODELS_API Model : public vn::Object, public vn::RefCounted<Model> {
+class VN_MODELS_API Model : public vn::Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -59,8 +58,8 @@ class VN_MODELS_API Model : public vn::Object, public vn::RefCounted<Model> {
      * @brief One mesh of the model, together with the material it uses.
      */
     struct Entry {
-        intrusive_ptr<Mesh>     mesh;     // The mesh this entry draws; never null in a filled entry.
-        intrusive_ptr<Material> material; // The material the mesh uses; null when the source declared none.
+        sptr<Mesh>     mesh;     // The mesh this entry draws; never null in a filled entry.
+        sptr<Material> material; // The material the mesh uses; null when the source declared none.
     };
 
   public:

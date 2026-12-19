@@ -14,18 +14,18 @@
 VN_APPFWGUI_NS_BEGIN
 
 struct Viewer::Impl {
-    /// The engine the chain is built on and registered with (borrowed; must outlive the viewer).
-    raw_ptr<vn::graphics::RenderEngine> engine = nullptr;
-    /// The area this viewer draws (borrowed; must outlive the viewer).
-    raw_ptr<vn::graphics::RenderArea> surface = nullptr;
+    /// The engine the chain is built on and registered with.
+    sptr<vn::graphics::RenderEngine> engine;
+    /// The area this viewer draws.
+    sptr<vn::graphics::RenderArea> surface;
     /// The view that draws the area.
-    intrusive_ptr<vn::graphics::SceneView> view;
+    sptr<vn::graphics::SceneView> view;
     /// What the chain is made of, and what its picture means (two owners; see ViewerOptions).
     PipelineRecipe recipe{};
     ViewStyle      style{};
     /// THE CHAIN THIS VIEWER BUILT. Holding it is what answers "is the picture still mine" - a host chain adopted on
     /// the same view is a different object, so the recipe verbs refuse (2.7 / `N11`).
-    intrusive_ptr<vn::graphics::PassChain> chain;
+    sptr<vn::graphics::PassChain> chain;
 
     mutable bool foreign_view_reported  = false;
     mutable bool not_mine_reported      = false;
@@ -153,7 +153,7 @@ struct Viewer::Impl {
         const auto overlay_row = [&chain_to_style, &rows](const char8_t* role_name, const bool show) {
             // An overlay's visibility is its LEAF pass' enabled flag, and a style fact for an overlay this recipe does
             // not declare is remembered rather than reported: it applies again when the overlay comes back (`N12`).
-            vn::graphics::RenderPass* const pass = chain_to_style.pass(String(role_name));
+            const vn::sptr<vn::graphics::RenderPass> pass = chain_to_style.pass(String(role_name));
             if (pass == nullptr || pass->isEnabled() == show) {
                 return; // not declared by this recipe, or already what the style says
             }
@@ -211,7 +211,7 @@ struct Viewer::Impl {
 
         // THE VIEW IS THE SCOPE (`T94` / `T95`): a rebuild states the view's rows again, so the ones that survive are
         // updated in place (node and backend state kept) and the ones the new recipe dropped are removed.
-        vn::intrusive_ptr<vn::graphics::PassChain> built = vn::graphics::BuiltinPipeline::build(engine, desc, view.get());
+        vn::sptr<vn::graphics::PassChain> built = vn::graphics::BuiltinPipeline::build(engine, desc, view.get());
         if (built == nullptr) {
             return false; // the build reports what it refused
         }
@@ -226,10 +226,10 @@ struct Viewer::Impl {
     }
 };
 
-Viewer::Viewer(raw_ptr<vn::graphics::RenderEngine> engine,
-               raw_ptr<vn::graphics::RenderArea>   surface,
-               intrusive_ptr<vn::graphics::SceneView> view,
-               const ViewerOptions&                initial)
+Viewer::Viewer(const sptr<vn::graphics::RenderEngine>& engine,
+               const sptr<vn::graphics::RenderArea>&   surface,
+               sptr<vn::graphics::SceneView>           view,
+               const ViewerOptions&                    initial)
   : d(new Impl())
 {
     d->engine = engine;
@@ -293,7 +293,7 @@ bool Viewer::setStyle(const ViewStyle& style)
     if (d->view == nullptr) {
         return false;
     }
-    vn::graphics::PassChain* const live = d->view->chain();
+    const sptr<vn::graphics::PassChain> live = d->view->chain();
     if (live == nullptr) {
         // Nothing draws yet: the style is what the first build will state.
         d->style = style;
@@ -301,7 +301,7 @@ bool Viewer::setStyle(const ViewStyle& style)
     }
     // THE STORED VALUE FOLLOWS ONLY A CHAIN THIS VIEWER BUILT: a host's picture is the host's, and the request keeps
     // describing the picture this viewer owns (`G1`).
-    const bool remember = live == d->chain.get();
+    const bool remember = live == d->chain;
     return d->styleChain(*live, style, remember);
 }
 
@@ -312,24 +312,24 @@ bool Viewer::setShadingMode(vn::graphics::ShadingMode mode)
     return setStyle(style);
 }
 
-bool Viewer::release(raw_ptr<vn::graphics::SceneView> view)
+bool Viewer::release(const sptr<vn::graphics::SceneView>& view)
 {
-    if (view == nullptr || d->view == nullptr || d->view.get() != view) {
+    if (view == nullptr || d->view == nullptr || d->view != view) {
         return false;
     }
     if (d->surface != nullptr) {
         // Withdrawing the declaration is what takes the picture out of the area; the chain stays adopted on the view,
         // which is the host's again (see the declaration).
-        (void)d->surface->dismiss(view);
+        (void)d->surface->dismiss(d->view);
     }
     d->chain = nullptr;
     d->view  = nullptr;
     return true;
 }
 
-raw_ptr<vn::graphics::SceneView> Viewer::view() const
+sptr<vn::graphics::SceneView> Viewer::view() const
 {
-    return d->view.get();
+    return d->view;
 }
 
 bool Viewer::isActive() const

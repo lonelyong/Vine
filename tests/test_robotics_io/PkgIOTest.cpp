@@ -106,7 +106,7 @@ std::unique_ptr<MotionDevice> makeRobot()
 std::unique_ptr<MotionDevice> makeRobotWithMesh()
 {
     auto robot = makeRobot();
-    auto mesh  = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh  = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     auto* const base = robot->baseLink();
     base->visuals().resize(1);
@@ -120,7 +120,7 @@ std::unique_ptr<MotionDevice> makeRobotWithMesh()
  * @param side Cells per axis; the mesh holds `2 * side * side` triangles.
  * @return The mesh, positions and indices set.
  */
-vn::intrusive_ptr<vn::models::TriangleMesh> gridMesh(std::size_t side)
+vn::sptr<vn::models::TriangleMesh> gridMesh(std::size_t side)
 {
     const std::size_t          row_length = side + 1u;
     std::vector<vn::math::Vec3f> positions;
@@ -144,7 +144,7 @@ vn::intrusive_ptr<vn::models::TriangleMesh> gridMesh(std::size_t side)
             indices.insert(indices.end(), { a, b, d, a, d, c });
         }
     }
-    auto mesh = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions(std::move(positions));
     mesh->setIndices(std::move(indices));
     return mesh;
@@ -199,7 +199,7 @@ std::unique_ptr<Scanner> makeScanner()
 std::unique_ptr<RigidObject> makeTableWithMesh()
 {
     auto table = std::make_unique<RigidObject>(u8"table");
-    auto mesh  = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh  = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(2.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 2.0f, 0.0f) });
     table->visuals().resize(1);
     table->visuals()[0].setShape(mesh);
@@ -237,7 +237,7 @@ TEST(PkgIOTest, DevicePkgPrimitiveRoundTrip)
     auto robot = makeRobot();
     robot->baseLink()->visuals().resize(1);
     robot->baseLink()->visuals()[0].setShape(
-        vn::intrusive_ptr<vn::models::Primitive>(new vn::models::Box(0.25f, 0.5f, 0.75f)));
+        vn::make_shared<vn::models::Box>(0.25f, 0.5f, 0.75f));
 
     DeviceIO io;
     io.savePkg(*robot, file);
@@ -548,7 +548,7 @@ TEST(PkgIOTest, NestedDevicePackage)
 TEST(PkgIOTest, IndexedMeshRoundTrip)
 {
     auto table = std::make_unique<RigidObject>(u8"table");
-    auto mesh  = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh  = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     mesh->setIndices({ 0u, 1u, 2u });
     // Texture coordinates are what a mesh has to have for the self-describing form: binary STL has nowhere to put them.
@@ -590,7 +590,7 @@ TEST(PkgIOTest, IndexedMeshRoundTrip)
 TEST(PkgIOTest, VertexColorsRoundTripThroughTheSelfDescribingForm)
 {
     auto table = std::make_unique<RigidObject>(u8"table");
-    auto mesh  = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh  = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     // Binary STL has nowhere to put a per-vertex colour, so a coloured mesh takes the self-describing form.
     mesh->setColors(
@@ -626,7 +626,7 @@ TEST(PkgIOTest, VertexColorsRoundTripThroughTheSelfDescribingForm)
 TEST(PkgIOTest, SharedMeshStoredOnce)
 {
     auto table = std::make_unique<RigidObject>(u8"table");
-    auto mesh  = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh  = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     // Two visuals share the exact same shape object.
     table->visuals().resize(2);
@@ -664,7 +664,7 @@ TEST(PkgIOTest, SharedMeshStoredOnce)
 TEST(PkgIOTest, DamagedMeshFileIsRefused)
 {
     auto table = std::make_unique<RigidObject>(u8"table");
-    auto mesh  = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh  = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     mesh->setIndices({ 0u, 1u, 2u });
     // Texture coordinates put the mesh in the self-describing form, which is the form this test damages.
@@ -762,7 +762,7 @@ TEST(PkgIOTest, IndexedMeshWithoutTexcoordsIsStoredAsASoup)
 {
     // Binary STL has no indices, so a mesh that has no texture coordinates is written as one - which means shared vertices
     // become one copy per triangle. That is the trade: a standard file in exchange for a soup.
-    auto mesh = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions(
         { vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 1.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     mesh->setIndices({ 0u, 1u, 2u, 0u, 2u, 3u });
@@ -802,7 +802,7 @@ TEST(PkgIOTest, IndexedMeshWithoutTexcoordsIsStoredAsASoup)
 TEST(PkgIOTest, DamagedStlFileIsRefused)
 {
     auto table = std::make_unique<RigidObject>(u8"table");
-    auto mesh  = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh  = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f),
                          vn::math::Vec3f(1.0f, 0.0f, 0.0f),
                          vn::math::Vec3f(0.0f, 1.0f, 0.0f),
@@ -881,7 +881,7 @@ TEST(PkgIOTest, TriangleSoupWithTexcoordsUsesTheSelfDescribingForm)
 {
     // A soup has to take the self-describing form when it carries texture coordinates, and it has to come back as a soup:
     // this is the non-indexed half of that form, which nothing else in this file covers.
-    auto mesh = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     mesh->setTexcoords(vn::models::Vec2fArray{ vn::math::Vec2f(0.0f, 0.0f), vn::math::Vec2f(1.0f, 0.0f), vn::math::Vec2f(0.0f, 1.0f) });
 
@@ -946,7 +946,7 @@ TEST(PkgIOTest, IndexedDescriptionOfAnStlFileIsRefused)
 {
     // The element describes the file, and binary STL has no index block: an element that promises indices the file cannot
     // hold is refused rather than read as a soup behind the description's back.
-    auto mesh = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
 
     auto table = std::make_unique<RigidObject>(u8"table");
@@ -972,7 +972,7 @@ TEST(PkgIOTest, IndexedDescriptionOfAnStlFileIsRefused)
 TEST(PkgIOTest, IndexedDescriptionOfASoupVmeshIsRefused)
 {
     // The same rule inside one form: the description says indexed, the file has no index block, so the two do not agree.
-    auto mesh = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
     mesh->setTexcoords(vn::models::Vec2fArray{ vn::math::Vec2f(0.0f, 0.0f), vn::math::Vec2f(1.0f, 0.0f), vn::math::Vec2f(0.0f, 1.0f) });
 
@@ -1001,7 +1001,7 @@ TEST(PkgIOTest, EditedMeshIsRefusedWhenThePackageIsFinallyWritten)
     // A ZIP records a content source and pulls it while the package is written, so a mesh edited between savePkg() and
     // the write is a mesh whose promised bytes are gone. Both forms have to refuse it instead of writing the old arrays.
     const auto refusedAfterEdit = [](const bool with_texcoords) {
-        auto mesh = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
         mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
         if (with_texcoords) {
             mesh->setTexcoords(vn::models::Vec2fArray{ vn::math::Vec2f(0.0f, 0.0f), vn::math::Vec2f(1.0f, 0.0f), vn::math::Vec2f(0.0f, 1.0f) });
@@ -1039,7 +1039,7 @@ TEST(PkgIOTest, InconsistentMeshesAreRefused)
 {
     // Two meshes the model lets you build but a file cannot hold: a normal array shorter than the positions, and an index
     // that names a vertex the mesh does not have. Both are refused rather than written without the offending array.
-    const auto saveFails = [](const vn::intrusive_ptr<vn::models::Mesh>& mesh) {
+    const auto saveFails = [](const vn::sptr<vn::models::Mesh>& mesh) {
         auto table = std::make_unique<RigidObject>(u8"table");
         table->visuals().resize(1);
         table->visuals()[0].setShape(mesh);
@@ -1059,7 +1059,7 @@ TEST(PkgIOTest, InconsistentMeshesAreRefused)
     };
 
     {
-        auto mesh = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
         mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
         mesh->setTexcoords(vn::models::Vec2fArray{ vn::math::Vec2f(0.0f, 0.0f), vn::math::Vec2f(1.0f, 0.0f), vn::math::Vec2f(0.0f, 1.0f) });
         // One normal too few for three vertices: the file would hold a normal array that says something else.
@@ -1067,7 +1067,7 @@ TEST(PkgIOTest, InconsistentMeshesAreRefused)
         EXPECT_TRUE(saveFails(mesh));
     }
     {
-        auto mesh = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
         mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
         mesh->setIndices(vn::models::UInt32Array{ 0u, 1u, 99u }); // 99 names no vertex
         EXPECT_TRUE(saveFails(mesh));
@@ -1078,7 +1078,7 @@ TEST(PkgIOTest, StlEntryNamedInCapitalsIsReadAsStl)
 {
     // The form is what the path says, and the case of an extension is not what anybody means by that: a file named
     // .STL is the same form as one named .stl.
-    auto mesh = vn::intrusive_ptr<vn::models::TriangleMesh>(new vn::models::TriangleMesh());
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
 
     auto table = std::make_unique<RigidObject>(u8"table");

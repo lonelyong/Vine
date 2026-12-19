@@ -6,9 +6,8 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/models/Material.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Device.hpp>
@@ -43,9 +42,9 @@ namespace
  * @param cache  One conversion's material cache, keyed by the source material's identity.
  * @return The graphics material, or null when the visual states none.
  */
-vn::intrusive_ptr<vn::graphics::Material>
+vn::sptr<vn::graphics::Material>
 materialFor(const vn::robotics::workcell::Visual& visual, const vn::robotics::workcell::Device* device,
-            std::unordered_map<const vn::models::Material*, vn::intrusive_ptr<vn::graphics::Material>>& cache)
+            std::unordered_map<const vn::models::Material*, vn::sptr<vn::graphics::Material>>& cache)
 {
     const vn::models::Material* source = visual.material().get();
     if (source == nullptr && device != nullptr && !visual.materialName().empty()) {
@@ -63,7 +62,7 @@ materialFor(const vn::robotics::workcell::Visual& visual, const vn::robotics::wo
     if (existing != cache.end()) {
         return existing->second;
     }
-    vn::intrusive_ptr<vn::graphics::Material> converted = vn::graphics::materialFrom(*source);
+    vn::sptr<vn::graphics::Material> converted = vn::graphics::materialFrom(*source);
     if (converted != nullptr) {
         cache.emplace(source, converted);
     }
@@ -90,7 +89,7 @@ materialFor(const vn::robotics::workcell::Visual& visual, const vn::robotics::wo
 std::size_t addVisuals(vn::graphics::Group& parent, const vn::robotics::workcell::IRigidBody& body,
                        const vn::robotics::workcell::Device* device, std::uint32_t object_index,
                        std::uint32_t link_index, SceneBuild& build,
-                       std::unordered_map<const vn::models::Material*, vn::intrusive_ptr<vn::graphics::Material>>& material_cache)
+                       std::unordered_map<const vn::models::Material*, vn::sptr<vn::graphics::Material>>& material_cache)
 {
     std::size_t added = 0;
     const std::vector<vn::robotics::workcell::Visual>& visuals = body.visuals();
@@ -100,17 +99,17 @@ std::size_t addVisuals(vn::graphics::Group& parent, const vn::robotics::workcell
             ++build.skipped_shapes;
             continue;
         }
-        vn::intrusive_ptr<vn::graphics::Geometry> geometry = vn::graphics::geometryFromShape(*visual.shape());
+        vn::sptr<vn::graphics::Geometry> geometry = vn::graphics::geometryFromShape(*visual.shape());
         if (geometry == nullptr) {
             ++build.skipped_shapes;
             continue;
         }
         geometry->setName(visual.shape()->name());
-        if (vn::intrusive_ptr<vn::graphics::Material> material = materialFor(visual, device, material_cache)) {
+        if (vn::sptr<vn::graphics::Material> material = materialFor(visual, device, material_cache)) {
             geometry->setMaterial(material);
         }
 
-        auto node = vn::make_intrusive<vn::graphics::PositionAttitudeTransform>();
+        auto node = vn::make_shared<vn::graphics::PositionAttitudeTransform>();
         node->setName(visual.shape()->name());
         node->setTransform(visual.tf());
         node->addChild(geometry);
@@ -143,7 +142,7 @@ SceneBuild sceneFromSource(const SceneSource& source)
     }
     const vn::robotics::kinematics::State& state = *source.state;
 
-    build.root = vn::make_intrusive<vn::graphics::Group>();
+    build.root = vn::make_shared<vn::graphics::Group>();
     build.root->setName(vn::String(u8"scene"));
     build.object_nodes.assign(source.objects.size(), nullptr);
 
@@ -155,7 +154,7 @@ SceneBuild sceneFromSource(const SceneSource& source)
         }
     }
 
-    std::unordered_map<const vn::models::Material*, vn::intrusive_ptr<vn::graphics::Material>> material_cache;
+    std::unordered_map<const vn::models::Material*, vn::sptr<vn::graphics::Material>> material_cache;
 
     // One node per object, placed relative to its parent object's node when that object is part of this source, and
     // relative to the root frame otherwise. The parent is resolved first so the tree keeps the document's nesting -
@@ -174,7 +173,7 @@ SceneBuild sceneFromSource(const SceneSource& source)
                 }
             }
         }
-        auto node = vn::make_intrusive<vn::graphics::PositionAttitudeTransform>();
+        auto node = vn::make_shared<vn::graphics::PositionAttitudeTransform>();
         node->setName(object->name());
         build.object_nodes[index] = node;
         build.posables.push_back(SceneBuild::PosableEntry{
@@ -199,13 +198,13 @@ SceneBuild sceneFromSource(const SceneSource& source)
         if (const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(object)) {
             // A device is drawn link by link: its links are the bodies that move, and a link's frame is already a child
             // of the device's base frame in the coordinate tree.
-            const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device->links();
+            const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device->links();
             for (std::size_t link_index = 0; link_index < links.size(); ++link_index) {
-                const vn::raw_ptr<vn::robotics::workcell::Link> link = links[link_index];
+                const vn::rptr<vn::robotics::workcell::Link> link = links[link_index];
                 if (link == nullptr || link->baseFrame() == nullptr) {
                     continue;
                 }
-                auto link_node = vn::make_intrusive<vn::graphics::PositionAttitudeTransform>();
+                auto link_node = vn::make_shared<vn::graphics::PositionAttitudeTransform>();
                 link_node->setName(link->name());
                 build.posables.push_back(SceneBuild::PosableEntry{
                   .node      = link_node.get(),

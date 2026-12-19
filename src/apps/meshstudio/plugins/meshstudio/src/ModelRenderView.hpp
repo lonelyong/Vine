@@ -18,11 +18,11 @@
 
 #include <QVBoxLayout>
 
+#include <vine/Ptr.hpp>
 #include <vine/Colorf.hpp>
 #include <vine/Buffer.hpp>
 #include <vine/Signal.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Vector2.hpp>
 #include <vine/math/Vector3.hpp>
 
@@ -394,10 +394,10 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @return 读数 pass；视图还没有链时是空指针。
      */
-    vn::raw_ptr<vn::graphics::FpsOverlay> fpsOverlay() const
+    vn::rptr<vn::graphics::FpsOverlay> fpsOverlay() const
     {
-        auto* view     = view_.get();
-        auto* pipeline = view != nullptr ? view->chain() : nullptr;
+        auto* view = view_.get();
+        const auto pipeline = view != nullptr ? view->chain() : vn::sptr<vn::graphics::PassChain>{};
         return pipeline != nullptr
                    ? vn::obj_cast<vn::graphics::FpsOverlay>(pipeline->overlayContent(vn::String(vn::graphics::BuiltinPipeline::kStatsRole)))
                    : nullptr;
@@ -462,7 +462,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @return The shared highlight material; never null.
      */
-    vn::intrusive_ptr<vn::graphics::Material> ensureHighlightMaterial();
+    vn::sptr<vn::graphics::Material> ensureHighlightMaterial();
 
     /**
      * @brief 把"这一批叶子换成了高亮材质"记下来并换上去（换选前先 `removeHighlight()`）。
@@ -486,7 +486,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param node 场景节点（一个模型节点的场景节点）。
      * @param out  收叶子的数组（追加）。
      */
-    void collectOwnLeaves(vn::graphics::Node& node, std::vector<vn::graphics::Geometry*>& out) const;
+    void collectOwnLeaves(vn::graphics::Node& node, std::vector<vn::sptr<vn::graphics::Geometry>>& out) const;
 
     /**
      * @brief 给这份文档的场景装灯。
@@ -512,7 +512,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @param node   子树根。
      * @param shared 共用那份中灰材质。
      */
-    static void applyDefaultMaterials(vn::graphics::Node& node, const vn::intrusive_ptr<vn::graphics::Material>& shared);
+    static void applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared);
 
     /**
      * @brief 给会被拾取的大 draw 备好三角形树（加载时一次，第一次点击不用再付建树的时间）。
@@ -538,11 +538,11 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// 文档内容变更订阅：文档活得更久，但连接随本视图销毁自动断开。
     vn::Connection model_connection_;
     /// 控件那个 view（借来放场景的，不是本视图造的）：`SceneView` 归渲染面所有，见 `buildScene()`。
-    vn::intrusive_ptr<vn::graphics::SceneView> view_;
+    vn::sptr<vn::graphics::SceneView> view_;
     /// 右下角的帧率读数由查看器预设提供（`ViewerOptions::stats`），见 `fpsOverlay()`。
     bool fitted_ = false;
     /// 模型节点索引 → 它的场景节点（`SceneBuild::nodes` 的副本，重建时整表换掉）。
-    std::vector<vn::intrusive_ptr<vn::graphics::Node>> nodes_;
+    std::vector<vn::sptr<vn::graphics::Node>> nodes_;
     /// 几何叶子 → 它属于哪个模型节点（拾取的命中结果靠它反查到部件）。
     std::unordered_map<const vn::graphics::Geometry*, std::uint32_t> leaf_owner_;
     /// 几何叶子 → 它画的是哪个模型 entry（三角形选择的地址靠它反查）。
@@ -558,16 +558,16 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// 同一个选择的钥匙集合（`entry << 32 | triangle`），用于 O(1) 切换判断。
     std::unordered_set<std::uint64_t> selected_triangle_keys_;
     /// 高亮 overlay 的 StateNode（图层 + 深度偏移），随选择变化重建。
-    std::vector<vn::intrusive_ptr<vn::graphics::Node>> overlay_nodes_;
+    std::vector<vn::sptr<vn::graphics::Node>> overlay_nodes_;
     /// overlay 自己的几何：节点高亮/拾取表不能把它们当成部件。
     std::unordered_set<const vn::graphics::Geometry*> overlay_leaves_;
     /// 选中后换上高亮的叶子，以及每个叶子原来的材质（取消选择时原样还回去）。
-    std::vector<std::pair<vn::intrusive_ptr<vn::graphics::Geometry>, vn::intrusive_ptr<vn::graphics::MaterialValues>>> highlighted_;
+    std::vector<std::pair<vn::sptr<vn::graphics::Geometry>, vn::sptr<vn::graphics::MaterialValues>>> highlighted_;
     /// 高亮材质（第一次选中时才造）：橙色、低高光，与中灰的模型放在一起一眼能认出"选中的是它"。
-    vn::intrusive_ptr<vn::graphics::Material> highlight_;
+    vn::sptr<vn::graphics::Material> highlight_;
 };
 
-inline void ModelRenderView::applyDefaultMaterials(vn::graphics::Node& node, const vn::intrusive_ptr<vn::graphics::Material>& shared)
+inline void ModelRenderView::applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared)
 {
     if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(&node)) {
         if (geometry->material() == nullptr) {
@@ -614,7 +614,7 @@ inline void ModelRenderView::removeHighlight()
     highlighted_.clear();
 }
 
-inline void ModelRenderView::collectOwnLeaves(vn::graphics::Node& node, std::vector<vn::graphics::Geometry*>& out) const
+inline void ModelRenderView::collectOwnLeaves(vn::graphics::Node& node, std::vector<vn::sptr<vn::graphics::Geometry>>& out) const
 {
     auto* group = dynamic_cast<vn::graphics::Group*>(&node);
     if (group == nullptr) {
@@ -624,8 +624,8 @@ inline void ModelRenderView::collectOwnLeaves(vn::graphics::Node& node, std::vec
         if (child == nullptr) {
             continue;
         }
-        if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(child.get())) {
-            if (!overlay_leaves_.contains(geometry)) {
+        if (const auto geometry = vn::dynamic_pointer_cast<vn::graphics::Geometry>(child); geometry != nullptr) {
+            if (!overlay_leaves_.contains(geometry.get())) {
                 out.push_back(geometry);
             }
         }
@@ -644,19 +644,19 @@ inline void ModelRenderView::applyHighlight(std::uint32_t index)
     }
     highlight_ = ensureHighlightMaterial();
 
-    std::vector<vn::graphics::Geometry*> leaves;
+    std::vector<vn::sptr<vn::graphics::Geometry>> leaves;
     collectOwnLeaves(*nodes_[index], leaves);
     highlighted_.reserve(leaves.size());
-    for (vn::graphics::Geometry* leaf : leaves) {
-        highlighted_.emplace_back(vn::intrusive_ptr<vn::graphics::Geometry>(leaf), vn::intrusive_ptr<vn::graphics::MaterialValues>(leaf->material()));
+    for (const vn::sptr<vn::graphics::Geometry>& leaf : leaves) {
+        highlighted_.emplace_back(leaf, leaf->material());
         leaf->setMaterial(highlight_);
     }
 }
 
-inline vn::intrusive_ptr<vn::graphics::Material> ModelRenderView::ensureHighlightMaterial()
+inline vn::sptr<vn::graphics::Material> ModelRenderView::ensureHighlightMaterial()
 {
     if (highlight_ == nullptr) {
-        highlight_ = vn::make_intrusive<vn::graphics::Material>();
+        highlight_ = vn::make_shared<vn::graphics::Material>();
         // Roughness from the shininess this highlight used to state (16), by sqrt(2 / (n + 2)).
         highlight_->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
         highlight_->setRoughness(0.333f);
@@ -880,20 +880,20 @@ inline void ModelRenderView::rebuildTriangleOverlays()
             continue;
         }
 
-        auto overlay = vn::make_intrusive<vn::graphics::Geometry>();
+        auto overlay = vn::make_shared<vn::graphics::Geometry>();
         overlay->addBuffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Position),
                            vn::graphics::AttributeChannel::fromSlice(positions->scalarSlice(), positions->components));
         overlay->addBuffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Normal),
                            vn::graphics::AttributeChannel::fromSlice(normals->scalarSlice(), normals->components));
 
-        auto index_buffer = vn::intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices)));
+        auto index_buffer = vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices));
         vn::graphics::Primitive primitive;
         primitive.topology = vn::graphics::Topology::Triangles;
         primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(index_buffer);
         overlay->setPrimitive(0u, std::move(primitive));
         overlay->setMaterial(ensureHighlightMaterial());
 
-        auto state = vn::make_intrusive<vn::graphics::StateNode>();
+        auto state = vn::make_shared<vn::graphics::StateNode>();
         state->setLayers(ModelPickTool::kOverlayLayer);
         vn::graphics::PolygonOffset offset;
         offset.factor = 1.0f;
@@ -950,11 +950,13 @@ inline void ModelRenderView::buildScene()
     // `SceneView`（在那儿 setEngine，后端也只绑它），挂到别的 `SceneView` 上的东西屏幕上什么都不会有
     // —— 这正是"打开模型却看不到"的成因（demo_plugin 也是这么写的：`render_control->view()->scene()`）。
     // "一份文档一份相机"仍然成立：一个文档一个视图，一个视图一个控件，一个控件一个面、一个 view。
-    auto* control_view = control_ != nullptr ? control_->view() : nullptr;
-    if (control_view == nullptr) {
+    if (control_ == nullptr) {
         return;
     }
-    view_ = vn::intrusive_ptr<vn::graphics::SceneView>(control_view);
+    view_ = control_->view();
+    if (view_ == nullptr) {
+        return;
+    }
 
     // 导航方式不是本视图的状态：操纵器自己跟着 `CameraManipulator::preferredMode()` 生、跟着它变
     // （`graphics-navigation.md` 2.13），所以这里不写也不读。
@@ -965,7 +967,7 @@ inline void ModelRenderView::buildScene()
 
     // 文件里没声明材质的网格（STL 就是这种）补一份中灰：整棵子树共用**同一份**材质对象，后端能把它们
     // 归成一个批次；没有这一步，它们会落到引擎默认材质上（查看器不该让同一个模型有两种外观）。
-    auto grey = vn::make_intrusive<vn::graphics::Material>();
+    auto grey = vn::make_shared<vn::graphics::Material>();
     // Roughness from the shininess this fallback used to state (48), by sqrt(2 / (n + 2)).
     grey->setBaseColor(vn::Colorf(0.72f, 0.74f, 0.78f, 1.0f));
     grey->setRoughness(0.2f);
@@ -1061,7 +1063,7 @@ inline void ModelRenderView::onModelChanged()
         return; // 还没上屏；activate() 会用新模型建场景。
     }
     if (auto scene = view_->scene()) {
-        scene->setRoot(vn::intrusive_ptr<vn::graphics::Node>{});
+        scene->setRoot(vn::sptr<vn::graphics::Node>{});
     }
     nodes_.clear();
     leaf_owner_.clear();

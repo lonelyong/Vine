@@ -32,14 +32,14 @@ vn::graphics::RenderBackendInfo BackendFactory::info() const
     };
 }
 
-vn::intrusive_ptr<vn::graphics::RenderBackend> BackendFactory::create(const vn::graphics::DeviceDesc& desc)
+vn::sptr<vn::graphics::RenderBackend> BackendFactory::create(const vn::graphics::DeviceDesc& desc)
 {
     // THE DEFAULT IS APPLIED HERE, ONCE (see the header): the device below never has to ask who created it.
     vn::graphics::DeviceDesc effective = desc;
     if (effective.cache_directory.empty()) {
         effective.cache_directory = default_cache_directory_;
     }
-    return vn::intrusive_ptr<vn::graphics::RenderBackend>(new Device(effective));
+    return vn::make_shared<Device>(effective);
 }
 
 void BackendFactory::setDefaultCacheDirectory(vn::String directory)

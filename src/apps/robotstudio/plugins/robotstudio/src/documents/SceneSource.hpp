@@ -2,7 +2,7 @@
 
 #include <vector>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
@@ -27,11 +27,11 @@ namespace robotstudio
  */
 struct SceneSource {
     /// The frame every object is posed relative to; null for an empty document.
-    vn::raw_ptr<const vn::robotics::kinematics::Frame> root;
+    vn::rptr<const vn::robotics::kinematics::Frame> root;
     /// The objects to draw, borrowed in document order.
-    std::vector<vn::raw_ptr<const vn::robotics::workcell::SceneObject>> objects;
+    std::vector<vn::rptr<const vn::robotics::workcell::SceneObject>> objects;
     /// The document's one state, always present (only `root` is null for an empty document); borrowed.
-    vn::raw_ptr<const vn::robotics::kinematics::State> state;
+    vn::rptr<const vn::robotics::kinematics::State> state;
 };
 
 } // namespace robotstudio

@@ -6,7 +6,7 @@
 #include <optional>
 #include <vector>
 
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Joint.hpp>
 #include <vine/robotics/workcell/Link.hpp>
@@ -34,7 +34,7 @@ struct ROBOTSTUDIO_KIT_API ChainLink {
     /// Index of the link the carrier joint hangs from; nothing for the base link.
     std::optional<std::uint32_t> parent_index;
     /// The joint that carries this link (the joint whose child link it is); null for the base link.
-    vn::raw_ptr<const vn::robotics::workcell::Joint> joint{ nullptr };
+    vn::rptr<const vn::robotics::workcell::Joint> joint{ nullptr };
 };
 
 /**
@@ -67,7 +67,7 @@ ROBOTSTUDIO_KIT_API std::vector<ChainLink> deviceChain(const vn::robotics::workc
  * @param link   The link to ask about; borrowed, and must be one of the device's links.
  * @return The carrier joint, or null for the base link and for a link the device does not own.
  */
-ROBOTSTUDIO_KIT_API vn::raw_ptr<const vn::robotics::workcell::Joint>
+ROBOTSTUDIO_KIT_API vn::rptr<const vn::robotics::workcell::Joint>
 carrierJoint(const vn::robotics::workcell::Device& device, const vn::robotics::workcell::Link& link);
 
 } // namespace robotstudio::kit

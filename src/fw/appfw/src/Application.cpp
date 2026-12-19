@@ -783,12 +783,12 @@ bool Application::isBusy() const
     return vn::appfw::ProgressHost::hasForegroundHost();
 }
 
-raw_ptr<CommandManager> Application::commandManager() const
+rptr<CommandManager> Application::commandManager() const
 {
     return dptr()->command_manager.get();
 }
 
-raw_ptr<PluginManager> Application::pluginManager() const
+rptr<PluginManager> Application::pluginManager() const
 {
     return dptr()->plugin_manager.get();
 }
@@ -833,17 +833,17 @@ const String& Application::productId() const
     return PluginManager::productId();
 }
 
-raw_ptr<ServiceManager> Application::serviceManager() const
+rptr<ServiceManager> Application::serviceManager() const
 {
     return dptr()->service_manager.get();
 }
 
-raw_ptr<ConfigManager> Application::configManager() const
+rptr<ConfigManager> Application::configManager() const
 {
     return dptr()->config_manager.get();
 }
 
-raw_ptr<ConfigRegistry> Application::configRegistry() const
+rptr<ConfigRegistry> Application::configRegistry() const
 {
     return dptr()->config_registry.get();
 }
@@ -857,7 +857,7 @@ std::vector<String> Application::pendingRestartKeys() const
     return dptr()->startup_config.divergedKeys(dptr()->config_manager->snapshot(), keys);
 }
 
-raw_ptr<DocumentManager> Application::documentManager() const
+rptr<DocumentManager> Application::documentManager() const
 {
     return dptr()->document_manager.get();
 }
@@ -874,17 +874,17 @@ String Application::registrationOwner() const
     return dptr()->registration_owner;
 }
 
-raw_ptr<EventBus> Application::eventBus() const
+rptr<EventBus> Application::eventBus() const
 {
     return dptr()->event_bus.get();
 }
 
-raw_ptr<MainThreadDispatcher> Application::mainThreadDispatcher() const
+rptr<MainThreadDispatcher> Application::mainThreadDispatcher() const
 {
     return dptr()->main_dispatcher.get();
 }
 
-raw_ptr<UserIO> Application::userIO() const
+rptr<UserIO> Application::userIO() const
 {
     return dptr()->user_io.get();
 }
@@ -914,7 +914,7 @@ void Application::fireBootFinished()
     }
 }
 
-raw_ptr<Application> Application::current()
+rptr<Application> Application::current()
 {
     return s_current_app.load(std::memory_order_acquire);
 }

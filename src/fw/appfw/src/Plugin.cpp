@@ -32,7 +32,7 @@ std::vector<CommandInfo> Plugin::commandInfos() const
     return cm ? cm->commandInfosForPlugin(name()) : std::vector<CommandInfo>{};
 }
 
-std::vector<raw_ptr<const ConfigItem>> Plugin::configItems() const
+std::vector<rptr<const ConfigItem>> Plugin::configItems() const
 {
     auto* app = Application::current();
     auto* reg = app ? app->configRegistry() : nullptr;

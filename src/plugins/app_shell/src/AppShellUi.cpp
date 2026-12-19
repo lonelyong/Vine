@@ -236,7 +236,7 @@ void buildAppShellBackstage(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Co
     wnd->setBackstage(backstage);
 }
 
-raw_ptr<vn::appfw::gui::ConsolePanel> installAppShellConsole(vn::appfw::gui::MainWindow* wnd)
+rptr<vn::appfw::gui::ConsolePanel> installAppShellConsole(vn::appfw::gui::MainWindow* wnd)
 {
     auto* manager = wnd->dockPanelManager();
 

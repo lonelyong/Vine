@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
@@ -7,7 +7,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
 #include <vine/robotics/kinematics/SerialKinematics.hpp>
 
@@ -156,7 +156,7 @@ class VN_ROBOTICS_CORE_API MotionDevice : public Device {
      *
      * @return The kinematics, or null when the device is invalid.
      */
-    raw_ptr<kinematics::SerialKinematics> kinematics()
+    rptr<kinematics::SerialKinematics> kinematics()
     {
         return kinematics_.get();
     }
@@ -166,7 +166,7 @@ class VN_ROBOTICS_CORE_API MotionDevice : public Device {
      *
      * @return The kinematics, or null when the device is invalid.
      */
-    raw_ptr<const kinematics::SerialKinematics> kinematics() const
+    rptr<const kinematics::SerialKinematics> kinematics() const
     {
         return kinematics_.get();
     }

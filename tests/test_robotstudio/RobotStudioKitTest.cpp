@@ -10,10 +10,10 @@
 #include <utility>
 #include <vector>
 
+#include <vine/Ptr.hpp>
 #include <vine/Color.hpp>
 #include <vine/Colorf.hpp>
 #include <vine/String.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Isometry3.hpp>
 #include <vine/math/Math.hpp>
 #include <vine/math/Point3.hpp>
@@ -114,11 +114,11 @@ std::unique_ptr<vn::robotics::workcell::MotionDevice> deviceWithMaterials()
 {
     auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
 
-    auto red = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
+    auto red = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
     red->setName(vn::String(u8"red"));
     data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"red"), red });
 
-    auto spare = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(0.5f, 0.5f, 0.5f, 1.0f));
+    auto spare = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(0.5f, 0.5f, 0.5f, 1.0f));
     spare->setName(vn::String(u8"spare"));
     data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"spare"), spare });
 
@@ -699,7 +699,7 @@ TEST(RobotStudioKitTest, ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefuse
 
     auto part = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"part"));
     vn::robotics::workcell::Visual visual;
-    visual.setShape(vn::make_intrusive<vn::models::Box>(1.0f, 1.0f, 1.0f));
+    visual.setShape(vn::make_shared<vn::models::Box>(1.0f, 1.0f, 1.0f));
     part->visuals().push_back(visual);
     ASSERT_TRUE(robotstudio::kit::addRigidObject(*cell, std::move(part)).ok);
 
@@ -833,7 +833,7 @@ TEST(RobotStudioKitTest, ASceneObjectBodyIsReplacedInPlace)
 
     auto part = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"part"));
     vn::robotics::workcell::Visual visual;
-    visual.setShape(vn::make_intrusive<vn::models::Box>(1.0f, 1.0f, 1.0f));
+    visual.setShape(vn::make_shared<vn::models::Box>(1.0f, 1.0f, 1.0f));
     part->visuals().push_back(visual);
     ASSERT_TRUE(robotstudio::kit::addRigidObject(*cell, std::move(part)).ok);
 
@@ -893,7 +893,7 @@ TEST(RobotStudioKitTest, ADeviceJoinsASceneAndATakenNameIsRefused)
     // A mount frame places it through the same mount rule a rigid object uses.
     auto holder = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"table"));
     vn::robotics::workcell::Visual holder_visual;
-    holder_visual.setShape(vn::make_intrusive<vn::models::Box>(1.0f, 1.0f, 1.0f));
+    holder_visual.setShape(vn::make_shared<vn::models::Box>(1.0f, 1.0f, 1.0f));
     holder->visuals().push_back(holder_visual);
     ASSERT_TRUE(robotstudio::kit::addRigidObject(*cell, std::move(holder)).ok);
     auto* table = cell->findObject(vn::String(u8"table"));
@@ -948,7 +948,7 @@ TEST(RobotStudioKitTest, EveryGeometryKindIsOneRowAndTheModelClassIsItsIdentity)
     EXPECT_NEAR(0.3, ellipsoid_size->z, 1.0e-6);
 
     // A stored TriangleMesh belongs to the Mesh row; a row with no dimensions states no size.
-    auto mesh = vn::make_intrusive<vn::models::TriangleMesh>();
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     EXPECT_EQ(&rows[5], robotstudio::kit::geometryTypeOfShape(*mesh));
     EXPECT_FALSE(robotstudio::kit::geometrySize(*mesh).has_value());
 
@@ -1293,7 +1293,7 @@ TEST(RobotStudioKitTest, APoseStatedInAMovingFrameIsReadAtTheCurrentState)
     auto* const motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(cell.findObject(vn::String(u8"robot")));
     ASSERT_NE(nullptr, motion);
     ASSERT_FALSE(motion->joints().empty());
-    const vn::raw_ptr<vn::robotics::workcell::Joint> joint = motion->joints().front();
+    const vn::rptr<vn::robotics::workcell::Joint> joint = motion->joints().front();
 
     ASSERT_TRUE(
       robotstudio::kit::addRigidObject(cell, std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"part"))).ok);
@@ -1467,7 +1467,7 @@ TEST(RobotStudioKitTest, RecolouringReplacesTheSharedMaterialAndRebindsItsVisual
 TEST(RobotStudioKitTest, RecolouringAMaterialThatIsNotAColourMaterialIsRefused)
 {
     auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
-    auto phong = vn::make_intrusive<vn::models::PhongMaterial>();
+    auto phong = vn::make_shared<vn::models::PhongMaterial>();
     phong->setName(vn::String(u8"shiny"));
     data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"shiny"), phong });
     data->links.push_back(std::make_unique<vn::robotics::workcell::Link>(vn::String(u8"base")));
@@ -1484,10 +1484,10 @@ TEST(RobotStudioKitTest, AVisualMaterialAssignmentRebindsOnlyThatVisual)
 {
     auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
 
-    auto red = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
+    auto red = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f));
     red->setName(vn::String(u8"red"));
     data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"red"), red });
-    auto spare = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(0.5f, 0.5f, 0.5f, 1.0f));
+    auto spare = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(0.5f, 0.5f, 0.5f, 1.0f));
     spare->setName(vn::String(u8"spare"));
     data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"spare"), spare });
 
@@ -1595,7 +1595,7 @@ TEST(RobotStudioKitTest, AVisualThatNamesAMaterialWithoutResolvingItIsRepaired)
     // A definition built by hand may carry only the name a package round-trips; binding it to the entry is a real edit,
     // because the renderer draws from the object and the next save would still name the same entry.
     auto data = std::make_unique<vn::robotics::workcell::DeviceData>();
-    auto grey = vn::make_intrusive<vn::models::ColorMaterial>(vn::Colorf(0.5f, 0.5f, 0.5f, 1.0f));
+    auto grey = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(0.5f, 0.5f, 0.5f, 1.0f));
     grey->setName(vn::String(u8"grey"));
     data->materials.push_back(vn::robotics::workcell::DeviceMaterial{ vn::String(u8"grey"), grey });
 

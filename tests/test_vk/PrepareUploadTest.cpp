@@ -45,7 +45,7 @@
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -120,20 +120,20 @@ void main()
  * @brief Everything one textured frame needs, held together so the frame's borrowed pointers stay valid.
  */
 struct TexturedScene {
-    intrusive_ptr<RenderTarget>  target;
-    intrusive_ptr<ShaderProgram> program;
-    intrusive_ptr<Geometry>      geometry;
-    intrusive_ptr<vn::graphics::Material> material;
-    intrusive_ptr<Texture2D>     texture;
+    sptr<RenderTarget>  target;
+    sptr<ShaderProgram> program;
+    sptr<Geometry>      geometry;
+    sptr<vn::graphics::Material> material;
+    sptr<Texture2D>     texture;
     FrameDescription             frame;
 };
 
 /**
  * @brief A 64x64 RGBA8 + D24 target.
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget()
+[[nodiscard]] sptr<RenderTarget> makeTarget()
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(u8"vk_m7_target"));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -144,9 +144,9 @@ struct TexturedScene {
 /**
  * @brief The two-stage program whose fragment half samples the first texture slot.
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> makeTextureProgram()
+[[nodiscard]] sptr<ShaderProgram> makeTextureProgram()
 {
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(u8"vk_m7_program");
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(kTextureFragment), String(u8"main") });
@@ -156,7 +156,7 @@ struct TexturedScene {
 /**
  * @brief A triangle in clip space, indexed, as the one command of its geometry (z = 0.5: reverse-Z's mid band).
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
+[[nodiscard]] sptr<Geometry> makeTriangle()
 {
     std::vector<float> positions{
         -0.75F, -0.75F, 0.5F, // bottom left
@@ -165,15 +165,14 @@ struct TexturedScene {
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     // Installing positions stated a default non-indexed draw; the triangle is drawn through its index stream, so the
     // default is replaced instead of appended to (see Geometry::addPrimitive).
     Primitive primitive;
     primitive.topology = Topology::Triangles;
-    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(
-        new vn::Buffer<std::uint32_t>(std::move(indices))));
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -183,16 +182,16 @@ struct TexturedScene {
 /**
  * @brief A 1x1 RGBA8 texture whose single texel is @ref kTextureColour, installed as the base-colour slot.
  */
-[[nodiscard]] intrusive_ptr<Texture2D> makeTexture()
+[[nodiscard]] sptr<Texture2D> makeTexture()
 {
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte> texel = image->mipData(0);
     texel[0]                         = std::byte{ static_cast<std::uint8_t>(kTextureColour[0]) };
     texel[1]                         = std::byte{ static_cast<std::uint8_t>(kTextureColour[1]) };
     texel[2]                         = std::byte{ static_cast<std::uint8_t>(kTextureColour[2]) };
     texel[3]                         = std::byte{ static_cast<std::uint8_t>(kTextureColour[3]) };
 
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     texture->setImage(image);
     return texture;
 }
@@ -221,7 +220,7 @@ struct TexturedScene {
     scene.geometry = makeTriangle();
     scene.texture  = makeTexture();
 
-    scene.material = intrusive_ptr<vn::graphics::Material>(new vn::graphics::Material());
+    scene.material = vn::make_shared<vn::graphics::Material>();
     scene.material->setBaseColor(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
     scene.material->setTexture(TextureSlot::BaseColor, scene.texture);
 
@@ -301,7 +300,7 @@ TEST(VkPrepareUploadTest, APreparedTexturedFrameUploadsNothingWhenItRuns)
 
     // THE PROOF THAT THE UPLOAD LANDED DURING PREPARE: the sampled pixel is the texture's colour. A copy that never ran
     // would leave an image nothing wrote, not this colour.
-    const ColorReadback read = backend->readColorImage(scene.target.get(), 0);
+    const ColorReadback read = backend->readColorImage(scene.target, 0);
     ASSERT_TRUE(read.ok());
     ASSERT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize * kTargetSize) * 4U);
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), kTextureColour) << "the base-colour texture was not resident when the frame sampled it";
@@ -381,7 +380,7 @@ TEST(VkPrepareUploadTest, APrepareWhoseSubmitFailsPublishesNothingAndTheNextFram
     EXPECT_EQ(ran.uploads->texture_uploads, 1U) << "a texture the failed batch never filled was published as resident";
 
     // AND THE PICTURE IS THE TEXTURE'S: the upload the frame recorded itself ran.
-    const ColorReadback read = backend->readColorImage(scene.target.get(), 0);
+    const ColorReadback read = backend->readColorImage(scene.target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), kTextureColour)
         << "the frame sampled a texture the failed preparation believed it had filled";
@@ -390,13 +389,13 @@ TEST(VkPrepareUploadTest, APrepareWhoseSubmitFailsPublishesNothingAndTheNextFram
     // `Undefined` - which the readback's NotReady hint is the one observable form of.
     device->refuseNextSubmit();
     ASSERT_EQ(backend->executeFrame(scene.frame, nullptr), PresentOutcome::Skipped);
-    const ColorReadback after_refusal = backend->readColorImage(scene.target.get(), 0);
+    const ColorReadback after_refusal = backend->readColorImage(scene.target, 0);
     EXPECT_FALSE(after_refusal.ok()) << "a frame that never ran left a picture a reader can vouch for";
     EXPECT_EQ(after_refusal.status, ReadbackStatus::NotReady);
 
     // AND THE SAME FRAME RUNS AGAIN, CLEARING WHAT THE REWOUND RECORD SAYS IS UNDEFINED.
     ASSERT_EQ(backend->executeFrame(scene.frame, nullptr), PresentOutcome::Skipped);
-    const ColorReadback reread = backend->readColorImage(scene.target.get(), 0);
+    const ColorReadback reread = backend->readColorImage(scene.target, 0);
     ASSERT_TRUE(reread.ok());
     EXPECT_EQ(pixelAt(reread.values, kTargetSize / 2, kTargetSize / 2), kTextureColour) << "the frame after the rewound one did not draw again";
 

@@ -61,8 +61,8 @@ vn::appfw::gui::Viewer* currentViewer()
 /// Asks the LIVE CHAIN whether it can express @p mode; nothing draws before the first build, so the request stands.
 bool chainCanExpress(const vn::appfw::gui::Viewer& viewer, vn::graphics::ShadingMode mode)
 {
-    const vn::graphics::SceneView* const view  = viewer.view();
-    const vn::graphics::PassChain* const chain = view != nullptr ? view->chain() : nullptr;
+    const auto view  = viewer.view();
+    const auto chain = view != nullptr ? view->chain() : vn::sptr<vn::graphics::PassChain>{};
     return chain == nullptr || chain->canExpress(mode);
 }
 
@@ -85,8 +85,8 @@ bool isCurrentShadingMode(vn::graphics::ShadingMode mode)
         return false;
     }
     const vn::appfw::gui::ViewerOptions options      = viewer->viewerOptions();
-    const vn::graphics::SceneView* const  view       = viewer->view();
-    const vn::graphics::PassChain* const  live_chain = view != nullptr ? view->chain() : nullptr;
+    const auto view       = viewer->view();
+    const auto live_chain = view != nullptr ? view->chain() : vn::sptr<vn::graphics::PassChain>{};
 
     // WHICH GROUP IS ON, answered by the picture that exists: only a picture pass with geometry can carry a mode, so
     // the representative ask is `canExpress(Flat)` on the LIVE chain (a host's own chain reads correctly). The

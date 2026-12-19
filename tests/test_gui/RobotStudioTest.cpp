@@ -188,7 +188,7 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithOnePart(const char8_t*
 
     auto object = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(name));
     vn::robotics::workcell::Visual visual;
-    visual.setShape(vn::make_intrusive<vn::models::Box>(1.0f, 1.0f, 1.0f));
+    visual.setShape(vn::make_shared<vn::models::Box>(1.0f, 1.0f, 1.0f));
     object->visuals().push_back(visual);
 
     const auto added = robotstudio::kit::addRigidObject(*cell, std::move(object));
@@ -214,7 +214,7 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithMountedPart()
 
     auto table = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"table"));
     vn::robotics::workcell::Visual table_visual;
-    table_visual.setShape(vn::make_intrusive<vn::models::Box>(2.0f, 2.0f, 0.2f));
+    table_visual.setShape(vn::make_shared<vn::models::Box>(2.0f, 2.0f, 0.2f));
     table->visuals().push_back(table_visual);
     const auto table_added = robotstudio::kit::addRigidObject(*cell, std::move(table));
     EXPECT_TRUE(table_added.ok) << table_added.reason.as_std_str();
@@ -224,7 +224,7 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithMountedPart()
 
     auto part = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"part"));
     vn::robotics::workcell::Visual part_visual;
-    part_visual.setShape(vn::make_intrusive<vn::models::Box>(0.5f, 0.5f, 0.5f));
+    part_visual.setShape(vn::make_shared<vn::models::Box>(0.5f, 0.5f, 0.5f));
     part->visuals().push_back(part_visual);
     const auto part_added = robotstudio::kit::addRigidObject(*cell, std::move(part), mounted != nullptr ? mounted->baseFrame() : nullptr);
     EXPECT_TRUE(part_added.ok) << part_added.reason.as_std_str();
@@ -310,7 +310,7 @@ std::shared_ptr<vn::robotics::workcell::Workcell> cellWithTwoRobots(const char8_
 /// The first motion device of a workcell.
 vn::robotics::workcell::MotionDevice* firstMotionDevice(vn::robotics::workcell::Workcell& cell)
 {
-    for (const vn::raw_ptr<vn::robotics::workcell::SceneObject> object : cell.objects()) {
+    for (const vn::rptr<vn::robotics::workcell::SceneObject> object : cell.objects()) {
         if (auto* motion = dynamic_cast<vn::robotics::workcell::MotionDevice*>(object)) {
             return motion;
         }
@@ -478,9 +478,9 @@ TEST(RobotStudioTest, AWorkcellReachesTheSceneAsOneNodePerObjectAndOneLeafPerVis
     EXPECT_EQ(1u, view->objectCount());
     EXPECT_EQ(1u, view->geometryCount());
 
-    auto* control = view->renderControl();
+    auto*      control = view->renderControl();
     ASSERT_NE(nullptr, control);
-    auto* scene_view = control->view();
+    const auto scene_view = control->view();
     ASSERT_NE(nullptr, scene_view);
     const auto scene = scene_view->scene();
     ASSERT_NE(nullptr, scene);
@@ -650,9 +650,9 @@ TEST(RobotStudioTest, ThePictureCarriesAFrameRateReadout)
     // And it reaches the picture: the chain the control built carries the readout's pass under the recipe's role name,
     // which is the only way to address it (an overlay has no accessor of its own).
     const vn::String stats_role(vn::graphics::BuiltinPipeline::kStatsRole);
-    auto*            scene_view = control->view();
+    const auto       scene_view = control->view();
     ASSERT_NE(nullptr, scene_view);
-    auto* pipeline = scene_view->chain();
+    const auto pipeline = scene_view->chain();
     ASSERT_NE(nullptr, pipeline) << "a displayed document has its chain";
     EXPECT_TRUE(pipeline->isPassEnabled(stats_role)) << "the frame rate is drawn, not only declared";
 }
@@ -729,7 +729,7 @@ TEST(RobotStudioTest, ADeviceReachesTheSceneAsLinksPosedByItsState)
         const auto* transform = dynamic_cast<const vn::graphics::PositionAttitudeTransform*>(child.get());
         ASSERT_NE(nullptr, transform) << "a link is placed by a transform node";
         const vn::robotics::workcell::Link* link = nullptr;
-        for (const vn::raw_ptr<vn::robotics::workcell::Link> candidate : device->links()) {
+        for (const vn::rptr<vn::robotics::workcell::Link> candidate : device->links()) {
             if (candidate != nullptr && candidate->name() == child->name()) {
                 link = candidate;
                 break;
@@ -751,7 +751,7 @@ TEST(RobotStudioTest, ADeviceReachesTheSceneAsLinksPosedByItsState)
         if (transform == nullptr) {
             continue;
         }
-        for (const vn::raw_ptr<vn::robotics::workcell::Link> candidate : device->links()) {
+        for (const vn::rptr<vn::robotics::workcell::Link> candidate : device->links()) {
             if (candidate == nullptr || candidate->name() != child->name()) {
                 continue;
             }
@@ -790,13 +790,13 @@ TEST(RobotStudioTest, AClickSelectsTheObjectUnderTheCursorAndHighlightsIt)
     ASSERT_NE(nullptr, view);
     view->activate();
 
-    auto* control    = view->renderControl();
-    auto* scene_view = control != nullptr ? control->view() : nullptr;
+    auto*      control = view->renderControl();
+    const auto scene_view = control != nullptr ? control->view() : vn::sptr<vn::graphics::SceneView>{};
     ASSERT_NE(nullptr, scene_view);
 
     // The camera and the viewport are fixed by the case: this checks picking and the highlight, not how the view aims
     // itself (that is fitToScreen's).
-    auto* camera = scene_view->camera();
+    const auto camera = scene_view->camera();
     ASSERT_NE(nullptr, camera);
     camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
     camera->setPerspective(30.0, 0.1, 100.0);
@@ -812,7 +812,7 @@ TEST(RobotStudioTest, AClickSelectsTheObjectUnderTheCursorAndHighlightsIt)
     ASSERT_NE(nullptr, root);
     auto* geometry = const_cast<vn::graphics::Geometry*>(firstGeometry(*root));
     ASSERT_NE(nullptr, geometry);
-    const vn::graphics::MaterialValues* const original = geometry->material();
+    const auto original = geometry->material();
     ASSERT_NE(nullptr, original) << "a visual without a material gets the view's fallback";
 
     auto* object = document->workcell()->findObject(vn::String(u8"part"));
@@ -837,7 +837,7 @@ TEST(RobotStudioTest, AClickSelectsTheObjectUnderTheCursorAndHighlightsIt)
     EXPECT_EQ(0u, view->selectedVisual());
     ASSERT_NE(nullptr, geometry->material());
     EXPECT_NE(original, geometry->material()) << "a selection has to be visible";
-    const vn::graphics::MaterialValues* const highlight_material = geometry->material();
+    const auto highlight_material = geometry->material();
     EXPECT_GT(geometry->material()->baseColor().r, geometry->material()->baseColor().b) << "the highlight is warm";
 
     EXPECT_TRUE(view->frameSelection()) << "framing the selection aims the camera at its box";
@@ -2040,7 +2040,7 @@ TEST(RobotStudioTest, ReloadingADocumentAdoptsItsSourceForBothTypes)
 
     auto extra = std::make_unique<vn::robotics::workcell::RigidObject>(vn::String(u8"extra"));
     vn::robotics::workcell::Visual extra_visual;
-    extra_visual.setShape(vn::make_intrusive<vn::models::Box>(0.25f, 0.25f, 0.25f));
+    extra_visual.setShape(vn::make_shared<vn::models::Box>(0.25f, 0.25f, 0.25f));
     extra->visuals().push_back(extra_visual);
     const auto added = scene_document->applyStructureEdit(
       [&](vn::robotics::workcell::Workcell& cell) { return robotstudio::kit::addRigidObject(cell, std::move(extra)); });
@@ -2167,7 +2167,7 @@ TEST(RobotStudioTest, AStandaloneDeviceIsPosedAsViewStateWithoutDirtyingIt)
         const auto* transform = dynamic_cast<const vn::graphics::PositionAttitudeTransform*>(child.get());
         ASSERT_NE(nullptr, transform);
         const vn::robotics::workcell::Link* link = nullptr;
-        for (const vn::raw_ptr<vn::robotics::workcell::Link> candidate : motion->links()) {
+        for (const vn::rptr<vn::robotics::workcell::Link> candidate : motion->links()) {
             if (candidate != nullptr && candidate->name() == child->name()) {
                 link = candidate;
                 break;
@@ -2621,7 +2621,7 @@ TEST(RobotStudioTest, TheSetLinkParentCommandReparentsAndRevertsACycle)
     // A joint whose parent and child are both non-base links: that pair is what makes the cycle case real.
     const vn::robotics::workcell::Link* parent = nullptr;
     const vn::robotics::workcell::Link* child  = nullptr;
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device->joints()) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> joint : device->joints()) {
         if (joint != nullptr && joint->parentLink() != nullptr && joint->parentLink() != links.front() &&
             joint->childLink() != nullptr) {
             parent = joint->parentLink();
@@ -2638,7 +2638,7 @@ TEST(RobotStudioTest, TheSetLinkParentCommandReparentsAndRevertsACycle)
 
     // The name the intermediate link hangs from, to prove the refused cycle changed nothing.
     vn::String parent_parent_name;
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device->joints()) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> joint : device->joints()) {
         if (joint != nullptr && joint->childLink() != nullptr && joint->childLink()->name() == parent_name &&
             joint->parentLink() != nullptr) {
             parent_parent_name = joint->parentLink()->name();
@@ -2661,7 +2661,7 @@ TEST(RobotStudioTest, TheSetLinkParentCommandReparentsAndRevertsACycle)
     EXPECT_EQ(vn::appfw::CommandStatus::Failed, refused.status());
     EXPECT_FALSE(refused.message().empty()) << "the refusal names the cycle";
     EXPECT_FALSE(document->isDirty());
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device->joints()) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> joint : device->joints()) {
         if (joint != nullptr && joint->childLink() != nullptr && joint->childLink()->name() == parent_name) {
             ASSERT_NE(nullptr, joint->parentLink());
             EXPECT_TRUE(parent_parent_name == joint->parentLink()->name()) << "the chain did not close";
@@ -2678,7 +2678,7 @@ TEST(RobotStudioTest, TheSetLinkParentCommandReparentsAndRevertsACycle)
     EXPECT_TRUE(document->isDirty());
 
     const vn::robotics::workcell::Joint* carrier = nullptr;
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : device->joints()) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> joint : device->joints()) {
         if (joint != nullptr && joint->childLink() != nullptr && joint->childLink()->name() == child_name) {
             carrier = joint;
         }
@@ -3305,7 +3305,7 @@ TEST(RobotStudioTest, ATeachingDragPosesTheSceneLiveAndWritesOnceWhenTheHandLets
     const robotstudio::SceneSource source = document->sceneSource();
     ASSERT_NE(nullptr, source.state);
     const vn::robotics::workcell::MotionDevice* motion = nullptr;
-    for (const vn::raw_ptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
+    for (const vn::rptr<const vn::robotics::workcell::SceneObject> object : source.objects) {
         motion = dynamic_cast<const vn::robotics::workcell::MotionDevice*>(object);
         if (motion != nullptr) {
             break;
@@ -3515,7 +3515,7 @@ TEST(RobotStudioTest, RemovingALinkRefusesAParentAndDropsAStaleSelection)
     ASSERT_FALSE(joints.empty());
 
     const vn::robotics::workcell::Link* parent = nullptr;
-    for (const vn::raw_ptr<vn::robotics::workcell::Joint> joint : joints) {
+    for (const vn::rptr<vn::robotics::workcell::Joint> joint : joints) {
         if (joint != nullptr && joint->parentLink() != nullptr && joint->parentLink() != links.front()) {
             parent = joint->parentLink();
             break;
@@ -3531,7 +3531,7 @@ TEST(RobotStudioTest, RemovingALinkRefusesAParentAndDropsAStaleSelection)
     EXPECT_EQ(links.size(), device->links().size()) << "a refused edit changes nothing";
 
     const vn::robotics::workcell::Link* leaf = nullptr;
-    for (const vn::raw_ptr<vn::robotics::workcell::Link> candidate : links) {
+    for (const vn::rptr<vn::robotics::workcell::Link> candidate : links) {
         if (candidate == nullptr || candidate == links.front()) {
             continue;
         }

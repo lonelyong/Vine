@@ -16,7 +16,7 @@ into `msgs` (`.ai/design/robotics-io-design.md:228`), neither of which happens h
 
 ```260:277:src/robotics/io/src/WorkcellIO.cpp
     // Resolve the parent frame: explicit parent_frame attribute or the parent's base frame.
-    raw_ptr<kinematics::Frame> parent_frame      = parent ? parent->baseFrame() : nullptr;
+    rptr<kinematics::Frame> parent_frame      = parent ? parent->baseFrame() : nullptr;
     const String               parent_frame_name = attr(xe, "parent_frame");
     if (!parent_frame_name.empty() && parent) {
         ...

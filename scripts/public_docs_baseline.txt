@@ -216,9 +216,6 @@ src/base/core/sdk/vine/String.hpp	return|String::erase
 src/base/core/sdk/vine/String.hpp	return|String::front
 src/base/core/sdk/vine/String.hpp	return|String::max_size
 src/base/core/sdk/vine/String.hpp	return|cstrlen
-src/base/core/sdk/vine/intrusive_ptr.hpp	param|intrusive_ptr::intrusive_ptr/1
-src/base/core/sdk/vine/intrusive_ptr.hpp	param|intrusive_ptr::swap/1
-src/base/core/sdk/vine/intrusive_ptr.hpp	return|intrusive_ptr::bool
 src/base/geom/sdk/vine/geom/spatial/detail/BvhBuilders.hpp	brief|Builder::build
 src/base/geom/sdk/vine/geom/spatial/detail/BvhBuilders.hpp	param|Builder::build/3
 src/base/geom/sdk/vine/geom/spatial/detail/BvhBuilders.hpp	return|Builder::build
@@ -693,6 +690,5 @@ src/viz/graphics/sdk/vine/graphics/RenderTarget.hpp	return|RenderTarget::height
 src/viz/graphics/sdk/vine/graphics/RenderTarget.hpp	return|RenderTarget::width
 src/viz/graphics/sdk/vine/graphics/Scene.hpp	brief|Scene::collectDrawItems
 src/viz/graphics/sdk/vine/graphics/Scene.hpp	param|Scene::collectDrawItems/3
-src/viz/graphics/sdk/vine/graphics/SceneView.hpp	return|SceneView::camera
 src/viz/graphics/sdk/vine/graphics/SceneView.hpp	return|SceneView::engine
 src/viz/graphics/sdk/vine/graphics/Viewport.hpp	return|Viewport::isValid

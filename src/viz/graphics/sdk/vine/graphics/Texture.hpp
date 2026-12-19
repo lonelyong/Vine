@@ -9,11 +9,9 @@
 #include <vector>
 
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
 #include <vine/imaging/Image.hpp>
 #include <vine/imaging/PixelFormat.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ContentId.hpp"
 
@@ -43,11 +41,11 @@ VN_GRAPHICS_NS_BEGIN
  * - IT NAMES ITSELF, AND ITS OWN END. A `Texture` mints a `TextureId` at construction and carries `(id, revision)`
  *   (`ref()`), which is what a backend keys its uploaded image by: the id never names a later object, so a texture
  *   the allocator places at a recycled address is a different key rather than a row that has to be re-validated.
- *   A cache that names this object holds a `weak_intrusive_ptr` of it, never a share: a share would keep the texture
+ *   A cache that names this object holds a `wptr` of it, never a share: a share would keep the texture
  *   alive for as long as the image is cached, so the cache could never learn that the host let go, while a weak handle
- *   answers that without owning (see `RefCounted.hpp`).
+ *   answers that without owning (see `wptr`).
  */
-class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
+class VN_GRAPHICS_API Texture : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -179,7 +177,7 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
      * @throws std::out_of_range if @p layer is outside `[0, layerCount())`.
      * @throws std::invalid_argument if @p image does not match the description.
      */
-    void setLayer(int layer, intrusive_ptr<const imaging::Image> image);
+    void setLayer(int layer, sptr<const imaging::Image> image);
 
     /**
      * @brief States whether one layer holds a source image.
@@ -239,10 +237,10 @@ class VN_GRAPHICS_API Texture : public Object, public RefCounted<Texture> {
      * @param index Layer index; an out-of-range index yields null.
      * @return The filling image, or null when the layer is empty or does not exist.
      */
-    [[nodiscard]] raw_ptr<const imaging::Image> layer(int index) const noexcept;
+    [[nodiscard]] rptr<const imaging::Image> layer(int index) const noexcept;
 
   private:
-    std::vector<intrusive_ptr<const imaging::Image>> sources_;
+    std::vector<sptr<const imaging::Image>> sources_;
     int                                              width_     = 0;
     int                                              height_    = 0;
     imaging::PixelFormat                             format_    = imaging::PixelFormat::Unknown;
@@ -285,14 +283,14 @@ class VN_GRAPHICS_API Texture2D : public Texture {
      * @param image The image filling the texture, which must match the description, or null to clear it.
      * @throws std::invalid_argument if @p image does not match the description.
      */
-    void setImage(intrusive_ptr<const imaging::Image> image);
+    void setImage(sptr<const imaging::Image> image);
 
     /**
      * @brief Gets the image filling the texture.
      *
      * @return The image, or null while the texture is still empty.
      */
-    [[nodiscard]] raw_ptr<const imaging::Image> image() const noexcept;
+    [[nodiscard]] rptr<const imaging::Image> image() const noexcept;
 };
 
 /**
@@ -349,7 +347,7 @@ class VN_GRAPHICS_API CubeMap : public Texture {
      * @param image The image filling the face, which must match the description, or null to clear it.
      * @throws std::invalid_argument if @p image does not match the description.
      */
-    void setFaceImage(Face face, intrusive_ptr<const imaging::Image> image);
+    void setFaceImage(Face face, sptr<const imaging::Image> image);
 
     /**
      * @brief Gets one face's image.
@@ -357,7 +355,7 @@ class VN_GRAPHICS_API CubeMap : public Texture {
      * @param face Face to query.
      * @return The image filling that face, or null while it is still empty.
      */
-    [[nodiscard]] raw_ptr<const imaging::Image> faceImage(Face face) const noexcept;
+    [[nodiscard]] rptr<const imaging::Image> faceImage(Face face) const noexcept;
 };
 
 VN_GRAPHICS_NS_END

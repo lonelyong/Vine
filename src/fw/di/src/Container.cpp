@@ -1,8 +1,8 @@
-﻿#include <vine/di/Container.hpp>
+#include <vine/Ptr.hpp>
+#include <vine/di/Container.hpp>
 
 #include <vine/Exception.hpp>
 #include <vine/di/Registration.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 VN_DI_NS_BEGIN
 
@@ -26,7 +26,7 @@ VN_OBJECT_META_IMPL(Container, ServiceBase)
 
 struct Container::Impl {
     std::unordered_map<TypeId, Registration>               regs;       // Keyed by service type.
-    std::unordered_map<TypeId, intrusive_ptr<ServiceBase>> singletons; // Lazily created singleton cache.
+    std::unordered_map<TypeId, sptr<ServiceBase>> singletons; // Lazily created singleton cache.
 };
 
 Container::Container()
@@ -47,29 +47,29 @@ void Container::add(const Registration& reg)
     d->regs.emplace(type, reg);
 }
 
-raw_ptr<ServiceBase> Container::resolve(TypeId type) const
+sptr<ServiceBase> Container::resolve(TypeId type) const
 {
     auto it = d->regs.find(type);
     if (it == d->regs.end())
-        return nullptr;
+        return sptr<ServiceBase>();
 
     const Registration& reg = it->second;
 
     // A pre-set instance is always a singleton owned by the registration.
-    if (ServiceBase* inst = reg.instance())
+    if (const sptr<ServiceBase> inst = reg.instance(); inst != nullptr)
         return inst;
 
     // Return the cached singleton when it was created before.
     if (reg.lifetime() == Lifetime::Singleton) {
         auto cit = d->singletons.find(type);
         if (cit != d->singletons.end())
-            return cit->second.get();
+            return cit->second;
     }
 
     // The concrete creation target is the impl type when set, otherwise the service type.
     TypeId target = reg.impl() ? reg.impl() : type;
 
-    ServiceBase* created = nullptr;
+    sptr<ServiceBase> created;
     if (auto fac = reg.instanceFactory()) {
         // The factory receives the container so it can resolve dependencies.
         created = fac(target, const_cast<Container&>(*this));
@@ -79,8 +79,8 @@ raw_ptr<ServiceBase> Container::resolve(TypeId type) const
         created = resolve(target);
     }
 
-    if (!created)
-        return nullptr;
+    if (created == nullptr)
+        return sptr<ServiceBase>();
 
     // Cache singletons so later resolve calls return the same instance.
     if (reg.lifetime() == Lifetime::Singleton)

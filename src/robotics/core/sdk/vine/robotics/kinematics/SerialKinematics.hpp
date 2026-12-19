@@ -26,7 +26,7 @@ class VN_ROBOTICS_CORE_API SerialKinematics : public KinematicsBase {
      * @throws std::invalid_argument when either frame is null.
      * @throws std::runtime_error when end is not a descendant of base.
      */
-    SerialKinematics(raw_ptr<Frame> base, raw_ptr<Frame> end);
+    SerialKinematics(rptr<Frame> base, rptr<Frame> end);
 
     /**
      * @brief Destroys the kinematics.
@@ -66,7 +66,7 @@ class VN_ROBOTICS_CORE_API SerialKinematics : public KinematicsBase {
     /**
      * @brief Builds the chain model and picks the default IK solver.
      */
-    void init(raw_ptr<Frame> base, raw_ptr<Frame> end);
+    void init(rptr<Frame> base, rptr<Frame> end);
 
   private:
     std::vector<DofInfo> ik_dofs_;

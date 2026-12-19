@@ -39,7 +39,7 @@ std::uint32_t selectedLinkOf(vn::appfw::CommandExecutionContext* context,
 
 const vn::robotics::workcell::Joint* carrierJointOf(const vn::robotics::workcell::Device& device, std::uint32_t link)
 {
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
+    const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device.links();
     if (link >= links.size() || links[link] == nullptr) {
         return nullptr;
     }
@@ -54,7 +54,7 @@ std::optional<vn::String> linkNameOf(vn::appfw::CommandExecutionContext* context
         return *argument;
     }
     const std::uint32_t index = selectedLinkOf(context, device);
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
+    const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device.links();
     if (index >= links.size() || links[index] == nullptr) {
         return std::nullopt;
     }
@@ -68,7 +68,7 @@ void selectLink(vn::appfw::CommandExecutionContext* context, const vn::robotics:
     if (view == nullptr) {
         return;
     }
-    const std::vector<vn::raw_ptr<vn::robotics::workcell::Link>> links = device.links();
+    const std::vector<vn::rptr<vn::robotics::workcell::Link>> links = device.links();
     for (std::size_t index = 0; index < links.size(); ++index) {
         if (links[index] != nullptr && links[index]->name() == link_name) {
             view->selectLink(&device, static_cast<std::uint32_t>(index));

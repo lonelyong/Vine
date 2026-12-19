@@ -17,6 +17,7 @@
  *   answer the same colour.
  */
 
+#include <vine/Ptr.hpp>
 #include <vine/graphics/AttachmentPolicy.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/FrameDescription.hpp>
@@ -27,20 +28,19 @@
 #include <vine/graphics/Scene.hpp>
 
 #include <vine/Color.hpp>
-#include <vine/intrusive_ptr.hpp>
 
 #include <gtest/gtest.h>
 
 #include "PlanTestSupport.hpp"
 
 using namespace vn::graphics;
-using vn::intrusive_ptr;
+using vn::sptr;
 
 namespace
 {
 
 /// @brief A pass declaration of the ordinary kind (Scene) with the content and camera a describe() needs.
-PassDesc scenePass(const intrusive_ptr<Camera>& camera, const intrusive_ptr<Scene>& content, const intrusive_ptr<RenderTarget>& target)
+PassDesc scenePass(const sptr<Camera>& camera, const sptr<Scene>& content, const sptr<RenderTarget>& target)
 {
     PassDesc desc;
     desc.name    = u8"stated";
@@ -51,9 +51,9 @@ PassDesc scenePass(const intrusive_ptr<Camera>& camera, const intrusive_ptr<Scen
 }
 
 /// @brief A colour target with one colour attachment, which is what a clear needs to land on.
-intrusive_ptr<RenderTarget> colourTarget()
+sptr<RenderTarget> colourTarget()
 {
-    auto target = vn::make_intrusive<RenderTarget>();
+    auto target = vn::make_shared<RenderTarget>();
     target->setSize(64, 36);
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     return target;
@@ -120,14 +120,14 @@ TEST(AttachmentPolicyTest, TheNamedPoliciesSayExactlyTheirDimensions)
  */
 TEST(AttachmentPolicyTest, ASilentScenePassClearsAndOneThatDrawsOverDoesNot)
 {
-    auto engine = intrusive_ptr<RenderEngine>(new RenderEngine());
+    auto engine = vn::make_shared<RenderEngine>();
 
-    auto camera  = vn::make_intrusive<Camera>();
+    auto camera  = vn::make_shared<Camera>();
     auto content = vn::test::emptySceneForTest();
     auto target  = colourTarget();
 
     // ① silence: the kind's policy, which for a Scene pass is "clear both to the module's grey".
-    const auto silent = vn::test::applyPassForTest(*engine, scenePass(camera, content, target));
+    const auto silent = vn::test::applyPassForTest(engine, scenePass(camera, content, target));
     ASSERT_NE(silent, nullptr);
     EXPECT_TRUE(silent->isClearEnabled());
     EXPECT_TRUE(silent->shouldClearDepth());
@@ -146,7 +146,7 @@ TEST(AttachmentPolicyTest, ASilentScenePassClearsAndOneThatDrawsOverDoesNot)
     PassDesc stated = scenePass(camera, content, target);
     stated.name     = u8"stated";
     stated.attachments = AttachmentPolicy::drawOver();
-    const auto over = vn::test::applyPassForTest(*engine, stated);
+    const auto over = vn::test::applyPassForTest(engine, stated);
     ASSERT_NE(over, nullptr);
     EXPECT_FALSE(over->isClearEnabled());
     EXPECT_FALSE(over->shouldClearDepth());
@@ -155,7 +155,7 @@ TEST(AttachmentPolicyTest, ASilentScenePassClearsAndOneThatDrawsOverDoesNot)
     PassDesc colour_only_desc = scenePass(camera, content, target);
     colour_only_desc.name     = u8"colour_only";
     colour_only_desc.attachments = AttachmentPolicy::colorOnly(vn::Color(10, 20, 30, 255).toLinear());
-    const auto colour_only = vn::test::applyPassForTest(*engine, colour_only_desc);
+    const auto colour_only = vn::test::applyPassForTest(engine, colour_only_desc);
     ASSERT_NE(colour_only, nullptr);
     EXPECT_TRUE(colour_only->isClearEnabled());
     EXPECT_FALSE(colour_only->shouldClearDepth()) << "the depth flag is the policy's, not a consequence of the colour one";
@@ -173,8 +173,8 @@ TEST(AttachmentPolicyTest, ASilentScenePassClearsAndOneThatDrawsOverDoesNot)
  */
 TEST(AttachmentPolicyTest, AStatedPolicyReachesTheFrameValueUnchanged)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto camera  = vn::make_intrusive<Camera>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto camera  = vn::make_shared<Camera>();
     auto content = vn::test::emptySceneForTest();
     auto target  = colourTarget();
 
@@ -184,7 +184,7 @@ TEST(AttachmentPolicyTest, AStatedPolicyReachesTheFrameValueUnchanged)
     desc.attachments->color_ops    = { vn::graphics::AttachmentOps{ vn::graphics::LoadOp::Load, vn::graphics::StoreOp::DontCare } };
     desc.attachments->depth_op     = vn::graphics::AttachmentOps{ vn::graphics::LoadOp::DontCare, vn::graphics::StoreOp::Store };
 
-    const auto pass = vn::test::applyPassForTest(*engine, desc);
+    const auto pass = vn::test::applyPassForTest(engine, desc);
     ASSERT_NE(pass, nullptr);
 
     PassDraw described;
@@ -220,15 +220,15 @@ TEST(AttachmentPolicyTest, AStatedPolicyReachesTheFrameValueUnchanged)
  */
 TEST(AttachmentPolicyTest, ADrawOverPolicyIsCarriedAsNoPolicyAtAll)
 {
-    auto engine  = intrusive_ptr<RenderEngine>(new RenderEngine());
-    auto camera  = vn::make_intrusive<Camera>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto camera  = vn::make_shared<Camera>();
     auto content = vn::test::emptySceneForTest();
     auto target  = colourTarget();
 
     PassDesc desc    = scenePass(camera, content, target);
     desc.attachments = AttachmentPolicy::drawOver();
 
-    const auto pass = vn::test::applyPassForTest(*engine, desc);
+    const auto pass = vn::test::applyPassForTest(engine, desc);
     ASSERT_NE(pass, nullptr);
 
     PassDraw described;

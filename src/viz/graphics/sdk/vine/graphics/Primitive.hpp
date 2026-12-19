@@ -9,8 +9,8 @@
 #include <span>
 #include <utility>
 
+#include <vine/Ptr.hpp>
 #include <vine/Buffer.hpp>
-#include <vine/intrusive_ptr.hpp>
 #include <vine/math/Matrix4x4.hpp>
 
 // The two owning pointers are members of a VALUE type, so a caller that copies or destroys a Primitive needs
@@ -66,7 +66,7 @@ struct VN_GRAPHICS_API Primitive {
     /// Shading, or nullptr to use the geometry's default material (then the nearest StateNode's).
     MaterialValuesPtr material{};
     /// Program, or nullptr to use the geometry's default (then StateNode, then the pass).
-    intrusive_ptr<ShaderProgram> program{};
+    sptr<ShaderProgram> program{};
 
     /// The instance stream this draw reads: 16 scalars per instance, column-major. Empty = one plain draw.
     /// A BufferSlice holds the buffer, so copying a Primitive shares the stream rather than copying it.

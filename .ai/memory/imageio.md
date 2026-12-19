@@ -75,8 +75,8 @@ bool canRead(ImageFileFormat) noexcept;    // all four
 bool canWrite(ImageFileFormat) noexcept;   // PNG/BMP/TGA; not JPEG (lossy and needs a quality parameter)
 const std::set<vn::String>& supportedExtensions();   // generated from the table (png/jpg/jpeg/bmp/tga)
 
-vn::io::Result<intrusive_ptr<imaging::Image>> decodeImage(std::span<const std::byte>, imaging::PixelFormat);
-vn::io::Result<intrusive_ptr<imaging::Image>> loadImage(const std::filesystem::path&, imaging::PixelFormat);
+vn::io::Result<sptr<imaging::Image>> decodeImage(std::span<const std::byte>, imaging::PixelFormat);
+vn::io::Result<sptr<imaging::Image>> loadImage(const std::filesystem::path&, imaging::PixelFormat);
 vn::io::Result<std::vector<std::byte>>        encodeImage(const imaging::Image&, ImageFileFormat);
 vn::io::IoError                               saveImage(const std::filesystem::path&, const imaging::Image&, ImageFileFormat);
 ```

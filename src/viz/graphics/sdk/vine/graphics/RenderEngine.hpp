@@ -12,9 +12,7 @@
 
 #include <vine/Buffer.hpp>
 #include <vine/Object.hpp>
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/ptr.hpp>
+#include <vine/Ptr.hpp>
 
 #include "CameraSnapshot.hpp"
 #include "Capabilities.hpp"
@@ -222,16 +220,16 @@ enum class FrameThreading : std::uint8_t
  * - EVERY ENTRY THAT CAN RUN HOST CODE HOLDS THIS ENGINE (`graphics-threading.md` 2.21 / C26): a report reaches the
  *   host's sink, and a device call reports through this engine's own route, so both run host code with a verb on the
  *   stack. A host may release its LAST reference from that sink (an engine that is normally released last is still
- *   allowed to be released there), so each such verb takes `const auto keep = self();` as its first statement and the
- *   destruction lands when the verb returns - never underneath it, which was freed memory. `self()` answers an EMPTY
- *   reference for an engine nobody owns (one whose `useCount()` is zero), because the guard may not delete what it
- *   does not own; `RefCounted` requires scalar heap construction, so a stack-built engine is outside the contract.
- *   `frame()` and `prepare()` also give that reference to the job, so the engine half keeps it too. The VALUE GETTERS
- *   (`capabilities`, `device`, `frameReport`, `diagnosticCount`, ...) take none: they answer a stored value and run no
- *   host code. `teardown()` and `~RenderEngine` take none by necessity: the count is already zero there, and a
- *   reference would resurrect a dying object.
+ *   allowed to be released there), so each such verb takes `const sptr<RenderEngine>& self` - the caller's OWN
+ *   handle - and copies it into `const auto keep = self;` for its whole body: the destruction lands when the verb
+ *   returns - never underneath it, which was freed memory. The handle is a parameter because a `sptr` cannot be
+ *   minted from `this`; an entry with no handle to keep (a value getter) takes none. `frame()` and `prepare()` also
+ *   give that reference to the job, so the engine half keeps it too. The VALUE GETTERS (`capabilities`, `device`,
+ *   `frameReport`, `diagnosticCount`, ...) take none: they answer a stored value and run no host code. `teardown()`
+ *   and `~RenderEngine` take none by necessity: the last reference is already gone there, and a new one would
+ *   resurrect a dying object.
  */
-class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngine> {
+class VN_GRAPHICS_API RenderEngine : public Object {
     VN_OBJECT_META_DECL;
 
   public:
@@ -253,9 +251,10 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * - The handle carries a lease, so it may outlive the engine: `isValid()` then answers false and every call is
      *   a no-op.
      *
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return A handle over this engine's pass table.
      */
-    [[nodiscard]] PassRegistry passes() noexcept;
+    [[nodiscard]] PassRegistry passes(const sptr<RenderEngine>& self) noexcept;
 
     /** @brief Gets the named-output table (see OutputRegistry).
      *
@@ -263,9 +262,10 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * - The narrow contract for `publish` / `resolve` / `unpublish` and the compile's transients; the flat methods
      *   below are shorthands for this handle.
      *
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return A handle over this engine's outputs.
      */
-    [[nodiscard]] OutputRegistry outputs() noexcept;
+    [[nodiscard]] OutputRegistry outputs(const sptr<RenderEngine>& self) noexcept;
 
     /** @brief Gets the engine's one diagnostic route (see DiagnosticsHandle).
      *
@@ -273,16 +273,17 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * - The narrow contract for counting and reporting; a recipe holds this instead of the whole engine, and the
      *   compile-time episode rule is preserved because the handle forwards to the engine's own report path.
      *
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return A handle over this engine's diagnostic route.
      */
-    [[nodiscard]] DiagnosticsHandle diagnostics() noexcept;
+    [[nodiscard]] DiagnosticsHandle diagnostics(const sptr<RenderEngine>& self) noexcept;
 
   public:
     /** @brief Gets the bound device.
      *
      * @return The device, or nullptr when unset.
      */
-    raw_ptr<RenderBackend> device() const;
+    rptr<RenderBackend> device() const;
 
     /** @brief Sets the device used for drawing (see RenderDevice / RenderFrameExecutor).
      *
@@ -299,8 +300,9 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   sink and its single diagnosticCount() cover the device too.
      *
      * @param device Device used for drawing, or null to clear.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void setDevice(intrusive_ptr<RenderBackend> device);
+    void setDevice(sptr<RenderBackend> device, const sptr<RenderEngine>& self);
 
     /** @brief Installs the sink that receives diagnostics.
      *
@@ -462,8 +464,9 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   the frame's entries hold a reference (see `frame` / `prepare`): the last release always happens outside a
      *   frame, and the engine half's own release happens after its answer was published - the interval is free there
      *   by construction, not by luck.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void shutdown();
+    void shutdown(const sptr<RenderEngine>& self);
 
     /**
      * @brief States which publication of @p scene this engine draws from now on.
@@ -539,11 +542,12 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21): the compile runs host `describe` hooks, so a host
      *   that releases its last reference from one is honoured when the call returns - never underneath it.
      *
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return What the request did, with what it built (see PrepareReport); `outcome` is `NotReady` with `reason`
      *         (`NoDevice` / `NotInitialized` / `Reentrant` / `Concurrent`) when this engine cannot prepare anything
      *         right now.
      */
-    PrepareReport prepare();
+    PrepareReport prepare(const sptr<RenderEngine>& self);
 
     /** @brief Renders one frame (compile, then announce the compiled value, end, swap).
      *
@@ -571,12 +575,13 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   the end of its job on a frame thread), and the teardown it runs always finds the interval free. There is no
      *   state in which the engine is destroyed underneath a frame that is still using it.
      *
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return What the call did (see FrameCallOutcome): `status.ran()` when this engine has no frame thread and the frame
      *         was answered before returning, `status.submitted()` when it was handed to one; `NotReady` with
      *         `reason` (`NoDevice` / `NotInitialized` / `Reentrant` / `Concurrent`) when nothing was compiled or handed
      *         over.
      */
-    FrameCallOutcome frame();
+    FrameCallOutcome frame(const sptr<RenderEngine>& self);
 
     /** @brief Chooses where the engine half of each frame runs (see FrameThreading).
      *
@@ -598,10 +603,11 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   and only the publications, the surface's window half and the device are touched on the other side.
      *
      * @param mode Where to run the engine half.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return Which of the three answers this call got (see FrameThreadingOutcome): the mode is the one asked for, or
      *         a frame refused the switch and @ref status names the reason (`G4`).
      */
-    FrameThreadingOutcome setFrameThreading(FrameThreading mode);
+    FrameThreadingOutcome setFrameThreading(FrameThreading mode, const sptr<RenderEngine>& self);
 
     /** @brief Gets where the engine half of a frame runs (Inline until setFrameThreading says otherwise). */
     [[nodiscard]] FrameThreading frameThreading() const noexcept;
@@ -786,10 +792,10 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   (RenderArea::present), and this is how a host finds out whether that pass is still in the frame
      *   (see RenderArea::presentingPass).
      *
-     * @param pass Pass to look up (by pointer; null answers nothing).
+     * @param pass Pass to look up (an empty handle answers nothing).
      * @return The pass' order, or nullopt when no such pass is registered.
      */
-    std::optional<int> passOrder(raw_ptr<RenderPass> pass) const;
+    std::optional<int> passOrder(const sptr<RenderPass>& pass) const;
 
     /** @brief Gets what a frame of this engine consists of: the passes it runs, in order.
      *
@@ -840,9 +846,10 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   the interval is `detail::FramePump::recording`, not "is the frame thread busy".
      *
      * @param plan The shape to apply (see Plan).
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return What the call did (see PlanResult): applied, invalid (with every problem), or refused with a reason.
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const sptr<RenderEngine>& self);
 
     /**
      * @brief Applies @p plan as @p owner's rows: an upsert that leaves every other contributor's rows alone.
@@ -868,9 +875,10 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @param owner The contributor the rows belong to (an identity; null means the whole session, see above).
      * @param scope What to do with this owner's rows the plan does not name (see PlanScope; meaningless without an
      *              owner, where the whole-session form always replaces).
+     * @param self  The caller's own handle to this engine, kept alive for the call.
      * @return What the call did (see PlanResult): applied, invalid (with every problem), or refused with a reason.
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope = PlanScope::Merge);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, const sptr<RenderEngine>& self);
 
     /**
      * @brief Finds the registered pass whose name is @p name.
@@ -880,9 +888,9 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   it stated (the handle the old addPass family used to return).
      *
      * @param name Pass name (a plan's identity).
-     * @return The registered node, or null when no row carries that name.
+     * @return The registered node, or an empty handle when no row carries that name.
      */
-    [[nodiscard]] raw_ptr<RenderPass> pass(const String& name) const;
+    [[nodiscard]] sptr<RenderPass> pass(const String& name) const;
 
     /**
      * @brief Finds the pass @p owner stated under @p name.
@@ -894,9 +902,9 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *
      * @param name  Pass name.
      * @param owner The scope that stated it (null: any row, as pass(name)).
-     * @return The node, or null.
+     * @return The node, or an empty handle.
      */
-    [[nodiscard]] raw_ptr<RenderPass> passFor(const String& name, const void* owner) const;
+    [[nodiscard]] sptr<RenderPass> passFor(const String& name, const void* owner) const;
 
     /** @brief Answers the session shape this engine runs, as a value (the inverse of applyPlan).
      *
@@ -975,7 +983,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @return The target, or null when nothing declares that identity (including every call before the
      *         first compiled frame - a transient is the compile's product, not the build's).
      */
-    [[nodiscard]] raw_ptr<RenderTarget> transientTarget(const String& identity) const;
+    [[nodiscard]] rptr<RenderTarget> transientTarget(const String& identity) const;
 
     /** @brief Sets the DEFAULT program for content: what a drawable naming none of its own gets.
      *
@@ -994,14 +1002,15 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   the host did not name.
      *
      * @param program Program to use, or null for none.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void setDefaultContentProgram(intrusive_ptr<const ShaderProgram> program);
+    void setDefaultContentProgram(sptr<const ShaderProgram> program, const sptr<RenderEngine>& self);
 
     /** @brief Gets the default content program.
      *
      * @return The program, or null when content without its own program is declined.
      */
-    intrusive_ptr<const ShaderProgram> defaultContentProgram() const;
+    sptr<const ShaderProgram> defaultContentProgram() const;
 
     /** @brief Releases the device's GPU residency of a content object the host still owns.
      *
@@ -1023,7 +1032,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @return true when the object was recognized and the release was accepted; false when it is not content,
      *         no device is bound, or the backend cannot park the release safely.
      */
-    bool releaseContent(raw_ptr<const Object> content);
+    bool releaseContent(rptr<const Object> content);
 
     /** @brief Releases the GPU residency of the streams a geometry reads from @p buffer (see RenderDevice).
      *
@@ -1059,19 +1068,20 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   declaration is what a compile walks, so the two doors onto it answer the same rule instead of one of them
      *   being the unstated exception (review 19 `Z2`); the same call is accepted between frames.
      *
-     * @param pass    Pass in the engine's table (by pointer).
+     * @param pass    Pass in the engine's table (an empty handle answers NotRegistered).
      * @param content New content scene; null clears the binding (a base scene pass then draws nothing).
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return Which of the three answers this call got (see ContentBindOutcome): the declaration now states
      *         @p content, no such pass is registered, or a frame refused the change.
      */
-    [[nodiscard]] ContentBindOutcome bindPassContent(raw_ptr<RenderPass> pass, intrusive_ptr<Scene> content);
+    [[nodiscard]] ContentBindOutcome bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, const sptr<RenderEngine>& self);
 
     /** @brief Gets the content scene a registered pass renders.
      *
-     * @param pass Pass in the engine's table (by pointer).
+     * @param pass Pass in the engine's table (an empty handle answers nullptr).
      * @return The bound content, or nullptr when the pass has none or is not registered.
      */
-    raw_ptr<Scene> contentOf(raw_ptr<RenderPass> pass) const;
+    rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
 
     /** @brief Binds a render target to a named output slot (a standing host binding).
      *
@@ -1092,8 +1102,9 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *
      * @param name   Slot name consumers resolve against.
      * @param target Target to bind (a reference is kept; null is reported).
+     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void publish(const String& name, intrusive_ptr<RenderTarget> target);
+    void publish(const String& name, sptr<RenderTarget> target, const sptr<RenderEngine>& self);
 
     /** @brief Looks up a published render target by slot name.
      *
@@ -1107,7 +1118,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @param name Slot name to look up.
      * @return The published target, or nullptr when nothing is published under @p name.
      */
-    raw_ptr<RenderTarget> resolve(const String& name) const;
+    rptr<RenderTarget> resolve(const String& name) const;
 
     /** @brief Removes an output slot (a host binding and this frame's publication alike).
      *
@@ -1133,9 +1144,10 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * - The area outlives its host handle and never outlives the engine: an area a host kept after dropping the
      *   control that owned the engine dies with the engine, so no path here can reach freed memory.
      *
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return The area this engine now drives, or nullptr when it already drives one (reported once).
      */
-    [[nodiscard]] intrusive_ptr<RenderArea> createArea();
+    [[nodiscard]] sptr<RenderArea> createArea(const sptr<RenderEngine>& self);
 
   private:
     friend class RenderArea; // its one area: announces its size, and asks whether it is the one
@@ -1150,7 +1162,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @param area Area to check (null answers false).
      * @return true when @p area is this engine's own.
      */
-    [[nodiscard]] bool drivesArea(raw_ptr<const RenderArea> area) const noexcept;
+    [[nodiscard]] bool drivesArea(rptr<const RenderArea> area) const noexcept;
 
     /** @brief Records the area's size for the frame and replays it to the target once a session can honour it.
      *
@@ -1163,7 +1175,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @param width  Area width in pixels (> 0; the caller refuses the rest).
      * @param height Area height in pixels (> 0).
      */
-    void announceAreaSize(raw_ptr<const RenderArea> from, int width, int height);
+    void announceAreaSize(rptr<const RenderArea> from, int width, int height);
 
     /** @brief Compiles this frame's declarations into the table the frame runs from (see FrameTable).
      *
@@ -1202,26 +1214,6 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @param frame The frame value to answer (borrowed; it outlives the call because it is one of this engine's slots).
      */
     void runEngineHalf(detail::EngineFrame& frame);
-
-    /** @brief A reference to keep this engine alive for the duration of a HOST-FACING ENTRY (empty for an unowned one).
-     *
-     * @details
-     * - THE RULE THIS SPELLS (`graphics-threading.md` 2.21 / C26): every entry that can run host code holds the engine
-     *   for its whole body, so a sink that releases the host's LAST reference destroys it when the verb returns instead
-     *   of underneath the member writes that follow the report.
-     * - MANAGED ENGINES ONLY (`G10`): `RenderEngine` is `RefCounted`, so `intrusive_ptr(this)` on an engine NOBODY owns -
-     *   one whose `useCount()` is zero, e.g. a heap engine not yet adopted by an `intrusive_ptr` - takes the count from
-     *   0 to 1 and, at the end of the entry, deletes an object it does not own. An unowned engine cannot be released by
-     *   a sink either, so this answers an EMPTY reference there and the guard costs nothing: the entry is already the
-     *   only thing using the engine. (`RefCounted` requires scalar heap construction: a stack-built engine has no
-     *   monitor header and is outside the contract.)
-     * - `const` because half of these entries are not: the count is mutable state and the release path destroys
-     *   through a `const Derived*`. NEVER in `teardown()` or `~RenderEngine`: the count is zero there
-     *   by construction, so a reference would resurrect a dying object and free it twice.
-     *
-     * @return An owning reference while an owner exists, otherwise an empty one (borrowed for the caller's scope).
-     */
-    [[nodiscard]] intrusive_ptr<RenderEngine> self() const;
 
     /** @brief Releases what a driving session holds: the frame in flight, the thread, the transients and the surface.
      *
@@ -1302,8 +1294,9 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      *   memory exhaustion that destructor terminates - the cost of never dropping a take-back (review 19 `Z22`).
      *
      * @param owner Owner whose passes are taken back (null is a no-op: unowned passes belong to whoever added them).
+     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void removePassesOwnedBy(const void* owner);
+    void removePassesOwnedBy(const void* owner, const sptr<RenderEngine>& self);
 
     /** @brief Returns the first enabled pass that needs a target this backend cannot draw into.
      *
@@ -1314,9 +1307,9 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
      * @return The first enabled pass with a non-null render target, or null when the backend supports
      *         targets or no pass asks for one.
      */
-    [[nodiscard]] raw_ptr<const RenderPass> passNeedingAnUnsupportedTarget() const;
+    [[nodiscard]] rptr<const RenderPass> passNeedingAnUnsupportedTarget() const;
 
-    intrusive_ptr<RenderBackend> device_;
+    sptr<RenderBackend> device_;
     // THIS ENGINE'S FRAME DRIVER: borrowed from the device (RenderDevice::createFrameDriver) and returned to it
     // (RenderDevice::releaseFrameDriver) when the device is replaced or this engine dies. The device owns it, so a NULL
     // SESSION means the device could not hand one out - frames then answer NotInitialized rather than guess a driver.
@@ -1327,7 +1320,7 @@ class VN_GRAPHICS_API RenderEngine : public Object, public RefCounted<RenderEngi
     Diagnostics diagnostics_;
     // The shading a drawable that names no program gets. A named program, not an enum: set once in
     // the constructor to forwardProgram(), replaced by setDefaultContentProgram(), and null means "decline".
-    intrusive_ptr<const ShaderProgram> default_content_program_;
+    sptr<const ShaderProgram> default_content_program_;
     // The shape the frame is laid out on, as the host announced it (see areaWidth / RenderArea::resize) lives with the
     // surface ledger (see detail::SurfaceLedger): the engine holds neither the size nor the area, only the handle that
     // composes them.

@@ -639,7 +639,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `SimplifyOptions` | `ratio` in (0, 1] | a target the grid approximates |
 | `NormalsOptions` | `smooth` | smooth keeps the vertex set; flat rebuilds as a soup |
 | `ConvertOptions` | input, output, format (`Unknown` = from extension), `text`, optional `simplify` and `normals` | the batch entry; steps run simplify then normals |
-| `loadModel` | path (+ a `ProgressRange`) -> `Result<intrusive_ptr<Model>>`, scaling disabled; the range is forwarded to the loader, which reports byte-level progress and cancellation | one loader; a stopped read answers `IoError::Cancelled` |
+| `loadModel` | path (+ a `ProgressRange`) -> `Result<sptr<Model>>`, scaling disabled; the range is forwarded to the loader, which reports byte-level progress and cancellation | one loader; a stopped read answers `IoError::Cancelled` |
 | `exportModel` | `Model` + path + format + text -> `IoError` | the serialization |
 | `ModelBounds` | `minimum`, `maximum`, `empty`, `size()` | the world-space extent of what the model draws |
 | `modelBounds` | `Model` -> `ModelBounds` | walks the node transforms; read-only, cyclic references cut |

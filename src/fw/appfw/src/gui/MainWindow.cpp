@@ -150,22 +150,22 @@ MainWindow* MainWindow::current()
     return s_current_main_window;
 }
 
-raw_ptr<RibbonBar> MainWindow::ribbonBar() const
+rptr<RibbonBar> MainWindow::ribbonBar() const
 {
     return dptr()->ribbon_bar.get();
 }
 
-raw_ptr<StatusBar> MainWindow::statusBar() const
+rptr<StatusBar> MainWindow::statusBar() const
 {
     return dptr()->status_bar.get();
 }
 
-raw_ptr<DockPanelManager> MainWindow::dockPanelManager() const
+rptr<DockPanelManager> MainWindow::dockPanelManager() const
 {
     return dptr()->dock_panel_mgr.get();
 }
 
-raw_ptr<CentralDocumentHost> MainWindow::centralDocumentHost() const
+rptr<CentralDocumentHost> MainWindow::centralDocumentHost() const
 {
     return dptr()->central_host;
 }

@@ -51,7 +51,7 @@ namespace
 {
 
 using vn::Colorf;
-using vn::intrusive_ptr;
+using vn::sptr;
 using vn::String;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
@@ -82,7 +82,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief The clip-space triangle every case draws (see ContentDrawTest: z = 0.5 is in front of the reverse-Z far).
  */
-[[nodiscard]] intrusive_ptr<Geometry> makeTriangle()
+[[nodiscard]] sptr<Geometry> makeTriangle()
 {
     std::vector<float> positions{
         -0.75F, -0.75F, 0.5F,
@@ -91,12 +91,12 @@ constexpr int kTargetSize = 32;
     };
     std::vector<std::uint32_t> indices{ 0U, 1U, 2U };
 
-    auto geometry = intrusive_ptr<Geometry>(new Geometry());
-    geometry->setPositions(intrusive_ptr<const vn::Buffer<float>>(new vn::Buffer<float>(std::move(positions))));
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
 
     Primitive primitive;
     primitive.topology = Topology::Triangles;
-    primitive.indices  = Primitive::IndexSpan::whole(intrusive_ptr<const vn::Buffer<std::uint32_t>>(new vn::Buffer<std::uint32_t>(std::move(indices))));
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
     geometry->bumpRevision();
@@ -106,9 +106,9 @@ constexpr int kTargetSize = 32;
 /**
  * @brief A 32x32 RGBA8 + D24 target (the pass' depth policy tests, so the target carries depth).
  */
-[[nodiscard]] intrusive_ptr<RenderTarget> makeTarget(const char8_t* name)
+[[nodiscard]] sptr<RenderTarget> makeTarget(const char8_t* name)
 {
-    auto target = intrusive_ptr<RenderTarget>(new RenderTarget());
+    auto target = vn::make_shared<RenderTarget>();
     target->setName(String(name));
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
     target->attachDepth(RenderTarget::DepthFormat::D24);
@@ -132,7 +132,7 @@ constexpr int kTargetSize = 32;
 /**
  * @brief A program that ignores every block and writes @p colour: the only difference between the two drivers.
  */
-[[nodiscard]] intrusive_ptr<ShaderProgram> solidProgram(const char8_t* name, const char8_t* fragment_body)
+[[nodiscard]] sptr<ShaderProgram> solidProgram(const char8_t* name, const char8_t* fragment_body)
 {
     constexpr const char8_t* kVertex = u8R"(
 #version 450
@@ -143,14 +143,14 @@ void main()
 }
 )";
 
-    auto program = intrusive_ptr<ShaderProgram>(new ShaderProgram());
+    auto program = vn::make_shared<ShaderProgram>();
     program->setName(String(name));
     program->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertex), String(u8"main") });
     program->addStage(ShaderStage{ ShaderStageType::Fragment, String(fragment_body), String(u8"main") });
     return program;
 }
 
-[[nodiscard]] intrusive_ptr<ShaderProgram> redProgram()
+[[nodiscard]] sptr<ShaderProgram> redProgram()
 {
     return solidProgram(u8"solid_red", u8R"(
 #version 450
@@ -162,7 +162,7 @@ void main()
 )");
 }
 
-[[nodiscard]] intrusive_ptr<ShaderProgram> greenProgram()
+[[nodiscard]] sptr<ShaderProgram> greenProgram()
 {
     return solidProgram(u8"solid_green", u8R"(
 #version 450
@@ -177,7 +177,7 @@ void main()
 /**
  * @brief One scene draw with one command that names NO program: the driver's default is what shades it.
  */
-[[nodiscard]] DrawPacket programlessDraw(const intrusive_ptr<Geometry>& geometry)
+[[nodiscard]] DrawPacket programlessDraw(const sptr<Geometry>& geometry)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
     commands->push_back(DrawItem(geometry, nullptr, vn::math::Mat4d{}));
@@ -192,7 +192,7 @@ void main()
 /**
  * @brief One scene draw whose command names @p material (and no program: the driver's default shades it).
  */
-[[nodiscard]] DrawPacket materialDraw(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<Material>& material)
+[[nodiscard]] DrawPacket materialDraw(const sptr<Geometry>& geometry, const sptr<Material>& material)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -210,19 +210,19 @@ void main()
 /**
  * @brief A material with a complete 1x1 base-colour texture: its first frame records an upload, which is the point.
  */
-[[nodiscard]] intrusive_ptr<Material> texturedMaterial(const char8_t* name)
+[[nodiscard]] sptr<Material> texturedMaterial(const char8_t* name)
 {
-    auto material = intrusive_ptr<Material>(new Material());
+    auto material = vn::make_shared<Material>();
     material->setName(String(name));
 
-    auto image = intrusive_ptr<vn::imaging::Image>(new vn::imaging::Image(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     const std::span<std::byte> texel = image->mipData(0);
     texel[0] = std::byte{ 255U };
     texel[1] = std::byte{ 0U };
     texel[2] = std::byte{ 0U };
     texel[3] = std::byte{ 255U };
 
-    auto texture = intrusive_ptr<Texture2D>(new Texture2D(1, 1, vn::imaging::PixelFormat::Rgba8Srgb));
+    auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
     texture->setImage(image);
     material->setTexture(TextureSlot::BaseColor, texture);
     return material;
@@ -274,7 +274,7 @@ void main()
 /**
  * @brief One scene draw that NAMES its program (so the frame records it without a default program).
  */
-[[nodiscard]] DrawPacket programDraw(const intrusive_ptr<Geometry>& geometry, const intrusive_ptr<ShaderProgram>& program)
+[[nodiscard]] DrawPacket programDraw(const sptr<Geometry>& geometry, const sptr<ShaderProgram>& program)
 {
     auto commands = std::make_shared<std::vector<DrawItem>>();
     DrawItem command(geometry, nullptr, vn::math::Mat4d{});
@@ -358,12 +358,12 @@ TEST(VkMultiSessionTest, TwoDriversShadeWithTheirOwnDefaultProgram)
     device->setDefaultContentProgram(redProgram());
     second->setDefaultContentProgram(greenProgram());
 
-    const intrusive_ptr<Geometry> geometry = makeTriangle();
+    const sptr<Geometry> geometry = makeTriangle();
     {
         // The device's own driver, through the device (the shape a direct caller uses).
-        const intrusive_ptr<RenderTarget> target = makeTarget(u8"multi_first");
+        const sptr<RenderTarget> target = makeTarget(u8"multi_first");
         (void)backend->executeFrame(drawingFrame(target.get(), programlessDraw(geometry)), nullptr);
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         ASSERT_TRUE(read.ok());
         const std::array<int, 4> centre = centreOf(read.values);
         EXPECT_GE(centre[0], 254) << "the first driver's red program did not shade its frame";
@@ -373,9 +373,9 @@ TEST(VkMultiSessionTest, TwoDriversShadeWithTheirOwnDefaultProgram)
 
     {
         // The second driver, driven directly: its own default program, its own frame.
-        const intrusive_ptr<RenderTarget> target = makeTarget(u8"multi_second");
+        const sptr<RenderTarget> target = makeTarget(u8"multi_second");
         (void)second->executeFrame(drawingFrame(target.get(), programlessDraw(geometry)), nullptr);
-        const ColorReadback read = backend->readColorImage(target.get(), 0);
+        const ColorReadback read = backend->readColorImage(target, 0);
         ASSERT_TRUE(read.ok());
         const std::array<int, 4> centre = centreOf(read.values);
         EXPECT_GE(centre[1], 254) << "the second driver's green program did not shade its frame";
@@ -402,14 +402,14 @@ TEST(VkMultiSessionTest, TwoDriversOnTwoThreadsEachKeepTheirOwnPicture)
     device->setDefaultContentProgram(redProgram());
     second->setDefaultContentProgram(greenProgram());
 
-    const intrusive_ptr<Geometry>     geometry = makeTriangle();
-    const intrusive_ptr<RenderTarget> red_target   = makeTarget(u8"thread_red");
-    const intrusive_ptr<RenderTarget> green_target = makeTarget(u8"thread_green");
+    const sptr<Geometry>     geometry = makeTriangle();
+    const sptr<RenderTarget> red_target   = makeTarget(u8"thread_red");
+    const sptr<RenderTarget> green_target = makeTarget(u8"thread_green");
 
     // EACH DRIVER'S OWN TEXTURE: its first frame records a copy and its staging belongs to that driver's batch
     // (ContentImages::BatchId), so the frame that finishes first must not free the other's staging (S6c-2).
-    const intrusive_ptr<Material> red_material   = texturedMaterial(u8"thread_red_texture");
-    const intrusive_ptr<Material> green_material = texturedMaterial(u8"thread_green_texture");
+    const sptr<Material> red_material   = texturedMaterial(u8"thread_red_texture");
+    const sptr<Material> green_material = texturedMaterial(u8"thread_green_texture");
 
     constexpr int kFrames = 6;
     std::thread   red_driver([&backend, &geometry, &red_target, &red_material]() {
@@ -425,8 +425,8 @@ TEST(VkMultiSessionTest, TwoDriversOnTwoThreadsEachKeepTheirOwnPicture)
     red_driver.join();
     green_driver.join();
 
-    const ColorReadback red_read   = backend->readColorImage(red_target.get(), 0);
-    const ColorReadback green_read = backend->readColorImage(green_target.get(), 0);
+    const ColorReadback red_read   = backend->readColorImage(red_target, 0);
+    const ColorReadback green_read = backend->readColorImage(green_target, 0);
     ASSERT_TRUE(red_read.ok());
     ASSERT_TRUE(green_read.ok());
     const std::array<int, 4> red   = centreOf(red_read.values);
@@ -457,11 +457,11 @@ TEST(VkMultiSessionTest, ADriverBorrowedBeforeInitializeComesUpWithTheDevice)
     }
     early->setDefaultContentProgram(greenProgram());
 
-    const intrusive_ptr<Geometry>     geometry = makeTriangle();
-    const intrusive_ptr<RenderTarget> target   = makeTarget(u8"early_driver");
+    const sptr<Geometry>     geometry = makeTriangle();
+    const sptr<RenderTarget> target   = makeTarget(u8"early_driver");
     (void)early->executeFrame(drawingFrame(target.get(), programlessDraw(geometry)), nullptr);
 
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = centreOf(read.values);
     EXPECT_GE(centre[1], 254) << "the driver borrowed before initialize() never came up";
@@ -491,9 +491,9 @@ TEST(VkMultiSessionTest, ReleasingTheDevicesOwnDriverIsANoOpAndAnotherDriverCanB
     RenderFrameExecutor* const again = device->createFrameDriver();
     ASSERT_NE(again, nullptr);
     again->setDefaultContentProgram(greenProgram());
-    const intrusive_ptr<RenderTarget> target = makeTarget(u8"after_release");
+    const sptr<RenderTarget> target = makeTarget(u8"after_release");
     (void)again->executeFrame(drawingFrame(target.get(), programlessDraw(makeTriangle())), nullptr);
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_GE(centreOf(read.values)[1], 254) << "a driver borrowed after a release never came up";
     device->releaseFrameDriver(*again);
@@ -519,9 +519,9 @@ TEST(VkMultiSessionTest, AHostVerbWaitsForTheOtherDriversFrameInsteadOfRacingIt)
     device->setDefaultContentProgram(redProgram());
     second->setDefaultContentProgram(greenProgram());
 
-    const intrusive_ptr<Geometry>     geometry = makeTriangle();
-    const intrusive_ptr<RenderTarget> own_target  = makeTarget(u8"verbs_own");
-    const intrusive_ptr<RenderTarget> busy_target = makeTarget(u8"verbs_busy");
+    const sptr<Geometry>     geometry = makeTriangle();
+    const sptr<RenderTarget> own_target  = makeTarget(u8"verbs_own");
+    const sptr<RenderTarget> busy_target = makeTarget(u8"verbs_busy");
 
     // The own driver builds its target once (the readback below needs something to read).
     (void)backend->executeFrame(drawingFrame(own_target.get(), programlessDraw(geometry)), nullptr);
@@ -537,7 +537,7 @@ TEST(VkMultiSessionTest, AHostVerbWaitsForTheOtherDriversFrameInsteadOfRacingIt)
     // THE HOST VERBS, from this thread, while that frame body runs: none may fail or crash.
     int releases = 0;
     for (int attempt = 0; attempt < 10; ++attempt) {
-        const ColorReadback read = backend->readColorImage(own_target.get(), 0);
+        const ColorReadback read = backend->readColorImage(own_target, 0);
         EXPECT_TRUE(read.ok()) << "a readback raced the frame in flight (it should have waited)";
         EXPECT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize) * kTargetSize * 4U);
         releases += device->releaseContent(geometry.get()) ? 1 : 0;
@@ -548,7 +548,7 @@ TEST(VkMultiSessionTest, AHostVerbWaitsForTheOtherDriversFrameInsteadOfRacingIt)
 
     // The busy driver still draws after the releases (its next frame re-uploads what was let go).
     (void)second->executeFrame(drawingFrame(busy_target.get(), programlessDraw(geometry)), nullptr);
-    const ColorReadback read = backend->readColorImage(busy_target.get(), 0);
+    const ColorReadback read = backend->readColorImage(busy_target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_GE(centreOf(read.values)[1], 254) << "a release during the other driver's frame broke its next picture";
 
@@ -571,9 +571,9 @@ TEST(VkMultiSessionTest, TheDefaultProgramMayChangeWhileAnotherDriverFrames)
     device->setDefaultContentProgram(redProgram());
     second->setDefaultContentProgram(greenProgram());
 
-    const intrusive_ptr<Geometry>     geometry = makeTriangle();
-    const intrusive_ptr<RenderTarget> own_target  = makeTarget(u8"switch_own");
-    const intrusive_ptr<RenderTarget> busy_target = makeTarget(u8"switch_busy");
+    const sptr<Geometry>     geometry = makeTriangle();
+    const sptr<RenderTarget> own_target  = makeTarget(u8"switch_own");
+    const sptr<RenderTarget> busy_target = makeTarget(u8"switch_busy");
 
     constexpr int kFrames = 20;
     std::thread   driver([second, &geometry, &busy_target]() {
@@ -588,7 +588,7 @@ TEST(VkMultiSessionTest, TheDefaultProgramMayChangeWhileAnotherDriverFrames)
     driver.join();
 
     (void)backend->executeFrame(drawingFrame(own_target.get(), programlessDraw(geometry)), nullptr);
-    const ColorReadback read = backend->readColorImage(own_target.get(), 0);
+    const ColorReadback read = backend->readColorImage(own_target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_GE(centreOf(read.values)[1], 254) << "the live program switch was lost while the other driver framed";
 
@@ -617,9 +617,9 @@ TEST(VkMultiSessionTest, AFrameBodyDoesNotWaitForAnotherDriversFrame)
     // program-less draw is a refusal - and a refusal is what reaches the sink.
     second->setDefaultContentProgram(greenProgram());
 
-    const intrusive_ptr<Geometry>     geometry      = makeTriangle();
-    const intrusive_ptr<RenderTarget> warm_target   = makeTarget(u8"overlap_warm");
-    const intrusive_ptr<RenderTarget> blocked_target = makeTarget(u8"overlap_blocked");
+    const sptr<Geometry>     geometry      = makeTriangle();
+    const sptr<RenderTarget> warm_target   = makeTarget(u8"overlap_warm");
+    const sptr<RenderTarget> blocked_target = makeTarget(u8"overlap_blocked");
 
     // Warm the second driver: its frame then finds its target, its streams and its pipeline, so it allocates nothing
     // and takes no lock the blocked frame holds.
@@ -672,7 +672,7 @@ TEST(VkMultiSessionTest, AFrameBodyDoesNotWaitForAnotherDriversFrame)
     EXPECT_TRUE(second_finished_inside.load()) << "the second driver's frame could only run after the first one ended";
 
     // AND THE SECOND DRIVER'S PICTURE IS STILL ITS OWN after that overlap.
-    const ColorReadback read = backend->readColorImage(warm_target.get(), 0);
+    const ColorReadback read = backend->readColorImage(warm_target, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = centreOf(read.values);
     EXPECT_GE(centre[1], 254) << "the overlapped frame did not draw its program's green";
@@ -698,10 +698,10 @@ TEST(VkMultiSessionTest, AReleaseDoesNotWaitForTheFrameInFlightAndDoesNotDestroy
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<ShaderProgram> program  = redProgram();
-    const intrusive_ptr<RenderTarget>  blocked_target = makeTarget(u8"release_blocked");
-    const intrusive_ptr<RenderTarget>  spare_target   = makeTarget(u8"release_spare");
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<ShaderProgram> program  = redProgram();
+    const sptr<RenderTarget>  blocked_target = makeTarget(u8"release_blocked");
+    const sptr<RenderTarget>  spare_target   = makeTarget(u8"release_spare");
 
     // Build the spare target so there is a built target to release (a release of something never built answers "already
     // true" and would prove nothing).
@@ -764,7 +764,7 @@ TEST(VkMultiSessionTest, AReleaseDoesNotWaitForTheFrameInFlightAndDoesNotDestroy
 
     // THE FRAME DREW WITH WHAT IT HAD RESOLVED: the release parked the program and the geometry, it did not pull them
     // out from under the command buffer that names them.
-    const ColorReadback read = backend->readColorImage(blocked_target.get(), 0);
+    const ColorReadback read = backend->readColorImage(blocked_target, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = centreOf(read.values);
     EXPECT_GE(centre[0], 254) << "the frame lost the content a release announced while it was in flight";
@@ -779,7 +779,7 @@ TEST(VkMultiSessionTest, AReleaseDoesNotWaitForTheFrameInFlightAndDoesNotDestroy
     EXPECT_GE(device->retirementNumbers().pending, 1U) << "the released objects were destroyed while the frame was in flight";
 
     // THE SPARE TARGET IS GONE (the release answered as if it were never built), and the device still frames.
-    const ColorReadback spare_read = backend->readColorImage(spare_target.get(), 0);
+    const ColorReadback spare_read = backend->readColorImage(spare_target, 0);
     EXPECT_FALSE(spare_read.ok()) << "the released target was still readable";
     EXPECT_EQ(device->retirementNumbers().device_waits, waits) << "a refused readback never stops the device";
 
@@ -805,9 +805,9 @@ TEST(VkMultiSessionTest, EachDriversTargetReadsBackItsOwnLastCompletedFrame)
     device->setDefaultContentProgram(redProgram());
     second->setDefaultContentProgram(greenProgram());
 
-    const intrusive_ptr<Geometry>     geometry    = makeTriangle();
-    const intrusive_ptr<RenderTarget> own_target  = makeTarget(u8"readback_own");
-    const intrusive_ptr<RenderTarget> busy_target = makeTarget(u8"readback_other");
+    const sptr<Geometry>     geometry    = makeTriangle();
+    const sptr<RenderTarget> own_target  = makeTarget(u8"readback_own");
+    const sptr<RenderTarget> busy_target = makeTarget(u8"readback_other");
 
     const std::size_t waits_before = device->retirementNumbers().device_waits;
 
@@ -820,14 +820,14 @@ TEST(VkMultiSessionTest, EachDriversTargetReadsBackItsOwnLastCompletedFrame)
         ASSERT_EQ(first, PresentOutcome::Skipped);
         ASSERT_EQ(next, PresentOutcome::Skipped);
 
-        const ColorReadback own_read = backend->readColorImage(own_target.get(), 0);
+        const ColorReadback own_read = backend->readColorImage(own_target, 0);
         ASSERT_TRUE(own_read.ok()) << "round " << round;
         const std::array<int, 4> own = centreOf(own_read.values);
         EXPECT_GE(own[0], 254) << "round " << round << ": the own target lost its red";
         EXPECT_LE(own[1], 1);
         EXPECT_LE(own[2], 1);
 
-        const ColorReadback other_read = backend->readColorImage(busy_target.get(), 0);
+        const ColorReadback other_read = backend->readColorImage(busy_target, 0);
         ASSERT_TRUE(other_read.ok()) << "round " << round;
         const std::array<int, 4> other = centreOf(other_read.values);
         EXPECT_GE(other[1], 254) << "round " << round << ": a readback answered another target's frame";
@@ -854,9 +854,9 @@ TEST(VkMultiSessionTest, AReadbackFromInsideAFrameIsRefusedInsteadOfWaitingForIt
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<ShaderProgram> program  = redProgram();
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(u8"inside_read");
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<ShaderProgram> program  = redProgram();
+    const sptr<RenderTarget>  target   = makeTarget(u8"inside_read");
 
     std::atomic<bool>            asked{ false };
     std::atomic<bool>            refused{ false };
@@ -870,7 +870,7 @@ TEST(VkMultiSessionTest, AReadbackFromInsideAFrameIsRefusedInsteadOfWaitingForIt
         if (asked.exchange(true)) {
             return; // only the first refusal asks
         }
-        const vn::graphics::ColorReadback read = backend->readColorImage(target.get(), 0);
+        const vn::graphics::ColorReadback read = backend->readColorImage(target, 0);
         reason                                 = read.status;
         refused.store(!read.ok());
         handed = read.values.size();
@@ -905,9 +905,9 @@ TEST(VkMultiSessionTest, AReadbackWaitsForTheFrameInFlightAndCountsTheWait)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<ShaderProgram> program  = redProgram();
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(u8"waiting_read");
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<ShaderProgram> program  = redProgram();
+    const sptr<RenderTarget>  target   = makeTarget(u8"waiting_read");
 
     // THE TARGET IS BUILT AND PAINTED RED BEFORE THE HELD FRAME, so the pixels below say the held frame ran.
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr), PresentOutcome::Skipped);
@@ -945,7 +945,7 @@ TEST(VkMultiSessionTest, AReadbackWaitsForTheFrameInFlightAndCountsTheWait)
 
     std::promise<ColorReadback> read_done;
     std::future<ColorReadback>  read_future = read_done.get_future();
-    std::thread                 reader([&]() { read_done.set_value(backend->readColorImage(target.get(), 0)); });
+    std::thread                 reader([&]() { read_done.set_value(backend->readColorImage(target, 0)); });
 
     // THE READBACK MUST STILL BE WAITING: a verb that returned while the frame is inside its body did not wait.
     const std::future_status status = read_future.wait_for(std::chrono::milliseconds(150));
@@ -991,7 +991,7 @@ TEST(VkMultiSessionTest, AReadbackRacingARebuiltTargetAnswersAValueItCanStandBeh
     RenderFrameExecutor* const second = device->createFrameDriver();
     ASSERT_NE(second, nullptr);
 
-    const intrusive_ptr<RenderTarget> target = makeTarget(u8"readback_rebuilt");
+    const sptr<RenderTarget> target = makeTarget(u8"readback_rebuilt");
     const Colorf                      colour(0.25F, 0.5F, 0.75F, 1.0F);
 
     constexpr int     kFrames = 12;
@@ -1012,7 +1012,7 @@ TEST(VkMultiSessionTest, AReadbackRacingARebuiltTargetAnswersAValueItCanStandBeh
     std::size_t       reads       = 0;
     std::size_t       successes   = 0;
     while (!done.load(std::memory_order_acquire)) {
-        const vn::graphics::ColorReadback read = backend->readColorImage(target.get(), 0);
+        const vn::graphics::ColorReadback read = backend->readColorImage(target, 0);
         ++reads;
         // "Not ready yet" is always a legal answer (a frame may have rebuilt the target a moment ago); every other
         // failure would be a claim about a target that exists, so none may appear here.
@@ -1058,7 +1058,7 @@ TEST(VkMultiSessionTest, AReleaseCannotTakeAwayTheRecordAPassHasJustResolved)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<RenderTarget>                    target = makeTarget(u8"ensure_answers_the_record");
+    const sptr<RenderTarget>                    target = makeTarget(u8"ensure_answers_the_record");
     const std::shared_ptr<vn::backend_vk::TargetObjects> built  = device->targetTable().ensure(*target);
     ASSERT_NE(built, nullptr) << "the table did not build the target";
     EXPECT_TRUE(built->built()) << "a build that answered a record left it unbuilt";
@@ -1087,9 +1087,9 @@ TEST(VkMultiSessionTest, AReleaseRacingTheFramesClaimsNeverLeavesAPassWithoutATa
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<ShaderProgram> program  = redProgram();
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(u8"release_race");
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<ShaderProgram> program  = redProgram();
+    const sptr<RenderTarget>  target   = makeTarget(u8"release_race");
 
     std::atomic<bool>        stop{ false };
     std::atomic<std::size_t> frames{ 0 };
@@ -1116,7 +1116,7 @@ TEST(VkMultiSessionTest, AReleaseRacingTheFramesClaimsNeverLeavesAPassWithoutATa
 
     // THE LAST FRAME STILL DRAWS: the target is a description, and a release only changes what is resident.
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr), PresentOutcome::Skipped);
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = centreOf(read.values);
     EXPECT_GE(centre[0], 254) << "the frame after the race lost its picture";
@@ -1140,10 +1140,10 @@ TEST(VkMultiSessionTest, APassHandleKeepsItsTargetAliveAfterARelease)
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<ShaderProgram> program  = redProgram();
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(u8"handle_keeps_its_target");
-    const intrusive_ptr<RenderTarget>  other    = makeTarget(u8"park_driver");
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<ShaderProgram> program  = redProgram();
+    const sptr<RenderTarget>  target   = makeTarget(u8"handle_keeps_its_target");
+    const sptr<RenderTarget>  other    = makeTarget(u8"park_driver");
 
     std::shared_ptr<vn::backend_vk::TargetObjects> record = device->targetTable().ensure(*target);
     ASSERT_NE(record, nullptr) << "the table did not build the target";
@@ -1196,9 +1196,9 @@ TEST(VkMultiSessionTest, AFrameKeepsTheSourceItReadsUntilTheFrameEnds)
     RenderFrameExecutor* const second = device->createFrameDriver();
     ASSERT_NE(second, nullptr);
 
-    const intrusive_ptr<Geometry>      geometry    = makeTriangle();
-    const intrusive_ptr<ShaderProgram> program     = redProgram();
-    const intrusive_ptr<ShaderProgram> copy        = solidProgram(u8"session_copy", u8R"(
+    const sptr<Geometry>      geometry    = makeTriangle();
+    const sptr<ShaderProgram> program     = redProgram();
+    const sptr<ShaderProgram> copy        = solidProgram(u8"session_copy", u8R"(
 #version 450
 layout(location = 0) out vec4 out_color;
 void main()
@@ -1206,9 +1206,9 @@ void main()
     out_color = vec4(0.0, 0.0, 1.0, 1.0);
 }
 )");
-    const intrusive_ptr<RenderTarget>  source      = makeTarget(u8"frame_reads_this");
-    const intrusive_ptr<RenderTarget>  destination = makeTarget(u8"frame_draws_here");
-    const intrusive_ptr<RenderTarget>  other       = makeTarget(u8"park_driver");
+    const sptr<RenderTarget>  source      = makeTarget(u8"frame_reads_this");
+    const sptr<RenderTarget>  destination = makeTarget(u8"frame_draws_here");
+    const sptr<RenderTarget>  other       = makeTarget(u8"park_driver");
 
     // A PICTURE IN THE SOURCE, so the frame has something to read (and the table holds a built record for it).
     ASSERT_EQ(backend->executeFrame(drawingFrame(source.get(), programDraw(geometry, program)), nullptr), PresentOutcome::Skipped);
@@ -1294,16 +1294,16 @@ TEST(VkMultiSessionTest, AReleaseBetweenTheClaimAndTheRecordStillDrawsTheSampled
     auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
     ASSERT_NE(device, nullptr);
 
-    const intrusive_ptr<Geometry>      geometry    = makeTriangle();
-    const intrusive_ptr<ShaderProgram> program     = redProgram();
-    const intrusive_ptr<RenderTarget>  source      = makeTarget(u8"claim_reads_this");
-    const intrusive_ptr<RenderTarget>  destination = makeTarget(u8"claim_draws_here");
+    const sptr<Geometry>      geometry    = makeTriangle();
+    const sptr<ShaderProgram> program     = redProgram();
+    const sptr<RenderTarget>  source      = makeTarget(u8"claim_reads_this");
+    const sptr<RenderTarget>  destination = makeTarget(u8"claim_draws_here");
 
     // A PICTURE IN THE SOURCE (a red triangle on a black clear), so "the copy sampled it" and "the copy was refused"
     // are different pixels rather than two shades of nothing.
     ASSERT_EQ(backend->executeFrame(drawingFrame(source.get(), programDraw(geometry, program)), nullptr), PresentOutcome::Skipped);
 
-    const intrusive_ptr<ShaderProgram> copy = solidProgram(u8"claim_copy", u8R"(
+    const sptr<ShaderProgram> copy = solidProgram(u8"claim_copy", u8R"(
 #version 450
 layout(set = 0, binding = 0) uniform sampler2D vn_source;
 layout(location = 0) out vec4 out_color;
@@ -1353,7 +1353,7 @@ void main()
     ASSERT_TRUE(sink_entered.load()) << "the frame never reported the program-less draw, so the release never happened";
     ASSERT_TRUE(released.load()) << "the release never ran";
 
-    const ColorReadback read = backend->readColorImage(destination.get(), 0);
+    const ColorReadback read = backend->readColorImage(destination, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = centreOf(read.values);
     EXPECT_GE(centre[0], 254) << "the copy did not sample the source the frame had claimed (its record was lost to the release)";
@@ -1383,10 +1383,10 @@ TEST(VkMultiSessionTest, AFrameKeepsTheContentItResolvedUntilTheFrameEnds)
     RenderFrameExecutor* const second = device->createFrameDriver();
     ASSERT_NE(second, nullptr);
 
-    const intrusive_ptr<Geometry>      geometry    = makeTriangle();
-    const intrusive_ptr<ShaderProgram> program     = redProgram();
-    const intrusive_ptr<RenderTarget>  destination = makeTarget(u8"content_draws_here");
-    const intrusive_ptr<RenderTarget>  other       = makeTarget(u8"content_park_driver");
+    const sptr<Geometry>      geometry    = makeTriangle();
+    const sptr<ShaderProgram> program     = redProgram();
+    const sptr<RenderTarget>  destination = makeTarget(u8"content_draws_here");
+    const sptr<RenderTarget>  other       = makeTarget(u8"content_park_driver");
 
     // THE DESTINATION IS BUILT AND BOTH DRIVERS ARE WARM before the hold, so every frame below is a steady frame.
     ASSERT_EQ(backend->executeFrame(clearingFrame(destination.get(), Colorf(0.0F, 0.0F, 0.0F, 1.0F)), nullptr), PresentOutcome::Skipped);
@@ -1434,7 +1434,7 @@ TEST(VkMultiSessionTest, AFrameKeepsTheContentItResolvedUntilTheFrameEnds)
 
     // THE FRAME THAT RAN BESIDE THE RELEASE STILL DREW: its content is a description, and what it resolved stayed valid
     // at least until it was submitted.
-    const ColorReadback read = backend->readColorImage(destination.get(), 0);
+    const ColorReadback read = backend->readColorImage(destination, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = centreOf(read.values);
     EXPECT_GE(centre[0], 254) << "the recording frame lost its picture";
@@ -1461,10 +1461,10 @@ TEST(VkMultiSessionTest, AFrameEndBesideARecordingDriverKeepsTheContentThatDrive
     RenderFrameExecutor* const second = device->createFrameDriver();
     ASSERT_NE(second, nullptr) << "the device handed out no second driver";
 
-    intrusive_ptr<Geometry>            geometry    = makeTriangle();
-    const intrusive_ptr<ShaderProgram> program     = redProgram();
-    const intrusive_ptr<RenderTarget>  destination = makeTarget(u8"two_driver_sweep_draws_here");
-    const intrusive_ptr<RenderTarget>  other       = makeTarget(u8"two_driver_sweep_ends_here");
+    sptr<Geometry>            geometry    = makeTriangle();
+    const sptr<ShaderProgram> program     = redProgram();
+    const sptr<RenderTarget>  destination = makeTarget(u8"two_driver_sweep_draws_here");
+    const sptr<RenderTarget>  other       = makeTarget(u8"two_driver_sweep_ends_here");
 
     // BOTH DRIVERS WARM AND THE SHAPE RESIDENT: one vertex and one index stream.
     ASSERT_EQ(backend->executeFrame(drawingFrame(destination.get(), programDraw(geometry, program)), nullptr), PresentOutcome::Skipped);
@@ -1519,7 +1519,7 @@ TEST(VkMultiSessionTest, AFrameEndBesideARecordingDriverKeepsTheContentThatDrive
     backend->setDiagnosticSink({});
 
     // THE FRAME THAT OUTLIVED THE HOST'S HANDLE STILL DREW: it kept what it resolved.
-    const ColorReadback read = backend->readColorImage(destination.get(), 0);
+    const ColorReadback read = backend->readColorImage(destination, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = centreOf(read.values);
     EXPECT_GE(centre[0], 254) << "the recording frame lost its picture";
@@ -1555,9 +1555,9 @@ TEST(VkMultiSessionTest, AReleaseRacingAFramesContentNeverLeavesACommandBufferNa
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
 
-    const intrusive_ptr<Geometry>      geometry = makeTriangle();
-    const intrusive_ptr<ShaderProgram> program  = redProgram();
-    const intrusive_ptr<RenderTarget>  target   = makeTarget(u8"content_release_race");
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<ShaderProgram> program  = redProgram();
+    const sptr<RenderTarget>  target   = makeTarget(u8"content_release_race");
 
     std::atomic<bool>        stop{ false };
     std::atomic<std::size_t> frames{ 0 };
@@ -1591,7 +1591,7 @@ TEST(VkMultiSessionTest, AReleaseRacingAFramesContentNeverLeavesACommandBufferNa
     // THE LAST FRAME STILL DRAWS: the content is a description, and a release only changes what is resident - the next
     // frame uploads what left and reuses what compiled.
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr), PresentOutcome::Skipped);
-    const ColorReadback read = backend->readColorImage(target.get(), 0);
+    const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     const std::array<int, 4> centre = centreOf(read.values);
     EXPECT_GE(centre[0], 254) << "the frame after the race lost its picture";
