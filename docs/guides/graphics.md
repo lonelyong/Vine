@@ -102,7 +102,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 
 - `Material` —— metallic-roughness PBR 因子（`baseColor / emissive / metallic / roughness / occlusion /
   alphaMode / alphaCutoff`）+ 五个语义纹理槽（`TextureSlot`：base colour / metallic-roughness / normal /
-  occlusion / emissive，每槽一个 `Sampler`；`setTexture(slot, texture, sampler)` / `texture(slot)`）。Phong 资产由
+  occlusion / emissive，每槽一个 `Sampler`；`setTexture(slot, texture, sampler)` / `resolved().textures[slot]`）。Phong 资产由
   导入器（`SceneBuild.cpp` 的 `materialFrom`）按固定表转换，引擎内只有一套材质语义；着色是 GGX / Smith /
   Schlick 一套（`shaders/vine_brdf.glsl`），前向与延迟读同一份表面（`vine_material.glsl` 定纹理槽的通道打包与
   缺槽代价）。颜色改动是
@@ -111,8 +111,9 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 - `MaterialInstance` —— 一份材质上的**稀疏覆盖**（“这只盒子是红的、粗糙度 0.9”）：`MaterialInstance(asset)` 然后
   `setBaseColor(...)` / `setRoughness(...)` / `setTexture(slot, ...)`，只有说过的那几项不跟随资产；`clearOverride(item)`
   回到继承，`overrideMask()` 回答“我覆盖了哪几项”。它的 `revision()` 是父与自身的**合成**：改资产自动让所有
-  未覆盖该项的实例重写一次，不需要遍历实例。渲染里它和资产同型（都是 `MaterialValues`），所以
-  `setMaterial()` 接受两种，`DrawItem` / `Geometry` / `Primitive` / `StateNode` 存的都是 `sptr<MaterialValues>`。
+  未覆盖该项的实例重写一次，不需要遍历实例。挂接侧用 `MaterialBinding` 表示"资产或实例"这一选择，所以
+  `setMaterial()` 接受 `Material` / `MaterialInstance`，`DrawItem` / `Geometry` / `Primitive` / `StateNode` 存的都是
+  `MaterialBinding`；`MaterialParameters` 是唯一的参数载荷值，`MaterialDescription` 是按 revision 缓存的不可变发布值。
 - **alpha 模式**（`Material::setAlphaMode`）：有效 alpha = `opacity × 材质 baseColor.a × base 贴图 alpha`。
   `Opaque` 忽略后两个（默认，也是旧的“材质不贡献 alpha”规则）；`Mask` 拿它当阈值，低于 `alphaCutoff` 的片元
   `discard`，活下来的**当作不透明**、仍留在不透明队列（剪切叶子必须自遮挡）；`Blend` 拿它当输出 alpha 并进透明

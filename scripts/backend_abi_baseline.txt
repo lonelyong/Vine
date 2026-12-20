@@ -126,3 +126,6 @@
 # 36 - per-type pointer aliases removed; declarations spell sptr<T> / sptr<const T> / rptr<T> directly.
 #      No layout or signature moved (the frozen declaration text changed only).
 36 fde73b37dd9f9f37485503e9cbfb1bfd7a0367f66c9446273247bbcbd91c5064
+# 37 - material model split: MaterialValues/Object base removed, MaterialBinding added, material fields move to
+#      MaterialBinding, MaterialDescription::isTransparent removed, typed material releaseContent overloads added.
+37 2f70ea80bf099894e69b0c62521da835e2fec6f0fdef6da3292b14985b37fc10

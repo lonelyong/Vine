@@ -12,7 +12,7 @@
 
 #include <vine/Colorf.hpp>
 #include <vine/graphics/MaterialAbi.hpp>
-#include <vine/graphics/MaterialValues.hpp>
+#include <vine/graphics/MaterialParameters.hpp>
 
 using vn::graphics::AlphaMode;
 using vn::graphics::kMaterialAlphaModeShift;

@@ -24,6 +24,8 @@ VN_GRAPHICS_NS_BEGIN
 
 class RenderFrameExecutor;
 class RenderTarget;
+class Material;
+class MaterialInstance;
 
 /**
  * @brief Why a surface target was or was not handed out (see RenderDevice::createSurfaceTarget).
@@ -435,9 +437,10 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Releases the device's GPU residency of a content object the host still owns.
      *
      * @details
-     * - Recognized content: Geometry, Material (an asset, or the MaterialInstance a drawable overrides over one),
-     *   ShaderProgram and Texture - and, through the overloads below, the stream buffers a geometry reads.
-     *   Any other Object is not content and is refused, not silently ignored.
+     * - Recognized content: Geometry, ShaderProgram and Texture - and, through the overloads below, the stream
+     *   buffers a geometry reads. Materials are not Objects: their values are packed into each draw's uniform
+     *   buffer and they keep no per-material GPU state, so they use the typed Material / MaterialInstance
+     *   overloads below. Any other Object is not content and is refused, not silently ignored.
      * - The object stays valid and keeps its revision; the next frame that names it uploads, compiles or
      *   builds its tables again. This releases a COPY, not the host's object.
      * - The release is SCHEDULED, not synchronous: rows and compiled objects are parked through the session's
@@ -459,6 +462,40 @@ class VN_GRAPHICS_API RenderDevice {
     virtual bool releaseContent(rptr<const Object> content)
     {
         (void)content;
+        return false;
+    }
+
+    /**
+     * @brief Releases the GPU residency of a material asset.
+     *
+     * @details
+     * - A material keeps no per-material GPU state: its values are packed into each draw's uniform buffer, so a
+     *   release is recognized and accepted as a no-op.
+     *
+     * @param material The material asset.
+     * @return true when the device recognizes material content and is up; false on the default (a device that
+     *         keeps no content residency has nothing to release).
+     */
+    virtual bool releaseContent(const Material& material)
+    {
+        (void)material;
+        return false;
+    }
+
+    /**
+     * @brief Releases the GPU residency of a material instance.
+     *
+     * @details
+     * - A material keeps no per-material GPU state: its values are packed into each draw's uniform buffer, so a
+     *   release is recognized and accepted as a no-op.
+     *
+     * @param instance The material instance.
+     * @return true when the device recognizes material content and is up; false on the default (a device that
+     *         keeps no content residency has nothing to release).
+     */
+    virtual bool releaseContent(const MaterialInstance& instance)
+    {
+        (void)instance;
         return false;
     }
 

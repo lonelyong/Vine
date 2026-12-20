@@ -6,7 +6,7 @@
 
 ## 1. Layering and one frame
 
-- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `VN_RENDER_BACKEND_ABI_VERSION` is 36u; appfw plugin ABI is 42u.
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `VN_RENDER_BACKEND_ABI_VERSION` is 37u; appfw plugin ABI is 42u.
 - **No per-type pointer aliases (2026-12-19)**: every `XxxPtr` alias in the graphics SDK headers and appfw `UserIOPtr` is removed, as is the dead `VN_DEFINE_PTR` macro in `core_global.hpp`; public signatures spell `sptr<T>` / `sptr<const T>` / `rptr<T>` directly. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - `RenderEngine`: lifetime / `frame()` / device borrowing / size / capabilities and reports; the three facades are `PassRegistry`, `OutputRegistry`, `DiagnosticsRoute`.
@@ -4813,3 +4813,20 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   line appended).
 - **Tests**: `test_imaging` / `test_graphics` / `test_vk` green; `backend_abi`, `vk_bindings` (enum-with-underlying-type
   parser fix), and the AI/design/API gates green.
+
+## 2026-12-20 - materials are values bound, not a polymorphic content base
+
+- **What landed**: `MaterialValues` (and its `vn::Object` base) and `MaterialItem` are removed. The material
+  vocabulary is `MaterialParameters` (the one value payload), `MaterialDescription` (immutable `ContentRef` +
+  values per revision), `Material` (asset content node), `MaterialInstance` (sparse overlay over one asset),
+  and `MaterialBinding` (a value naming either, held by `DrawItem` / `Geometry` / `Primitive` / `StateNode`
+  and returned by `effectiveMaterial`). `MaterialParameterId` (stable bits) and `MaterialParameterMask` replace
+  the bit helpers; `applyMaterialOverrides` copies masked items. The 13 forwarding getters and
+  `MaterialDescription::isTransparent` are gone (use `resolved().<field>` and `alphaModeSortsTransparent`).
+- **Object and release**: `Material` / `MaterialInstance` no longer derive `Object`; `RenderDevice` and
+  `RenderEngine` add typed `releaseContent(const Material&)` / `(const MaterialInstance&)` overloads; the Vulkan
+  device returns `initialized()` for them. `ObjectFamilyTest` pins the non-Object status.
+- **ABI / tests**: `VN_RENDER_BACKEND_ABI_VERSION` 36u -> 37u (baseline line appended); `test_graphics`,
+  `test_vk`, `test_gui`, `test_robotstudio`, `test_meshstudio` green; `backend_abi`, `header_symbols`,
+  `public_docs`, `include_hygiene`, `api_style` clean. ADR:
+  `.ai/decisions/ADR-2026-12-20-a-material-binding-is-a-value.md`.

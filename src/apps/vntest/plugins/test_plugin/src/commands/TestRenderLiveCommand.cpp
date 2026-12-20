@@ -99,7 +99,7 @@ vn::async::Task<vn::appfw::CommandResult> TestRenderLiveCommand::execute(vn::app
     // Geometry child; grab the leaf for the visibility blink below.
     auto* mover_geom     = dynamic_cast<vn::graphics::Geometry*>(mover->children().front().get());
     const auto base_geom = vn::dynamic_pointer_cast<vn::graphics::Geometry>(base->children().front());
-    const auto base_mat  = base_geom != nullptr ? vn::dynamic_pointer_cast<vn::graphics::Material>(base_geom->material()) : sptr<vn::graphics::Material>{};
+    const auto base_mat  = base_geom != nullptr ? base_geom->material().asset() : vn::sptr<vn::graphics::Material>{};
 
     s_timer  = new QTimer(QCoreApplication::instance());
     int tick = 0;

@@ -11,7 +11,7 @@
 #include <vine/graphics/View.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
-#include <vine/graphics/Material.hpp>
+#include <vine/graphics/MaterialBinding.hpp>
 #include <vine/graphics/Node.hpp>
 #include <vine/graphics/DrawItem.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
@@ -47,8 +47,8 @@ namespace detail
  */
 struct ResolvedDraw {
     std::uint32_t        primitive_index{ 0 };                 ///< Which primitive of the geometry this draw is.
-    sptr<MaterialValues> material{};                           ///< Resolved: primitive, else geometry, else inherited.
-    /// The same material's values as a value (see MaterialValues::description), taken where the values were read: what
+    MaterialBinding material{};                                 ///< Resolved: primitive, else geometry, else inherited.
+    /// The same material's values as a value (see MaterialBinding::description), taken where the values were read: what
     /// a command hands a backend, so recording never reads the live material.
     sptr<const MaterialDescription> material_description{};
     sptr<ShaderProgram>  program{};                            ///< Resolved the same way.
@@ -89,7 +89,7 @@ struct ResolvedRow {
     std::uint32_t layers{ kDefaultLayer };
     std::int32_t draw_order{ 0 };
     RenderState state{};
-    sptr<MaterialValues> material{};
+    MaterialBinding material{};
     /// The resolved material's values (see `material`): from the row that owned it, by pointer copy - a material EDIT
     /// is a new value at the next publish, never a live re-read in the middle of a frame.
     sptr<const MaterialDescription> material_description{};
@@ -196,8 +196,8 @@ struct RowOwn {
         bool owns_state{ false };
         /// The render state this node contributes; merged into the inherited one when `owns_state`.
         RenderState state{};
-        /// The material this node names, or null when it names none (its draws inherit).
-        sptr<MaterialValues> material{};
+        /// The material this node names, or an empty binding when it names none (its draws inherit).
+        MaterialBinding material{};
         /// The material's values, taken with it: a material edit is a new value at the next publish, never a live
         /// re-read in the middle of a frame.
         sptr<const MaterialDescription> material_description{};
@@ -361,7 +361,7 @@ std::uint32_t refreshBoxes(SceneBake& bake);
  *   (`Material::setXxx` / `ShaderProgram::replaceStages`) - no node is touched, so no epoch moves, and a list memoised
  *   on that epoch would keep drawing the old values forever.
  * - SO THIS IS THE PUBLISH BOUNDARY FOR VALUES, the value half of `refreshBoxes`: the content side (the only thread
- *   that may read the objects) walks its own rows, takes `MaterialValues::description()` and
+ *   that may read the objects) walks its own rows, takes `MaterialBinding::description()` and
  *   `ShaderProgram::description()` - a pointer compare in a steady frame, one new value when a revision moved - and
  *   reports what moved. The caller turns a non-zero answer into a version bump, and every consumer keyed on that
  *   version (the list memo, a mirror) then re-derives.
@@ -614,15 +614,14 @@ Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frust
                 if (!draw.drawn) {
                     continue;
                 }
-                const sptr<MaterialValues> material =
-                    draw.material != nullptr ? draw.material : row.resolved.material;
+                const MaterialBinding material = !draw.material.empty() ? draw.material : row.resolved.material;
                 const sptr<const MaterialDescription> material_description =
                     draw.material_description != nullptr ? draw.material_description : row.resolved.material_description;
                 const sptr<ShaderProgram> program = draw.program != nullptr ? draw.program : row.resolved.program;
                 const sptr<const ShaderProgramDescription> program_description =
                     draw.program_description != nullptr ? draw.program_description : row.resolved.program_description;
                 // THE SNAPSHOT IS THE ONLY SOURCE: the convenience constructor would call
-                // Geometry::description() / MaterialValues::description() on the live objects, minting a value from a
+                // Geometry::description() / MaterialBinding::description() on the live objects, minting a value from a
                 // thread that owns no content (and a value this command does not keep). Every field below comes
                 // from the row or the publication, so the select stays a pure read.
                 DrawItem& cmd            = selection.commands.emplace_back();

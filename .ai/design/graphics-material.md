@@ -1,7 +1,7 @@
 # graphics material: one PBR model, a texture set, instances
 
 > **Status**: current (M1–M3 landed, M4 not done, see §9.1/§9.2)
-> **Last verified**: 2026-12-01
+> **Last verified**: 2026-12-20
 > **Scope**: the material data model, the texture set and sampling, instance overrides, upload dedup, forward/deferred consistency;
 > not the material DSL, runtime name reflection, bindless or IBL.
 > **Sources**: `Material.hpp` / `ShaderAbi.hpp` / `shaders/vine_params.glsl` (the material block), `vine_material.glsl`
@@ -46,8 +46,11 @@ emissive / occlusion / normal). Phong is no longer the engine model; `vn::geom::
 PBR at the import boundary by a fixed table, and the engine has one semantics inside. Both paths, the importers and the tests only need to agree on one definition; the price is that the old setters disappear (see §9.3).
 
 2.2 **Asset and instance are two types** (`G1` `G4`): `Material` is the asset — shareable, editable, a change propagates to every instance
-that does not override it; `MaterialInstance` references an asset and overrides only the items it changes. They share the base class `MaterialValues`,
-and `DrawItem` / `Geometry` / `Primitive` / `StateNode` hold an `sptr<MaterialValues>`, so "what can shade one draw" is one type. "One class + an optional parent" (D2) is rejected: it makes "does changing the asset affect whom" runtime data instead of a type.
+that does not override it; `MaterialInstance` references an asset and overrides only the items it changes. A holder carries a `MaterialBinding` —
+a value naming either asset or instance and forwarding `resolved()` / `revision()` / `description()` — so "what can shade one draw" is one
+value with no polymorphic base: `Material` and `MaterialInstance` are concrete content nodes with their own identity and description cache, and
+neither derives `vn::Object`. "One class + an optional parent" (D2) is rejected: it makes "does changing the asset affect whom" runtime data
+instead of a type.
 
 2.3 **Overrides are sparse and explicit** (`G4` `G8`): every item of an instance is optional, `clearOverride(x)` restores inheritance; the resolution result
 is cached in the instance, keyed by (parent revision, own revision). Resolve once, read many times, an overridden item is not copied.
@@ -129,6 +132,15 @@ engine default (no culling); true/false resolves into the draw's authored cull s
 import conversion sets it on the `Material` rather than wrapping the leaf in a `StateNode`. The two map scalars are in the material ABI's fifth
 row (`params2`); two-sidedness is a render-state fact and is not packed into the block.
 
+2.14 **One value, one binding, no Object base** (`G1` `G4` `G13`): `MaterialParameters` is the one parameter payload,
+`MaterialDescription` the one published value, `Material` and `MaterialInstance` the two content nodes, and `MaterialBinding`
+the value a holder carries. `MaterialParameterId` plus `MaterialParameterMask` are the override vocabulary, and
+`applyMaterialOverrides` copies exactly the stated items. Materials do not derive `vn::Object` (their runtime type is never
+queried and they have no `Object*` release channel): `RenderDevice::releaseContent` has typed `Material` / `MaterialInstance`
+overloads, and the backend keeps no per-material GPU state because the block is packed into each draw. The split headers are
+`MaterialParameters.hpp` (vocabulary + payload), `MaterialDescription.hpp`, `MaterialBinding.hpp`, `Material.hpp`, and
+`MaterialInstance.hpp`.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -152,8 +164,9 @@ row (`params2`); two-sidedness is a render-state fact and is not packed into the
 
 - **Behaviour**: `Material`'s fields = base_color (linear RGBA), emissive (RGB + intensity), metallic, roughness,
   occlusion, normal_scale, occlusion_strength, alpha_mode, alpha_cutoff, optional double_sided, five texture slots;
-  `MaterialInstance` = one `Material` parent + optional versions of the same fields (`MaterialItem` one bit per item, one
-  bit per texture slot). Both answer through `MaterialValues::resolved()`.
+  `MaterialInstance` = one `Material` parent + optional versions of the same fields (`MaterialParameterId` plus a
+  `MaterialParameterMask`, one item per parameter and per texture slot). Both answer through `resolved()` returning one
+  `MaterialParameters`, and publish it as an immutable `MaterialDescription`.
 - **Constraint** (C1): an instance has one parent, and the parent cannot be an instance (the parent's type is `Material`); `G1` one definition.
 - **Requirement** (R1): the resolution result = the parent's values replaced item by item, giving one `MaterialParameters`; the resolution cache is keyed by
   (parent revision, own revision), a hit compares two numbers only.
@@ -251,18 +264,22 @@ row (`params2`); two-sidedness is a render-state fact and is not packed into the
 
 ## 4. Public Interface
 
-### 4.1 `MaterialValues` / `Material` / `MaterialInstance`
+### 4.1 `MaterialParameters` / `MaterialDescription` / `Material` / `MaterialInstance` / `MaterialBinding`
 
 | Interface | Contract |
 |---|---|
+| `MaterialParameters` | The one value struct: factors + alpha mode/cutoff + optional `double_sided` + five `TextureSlotBinding`s; defaults are the engine's default material; `operator==` covers every field |
+| `MaterialDescription` | Immutable `ContentRef` + `MaterialParameters` at one revision (`ref()` / `revision()` / `values()`); built once per revision and shared |
 | `Material::setBaseColor` / `setEmissive` / `setMetallic` / `setRoughness` / `setOcclusion` | Writes and moves the revision; equal values do not move it |
 | `Material::setNormalScale` / `setOcclusionStrength` / `setDoubleSided` / `clearDoubleSided` | Map scalars and the optional two-sided statement; each moves the revision |
 | `Material::setAlphaMode` / `setAlphaCutoff` | Mode and cutoff; affects Mask/Blend only |
-| `Material::setTexture(slot, texture, sampler)` / `clearTexture(slot)` / `texture(slot)` | Texture set |
-| `MaterialInstance::setNormalScale` / `setOcclusionStrength` / `setDoubleSided` | Sparse overrides of the same items (`MaterialItem::NormalScale` / `OcclusionStrength` / `DoubleSided`) |
-| `MaterialInstance::parent()` / `overrideMask()` / `clearOverride(item)` | Sparse override |
-| `MaterialValues::revision()` / `name()` / `resolved()` | The asset's own revision; an instance's composite revision and resolved values |
-| `sptr<MaterialValues>` | The unified type held by `DrawItem` / `Geometry` / `Primitive` / `StateNode` |
+| `Material::setTexture(slot, texture, sampler)` / `clearTexture(slot)` | Texture set; read back through `resolved().textures[slot]` |
+| `MaterialInstance::setNormalScale` / `setOcclusionStrength` / `setDoubleSided` | Sparse overrides of the same items (`MaterialParameterId::NormalScale` / `OcclusionStrength` / `DoubleSided`) |
+| `MaterialInstance::parent()` / `overrideMask()` / `clearOverride(item)` | Sparse override over a `MaterialParameterId`; `overrideMask()` is a `MaterialParameterMask` |
+| `Material` / `MaterialInstance` `revision()` / `name()` / `resolved()` / `description()` / `cachedDescription()` | The asset's own revision; an instance's composite revision and resolved values; the immutable value per revision |
+| `MaterialBinding` | A value naming a `Material` or `MaterialInstance` (or empty for the engine default); forwards `resolved()` / `revision()` / `description()` / `name()` / `asset()`; no vtable, no `Object` base |
+| `MaterialParameterId` / `MaterialParameterMask` | Stable override bits (one per parameter and per texture slot) and the set of items an instance states |
+| `MaterialBinding` | The value held by `DrawItem` / `Geometry` / `Primitive` / `StateNode` (replaces the old `sptr<MaterialValues>` base handle) |
 
 ### 4.2 Shading side
 
@@ -346,8 +363,8 @@ row (`params2`); two-sidedness is a render-state fact and is not packed into the
 
 ### 9.1 Current status
 
-**All features F1–F12 have landed**: `Material` / `MaterialInstance` share `MaterialValues` and `MaterialParameters`, every holder uses
-`sptr<MaterialValues>`; the material block is 80 B (five rows: `base_color`, `emissive`, `params`, `params2`, `flags`) and the
+**All features F1–F12 have landed**: `Material` / `MaterialInstance` both resolve into one `MaterialParameters` and publish an
+immutable `MaterialDescription`, every holder uses `MaterialBinding`; the material block is 80 B (five rows: `base_color`, `emissive`, `params`, `params2`, `flags`) and the
 content-set bindings are unchanged (material 0 / slots 1–5 / lights 6 / shadow 7–8, `VN_TEXTURED` one bit), shading is
 GGX / Smith / Schlick (`vine_brdf.glsl`), and forward and deferred reconstruct the same set of surfaces from their own inputs
 and then call the same function. All three alpha branches are in the shading: Opaque ignores material alpha, Mask clips by
@@ -365,15 +382,18 @@ two-sided statement resolves into the draw's cull state unless a StateNode state
 
 ### 9.3 Compatibility / migration
 
-- `setDiffuse` → `setBaseColor`, `setAmbient` / `setSpecular` / `setShininess` deleted; `setTexture(t)` → `setTexture(TextureSlot::BaseColor, t, {})`, `texture()` → `texture(slot)`.
-- `MaterialPtr` was replaced by `sptr<MaterialValues>` at every holder (already landed: `DrawItem` / `Geometry` / `Primitive` / `StateNode`
-  and `effectiveMaterial`); the `vn::geometry` side is unchanged. An instance uses `MaterialInstance(parent)` + `setX` / `clearOverride`.
+- `setDiffuse` → `setBaseColor`, `setAmbient` / `setSpecular` / `setShininess` deleted; `setTexture(t)` → `setTexture(TextureSlot::BaseColor, t, {})`; the removed `texture()` / `sampler()` getters became `resolved().textures[slot]`.
+- `MaterialPtr` was replaced by `MaterialBinding` at every holder (2026-12-20: `DrawItem` / `Geometry` / `Primitive` /
+  `StateNode` and `effectiveMaterial`); `MaterialValues` and `MaterialItem` are removed, `Material` / `MaterialInstance` no
+  longer derive `vn::Object`, and `MaterialParameters::textures[slot]` is the one read path (the old `texture()` / `sampler()`
+  getters are gone). An instance uses `MaterialInstance(parent)` + `setX` / `clearOverride(MaterialParameterId)`. The
+  backend ABI moved 36u -> 37u.
 
 ## 10. References
 
 ### 10.1 Code
 
-- `src/viz/graphics/sdk/vine/graphics/MaterialValues.hpp` · `Material.hpp` · `MaterialInstance.hpp` · `ShaderAbi.hpp`
+- `src/viz/graphics/sdk/vine/graphics/MaterialParameters.hpp` · `MaterialDescription.hpp` · `MaterialBinding.hpp` · `Material.hpp` · `MaterialInstance.hpp` · `ShaderAbi.hpp`
 - `shaders/vine_params.glsl` · `vine_alpha.glsl` · `vine_material.glsl` · `vine_brdf.glsl` · `vine_gbuffer.glsl`
 - `shaders/builtin_forward.frag` · `builtin_gbuffer.frag` · `builtin_deferred_lighting.frag` · `builtin_depth.frag`
 - `MaterialAbi.hpp` (`packMaterialBlock` and the block's offsets) · `ContentCaches.cpp` (slot resolution) · `ContentImages.hpp` (the 2D/cube stand-ins) · `ProgramVariant.hpp` (the SDK's variant rule) · `SceneBuild.cpp` (`materialFrom`)

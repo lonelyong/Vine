@@ -22,7 +22,6 @@
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
-#include <vine/graphics/MaterialValues.hpp>
 #include <vine/graphics/MatrixTransform.hpp>
 #include <vine/graphics/DrawItem.hpp>
 #include <vine/graphics/Scene.hpp>

@@ -16,7 +16,7 @@ C++ header, so this gate reads them against the table:
      generator states the block at the map's binding + 1, which the table's own `static_assert` holds it to.
 
 The numbers are COMPARED, never restated here: the table is parsed from `ContentAbi.hpp`, the slot order from
-`MaterialValues.hpp`. A table constant that disappears, a block or slot that stops being declared, and a generator call
+`MaterialParameters.hpp`. A table constant that disappears, a block or slot that stops being declared, and a generator call
 that vanishes are findings too - a rename must not silently shrink what the gate covers.
 
 Usage: python3 scripts/check_vk_bindings.py [--root <repository root>]
@@ -36,7 +36,7 @@ from check_vk_exposure import DEFAULT_ROOT, display, files_under, resolve_root
 
 TABLE = "src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/ContentAbi.hpp"
 SHADERS = "src/viz/graphics/shaders"
-MATERIAL_VALUES = "src/viz/graphics/sdk/vine/graphics/MaterialValues.hpp"
+MATERIAL_PARAMETERS = "src/viz/graphics/sdk/vine/graphics/MaterialParameters.hpp"
 BUILTINS = "src/viz/graphics/src/BuiltinShaders.cpp"
 
 CONST_RE = re.compile(r"inline constexpr\s+std::uint32_t\s+(k\w+)\s*=\s*(\d+)U?;")
@@ -117,11 +117,11 @@ def main() -> int:
             findings += 1
 
     # 2. The texture slots: slot S of `TextureSlot` sits at kTextureBindingBase + S, in the enum's order.
-    values_path = root / MATERIAL_VALUES
+    values_path = root / MATERIAL_PARAMETERS
     enum_match = SLOT_ENUM_RE.search(values_path.read_text(encoding="utf-8")) if values_path.is_file() else None
     slots: list[str] = []
     if enum_match is None:
-        print(f"{MATERIAL_VALUES}: the TextureSlot enum is missing (renamed or deleted)")
+        print(f"{MATERIAL_PARAMETERS}: the TextureSlot enum is missing (renamed or deleted)")
         findings += 1
     else:
         slots = SLOT_NAME_RE.findall(enum_match.group(1))

@@ -287,7 +287,7 @@ namespace
 bool samePrimitive(const Primitive& a, const Primitive& b) noexcept
 {
     return a.topology == b.topology && a.indices.values.get() == b.indices.values.get() && a.indices.first == b.indices.first &&
-           a.indices.count == b.indices.count && a.material.get() == b.material.get() && a.program.get() == b.program.get() &&
+           a.indices.count == b.indices.count && a.material == b.material && a.program.get() == b.program.get() &&
            a.instance_transforms.values.get() == b.instance_transforms.values.get() && a.instance_transforms.first == b.instance_transforms.first &&
            a.instance_transforms.count == b.instance_transforms.count && a.instance_count == b.instance_count;
 }
@@ -395,17 +395,17 @@ bool Geometry::clearInstanceTransforms(std::size_t index)
     });
 }
 
-sptr<MaterialValues> Geometry::material() const
+MaterialBinding Geometry::material() const
 {
     return material_;
 }
 
-void Geometry::setMaterial(sptr<MaterialValues> m)
+void Geometry::setMaterial(MaterialBinding material)
 {
-    if (material_.get() == m.get()) {
+    if (material_ == material) {
         return; // an assignment that changes nothing must not cost the frame's collection
     }
-    material_ = std::move(m);
+    material_ = std::move(material);
     // The collector folds this default into the primitive's material; a memo built before the edit must
     // not answer with the old one.
     announceContentChange();

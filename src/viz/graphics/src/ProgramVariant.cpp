@@ -5,7 +5,7 @@
 #include <vector>
 
 #include <vine/graphics/Geometry.hpp>
-#include <vine/graphics/MaterialValues.hpp>
+#include <vine/graphics/MaterialDescription.hpp>
 #include <vine/graphics/ShaderAbi.hpp>
 
 VN_GRAPHICS_NS_BEGIN

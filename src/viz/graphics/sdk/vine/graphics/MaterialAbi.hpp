@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-#include "MaterialValues.hpp"
+#include "MaterialParameters.hpp"
 #include "ShaderAbi.hpp"
 
 VN_GRAPHICS_NS_BEGIN

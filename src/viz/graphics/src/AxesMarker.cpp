@@ -36,8 +36,8 @@ constexpr double kSmallestRadius = 1.0e-4;
  */
 struct Prototype {
     AxesStyle            style;
-    sptr<Geometry>       geometry;
-    sptr<MaterialValues> material;
+    sptr<Geometry> geometry;
+    sptr<Material> material;
 };
 
 /**

@@ -42,7 +42,7 @@ DrawListDiff diffDrawLists(const std::vector<vn::graphics::DrawItem>& actual,
         if (lhs.primitive_index != rhs.primitive_index) {
             return mismatch(index, "primitive_index");
         }
-        if (lhs.material.get() != rhs.material.get()) {
+        if (lhs.material != rhs.material) {
             return mismatch(index, "material");
         }
         if (lhs.material_description.get() != rhs.material_description.get()) {

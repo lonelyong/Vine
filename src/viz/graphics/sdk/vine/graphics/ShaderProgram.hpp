@@ -235,7 +235,7 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
      * @brief Gets the program's text as an immutable value, building it when the revision moved.
      *
      * @details
-     * - THE CONVERSION, the same shape as `Geometry::description()` and `MaterialValues::description()`: call it where
+     * - THE CONVERSION, the same shape as `Geometry::description()` and `Material::description()`: call it where
      *   the program may still be read (the publish that copies a scene's rows, a pass describing itself). It caches,
      *   so the second call in a revision is an integer compare.
      * - What the RECORDING side reads is the value handed to it (`DrawItem::program_description`,

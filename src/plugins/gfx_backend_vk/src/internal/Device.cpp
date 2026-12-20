@@ -42,7 +42,7 @@
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/FrameReport.hpp>
 #include <vine/graphics/Geometry.hpp>
-#include <vine/graphics/MaterialValues.hpp>
+#include <vine/graphics/MaterialDescription.hpp>
 #include <vine/graphics/PrepareReport.hpp>
 #include <vine/graphics/PresentTarget.hpp>
 #include <vine/graphics/RenderTarget.hpp>
@@ -4336,6 +4336,20 @@ PresentOutcome Device::executeFrame(const FrameDescription& frame, PresentTarget
     return impl->session->executeFrame(frame, present_to);
 }
 
+bool Device::releaseContent(const vn::graphics::Material& material)
+{
+    (void)material;
+    // MATERIALS KEEP NO PER-MATERIAL GPU STATE: their values are packed into each draw's uniform buffer. The
+    // object is content, so a live device accepts the release; a shut-down device has nothing to answer for.
+    return initialized();
+}
+
+bool Device::releaseContent(const vn::graphics::MaterialInstance& instance)
+{
+    (void)instance;
+    return initialized();
+}
+
 bool Device::releaseContent(vn::rptr<const vn::Object> content)
 {
     // NO BODY GATE (R6, S6c-2b): a release does not wait for the frames in flight. What makes it safe is the cache
@@ -4370,12 +4384,6 @@ bool Device::releaseContent(vn::rptr<const vn::Object> content)
         if (dropped > 0U) {
             ++impl->released_nodes;
         }
-        return true;
-    }
-    if (const auto* material = vn::obj_cast<const vn::graphics::MaterialValues>(content)) {
-        // RECOGNIZED, AND NOTHING TO DROP: a material's values are packed into each draw's uniform buffer, and no
-        // per-material GPU state is kept. Answering false here would say the object is not content - it is.
-        (void)material;
         return true;
     }
     if (const auto* texture = vn::obj_cast<const vn::graphics::Texture>(content)) {

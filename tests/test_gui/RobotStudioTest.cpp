@@ -813,7 +813,7 @@ TEST(RobotStudioTest, AClickSelectsTheObjectUnderTheCursorAndHighlightsIt)
     auto* geometry = const_cast<vn::graphics::Geometry*>(firstGeometry(*root));
     ASSERT_NE(nullptr, geometry);
     const auto original = geometry->material();
-    ASSERT_NE(nullptr, original) << "a visual without a material gets the view's fallback";
+    ASSERT_FALSE(original.empty()) << "a visual without a material gets the view's fallback";
 
     auto* object = document->workcell()->findObject(vn::String(u8"part"));
     ASSERT_NE(nullptr, object);
@@ -835,10 +835,11 @@ TEST(RobotStudioTest, AClickSelectsTheObjectUnderTheCursorAndHighlightsIt)
     EXPECT_EQ(object, view->selectedObject()) << "the hit belongs to the object whose visual was picked";
     EXPECT_EQ(robotstudio::kNoLink, view->selectedLink()) << "a rigid object has no link";
     EXPECT_EQ(0u, view->selectedVisual());
-    ASSERT_NE(nullptr, geometry->material());
+    ASSERT_FALSE(geometry->material().empty());
     EXPECT_NE(original, geometry->material()) << "a selection has to be visible";
     const auto highlight_material = geometry->material();
-    EXPECT_GT(geometry->material()->baseColor().r, geometry->material()->baseColor().b) << "the highlight is warm";
+    EXPECT_GT(geometry->material().resolved().base_color.r, geometry->material().resolved().base_color.b)
+        << "the highlight is warm";
 
     EXPECT_TRUE(view->frameSelection()) << "framing the selection aims the camera at its box";
 

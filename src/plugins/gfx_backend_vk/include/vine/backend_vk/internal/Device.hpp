@@ -255,6 +255,22 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     bool releaseContent(vn::rptr<const vn::Object> content) override;
 
     /**
+     * @brief Releases the GPU residency of a material asset (recognized, nothing resident).
+     *
+     * @param material The material asset.
+     * @return true when the device is up; false when it is not (see the Object overload).
+     */
+    bool releaseContent(const vn::graphics::Material& material) override;
+
+    /**
+     * @brief Releases the GPU residency of a material instance (recognized, nothing resident).
+     *
+     * @param instance The material instance.
+     * @return true when the device is up; false when it is not (see the Object overload).
+     */
+    bool releaseContent(const vn::graphics::MaterialInstance& instance) override;
+
+    /**
      * @brief Releases the streams uploaded from @p buffer (its identity, not its bytes).
      *
      * @details

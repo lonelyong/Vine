@@ -1,10 +1,9 @@
 #include <vine/graphics/MaterialInstance.hpp>
 
 #include <optional>
+#include <utility>
 
 VN_GRAPHICS_NS_BEGIN
-
-VN_OBJECT_META_IMPL(MaterialInstance, MaterialValues);
 
 namespace
 {
@@ -23,42 +22,47 @@ namespace
  * @param revision The instance's own revision.
  */
 template <typename T>
-void assignOverride(const MaterialItem item, T& slot, const T& value, std::uint32_t& mask, std::uint64_t& revision)
+void assignOverride(const MaterialParameterId item, T& slot, const T& value, MaterialParameterMask& mask, std::uint64_t& revision)
 {
-    const std::uint32_t bit = materialItemBit(item);
-    if ((mask & bit) != 0U && slot == value) {
+    if (mask.has(item) && slot == value) {
         return;
     }
     slot = value;
-    mask |= bit;
+    mask.add(item);
     ++revision;
-}
-
-/**
- * @brief Copies @p source into @p target when @p item is overridden in @p mask.
- *
- * @param mask   The instance's override mask.
- * @param item   The item to test.
- * @param target The resolved value to write.
- * @param source The instance's override value.
- */
-template <typename T>
-void copyOverride(const std::uint32_t mask, const MaterialItem item, T& target, const T& source)
-{
-    if ((mask & materialItemBit(item)) != 0U) {
-        target = source;
-    }
 }
 
 } // namespace
 
 MaterialInstance::MaterialInstance(sptr<Material> parent)
-  : parent_(std::move(parent))
+  : id_(ContentRegistry::instance().allocate<MaterialTag>())
+  , parent_(std::move(parent))
 {}
 
-rptr<Material> MaterialInstance::parent() const
+MaterialInstance::~MaterialInstance()
 {
-    return parent_.get();
+    ContentRegistry::instance().release(id_.handle());
+}
+
+MaterialId MaterialInstance::id() const noexcept
+{
+    return id_;
+}
+
+String MaterialInstance::name() const
+{
+    return name_;
+}
+
+void MaterialInstance::setName(const String& name)
+{
+    // A NAME IS NOT SHADING: it never moves the revision (see revision()).
+    name_ = name;
+}
+
+sptr<Material> MaterialInstance::parent() const
+{
+    return parent_;
 }
 
 void MaterialInstance::setParent(sptr<Material> parent)
@@ -74,85 +78,86 @@ void MaterialInstance::setParent(sptr<Material> parent)
 
 void MaterialInstance::setBaseColor(const Colorf& color)
 {
-    assignOverride(MaterialItem::BaseColor, overrides_.base_color, color, overrides_mask_, own_revision_);
+    assignOverride(MaterialParameterId::BaseColor, overrides_.base_color, color, overrides_mask_, own_revision_);
 }
 
 void MaterialInstance::setEmissive(const Colorf& color)
 {
-    assignOverride(MaterialItem::Emissive, overrides_.emissive, color, overrides_mask_, own_revision_);
+    assignOverride(MaterialParameterId::Emissive, overrides_.emissive, color, overrides_mask_, own_revision_);
 }
 
 void MaterialInstance::setMetallic(float metallic)
 {
-    assignOverride(MaterialItem::Metallic, overrides_.metallic, metallic, overrides_mask_, own_revision_);
+    assignOverride(MaterialParameterId::Metallic, overrides_.metallic, metallic, overrides_mask_, own_revision_);
 }
 
 void MaterialInstance::setRoughness(float roughness)
 {
-    assignOverride(MaterialItem::Roughness, overrides_.roughness, roughness, overrides_mask_, own_revision_);
+    assignOverride(MaterialParameterId::Roughness, overrides_.roughness, roughness, overrides_mask_, own_revision_);
 }
 
 void MaterialInstance::setOcclusion(float occlusion)
 {
-    assignOverride(MaterialItem::Occlusion, overrides_.occlusion, occlusion, overrides_mask_, own_revision_);
+    assignOverride(MaterialParameterId::Occlusion, overrides_.occlusion, occlusion, overrides_mask_, own_revision_);
 }
 
 void MaterialInstance::setNormalScale(float scale)
 {
-    assignOverride(MaterialItem::NormalScale, overrides_.normal_scale, scale, overrides_mask_, own_revision_);
+    assignOverride(MaterialParameterId::NormalScale, overrides_.normal_scale, scale, overrides_mask_, own_revision_);
 }
 
 void MaterialInstance::setOcclusionStrength(float strength)
 {
-    assignOverride(MaterialItem::OcclusionStrength, overrides_.occlusion_strength, strength, overrides_mask_, own_revision_);
+    assignOverride(MaterialParameterId::OcclusionStrength, overrides_.occlusion_strength, strength, overrides_mask_, own_revision_);
 }
 
 void MaterialInstance::setDoubleSided(bool double_sided)
 {
-    assignOverride(MaterialItem::DoubleSided, overrides_.double_sided, std::optional<bool>{ double_sided }, overrides_mask_, own_revision_);
+    assignOverride(MaterialParameterId::DoubleSided, overrides_.double_sided, std::optional<bool>{ double_sided }, overrides_mask_, own_revision_);
 }
 
 void MaterialInstance::setAlphaMode(AlphaMode mode)
 {
-    assignOverride(MaterialItem::AlphaMode, overrides_.alpha_mode, mode, overrides_mask_, own_revision_);
+    assignOverride(MaterialParameterId::AlphaMode, overrides_.alpha_mode, mode, overrides_mask_, own_revision_);
 }
 
 void MaterialInstance::setAlphaCutoff(float cutoff)
 {
-    assignOverride(MaterialItem::AlphaCutoff, overrides_.alpha_cutoff, cutoff, overrides_mask_, own_revision_);
+    assignOverride(MaterialParameterId::AlphaCutoff, overrides_.alpha_cutoff, cutoff, overrides_mask_, own_revision_);
 }
 
 void MaterialInstance::setTexture(TextureSlot slot, sptr<Texture> texture, const Sampler& sampler)
 {
     const std::size_t   index   = static_cast<std::size_t>(slot);
     TextureSlotBinding& binding = overrides_.textures[index];
-    const MaterialItem  item    = materialItemOf(slot);
-    if (hasOverride(item) && binding.texture.get() == texture.get() && binding.sampler == sampler) {
+    const MaterialParameterId item = materialParameterOf(slot);
+    if (overrides_mask_.has(item) && binding.texture.get() == texture.get() && binding.sampler == sampler) {
         return;
     }
     // A NULL texture is a statement too: it says "this slot is absent for this instance", which is how an
     // instance removes a map its asset carries (see the header).
     binding.texture = std::move(texture);
     binding.sampler = sampler;
-    markOverridden(item);
+    overrides_mask_.add(item);
+    ++own_revision_;
 }
 
-bool MaterialInstance::hasOverride(MaterialItem item) const
+bool MaterialInstance::hasOverride(MaterialParameterId item) const
 {
-    return (overrides_mask_ & materialItemBit(item)) != 0U;
+    return overrides_mask_.has(item);
 }
 
-std::uint32_t MaterialInstance::overrideMask() const
+MaterialParameterMask MaterialInstance::overrideMask() const
 {
     return overrides_mask_;
 }
 
-void MaterialInstance::clearOverride(MaterialItem item)
+void MaterialInstance::clearOverride(MaterialParameterId item)
 {
-    if (!hasOverride(item)) {
+    if (!overrides_mask_.has(item)) {
         return;
     }
-    overrides_mask_ &= ~materialItemBit(item);
+    overrides_mask_.remove(item);
     ++own_revision_;
 }
 
@@ -178,31 +183,24 @@ std::uint64_t MaterialInstance::revision() const noexcept
     return resolved_revision_;
 }
 
+sptr<const MaterialDescription> MaterialInstance::description() const
+{
+    return description_.get(
+        [this] { return revision(); },
+        [this](const std::uint64_t revision) {
+            return vn::make_shared<MaterialDescription>(contentRefOf(id(), revision), resolved());
+        });
+}
+
+sptr<const MaterialDescription> MaterialInstance::cachedDescription() const noexcept
+{
+    return description_.peek([this] { return revision(); });
+}
+
 void MaterialInstance::resolve() const noexcept
 {
     resolved_ = parent_ != nullptr ? parent_->resolved() : MaterialParameters{};
-    copyOverride(overrides_mask_, MaterialItem::BaseColor, resolved_.base_color, overrides_.base_color);
-    copyOverride(overrides_mask_, MaterialItem::Emissive, resolved_.emissive, overrides_.emissive);
-    copyOverride(overrides_mask_, MaterialItem::Metallic, resolved_.metallic, overrides_.metallic);
-    copyOverride(overrides_mask_, MaterialItem::Roughness, resolved_.roughness, overrides_.roughness);
-    copyOverride(overrides_mask_, MaterialItem::Occlusion, resolved_.occlusion, overrides_.occlusion);
-    copyOverride(overrides_mask_, MaterialItem::NormalScale, resolved_.normal_scale, overrides_.normal_scale);
-    copyOverride(overrides_mask_, MaterialItem::OcclusionStrength, resolved_.occlusion_strength, overrides_.occlusion_strength);
-    copyOverride(overrides_mask_, MaterialItem::DoubleSided, resolved_.double_sided, overrides_.double_sided);
-    copyOverride(overrides_mask_, MaterialItem::AlphaMode, resolved_.alpha_mode, overrides_.alpha_mode);
-    copyOverride(overrides_mask_, MaterialItem::AlphaCutoff, resolved_.alpha_cutoff, overrides_.alpha_cutoff);
-    // A slot is one item: its map AND its read state come from the same side, so a host that swaps a map cannot
-    // end up filtering it with the asset's state.
-    for (std::uint32_t index = 0U; index < kTextureSlotCount; ++index) {
-        copyOverride(overrides_mask_, materialItemOf(static_cast<TextureSlot>(index)), resolved_.textures[index],
-                     overrides_.textures[index]);
-    }
-}
-
-void MaterialInstance::markOverridden(MaterialItem item)
-{
-    overrides_mask_ |= materialItemBit(item);
-    ++own_revision_;
+    applyMaterialOverrides(resolved_, overrides_, overrides_mask_);
 }
 
 VN_GRAPHICS_NS_END

@@ -44,14 +44,14 @@ TEST(MaterialInstanceTest, AnInstanceInheritsWhatItDoesNotState)
     auto                          instance = vn::make_shared<MaterialInstance>(asset);
     instance->setRoughness(0.9f);
 
-    EXPECT_EQ(instance->roughness(), 0.9f) << "the stated item is the instance's";
-    EXPECT_EQ(instance->baseColor(), asset->baseColor()) << "everything else follows the asset";
-    EXPECT_EQ(instance->emissive(), asset->emissive());
-    EXPECT_EQ(instance->metallic(), asset->metallic());
-    EXPECT_EQ(instance->occlusion(), asset->occlusion());
-    EXPECT_EQ(instance->alphaMode(), asset->alphaMode());
-    EXPECT_EQ(instance->alphaCutoff(), asset->alphaCutoff());
-    EXPECT_EQ(instance->overrideMask(), materialItemBit(MaterialItem::Roughness)) << "exactly one item is stated";
+    EXPECT_EQ(instance->resolved().roughness, 0.9f) << "the stated item is the instance's";
+    EXPECT_EQ(instance->resolved().base_color, asset->resolved().base_color) << "everything else follows the asset";
+    EXPECT_EQ(instance->resolved().emissive, asset->resolved().emissive);
+    EXPECT_EQ(instance->resolved().metallic, asset->resolved().metallic);
+    EXPECT_EQ(instance->resolved().occlusion, asset->resolved().occlusion);
+    EXPECT_EQ(instance->resolved().alpha_mode, asset->resolved().alpha_mode);
+    EXPECT_EQ(instance->resolved().alpha_cutoff, asset->resolved().alpha_cutoff);
+    EXPECT_EQ(instance->overrideMask(), MaterialParameterMask(static_cast<std::uint32_t>(MaterialParameterId::Roughness))) << "exactly one item is stated";
 }
 
 TEST(MaterialInstanceTest, EditingTheAssetReachesEveryInstanceThatDoesNotOverrideTheItem)
@@ -65,12 +65,12 @@ TEST(MaterialInstanceTest, EditingTheAssetReachesEveryInstanceThatDoesNotOverrid
 
     const std::uint64_t follower_before = follower->revision();
     const std::uint64_t stated_before   = stated->revision();
-    EXPECT_EQ(follower->baseColor(), asset->baseColor());
+    EXPECT_EQ(follower->resolved().base_color, asset->resolved().base_color);
 
     asset->setBaseColor(vn::Colorf(0.0f, 1.0f, 0.0f, 1.0f));
 
-    EXPECT_EQ(follower->baseColor(), asset->baseColor()) << "the unoverridden item follows the asset";
-    EXPECT_EQ(stated->baseColor(), vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f)) << "the overridden item does not";
+    EXPECT_EQ(follower->resolved().base_color, asset->resolved().base_color) << "the unoverridden item follows the asset";
+    EXPECT_EQ(stated->resolved().base_color, vn::Colorf(1.0f, 0.0f, 0.0f, 1.0f)) << "the overridden item does not";
     EXPECT_NE(follower->revision(), follower_before) << "the composite revision moved with the asset";
     EXPECT_NE(stated->revision(), stated_before) << "and it moves for an instance whose item is overridden too: "
                                                     "the resolved bytes are cached under one number";
@@ -81,18 +81,18 @@ TEST(MaterialInstanceTest, ClearingAnOverrideInheritsAgain)
     const sptr<Material> asset    = makeStatedMaterial();
     auto                          instance = vn::make_shared<MaterialInstance>(asset);
     instance->setMetallic(1.0f);
-    ASSERT_EQ(instance->metallic(), 1.0f);
+    ASSERT_EQ(instance->resolved().metallic, 1.0f);
 
     const std::uint64_t before = instance->revision();
-    instance->clearOverride(MaterialItem::Metallic);
+    instance->clearOverride(MaterialParameterId::Metallic);
 
-    EXPECT_EQ(instance->metallic(), asset->metallic()) << "cleared: the asset's value applies";
-    EXPECT_EQ(instance->overrideMask(), 0U);
+    EXPECT_EQ(instance->resolved().metallic, asset->resolved().metallic) << "cleared: the asset's value applies";
+    EXPECT_TRUE(instance->overrideMask().empty());
     EXPECT_NE(instance->revision(), before) << "clearing a stated item is an edit of the instance";
 
     // Clearing what is not overridden is not an edit (the same rule the setters follow).
     const std::uint64_t quiet = instance->revision();
-    instance->clearOverride(MaterialItem::Metallic);
+    instance->clearOverride(MaterialParameterId::Metallic);
     EXPECT_EQ(instance->revision(), quiet);
 }
 
@@ -107,26 +107,26 @@ TEST(MaterialInstanceTest, ATextureSlotIsOneItem)
     asset->setTexture(TextureSlot::Normal, asset_map, asset_sampler);
 
     auto instance = vn::make_shared<MaterialInstance>(asset);
-    EXPECT_EQ(instance->texture(TextureSlot::Normal), asset_map.get()) << "an absent override inherits";
+    EXPECT_EQ(instance->resolved().textures[static_cast<std::size_t>(TextureSlot::Normal)].texture, asset_map.get()) << "an absent override inherits";
 
     auto                  own_map = vn::make_shared<Texture2D>(4, 4, vn::imaging::PixelFormat::Rgba8Unorm);
     vn::graphics::Sampler own_sampler;
     own_sampler.address_u = vn::graphics::Sampler::AddressMode::ClampToEdge;
     instance->setTexture(TextureSlot::Normal, own_map, own_sampler);
 
-    ASSERT_EQ(instance->overrideMask(), materialItemBit(MaterialItem::NormalTexture));
-    EXPECT_EQ(instance->texture(TextureSlot::Normal), own_map.get()) << "the map AND the state are the "
+    ASSERT_EQ(instance->overrideMask(), MaterialParameterMask(static_cast<std::uint32_t>(MaterialParameterId::NormalTexture)));
+    EXPECT_EQ(instance->resolved().textures[static_cast<std::size_t>(TextureSlot::Normal)].texture, own_map.get()) << "the map AND the state are the "
                                                                         "instance's";
-    EXPECT_EQ(instance->sampler(TextureSlot::Normal).address_u, vn::graphics::Sampler::AddressMode::ClampToEdge);
+    EXPECT_EQ(instance->resolved().textures[static_cast<std::size_t>(TextureSlot::Normal)].sampler.address_u, vn::graphics::Sampler::AddressMode::ClampToEdge);
 
     // A NULL texture still STATES the slot: that is how an instance removes a map its asset carries.
     instance->setTexture(TextureSlot::Normal, nullptr);
-    EXPECT_FALSE(instance->hasTexture(TextureSlot::Normal));
-    EXPECT_EQ(instance->overrideMask(), materialItemBit(MaterialItem::NormalTexture));
+    EXPECT_FALSE((instance->resolved().textures[static_cast<std::size_t>(TextureSlot::Normal)].texture != nullptr));
+    EXPECT_EQ(instance->overrideMask(), MaterialParameterMask(static_cast<std::uint32_t>(MaterialParameterId::NormalTexture)));
 
-    instance->clearOverride(MaterialItem::NormalTexture);
-    EXPECT_TRUE(instance->hasTexture(TextureSlot::Normal)) << "cleared: the asset's whole slot is back";
-    EXPECT_EQ(instance->texture(TextureSlot::Normal), asset_map.get());
+    instance->clearOverride(MaterialParameterId::NormalTexture);
+    EXPECT_TRUE((instance->resolved().textures[static_cast<std::size_t>(TextureSlot::Normal)].texture != nullptr)) << "cleared: the asset's whole slot is back";
+    EXPECT_EQ(instance->resolved().textures[static_cast<std::size_t>(TextureSlot::Normal)].texture, asset_map.get());
 }
 
 TEST(MaterialInstanceTest, TheTransparencySortReadsTheResolvedMode)
@@ -137,7 +137,7 @@ TEST(MaterialInstanceTest, TheTransparencySortReadsTheResolvedMode)
     const sptr<Material> asset    = makeStatedMaterial();
     auto                          instance = vn::make_shared<MaterialInstance>(asset);
 
-    DrawItem command(vn::sptr<Geometry>(), sptr<MaterialValues>(instance), vn::math::Mat4d{});
+    DrawItem command(vn::sptr<Geometry>(), instance, vn::math::Mat4d{});
     command.opacity = 1.0f;
     EXPECT_FALSE(command.isTransparent()) << "an opaque instance at full opacity is opaque";
 
@@ -149,7 +149,7 @@ TEST(MaterialInstanceTest, TheTransparencySortReadsTheResolvedMode)
     EXPECT_FALSE(command.isTransparent()) << "Mask never enters the transparent queue: its alpha cuts, so a "
                                              "masked leaf still occludes itself";
 
-    instance->clearOverride(MaterialItem::AlphaMode);
+    instance->clearOverride(MaterialParameterId::AlphaMode);
     EXPECT_TRUE(command.isTransparent()) << "the asset says Opaque, so the opacity decides again";
 
     command.material = nullptr;
@@ -164,31 +164,32 @@ TEST(MaterialInstanceTest, MapScalarsAndTwoSidednessOverrideAsItems)
     asset->setDoubleSided(false);
     auto instance = vn::make_shared<MaterialInstance>(asset);
 
-    EXPECT_FLOAT_EQ(instance->normalScale(), 0.5f);
-    EXPECT_FLOAT_EQ(instance->occlusionStrength(), 0.25f);
-    ASSERT_TRUE(instance->doubleSided().has_value());
-    EXPECT_FALSE(*instance->doubleSided());
+    EXPECT_FLOAT_EQ(instance->resolved().normal_scale, 0.5f);
+    EXPECT_FLOAT_EQ(instance->resolved().occlusion_strength, 0.25f);
+    ASSERT_TRUE(instance->resolved().double_sided.has_value());
+    EXPECT_FALSE(*instance->resolved().double_sided);
 
     instance->setNormalScale(1.5f);
     instance->setOcclusionStrength(2.0f);
     instance->setDoubleSided(true);
-    EXPECT_FLOAT_EQ(instance->normalScale(), 1.5f);
-    EXPECT_FLOAT_EQ(instance->occlusionStrength(), 2.0f);
-    ASSERT_TRUE(instance->doubleSided().has_value());
-    EXPECT_TRUE(*instance->doubleSided());
+    EXPECT_FLOAT_EQ(instance->resolved().normal_scale, 1.5f);
+    EXPECT_FLOAT_EQ(instance->resolved().occlusion_strength, 2.0f);
+    ASSERT_TRUE(instance->resolved().double_sided.has_value());
+    EXPECT_TRUE(*instance->resolved().double_sided);
     EXPECT_EQ(instance->overrideMask(),
-              materialItemBit(MaterialItem::NormalScale) | materialItemBit(MaterialItem::OcclusionStrength)
-                  | materialItemBit(MaterialItem::DoubleSided));
+              MaterialParameterMask(static_cast<std::uint32_t>(MaterialParameterId::NormalScale)
+                                   | static_cast<std::uint32_t>(MaterialParameterId::OcclusionStrength)
+                                   | static_cast<std::uint32_t>(MaterialParameterId::DoubleSided)));
 
-    const DrawItem live(vn::sptr<Geometry>(), sptr<MaterialValues>(instance), vn::math::Mat4d{});
+    const DrawItem live(vn::sptr<Geometry>(), instance, vn::math::Mat4d{});
     ASSERT_TRUE(live.authored_state.cullMode.has_value());
     EXPECT_EQ(*live.authored_state.cullMode, CullMode::None) << "the instance's two-sided override reaches the draw";
 
-    instance->clearOverride(MaterialItem::DoubleSided);
-    ASSERT_TRUE(instance->doubleSided().has_value());
-    EXPECT_FALSE(*instance->doubleSided()) << "clearing restores the asset's statement";
+    instance->clearOverride(MaterialParameterId::DoubleSided);
+    ASSERT_TRUE(instance->resolved().double_sided.has_value());
+    EXPECT_FALSE(*instance->resolved().double_sided) << "clearing restores the asset's statement";
 
-    DrawItem published(vn::sptr<Geometry>(), sptr<MaterialValues>(), vn::math::Mat4d{});
+    DrawItem published(vn::sptr<Geometry>(), MaterialBinding{}, vn::math::Mat4d{});
     published.material             = instance;
     published.material_description = instance->description();
     published.applyMaterialSides();
@@ -204,10 +205,10 @@ TEST(MaterialInstanceTest, ASwapOfParentIsAnEdit)
     second->setRoughness(0.875f);
 
     auto instance = vn::make_shared<MaterialInstance>(first);
-    ASSERT_EQ(instance->roughness(), first->roughness());
+    ASSERT_EQ(instance->resolved().roughness, first->resolved().roughness);
     const std::uint64_t before = instance->revision();
 
     instance->setParent(second);
-    EXPECT_EQ(instance->roughness(), 0.875f) << "the unoverridden items follow the new asset";
+    EXPECT_EQ(instance->resolved().roughness, 0.875f) << "the unoverridden items follow the new asset";
     EXPECT_NE(instance->revision(), before) << "pointing at another asset changes the resolved values";
 }

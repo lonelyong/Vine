@@ -81,12 +81,12 @@ every search, every guide table and every reader's head, which is the cost this 
 |---|---|---|---|
 | `RenderCommand` | `DrawItem` | named the engine's artifact instead of the scene's one drawable; the industry order is item, then call | `BC-17` |
 | `DrawDescription` | `DrawCall` (then `DrawPacket`, see the 2026-11-20 table) | "description" hid that it is *one drawing call* (a pass may issue several) | `BC-18` |
-| `MaterialBase` | `MaterialValues` | a base-class name on the interface that is the **read face of a material's values** (`Material` is the asset, `MaterialInstance` the instance) | `BC-19` |
+| `MaterialBase` | `MaterialValues` (then `MaterialBinding`, 2026-12-20) | a base-class name on the interface that is the **read face of a material's values** (`Material` is the asset, `MaterialInstance` the instance) | `BC-19`; superseded by `graphics-material.md` 2.14 |
 | `EngineNotReady` | `EngineNotReadyReason` | the type is a reason (`FrameCallOutcome::reason`); the name read as a state | `BC-20` |
 | `createSession` / `releaseSession` | `createFrameDriver` / `releaseFrameDriver` | the noun became *frame driver* in S2 and the verbs stayed behind | `BC-21` |
 
 - What it is: names only. `DrawItem` is still the per-frame value and `DrawPacket` still the per-pass request (`graphics-frame-pipeline.md`
-  2.2 / 2.8); `MaterialValues` is still what a description publishes; `EngineNotReadyReason` still shares its enumerators with
+  2.2 / 2.8); `MaterialDescription` is still what a description publishes and `MaterialBinding` is the holder's value; `EngineNotReadyReason` still shares its enumerators with
   `prepare()`; and `createFrameDriver` still hands out a `RenderFrameExecutor` (that type's name did not change).
 - Why now: the third round registered all five (`C-A3-02` / `C-A3-03` / `C-A3-08`, `A3-17`) and the fourth round corrected the
   register first - two of the words it had listed (`releaseResidency`, `SessionId`) no longer existed, so the batch was smaller than

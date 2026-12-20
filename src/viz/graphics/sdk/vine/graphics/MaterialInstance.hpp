@@ -3,10 +3,17 @@
 
 #include <cstdint>
 
+#include <vine/Colorf.hpp>
 #include <vine/Ptr.hpp>
+#include <vine/String.hpp>
 
+#include "ContentId.hpp"
+#include "DescriptionCache.hpp"
 #include "Material.hpp"
-#include "MaterialValues.hpp"
+#include "MaterialDescription.hpp"
+#include "MaterialParameters.hpp"
+#include "Sampler.hpp"
+#include "Texture.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -20,8 +27,8 @@ VN_GRAPHICS_NS_BEGIN
  * - WHY A SECOND TYPE instead of "a material with an optional parent": the question "does editing this change
  *   anything else?" is answered by the TYPE here, and an instance can answer "which items do I state?" -
  *   `overrideMask()`. With one class both answers become run-time data a host has to reason about.
- * - AN INSTANCE IS ALSO A DRAWABLE'S SHADING (it is a `MaterialValues`), so `DrawItem` / `Geometry` /
- *   `Primitive` / `StateNode` hold an `sptr<MaterialValues>` and nothing downstream branches on which kind it got.
+ * - A drawable carries a `MaterialBinding` (either a `Material` or a `MaterialInstance`), so nothing downstream
+ *   branches on which kind it got.
  *
  * @note
  * - The parent is a `Material`, never another instance (C1): one hop, so resolution is one copy and "what does
@@ -29,10 +36,10 @@ VN_GRAPHICS_NS_BEGIN
  * - Resolution is CACHED: `resolved()` recomputes only when the parent's revision or this instance's own
  *   revision moved (R1), so reading a resolved instance every frame costs two number comparisons.
  * - Transparency follows the resolved value: an instance that overrides the alpha mode to `Blend` is sorted as
- *   blended even when its asset is opaque (`MaterialValues::alphaMode()`).
+ *   blended even when its asset is opaque (`resolved().alpha_mode`).
  */
-class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
-    VN_OBJECT_META_DECL;
+class VN_GRAPHICS_API MaterialInstance final {
+    VN_DISABLE_COPY_MOVE(MaterialInstance);
 
   public:
     /**
@@ -41,14 +48,39 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      * @param parent The asset this instance starts by inheriting everything from.
      */
     explicit MaterialInstance(sptr<Material> parent = nullptr);
+    ~MaterialInstance();
 
   public:
     /**
+     * @brief Gets this instance's identity.
+     *
+     * @return The material id; never null for a constructed instance.
+     */
+    MaterialId id() const noexcept;
+
+    /**
+     * @brief Gets the name this instance was given.
+     *
+     * @return The name, empty when never set.
+     */
+    String name() const;
+
+    /**
+     * @brief Sets a name for this instance.
+     *
+     * @details
+     * - A name is a label, not shading: it never moves `revision()`.
+     *
+     * @param name New name.
+     */
+    void setName(const String& name);
+
+    /**
      * @brief Gets the asset this instance inherits from.
      *
-     * @return The parent, or null (the instance then starts from the engine's default material).
+     * @return The parent handle, or null (the instance then starts from the engine's default material).
      */
-    rptr<Material> parent() const;
+    sptr<Material> parent() const;
 
     /**
      * @brief Points this instance at another asset.
@@ -111,7 +143,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
     void setOcclusionStrength(float strength);
 
     /**
-     * @brief States a two-sidedness for this instance (clearOverride(MaterialItem::DoubleSided) restores the asset).
+     * @brief States a two-sidedness for this instance (clearOverride(MaterialParameterId::DoubleSided) restores the asset).
      *
      * @param double_sided true for both sides, false to cull back faces.
      */
@@ -120,7 +152,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
     /**
      * @brief States an alpha mode for this instance.
      *
-     * @param mode New alpha mode (the getter is `MaterialValues::alphaMode()`).
+     * @param mode New alpha mode (read back as `resolved().alpha_mode`).
      */
     void setAlphaMode(AlphaMode mode);
 
@@ -150,14 +182,14 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      * @param item The item to test.
      * @return true when the item is overridden (the parent's value does not apply).
      */
-    bool hasOverride(MaterialItem item) const;
+    bool hasOverride(MaterialParameterId item) const;
 
     /**
-     * @brief Gets every item this instance states, as the bits of `MaterialItem`.
+     * @brief Gets every item this instance states.
      *
-     * @return The override mask (0 when it inherits everything).
+     * @return The override mask (empty when it inherits everything).
      */
-    std::uint32_t overrideMask() const;
+    MaterialParameterMask overrideMask() const;
 
     /**
      * @brief Stops overriding one item: the parent's value applies again from the next resolution.
@@ -169,7 +201,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      *
      * @param item The item to stop stating.
      */
-    void clearOverride(MaterialItem item);
+    void clearOverride(MaterialParameterId item);
 
     /**
      * @brief Gets this instance's values: the parent's, with every overridden item replaced.
@@ -180,7 +212,7 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      *
      * @return The resolved parameters.
      */
-    const MaterialParameters& resolved() const noexcept override;
+    const MaterialParameters& resolved() const noexcept;
 
     /**
      * @brief Gets the revision of the resolved values.
@@ -192,28 +224,43 @@ class VN_GRAPHICS_API MaterialInstance : public MaterialValues {
      *
      * @return A per-instance monotonic number, 0 until the first resolution.
      */
-    std::uint64_t revision() const noexcept override;
+    std::uint64_t revision() const noexcept;
+
+    /**
+     * @brief Gets the resolved values as an immutable value, building it when the revision moved.
+     *
+     * @return The cached description for the current revision.
+     */
+    sptr<const MaterialDescription> description() const;
+
+    /**
+     * @brief Gets the cached description WITHOUT building one - null when the revision moved since it was built.
+     *
+     * @return The value built for the current revision, or null.
+     */
+    sptr<const MaterialDescription> cachedDescription() const noexcept;
 
   private:
     /** @brief Recomputes the cache from the parent plus this instance's overrides. */
     void resolve() const noexcept;
 
-    /** @brief Marks one item as overridden and moves the revision. */
-    void markOverridden(MaterialItem item);
-
   private:
-    sptr<Material> parent_;
+    MaterialId                                        id_;
+    String                                            name_;
+    sptr<Material>                                    parent_;
     /// Only the items whose bit is set in `overrides_mask_` are meaningful (a sparse overlay, see the class note).
-    MaterialParameters overrides_{};
-    std::uint32_t      overrides_mask_ = 0;
+    MaterialParameters                                overrides_{};
+    MaterialParameterMask                            overrides_mask_{};
     /// Moves on every edit of this instance's own overrides or of the parent asset it points at.
-    std::uint64_t own_revision_        = 0;
+    std::uint64_t                                     own_revision_ = 0;
 
     /// The resolution cache and the two keys it was computed with (R1).
-    mutable MaterialParameters resolved_{};
-    mutable std::uint64_t      resolved_parent_revision_ = 0;
-    mutable std::uint64_t      resolved_own_revision_    = 0;
-    mutable std::uint64_t      resolved_revision_        = 0;
+    mutable MaterialParameters                        resolved_{};
+    mutable std::uint64_t                             resolved_parent_revision_ = 0;
+    mutable std::uint64_t                             resolved_own_revision_    = 0;
+    mutable std::uint64_t                             resolved_revision_        = 0;
+    /// The one value per revision (see description()).
+    mutable detail::DescriptionCache<MaterialDescription> description_;
 };
 
 VN_GRAPHICS_NS_END

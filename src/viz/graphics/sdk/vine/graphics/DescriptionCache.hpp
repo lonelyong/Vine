@@ -16,7 +16,7 @@ namespace detail
  * @brief ONE immutable value per revision of its source, shared by every reader that asks for it.
  *
  * @details
- * - WHAT IT OWNS (`G1` / `G6`). `Geometry::description()`, `MaterialValues::description()` and
+ * - WHAT IT OWNS (`G1` / `G6`). `Geometry::description()`, `Material::description()` / `MaterialInstance::description()` and
  *   `ShaderProgram::description()` are one rule - "the source's current revision, as an immutable value, built once
  *   and handed to whoever asks" - and it used to be spelled three times by hand. Three copies were three chances to
  *   get the concurrency half wrong, and two of them had no lock at all: two engines describing one content object

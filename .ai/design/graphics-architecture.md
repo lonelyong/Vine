@@ -149,7 +149,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 | A **pixel format** | `RenderTarget.hpp`'s `ColorFormat` / `DepthFormat` | `grep -rn 'ColorFormat::\|DepthFormat::' src` - each backend's format table (vk `TargetObjects.cpp` and its support mask), `Readback.cpp`'s two width tables, vk `ContentImages.cpp`'s `formatOf` |
 | A **pass declaration field** | `PassDesc.hpp` | `Plan.cpp` (diff, validation, `describe`), `FrameDescription.hpp`'s `PassDraw`, `OwnedFrame`'s borrow rule, each backend's recorder |
 | A **content channel** (vertex attribute) | `Geometry.hpp`'s `GeometryDescription` channel table | `ShaderAbi.hpp`'s block layout, vk `ContentDraw.cpp`'s channel → location and vertex format, a new backend's own binding |
-| A **content node type** | **none - the host subclasses** `Node` / `Group` / `StateNode` / `MaterialValues` | nothing in the engine: the `obj_cast` dispatch and the fold recognise a subclass; the host's own tests carry it (2.17's open axis) |
+| A **content node type** | **none - the host subclasses** `Node` / `Group` / `StateNode` (`Material` and `MaterialInstance` are closed content nodes) | nothing in the engine: the `obj_cast` dispatch and the fold recognise a subclass; the host's own tests carry it (2.17's open axis) |
 | A **diagnostic code** | the report site (a `u8"module.name"` literal) | `scripts/diagnostic_codes.txt` (the registry, checked in both directions), and - in a backend - the refusal switch that names its codes (vk `ContentRefusalCause`) |
 | A **backend** (and, for a second API FAMILY such as D3D12 or Metal, also its `check_<family>_exposure` gate over the SDK's family spelling and its own shader translation - the SDK keeps ONE shader source language, review 8 `P4`) | a new plugin (`Plugin.cpp` + `BackendFactory.cpp`) | implement `RenderBackend`'s two halves, state the ABI handshake, add its own `test_*`, a `check_*_exposure` gate, and its registration |
 
@@ -277,7 +277,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
       ABI bump when a value crossing the seam changes), not a refactor.
     * **OPEN** - what a host extends without the framework changing: a pass is a declaration (`PassDesc`, whose target,
       inputs, program, viewport, state and hook are all data), a program is supplied (`PassDesc::program` - one field
-      whose reading the pass' kind decides), a material implements `MaterialValues::resolved()`, a node type subclasses `Node` / `Group` /
+      whose reading the pass' kind decides), a material selects or overlays `MaterialParameters` (`Material` / `MaterialInstance` held through `MaterialBinding`), a node type subclasses `Node` / `Group` /
       `StateNode`, a backend implements `RenderBackend`.
     * **NOT EXTENSIBLE, only configurable** - what the DEVICE answers and a host reads: `Capabilities`, `Limits`, the two
       report values. A host branches on these; it does not add to them.
@@ -317,7 +317,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     mirror may answer a later question from an older answer only while it can name the thing that answer was computed
     from. Five spellings cover the module, and a new table chooses one of them:
     - **a source-revision value**: the key is the source's own `revision()`, measured inside the same lock that builds
-      the value (the rule behind `Geometry::description`, `MaterialValues::description` and `ShaderProgram::description`,
+      the value (the rule behind `Geometry::description`, `Material::description` / `MaterialInstance::description` and `ShaderProgram::description`,
       one home in `detail::DescriptionCache`);
     - **a content-side table**: identity PLUS the clock the content moved on - the baked rows record their root's
       `NodeId` and compare its `contentEpoch`, because two trees built by one builder reach the same epoch (review 22
@@ -433,7 +433,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     `Object*` channels (`PassChain::addOverlay`, `RenderDevice::releaseContent`, `DocumentManager::open`, `EventBus`) are
     the whole service `Object` adds; ownership is the `sptr` control block's and needs no base (`base-shared-ownership.md`).
     In the graphics SDK the `Object` family is therefore exactly the types whose runtime type is queried - the `Node`
-    family (`Group`, `StateNode`, `Geometry`, `AutoTransform`), `MaterialValues`, `Texture`, `ShaderProgram`, the overlays
+    family (`Group`, `StateNode`, `Geometry`, `AutoTransform`), `Texture`, `ShaderProgram`, the overlays
     `AxisGizmo` / `FpsOverlay`, and `Scene` (subclassed by `detail::Backdrop` and reached by `dynamic_cast`) - while the
     closed concrete types with neither a dispatch site nor an `Object*` channel - `Camera`, `Light`, `RenderPass`,
     `RenderTarget`, `RenderEngine`, `PassChain`, `ImageRef`, `RenderBackend` - derive nothing.

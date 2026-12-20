@@ -489,7 +489,7 @@ void SceneRenderView::applyDefaultMaterials(vn::graphics::Node& node,
                                             const vn::sptr<vn::graphics::Material>& shared)
 {
     if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(&node)) {
-        if (geometry->material() == nullptr) {
+        if (geometry->material().empty()) {
             geometry->setMaterial(shared);
         }
         return;

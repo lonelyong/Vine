@@ -1,7 +1,8 @@
 /**
  * @brief The describe-once rule as a type: one value per revision, built once, shared by every reader.
  *
- * The rule behind `Geometry::description()`, `MaterialValues::description()` and `ShaderProgram::description()` used
+ * The rule behind `Geometry::description()`, `Material::description()` / `MaterialInstance::description()` and
+ * `ShaderProgram::description()` used
  * to be spelled three times by hand, and only the geometry copy had a lock - so two engines describing one program or
  * one material could tear the cache member or hand out two identities for one revision, which is the exact defect
  * `graphics-threading.md` 2.16 claims is impossible. The cases below pin the type's three promises, one per case:

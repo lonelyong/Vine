@@ -38,15 +38,12 @@ template <typename T>
 concept ObjectDerived = std::is_base_of_v<vn::Object, T>;
 
 // THE TYPES WHOSE RUNTIME TYPE IS QUERIED OR THAT TRAVEL AS Object* (graphics-architecture.md 2.24):
-// the Node family (obj_cast in the scene walk), MaterialValues / Texture / ShaderProgram (releaseContent's
-// obj_cast), the overlays (PassChain's Object* content and its obj_cast), and Scene (reached by dynamic_cast
-// from detail::Backdrop).
+// the Node family (obj_cast in the scene walk), Texture / ShaderProgram (releaseContent's obj_cast), the overlays
+// (PassChain's Object* content and its obj_cast), and Scene (reached by dynamic_cast from detail::Backdrop).
 static_assert(ObjectDerived<vn::graphics::Node>);
 static_assert(ObjectDerived<vn::graphics::Group>);
 static_assert(ObjectDerived<vn::graphics::StateNode>);
 static_assert(ObjectDerived<vn::graphics::Geometry>);
-static_assert(ObjectDerived<vn::graphics::Material>);
-static_assert(ObjectDerived<vn::graphics::MaterialInstance>);
 static_assert(ObjectDerived<vn::graphics::Texture>);
 static_assert(ObjectDerived<vn::graphics::Texture2D>);
 static_assert(ObjectDerived<vn::graphics::ShaderProgram>);
@@ -58,6 +55,8 @@ static_assert(ObjectDerived<vn::graphics::Scene>);
 // would claim a runtime type nothing asks about.
 static_assert(!ObjectDerived<vn::graphics::Camera>);
 static_assert(!ObjectDerived<vn::graphics::Light>);
+static_assert(!ObjectDerived<vn::graphics::Material>);
+static_assert(!ObjectDerived<vn::graphics::MaterialInstance>);
 static_assert(!ObjectDerived<vn::graphics::RenderPass>);
 static_assert(!ObjectDerived<vn::graphics::RenderTarget>);
 static_assert(!ObjectDerived<vn::graphics::RenderEngine>);

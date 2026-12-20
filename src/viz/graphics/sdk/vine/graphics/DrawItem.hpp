@@ -6,7 +6,7 @@
 
 #include "ContentId.hpp"
 #include "Geometry.hpp"
-#include "Material.hpp"
+#include "MaterialBinding.hpp"
 #include "RenderState.hpp"
 #include "ShaderProgram.hpp"
 
@@ -61,8 +61,8 @@ struct VN_GRAPHICS_API DrawItem {
     /** Which of the geometry's primitives this command draws (its index, see Geometry::primitive). */
     std::uint32_t primitive_index{ 0 };
 
-    /** Material to use (an asset, or an instance over one - see MaterialValues). */
-    sptr<MaterialValues> material;
+    /** Material to use (an asset, or an instance over one - see MaterialBinding). */
+    MaterialBinding material;
 
     /**
      * @brief The material's values at the revision this frame crosses with, or null when nobody published them.
@@ -164,9 +164,9 @@ struct VN_GRAPHICS_API DrawItem {
         // this frame's sort. A hand-built command with neither value nor object falls through to the opacity alone,
         // which is the engine's default (opaque) material.
         if (material_description != nullptr) {
-            return material_description->isTransparent(opacity);
+            return alphaModeSortsTransparent(material_description->values().alpha_mode, opacity);
         }
-        return alphaModeSortsTransparent(material != nullptr ? material->alphaMode() : AlphaMode::Opaque, opacity);
+        return alphaModeSortsTransparent(material.empty() ? AlphaMode::Opaque : material.resolved().alpha_mode, opacity);
     }
 
     /** Effective opacity in [0, 1]: scene x nodes x leaf geometry. */
@@ -223,7 +223,7 @@ struct VN_GRAPHICS_API DrawItem {
      * @param model         World-space model matrix.
      * @param primitive_index Which of @p g's primitives this command draws.
      */
-    DrawItem(sptr<Geometry> g, sptr<MaterialValues> m, const Mat4d& model, std::uint32_t primitive_index = 0);
+    DrawItem(sptr<Geometry> g, MaterialBinding m, const Mat4d& model, std::uint32_t primitive_index = 0);
 
     /** @brief Gets the primitive this command draws (null when the geometry no longer has it).
      *

@@ -895,6 +895,18 @@ bool RenderEngine::releaseContent(rptr<const Object> content)
     return target != nullptr && target->releaseContent(content);
 }
 
+bool RenderEngine::releaseContent(const Material& material)
+{
+    rptr<RenderBackend> target = device();
+    return target != nullptr && target->releaseContent(material);
+}
+
+bool RenderEngine::releaseContent(const MaterialInstance& instance)
+{
+    rptr<RenderBackend> target = device();
+    return target != nullptr && target->releaseContent(instance);
+}
+
 bool RenderEngine::releaseContent(const vn::Buffer<float>& buffer)
 {
     rptr<RenderBackend> target = device();

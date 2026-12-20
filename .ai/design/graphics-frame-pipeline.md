@@ -413,7 +413,7 @@
 | `Node::setVisible(bool)` | hiding is compiled by publication into "no rows" | exists |
 | `ContentRegistry::allocate<Tag>() / release(handle) / alive(handle)` | the only source of ids; a stale handle answers gone | exists (`ContentId.hpp`) |
 | `ContentRef{Handle id, uint64 revision}` | the cross-layer key; `contentRefOf()` is the only construction | exists |
-| `Geometry::description()` / `MaterialValues::description()` | immutable values cached by revision | exists |
+| `Geometry::description()` / `Material::description()` / `MaterialInstance::description()` | immutable values cached by revision | exists |
 | `ShaderProgram::description() → sptr<const ShaderProgramDescription>` | program text + id + revision; cached by revision | landed |
 | `Light::value() → LightValue` | the light's value half; `Scene::lightSet()` assembles them into **one immutable set** (`LightSet`) and shares it into `DrawPacket::light_values` when a pass describes itself (one set per frame, not one `vector` per pass) | landed |
 

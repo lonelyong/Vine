@@ -2745,16 +2745,17 @@ TEST(MaterialTest, Defaults)
     // The defaults are the ones the ABI block states (ShaderAbi.hpp): content with no material and content with a
     // default one look the same, so "the default material" has one definition rather than two.
     Material mat;
-    EXPECT_FLOAT_EQ(mat.baseColor().r, 0.8f);
-    EXPECT_FLOAT_EQ(mat.baseColor().a, 1.0f);
-    EXPECT_FLOAT_EQ(mat.emissive().r, 0.0f);
-    EXPECT_FLOAT_EQ(mat.emissive().a, 1.0f) << "the default strength is 1, on a colour that emits nothing";
-    EXPECT_FLOAT_EQ(mat.metallic(), 0.0f);
-    EXPECT_FLOAT_EQ(mat.roughness(), 0.5f) << "the geometry-side PbrMaterial states the same default";
-    EXPECT_FLOAT_EQ(mat.occlusion(), 1.0f);
-    EXPECT_EQ(mat.alphaMode(), AlphaMode::Opaque);
-    EXPECT_FLOAT_EQ(mat.alphaCutoff(), 0.5f);
-    EXPECT_EQ(mat.texture(TextureSlot::BaseColor), nullptr);
+    const MaterialParameters& values = mat.resolved();
+    EXPECT_FLOAT_EQ(values.base_color.r, 0.8f);
+    EXPECT_FLOAT_EQ(values.base_color.a, 1.0f);
+    EXPECT_FLOAT_EQ(values.emissive.r, 0.0f);
+    EXPECT_FLOAT_EQ(values.emissive.a, 1.0f) << "the default strength is 1, on a colour that emits nothing";
+    EXPECT_FLOAT_EQ(values.metallic, 0.0f);
+    EXPECT_FLOAT_EQ(values.roughness, 0.5f) << "the geometry-side PbrMaterial states the same default";
+    EXPECT_FLOAT_EQ(values.occlusion, 1.0f);
+    EXPECT_EQ(values.alpha_mode, AlphaMode::Opaque);
+    EXPECT_FLOAT_EQ(values.alpha_cutoff, 0.5f);
+    EXPECT_EQ(values.textures[static_cast<std::size_t>(TextureSlot::BaseColor)].texture, nullptr);
     EXPECT_EQ(mat.revision(), 0u);
 }
 
@@ -2774,19 +2775,20 @@ TEST(MaterialTest, Setters)
     mat.setAlphaCutoff(0.125f);
 
     EXPECT_EQ(mat.name(), u8"red");
-    EXPECT_FLOAT_EQ(mat.baseColor().r, 1.0f);
-    EXPECT_FLOAT_EQ(mat.baseColor().a, 0.5f);
-    EXPECT_FLOAT_EQ(mat.emissive().b, 0.0f);
-    EXPECT_FLOAT_EQ(mat.emissive().a, 2.0f) << "emissive alpha is the STRENGTH, not an opacity";
-    EXPECT_FLOAT_EQ(mat.metallic(), 0.75f);
-    EXPECT_FLOAT_EQ(mat.roughness(), 0.25f);
-    EXPECT_FLOAT_EQ(mat.occlusion(), 0.5f);
-    EXPECT_FLOAT_EQ(mat.normalScale(), 0.4f);
-    EXPECT_FLOAT_EQ(mat.occlusionStrength(), 0.7f);
-    ASSERT_TRUE(mat.doubleSided().has_value());
-    EXPECT_TRUE(*mat.doubleSided());
-    EXPECT_EQ(mat.alphaMode(), AlphaMode::Blend);
-    EXPECT_FLOAT_EQ(mat.alphaCutoff(), 0.125f);
+    const MaterialParameters& values = mat.resolved();
+    EXPECT_FLOAT_EQ(values.base_color.r, 1.0f);
+    EXPECT_FLOAT_EQ(values.base_color.a, 0.5f);
+    EXPECT_FLOAT_EQ(values.emissive.b, 0.0f);
+    EXPECT_FLOAT_EQ(values.emissive.a, 2.0f) << "emissive alpha is the STRENGTH, not an opacity";
+    EXPECT_FLOAT_EQ(values.metallic, 0.75f);
+    EXPECT_FLOAT_EQ(values.roughness, 0.25f);
+    EXPECT_FLOAT_EQ(values.occlusion, 0.5f);
+    EXPECT_FLOAT_EQ(values.normal_scale, 0.4f);
+    EXPECT_FLOAT_EQ(values.occlusion_strength, 0.7f);
+    ASSERT_TRUE(values.double_sided.has_value());
+    EXPECT_TRUE(*values.double_sided);
+    EXPECT_EQ(values.alpha_mode, AlphaMode::Blend);
+    EXPECT_FLOAT_EQ(values.alpha_cutoff, 0.125f);
 }
 
 TEST(MaterialTest, AMaterialsTwoSidedStatementReachesAuthoredCulling)
@@ -2824,27 +2826,29 @@ TEST(MaterialTest, CarriesTheFiveTextureSlots)
     for (const TextureSlot slot :
          { TextureSlot::BaseColor, TextureSlot::MetallicRoughness, TextureSlot::Normal, TextureSlot::Occlusion, TextureSlot::Emissive })
     {
-        EXPECT_EQ(mat.texture(slot), nullptr);
-        EXPECT_FALSE(mat.hasTexture(slot));
+        EXPECT_EQ(mat.resolved().textures[static_cast<std::size_t>(slot)].texture, nullptr);
+        EXPECT_EQ(mat.resolved().textures[static_cast<std::size_t>(slot)].texture, nullptr);
     }
-    EXPECT_EQ(mat.sampler(TextureSlot::BaseColor), Sampler{}) << "an absent slot still states the default read state";
+    EXPECT_EQ(mat.resolved().textures[static_cast<std::size_t>(TextureSlot::BaseColor)].sampler, Sampler{})
+        << "an absent slot still states the default read state";
 
     Sampler state;
     state.address_u = Sampler::AddressMode::ClampToEdge;
     mat.setTexture(TextureSlot::BaseColor, texture, state);
     mat.setTexture(TextureSlot::MetallicRoughness, other);
 
-    EXPECT_EQ(mat.texture(TextureSlot::BaseColor), texture.get());
-    EXPECT_EQ(mat.texture(TextureSlot::MetallicRoughness), other.get());
-    EXPECT_EQ(mat.texture(TextureSlot::Normal), nullptr);
-    EXPECT_TRUE(mat.hasTexture(TextureSlot::BaseColor));
-    EXPECT_EQ(mat.sampler(TextureSlot::BaseColor).address_u, Sampler::AddressMode::ClampToEdge)
+    EXPECT_EQ(mat.resolved().textures[static_cast<std::size_t>(TextureSlot::BaseColor)].texture, texture.get());
+    EXPECT_EQ(mat.resolved().textures[static_cast<std::size_t>(TextureSlot::MetallicRoughness)].texture, other.get());
+    EXPECT_EQ(mat.resolved().textures[static_cast<std::size_t>(TextureSlot::Normal)].texture, nullptr);
+    EXPECT_NE(mat.resolved().textures[static_cast<std::size_t>(TextureSlot::BaseColor)].texture, nullptr);
+    EXPECT_EQ(mat.resolved().textures[static_cast<std::size_t>(TextureSlot::BaseColor)].sampler.address_u,
+              Sampler::AddressMode::ClampToEdge)
         << "the slot carries its own read state, not the cache's default";
     EXPECT_EQ(texture.useCount(), 2u);
 
     mat.clearTexture(TextureSlot::BaseColor);
-    EXPECT_EQ(mat.texture(TextureSlot::BaseColor), nullptr);
-    EXPECT_FALSE(mat.hasTexture(TextureSlot::BaseColor));
+    EXPECT_EQ(mat.resolved().textures[static_cast<std::size_t>(TextureSlot::BaseColor)].texture, nullptr);
+    EXPECT_EQ(mat.resolved().textures[static_cast<std::size_t>(TextureSlot::BaseColor)].texture, nullptr);
     EXPECT_EQ(texture.useCount(), 1u) << "clearing the slot released the material's reference";
 }
 
@@ -2925,7 +2929,7 @@ TEST(MaterialInheritanceTest, ASubtreeMaterialCoversEveryGeometryUnderIt)
     const auto commands = commandsOf(state, camera);
 
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), material.get());
+    EXPECT_EQ(commands[0].material.asset().get(), material.get());
 }
 
 TEST(MaterialInheritanceTest, AGeometrysOwnMaterialWinsOverAnAncestor)
@@ -2945,7 +2949,7 @@ TEST(MaterialInheritanceTest, AGeometrysOwnMaterialWinsOverAnAncestor)
     const auto commands = commandsOf(state, camera);
 
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), own.get()) << "the leaf is consulted first";
+    EXPECT_EQ(commands[0].material.asset().get(), own.get()) << "the leaf is consulted first";
 }
 
 TEST(MaterialInheritanceTest, TheNearestAncestorWinsWhenSeveralSetOne)
@@ -2966,7 +2970,7 @@ TEST(MaterialInheritanceTest, TheNearestAncestorWinsWhenSeveralSetOne)
     const auto commands = commandsOf(outer, camera);
 
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), innermost.get()) << "a material replaces the shading wholesale";
+    EXPECT_EQ(commands[0].material.asset().get(), innermost.get()) << "a material replaces the shading wholesale";
 }
 
 TEST(MaterialInheritanceTest, ClearingTheOverrideRestoresInheritance)
@@ -2988,7 +2992,7 @@ TEST(MaterialInheritanceTest, ClearingTheOverrideRestoresInheritance)
     const auto commands = commandsOf(outer, camera);
 
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), inherited.get());
+    EXPECT_EQ(commands[0].material.asset().get(), inherited.get());
 }
 
 TEST(MaterialInheritanceTest, TwoSubtreesWithDifferentMaterialsResolveSeparately)
@@ -3014,8 +3018,8 @@ TEST(MaterialInheritanceTest, TwoSubtreesWithDifferentMaterialsResolveSeparately
     const auto commands = commandsOf(root, camera);
 
     ASSERT_EQ(commands.size(), 2u);
-    EXPECT_EQ(commands[0].material.get(), left_material.get());
-    EXPECT_EQ(commands[1].material.get(), right_material.get());
+    EXPECT_EQ(commands[0].material.asset().get(), left_material.get());
+    EXPECT_EQ(commands[1].material.asset().get(), right_material.get());
 }
 
 TEST(MaterialInheritanceTest, WithoutAnyMaterialTheCommandCarriesNone)
@@ -3029,7 +3033,7 @@ TEST(MaterialInheritanceTest, WithoutAnyMaterialTheCommandCarriesNone)
     const auto commands = commandsOf(state, camera);
 
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), nullptr);
+    EXPECT_TRUE(commands[0].material.empty());
 }
 
 // ============ Texture ============
@@ -11540,9 +11544,9 @@ TEST(SceneTest, TheDrawResolvesPrimitiveThenGeometryThenStateNode)
     setupLookAtCamera(cam);
     auto commands = (*scene.collectDrawItems(&cam));
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), geom_material.get()) << "the geometry default beats the StateNode";
+    EXPECT_EQ(commands[0].material.asset().get(), geom_material.get()) << "the geometry default beats the StateNode";
     EXPECT_EQ(commands[0].program.get(), geom_program.get());
-    EXPECT_EQ(effectiveMaterial(geom).get(), geom_material.get());
+    EXPECT_EQ(effectiveMaterial(geom).asset().get(), geom_material.get());
     EXPECT_EQ(effectiveProgram(geom).get(), geom_program.get());
 
     // The draw's own choice beats the geometry default.
@@ -11555,7 +11559,7 @@ TEST(SceneTest, TheDrawResolvesPrimitiveThenGeometryThenStateNode)
 
     commands = (*scene.collectDrawItems(&cam));
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), draw_material.get());
+    EXPECT_EQ(commands[0].material.asset().get(), draw_material.get());
     EXPECT_EQ(commands[0].program.get(), draw_program.get());
 
     // Clearing the draw's overrides falls back to the geometry default, not the StateNode.
@@ -11564,14 +11568,14 @@ TEST(SceneTest, TheDrawResolvesPrimitiveThenGeometryThenStateNode)
     draw.program  = nullptr;
     geom->setPrimitive(0, std::move(draw));
     commands = (*scene.collectDrawItems(&cam));
-    EXPECT_EQ(commands[0].material.get(), geom_material.get());
+    EXPECT_EQ(commands[0].material.asset().get(), geom_material.get());
     EXPECT_EQ(commands[0].program.get(), geom_program.get());
 
     // Clearing the geometry defaults hands the draws back to the StateNode.
     geom->setMaterial(nullptr);
     geom->setProgram(nullptr);
     commands = (*scene.collectDrawItems(&cam));
-    EXPECT_EQ(commands[0].material.get(), state_material.get());
+    EXPECT_EQ(commands[0].material.asset().get(), state_material.get());
     EXPECT_EQ(commands[0].program.get(), state_program.get());
 }
 
@@ -11792,14 +11796,14 @@ TEST(GeometryTest, MaterialAndProgramAreGeometryDefaultsNotBatchWrites)
     EXPECT_EQ(geom.primitiveCount(), 0u);
     geom.setMaterial(default_material);
     geom.setProgram(default_program);
-    EXPECT_EQ(geom.material(), default_material.get());
+    EXPECT_EQ(geom.material().asset().get(), default_material.get());
     EXPECT_EQ(geom.program(), default_program.get());
     EXPECT_EQ(geom.primitiveCount(), 0u) << "a default is not a primitive";
 
     vn::models::Vec3fArray points = { vn::math::Vec3f(0, 0, 0), vn::math::Vec3f(1, 0, 0), vn::math::Vec3f(0, 1, 0) };
     geom.setPositions(packAttribute(points));
     ASSERT_EQ(geom.primitiveCount(), 1u);
-    EXPECT_EQ(geom.primitive(0)->material, nullptr) << "the installed draw states no override yet";
+    EXPECT_TRUE(geom.primitive(0)->material.empty()) << "the installed draw states no override yet";
     EXPECT_EQ(geom.primitive(0)->program, nullptr);
 
     // A primitive's own choice wins, and a later geometry-default write leaves it alone.
@@ -11812,7 +11816,7 @@ TEST(GeometryTest, MaterialAndProgramAreGeometryDefaultsNotBatchWrites)
 
     geom.setMaterial(default_material);
     geom.setProgram(default_program);
-    EXPECT_EQ(geom.primitive(0)->material.get(), own_material.get()) << "setMaterial is not a batch write";
+    EXPECT_EQ(geom.primitive(0)->material.asset().get(), own_material.get()) << "setMaterial is not a batch write";
     EXPECT_EQ(geom.primitive(0)->program.get(), own_program.get());
 
     // The same pointer is not an announcement; a real change is.
@@ -11823,7 +11827,7 @@ TEST(GeometryTest, MaterialAndProgramAreGeometryDefaultsNotBatchWrites)
     geom.setMaterial(nullptr);
     EXPECT_GT(geom.contentEpoch(), epoch);
     geom.setProgram(nullptr);
-    EXPECT_EQ(geom.material(), nullptr);
+    EXPECT_TRUE(geom.material().empty());
     EXPECT_EQ(geom.program(), nullptr);
 }
 
@@ -13038,8 +13042,8 @@ TEST(SceneTest, TheFoldedStateAgreesWithTheUpWalkingHelpers)
 
     // The single-valued items: the leaf's own material wins over every ancestor's, the program comes from
     // the nearest ancestor that has one.
-    EXPECT_EQ(command.material.get(), own_material.get());
-    EXPECT_EQ(command.material.get(), effectiveMaterial(geometry.get()).get());
+    EXPECT_EQ(command.material.asset().get(), own_material.get());
+    EXPECT_EQ(command.material.asset().get(), effectiveMaterial(geometry.get()).asset().get());
     EXPECT_EQ(command.program.get(), inner_program.get());
     EXPECT_EQ(command.program.get(), effectiveProgram(geometry.get()).get());
 
@@ -13047,8 +13051,8 @@ TEST(SceneTest, TheFoldedStateAgreesWithTheUpWalkingHelpers)
     geometry->setMaterial(nullptr);
     const auto inherited = (*scene.collectDrawItems(&cam));
     ASSERT_EQ(inherited.size(), 1u);
-    EXPECT_EQ(inherited[0].material.get(), outer_material.get());
-    EXPECT_EQ(inherited[0].material.get(), effectiveMaterial(geometry.get()).get());
+    EXPECT_EQ(inherited[0].material.asset().get(), outer_material.get());
+    EXPECT_EQ(inherited[0].material.asset().get(), effectiveMaterial(geometry.get()).asset().get());
 
     // A hidden StateNode hides its whole subtree (the fold must not outlive the culling decision).
     inner->setVisible(false);
@@ -18280,7 +18284,7 @@ TEST(SceneMutationTest, ReparentingSwapsWhichStateOverridesApply)
 
     auto commands = (*scene.collectDrawItems(&cam));
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), material_a.get());
+    EXPECT_EQ(commands[0].material.asset().get(), material_a.get());
     EXPECT_EQ(commands[0].program.get(), program_a.get());
     EXPECT_NEAR(commands[0].opacity, 0.25f, 1e-5f);
 
@@ -18289,7 +18293,7 @@ TEST(SceneMutationTest, ReparentingSwapsWhichStateOverridesApply)
     state_b->addChild(holder);
     commands = (*scene.collectDrawItems(&cam));
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), material_b.get());
+    EXPECT_EQ(commands[0].material.asset().get(), material_b.get());
     EXPECT_EQ(commands[0].program.get(), program_b.get());
     EXPECT_NEAR(commands[0].opacity, 0.5f, 1e-5f);
 
@@ -18297,7 +18301,7 @@ TEST(SceneMutationTest, ReparentingSwapsWhichStateOverridesApply)
     state_a->addChild(holder);
     commands = (*scene.collectDrawItems(&cam));
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), material_a.get());
+    EXPECT_EQ(commands[0].material.asset().get(), material_a.get());
     EXPECT_EQ(commands[0].program.get(), program_a.get());
     EXPECT_NEAR(commands[0].opacity, 0.25f, 1e-5f);
 }
@@ -18327,7 +18331,7 @@ TEST(SceneMutationTest, SwappingMaterialAndProgramTakesEffectOnTheNextCollection
     geom->setProgram(program_x);
     auto commands = (*scene.collectDrawItems(&cam));
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), material_x.get());
+    EXPECT_EQ(commands[0].material.asset().get(), material_x.get());
     EXPECT_EQ(commands[0].program.get(), program_x.get());
     ASSERT_TRUE(commands[0].authored_state.cullMode.has_value());
     EXPECT_EQ(*commands[0].authored_state.cullMode, CullMode::Back);
@@ -18339,7 +18343,7 @@ TEST(SceneMutationTest, SwappingMaterialAndProgramTakesEffectOnTheNextCollection
     geom->setProgram(program_y);
     commands = (*scene.collectDrawItems(&cam));
     ASSERT_EQ(commands.size(), 1u);
-    EXPECT_EQ(commands[0].material.get(), material_y.get());
+    EXPECT_EQ(commands[0].material.asset().get(), material_y.get());
     EXPECT_EQ(commands[0].program.get(), program_y.get());
     ASSERT_TRUE(commands[0].authored_state.cullMode.has_value());
     EXPECT_EQ(*commands[0].authored_state.cullMode, CullMode::None);

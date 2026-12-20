@@ -28,7 +28,7 @@ void applyMaterialSidesTo(RenderState& state, const std::optional<bool>& sides) 
 
 } // namespace
 
-DrawItem::DrawItem(sptr<Geometry> g, sptr<MaterialValues> m, const Mat4d& model, std::uint32_t primitive_index)
+DrawItem::DrawItem(sptr<Geometry> g, MaterialBinding m, const Mat4d& model, std::uint32_t primitive_index)
   : geometry(std::move(g))
   , description(geometry != nullptr ? geometry->description() : sptr<const GeometryDescription>{})
   , primitive_index(primitive_index)
@@ -41,13 +41,13 @@ DrawItem::DrawItem(sptr<Geometry> g, sptr<MaterialValues> m, const Mat4d& model,
     // The shape is taken HERE, once, where the content lives: it is what a recording side reads, so a command that
     // crosses a thread carries no read of the object it came from (see DrawItem::geometryDescription). A
     // hand-built caller states the rest through setGeometry / setMaterial / setProgram.
-    if (material != nullptr) {
+    if (!material.empty()) {
         // The constructor does NOT freeze material_description here: a hand-built command whose material object is
         // edited afterwards keeps reading the live values until the host publishes a description (see
         // DrawItem::materialDescription and MaterialInstanceTest.TheTransparencySortReadsTheResolvedMode). It still
         // applies the material's two-sided statement to authored culling, when no StateNode stated one - through the
         // resolved accessor, so it mints no MaterialDescription the command does not keep.
-        applyMaterialSidesTo(authored_state, material->doubleSided());
+        applyMaterialSidesTo(authored_state, material.resolved().double_sided);
     }
 }
 
@@ -66,7 +66,7 @@ sptr<const MaterialDescription> DrawItem::materialDescription() const
     }
     // A HAND-BUILT COMMAND (see setMaterial): the object's own cache answers, once per revision - the named
     // content-side conversion, made by the caller that built the command, never by the recording side.
-    return material != nullptr ? material->description() : sptr<const MaterialDescription>{};
+    return !material.empty() ? material.description() : sptr<const MaterialDescription>{};
 }
 
 sptr<const GeometryDescription> DrawItem::geometryDescription() const

@@ -131,6 +131,20 @@ class HeadlessBackend : public RenderBackend {
         return true;
     }
 
+    bool releaseContent(const Material& material) override
+    {
+        ++released;
+        last_released_material = &material;
+        return true;
+    }
+
+    bool releaseContent(const MaterialInstance& instance) override
+    {
+        ++released;
+        last_released_instance = &instance;
+        return true;
+    }
+
     /**
      * @brief Answers the capability the frame path is driven by: this double honours every target it is handed.
      */
@@ -155,8 +169,10 @@ class HeadlessBackend : public RenderBackend {
     /// How many passes the last executed frame carried, so a case can say the warm-up saw the same value.
     std::uint32_t executed_passes           = 0;
     /// What releaseContent() was asked to drop (see RenderDevice::releaseContent).
-    std::size_t               released      = 0;
-    rptr<const vn::Object> last_released = nullptr;
+    std::size_t            released               = 0;
+    rptr<const vn::Object> last_released          = nullptr;
+    rptr<const Material>   last_released_material = nullptr;
+    rptr<const MaterialInstance> last_released_instance = nullptr;
 };
 
 /**
@@ -799,9 +815,9 @@ TEST(HeadlessBackendTest, TheEngineForwardsAContentReleaseToItsDevice)
     engine->setDevice(device, engine);
 
     const auto material = vn::make_shared<Material>();
-    EXPECT_TRUE(engine->releaseContent(material.get()));
+    EXPECT_TRUE(engine->releaseContent(*material));
     EXPECT_EQ(device->released, 1U) << "the engine's entry is the device's entry, not a second cache";
-    EXPECT_EQ(device->last_released, material.get());
+    EXPECT_EQ(device->last_released_material, material.get());
 
     EXPECT_FALSE(engine->releaseContent(nullptr));
     EXPECT_EQ(device->released, 1U) << "null never becomes a release announcement";

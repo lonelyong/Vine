@@ -124,7 +124,7 @@ void foldDown(SceneBake& bake, std::uint32_t index, const ResolvedRow& parent)
     next.view_dependent = parent.view_dependent || row.own.fold.placement != nullptr;
     if (row.own.body.owns_state) {
         next.state.merge(row.own.body.state);
-        if (row.own.body.material != nullptr) {
+        if (!row.own.body.material.empty()) {
             next.material             = row.own.body.material;
             next.material_description = row.own.body.material_description;
         }
@@ -258,11 +258,11 @@ RowOwn readRowOwn(const sptr<Node>& node)
     if (const auto* state_node = obj_cast<StateNode>(node.get())) {
         own.body.owns_state = true;
         own.body.state      = state_node->renderState();
-        if (sptr<MaterialValues> material = state_node->material()) {
+        if (MaterialBinding material = state_node->material(); !material.empty()) {
             own.body.material = material;
             // The values are taken WITH the identity, here, on the content side: the fold below only copies the value
             // pointer, which is what lets a side that owns no node resolve a material without reading the live object.
-            own.body.material_description = material->description();
+            own.body.material_description = material.description();
         }
         if (sptr<ShaderProgram> program = state_node->program()) {
             own.body.program = program;
@@ -273,8 +273,8 @@ RowOwn readRowOwn(const sptr<Node>& node)
     if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
         own.body.geometry    = geometry;
         own.body.description = geometry->description();
-        const sptr<MaterialValues> geometry_material = geometry->material();
-        const sptr<ShaderProgram>  geometry_program  = geometry->program();
+        const MaterialBinding        geometry_material = geometry->material();
+        const sptr<ShaderProgram>    geometry_program  = geometry->program();
         const std::size_t       primitive_count   = geometry->primitiveCount();
         own.body.draws.reserve(primitive_count);
         for (std::size_t ordinal = 0; ordinal < primitive_count; ++ordinal) {
@@ -284,9 +284,9 @@ RowOwn readRowOwn(const sptr<Node>& node)
             }
             ResolvedDraw draw;
             draw.primitive_index = static_cast<std::uint32_t>(ordinal);
-            draw.material        = primitive->material != nullptr ? primitive->material : geometry_material;
+            draw.material        = !primitive->material.empty() ? primitive->material : geometry_material;
             draw.material_description =
-                draw.material != nullptr ? draw.material->description() : sptr<const MaterialDescription>();
+                !draw.material.empty() ? draw.material.description() : sptr<const MaterialDescription>();
             draw.program             = primitive->program != nullptr ? primitive->program : geometry_program;
             draw.program_description = draw.program != nullptr ? draw.program->description() : sptr<const ShaderProgramDescription>();
             draw.drawn = !(primitive->hasInstances() && primitive->instanceCount() == 0u);
@@ -480,6 +480,26 @@ bool retakeDescription(const Pointer& object, Description& slot)
     return true;
 }
 
+/**
+ * @brief Re-takes a bound material's immutable description, storing it only when it moved.
+ *
+ * @param object The material binding, or empty when the slot holds none.
+ * @param slot   The description the row carries; receives the new one when it moved.
+ * @return true when @p slot changed.
+ */
+bool retakeDescription(const MaterialBinding& object, sptr<const MaterialDescription>& slot)
+{
+    if (object.empty()) {
+        return false;
+    }
+    sptr<const MaterialDescription> next = object.description();
+    if (next == slot) {
+        return false;
+    }
+    slot = std::move(next);
+    return true;
+}
+
 } // namespace
 
 std::uint32_t refreshValues(SceneBake& bake)
@@ -494,8 +514,8 @@ std::uint32_t refreshValues(SceneBake& bake)
         // Each re-taken value is stored through the fold's one writer, so a row whose command value moved is not
         // served from the previous publication (see Row::resolved_serial). The resolved side is compared BEFORE the
         // copy storeResolved needs, so a row nobody edited costs no copy here.
-        if (row.resolved.material != nullptr) {
-            const sptr<const MaterialDescription> values = row.resolved.material->description();
+        if (!row.resolved.material.empty()) {
+            const sptr<const MaterialDescription> values = row.resolved.material.description();
             if (values != row.resolved.material_description) {
                 ResolvedRow next          = row.resolved;
                 next.material_description = values;

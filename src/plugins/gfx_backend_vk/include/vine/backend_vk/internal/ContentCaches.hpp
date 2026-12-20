@@ -28,7 +28,7 @@
 #include <vine/graphics/DrawState.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/ImageInput.hpp>
-#include <vine/graphics/MaterialValues.hpp>
+#include <vine/graphics/MaterialDescription.hpp>
 #include <vine/graphics/ProgramVariant.hpp>
 #include <vine/graphics/RetirementQueue.hpp>
 #include <vine/graphics/ShaderProgram.hpp>

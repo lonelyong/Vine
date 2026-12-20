@@ -20,6 +20,7 @@
 
 #include "ContentId.hpp"
 #include "DescriptionCache.hpp"
+#include "MaterialBinding.hpp"
 #include "Node.hpp"
 #include "Primitive.hpp"
 #include "ShaderAbi.hpp"
@@ -751,11 +752,11 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @details
      * - A GEOMETRY-LEVEL default, not "the first draw's material": every primitive that states no
      *   material of its own uses this one. A primitive's own material (Primitive::material) overrides it.
-     * - Null means the geometry states none, so its primitives inherit the nearest StateNode's.
+     * - An empty binding means the geometry states none, so its primitives inherit the nearest StateNode's.
      *
-     * @return The default material, or an empty handle when this geometry inherits.
+     * @return The default material, or an empty binding when this geometry inherits.
      */
-    sptr<MaterialValues> material() const;
+    MaterialBinding material() const;
 
     /** @brief Sets this geometry's default material (the one primitives without their own use).
      *
@@ -766,9 +767,9 @@ class VN_GRAPHICS_API Geometry : public Node {
      * - The change announces the geometry's content, so a scene memo cannot serve commands shaded with the
      *   old value.
      *
-     * @param m Material to use as the default, or nullptr to inherit from the nearest StateNode again.
+     * @param material Material to use as the default, or an empty binding to inherit from the nearest StateNode again.
      */
-    void setMaterial(sptr<MaterialValues> m);
+    void setMaterial(MaterialBinding material);
 
     /** @brief Gets this geometry's default program (a primitive's own program overrides it).
      *
@@ -1189,10 +1190,10 @@ class VN_GRAPHICS_API Geometry : public Node {
     mutable std::vector<TriangleTreeSlot> triangle_trees_;
     /// Witness of the tree cache: exact triangle tests the picker has run (see triangleTestCount).
     mutable std::uint64_t triangle_tests_ = 0;
-    /// The leaf's default material/program: a primitive's own value overrides it, and a null default
+    /// The leaf's default material/program: a primitive's own value overrides it, and an empty default
     /// inherits from the nearest StateNode (see Scene.cpp's fold).
-    sptr<MaterialValues> material_;
-    sptr<ShaderProgram>  program_;
+    MaterialBinding material_;
+    sptr<ShaderProgram> program_;
     std::uint64_t    revision_                = 0;
     std::uint64_t    ignored_primitive_edits_ = 0;
     // Mutable because boundingBox() is const and the cache is a pure function of the keys above: the

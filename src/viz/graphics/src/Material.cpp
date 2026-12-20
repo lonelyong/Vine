@@ -1,6 +1,9 @@
 #include <vine/graphics/Material.hpp>
 
 #include <optional>
+#include <utility>
+
+#include <vine/graphics/MaterialDescription.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -31,13 +34,10 @@ void assignIfChanged(T& field, const T& value, std::uint64_t& revision)
 
 } // namespace
 
-VN_OBJECT_META_IMPL(Material, MaterialValues);
-
 MaterialDescription::MaterialDescription(ContentRef ref, MaterialParameters values)
-    : ref_(ref)
-    , values_(std::move(values))
-{
-}
+  : ref_(ref)
+  , values_(std::move(values))
+{}
 
 ContentRef MaterialDescription::ref() const noexcept
 {
@@ -65,28 +65,33 @@ bool alphaModeSortsTransparent(AlphaMode mode, float opacity) noexcept
     return opacity < 1.0f - 1e-6f;
 }
 
-bool MaterialDescription::isTransparent(float opacity) const noexcept
+Material::Material()
+  : id_(ContentRegistry::instance().allocate<MaterialTag>())
+{}
+
+Material::~Material()
 {
-    return alphaModeSortsTransparent(values_.alpha_mode, opacity);
+    // The id leaves with the object: a plan or a facts row that still names it afterwards reads "gone" instead of
+    // resolving to whatever the slot holds next (see ContentId.hpp).
+    ContentRegistry::instance().release(id_.handle());
 }
 
-sptr<const MaterialDescription> MaterialValues::description() const
+MaterialId Material::id() const noexcept
 {
-    // The revision IS the value's identity (see revision()): a description is built once per revision and then shared,
-    // so a steady frame compares an integer and a backend row keyed on the value stays put. It is MEASURED INSIDE the
-    // cache's lock because an instance's revision() resolves its parent's values - that read writes, so two engines
-    // describing one instance must not measure it concurrently either (see detail::DescriptionCache).
-    return description_.get(
-        [this] { return revision(); },
-        [this](const std::uint64_t revision) { return vn::make_shared<MaterialDescription>(contentRefOf(id(), revision), resolved()); });
+    return id_;
 }
 
-sptr<const MaterialDescription> MaterialValues::cachedDescription() const noexcept
+String Material::name() const
 {
-    return description_.peek([this] { return revision(); });
+    return name_;
 }
 
-Material::Material() = default;
+void Material::setName(const String& name)
+{
+    // A NAME IS NOT SHADING: it never moves the revision (see revision()), so renaming a material cannot make a
+    // consumer rebuild what it already answered.
+    name_ = name;
+}
 
 void Material::setBaseColor(const Colorf& color)
 {
@@ -170,6 +175,22 @@ const MaterialParameters& Material::resolved() const noexcept
 std::uint64_t Material::revision() const noexcept
 {
     return revision_;
+}
+
+sptr<const MaterialDescription> Material::description() const
+{
+    // The revision IS the value's identity (see revision()): a description is built once per revision and then shared,
+    // so a steady frame compares an integer and a backend row keyed on the value stays put.
+    return description_.get(
+        [this] { return revision(); },
+        [this](const std::uint64_t revision) {
+            return vn::make_shared<MaterialDescription>(contentRefOf(id(), revision), resolved());
+        });
+}
+
+sptr<const MaterialDescription> Material::cachedDescription() const noexcept
+{
+    return description_.peek([this] { return revision(); });
 }
 
 VN_GRAPHICS_NS_END

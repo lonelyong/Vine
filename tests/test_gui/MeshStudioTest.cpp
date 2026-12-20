@@ -1109,7 +1109,7 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     auto* geometry = const_cast<vn::graphics::Geometry*>(firstGeometry(*root));
     ASSERT_NE(geometry, nullptr);
     const auto original = geometry->material();
-    ASSERT_NE(original, nullptr) << "模型几何自带那份中灰材质（见 ModelRenderView::applyDefaultMaterials）";
+    ASSERT_FALSE(original.empty()) << "模型几何自带那份中灰材质（见 ModelRenderView::applyDefaultMaterials）";
     EXPECT_FALSE(view->selectedNode().has_value()) << "一开始没有选中任何东西";
 
     const auto click = [&](double x, double y) {
@@ -1129,10 +1129,10 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     click(200.0, 200.0);
     ASSERT_TRUE(view->selectedNode().has_value()) << "命中的几何属于节点 0";
     EXPECT_EQ(*view->selectedNode(), 0u);
-    ASSERT_NE(geometry->material(), nullptr);
+    ASSERT_FALSE(geometry->material().empty());
     EXPECT_NE(geometry->material(), original) << "选中要看得见：材质换成了高亮那份";
     const auto       highlight_material = geometry->material();
-    const vn::Colorf highlight_colour   = geometry->material()->baseColor();
+    const vn::Colorf highlight_colour   = geometry->material().resolved().base_color;
     EXPECT_GT(highlight_colour.r, highlight_colour.b) << "高亮是暖色（橙），与中灰的模型分得开";
 
     // ③ 点空白（角落）：取消选择，材质**原样**还回去。
@@ -1174,9 +1174,9 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     click(200.0, 200.0);
     ASSERT_TRUE(view->selectedNode().has_value());
     EXPECT_EQ(*view->selectedNode(), 0u);
-    ASSERT_NE(geometry->material(), nullptr);
+    ASSERT_FALSE(geometry->material().empty());
     EXPECT_EQ(geometry->material(), highlight_material) << "高亮材质是视图自己那一份，跨次拾取复用";
-    EXPECT_EQ(geometry->material()->baseColor().r, highlight_colour.r);
+    EXPECT_EQ(geometry->material().resolved().base_color.r, highlight_colour.r);
 }
 
 // 三角形选择：Control+点击选中光标下的那一只三角形，普通点击仍然选整个部件；两者互斥。第二次 Control+点击
@@ -1501,7 +1501,8 @@ TEST(MeshStudioTest, SelectionIsAModelIndexAndSurvivesAContentChange)
     const auto warmParts = [](const std::vector<const vn::graphics::Geometry*>& parts) {
         int warm = 0;
         for (const auto* part : parts) {
-            if (part->material() != nullptr && part->material()->baseColor().r > part->material()->baseColor().b) {
+            if (!part->material().empty()
+                && part->material().resolved().base_color.r > part->material().resolved().base_color.b) {
                 ++warm;
             }
         }

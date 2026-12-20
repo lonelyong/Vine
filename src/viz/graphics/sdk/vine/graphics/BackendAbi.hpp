@@ -206,8 +206,15 @@
  * 36u - per-type pointer aliases removed from the public SDK headers: declarations spell `sptr<T>` /
  *      `sptr<const T>` / `rptr<T>` directly (`DrawItem`, `FrameDescription` and the rest of the vocabulary). NO
  *      LAYOUT OR SIGNATURE MOVED - the aliases named the same handles; the frozen declaration text changed only.
+ * 37u - material model split: `MaterialValues` (and its Object base) is removed; `Material` and `MaterialInstance`
+ *      carry their own identity and description cache, `MaterialBinding` is the value a drawable holds for either,
+ *      `MaterialParameters` / `MaterialParameterId` / `MaterialParameterMask` replace the old value/item split,
+ *      the MaterialDescription isTransparent helper is replaced by `alphaModeSortsTransparent`, the material fields of
+ *      `Geometry` / `Primitive` / `StateNode` / `DrawItem` move from `sptr<MaterialValues>` to `MaterialBinding`,
+ *      and `RenderDevice` / `RenderEngine` add typed Material / MaterialInstance releaseContent overloads.
+ *      LAYOUT AND SURFACE MOVED.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 36u
+#define VN_RENDER_BACKEND_ABI_VERSION 37u
 
 VN_GRAPHICS_NS_BEGIN
 

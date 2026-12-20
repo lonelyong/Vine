@@ -4,9 +4,9 @@
 #include <optional>
 
 #include "Group.hpp"
-// Included rather than forward-declared: this class HOLDS an sptr<MaterialValues>, so every translation
-// unit that destroys a StateNode instantiates the reference-count hooks and needs the complete type.
-#include "Material.hpp"
+// Included rather than forward-declared: this class HOLDS a MaterialBinding, whose handles need the complete
+// Material and MaterialInstance types in every translation unit that destroys a StateNode.
+#include "MaterialBinding.hpp"
 
 #include "RenderState.hpp"
 #include "StateResolution.hpp"
@@ -197,18 +197,18 @@ class VN_GRAPHICS_API StateNode : public Group {
      *
      * The point of it is that a subtree shading with one material does not have to be set per Geometry.
      *
-     * @param material Material, or nullptr to clear.
+     * @param material Material, or an empty binding to clear.
      */
-    void setMaterial(sptr<MaterialValues> material);
+    void setMaterial(MaterialBinding material);
 
     /** @brief Clears this node's material override so it is inherited. */
     void clearMaterial();
 
     /** @brief Gets this node's material override.
      *
-     * @return The material, or an empty handle when unset (the nearest ancestor's applies).
+     * @return The material, or an empty binding when unset (the nearest ancestor's applies).
      */
-    sptr<MaterialValues> material() const;
+    MaterialBinding material() const;
 
     /** @brief Gets this node's whole optional state block.
      *
@@ -230,9 +230,9 @@ class VN_GRAPHICS_API StateNode : public Group {
     void clearRenderState();
 
   private:
-    RenderState                state_;
-    sptr<ShaderProgram>        program_;
-    sptr<MaterialValues>       material_;
+    RenderState         state_;
+    sptr<ShaderProgram> program_;
+    MaterialBinding     material_;
 };
 
 /**
@@ -278,8 +278,8 @@ VN_GRAPHICS_API sptr<ShaderProgram> effectiveProgram(rptr<const Node> node);
  * wholesale rather than overriding one item of it.
  *
  * @param node Node to resolve for (typically a Geometry).
- * @return The material to render with, or null when neither the leaf nor any ancestor sets one.
+ * @return The material to render with, or an empty binding when neither the leaf nor any ancestor sets one.
  */
-VN_GRAPHICS_API sptr<MaterialValues> effectiveMaterial(rptr<const Node> node);
+VN_GRAPHICS_API MaterialBinding effectiveMaterial(rptr<const Node> node);
 
 VN_GRAPHICS_NS_END

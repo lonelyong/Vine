@@ -252,28 +252,28 @@ TEST(SceneBuildTest, TheThreeSourceMaterialsBecomePbrFactorsAndPbrOpacityBecomes
 
     const auto* red = dynamic_cast<const Geometry*>(converted_root->children()[0].get());
     ASSERT_NE(red, nullptr);
-    ASSERT_NE(red->material(), nullptr);
-    EXPECT_EQ(red->material()->name(), vn::String(u8"red"));
-    EXPECT_FLOAT_EQ(red->material()->baseColor().r, 1.0F);
-    EXPECT_FLOAT_EQ(red->material()->baseColor().g, 0.0F);
-    EXPECT_FLOAT_EQ(red->material()->metallic(), 0.0F) << "a flat colour states no reflectance";
-    EXPECT_FLOAT_EQ(red->material()->roughness(), 1.0F) << "and authors no gloss";
+    ASSERT_FALSE(red->material().empty());
+    EXPECT_EQ(red->material().name(), vn::String(u8"red"));
+    EXPECT_FLOAT_EQ(red->material().resolved().base_color.r, 1.0F);
+    EXPECT_FLOAT_EQ(red->material().resolved().base_color.g, 0.0F);
+    EXPECT_FLOAT_EQ(red->material().resolved().metallic, 0.0F) << "a flat colour states no reflectance";
+    EXPECT_FLOAT_EQ(red->material().resolved().roughness, 1.0F) << "and authors no gloss";
     EXPECT_FLOAT_EQ(red->opacity(), 1.0F);
 
     const auto* phong = dynamic_cast<const Geometry*>(converted_root->children()[1].get());
     ASSERT_NE(phong, nullptr);
-    ASSERT_NE(phong->material(), nullptr);
-    EXPECT_FLOAT_EQ(phong->material()->baseColor().b, 0.6F) << "the diffuse reflectance is the base colour";
-    EXPECT_FLOAT_EQ(phong->material()->metallic(), 0.9F) << "the specular colour's peak becomes metallic (the strongest channel, intensity 1)";
-    EXPECT_FLOAT_EQ(phong->material()->roughness(), std::sqrt(2.0F / (64.0F + 2.0F)))
+    ASSERT_FALSE(phong->material().empty());
+    EXPECT_FLOAT_EQ(phong->material().resolved().base_color.b, 0.6F) << "the diffuse reflectance is the base colour";
+    EXPECT_FLOAT_EQ(phong->material().resolved().metallic, 0.9F) << "the specular colour's peak becomes metallic (the strongest channel, intensity 1)";
+    EXPECT_FLOAT_EQ(phong->material().resolved().roughness, std::sqrt(2.0F / (64.0F + 2.0F)))
         << "the exponent becomes the roughness by the standard Blinn-Phong -> GGX mapping";
 
     const auto* pbr = dynamic_cast<const Geometry*>(converted_root->children()[2].get());
     ASSERT_NE(pbr, nullptr);
-    ASSERT_NE(pbr->material(), nullptr);
-    EXPECT_FLOAT_EQ(pbr->material()->baseColor().r, 0.8F) << "PBR is translated field for field, not approximated";
-    EXPECT_FLOAT_EQ(pbr->material()->metallic(), 1.0F);
-    EXPECT_FLOAT_EQ(pbr->material()->roughness(), 0.25F);
+    ASSERT_FALSE(pbr->material().empty());
+    EXPECT_FLOAT_EQ(pbr->material().resolved().base_color.r, 0.8F) << "PBR is translated field for field, not approximated";
+    EXPECT_FLOAT_EQ(pbr->material().resolved().metallic, 1.0F);
+    EXPECT_FLOAT_EQ(pbr->material().resolved().roughness, 0.25F);
     EXPECT_FLOAT_EQ(pbr->opacity(), 0.4F) << "a PBR material's opacity is the LEAF's, not the shared material's";
 }
 
@@ -366,20 +366,20 @@ TEST(SceneBuildTest, ASourceThatStatesItsSidesCullsTheOtherOne)
     // Two-sidedness is a MATERIAL fact now: the leaf stays a Geometry and its material carries the statement.
     const auto* both = dynamic_cast<const Geometry*>(group->children()[0].get());
     ASSERT_NE(both, nullptr) << "two-sidedness adds no state node";
-    ASSERT_NE(both->material(), nullptr);
-    ASSERT_TRUE(both->material()->doubleSided().has_value());
-    EXPECT_TRUE(*both->material()->doubleSided());
+    ASSERT_FALSE(both->material().empty());
+    ASSERT_TRUE(both->material().resolved().double_sided.has_value());
+    EXPECT_TRUE(*both->material().resolved().double_sided);
 
     const auto* one = dynamic_cast<const Geometry*>(group->children()[1].get());
     ASSERT_NE(one, nullptr);
-    ASSERT_NE(one->material(), nullptr);
-    ASSERT_TRUE(one->material()->doubleSided().has_value());
-    EXPECT_FALSE(*one->material()->doubleSided());
+    ASSERT_FALSE(one->material().empty());
+    ASSERT_TRUE(one->material().resolved().double_sided.has_value());
+    EXPECT_FALSE(*one->material().resolved().double_sided);
 
     const auto* unstated_leaf = dynamic_cast<const Geometry*>(group->children()[2].get());
     ASSERT_NE(unstated_leaf, nullptr);
-    ASSERT_NE(unstated_leaf->material(), nullptr);
-    EXPECT_FALSE(unstated_leaf->material()->doubleSided().has_value())
+    ASSERT_FALSE(unstated_leaf->material().empty());
+    EXPECT_FALSE(unstated_leaf->material().resolved().double_sided.has_value())
         << "a source that stated nothing leaves the engine default (no culling) in force";
 }
 
@@ -416,9 +416,9 @@ TEST(SceneBuildTest, OneSourceMaterialIsOneGraphicsMaterial)
     const auto* right = dynamic_cast<const Geometry*>(group->children()[1].get());
     ASSERT_NE(left, nullptr);
     ASSERT_NE(right, nullptr);
-    ASSERT_NE(left->material(), nullptr);
+    ASSERT_FALSE(left->material().empty());
     EXPECT_EQ(left->material(), right->material()) << "one source material, one graphics material";
-    EXPECT_EQ(left->material()->name(), vn::String(u8"shared"));
+    EXPECT_EQ(left->material().name(), vn::String(u8"shared"));
 }
 
 TEST(SceneBuildTest, AnEntryIndexOutsideTheTableIsCountedNotDereferenced)

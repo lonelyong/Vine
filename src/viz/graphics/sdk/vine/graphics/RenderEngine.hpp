@@ -51,6 +51,8 @@ class FrameRunner;                   // The thread a frame's engine half runs on
 } // namespace detail
 
 class Light;
+class Material;
+class MaterialInstance;
 class Scene;
 class RenderPass;
 class ImageRef;
@@ -1027,9 +1029,10 @@ class VN_GRAPHICS_API RenderEngine {
      * - The object remains valid and keeps its revision; the next frame that names it uploads, compiles or
      *   builds its tables again. This is the explicit release for a host under memory pressure that still
      *   wants to keep its logical content.
-     * - Recognized content: Geometry, Material (an asset or a MaterialInstance), ShaderProgram and Texture - and,
-     *   through the overloads below, the stream buffers a geometry reads. The release is scheduled through the
-     *   backend's retirement queue (see RenderDevice::releaseContent), not done synchronously.
+     * - Recognized content: Geometry, ShaderProgram and Texture - and, through the overloads below, the stream
+     *   buffers a geometry reads and materials (Material / MaterialInstance, which keep no per-material GPU state:
+     *   their values are packed into each draw's uniform buffer). The release is scheduled through the backend's
+     *   retirement queue (see RenderDevice::releaseContent), not done synchronously.
      * - ANY THREAD, INCLUDING DURING A FRAME: the objects leave the tables at once and are destroyed only when the
      *   device proves no submission names them, so a release that lands while a frame is being recorded is exactly the
      *   case this shape exists for (see RenderDevice::releaseContent). It is not a between-frames verb.
@@ -1042,6 +1045,22 @@ class VN_GRAPHICS_API RenderEngine {
      *         no device is bound, or the backend cannot park the release safely.
      */
     bool releaseContent(rptr<const Object> content);
+
+    /**
+     * @brief Releases the GPU residency of a material asset (recognized no-op: materials keep no GPU table).
+     *
+     * @param material The material asset.
+     * @return true when the release was accepted; false when no device is bound.
+     */
+    bool releaseContent(const Material& material);
+
+    /**
+     * @brief Releases the GPU residency of a material instance (recognized no-op: materials keep no GPU table).
+     *
+     * @param instance The material instance.
+     * @return true when the release was accepted; false when no device is bound.
+     */
+    bool releaseContent(const MaterialInstance& instance);
 
     /** @brief Releases the GPU residency of the streams a geometry reads from @p buffer (see RenderDevice).
      *

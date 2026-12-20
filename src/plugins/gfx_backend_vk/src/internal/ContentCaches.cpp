@@ -1690,8 +1690,8 @@ struct ContentCaches::Impl {
         // geometry's channels select the colour and texcoord names (see variantOf). Resolved HERE so
         // a warm-up and the frame that follows it cannot compile different programs for one drawable (G1).
         vn::sptr<const vn::graphics::MaterialDescription> material = command.material_description;
-        if (material == nullptr && command.material != nullptr) {
-            material = command.material->description();
+        if (material == nullptr && !command.material.empty()) {
+            material = command.material.description();
         }
         const bool           instanced = command.instance_transforms.values != nullptr && command.instance_count != 0U;
         const ProgramVariant variant   = variantOf(*geometry, material.get(), instanced);

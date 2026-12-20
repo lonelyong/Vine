@@ -812,7 +812,7 @@ and every cache has a witness a test can read.**
   program's map at binding 5 and its block at 6 while the generated text and the full-screen layout said 7/8 (review 27);
   the same numbers were also spelled as literals in the set-layout creation and in the descriptor writes.
 - **Boundary**: the gate compares numbers and never restates them - it parses the constants from `ContentAbi.hpp` and the
-  slot order from `MaterialValues.hpp` - and a constant, block, slot or generator call that disappears is a finding too, so
+  slot order from `MaterialParameters.hpp` - and a constant, block, slot or generator call that disappears is a finding too, so
   a rename cannot silently shrink what is covered.
 - **What deliberately stays**: the recorder's two `pDynamicOffsets` arrays are hand-ordered by the layouts' binding order
   (Vulkan matches offsets by order, not by name), because both sets use binding 0 - a table-driven loop would need

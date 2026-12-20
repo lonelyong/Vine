@@ -1,15 +1,16 @@
 #pragma once
 #include "graphics_global.hpp"
 
-#include <array>
 #include <cstdint>
 
 #include <vine/Colorf.hpp>
-#include <vine/Object.hpp>
-#include <vine/String.hpp>
 #include <vine/Ptr.hpp>
+#include <vine/String.hpp>
 
-#include "MaterialValues.hpp"
+#include "ContentId.hpp"
+#include "DescriptionCache.hpp"
+#include "MaterialDescription.hpp"
+#include "MaterialParameters.hpp"
 #include "Sampler.hpp"
 #include "Texture.hpp"
 
@@ -29,9 +30,9 @@ VN_GRAPHICS_NS_BEGIN
  * - Textures are a five-slot SET (`TextureSlot`): each slot is a map plus its `Sampler`, the slot's identity
  *   decides its binding and colour space, and a material carrying any slot takes the program's `VN_TEXTURED`
  *   variant (five samplers; an absent slot is short-circuited by the block's flags - graphics-material.md §2.5).
- * - It is a MaterialValues, not the only one: `MaterialInstance` overrides some of these values for one drawable
- *   without copying the asset (graphics-material.md 2.2). A host that wants a per-object tint or a swapped normal
- *   map says so with an instance; editing the asset still reaches every instance that does not override that item.
+ * - A drawable names an asset directly or a `MaterialInstance` over one through a `MaterialBinding`
+ *   (graphics-material.md 2.2); a host that wants a per-object tint or a swapped normal map says so with an
+ *   instance, and editing the asset still reaches every instance that does not override that item.
  *
  * @note
  * - Transparency is not a material value: `AlphaMode` says how alpha is USED, and the per-drawable opacity
@@ -41,19 +42,49 @@ VN_GRAPHICS_NS_BEGIN
  *   (`Colorf`'s fourth component is a scalar slot here, not an opacity, exactly as the block's `emissive.a`
  *   states).
  */
-class VN_GRAPHICS_API Material : public MaterialValues {
-    VN_OBJECT_META_DECL;
+class VN_GRAPHICS_API Material final {
+    VN_DISABLE_COPY_MOVE(Material);
 
   public:
     /** @brief Constructs a material with the engine's default appearance and no texture. */
     Material();
+    ~Material();
 
   public:
+    /**
+     * @brief Gets this material's identity.
+     *
+     * @details
+     * - ALLOCATED AT CONSTRUCTION, released with the object, so a table that outlived the material reads "gone"
+     *   instead of resolving to whatever is built at the same address next (see ContentId.hpp).
+     * - THE NAME IS NOT THE IDENTITY (see name()): two materials may share a name, and a rename keeps the identity.
+     *
+     * @return The material id; never null for a constructed material.
+     */
+    MaterialId id() const noexcept;
+
+    /**
+     * @brief Gets the name this material was given.
+     *
+     * @return The name, empty when never set.
+     */
+    String name() const;
+
+    /**
+     * @brief Sets a name for this material.
+     *
+     * @details
+     * - A name is a label, not shading: it never moves `revision()`.
+     *
+     * @param name New name.
+     */
+    void setName(const String& name);
+
     /** @brief Sets the base (albedo) colour.
      *
      * @details
      * - This is the diffuse albedo of a dielectric and the reflection tint of a metal; the split between the two
-     *   is `metallic()`.
+     *   is `resolved().metallic`.
      * - Setting it does NOT make the drawable translucent on its own: the effective alpha is the mode's business
      *   and the magnitude is the drawable's opacity (see the class note).
      *
@@ -121,7 +152,7 @@ class VN_GRAPHICS_API Material : public MaterialValues {
 
     /** @brief Sets how the material's alpha is interpreted.
      *
-     * @param mode New alpha mode (the getter is `MaterialValues::alphaMode()`, which answers with the resolved value).
+     * @param mode New alpha mode (read back as `resolved().alpha_mode`).
      */
     void setAlphaMode(AlphaMode mode);
 
@@ -155,7 +186,7 @@ class VN_GRAPHICS_API Material : public MaterialValues {
      *
      * @return This material's own parameters.
      */
-    const MaterialParameters& resolved() const noexcept override;
+    const MaterialParameters& resolved() const noexcept;
 
     /** @brief Gets the revision, which moves whenever a shading value of this material changes.
      *
@@ -170,16 +201,46 @@ class VN_GRAPHICS_API Material : public MaterialValues {
      *   host that re-applies its settings every frame costs nothing). The NAME does not move it: a label is not
      *   shading.
      * - WHAT READS IT: a consumer that answers for this material caches on the number instead of reading the
-     *   values back every frame (see the backend's ContentStore::updateMaterial).
+     *   values back every frame (see the backend's material tables).
      *
      * @return Monotonic revision, 0 until the first change.
      */
-    std::uint64_t revision() const noexcept override;
+    std::uint64_t revision() const noexcept;
+
+    /** @brief Gets these values as an immutable value, building it when the revision moved.
+     *
+     * @details
+     * - THE CONVERSION, the same shape as `Geometry::description`: call it where the values may still be read - the
+     *   publish that copies a scene's rows, a row fact built for a delta. It caches, so the second call in a revision is
+     *   an integer compare.
+     * - What the RENDER side reads is the value that was handed to it (`DrawItem::material_description`), never this
+     *   call: a material edit must reach a frame at a publication boundary, not in the middle of one (design
+     *   graphics-threading.md C18).
+     *
+     * @return The cached description for the current revision.
+     */
+    sptr<const MaterialDescription> description() const;
+
+    /** @brief Gets the cached description WITHOUT building one - null when the revision moved since it was built.
+     *
+     * @details
+     * - What a frame-side reader uses: it answers "the values this material was published with" without ever writing the
+     *   cache from a thread that does not own the content. A null answer means the material moved on since it was
+     *   published, and the picture keeps the values it was given (one publication of lag - the rule every other content
+     *   fact follows).
+     *
+     * @return The value built for the current revision, or null.
+     */
+    sptr<const MaterialDescription> cachedDescription() const noexcept;
 
   private:
-    MaterialParameters parameters_{};
+    MaterialId                                id_;
+    String                                    name_;
+    MaterialParameters                        parameters_{};
     /// Moves when a shading value changes (see revision()); the name is deliberately not part of it.
-    std::uint64_t revision_ = 0;
+    std::uint64_t                             revision_ = 0;
+    /// The one value per revision (see description()).
+    mutable detail::DescriptionCache<MaterialDescription> description_;
 };
 
 VN_GRAPHICS_NS_END

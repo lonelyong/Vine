@@ -485,7 +485,7 @@ class SceneRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     std::uint32_t                                          selected_link_{ kNoLink };
     std::uint32_t                                          selected_visual_{ 0 };
     /// The leaves currently showing the highlight material, with the material each one had.
-    std::vector<std::pair<vn::sptr<vn::graphics::Geometry>, vn::sptr<vn::graphics::MaterialValues>>> highlighted_;
+    std::vector<std::pair<vn::sptr<vn::graphics::Geometry>, vn::graphics::MaterialBinding>> highlighted_;
     /// The highlight material, created on the first selection.
     vn::sptr<vn::graphics::Material> highlight_;
 };

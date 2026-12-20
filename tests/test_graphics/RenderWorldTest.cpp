@@ -100,7 +100,7 @@ void expectSameDrawList(const std::vector<DrawItem>& actual, const std::shared_p
         EXPECT_EQ(lhs.geometry.get(), rhs.geometry.get()) << "command " << index << ": different geometry";
         EXPECT_EQ(lhs.primitive_index, rhs.primitive_index) << "command " << index << ": different primitive";
         EXPECT_EQ(lhs.program.get(), rhs.program.get()) << "command " << index << ": different program";
-        EXPECT_EQ(lhs.material.get(), rhs.material.get()) << "command " << index << ": different material";
+        EXPECT_EQ(lhs.material, rhs.material) << "command " << index << ": different material";
         EXPECT_FLOAT_EQ(lhs.opacity, rhs.opacity) << "command " << index << ": different opacity";
         EXPECT_EQ(lhs.draw_order, rhs.draw_order) << "command " << index << ": different draw order";
         for (int row = 0; row < 4; ++row) {
@@ -183,7 +183,7 @@ TEST(SnapshotTest, ThePureSelectMatchesTheScene)
     expectSameDrawList(selected, scene.collectDrawItems(view));
 }
 
-TEST(SnapshotTest, AnOlderSnapshotKeepsTheMaterialValuesItWasPublishedWith)
+TEST(SnapshotTest, AnOlderSnapshotKeepsTheMaterialDescriptionItWasPublishedWith)
 {
     // AUDIT A1 / K7. A material is edited through a live object, so nothing on the graph announces it. A snapshot
     // copied before the edit must keep the immutable MaterialDescription value it was published with; a snapshot
@@ -466,8 +466,8 @@ TEST(SnapshotTest, AnEditBelowAStateNodeKeepsWhatTheStateNodeContributes)
         << "the StateNode's depth state was dropped by the re-fold (a container row stored nothing to inherit)";
     EXPECT_FALSE(command.authored_state.depth->test) << "the state the ancestor stated is the state the command carries";
     EXPECT_FALSE(command.authored_state.depth->write);
-    ASSERT_NE(command.material.get(), nullptr) << "the StateNode's material was dropped by the re-fold";
-    EXPECT_EQ(command.material.get(), material.get());
+    ASSERT_FALSE(command.material.empty()) << "the StateNode's material was dropped by the re-fold";
+    EXPECT_EQ(command.material.asset(), material);
 }
 
 TEST(SnapshotTest, MeasureWhatASnapshotKeepsResident)

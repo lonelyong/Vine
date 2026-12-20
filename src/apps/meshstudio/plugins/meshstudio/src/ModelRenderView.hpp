@@ -562,7 +562,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// overlay 自己的几何：节点高亮/拾取表不能把它们当成部件。
     std::unordered_set<const vn::graphics::Geometry*> overlay_leaves_;
     /// 选中后换上高亮的叶子，以及每个叶子原来的材质（取消选择时原样还回去）。
-    std::vector<std::pair<vn::sptr<vn::graphics::Geometry>, vn::sptr<vn::graphics::MaterialValues>>> highlighted_;
+    std::vector<std::pair<vn::sptr<vn::graphics::Geometry>, vn::graphics::MaterialBinding>> highlighted_;
     /// 高亮材质（第一次选中时才造）：橙色、低高光，与中灰的模型放在一起一眼能认出"选中的是它"。
     vn::sptr<vn::graphics::Material> highlight_;
 };
@@ -570,7 +570,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
 inline void ModelRenderView::applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared)
 {
     if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(&node)) {
-        if (geometry->material() == nullptr) {
+        if (geometry->material().empty()) {
             geometry->setMaterial(shared);
         }
         return;

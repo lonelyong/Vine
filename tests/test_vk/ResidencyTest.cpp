@@ -944,7 +944,7 @@ TEST(VkResidencyTest, WhatThisDeviceDidNotMeasureItDoesNotClaim)
 
     // A MATERIAL IS CONTENT WITH NOTHING RESIDENT: accepted, and nothing is claimed as released.
     const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    EXPECT_TRUE(backend->releaseContent(material.get()));
+    EXPECT_TRUE(backend->releaseContent(*material));
     EXPECT_EQ(backend->frameReport().retention->released_nodes, 0U);
 
     // NOT CONTENT IS REFUSED, not silently ignored (a Scene is an Object, not GPU-resident content).
@@ -956,7 +956,7 @@ TEST(VkResidencyTest, WhatThisDeviceDidNotMeasureItDoesNotClaim)
 
     // A DEVICE THAT IS NOT UP HAS NOTHING TO RELEASE AND NOTHING TO PREPARE - and says which
     // (PrepareReport::Outcome::NotReady + EngineNotReadyReason::NotInitialized), not a zero it did not earn.
-    EXPECT_FALSE(backend->releaseContent(material.get()));
+    EXPECT_FALSE(backend->releaseContent(*material));
     const FrameDescription frame;
     const PrepareReport    prepared = backend->prepareFrame(frame);
     EXPECT_FALSE(prepared.prepared());

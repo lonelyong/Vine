@@ -10,7 +10,7 @@
 #include <vine/backend_vk/internal/HostBuffer.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/graphics/LightAbi.hpp>
-#include <vine/graphics/MaterialValues.hpp>
+#include <vine/graphics/MaterialParameters.hpp>
 #include <vine/graphics/Sampler.hpp>
 #include <vine/graphics/ShaderAbi.hpp>
 

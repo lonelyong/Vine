@@ -165,7 +165,7 @@ sptr<ShaderProgram> StateNode::program() const
     return program_;
 }
 
-void StateNode::setMaterial(sptr<MaterialValues> material)
+void StateNode::setMaterial(MaterialBinding material)
 {
     announceContentChange();
     material_ = std::move(material);
@@ -174,10 +174,10 @@ void StateNode::setMaterial(sptr<MaterialValues> material)
 void StateNode::clearMaterial()
 {
     announceContentChange();
-    material_.reset();
+    material_ = {};
 }
 
-sptr<MaterialValues> StateNode::material() const
+MaterialBinding StateNode::material() const
 {
     return material_;
 }
@@ -235,32 +235,32 @@ sptr<ShaderProgram> effectiveProgram(rptr<const Node> node)
     return sptr<ShaderProgram>();
 }
 
-sptr<MaterialValues> effectiveMaterial(rptr<const Node> node)
+MaterialBinding effectiveMaterial(rptr<const Node> node)
 {
     // A leaf Geometry's own material wins; otherwise the nearest ancestor StateNode material applies; otherwise
-    // the engine default (null). Deliberately the SAME shape as effectiveProgram() above: both are
+    // the engine default (empty). Deliberately the SAME shape as effectiveProgram() above: both are
     // single-valued overrides that replace the shading, as opposed to the render-state items, which fold
     // item by item.
     if (node == nullptr) {
-        return sptr<MaterialValues>();
+        return {};
     }
     // Same rule as effectiveProgram: the first primitive's own material, then the geometry's default.
     if (const auto* geometry = obj_cast<Geometry>(node)) {
-        if (const Primitive* draw = geometry->primitive(0); draw != nullptr && draw->material != nullptr) {
+        if (const Primitive* draw = geometry->primitive(0); draw != nullptr && !draw->material.empty()) {
             return draw->material;
         }
-        if (sptr<MaterialValues> own = geometry->material()) {
+        if (MaterialBinding own = geometry->material(); !own.empty()) {
             return own;
         }
     }
     for (const Node* current = node->parent(); current != nullptr; current = current->parent()) {
         if (const auto* state_node = obj_cast<StateNode>(current)) {
-            if (sptr<MaterialValues> ancestor = state_node->material()) {
+            if (MaterialBinding ancestor = state_node->material(); !ancestor.empty()) {
                 return ancestor;
             }
         }
     }
-    return sptr<MaterialValues>();
+    return {};
 }
 
 VN_GRAPHICS_NS_END

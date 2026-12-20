@@ -13,9 +13,9 @@
 #include <vine/Buffer.hpp>
 #include <vine/math/Matrix4x4.hpp>
 
-// The two owning pointers are members of a VALUE type, so a caller that copies or destroys a Primitive needs
-// both complete - including them here is what keeps every call site from having to remember that.
-#include "Material.hpp"
+// The material binding and program are members of a VALUE type, so a caller that copies or destroys a Primitive
+// needs both complete - including them here is what keeps every call site from having to remember that.
+#include "MaterialBinding.hpp"
 #include "ShaderAbi.hpp"
 #include "ShaderProgram.hpp"
 #include "Topology.hpp"
@@ -63,8 +63,8 @@ struct VN_GRAPHICS_API Primitive {
     /// a vertex channel: `count == 0` means "the rest of the buffer from `first`".
     IndexSpan indices{};
 
-    /// Shading, or nullptr to use the geometry's default material (then the nearest StateNode's).
-    sptr<MaterialValues> material{};
+    /// Shading, or an empty binding to use the geometry's default material (then the nearest StateNode's).
+    MaterialBinding material{};
     /// Program, or nullptr to use the geometry's default (then StateNode, then the pass).
     sptr<ShaderProgram> program{};
 
