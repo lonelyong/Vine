@@ -5136,3 +5136,23 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   green — reverted.
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (8.17 s, 314 tests); all 22
   static gates pass; `git diff --check` clean.
+
+## 2026-12-20 — vk backend refactor B7: documentation closure (B1–B7 landed)
+
+- **What landed**: the approved refactor (plan page and its README bullet retired; git keeps them) is in the tree:
+  `35ec2ccd` (B1 `DeviceCore::submitAndWait()` + private `queue_submit`), `ed361da0` (B2 frame phases), `52ce0b24`
+  (B3 `FrameDriver` encapsulation + witness getters), `89398677` (B4 upload batch minted by `ContentImages::openBatch()`
+  / `closeBatch()`), `112d39bf` (B5 `DeviceWindows` + one presentation source), `6100bb3f` (B6 `DeviceCore::open()` /
+  `close()` + `SessionOpen`, `reportDriverMessage` moved to `DeviceCore`, limits gate anchored on `DeviceLifecycle.cpp`),
+  and this docs-closure commit (B7): `vk-backend.md` §2.11 / §2.20 / §4.3 and `graphics-sessions.md` §3.1.9 / §4.3 state
+  the final units (`Device`, `DeviceCore` + `DeviceLifecycle.cpp`, `DeviceWindows`, `FrameDriver` private phases and
+  getters), the batch id owner, the lock table and the phase order; backlog `T117` and the plan page are deleted.
+- **Size (before `fce60db6` → after)**: `Device.cpp` 1436 → 384 lines, `DeviceCore.cpp` 513 → 559, `DeviceReport.cpp`
+  193 → 160, `FrameDriver.cpp` 1598 → 1607, `Device.hpp` 744 → 732, `DeviceCore.hpp` 801 → 792, `FrameDriver.hpp`
+  372 → 630; new units: `DeviceLifecycle.cpp` 1077, `DeviceWindows.cpp` 339, `DeviceWindows.hpp` 332.
+- **Finding (fixed here)**: the comment above `DeviceCore::desc` / `caps` still described a lock over the surface
+  list that no longer exists (the list moved to `DeviceWindows` in B5 and is reached only under `body_gate`); it now
+  states that and names `windows.presenting()` as where the presentation bit answers from.
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (314 tests); all 22 static gates
+  pass (`check_ai_docs.py --strict` included; every unit file under `src/plugins/gfx_backend_vk` is named by
+  `vk-backend.md`); `git diff --check` clean.

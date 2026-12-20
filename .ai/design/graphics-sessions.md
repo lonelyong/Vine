@@ -332,7 +332,9 @@ must **wait**, then read that frame's pixels and count +1; a read from inside a 
 
 - **Behaviour**: the session is a type the device owns. In the shipped backend it is `FrameDriver` (`backend_vk/internal/FrameDriver.hpp`), a top-level internal unit
   that borrows the device's shared state through `DeviceCore` (`P9`): it owns the frame machinery and the scratch, it implements the executor verbs, and the device's own
-  driver is the `executor()` a direct caller is handed.
+  driver is the `executor()` a direct caller is handed. The units around it: `Device` (`Device.cpp` / `DeviceReadback.cpp` / `DeviceReport.cpp`, the `RenderBackend`
+  facade), `DeviceCore` (`DeviceCore.cpp` / `DeviceLifecycle.cpp`, the shared state plus the session lifecycle `open()` / `close()`, `submitAndWait()` and `runStaging()`),
+  and `DeviceWindows` (`DeviceWindows.cpp`, the window half; `capabilities().presentation` answers from it).
 - **Constraints** (C9): window duties (swap chain, presentation, `createSurfaceTarget`) do not move because of sessions.
 - **Requirements** (R9): the SDK carries exactly two session methods (`createFrameDriver` / `releaseFrameDriver`) and no session type; a backend adds one type and no SDK change.
 - **Acceptance** (T9): a backend that overrides neither method builds and its frames are unchanged (`test_graphics`), and the shipped one hands out a real second driver
@@ -349,8 +351,12 @@ must **wait**, then read that frame's pixels and count +1; a read from inside a 
 | `clock_mutex` | the `DeviceClock` / `RetirementQueue` calls at the frame head and tail | one call | the watermark and the park queue (`P4`) |
 | `program_mutex` | `setDefaultContentProgram` and the frame head's read of the default program | a pointer swap | a program announced while another driver frames (`VkMultiSessionTest.TheDefaultProgramMayChangeWhileAnotherDriverFrames`) |
 
-**The phase order a frame body walks** (C3's mechanism): `scratch.beginFrame()` and `frame_head.beginFrame(...)` **resolve** (one cache lock) → recording turns the plans into
-commands (**no device lock**) → `endFrame` **submits** (`queue_submit`, then the clock). A head is a value and owns what it names: an object a release or a replacement removes
+**The phase order a frame body walks** (C3's mechanism): `FrameDriver::executeFrame()` composes the named phases — `Run`
+(which opens the frame token → books → builds → head / recording → target claims and releases them in reverse) →
+`claimPasses` (one walker; `claimWindowPass` / `claimTargetPass`) → `recordFrame` (`scratch_.beginFrame()`, `recorder_.beginFrame()`,
+`resolveFrameHead` under one cache lock, then `transitionSampleSources` + `recordPass` per pass with **no device lock**) →
+`submitFrame` (`DeviceCore::submitAndWait()`, which takes the private `queue_submit` for the driver call only, then the
+clock) → `presentFrame`. `prepareFrame` records and submits its transfer-only batch through `submitWarmupBatch`. A head is a value and owns what it names: an object a release or a replacement removes
 while the frame records is parked to the device watermark (§2.6), so another driver's frame head cannot invalidate this frame's plan.
 
 ### 3.1.10 F10 Closing out the contract and the docs
@@ -383,9 +389,12 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 
 | Type | Responsibility | Notes |
 |---|---|---|
-| `FrameDriver` | frame machinery + frame scratch + frame gate + frame books + the claim set | its identity is a `graphics::FrameDriverId` (issued by `DeviceClock`) |
+| `Device` | the `RenderBackend` facade: `initialize()` / `shutdown()` (the two SDK rules and the single failure exit over `DeviceCore::open()` / `close()`), host verbs, readbacks, reports and test doors | `Device.cpp` / `DeviceReadback.cpp` / `DeviceReport.cpp` |
+| `DeviceCore` | the shared device state: Vulkan handles, memory pool, content caches, target table, `DeviceWindows`, clock + park queue, locks, report episodes, the driver pool; owns the session lifecycle `open()` / `close()` (`DeviceLifecycle.cpp`), `submitAndWait()`, `runStaging()`, `reportDriverMessage()`, `windowDevice()` | `DeviceCore.cpp` / `DeviceLifecycle.cpp` |
+| `DeviceWindows` | the window half: the `WindowSystem`, the Probe own window, the window targets, the presentation state (the one source of `capabilities().presentation`) and the window reports | `DeviceWindows.cpp` |
+| `FrameDriver` | frame machinery + frame scratch + frame gate + frame books + the claim set; the frame body as named phases (`executeFrame`: `Run` → `claimPasses` → `recordFrame` → `submitFrame` → `presentFrame`; `prepareFrame`: `submitWarmupBatch`) | state private; the device reads witness getters (`uploadBatch`, `frameHeadStorageGrows`, `recordingNumbers`, `scratchNumbers`); its identity is a `graphics::FrameDriverId` (issued by `DeviceClock`) |
 | `ContentCaches` | the device coordinator: one exclusive `ContentLock` + `ContentPrograms` / `ContentGeometry` / `ContentImages` + device settings | split out of `ContentDraw` |
-| `ContentPrograms` / `ContentGeometry` / `ContentImages` | compiled programs/pipelines/layouts; geometries/streams/residence; textures/samplers/stand-ins | one owner per concept (`G1`) |
+| `ContentPrograms` / `ContentGeometry` / `ContentImages` | compiled programs/pipelines/layouts; geometries/streams/residence; textures/samplers/stand-ins; `ContentImages` mints the upload batch ids (`openBatch()` / `closeBatch()`) | one owner per concept (`G1`) |
 | `ContentPlanner` | frame-head resolver over the three units (writes `FrameHead::DrawPlan` values) | borrowed by the driver beside `ContentDraw` |
 | `FrameScratch` | ring / descriptor pools / set tables / `FrameSnapshot` | split out of `ContentDraw` |
 | `ResidencyClaims` | the three states + publish / withdraw / retire | reuses `RetirementQueue`'s epoch semantics |

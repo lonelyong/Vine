@@ -631,12 +631,9 @@ class VN_BACKEND_VK_API DeviceCore final {
     /// dropped, because the host's sink may call back into the device and would otherwise meet a mutex it holds.
     vn::graphics::ReportOnce host_reentry_report{};
     mutable std::mutex       reentry_mutex{};
-    ///
-    /// One operation at a time on the surface list: a frame resolves its presenter while a host may add one.
-    /// EVERY access to `surfaces` happens under the DEVICE'S BODY GATE, which is where the list is protected: the
-    /// writers (initialize, createSurfaceTarget, shutdown) hold it EXCLUSIVE and the readers (a window frame, a warm-up)
-    /// hold it SHARED, so they cannot overlap. A second lock over one of those readers would protect nothing and would
-    /// be the only place that got it right - which is how a reader that forgot it looks correct.
+    /// The creation input (`DeviceDesc`) and the capabilities this device reports (`Capabilities`; the
+    /// presentation bit answers from `windows.presenting()`). The window half takes no lock of its own:
+    /// every access happens under `body_gate` (see `DeviceWindows`).
     vn::graphics::DeviceDesc   desc{};
     vn::graphics::Capabilities caps{};
 

@@ -295,24 +295,26 @@ and every cache has a witness a test can read.**
   device-level content cache and target table, one `DeviceClock` + `RetirementQueue`; `createFrameDriver()` lends an additional `FrameDriver`.
   `RenderDevice::executor()` answers the device's own driver.
 - **The frame machinery** lives in the driver — command pool / fence / timestamp pool / frame books / `FrameGate` / clock window; the device owns it and destroys it in
-  `shutdown()`; the frame body (`executeFrame` / `prepareFrame` / `frameReport`) is in the driver too, and `Device` keeps three one-line forwards.
-  The shared device state lives in `DeviceCore` (`include/vine/backend_vk/internal/DeviceCore.hpp`): the Vulkan handles, the memory pool, the content caches, the
+  `DeviceCore::close()`; the frame body (`executeFrame` / `prepareFrame` / `frameReport`) is in the driver too, and `Device` keeps three one-line forwards.
+  The shared device state lives in `DeviceCore` (`include/vine/backend_vk/internal/DeviceCore.hpp`), which owns the session's life as well — `open()` (the ordered
+  bring-up, defined in `src/internal/DeviceLifecycle.cpp`) and `close()` (the ordered shut-down): the Vulkan handles, the memory pool, the content caches, the
   target table, the clock + park queue, the locks and the device-level report episodes. `DeviceWindows`
   (`include/vine/backend_vk/internal/DeviceWindows.hpp`, `src/internal/DeviceWindows.cpp`) is the window half it holds: the window system, the Probe own window,
   the presented targets and the one presentation state `capabilities().presentation` answers from. `FrameDriver`
   (`include/vine/backend_vk/internal/FrameDriver.hpp`, `src/internal/FrameDriver.cpp`) is the first-class per-driver unit that borrows the core. `Device.cpp` keeps
-  only the `RenderBackend` facade and its host verbs, with readbacks in `DeviceReadback.cpp` and reports/test doors in `DeviceReport.cpp` (§4.3).
+  only the `RenderBackend` facade and its host verbs — `initialize()` / `shutdown()` are the two SDK rules plus the single failure exit over `open()` / `close()` —
+  with readbacks in `DeviceReadback.cpp` and reports/test doors in `DeviceReport.cpp` (§4.3).
 - **The session seam**: `createFrameDriver()` builds a `FrameDriver` (allowed before `initialize()`, which then starts it; built on the spot on a started device), and
   `releaseFrameDriver()` destroys and forgets it (the device's own driver cannot be given back). The default content program belongs to `RenderFrameExecutor`: each of this
   device's `FrameDriver`s holds its own, and `Device` overrides the call to forward to its own driver.
 - **Concurrency**: the device's big lock is `graphics::FrameGate body_gate`: a (non-window) frame body takes SHARED, so two drivers on two threads record and submit at
   the same time; a frame outside a window and every host verb (readback / release / default program / release target / create window / diagnostic reads) take EXCLUSIVE
-  (they may wait for a frame, they do not race it); `shutdown` takes EXCLUSIVE too. **A host verb called from a frame-body thread gets an empty lease**: it answers its own
+  (they may wait for a frame, they do not race it); `DeviceCore::close()` takes EXCLUSIVE too. **A host verb called from a frame-body thread gets an empty lease**: it answers its own
   refusal value (a read answers `Failed`, a target creation answers `UnsupportedSurface`, a counter answers 0) and reports **one** `vk.device.reentry` (`G4`: a refusal
   must be heard rather than silently continuing). The report sink's lock is **recursive**, because a sink may itself call back (a second report from the same thread is
   that `vk.device.reentry`). Around it sits a set of small locks: `clock_mutex` (`DeviceClock` + `RetirementQueue`, both SDK value types still documented as not
   thread-safe, a multi-threaded device supplying its own lock, `P4`), one for the allocator, one for the target map, one for the report sink, one for each session's default
-  program, one for the surface list. `FrameTimeline` supports several open frames (a number is minted when a frame opens). Texture staging and replaced images belong to
+  program and its books. The window half takes no lock of its own: `DeviceWindows` is reached only under `body_gate`. `FrameTimeline` supports several open frames (a number is minted when a frame opens). Texture staging and replaced images belong to
   their driver by `ContentImages::BatchId`, and a replaced image parks to the watermark. Sampled targets (a full-screen source / a pass input) also take a target lease.
   **Cases**: `VkMultiSessionTest.AFrameBodyDoesNotWaitForAnotherDriversFrame`,
   `VkConcurrentFrameTest.AHostVerbCalledFromInsideAFrameIsRefusedInsteadOfHanging`.
@@ -630,6 +632,12 @@ and every cache has a witness a test can read.**
   driver's; the buffer was allocated and freed per frame, with a failure branch (`vk.frame.command_buffer_missing`) a
   host could do nothing about. It is created with the pool and reset by `vkBeginCommandBuffer`, and the warm-up records
   into it under the same exclusive gate - so both frame bodies spend no allocation on it.
+- **The frame body is a composition of named phases** (`FrameDriver::executeFrame` / `prepareFrame`): the guards are one
+  `Run` value (token -> books -> builds -> head / recording -> target claims, released in reverse), and the body reads
+  `claimPasses` (`claimWindowPass` / `claimTargetPass` behind the one walker) -> `recordFrame` (`transitionSampleSources`
+  + `recordPass` per pass) -> `submitFrame` (through `DeviceCore::submitAndWait()`) -> `presentFrame`; a warm-up submits
+  through `submitWarmupBatch`. The frame machinery is private to `FrameDriver`; the device reads the witnesses through
+  `uploadBatch()` / `frameHeadStorageGrows()` / `recordingNumbers()` / `scratchNumbers()`.
 - **Why**: `G1` (one concept, one definition, one owner), `G5` (the expected change - "the warm-up must prepare what the
   frame will run" - stays inside the walker rather than being re-derived in a second function) and `G6` (the frame
   machinery is listed in one object). Three indexings over one list is exactly the shape that lets a report name the
@@ -1317,7 +1325,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `ContentPlanner` | the frame-head resolver: `planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports`, borrowing the three units and the caller's `ContentLock::Lock`; writes `FrameHead::DrawPlan` values | §2.16 / §2.20 |
 | `ContentDraw` | content / fullscreen recording commands over `FrameHead` plans, the ring-slice writes and set-cache lookups | F5 / F6 / F8 / F9 / F12; the state shadow and `stateCommands()` (the recording path's witness) are its; `DrawScope` is what one pass records with (§2.20) |
 | `FrameBuilds` | one frame's residency admissions: the `Use` memo, `Build` claims, `Copy` temporaries and borrowed entries; `begin` / `clear` reuse its storage across frames | §2.17 / §2.21 |
-| `ContentImages` | texture revisions, samplers, the 2D/cube stand-ins, the per-driver upload batch and its two outcomes (`batchCompleted` / `batchAbandoned`); table verbs take the `ContentLock` proof | F7 / §2.21 |
+| `ContentImages` | texture revisions, samplers, the 2D/cube stand-ins, the per-driver upload batch (ids minted by `openBatch()` / dropped by `closeBatch()`) and its two outcomes (`batchCompleted` / `batchAbandoned`); table verbs take the `ContentLock` proof | F7 / §2.21 |
 | `PassTarget` | WHERE one pass draws: an off-screen set or the window's acquired image, as one value with the facts and the verbs a pass needs | §2.20 |
 | `TargetTable` | host target → object (map + shape + build / rebuild / repair) + the per-frame claims + release / park + the wait-free value snapshot (`peek`) + the device facts a build checks (sample set, colour ceiling, extent ceiling) | F4 / §2.18 / §2.27 |
 | `TargetObjects` | an offscreen target's attachment set: images, views and the layout each one is in (`beginPass` / `endPass`) | F4 |
