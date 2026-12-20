@@ -2,7 +2,7 @@
 
 VN_ROBOTICS_WORKCELL_NS_BEGIN
 
-VN_OBJECT_META_IMPL(Link, FramedObject, vn::INameable)
+VN_OBJECT_META_IMPL(Link, FramedObject, IRigidBody)
 
 Link::Link(const String& name)
   : FramedObject(name)

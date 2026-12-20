@@ -18,6 +18,8 @@ VN_ROBOTICS_WORKCELL_NS_BEGIN
  * owns the geometry (visuals + collisions) it carries.
  */
 class VN_ROBOTICS_CORE_API RigidObject : public SceneObject, public IRigidBody {
+    VN_OBJECT_META_DECL;
+
   public:
     /**
      * @brief Constructs a rigid object with the given name.

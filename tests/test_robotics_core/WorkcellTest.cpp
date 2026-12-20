@@ -12,6 +12,8 @@
 #include <vine/robotics/kinematics/Q.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Device.hpp>
+#include <vine/robotics/workcell/IRigidBody.hpp>
+#include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/MotionDevice.hpp>
 #include <vine/robotics/workcell/RigidObject.hpp>
 #include <vine/robotics/workcell/Scanner.hpp>
@@ -130,6 +132,23 @@ TEST(WorkcellTest, AddAndFindObjects)
     auto dup = std::make_unique<RigidObject>(u8"robot");
     EXPECT_EQ(cell.addObject(std::move(dup)), nullptr);
     EXPECT_EQ(cell.objects().size(), 2u);
+}
+
+TEST(WorkcellTest, LinkAndRigidObjectAreBothRigidBodiesInTheMetatype)
+{
+    Link link(u8"base_link");
+    EXPECT_TRUE(link.isKindOf<IRigidBody>());
+    EXPECT_TRUE(link.isKindOf<vn::INameable>());
+    EXPECT_EQ(vn::obj_cast<IRigidBody>(&link), static_cast<IRigidBody*>(&link));
+
+    RigidObject object(u8"table");
+    EXPECT_TRUE(object.isKindOf<IRigidBody>());
+    EXPECT_TRUE(object.isKindOf<vn::INameable>());
+    EXPECT_EQ(vn::obj_cast<IRigidBody>(&object), static_cast<IRigidBody*>(&object));
+
+    vn::Object* const base = &link;
+    EXPECT_TRUE(base->isKindOf<IRigidBody>());
+    EXPECT_EQ(vn::obj_cast<IRigidBody>(base), static_cast<IRigidBody*>(&link));
 }
 
 TEST(WorkcellTest, FrameTreeAndHierarchy)

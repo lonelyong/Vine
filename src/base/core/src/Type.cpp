@@ -124,7 +124,13 @@ bool Type::implements(const Type* itf) const noexcept
     if (itf == nullptr || !itf->isInterface())
         return false;
 
-    std::vector<const Type*> pending(interfaces_.begin(), interfaces_.end());
+    // A derived class implements every interface its class parents implement: the descriptor chain states the class
+    // relationship, so each descriptor lists only the interfaces its own class adds (Box does not repeat Shape's
+    // INameable). The pending set therefore starts with this descriptor's interfaces and every class parent's.
+    std::vector<const Type*> pending;
+    for (const Type* self = this; self != nullptr; self = self->parent_) {
+        pending.insert(pending.end(), self->interfaces_.begin(), self->interfaces_.end());
+    }
     std::vector<const Type*> visited;
 
     while (!pending.empty()) {

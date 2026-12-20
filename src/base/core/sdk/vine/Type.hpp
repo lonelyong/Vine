@@ -183,10 +183,13 @@ class VN_CORE_API Type final {
      * @brief Checks whether this type implements (or an interface extends) itf.
      *
      * Walks the interface list transitively, including interfaces extended by
-     * other interfaces. Class inheritance is ignored.
+     * other interfaces, and includes the interfaces declared by the class
+     * parent chain: a derived class implements every interface its class
+     * parents implement.
      *
      * @param itf The candidate interface descriptor.
-     * @return true if itf is reachable from this type's interface list.
+     * @return true if itf is reachable from this type's or a class parent's
+     *         interface list.
      */
     bool implements(const Type* itf) const noexcept;
 

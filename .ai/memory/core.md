@@ -21,6 +21,9 @@
     `VN_DEFINE_INTERFACE(Itf, ...)` in the module's `.cpp` (with the parents). The core interfaces are
     all defined in `src/base/core/src/Interfaces.cpp`, and the interface class itself carries
     `VN_CORE_API` (otherwise a consumer gets LNK2019).
+- **`Type::implements()` includes the class parent chain**: a derived class inherits its class parents' interfaces,
+  so a descriptor lists only the interfaces its own class adds (`Link` lists `IRigidBody`; `INameable` comes from
+  `FramedObject`). A descriptor that repeats a parent's interface is a duplicate answer (`G1`).
 - Historical trap: `desc()` used to `new Type(...)` directly, and the constructor threw
   `ITEM_ALREADY_EXISTS` on a duplicate - inside the `noexcept` `Object::getType()`, so the result was
   `std::terminate`, exit code 3 and no gtest failure at all. A duplicate registration is not an error any

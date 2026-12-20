@@ -434,8 +434,9 @@ flowchart LR
   derives `vn::Object` (one `getType()` per class, the metatype model `obj_cast` relies on), so a second `Object` base
   under `Link` would make a diamond with two subobjects and an ambiguous metatype - and virtual inheritance would change
   layout, ABI and the macro's assumptions (`G10`, `D19`). The landed shape is `workcell/IRigidBody.hpp`: a pure
-  header-only interface with no `Object` base and no state, declaring `visuals()` / `setVisuals()` and `collisions()` /
-  `setCollisions()`, implemented by `Link` and by `RigidObject` beside their own class; each owner stores its two lists,
+  interface with no `Object` base and no state, declaring `visuals()` / `setVisuals()` and `collisions()` /
+  `setCollisions()` and a metatype descriptor (`VN_DECLARE_INTERFACE` in the header, `VN_DEFINE_INTERFACE` in
+  `IRigidBody.cpp`), implemented by `Link` and by `RigidObject` beside their own class; each owner stores its two lists,
   and the `RigidBody` value type and the owners' `body()` accessor are deleted, so there is one way to reach geometry,
   not two. It unifies READING and EDITING a body, never identity, lifetime or the parent relation - exactly what the two
   documents still answer differently. Its first consumers are the kit's body verbs (`addCollisionBody` /

@@ -4,7 +4,7 @@
 
 VN_ROBOTICS_WORKCELL_NS_BEGIN
 
-VN_OBJECT_META_IMPL(SceneObject, FramedObject, vn::INameable)
+VN_OBJECT_META_IMPL(SceneObject, FramedObject)
 
 rptr<SceneObject> SceneObject::parentObject() const
 {

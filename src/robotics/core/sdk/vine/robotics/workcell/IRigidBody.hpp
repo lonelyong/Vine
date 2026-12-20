@@ -24,15 +24,17 @@ VN_ROBOTICS_WORKCELL_NS_BEGIN
  *   over both owners would put a second `Object` base under `Link`/`RigidObject` - a diamond with two `getType()`,
  *   the one metatype `obj_cast` relies on - and virtual inheritance would move layout and ABI (`D19`, `G10`).
  *   Each owner therefore stores its own two lists and implements the accessors; the interface carries no state.
- * - It carries no export macro: a header-only interface defines no symbol a consumer imports, and marking one with
- *   `VN_ROBOTICS_CORE_API` would make every consumer import something the library does not define.
+ * - It carries the module's export macro and one metatype descriptor (`VN_DECLARE_INTERFACE` here, defined once by
+ *   `VN_DEFINE_INTERFACE` in `IRigidBody.cpp`): both owners list it in their `VN_OBJECT_META_IMPL`, so
+ *   `isKindOf<IRigidBody>()` / `obj_cast<IRigidBody>()` answer for a link and a rigid object alike.
  *
  * @note
  * - The base-frame accessor a posed-body consumer needs joins with the first consumer that poses a body (`RS5`'s
  *   collision query); today every caller holds the concrete owner and reads `FramedObject::baseFrame()` itself.
  */
-class IRigidBody
-{
+class VN_ROBOTICS_CORE_API IRigidBody {
+    VN_DECLARE_INTERFACE(IRigidBody)
+
   public:
     /**
      * @brief Destroys the interface handle.

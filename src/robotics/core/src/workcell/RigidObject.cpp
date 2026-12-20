@@ -2,6 +2,8 @@
 
 VN_ROBOTICS_WORKCELL_NS_BEGIN
 
+VN_OBJECT_META_IMPL(RigidObject, SceneObject, IRigidBody)
+
 RigidObject::RigidObject(const String& name)
   : SceneObject(name)
 {}

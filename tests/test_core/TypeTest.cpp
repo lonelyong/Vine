@@ -46,6 +46,11 @@ class Person : public Object, public IGreetableNameable, public INameable {
     }
 };
 
+class SpecialPerson : public Person {
+  public:
+    VN_OBJECT_META(SpecialPerson, Person)
+};
+
 VN_DEFINE_INTERFACE(IGreeter)
 
 VN_DEFINE_INTERFACE(INameable)
@@ -81,6 +86,23 @@ TEST(TypeTest, InterfaceImplementation)
     EXPECT_TRUE(person->isKindOf(Object::desc()));
     EXPECT_TRUE(person->isKindOf(IGreeter::desc()));
     EXPECT_TRUE(person->isKindOf(INameable::desc()));
+}
+
+TEST(TypeTest, AClassInheritsTheInterfacesOfItsClassParents)
+{
+    const TypeId derived = SpecialPerson::desc();
+
+    EXPECT_TRUE(derived->isSubclassOf(Person::desc()));
+    EXPECT_TRUE(derived->implements(IGreetableNameable::desc()));
+    EXPECT_TRUE(derived->implements(IGreeter::desc()));
+    EXPECT_TRUE(derived->implements(INameable::desc()));
+    EXPECT_TRUE(derived->isKindOf(INameable::desc()));
+
+    SpecialPerson person;
+    Object* const obj = &person;
+    EXPECT_TRUE(obj->isKindOf<IGreeter>());
+    EXPECT_EQ(obj_cast<IGreeter>(obj), static_cast<IGreeter*>(&person));
+    EXPECT_EQ(obj_cast<INameable>(obj), static_cast<INameable*>(&person));
 }
 
 TEST(TypeTest, ObjCastToInterface)
