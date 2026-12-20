@@ -335,7 +335,7 @@ TEST(VkWindowPresentTest, AWindowFrameIsDrawnAndPresented)
     EXPECT_EQ(backend->executeFrame(windowFrame(), target), PresentOutcome::Presented);
 
     // A HEALTHY PRESENT IS NOT A LOSS: the classification only fires on `VK_ERROR_DEVICE_LOST` (see
-    // WindowTarget::deviceLost and Device::noteDeviceLost), so a presented frame leaves the flag clear - which is what
+    // WindowTarget::deviceLost and DeviceCore::noteDeviceLost), so a presented frame leaves the flag clear - which is what
     // keeps `initialized()` true for the next frame.
     auto* window_target = dynamic_cast<vn::backend_vk::WindowTarget*>(target);
     ASSERT_NE(window_target, nullptr);

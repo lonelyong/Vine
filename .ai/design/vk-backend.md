@@ -314,7 +314,7 @@ and every cache has a witness a test can read.**
   must be heard rather than silently continuing). The report sink's lock is **recursive**, because a sink may itself call back (a second report from the same thread is
   that `vk.device.reentry`). Around it sits a set of small locks: `clock_mutex` (`DeviceClock` + `RetirementQueue`, both SDK value types still documented as not
   thread-safe, a multi-threaded device supplying its own lock, `P4`), one for the allocator, one for the target map, one for the report sink, one for each session's default
-  program and its books. The window half takes no lock of its own: `DeviceWindows` is reached only under `body_gate`. `FrameTimeline` supports several open frames (a number is minted when a frame opens). Texture staging and replaced images belong to
+  program and its books. The window half takes no lock of its own: a frame or host verb that reaches `DeviceWindows` holds `body_gate` (its bring-up is `initialize()`'s, before any frame), and `capabilities().presentation` reads `DeviceWindows::presenting()`. `FrameTimeline` supports several open frames (a number is minted when a frame opens). Texture staging and replaced images belong to
   their driver by `ContentImages::BatchId`, and a replaced image parks to the watermark. Sampled targets (a full-screen source / a pass input) also take a target lease.
   **Cases**: `VkMultiSessionTest.AFrameBodyDoesNotWaitForAnotherDriversFrame`,
   `VkConcurrentFrameTest.AHostVerbCalledFromInsideAFrameIsRefusedInsteadOfHanging`.
@@ -345,7 +345,7 @@ and every cache has a witness a test can read.**
 - **What it is**: `MemoryAllocator` answers **facts** only — a `MemoryRefusal` (`NoType` / `DeviceLost` / `OutOfMemory` / `BeyondAllocationLimit` /
   `BeyondBufferLimit` / `DriverRefused` / `InvalidRequest` / `NotOpen` /
   `Internal`) + the driver's raw `VkResult` + the requested bytes / type / pool's current numbers, in a `MemoryRefusalReport`, handed to a sink on **every allocation,
-  including a successful one**. The sink is installed by `Device` in `initialize()` and is its only consumer; `Device::noteMemoryRefusal` is the only classification
+  including a successful one**. The sink is installed by `Device` in `initialize()` and is its only consumer; `DeviceCore::noteMemoryRefusal` is the only classification
   point: `DeviceLost` goes through `noteDeviceLost` (the session ends, one report), `OutOfMemory` is a warning that the host may release content, `DriverRefused` is an
   error to report, and the two wiring defects each have their own. The clause each refusal leads with is `memoryRefusalClause` (one per value, tested by walking the
   vocabulary); the numbers are added by the device.
@@ -1359,7 +1359,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **C10 The low-level units do not depend on the seam**: `MemoryAllocator`, `PipelineCacheFile`, `WindowSystem`, `ReadbackStaging`, `HostBuffer` and `Handles` must not
   `#include <vine/graphics/...>`; `check_vk_exposure.py`'s E2 checks it (a new unit is added to the list explicitly, which is exactly the step that decides which half
   it belongs to).
-- **C11 Allocation failure is classified in one place**: `MemoryAllocator` reports facts only (`MemoryRefusal` + `VkResult` + numbers), `Device::noteMemoryRefusal` is the
+- **C11 Allocation failure is classified in one place**: `MemoryAllocator` reports facts only (`MemoryRefusal` + `VkResult` + numbers), `DeviceCore::noteMemoryRefusal` is the
   only classification point, and no call site may classify a failure as "out of video memory" on its own (§2.12).
 - **C12 Every report carries a stable code**: a newly written `reportDiagnostic` must carry a `code` (`check_diagnostic_formats.py` sets a ceiling with the baseline and
   goes red above it); once published, a `code` is never reworded or reused (`scripts/diagnostic_codes.txt`).
@@ -1413,7 +1413,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   (`TwoAlternatingPipelinesRestateNoState`).
 - **N10 A frame owns what it reads**: a pass' sampled sources and its shadow map are resolved where the frame claims the
   pass, and the pass slot keeps them - so a release announced after the claim parks the record instead of emptying the
-  frame's answer, and the record loop of `Device::executeFrame` takes no lock
+  frame's answer, and the record loop of `FrameDriver::recordFrame` takes no lock
   (`VkMultiSessionTest.AReleaseBetweenTheClaimAndTheRecordStillDrawsTheSampledSource`,
   `AFrameKeepsTheSourceItReadsUntilTheFrameEnds`).
 - **N11 A table entry names its key, and ends with it**: every cache table whose key is an object must stop answering for it once that object ended, and must never

@@ -6,7 +6,7 @@
 > several engines; the contract's **why** and its landing record are in the ADR, and the threading model's **present** is in `graphics-threading.md`.
 > **Sources**: `RenderDevice.hpp` / `RenderFrameExecutor.hpp` / `RenderBackend.hpp` (the contract),
 > `graphics/FrameGate.hpp` / `graphics/DeviceClock.hpp` / `graphics/RetirementQueue.hpp` (the mechanisms),
-> `src/plugins/gfx_backend_vk/src/internal/Device.cpp` and `ContentDraw.cpp` (the device-level frame machinery)
+> `src/plugins/gfx_backend_vk/src/internal/FrameDriver.cpp` / `DeviceCore.cpp` / `DeviceLifecycle.cpp` / `DeviceWindows.cpp` and `ContentDraw.cpp` (the per-driver frame machinery, the shared state and session lifecycle, the window half, and the recorder)
 > carry every session rule this page states; the retired reference backend's half is a record, not a comparison
 > (`vsg-backend.md`, tag `retained/vsg-final`).
 > **Backlog**: no session migration step is unlanded; trigger-gated work is in §9.2 and `../backlog/graphics.md`
@@ -575,7 +575,7 @@ on the design side: release is two things (§2.6), and readback waits for the de
 
 - the contract: `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp`, `RenderFrameExecutor.hpp`, `RenderBackend.hpp`
 - the mechanisms: `src/viz/graphics/sdk/vine/graphics/FrameGate.hpp`, `DeviceClock.hpp`, `RetirementQueue.hpp`, `FrameTimeline.hpp`
-- vk's present shape: `src/plugins/gfx_backend_vk/src/internal/FrameDriver.cpp` (`FrameDriver`'s frame machinery), `DeviceCore.cpp` (shared device state), `Device.cpp` (the `RenderBackend` facade),
+- vk's present shape: `src/plugins/gfx_backend_vk/src/internal/FrameDriver.cpp` (`FrameDriver`'s frame machinery), `DeviceCore.cpp` (shared device state), `DeviceLifecycle.cpp` (`DeviceCore::open()` / `close()`), `DeviceWindows.cpp` (the window half), `Device.cpp` (the `RenderBackend` facade),
   `src/plugins/gfx_backend_vk/src/internal/ContentDraw.cpp` (the recorder and the cache wiring)
 - the engine side: `src/viz/graphics/src/RenderEngine.cpp` (`setDevice` / `frame`), `src/viz/graphics/src/RenderPass.cpp` (the single-pass driver)
 

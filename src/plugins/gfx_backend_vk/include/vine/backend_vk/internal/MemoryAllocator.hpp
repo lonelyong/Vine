@@ -67,7 +67,7 @@ enum class MemoryRefusal : std::uint8_t
  * @details
  * - EACH CAUSE HAS ONE CLAUSE, for the same reason a surface refusal has one sentence: the words belong to the value,
  *   and the numbers (the requested bytes, the ceiling, the pool's room) are added by the party that holds them (see
- *   MemoryRefusalReport and `Device::noteMemoryRefusal`). A new cause that is added without its clause fails the unit
+ *   MemoryRefusalReport and `DeviceCore::noteMemoryRefusal`). A new cause that is added without its clause fails the unit
  *   test that walks this vocabulary, which is the only place that walk can be written down.
  * - `Ok` has none: a success is not a refusal, so a caller asking for its clause is misreading its own report.
  *
@@ -405,7 +405,7 @@ class VN_BACKEND_VK_API MemoryAllocator final
      *   them only need "did it work"; handing the reason back made "why" something each site had to remember to use,
      *   and they did not - a device lost during an allocation was reported as an out-of-memory, or not at all. With a
      *   sink the reason has exactly one consumer, the device, which is the only party that knows what a lost device
-     *   means (see `Device::noteDeviceLost`).
+     *   means (see `DeviceCore::noteDeviceLost`).
      * - IT IS CALLED FOR EVERY ALLOCATION, `Ok` included: that is how the consumer re-arms an episode when the
      *   condition ends. The cost is one indirect call per allocation, and allocations are a miss-path event (a steady
      *   frame allocates nothing - see `R24`).

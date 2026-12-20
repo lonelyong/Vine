@@ -808,7 +808,7 @@ vn::graphics::PresentOutcome WindowTarget::present()
     }
     if (result == VK_ERROR_DEVICE_LOST) {
         // NOT a window problem: a recreate cannot fix a lost device, so needs_recreate stays where it is and the
-        // device ends the session once (see deviceLost(), and Device::noteDeviceLost for the report).
+        // device ends the session once (see deviceLost(), and DeviceCore::noteDeviceLost for the report).
         impl->device_lost = true;
         return vn::graphics::PresentOutcome::Lost;
     }

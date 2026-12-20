@@ -69,7 +69,7 @@ struct FrameRecording {
     /// Whether a draw this frame named could not be recorded (the refused-content episode stays open).
     bool content_refused{ false };
     /// Whether a draw this frame announced more typed lights than the block carries (the light-overflow episode stays
-    /// open - see `FrameDriver::lights_report`). It is NOT a content refusal: the draw is recorded without them.
+    /// open - see `FrameDriver::lights_report_`). It is NOT a content refusal: the draw is recorded without them.
     bool lights_dropped{ false };
     /// What the frame states it ran (see FrameCounters): counted from the frame's SHAPE, not from the commands.
     vn::graphics::FrameCounters counters{};

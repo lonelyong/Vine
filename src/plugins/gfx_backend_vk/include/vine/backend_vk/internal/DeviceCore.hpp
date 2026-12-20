@@ -633,7 +633,7 @@ class VN_BACKEND_VK_API DeviceCore final {
     mutable std::mutex       reentry_mutex{};
     /// The creation input (`DeviceDesc`) and the capabilities this device reports (`Capabilities`; the
     /// presentation bit answers from `windows.presenting()`). The window half takes no lock of its own:
-    /// every access happens under `body_gate` (see `DeviceWindows`).
+    /// a frame or host verb that reaches it holds `body_gate`; its bring-up is `initialize()`'s (see `DeviceWindows`).
     vn::graphics::DeviceDesc   desc{};
     vn::graphics::Capabilities caps{};
 

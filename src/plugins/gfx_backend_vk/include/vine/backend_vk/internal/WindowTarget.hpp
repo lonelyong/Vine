@@ -131,7 +131,7 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      * @details
      * - A LOST DEVICE IS NOT A WINDOW PROBLEM: the swapchain cannot be recreated to fix it, so nothing here asks for
      *   a recreate once this is true. The device reads this after a failed acquire or a `Lost` present to classify
-     *   the outcome once (see `Device::noteDeviceLost`) instead of leaving a host to guess from a missing picture.
+     *   the outcome once (see `DeviceCore::noteDeviceLost`) instead of leaving a host to guess from a missing picture.
      *
      * @return true when a queue call made on this window's behalf reported the device gone.
      */

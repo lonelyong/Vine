@@ -921,8 +921,9 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   Stage A/B split: one ownership axis held (device-shared state in `DeviceCore`, per-frame state in `FrameDriver`,
   three independent content units under one lock proof, resolver/recorder split, `PassTarget` over two target kinds);
   the two central flows are still single functions (`Device::initialize()` 801 lines, `FrameDriver::executeFrame()`
-  642 lines — `T117`), stale includes and a transitive dependency after the split were fixed, `HostBuffer.hpp` was
-  added to the E2 graphics-free gate (C10), and FrameScratch's pool/ring constants moved out of `ContentAbi.hpp`.
+  642 lines — `T117`, fixed by the follow-up refactor B1–B7 and deleted), stale includes and a transitive dependency
+  after the split were fixed, `HostBuffer.hpp` was added to the E2 graphics-free gate (C10), and FrameScratch's
+  pool/ring constants moved out of `ContentAbi.hpp`.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

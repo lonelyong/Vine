@@ -2208,7 +2208,7 @@ TEST(VkContentDrawTest, ACubeMapIsUploadedWithEveryFaceAndSampled)
     EXPECT_EQ(sampledCentre(kCubeNegXFragment), (std::array<int, 4>{ 0, 255, 0, 255 })) << "-X must sample the NegX face";
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U)
-        << "every face must be in SHADER_READ_ONLY, not only layer 0 (see ContentImages::recordUpload)";
+        << "every face must be in SHADER_READ_ONLY, not only layer 0 (see ContentImages::Impl::recordUpload)";
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
     backend->shutdown();
 }

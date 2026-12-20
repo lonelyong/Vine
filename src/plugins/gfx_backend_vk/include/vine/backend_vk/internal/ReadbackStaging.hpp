@@ -29,7 +29,7 @@ enum class StagingRefusal : std::uint8_t
  *
  * @details
  * - THREE RESULTS, kept apart because the device classifies them: `VK_ERROR_DEVICE_LOST` on the submit or the wait
- *   is the session-level fact `Device::noteDeviceLost` reports, while `end` failing never reached the queue at all.
+ *   is the session-level fact `DeviceCore::noteDeviceLost` reports, while `end` failing never reached the queue at all.
  *   Handing the values back keeps that classification where every other queue call is classified - this unit decides
  *   nothing and reports nothing.
  */
@@ -62,7 +62,7 @@ struct StagingRunResult {
  *   records, `run()` is the ONE submit and wait, `bytes()` answers only after it ran, and the destructor releases the
  *   objects in the only order that is valid.
  * - IT DECIDES NOTHING: no diagnostic and no `ReadbackStatus`; the device maps `StagingRefusal` / `StagingRunResult` onto
- *   its own answer (and reports a lost device once, see `Device::noteDeviceLost`).
+ *   its own answer (and reports a lost device once, see `DeviceCore::noteDeviceLost`).
  * - MEMORY: the buffer is a SLICE of the device pool (see MemoryAllocator), bound at that offset and reached through
  *   the pool's persistent mapping - the same arrangement every other buffer here uses, so a copy does not allocate a
  *   whole `VkDeviceMemory` of its own.

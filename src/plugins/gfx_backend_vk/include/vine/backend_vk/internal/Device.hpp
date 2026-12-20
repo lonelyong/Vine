@@ -640,7 +640,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * - WHY A DEVICE-LEVEL DOOR EXISTS. The classification this backend owes a host - a lost device ends the session,
      *   an exhausted heap is a fact the host can act on, a refused driver call is neither - is UNREACHABLE on a
      *   healthy machine, so the tests that pin it need a way to make `vkAllocateMemory` fail. The door is here, not
-     *   on the allocator alone, because the classification lives on this device (see `noteMemoryRefusal`).
+     *   on the allocator alone, because the classification lives on this device (see `DeviceCore::noteMemoryRefusal`).
      * - Empty is the production path. Blocks are created lazily, so this may be installed after `initialize()` and
      *   before the first target or texture.
      *

@@ -5156,3 +5156,35 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (314 tests); all 22 static gates
   pass (`check_ai_docs.py --strict` included; every unit file under `src/plugins/gfx_backend_vk` is named by
   `vk-backend.md`); `git diff --check` clean.
+
+## 2026-12-20 — vk backend closure audit (post-B7; doc/comment sweep only)
+
+- **Scope**: re-ran build + `test_vk` + all 22 gates, then swept the vk backend and its design pages
+  for stale owner names and file references left by the Stage A/B split and B1–B7.
+- **Doc drift fixed**: `graphics-threading.md` (`DeviceCore::submitAndWait()` nests `queue_submit`
+  before `noteSubmission()`'s `clock_mutex`); `vk-backend.md` N10 (`FrameDriver::recordFrame`),
+  §2.12 / C11 (`DeviceCore::noteMemoryRefusal`), §2.11 window half (`DeviceWindows` is reached
+  under `body_gate` by frames / host verbs; its bring-up is `initialize()`'s;
+  `capabilities().presentation` reads `DeviceWindows::presenting()`); `windowing-design.md` 3 ×
+  `Device.cpp` → `DeviceWindows.cpp`; `graphics-sessions.md` sources + §10.1 now name
+  `DeviceLifecycle.cpp` / `DeviceWindows.cpp`; `graphics-content-lifecycle.md` F5 / F16 / F18 /
+  F19 / F20 / §9.1 now state the current batch API (`openBatch` / `batchCompleted` /
+  `batchAbandoned`, warm-up shares the driver's batch) instead of the retired
+  `releaseUploadStaging` / `releaseFrame` / warm-up batch 0.
+- **Code comments fixed** (`Device::` → `DeviceCore::`): `noteDeviceLost` (MemoryAllocator,
+  ReadbackStaging ×2, WindowTarget.hpp/.cpp, WindowPresentTest), `noteMemoryRefusal`
+  (MemoryAllocator, Device.hpp), `noteResidency` (ResidencyTest), `resolveShadow` →
+  `resolveShadowSource` (ContentDraw, TargetObjects); `lights_report` → `lights_report_`
+  (FrameRecording); `ContentImages::recordUpload` → `ContentImages::Impl::recordUpload`
+  (ContentDrawTest); FrameDriver.cpp 2 × `releaseFrame` comments; DeviceCore.hpp /
+  DeviceWindows.hpp body-gate wording.
+- **Records**: review-46 gets a closure status line (F1 fixed by B1–B7, T117 + plan page deleted)
+  and the `.ai/README.md` review-46 bullet notes T117 fixed. **Correction to the B7 entry above**:
+  `DeviceCore.hpp` ended at **789** lines after the final B7 comment fix (801 → 792 was written
+  before it).
+- **Open (reported, not changed)**: `graphics-content-lifecycle.md` §2.8 / §6.3 / §7 still carry
+  vsg-era staging wording (`DataToCopy`, `minimumStagingBufferSize`, ADR-2026-11-13) that no vk
+  code implements; `capabilities()`'s read of `DeviceWindows::presenting()` is an unlocked bool
+  read (pre-existing before B5); remaining big units: FrameDriver.cpp 1607, ContentImages.cpp
+  1307, ContentPrograms.cpp 1267, DeviceLifecycle.cpp 1077.
+- **Verified**: build + `test_vk` + all 22 static gates green; `git diff --check` clean.

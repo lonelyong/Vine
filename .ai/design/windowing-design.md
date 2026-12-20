@@ -3,7 +3,7 @@
 > **Status**: current
 > **Last verified**: 2026-12-05
 > **Scope**: the platform-neutral input values every layer exchanges (`KeyCode` / `MouseButton` / `KeyEvent` / `MouseEvent` / `ScrollEvent` / `ResizeEvent`), the window contract and its factory (`Window`, `WindowOptions`, `WindowCreateResult`, `NativeWindowHandle`, `createWindow`), and the rule that decides who may create a window (2.5-2.8). X11 and Win32 are implemented; Cocoa is a placeholder that refuses with a sentence. The Vulkan backend's `Probe` device presents through a window the module created.
-> **Sources**: `src/base/windowing/sdk/vine/windowing/**`, `src/base/windowing/src/**`, `tests/test_windowing`, `src/base/crash/CMakeLists.txt` (the platform-half precedent), `src/plugins/gfx_backend_vk/src/internal/WindowSystem.cpp`, `src/plugins/gfx_backend_vk/src/internal/Device.cpp`, `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp`, `src/fw/appfw/src/gui/SurfaceWindow.cpp`.
+> **Sources**: `src/base/windowing/sdk/vine/windowing/**`, `src/base/windowing/src/**`, `tests/test_windowing`, `src/base/crash/CMakeLists.txt` (the platform-half precedent), `src/plugins/gfx_backend_vk/src/internal/WindowSystem.cpp`, `src/plugins/gfx_backend_vk/src/internal/DeviceWindows.cpp`, `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp`, `src/fw/appfw/src/gui/SurfaceWindow.cpp`.
 > **Backlog**: `../backlog/windowing.md`
 
 ## 1. Overview
@@ -82,7 +82,7 @@ A host - or the module's own `Window` (2.5) - translates its native events into 
 
 - **What**: the rendering side receives a tagged native handle as creation input (`DeviceDesc::native_handle`, `DevicePresentation::Handle`) and presents into it. It creates no window of its own: `DevicePresentation::Probe` asks `windowing::createWindow()` and the handle it gets travels the same route as a host window's.
 - **Why**: `G1`, `G5` - "a window exists" must have one owner, or the backend that creates it cannot be replaced without changing where the window comes from. `G10` - two lifetimes (a device-owned window and a host window) is the defect the Vulkan backend's own comment admitted ("one lifetime to obey"): it kept two X connections, one for the surface and one for the window it made.
-- **Boundary**: the one window the framework creates is a `Probe` device's, and it is the module's. The device holds the `sptr<Window>`, pumps `processEvents(window)` at each presenting frame's start and acts on `closeRequested` by dropping the window and detaching its target; the backend's `WindowSystem` keeps surface creation only (`Device.cpp`, `WindowSystem.cpp`).
+- **Boundary**: the one window the framework creates is a `Probe` device's, and it is the module's. The device holds the `sptr<Window>`, pumps `processEvents(window)` at each presenting frame's start and acts on `closeRequested` by dropping the window and detaching its target; the backend's `WindowSystem` keeps surface creation only (`DeviceWindows.cpp`, `WindowSystem.cpp`).
 
 ### 2.7 The native handle carries the API it belongs to
 
@@ -264,7 +264,7 @@ The tagged handle is also a BACKEND CONTRACT event: `DeviceDesc::native_handle`,
 - `src/base/windowing/sdk/vine/windowing/**`
 - `src/base/windowing/src/Window.cpp` (the contract's out-of-line half and the factory's argument rule), `WindowPlatform.hpp` (the internal declaration the halves share) and the three platform halves beside them
 - `tests/test_windowing/WindowingTest.cpp`, `tests/test_windowing/WindowTest.cpp`
-- `src/plugins/gfx_backend_vk/src/internal/WindowSystem.cpp` (surface creation for a tagged handle) and `Device.cpp` (the window a `Probe` device owns, and its pump)
+- `src/plugins/gfx_backend_vk/src/internal/WindowSystem.cpp` (surface creation for a tagged handle) and `DeviceWindows.cpp` (the window a `Probe` device owns, and its pump)
 - `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp` (`DeviceDesc::native_handle`, `DevicePresentation`)
 - `src/viz/graphics/sdk/vine/graphics/RenderArea.hpp` (the handle comparison the host asks)
 - `src/viz/graphics/sdk/vine/graphics/InputRouter.hpp` (the live input path)

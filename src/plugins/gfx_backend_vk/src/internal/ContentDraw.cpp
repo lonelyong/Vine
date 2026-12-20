@@ -762,7 +762,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     }
 
     // THE SHADOW THIS CALL SHADES WITH: the map the pass resolved (the same resolution a content draw uses - see
-    // Device::resolveShadow), packed into this call's block. An empty source packs the engine's "no shadow reaches
+    // DeviceCore::resolveShadowSource), packed into this call's block. An empty source packs the engine's "no shadow reaches
     // this pass" block (`params.x = 0`) and the set binds the white stand-in - which is what a full-screen pass that
     // declares the shadow ABI but resolved no map states.
     const vn::graphics::VineShadowBlock shadow_block = buildShadowBlock(shadow, draw);

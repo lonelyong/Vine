@@ -38,7 +38,8 @@ class DeviceCore;
  *   (see `Reports`) and the sink belongs to the device.
  *
  * @warning Not thread-safe: the device drives one frame at a time; the window state is reached under the device's
- *          `body_gate` (a window frame, a host verb and `shutdown()` hold it).
+ *          `body_gate` (a window frame, a host verb and `shutdown()` hold it); its bring-up is `initialize()`'s,
+ *          before any frame.
  */
 class VN_BACKEND_VK_API DeviceWindows final {
   public:

@@ -1,7 +1,7 @@
 # graphics content lifecycle: release and caching
 
 > **Status**: current
-> **Last verified**: 2026-12-01
+> **Last verified**: 2026-12-20
 > **Scope**: host ownership of content objects, GPU residency release and caching policy, and the reclamation of upload staging.
 > **Sources**: `RenderDevice.hpp` / `RenderEngine.hpp` / `ContentImages.hpp` /
 > `vine/backend_vk/internal/FrameScratch.hpp` / `.../ContentCaches.hpp` / `.../ResidencyClaims.hpp` / `.../TargetTable.hpp`.
@@ -106,7 +106,7 @@ The cost: the backend must keep a batch's staging alive until that batch's submi
 | F2 | Release forgets now, parks later | `releaseContent` removes the entry on the spot (residency numbers answer immediately and the next frame uploads again), while its Vulkan objects park behind the device's completion watermark. Nothing waits on the host side. |
 | F3 | Textures end with the texture | A texture entry is ended by `releaseContent(Texture)` or by the frame-end sweep when the texture has ended; the image parks. A material that still names it keeps it alive. |
 | F4 | Rebuild | The next use rebuilds residency; it is not a leak. |
-| F5 | Frame-end sweep | After content is recorded and before submission, the frame tail ends every entry whose key has no holder other than the cache (F26's mechanism, every table); nothing is marked for a later epoch. |
+| F5 | Frame-end sweep | At the frame tail, once the submission completed (or on a path that never submitted), the frame ends every entry whose key has no holder other than the cache (F26's mechanism, every table); nothing is marked for a later epoch. |
 
 ### 3.2 Caching
 
@@ -132,11 +132,11 @@ The cost: the backend must keep a batch's staging alive until that batch's submi
 
 | # | Feature | Notes |
 |---|---|---|
-| F16 | Not retained | The staging buffer of one upload is released once the copy completes: the batch's staging is destroyed when its command buffer has completed (`ContentImages::releaseUploadStaging`), and the next upload allocates again. |
+| F16 | Not retained | The staging buffer of one upload is released once the copy completes: the batch's staging is destroyed when its command buffer has completed (`ContentImages::batchCompleted`), and the next upload allocates again. |
 | F17 | The evidence is that batch's own completion | The upload batch's submitted command buffer having completed means "the copy that read it is done". No timeline window, no retirement queue, no `deviceWaitIdle` (see N8). |
-| F18 | The trigger is the frame boundary | the frame tail that recorded the uploads calls `ContentCaches::endFrame(batch)` → `ContentImages::releaseFrame(batch)`, destroying that batch's staging and the images its revisions replaced; the warm-up's own batch (0) is released by `releaseUploadStaging(0)` after its fence. The host does not call it and does not need to know (an explicit host verb was withdrawn, see `ADR-2026-11-10-upload-staging-is-not-retained`). |
-| F19 | The frame boundary must not block | A block whose fence has not completed is left to the next frame; a block that still has data to copy in `DataToCopy` is skipped too (the next upload reallocates anyway, so clearing early only wastes one allocation). |
-| F20 | Per batch, independently | a batch is one frame driver (`ContentImages::BatchId` = `clock_window + 1`; 0 is the warm-up's), so releasing one batch never waits for a frame still recording under another — the reason a second driver does not inherit the first one's staging. |
+| F18 | The trigger is the frame boundary | the frame tail that recorded the uploads ends its batch through `ContentCaches::endFrame(batch, completed)` → `ContentImages::batchCompleted(batch)` when the fence was waited, or `batchAbandoned(batch)` when it was not: a completed batch destroys its staging and publishes what it copied; an abandoned one parks both. A warm-up's copies go into the same driver batch (`FrameDriver::uploadBatch()`), closed by the same call. The host does not call it and does not need to know (an explicit host verb was withdrawn, see `ADR-2026-11-10-upload-staging-is-not-retained`). |
+| F19 | The frame boundary must not block | The frame waits on its own fence (C1 / C2), so a batch's evidence arrives on this path; a submit the queue refused is abandoned (`batchAbandoned`) and parked — nothing is carried over to the next frame. |
+| F20 | Per batch, independently | a batch is one frame driver (`ContentImages::BatchId`, minted by `ContentImages::openBatch()` when the driver creates its scratch and dropped by `closeBatch()`), so releasing one batch never waits for a frame still recording under another — the reason a second driver does not inherit the first one's staging. |
 | F21 | Deliberately not exposed | No SDK API reports upload-staging occupancy: the steady state is 0 bytes beyond the in-flight batch, and a counter nobody branches on would be a capability with no consumer (`G8`). |
 | F22 | Answered by the batch | "Do I hold a staging" is the upload batch's own bookkeeping (`ContentImages::BatchId`): the staging of one batch is released when that batch's command buffer completes. No device-level upload count answers it (that is the device's metering, not the asked session's). |
 
@@ -308,7 +308,7 @@ Upload staging **has no entry point**: it reclaims itself at the frame boundary 
 
 Current design; features and interfaces are as the tables above. The reclamation half is the frame-end sweep of §2.10 (`vk-backend.md` 2.25): every cache entry
 holds its key, so a superseded shape revision and a dropped object release their residency without a host verb. F16–F22 (upload staging) have landed: the shipped
-backend's frame tail releases that batch's staging once its command buffer has completed (`ContentCaches::endFrame` → `ContentImages::releaseFrame`; zero waiting, zero idle),
+backend's frame tail releases that batch's staging once its command buffer has completed (`ContentCaches::endFrame` → `ContentImages::batchCompleted`; zero waiting, zero idle),
 the SDK side has **no** corresponding verb, and MeshStudio needs to call nothing either (the `release_render_memory` command was deleted with it).
 
 ### 9.2 Known gaps / backlog

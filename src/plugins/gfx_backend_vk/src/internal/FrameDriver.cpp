@@ -1486,7 +1486,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
 
     // THE BATCH RUNS BEFORE THIS CALL ANSWERS: one submit on the device's frame fence, no semaphore (nothing was
     // acquired, so the queue has nothing to wait for), one wait, and the staging buffers go as soon as the copies
-    // have run - the release the frame path reaches through ContentDraw::endFrame -> ContentImages::releaseFrame.
+    // have run - the release the frame path reaches through ContentCaches::endFrame(batch, completed) -> ContentImages::batchCompleted.
     // WHETHER THE WARM-UP'S FILL IS PROVABLE (F4): a batch that never closed or never ran publishes nothing, and the
     // geometries it claimed are withdrawn when `warmup_builds` dies - so no key is left Uploading.
     bool transfers_completed = true;
@@ -1544,10 +1544,10 @@ bool FrameDriver::submitWarmupBatch(FrameTokenCloser& close)
     const DeviceCore::SubmissionOutcome result = owner.submitAndWait(commands_, completion_);
     close.submitted                            = result.submitted;
     if (!result.completed && !result.lost) {
-        // The staging buffers stay: the next frame's releaseFrame lets go of them once its own queue is idle. They
-        // cannot buy a re-upload, though - the entries were already made resident with what the copies were going to
-        // write - so this says what actually happened rather than promising a retry: a queue that refuses a submit is a
-        // device-level failure (out of memory or lost device), not a content problem.
+        // The caller's `ContentCaches::endFrame(uploadBatch(), false)` abandons the batch: the pending entries,
+        // their staging and the images this batch replaced are parked, never published (see
+        // `ContentImages::batchAbandoned`). This says what actually happened rather than promising a retry: a queue
+        // that refuses a submit is a device-level failure (out of memory or lost device), not a content problem.
         owner.report(deviceDiagnostic(DiagnosticSeverity::Error,
                                       DiagnosticCategory::SubmissionFailed,
                                       u8"vk.prepare.batch_not_run",

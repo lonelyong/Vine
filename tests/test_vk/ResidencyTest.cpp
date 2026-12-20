@@ -1033,7 +1033,7 @@ TEST(VkResidencyTest, WhatThisDeviceDidNotMeasureItDoesNotClaim)
     EXPECT_GE(fresh.memory->peak_used_bytes, fresh.memory->used_bytes);
 
     // RESIDENCY IS ANSWERED AND EMPTY: EVERY kind the vocabulary names is reported, at zero - `Materials` is the
-    // one this backend accounts for while retaining nothing across frames (see Device::noteResidency), which is a
+    // one this backend accounts for while retaining nothing across frames (see DeviceCore::noteResidency), which is a
     // measurement rather than an omission.
     ASSERT_TRUE(fresh.retention.has_value());
     ASSERT_TRUE(fresh.retention->residency.has_value());
