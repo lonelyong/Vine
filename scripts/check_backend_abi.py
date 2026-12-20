@@ -17,7 +17,7 @@ WHAT THIS GATE FREEZES. The CONTRACT SURFACE is the quoted-include closure of th
 or reads by value (`SEEDS`): the interface classes whose vtables it fills (`RenderDevice`, `RenderFrameExecutor`,
 `RenderBackend`, `PresentTarget`, `WindowPresentTarget`, `RenderBackendFactory`), the handshake (`BackendAbi`), and the
 value types it is handed or returns (`Capabilities`, `FrameDescription`, `FrameReport`, `PrepareReport`, `Readback`,
-`DeviceDesc`, `RenderBackendInfo`, `DrawItem`, `DrawState`'s keys, and everything those embed). The closure follows
+`DeviceDesc`, `RenderBackendInfo`, `DrawItem`, and everything those embed). The closure follows
 `#include "..."` inside the SDK, so a new value header joins the frozen set without editing this script.
 
 FROM EACH HEADER, what counts is what a module's compiled view depends on (`declarations`): class/struct/enum HEAD

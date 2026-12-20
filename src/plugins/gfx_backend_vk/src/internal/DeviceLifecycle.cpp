@@ -70,7 +70,7 @@ int deviceTypeRank(const VkPhysicalDeviceType type) noexcept
  * @brief The debug-utils callback: forwards every layer message to the device core that installed it.
  *
  * @param severity   The layer's severity flags.
- * @param types      The layer's message-type flags (unused: M0 keeps one channel).
+ * @param types      The layer's message-type flags (unused: every message goes through the one `vk.driver.message` code).
  * @param data       The message.
  * @param user_data  The `DeviceCore*` the messenger was created with.
  * @return `VK_FALSE`, as the validation layer requires.
@@ -258,7 +258,7 @@ bool SessionOpen::openPresentation()
     // THE WINDOW HALF: its early refusals, the Probe own window and the creation-input Handle target live in
     // DeviceWindows::prepare (see DeviceWindows). A Probe session that cannot present fails here; a Handle session
     // was warned there and runs its off-screen frames.
-    return core_.windows.prepare(core_.desc.presentation, core_.desc.native_handle, has_surface_extension_ && has_platform_extensions);
+    return core_.windows.prepare(core_.desc.native_handle, has_surface_extension_ && has_platform_extensions);
 }
 
 bool SessionOpen::createInstance()
@@ -356,8 +356,8 @@ bool SessionOpen::consumeInitializeDoor()
 bool SessionOpen::choosePhysicalDevice()
 {
     // THE DEVICE: the BEST one that can serve this session (a graphics queue, plus present support when a surface is
-    // named) - see deviceTypeRank for why "first" is not the answer. M0 creates no surface, so no present support is
-    // asked for there.
+    // named) - see deviceTypeRank for why "first" is not the answer. A surface exists only when the session presents
+    // (see `presentationSurface()` below), so an off-screen session asks for no present support.
     std::uint32_t physical_count = 0;
     if (vkEnumeratePhysicalDevices(core_.instance, &physical_count, nullptr) != VK_SUCCESS || physical_count == 0U) {
         core_.report(deviceDiagnostic(DiagnosticSeverity::Error, DiagnosticCategory::InitFailed, u8"vk.init.no_device", u8"vk: no Vulkan physical device"));

@@ -1023,7 +1023,7 @@ bool FrameDriver::submitFrame(Run& run)
             owner.report(deviceDiagnostic(DiagnosticSeverity::Error,
                                           DiagnosticCategory::SubmissionFailed,
                                           u8"vk.frame.did_not_complete",
-                                          u8"vk: the frame's command buffer did not run to completion_"));
+                                          u8"vk: the frame's command buffer did not run to completion"));
         }
     }
     return result.completed;
@@ -1218,8 +1218,8 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
     }
     // WHAT THIS PASS RECORDS WITH (see DrawScope): the command buffer, its rectangle, the frame's head and the map it
     // samples - stated once per pass instead of once per draw.
-    const ContentDraw::ShadowSource shadow = pass_run.shadow;
-    const ContentDraw::DrawScope    scope  = ContentDraw::DrawScope::forPass(commands_, target.extent(), frame_head_, shadow, draw);
+    const ShadowSource           shadow = pass_run.shadow;
+    const ContentDraw::DrawScope scope  = ContentDraw::DrawScope::forPass(commands_, target.extent(), frame_head_, shadow, draw);
     // WHAT THIS PASS DRAWS: the frame head's plans and resolved bindings, in the draw packet's own order. Every
     // command inside a packet becomes one GPU draw (M3: the plan selected the pipeline, one `DrawItem` = one
     // indexed draw). The frame's DRAWING-CALL count was taken from the frame's shape above - a packet is the

@@ -128,7 +128,7 @@ vk.session.device_lost        — a device call answered VK_ERROR_DEVICE_LOST: t
 vk.session.frame_reentry      — a frame or warm-up was started from the thread already driving one: refused (FrameGate)
 
 # --- vk backend: the window half (see vk-backend.md F3) ---
-vk.window.handle_missing     — a Handle device was asked for a target and has no native window handle
+vk.window.handle_missing     — a Handle device has no valid native window handle (its creation input or a target ask)
 vk.window.own_window_failed  — a Probe device's own window could not be brought up
 vk.window.foreign_window     — a Probe device was handed a window it did not create: a host that brings its own window states DevicePresentation::Handle
 vk.window.attach_failed      — the window's surface or swapchain could not be created (the repair is re-attaching)

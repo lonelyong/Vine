@@ -960,3 +960,36 @@ TEST(VkWindowPresentTest, ADeviceWithNoPresentationRefusesAWindow)
 
     backend->shutdown();
 }
+
+TEST(VkWindowPresentTest, AHandleDeviceWithoutAHandleWarnsOnceAndRunsOffScreen)
+{
+    // A Handle device names the host's window as its CREATION input; an invalid handle is wiring the device cannot
+    // repair, so the session keeps running off-screen (see RenderDevice's DeviceDesc). ONE CODE, ONE EPISODE, ONE
+    // SEVERITY (review 47 F6): bring-up reports the Warning once, and the target ask that follows does not repeat it.
+    const DeviceDesc desc{ DevicePresentation::Handle, {} };
+    auto             backend = RenderBackendRegistry::instance().create(u8"vk", desc);
+    ASSERT_NE(backend, nullptr);
+    EXPECT_TRUE(backend->capabilities().presentation) << "before a session the answer is the creation intent";
+
+    std::vector<vn::graphics::RenderDiagnostic> diagnostics;
+    backend->setDiagnosticSink([&diagnostics](const vn::graphics::RenderDiagnostic& diagnostic) { diagnostics.push_back(diagnostic); });
+
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    EXPECT_FALSE(backend->capabilities().presentation) << "a Handle device with no window presents nothing";
+    ASSERT_EQ(diagnostics.size(), 1U) << "the bring-up handle refusal is one report";
+    EXPECT_EQ(diagnostics[0].severity, vn::graphics::DiagnosticSeverity::Warning)
+        << "a Handle device keeps its session; only a Probe promise fails initialization";
+    EXPECT_EQ(diagnostics[0].category, vn::graphics::DiagnosticCategory::UnsupportedRequest);
+    EXPECT_EQ(diagnostics[0].code, u8"vk.window.handle_missing");
+
+    // THE EPISODE STAYS OPEN: a target ask with the same missing handle is refused without a second report.
+    const SurfaceTargetResult answer = backend->createSurfaceTarget({});
+    EXPECT_FALSE(answer.ok());
+    EXPECT_EQ(answer.status, SurfaceTargetStatus::UnsupportedSurface);
+    EXPECT_EQ(answer.target, nullptr);
+    EXPECT_EQ(diagnostics.size(), 1U);
+
+    backend->shutdown();
+}

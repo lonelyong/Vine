@@ -23,7 +23,7 @@ VN_BACKEND_VK_NS_BEGIN
 class DeviceCore;
 
 /**
- * @brief The direct-Vulkan backend's device (milestone M0: lifecycle and honest capabilities).
+ * @brief The direct-Vulkan backend's device: the `RenderBackend` facade over `DeviceCore` and its `FrameDriver`s.
  *
  * @details
  * - WHAT IT IS. A `RenderBackend` implemented directly on Vulkan through volk: it owns one `VkInstance`, one
@@ -71,7 +71,7 @@ class DeviceCore;
  *          time (S6c-2). What a frame touches is its own (scratch, command pool, fence, upload batch) or under its own
  *          lock (the caches at the frame head, the allocator, the target map, the device clock). A frame that
  *          PRESENTS is the exception - the swapchain and its semaphores are one device resource - so a window frame
- *          takes the gate EXCLUSIVELY. THE RELEASE VERBS DO NOT TAKE IT (R6): `releaseContent` (all three) and
+ *          takes the gate EXCLUSIVELY. THE RELEASE VERBS DO NOT TAKE IT (R6): `releaseContent` (all five) and
  *          `releaseRenderTarget` remove what the host named and PARK it against the completion watermark, so they may
  *          run while another driver's frame records or submits - they wait at most for one cache operation, never for
  *          a frame. The verbs that cannot overlap a frame - `readColorImage`, `readDepthImage`,
@@ -97,8 +97,8 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * - Construction is inert: no Vulkan object exists until `initialize()`, which is what the SDK's lifecycle says
      *   (a factory answers an object; the creator brings it up).
      *
-     * @param desc How this device is meant to present (see DeviceDesc); M0 remembers it and answers
-     *             `presentation == false` whatever it says.
+     * @param desc How this device is meant to present (see DeviceDesc); `capabilities().presentation` answers this
+     *             creation intent until a session or a window changes it (see `DeviceWindows::presenting`).
      */
     explicit Device(const vn::graphics::DeviceDesc& desc);
 

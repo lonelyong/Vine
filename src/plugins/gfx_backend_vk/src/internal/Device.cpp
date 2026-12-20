@@ -263,7 +263,7 @@ vn::graphics::SurfaceTargetResult Device::createSurfaceTarget(const vn::windowin
     // THE WINDOW POLICY IS DeviceWindows' (see DeviceWindows::createTarget): this verb keeps the host-verb gate and
     // hands the live session's handles so a target created after initialize() attaches at once.
     WindowDevice device = impl->windowDevice();
-    return impl->windows.createTarget(impl->desc.presentation, native_handle, initialized() ? &device : nullptr);
+    return impl->windows.createTarget(native_handle, initialized() ? &device : nullptr);
 }
 
 Capabilities Device::capabilities() const noexcept

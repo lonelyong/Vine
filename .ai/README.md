@@ -925,6 +925,16 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   642 lines — `T117`, fixed by the follow-up refactor B1–B7 and deleted), stale includes and a transitive dependency
   after the split were fixed, `HostBuffer.hpp` was added to the E2 graphics-free gate (C10), and FrameScratch's
   pool/ring constants moved out of `ContentAbi.hpp`.
+- `graphics-2026-12-20-review-47-semantics-framework-and-ownership.md` — the forty-seventh pass, the audit of the
+  day's graphics and vk-backend changes (material-value model, Stage A/B split, B1–B7, mechanism move out of the SDK,
+  uncommitted alias removal): what holds (five-name material vocabulary, one owner per device state, one lock proof,
+  SDK contract restored at ABI 38u; build + `test_vk` 314 / `test_graphics` 798 + 18 gates re-measured), then eight
+  findings — the `completion_` sentence typo from the field-rename sweep (F1), review 46 citing an unreachable B7
+  hash (F2), `DeviceWindows` carrying the creation intent twice (F3), a transitive `FrameDriverId` include after the
+  alias removal (F4), the unlocked `presenting_` bool read from any thread (F5, carried over), one code with two
+  severities bypassing its episode (F6), M0-era comments in the new units (F7), and references left behind by the
+  day's removals (F8). All eight findings were fixed in the follow-up batch (2026-12-21); no public API or ABI
+  changed.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

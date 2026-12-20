@@ -314,11 +314,11 @@ and every cache has a witness a test can read.**
   must be heard rather than silently continuing). The report sink's lock is **recursive**, because a sink may itself call back (a second report from the same thread is
   that `vk.device.reentry`). Around it sits a set of small locks: `clock_mutex` (`DeviceClock` + `RetirementQueue`, both this module's types, documented as not
   thread-safe with the device supplying their lock, `P4`), one for the allocator, one for the target map, one for the report sink, one for each session's default
-  program and its books. The window half takes no lock of its own: a frame or host verb that reaches `DeviceWindows` holds `body_gate` (its bring-up is `initialize()`'s, before any frame), and `capabilities().presentation` reads `DeviceWindows::presenting()`. `FrameTimeline` supports several open frames (a number is minted when a frame opens). Texture staging and replaced images belong to
+  program and its books. The window half takes no lock of its own: a frame or host verb that reaches `DeviceWindows` holds `body_gate` (its bring-up is `initialize()`'s, before any frame), and `capabilities().presentation` reads `DeviceWindows::presenting()`. `presenting_` is a relaxed atomic because that read is askable from any thread (`graphics-sessions.md` N6) while a frame thread pumps the window or a host verb ends it. `FrameTimeline` supports several open frames (a number is minted when a frame opens). Texture staging and replaced images belong to
   their driver by `ContentImages::BatchId`, and a replaced image parks to the watermark. Sampled targets (a full-screen source / a pass input) also take a target lease.
   **Cases**: `VkMultiSessionTest.AFrameBodyDoesNotWaitForAnotherDriversFrame`,
   `VkConcurrentFrameTest.AHostVerbCalledFromInsideAFrameIsRefusedInsteadOfHanging`.
-- **Release**: `releaseContent` (three overloads) and `releaseRenderTarget` do not take the body gate: they wait for one cache operation only (the lock the frame head's
+- **Release**: `releaseContent` (five overloads: `Object`, `Material`, `MaterialInstance`, the two `Buffer`s) and `releaseRenderTarget` do not take the body gate: they wait for one cache operation only (the lock the frame head's
   resolution holds), and safety comes from the cache lock + park + the watermark's open-frame rule. An entry in `targets` is a `shared_ptr<TargetObjects>` (a release hands
   the reference to the park, and a frame that already resolved it still holds a valid pointer), `released_nodes` is atomic, and the queue's readers
   (`retirementNumbers` / `frameReport`) take `clock_mutex` too.

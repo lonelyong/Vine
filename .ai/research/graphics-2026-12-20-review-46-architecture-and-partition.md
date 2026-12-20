@@ -8,7 +8,7 @@ No public API and no ABI changed. Follow-up (approved 2026-12-20): the refactor 
 for the boundaries §4 kept is `graphics-2026-12-20-vk-backend-refactor-plan.md` (batches B1-B7).
 
 Status (2026-12-20, after the follow-up): F1 is fixed by the follow-up refactor (`35ec2ccd` B1 ..
-`85a84a2f` B7), recorded in `vk-backend.md` §2.11 / §2.20 and `graphics-sessions.md` §3.1.9; backlog
+`753a8b5c` B7), recorded in `vk-backend.md` §2.11 / §2.20 and `graphics-sessions.md` §3.1.9; backlog
 `T117` and the plan page are deleted (git keeps both).
 
 Scope: `src/plugins/gfx_backend_vk/**` at commit `b1736116` (the Stage A/B split), plus

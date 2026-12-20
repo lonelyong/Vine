@@ -269,8 +269,10 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @brief Forwards one message the Vulkan loader or a validation layer produced.
      *
      * @details
-     * - Called from the debug-utils callback (M0 has no frames, so every such message is an initialization-time one);
-     *   the severity is the layer's, and it reaches the host on this device's diagnostic route like any other report.
+     * - Called from the debug-utils callback at any point of the session (bring-up or a frame): the layer speaks
+     *   whenever the backend's Vulkan usage is wrong. The severity is the layer's, the category is `InitFailed` (the
+     *   device-level class the validation guard counts), and it reaches the host on this device's diagnostic route
+     *   like any other report.
      *
      * @param severity_flags `VkDebugUtilsMessageSeverityFlagBitsEXT` value, as an integer.
      * @param text           The layer's message, or null.

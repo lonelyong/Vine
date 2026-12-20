@@ -5218,3 +5218,50 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Tests**: the mechanism cases moved from `tests/BackendSeamTest.cpp` into `tests/test_vk/BackendMechanismTest.cpp`; `BackendSeamTest.cpp` keeps `CoreReadbackTest` (SDK contract values). `tests/test_vk/CMakeLists.txt` lists the new plugin sources.
 - **ABI/gates**: `VN_RENDER_BACKEND_ABI_VERSION` 37u → 38u; `check_backend_abi.py` seeds lost `DrawState.hpp` and the baseline gained 38u; `check_include_hygiene.py` lost `SEAM_HEADERS`/`SEAM_DOCS` and `SEAM_SHARED_HEADERS` is the 39-header contract set the shipped backend includes; `check_export_annotations.py` lists only `Readback`; SDK prose that named the moved types was reworded (V6).
 - **Verified**: build of `test_graphics`, `test_vk`, `vn_plugin_gfx_backend_vk`.
+
+## 2026-12-20 — review 47: the day's graphics and vk-backend changes audited (semantics / framework / ownership)
+
+- **Scope**: `757a7226` (material-value model), `b1736116` (vk split + lifetime audits), `fce60db6` + B1–B7
+  (`35ec2ccd` … `6100bb3f`, `12eadf6d`), `f4ed3a14` (mechanisms moved to the backend), `2972bd2e`, `5e9c970f`,
+  and the uncommitted `ShadowSource` / `FrameDriverId` alias removal. Record:
+  `.ai/research/graphics-2026-12-20-review-47-semantics-framework-and-ownership.md` (registered in `.ai/README.md`).
+- **What held**: five-name material vocabulary (`MaterialParameters` / `MaterialDescription` / `Material` /
+  `MaterialInstance` / `MaterialBinding`), one owner per device state (device / core / windows / driver), one
+  `ContentLock::Lock` proof over the three content units, `DeviceCore::submitAndWait` as the single submit
+  protocol, SDK contract restored at ABI 38u. Re-measured: build clean, `test_vk` 314 (312 pass / 2 skip),
+  `test_graphics` 798/798, 18 static gates green.
+- **Findings** (P2/P3, none fixed by the review): F1 `FrameDriver.cpp:1026` message typo `completion_` from
+  `52ce0b24`'s rename sweep; F2 review-46 cites unreachable B7 hash `85a84a2f` (branch has `753a8b5c`);
+  F3 `DeviceWindows` takes `mode` as parameter in `prepare`/`createTarget` while owning `mode_`; F4 uncommitted
+  alias removal makes `FrameBuilds.hpp` use `FrameDriverId` without including `DeviceClock.hpp` (transitive
+  via `ResidencyClaims.hpp`; `FrameDriver.hpp:591` same); F5 `presenting_` is a plain bool read by
+  `Device::capabilities()` without a gate (pre-existing, N6 says askable at any time); F6 `vk.window.handle_missing`
+  is Error in `prepare()` (bypassing `reports_.handle_missing`) and Warning via the episode in `createTarget()`;
+  F7 M0-era comments in `Device.hpp` / `DeviceCore.cpp` / `DeviceLifecycle.cpp`; F8 stale references in
+  `check_backend_abi.py` docstring, `vine_params.glsl:58` (`MaterialValues.hpp`), `vk-backend.md:321` ("three overloads").
+
+## 2026-12-21 — review 47 findings fixed (F1–F8)
+
+- **F1**: `FrameDriver.cpp` frame-failure sentence back to `... did not run to completion` (the stray `_` was
+  `52ce0b24`'s field-rename sweep).
+- **F2**: review 46 cites the branch B7 commit `753a8b5c` instead of the reflog-only `85a84a2f`.
+- **F3**: `DeviceWindows` owns the creation intent once — `prepare(handle, surfaces_available)` and
+  `createTarget(handle, device)` read `mode_`; callers pass only `DeviceDesc::native_handle`.
+- **F4**: `FrameBuilds.hpp` and `FrameDriver.hpp` include `DeviceClock.hpp` directly for `FrameDriverId` (the
+  alias removal in the working tree had made it transitive via `ResidencyClaims.hpp`).
+- **F5**: `DeviceWindows::presenting_` is `std::atomic<bool>` (relaxed load/store), so `Device::capabilities()`
+  reading it from any thread (`graphics-sessions.md` N6) no longer races a frame or host verb; `vk-backend.md`
+  §2.20 states the atomic.
+- **F6**: `prepare()`'s `vk.window.handle_missing` goes through `reports_.handle_missing` as a `Warning` like
+  `createTarget()` (one code, one episode, one severity; a Handle device keeps its session and runs off-screen);
+  `diagnostic_codes.txt` meaning covers both sites; `VkWindowPresentTest.AHandleDeviceWithoutAHandleWarnsOnceAndRunsOffScreen`
+  pins it.
+- **F7**: M0-era comments rewritten: `Device.hpp` brief + ctor `@param` + "all five" release overloads;
+  `DeviceCore.hpp`/`.cpp` `reportDriverMessage()` says messages arrive at any point and `InitFailed` is the
+  device-level class the validation guard counts; `DeviceLifecycle.cpp` debug-callback `types` and
+  `choosePhysicalDevice()`'s surface rule.
+- **F8**: `check_backend_abi.py` docstring drops `DrawState`'s keys; `vine_params.glsl` names
+  `MaterialParameters.hpp`; `vk-backend.md` §2.20 says five `releaseContent` overloads.
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `ctest -R test_vk` green (315 cases);
+  all 21 `scripts/check_*.py` gates green; `git diff --check` clean. Review:
+  `.ai/research/graphics-2026-12-20-review-47-semantics-framework-and-ownership.md`.

@@ -2,6 +2,7 @@
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -39,7 +40,8 @@ class DeviceCore;
  *
  * @warning Not thread-safe: the device drives one frame at a time; the window state is reached under the device's
  *          `body_gate` (a window frame, a host verb and `shutdown()` hold it); its bring-up is `initialize()`'s,
- *          before any frame.
+ *          before any frame. The ONE exception is @ref presenting: `presenting_` is atomic (relaxed) because
+ *          `Device::capabilities()` is askable from any thread while a frame pumps the window (`N6`).
  */
 class VN_BACKEND_VK_API DeviceWindows final {
   public:
@@ -53,7 +55,7 @@ class VN_BACKEND_VK_API DeviceWindows final {
      *   window pass has acquired its image.
      */
     struct Reports {
-        /// A Handle device was asked for a target and has no valid native window handle.
+        /// A Handle device has no valid native window handle (its creation input at bring-up or a target ask).
         vn::graphics::ReportOnce handle_missing;
         /// A Probe device's own window could not be brought up.
         vn::graphics::ReportOnce own_window;
@@ -122,8 +124,8 @@ class VN_BACKEND_VK_API DeviceWindows final {
      */
     void setMode(vn::graphics::DevicePresentation mode) noexcept
     {
-        mode_       = mode;
-        presenting_ = mode != vn::graphics::DevicePresentation::None;
+        mode_ = mode;
+        presenting_.store(mode != vn::graphics::DevicePresentation::None, std::memory_order_relaxed);
     }
 
     /**
@@ -133,12 +135,14 @@ class VN_BACKEND_VK_API DeviceWindows final {
      * - BEFORE A SESSION AND AFTER @ref close it is the creation intent; a session that turned out unable to present
      *   (a missing surface extension, a window that would not come up, a failed surface or attach) answers false
      *   until a host asks again (see @ref stopPresenting).
+     * - SAFE TO ASK FROM ANY THREAD: `presenting_` is atomic (relaxed), because `Device::capabilities()` is askable
+     *   from any thread (`N6`) while a frame or host verb writes it.
      *
      * @return true when a window may present a frame right now.
      */
     bool presenting() const noexcept
     {
-        return presenting_;
+        return presenting_.load(std::memory_order_relaxed);
     }
 
     /**
@@ -147,7 +151,7 @@ class VN_BACKEND_VK_API DeviceWindows final {
      */
     void stopPresenting() noexcept
     {
-        presenting_ = false;
+        presenting_.store(false, std::memory_order_relaxed);
     }
 
     /**
@@ -196,14 +200,15 @@ class VN_BACKEND_VK_API DeviceWindows final {
      * - REPORTS THE REFUSALS AND CLEANS NOTHING: the caller tears the session down on false (the Probe session
      *   promised a window, so its failure is a failed session). A Handle device whose handle is invalid warns and
      *   runs off-screen (`presenting_` false).
+     * - THE CREATION INTENT IS THIS UNIT'S (`mode_`, set by @ref setMode): the bring-up block reads it instead of
+     *   taking a second copy of `DeviceDesc::presentation`.
      *
-     * @param mode              How the device reaches the display (see `DeviceDesc::presentation`).
      * @param handle            The host's window for `DevicePresentation::Handle` (ignored otherwise).
      * @param surfaces_available Whether the instance offers `VK_KHR_surface` and at least one platform surface
      *                           extension.
      * @return false when a `Probe` session cannot present; true otherwise.
      */
-    bool prepare(vn::graphics::DevicePresentation mode, vn::windowing::NativeWindowHandle handle, bool surfaces_available);
+    bool prepare(vn::windowing::NativeWindowHandle handle, bool surfaces_available);
 
     /**
      * @brief Creates each target's surface on @p instance (no-op when the session presents nothing).
@@ -232,15 +237,14 @@ class VN_BACKEND_VK_API DeviceWindows final {
      * - `NoPresentation` for a `None` device; the invalid-handle and mode rules, the occupied window and the attach
      *   refusal are the same refusals and sentences the facade used to spell here; a refused ask answers no target.
      * - A target that attaches sets `presenting_` back to true, and a handed-out target re-arms the creation episodes.
+     * - THE CREATION INTENT IS THIS UNIT'S (`mode_`, set by @ref setMode): the ask names a handle, not a presentation
+     *   mode.
      *
-     * @param mode   How the device reaches the display.
      * @param handle The window the host asks for (invalid names the own window on a Probe device).
      * @param device The live device's handles to attach the target to, or null before the session is up.
      * @return The target and its classification.
      */
-    vn::graphics::SurfaceTargetResult createTarget(vn::graphics::DevicePresentation mode,
-                                                   vn::windowing::NativeWindowHandle handle,
-                                                   const WindowDevice*               device);
+    vn::graphics::SurfaceTargetResult createTarget(vn::windowing::NativeWindowHandle handle, const WindowDevice* device);
 
     /**
      * @brief Resolves @p present_to to a window THIS device handed out, or null.
@@ -297,10 +301,13 @@ class VN_BACKEND_VK_API DeviceWindows final {
     /// The device whose sink this half reports through (it owns this object, so it outlives it).
     DeviceCore& owner;
 
-    /// The creation input (`DeviceDesc::presentation`); @ref close returns @ref presenting to it.
+    /// The creation input (`DeviceDesc::presentation`): THE ONE carrier of the creation intent (@ref prepare and
+    /// @ref createTarget read it); @ref close returns @ref presenting to it.
     vn::graphics::DevicePresentation mode_{ vn::graphics::DevicePresentation::None };
-    /// Whether this session presents now: THE ONE SOURCE `Device::capabilities()` answers from.
-    bool presenting_{ false };
+    /// Whether this session presents now: THE ONE SOURCE `Device::capabilities()` answers from. Atomic (relaxed)
+    /// because `capabilities()` is askable from any thread while a frame or host verb writes it (an observation,
+    /// not a synchronization point).
+    std::atomic<bool> presenting_{ false };
     /// The window system this device's surfaces are created through (one per session, created on first use).
     ///
     /// DECLARED FIRST OF THE WINDOW STATE so it is destroyed LAST (reverse member order): a target's surface names

@@ -173,8 +173,10 @@ void DeviceCore::reportDriverMessage(int severity_flags, const char* text)
     else if ((severity_flags & static_cast<int>(VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)) != 0) {
         severity = vn::graphics::DiagnosticSeverity::Warning;
     }
-    // M0 has no frame, so every driver message it can produce is about coming up - which is also why InitFailed is
-    // the right category rather than a per-draw one (see the header).
+    // A DRIVER MESSAGE CAN ARRIVE AT ANY POINT (bring-up or any frame): the layer speaks whenever the backend's own
+    // Vulkan usage is wrong. `InitFailed` is the device-level class the validation guard counts (`vk-backend.md` T5);
+    // the severity stays the layer's and `vk.driver.message` names the channel, because the sentence is the layer's
+    // own, not ours.
     report(deviceDiagnostic(severity, vn::graphics::DiagnosticCategory::InitFailed, u8"vk.driver.message", messageOf(text)));
 }
 
