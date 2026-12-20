@@ -1,34 +1,13 @@
 #include <vine/backend_vk/internal/Device.hpp>
 
-#include <cstddef>
 #include <cstdint>
 
 #include <vine/backend_vk/internal/DeviceCore.hpp>
 #include <vine/backend_vk/internal/FrameDriver.hpp>
 #include <vine/graphics/FrameGate.hpp>
 #include <vine/graphics/FrameReport.hpp>
-#include <vine/graphics/RenderDiagnostic.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
-
-using vn::graphics::DiagnosticCategory;
-using vn::graphics::DiagnosticSeverity;
-
-namespace
-{
-
-/**
- * @brief Builds a diagnostic message from a driver string.
- *
- * @param text The driver's `const char*`, or null.
- * @return The message, empty when @p text is null.
- */
-vn::String messageOf(const char* text)
-{
-    return vn::String(reinterpret_cast<const char8_t*>(text != nullptr ? text : ""));
-}
-
-} // namespace
 
 vn::graphics::FrameReport Device::frameReport() const noexcept
 {
@@ -176,20 +155,6 @@ Device::PipelineCacheReport Device::pipelineCacheReport() const noexcept
         report.cache_hits = impl->caches.pipelineCacheHits();
     }
     return report;
-}
-
-void Device::reportDriverMessage(int severity_flags, const char* text)
-{
-    DiagnosticSeverity severity = DiagnosticSeverity::Info;
-    if ((severity_flags & static_cast<int>(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)) != 0) {
-        severity = DiagnosticSeverity::Error;
-    }
-    else if ((severity_flags & static_cast<int>(VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)) != 0) {
-        severity = DiagnosticSeverity::Warning;
-    }
-    // M0 has no frame, so every driver message it can produce is about coming up - which is also why InitFailed is
-    // the right category rather than a per-draw one (see the header).
-    impl->report(deviceDiagnostic(severity, DiagnosticCategory::InitFailed, u8"vk.driver.message", messageOf(text)));
 }
 
 VN_BACKEND_VK_NS_END

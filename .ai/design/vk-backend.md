@@ -854,12 +854,13 @@ and every cache has a witness a test can read.**
 
 ### 2.27 A device limit is read once, refused against, and defaulted to a floor (`G1` / `G4` / `G10`)
 
-- **What it is**: every `VkPhysicalDeviceLimits` field this backend consumes is read in `Device::initialize` and forwarded
+- **What it is**: every `VkPhysicalDeviceLimits` field this backend consumes is read in the session bring-up
+  (`DeviceCore::open()`, defined in `src/internal/DeviceLifecycle.cpp`) and forwarded
   as a NUMBER - `Capabilities::Limits` states it to the host, and `TargetTable::Limits` carries the ones a build compares
   against (the sample-count set, the colour-attachment ceiling, the extent ceiling). `properties.limits.` appears in that
-  function and nowhere else, which is the same rule `check_vk_exposure.py` applies to `Vk*` in the shell, one level down.
+  TU and nowhere else, which is the same rule `check_vk_exposure.py` applies to `Vk*` in the shell, one level down.
   The census is a GATE, not a sentence: `scripts/check_vk_limits.py` (ctest `check_vk_limits`) fails when
-  `properties.limits.` appears outside `Device::initialize` - measured 2026-12-03 (review 42 F2), the sentence stood
+  `properties.limits.` appears outside `DeviceLifecycle.cpp` - measured 2026-12-03 (review 42 F2), the sentence stood
   while two fields were consumed and never read.
 - **Why ONE number for the extent**: an attachment is an image (`maxImageDimension2D`), the pass states a framebuffer
   extent (`maxFramebufferWidth` / `maxFramebufferHeight`) and a viewport (`maxViewportDimensions`), and one target must
@@ -965,9 +966,10 @@ and every cache has a witness a test can read.**
 
 ### 2.29 The frame clock is the queue family's answer, not the device's floor (`G1` / `G4` / `G12`)
 
-- **What it is**: `Device::initialize` reads the CHOSEN family's `VkQueueFamilyProperties::timestampValidBits` where the
-  family is chosen, carries it beside `queue_family`, and `queueWritesTimestamps(valid_bits, timestampPeriod)` - the one
-  rule - decides both whether the query pool is engaged and whether `Features::GpuTimings` is advertised.
+- **What it is**: the session bring-up (`DeviceCore::open()`) reads the CHOSEN family's
+  `VkQueueFamilyProperties::timestampValidBits` where the family is chosen, carries it beside `queue_family`, and
+  `queueWritesTimestamps(valid_bits, timestampPeriod)` - the one rule - decides both whether the query pool is engaged
+  and whether `Features::GpuTimings` is advertised.
 - **Why the device-wide bool was the wrong question**: `VkPhysicalDeviceLimits::timestampComputeAndGraphics` promises
   timestamps on ALL graphics and compute queues, so a false only says that promise does not hold for the whole machine.
   The family's own `timestampValidBits` is the answer for the queue every frame records on - Vulkan defines it as 0 (no
@@ -1302,8 +1304,8 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 | Unit | Responsibility | Key contract |
 |---|---|---|
-| `Device` | the `RenderBackend` facade: lifecycle, host verbs, surface targets, content release, readbacks and diagnostic/test accessors; forwards frame verbs to its own driver | 4.1 above |
-| `DeviceCore` | the device-level state shared by every driver and host verb: Vulkan handles, memory pool, content caches, target table, `DeviceWindows` window half, clock + park queue, locks, report episodes, the driver pool; owns `windowDevice()`, the clock/queue/retirement verbs and the one memory/loss classification points | §2.11 / §2.12 |
+| `Device` | the `RenderBackend` facade: lifecycle (`initialize()` / `shutdown()` keep only the two SDK rules and the single failure exit), host verbs, surface targets, content release, readbacks and diagnostic/test accessors; forwards frame verbs to its own driver | §2.2 / 4.1 above |
+| `DeviceCore` (`DeviceLifecycle.cpp`) | the device-level state shared by every driver and host verb: Vulkan handles, memory pool, content caches, target table, `DeviceWindows` window half, clock + park queue, locks, report episodes, the driver pool; owns `open()` / `close()` (the session bring-up and shut-down order, in `DeviceLifecycle.cpp`), `submitAndWait()`, `runStaging()`, `reportDriverMessage()`, `windowDevice()`, the clock/queue/retirement verbs and the one memory/loss classification points | §2.2 / §2.11 / §2.12 |
 | `FrameDriver` | one frame driver, a first-class unit borrowing `DeviceCore`: command pool / fence / query pool, `FrameScratch`, `ContentDraw`, `ContentPlanner`, `FrameHead`, `FrameRecording`, `FrameBooks`, `FrameBuilds`, per-driver gate and report episodes; implements `executeFrame` / `prepareFrame` / `frameReport` | F2 / §2.11 / §2.20 / §2.21 |
 | `DeviceWindows` | the window half, borrowing `DeviceCore`: the `WindowSystem`, the Probe own window, the `WindowTarget` list, the presentation state (the one source of `capabilities().presentation`) and the window report episodes; `prepare` / `createSurfaces` / `attachSurfaces` / `createTarget` / `presenter` / `pump` / `close` | §2.11 / §2.28 |
 | `FrameRecording` | one frame's mutable recording state (window hold and promise, moved layouts, lent depths, clock sample buffer, counters), cleared per frame with its capacity kept | §2.20 / §2.21 |
@@ -1522,7 +1524,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   and before any device does: with surfaces cleared after the instance, the layer reports `VUID-vkDestroyInstance-instance-00629` and the loader aborts on
   `vkDestroySurfaceKHR` with `VUID-vkDestroySurfaceKHR-instance-parameter`; with the order restored a fresh session comes up. `TheDeviceComesUpAndGoesDownCleanly`
   and the same failed-init case see `debugMarkers()` false once shutdown cleared the instance-resolved entry points.
-- How to prevent it: `shutdown()` has a fixed order — `vkDeviceWaitIdle` → write the cache → content → targets → windows → **pool** → command pool / fence / query
+- How to prevent it: `DeviceCore::close()` has a fixed order — `vkDeviceWaitIdle` → write the cache → content → targets → windows → **pool** → command pool / fence / query
   pool → device → messenger → instance; every step is idempotent and a failure in one does not skip the rest. The surfaces are cleared TWICE by design: inside the
   device path before `vkDestroyDevice` (their destructors destroy the swapchain/depth image and wait on the queue), and again before the messenger/instance in the
   no-device path (a failure between the instance and the device leaves surfaces whose parent is about to go). The instance's entry points
@@ -1689,8 +1691,8 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   `VUID-vkDestroySurfaceKHR-instance-parameter`), and an instance-resolved function pointer outlives the instance's dispatch.
   None show on a healthy run: a refused submit leaves the fence unsignaled and unassociated, so resetting is merely useless
   there; only a device loss or a failed bring-up reaches the forbidden case.
-- How to detect it: the frame path resets the fence only inside `if (completed)` (`FrameDriver::executeFrame` /
-  `prepareFrame`), and `ReadbackStaging::run` resets inside the wait-success branch; the failed-init test above catches the
+- How to detect it: the one submit verb (`DeviceCore::submitAndWait()`) resets the fence only inside `if (completed)`,
+  and `ReadbackStaging::run` resets inside the wait-success branch; the failed-init test above catches the
   surface/instance order with the validation layer and the loader, and the `debugMarkers()` assertions catch the stale
   entry points.
 - How to prevent it: `completed` is the one proof the wait returned success, so the reset is guarded by the same value

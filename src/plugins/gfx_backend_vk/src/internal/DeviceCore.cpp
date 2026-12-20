@@ -122,9 +122,24 @@ vn::String memoryRefusalSentence(const char8_t* what, const MemoryRefusalReport&
     return sentence;
 }
 
+/**
+ * @brief Builds a diagnostic message from a driver string.
+ *
+ * @param text The driver's `const char*`, or null.
+ * @return The message, empty when @p text is null.
+ */
+vn::String messageOf(const char* text)
+{
+    return vn::String(reinterpret_cast<const char8_t*>(text != nullptr ? text : ""));
+}
+
 } // namespace
 
-DeviceCore::~DeviceCore() = default;
+DeviceCore::~DeviceCore()
+{
+    // A CORE DESTROYED WITHOUT AN EXPLICIT shutdown() STILL TEARS DOWN IN ORDER (close() is idempotent).
+    close();
+}
 
 void DeviceCore::reportHostReentry(const char8_t* verb)
 {
@@ -143,6 +158,20 @@ void DeviceCore::reportHostReentry(const char8_t* verb)
                                 u8" was called from inside a frame body (a hook or a sink called back into "
                                 u8"the device); it did nothing - the verb needs the frames in flight to "
                                 u8"end, so ask between frames"));
+}
+
+void DeviceCore::reportDriverMessage(int severity_flags, const char* text)
+{
+    vn::graphics::DiagnosticSeverity severity = vn::graphics::DiagnosticSeverity::Info;
+    if ((severity_flags & static_cast<int>(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)) != 0) {
+        severity = vn::graphics::DiagnosticSeverity::Error;
+    }
+    else if ((severity_flags & static_cast<int>(VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)) != 0) {
+        severity = vn::graphics::DiagnosticSeverity::Warning;
+    }
+    // M0 has no frame, so every driver message it can produce is about coming up - which is also why InitFailed is
+    // the right category rather than a per-draw one (see the header).
+    report(deviceDiagnostic(severity, vn::graphics::DiagnosticCategory::InitFailed, u8"vk.driver.message", messageOf(text)));
 }
 
 bool DeviceCore::noteDeviceLost(const VkResult result, const char* what)

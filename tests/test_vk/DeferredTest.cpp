@@ -759,7 +759,7 @@ TEST(VkDeferredTest, AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsCo
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
     // WHAT THE DRIVER SAYS DURING THE FRAME: a picture bound while it is in another layout is legal-or-not fact, not a
-    // picture fact - the validation layer is the instrument for it (see Device::reportDriverMessage), and the frame
+    // picture fact - the validation layer is the instrument for it (see DeviceCore::reportDriverMessage), and the frame
     // this case states must be legal.
     std::vector<vn::graphics::RenderDiagnostic> driver_messages;
     backend->setDiagnosticSink([&driver_messages](const vn::graphics::RenderDiagnostic& diagnostic) {

@@ -93,7 +93,7 @@ TEST(VkBackendTest, TheDeviceComesUpAndGoesDownCleanly)
     std::fflush(stdout);
 
     // M0'S EVIDENCE LINE: coming up is not enough, it has to come up CLEAN. Every message the validation layer emits is
-    // reported through this device's route (category InitFailed at M0, see Device::reportDriverMessage), so a non-zero
+    // reported through this device's route (category InitFailed at M0, see DeviceCore::reportDriverMessage), so a non-zero
     // count here is the layer saying something about the instance or the device we just built.
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U)
         << "the validation layer reported something while the instance and device were built";

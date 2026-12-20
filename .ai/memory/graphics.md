@@ -5109,3 +5109,30 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `reports_.rearmCreation()` from `createTarget` turns no existing case red (recorded).
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (7.99 s, 314 tests); all 22
   static gates pass; `git diff --check` clean.
+
+## 2026-12-20 — vk backend refactor B6: DeviceCore::open() / close() and SessionOpen
+
+- **Unit**: `src/internal/DeviceLifecycle.cpp` holds `SessionOpen` (the 18 ordered steps of plan §2.2, verbatim blocks
+  from `Device.cpp`), `bool DeviceCore::open()` (`SessionOpen{ *this }.run()`), `void DeviceCore::close()` (today's
+  `Device::shutdown()` body with `windows.releaseTargets()` / `windows.close()` in the §2.2 positions) and
+  `debugCallback` (user_data `DeviceCore*`).
+- **DeviceCore / Device**: `DeviceCore.hpp` declares `open()`, `close()`, `reportDriverMessage()`; `~DeviceCore()` calls
+  `close()` (idempotent); `Device::initialize()` keeps only the two SDK rules (`device_lost` → rebuild; up → true) plus
+  the single failure exit `if (!impl->open()) { shutdown(); return false; }`; `Device::shutdown()` is `impl->close()`;
+  `reportDriverMessage` moved out of `Device` / `DeviceReport.cpp` into `DeviceCore.cpp` (same severity mapping, code
+  `vk.driver.message`, category `InitFailed`).
+- **Findings**: `SessionOpen` is a temporary, so the three long-lived callbacks (allocator failure sink, cache park
+  seam, target table sinks) capture `DeviceCore*` instead of `this` (the old `Device*` capture would dangle after
+  `open()`); the transient properties member is `properties_` and each limit-reading step binds
+  `const VkPhysicalDeviceProperties& properties = properties_;` so the gate's `properties.limits.` spelling holds.
+- **Timestamp seam**: `FrameDriver::ensureTimestampQueries` stays public (B3 decision) — §2.5 names no replacement verb
+  and `SessionOpen::probeCapabilities()` calls it; `timestamps` stays private.
+- **Gate**: `scripts/check_vk_limits.py` scans `DeviceLifecycle.cpp` for `bool DeviceCore::open()` and accepts
+  `properties.limits.` anywhere in that TU; docs `vk-backend.md` §2.27 / §2.29 / §4.3 / §6.14 / §6.23 updated.
+- **Mutations**: `consumeInitializeDoor` returning true →
+  `VkBackendTest.AFailedInitializationReleasesItsSurfacesBeforeTheInstance` red; `Device::initialize` returning false
+  without `shutdown()` → same case red (`failed.instance` non-null, validation and `debugMarkers()` still true) — both
+  restored. Limits gate: stray `properties.limits.maxImageDimension2D` in `DeviceCore.cpp` red, in `DeviceLifecycle.cpp`
+  green — reverted.
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (8.17 s, 314 tests); all 22
+  static gates pass; `git diff --check` clean.

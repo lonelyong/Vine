@@ -415,7 +415,7 @@ Each batch is one session. Every batch leaves `vn_plugin_gfx_backend_vk` and `te
 | B3 | `FrameDriver` encapsulation, witness getters, `destroyScratch()` | B2 | [x] 2026-12-20 |
 | B4 | Upload batch identity owned by `ContentImages` | B3 | [x] 2026-12-20 |
 | B5 | `DeviceWindows` + presentation single source | B3 | [x] 2026-12-20 |
-| B6 | Session lifecycle (`DeviceCore::open()` / `close()`, `SessionOpen`, `reportDriverMessage`, limits gate anchor) | B4, B5 | [ ] |
+| B6 | Session lifecycle (`DeviceCore::open()` / `close()`, `SessionOpen`, `reportDriverMessage`, limits gate anchor) | B4, B5 | [x] 2026-12-20 |
 | B7 | Documentation closure (design pages, T117 deleted, this page deleted) | B6 | [ ] |
 
 ### 3.1 B1 — One submit verb
@@ -683,6 +683,21 @@ facade; the limits gate follows the bring-up to its new home.
 `consumeInitializeDoor` return true (swallow the door) → `BackendTest`'s failed-init case red;
 make `Device::initialize` return false without `shutdown()` → the same case red (validation
 abort / re-init failure).
+
+**Status (2026-12-20).** Landed. `DeviceCore::open()` / `close()` live in `DeviceLifecycle.cpp` with `SessionOpen`'s
+18 steps and transient facts; `Device::initialize()` / `shutdown()` are the §2.2 shapes; `reportDriverMessage` moved to
+`DeviceCore` (callback `user_data` is `DeviceCore*`); `check_vk_limits.py` anchors on `DeviceCore::open()` in
+`DeviceLifecycle.cpp` and accepts `properties.limits.` on any line of that TU; `vk-backend.md` §2.27, §2.29, §4.3,
+§6.14, §6.23 and the two test comments updated. Findings: (1) `SessionOpen` is a temporary, so the allocator failure
+sink, the cache park seam and the target-table report/destroy sinks capture `DeviceCore*` rather than `this`; (2) the
+transient properties are `properties_` and each limit-reading step binds `const VkPhysicalDeviceProperties& properties =
+properties_;` so the gate's `properties.limits.` spelling still matches; (3) `FrameDriver::ensureTimestampQueries` stays
+public (the B3 decision) — §2.5 names no replacement verb and `SessionOpen::probeCapabilities()` calls it. Mutations:
+`consumeInitializeDoor` returning true turns `VkBackendTest.AFailedInitializationReleasesItsSurfacesBeforeTheInstance`
+red; `Device::initialize` returning false without `shutdown()` turns the same case red (instance/validation/entry points
+left behind) — restored. Limits gate: a stray `properties.limits.maxImageDimension2D` in `DeviceCore.cpp` is red and the
+same line in `DeviceLifecycle.cpp` green (reverted). Build, `ctest -R test_vk` (314 tests, 8.17 s), all 22 gates and
+`git diff --check` green.
 
 ### 3.7 B7 — Documentation closure
 

@@ -633,18 +633,6 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     PipelineCacheReport pipelineCacheReport() const noexcept;
 
     /**
-     * @brief Forwards one message the Vulkan loader or a validation layer produced.
-     *
-     * @details
-     * - Called from the debug-utils callback (M0 has no frames, so every such message is an initialization-time one);
-     *   the severity is the layer's, and it reaches the host on this device's diagnostic route like any other report.
-     *
-     * @param severity_flags `VkDebugUtilsMessageSeverityFlagBitsEXT` value, as an integer.
-     * @param text           The layer's message, or null.
-     */
-    void reportDriverMessage(int severity_flags, const char* text);
-
-    /**
      * @brief Installs the seam that creates device memory, so a test can reach the failure classes (see
      *        MemoryBlockCreator).
      *

@@ -217,6 +217,33 @@ class VN_BACKEND_VK_API DeviceCore final {
 
   public:
     /**
+     * @brief Brings up the session: instance, surfaces, physical device, logical device, memory pool and caches
+     *        (see `.ai/design/vk-backend.md` §2.2).
+     *
+     * @details
+     * - THE STEPS AND THEIR TRANSIENT FACTS LIVE IN `SessionOpen` (`DeviceLifecycle.cpp`): the bring-up reads every
+     *   device limit once, and nothing it reads survives the call unless the session owns it.
+     * - A REFUSAL IS CLEANED UP BY THE CALLER: a step reports its own diagnostic and answers false, and the caller's
+     *   close() releases whatever was built (`Device::initialize()`'s one failure exit).
+     *
+     * @return true when the session is up; false at the first refusing step.
+     */
+    [[nodiscard]] bool open();
+
+    /**
+     * @brief Ends the session and releases everything it owns, in the shut-down order (§2.2 / P14).
+     *
+     * @details
+     * - TAKES `body_gate` EXCLUSIVE: a host verb called from inside a frame body gets an empty lease and the
+     *   `vk.device.reentry` refusal naming `shutdown()`, instead of tearing down under a running frame.
+     * - IDEMPOTENT: safe before open() and after a previous close(); every step skips a null object.
+     * - CALLED BY `Device::shutdown()` AND `~DeviceCore()`: a core destroyed without an explicit shutdown still
+     *   tears down in order.
+     */
+    void close();
+
+  public:
+    /**
      * @brief Forwards one built diagnostic to the host's sink under the device's report lock.
      *
      * @param diagnostic The diagnostic to hand over.
@@ -237,6 +264,18 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @param verb The verb's name, as the sentence names it (for example `u8"setRenderTarget()"`).
      */
     void reportHostReentry(const char8_t* verb);
+
+    /**
+     * @brief Forwards one message the Vulkan loader or a validation layer produced.
+     *
+     * @details
+     * - Called from the debug-utils callback (M0 has no frames, so every such message is an initialization-time one);
+     *   the severity is the layer's, and it reaches the host on this device's diagnostic route like any other report.
+     *
+     * @param severity_flags `VkDebugUtilsMessageSeverityFlagBitsEXT` value, as an integer.
+     * @param text           The layer's message, or null.
+     */
+    void reportDriverMessage(int severity_flags, const char* text);
 
     /**
      * @brief Classifies a queue/acquire/present result: `VK_ERROR_DEVICE_LOST` ends the session and is reported once.
