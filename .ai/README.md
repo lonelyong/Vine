@@ -916,6 +916,17 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   graph, shadow metadata on `RenderTarget`, `SceneView` as facade, missing render-to-texture bridge,
   asymmetric perspective frustum, push-range-only host shader contract) and adds backlog
   `T108`–`T116` (`T108` and `T110`–`T116` fixed in the 2026-12-15 batch; `T109` remains open).
+- `graphics-2026-12-20-review-46-architecture-and-partition.md` — the forty-sixth pass, the architecture audit after the
+  Stage A/B split: one ownership axis held (device-shared state in `DeviceCore`, per-frame state in `FrameDriver`,
+  three independent content units under one lock proof, resolver/recorder split, `PassTarget` over two target kinds);
+  the two central flows are still single functions (`Device::initialize()` 801 lines, `FrameDriver::executeFrame()`
+  642 lines — `T117`), stale includes and a transitive dependency after the split were fixed, `HostBuffer.hpp` was
+  added to the E2 graphics-free gate (C10), and FrameScratch's pool/ring constants moved out of `ContentAbi.hpp`.
+- `graphics-2026-12-20-vk-backend-refactor-plan.md` — the working plan approved after review 46:
+  the final architecture for the vk backend (session lifecycle in `DeviceCore::open()` / `close()`,
+  one `DeviceCore::submitAndWait()` verb, `FrameDriver` phases and private state, a `DeviceWindows`
+  unit with one presentation source, `ContentImages`-minted upload batches), split into batches
+  `B1`–`B7` with per-batch acceptance and mutations; the page's §3 table is the status owner.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

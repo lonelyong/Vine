@@ -4979,3 +4979,36 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   which `VUID-vkResetFences-pFences-01123` forbids; the reset now lives under the success/completion branch.
 - **Tests/gates**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `ctest test_vk` passes (8.4 s); all 22 static
   gates pass; docs: `vk-backend.md` §2.25 / §4.1 / §6.14 / §6.23 / §8 T33–T34.
+
+## 2026-12-20 — architecture/partition audit: include graph, E2 classification, scratch constants
+
+- **Stale includes after the Stage A/B split**: `ContentAbi.hpp` included `HostBuffer.hpp` + `MemoryAllocator.hpp`
+  unused (`FrameScratch.cpp` got `detail::createHostBuffer` only transitively), `ContentDraw.hpp` included
+  `ContentCaches.hpp` beside its own forward declaration, `FrameHead.hpp` included `ContentId.hpp` unused, and
+  `ContentPlanner.hpp` included `ContentGeometry.hpp`/`ContentPrograms.hpp` only for reference members. Removed /
+  replaced by forward declarations; `FrameScratch.cpp` includes `HostBuffer.hpp` directly. Measured: `FrameDriver.hpp`
+  closure 26 -> 23 of 35 internal headers, `ContentDraw.hpp` 18 -> 8, `ContentPlanner.hpp` 16 -> 11.
+- **FrameScratch policy constants moved**: `kMaxCachedSets`, `kInitialRingBytes`, `kSetRetentionFrames`,
+  `kSetSweepIntervalFrames` were in `ContentAbi.hpp` but read only by `FrameScratch.cpp`; moved to `FrameScratch.hpp`
+  `detail`. `kDefaultUniformAlignment` stays in `ContentAbi.hpp` (shared by `ContentCaches` and `FrameScratch`).
+- **C10 / E2 gate named HostBuffer**: `HostBuffer.hpp` (low-level buffer factory unit, review 33) was transitively
+  seam-free but absent from `check_vk_exposure.py`'s `VK_GRAPHICS_FREE_UNITS`, so a seam include there stayed green.
+  Added; E2 now scans 10 files; mutation (adding a `vine/graphics/DrawState.hpp` include to `HostBuffer.hpp`) turns
+  E2 red (verified), restored green. Docs `vk-backend.md` §2.1 / C10 and the script docstring updated.
+- **Recorded (backlog T117)**: `Device::initialize()` (801 lines, 19 failure exits) and `FrameDriver::executeFrame()`
+  (642 lines) remain single functions after the unit split; the rest of the partition held (three content units
+  independent, `ContentLock::Lock` proof, six seam-free low-level units).
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (12.70 s); all 22 static gates
+  pass; `git diff --check` clean. Review: `.ai/research/graphics-2026-12-20-review-46-architecture-and-partition.md`.
+
+## 2026-12-20 — vk backend refactor plan landed in research (batches B1-B7)
+
+- **Plan**: `.ai/research/graphics-2026-12-20-vk-backend-refactor-plan.md` — the final target design
+  (session lifecycle `DeviceCore::open()`/`close()` with a TU-local `SessionOpen` step sequence;
+  `DeviceCore::submitAndWait()` + `runStaging()` with `queue_submit` private; `FrameDriver` phases
+  through a private nested `Run` plus private state, witness getters and `destroyScratch()`; new
+  `DeviceWindows` unit and a single-source `capabilities().presentation`; `ContentImages`-minted
+  upload batches) and batches `B1`–`B7` with per-batch files, acceptance and mutations. The plan's
+  §3 table is the status owner; the review-46 batch in the working tree is its prerequisite.
+- **Not started**: no code changed by this landing; it supersedes T117's helper-only fix shape.
+- **Docs**: `.ai/README.md` lists the plan; backlog `T117` points at it; review 46 links forward.
