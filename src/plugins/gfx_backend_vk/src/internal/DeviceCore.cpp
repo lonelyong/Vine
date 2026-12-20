@@ -135,6 +135,10 @@ vn::String messageOf(const char* text)
 
 } // namespace
 
+// DEFINED HERE, NEXT TO THE DESTRUCTOR: the class holds a unique_ptr<FrameDriver> while FrameDriver is incomplete in
+// the header, so the constructor's member cleanup must be instantiated where FrameDriver.hpp is visible.
+DeviceCore::DeviceCore() = default;
+
 DeviceCore::~DeviceCore()
 {
     // A CORE DESTROYED WITHOUT AN EXPLICIT shutdown() STILL TEARS DOWN IN ORDER (close() is idempotent).

@@ -210,7 +210,7 @@ class VN_BACKEND_VK_API DeviceCore final {
     };
 
   public:
-    DeviceCore() = default;
+    DeviceCore();
     ~DeviceCore();
     DeviceCore(const DeviceCore&)            = delete;
     DeviceCore& operator=(const DeviceCore&) = delete;
