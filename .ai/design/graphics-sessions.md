@@ -314,7 +314,8 @@ when the frame or preparation finishes without a conflict. A window target is no
 - **A call from inside a frame body**: when a diagnostic sink / hook calls back into this device from inside a frame body, the read answers `Failed` instead of waiting for
   itself — `FrameBodyDepth` (the in-thread frame-body depth) turns that class of deadlock into an answerable refusal; `Device.hpp` states this contract.
 - **External synchronisation**: `vkQueueSubmit` / `vkDeviceWaitIdle` go through the device's `queue_submit` lock (the ADR's hard-constraint table requires it; two drivers
-  submitting at once is a Vulkan external-synchronisation violation).
+  submitting at once is a Vulkan external-synchronisation violation). The lock is private to `DeviceCore`: a frame's submit is
+  `DeviceCore::submitAndWait()` and a readback's is `DeviceCore::runStaging()`; `releaseLater`'s idle is its other user.
 
 **Cases**: `VkMultiSessionTest` — two drivers alternately draw, and interleaved readbacks each get their own last frame (T7); a readback while a frame is stopped by a sink
 must **wait**, then read that frame's pixels and count +1; a read from inside a frame body answers `Failed` and touches no host vector.
@@ -345,7 +346,7 @@ must **wait**, then read that frame's pixels and count +1; a read from inside a 
 |---|---|---|---|
 | the caches' `ContentLock` | the frame head (`ContentPlanner::planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports`) | once per frame, once more per miss | the cache tables and the residency table; recording reads only the values in the plans (`C3`) |
 | `graphics::FrameGate body_gate` | every frame body — **shared** for an offscreen frame, **exclusive** for a window frame; every host verb — **exclusive** | the whole frame body / the whole host verb | that a window frame is alone on the device while offscreen frames of different drivers overlap; a host verb called from a frame-body thread gets an empty lease and is refused (`vk.device.reentry`, readback `InsideFrame`) instead of waiting for itself |
-| `queue_submit` | `endFrame` and every `vkDeviceWaitIdle` | the driver call only | Vulkan's external synchronisation on the queue: two drivers may submit from two threads |
+| `queue_submit` | `DeviceCore::submitAndWait` (frames and warm-up) and `releaseLater`'s idle | the driver call only | Vulkan's external synchronisation on the queue: two drivers may submit from two threads |
 | `clock_mutex` | the `DeviceClock` / `RetirementQueue` calls at the frame head and tail | one call | the watermark and the park queue (`P4`) |
 | `program_mutex` | `setDefaultContentProgram` and the frame head's read of the default program | a pointer swap | a program announced while another driver frames (`VkMultiSessionTest.TheDefaultProgramMayChangeWhileAnotherDriverFrames`) |
 

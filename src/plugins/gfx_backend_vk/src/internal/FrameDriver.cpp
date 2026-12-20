@@ -1135,70 +1135,24 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
         return recording.unrunOutcome();
     }
 
-    // THE SUBMISSION IS THE 1.3 FORM, like every other queue-shaped statement this backend makes (see §2.7): the wait
-    // stage travels ON the semaphore, so no 1.0 `VkPipelineStageFlags` is paired with a 1.3 command buffer.
-    VkCommandBufferSubmitInfo command_info{};
-    command_info.sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-    command_info.commandBuffer = commands;
-
+    // THE SUBMISSION'S PROTOCOL IS THE DEVICE'S (see DeviceCore::submitAndWait): the 1.3 submit form, the queue lock,
+    // the refuse-next-submit door, the completion evidence and the fence reset live there.
     // THE WINDOW'S SEMAPHORES: the acquire signalled image_available, the submit waits on it and signals
     // render_finished, and the present waits on that. One frame at a time (the device waits on its fence below), so
     // one pair per window target is enough.
-    VkSemaphoreSubmitInfo wait_info{};
-    VkSemaphoreSubmitInfo signal_info{};
-    if (recording.window_acquired) {
-        wait_info.sType       = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-        wait_info.semaphore   = recording.window->imageAvailableSemaphore();
-        wait_info.stageMask   = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-        signal_info.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-        signal_info.semaphore = recording.window->renderFinishedSemaphore();
-        // A signal's stage mask is not consulted (only a wait's is), but it must be a valid value.
-        signal_info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    }
-
-    VkSubmitInfo2 submit{};
-    submit.sType                  = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-    submit.commandBufferInfoCount = 1U;
-    submit.pCommandBufferInfos    = &command_info;
-    if (recording.window_acquired) {
-        submit.waitSemaphoreInfoCount   = 1U;
-        submit.pWaitSemaphoreInfos      = &wait_info;
-        submit.signalSemaphoreInfoCount = 1U;
-        submit.pSignalSemaphoreInfos    = &signal_info;
-    }
-
-    std::uint64_t  submission{ 0 };
-    const VkResult submit_result = [&]() {
-        // THE QUEUE IS EXTERNALLY SYNCHRONIZED (see DeviceCore::queue_submit): another driver may be submitting on its
-        // own thread right now, and the lock is taken for the driver call only - the fence wait below stays outside it.
-        const std::lock_guard<std::mutex> submit_held(owner.queue_submit);
-        if (owner.takeSubmitRefusal()) {
-            return VK_ERROR_OUT_OF_HOST_MEMORY; // the test door (see Device::refuseNextSubmit): a failure, not a loss
-        }
-        // THE SUBMISSION'S NUMBER, taken where the queue is handed the buffer (see DeviceClock): inside this lock the
-        // numbers follow the order the queue sees, which is what makes "every submission up to N is complete" true.
-        submission = owner.noteSubmission();
-        return owner.device_table.vkQueueSubmit2(owner.queue, 1U, &submit, completion);
-    }();
-    const bool submitted = submit_result == VK_SUCCESS;
-    if (submitted) {
+    const VkSemaphore wait_semaphore   = recording.window_acquired ? recording.window->imageAvailableSemaphore() : VK_NULL_HANDLE;
+    const VkSemaphore signal_semaphore = recording.window_acquired ? recording.window->renderFinishedSemaphore() : VK_NULL_HANDLE;
+    const DeviceCore::SubmissionOutcome result = owner.submitAndWait(commands,
+                                                                     completion,
+                                                                     wait_semaphore,
+                                                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                                                     signal_semaphore);
+    if (result.submitted) {
         ++books.progress.submitted;
         frame_close.submitted = true;
     }
-    else if (submission != 0) {
-        // THE QUEUE NEVER TOOK IT, so nothing the command buffer named will ever execute: the number is proven at
-        // once, or the device's watermark would wait forever for a submission that does not exist. (A submission the
-        // queue DID take whose fence never signalled can only be a lost device, and its teardown releases everything.)
-        owner.noteCompletion(submission);
-    }
-    const VkResult fence_result = submitted ? owner.device_table.vkWaitForFences(owner.device, 1U, &completion, VK_TRUE, UINT64_MAX) : submit_result;
-    const bool     completed    = fence_result == VK_SUCCESS;
-    if (completed) {
+    if (result.completed) {
         ++books.progress.completed;
-        // THE COMPLETION EVIDENCE THE PARK QUEUE WAITS FOR (see releaseLater): this submission's GPU work is
-        // provably done, so every object a release handed over while it was in flight may now go - once every earlier
-        // submission is proven too, which is what the device's watermark folds (see DeviceClock).
-        owner.noteCompletion(submission);
         // THE PAIR IS READABLE NOW (the fence says the frame ran): one read, one value, and the report carries it as
         // the frame's device time (see FrameTiming). THE FIELD OPENED DISENGAGED (see where the books open), and this
         // read is the only thing that engages it - so a frame the clock did not sample, and a read the driver would
@@ -1237,25 +1191,18 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
             }
         }
     }
-    if (completed) {
-        // A FENCE IS RESET ONLY AFTER IT SIGNALED: a submission the queue refused never associated it with anything,
-        // while a fence whose wait failed may still be associated with an incomplete queue command - and
-        // `VUID-vkResetFences-pFences-01123` forbids resetting that one. A failed wait ends the session anyway; the
-        // next initialize() creates a fresh fence.
-        (void)owner.device_table.vkResetFences(owner.device, 1U, &completion);
-    }
     // THE FILL IS PROVABLY COMPLETE (ResidencyClaims rule 2): every geometry this frame uploaded becomes usable by
     // every driver. A frame the fence did not complete publishes nothing - its claim is withdrawn when `frame_builds`
     // dies at the end of this call, so no key is left Uploading (`P1`).
-    if (completed) {
+    if (result.completed) {
         frame_builds.publishAll();
     }
     // The per-draw uniform buffers were named by the command buffer that just finished (or failed to): the queue is
     // idle either way, so the bytes can go - and only THIS driver's texture staging, never a frame that is still
     // recording (see ContentImages::BatchId).
-    owner.caches.endFrame(uploadBatch(), completed);
+    owner.caches.endFrame(uploadBatch(), result.completed);
 
-    if (!completed) {
+    if (!result.completed) {
         // THE FRAME DID NOT RUN, SO ITS COMMANDS MOVED NOTHING: the same rewind the end-of-buffer failure takes (see
         // rewindUnrunFrame). A submit that failed wrote no pixel; a fence that failed may have written some, and
         // treating it as "did not run" is the SAFE reading - `Undefined` discards content instead of loading a picture
@@ -1263,7 +1210,7 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
         rewindUnrunFrame();
         // A LOST DEVICE GETS ITS OWN SENTENCE, ONCE (see noteDeviceLost); the generic one is for the failures a retry
         // can still fix, which is the difference that matters to a host.
-        if (!owner.noteDeviceLost(submit_result, "vkQueueSubmit") && !owner.noteDeviceLost(fence_result, "vkWaitForFences")) {
+        if (!result.lost) {
             owner.report(deviceDiagnostic(DiagnosticSeverity::Error,
                                           DiagnosticCategory::SubmissionFailed,
                                           u8"vk.frame.did_not_complete",
@@ -1279,7 +1226,7 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
     // to present" (see PresentOutcome).
     PresentOutcome outcome = PresentOutcome::Skipped;
     if (recording.picture_owed && recording.window != nullptr) {
-        outcome = completed ? recording.window->present() : recording.unrunOutcome();
+        outcome = result.completed ? recording.window->present() : recording.unrunOutcome();
         if (recording.window->deviceLost()) {
             // A present that found the device gone is the same session-level fact as a lost submit: one report, and
             // the frame's Lost outcome is what the host acts on (see PresentOutcome::Lost).
@@ -1469,44 +1416,12 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
             // submitted - the property a second prepare of the same frame is observed by (see ADR-2026-11-14).
         }
         else {
-            VkCommandBufferSubmitInfo command_info{};
-            command_info.sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-            command_info.commandBuffer = commands;
-            VkSubmitInfo2 submit{};
-            submit.sType                  = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-            submit.commandBufferInfoCount = 1U;
-            submit.pCommandBufferInfos    = &command_info;
-            std::uint64_t  submission{ 0 };
-            const VkResult submit_result = [&]() {
-                // THE QUEUE IS EXTERNALLY SYNCHRONIZED (see DeviceCore::queue_submit): held for the driver call only.
-                const std::lock_guard<std::mutex> submit_held(owner.queue_submit);
-                if (owner.takeSubmitRefusal()) {
-                    return VK_ERROR_OUT_OF_HOST_MEMORY; // the test door (see Device::refuseNextSubmit)
-                }
-                // THE SUBMISSION'S NUMBER (see DeviceClock): a warm-up's transfer batch is submitted work, and work
-                // submitted here may name a released object just like a frame's may.
-                submission = owner.noteSubmission();
-                return owner.device_table.vkQueueSubmit2(owner.queue, 1U, &submit, completion);
-            }();
-            const bool     submitted = submit_result == VK_SUCCESS;
-            const VkResult fence_result =
-                submitted ? owner.device_table.vkWaitForFences(owner.device, 1U, &completion, VK_TRUE, UINT64_MAX) : submit_result;
-            const bool completed   = fence_result == VK_SUCCESS;
-            transfers_completed    = completed;
-            warmup_close.submitted = submitted;
-            // ONLY A PROVEN SUBMISSION IS COMPLETION EVIDENCE: a batch the queue refused never ran (nothing it named
-            // will execute); one whose fence signalled is proven. A batch the queue accepted whose fence failed may
-            // still be executing, so its number stays pending - proving it here would let the park destroy images a
-            // lost device's submission can still read.
-            if (submission != 0 && (completed || !submitted)) {
-                owner.noteCompletion(submission);
-            }
-            if (completed) {
-                // ONLY A SIGNALED FENCE MAY BE RESET (VUID-vkResetFences-pFences-01123): a refused submit never
-                // associated it, and a failed wait leaves it on an unfinished queue command (the session ends).
-                (void)owner.device_table.vkResetFences(owner.device, 1U, &completion);
-            }
-            if (!completed && !owner.noteDeviceLost(submit_result, "vkQueueSubmit") && !owner.noteDeviceLost(fence_result, "vkWaitForFences")) {
+            // THE SUBMISSION'S PROTOCOL IS THE DEVICE'S (see DeviceCore::submitAndWait): a warm-up's transfer batch is
+            // submitted work, and work submitted here may name a released object just like a frame's may.
+            const DeviceCore::SubmissionOutcome result = owner.submitAndWait(commands, completion);
+            transfers_completed    = result.completed;
+            warmup_close.submitted = result.submitted;
+            if (!result.completed && !result.lost) {
                 // The staging buffers stay: the next frame's releaseFrame lets go of them once its own queue is idle.
                 // They cannot buy a re-upload, though - the entries were already made resident with what the copies were
                 // going to write - so this says what actually happened rather than promising a retry: a queue that

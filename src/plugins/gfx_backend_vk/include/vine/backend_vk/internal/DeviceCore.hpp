@@ -21,6 +21,7 @@
 #include <vine/backend_vk/internal/ImageLayout.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/PipelineCacheFile.hpp>
+#include <vine/backend_vk/internal/ReadbackStaging.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
@@ -255,6 +256,23 @@ class VN_BACKEND_VK_API DeviceCore final {
         std::uint64_t device_waits{ 0 };
     };
 
+    /**
+     * @brief What one @ref submitAndWait did: the submission's number, the driver's two answers and the evidence rules
+     *        applied to them.
+     *
+     * @details
+     * - ONE VALUE, NOT A PAIR OF CALLS: the caller reads all of these together to decide its books, its publish and its
+     *   refusal sentence (see submitAndWait).
+     */
+    struct SubmissionOutcome {
+        std::uint64_t submission{ 0 };      ///< Device-clock number; 0 = never numbered (the door was armed).
+        VkResult      submit{ VK_SUCCESS }; ///< `vkQueueSubmit2`'s answer (or the door's refusal).
+        VkResult      wait{ VK_SUCCESS };   ///< `vkWaitForFences`'s answer (`submission`'s submit result when not submitted).
+        bool          submitted{ false };   ///< The queue accepted the command buffer.
+        bool          completed{ false };   ///< The fence signalled: the command buffer ran to completion.
+        bool          lost{ false };        ///< A result was `VK_ERROR_DEVICE_LOST` and `noteDeviceLost` classified it.
+    };
+
   public:
     DeviceCore() = default;
     ~DeviceCore();
@@ -394,6 +412,53 @@ class VN_BACKEND_VK_API DeviceCore final {
         const std::lock_guard<std::mutex> clock_held(clock_mutex);
         clock.noteCompletion(submission);
     }
+
+    /**
+     * @brief Submits one command buffer on the device queue, waits for its fence and applies the submission's evidence
+     *        rules - the ONE spelling of the submit/wait protocol.
+     *
+     * @details
+     * - VULKAN 1.3 SUBMIT FORM (`VkCommandBufferSubmitInfo` + `VkSubmitInfo2`): the wait semaphore info is attached only
+     *   when @p wait_semaphore is not null (its stage is @p wait_stage); the signal semaphore info is attached only
+     *   when @p signal_semaphore is not null, at `VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT` (a signal's stage mask is not
+     *   consulted, but it must be a valid value).
+     * - THE QUEUE LOCK IS PRIVATE TO THIS TYPE: `queue_submit` is taken for the `vkQueueSubmit2` call only - the fence
+     *   wait stays outside it, which is what keeps two frames' device time overlapping.
+     * - THE DOOR AND THE NUMBER: one `refuseNextSubmit` is consumed before numbering; an armed door answers
+     *   `VK_ERROR_OUT_OF_HOST_MEMORY` with `submission == 0`. `noteSubmission()` runs inside the lock, so the numbers
+     *   follow the queue's order.
+     * - COMPLETION EVIDENCE (the one rule): `submission != 0 && (completed || !submitted)` calls `noteCompletion`. A
+     *   completed submission is proven; a submission the queue never took is proven at once (nothing it named will
+     *   execute); a submitted buffer whose fence did not signal stays pending.
+     * - THE FENCE IS RESET ONLY WHEN COMPLETED (`VUID-vkResetFences-pFences-01123`): a refused submit never associated
+     *   it, and a failed wait leaves it on an unfinished queue command.
+     * - A FAILURE IS CLASSIFIED HERE: when not completed, `noteDeviceLost` classifies the submit and the wait results;
+     *   @ref SubmissionOutcome::lost says whether either was `VK_ERROR_DEVICE_LOST`.
+     *
+     * @param commands         The command buffer to submit.
+     * @param fence            The fence the submission signals and this call waits on.
+     * @param wait_semaphore   The semaphore the submission waits on, or `VK_NULL_HANDLE`.
+     * @param wait_stage       The wait semaphore's stage (ignored when @p wait_semaphore is null).
+     * @param signal_semaphore The semaphore the submission signals, or `VK_NULL_HANDLE`.
+     * @return What the submit, wait, evidence and loss classification answered.
+     */
+    [[nodiscard]] SubmissionOutcome submitAndWait(VkCommandBuffer       commands,
+                                                  VkFence               fence,
+                                                  VkSemaphore           wait_semaphore   = VK_NULL_HANDLE,
+                                                  VkPipelineStageFlags2 wait_stage       = 0,
+                                                  VkSemaphore           signal_semaphore = VK_NULL_HANDLE) noexcept;
+
+    /**
+     * @brief Runs one readback copy's submit-and-wait under the device's queue lock (see ReadbackStaging::run).
+     *
+     * @details
+     * - THE ONE READER OF `queue_submit` FOR A READBACK: the staging unit stays seam-free and does not see the lock
+     *   (`C10`), so the device hands it the queue and its own external-synchronization lock.
+     *
+     * @param staging The copy to run (its command buffer is already recorded).
+     * @return What the end / submit / wait answered.
+     */
+    StagingRunResult runStaging(ReadbackStaging& staging) noexcept;
 
     /**
      * @brief Counts one destructive device idle (see RetirementQueue::noteDeviceWait), under the clock lock.
@@ -562,6 +627,16 @@ class VN_BACKEND_VK_API DeviceCore final {
     void releaseOwnWindow() noexcept;
 
   private:
+    ///
+    /// THE QUEUE'S EXTERNAL SYNCHRONIZATION (Vulkan: host access to a `VkQueue` must be serialized). Two drivers submit
+    /// on two threads (S6c-2), and a readback submits from the host's - so every `vkQueueSubmit` and `vkDeviceWaitIdle`
+    /// runs under this lock. It is held for the DRIVER CALL ONLY: the fence wait, where the time goes, stays outside,
+    /// which is what keeps two frames' device time overlapping.
+    ///
+    /// `vkQueuePresentKHR` is the one queue call that does not take it: a window frame holds `body_gate` EXCLUSIVELY, so
+    /// no other submitter can be inside while it presents (see executeFrame).
+    mutable std::mutex queue_submit{};
+
     /**
      * @brief Parks @p destroy behind both windows (see releaseLater); called with the clock lock held.
      *
@@ -593,15 +668,6 @@ class VN_BACKEND_VK_API DeviceCore final {
     ///   `clock.timeline()` happens inside it - the reference never escapes.
     mutable vn::graphics::FrameGate body_gate{};
     mutable std::mutex              clock_mutex{};
-    ///
-    /// THE QUEUE'S EXTERNAL SYNCHRONIZATION (Vulkan: host access to a `VkQueue` must be serialized). Two drivers submit
-    /// on two threads (S6c-2), and a readback submits from the host's - so every `vkQueueSubmit` and `vkDeviceWaitIdle`
-    /// in this file runs under this lock. It is held for the DRIVER CALL ONLY: the fence wait, where the time goes,
-    /// stays outside, which is what keeps two frames' device time overlapping.
-    ///
-    /// `vkQueuePresentKHR` is the one queue call that does not take it: a window frame holds `body_gate` EXCLUSIVELY, so
-    /// no other submitter can be inside while it presents (see executeFrame).
-    mutable std::mutex queue_submit{};
     /// One report at a time at the host's sink: frames on two threads both report, and the sink is the host's.
     /// RECURSIVE because the sink itself may call back into the device (a host verb from a diagnostic sink is exactly
     /// the re-entry case `reportHostReentry` answers): that call reports on the same thread, and a plain mutex would

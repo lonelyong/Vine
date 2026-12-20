@@ -5012,3 +5012,21 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   §3 table is the status owner; the review-46 batch in the working tree is its prerequisite.
 - **Not started**: no code changed by this landing; it supersedes T117's helper-only fix shape.
 - **Docs**: `.ai/README.md` lists the plan; backlog `T117` points at it; review 46 links forward.
+
+## 2026-12-20 — vk backend refactor B1: DeviceCore::submitAndWait + runStaging
+
+- **One submit verb**: `DeviceCore::SubmissionOutcome` + `DeviceCore::submitAndWait(commands, fence, wait, wait_stage, signal)` owns the
+  1.3 submit form, the now-private `queue_submit` lock, the `refuseNextSubmit` door (consumed before numbering, so an armed door answers
+  with `submission == 0`), the completion evidence rule `submission != 0 && (completed || !submitted)`, the completed-only fence reset
+  and the `noteDeviceLost` classification; `runStaging(ReadbackStaging&)` is the readback's only queue-submit path.
+- **Callers**: `FrameDriver::executeFrame` / `prepareFrame` and `DeviceReadback.cpp` call it; no code outside `DeviceCore.cpp` touches
+  `queue_submit`. `graphics-sessions.md` §3.1.7 and the §3.1.9 lock table row updated.
+- **Mutation note**: dropping the `!submitted` evidence arm turns nothing red - the door answers before numbering (`submission == 0`),
+  so that arm is reachable only when a real `vkQueueSubmit2` fails after numbering (no door injects that). Dropping door consumption
+  turns `VkPrepareUploadTest.APrepareWhoseSubmitFailsPublishesNothingAndTheNextFrameUploadsAgain` and
+  `VkWindowPresentTest.AFrameWhoseSubmitIsRefusedAnswersLostAndTheNextOnePresents` red; dropping the `completed` evidence arm turns
+  `VkMultiSessionTest.APassHandleKeepsItsTargetAliveAfterARelease`,
+  `VkMultiSessionTest.AFrameKeepsTheSourceItReadsUntilTheFrameEnds` and
+  `VkResidencyTest.AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCouldNameIt` red.
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (8.33 s); all 22 static gates pass;
+  `git diff --check` clean. Batch plan: `.ai/research/graphics-2026-12-20-vk-backend-refactor-plan.md` §3.1.

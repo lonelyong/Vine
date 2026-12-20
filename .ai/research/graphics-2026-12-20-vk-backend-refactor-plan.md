@@ -410,7 +410,7 @@ Each batch is one session. Every batch leaves `vn_plugin_gfx_backend_vk` and `te
 
 | Batch | Name | Depends on | Status |
 |---|---|---|---|
-| B1 | One submit verb (`DeviceCore::submitAndWait` + `runStaging`) | — | [ ] |
+| B1 | One submit verb (`DeviceCore::submitAndWait` + `runStaging`) | — | [x] 2026-12-20 |
 | B2 | Frame phases (`Run`, `recordFrame`, `submitFrame`, `presentFrame`, claim helpers, warm-up submit) | B1 | [ ] |
 | B3 | `FrameDriver` encapsulation, witness getters, `destroyScratch()` | B2 | [ ] |
 | B4 | Upload batch identity owned by `ContentImages` | B3 | [ ] |
@@ -454,6 +454,8 @@ restore): drop the `!submitted && submission != 0` completion arm → a `refuseN
 (`PrepareUploadTest`, `RingTest` or `WindowPresentTest`) must go red; drop the door consumption
 → the same cases red. If no case is red, add the witness to `tests/test_vk/BackendTest.cpp` in
 this batch and record it.
+
+**Status (2026-12-20).** Landed. Finding on the mutation check: the `!submitted && submission != 0` evidence arm is unreachable through `refuseNextSubmit`, because the door is consumed before numbering (§2.3: an armed door answers with `submission == 0`), so no `refuseNextSubmit` case can turn red for it; it is reachable only when a real `vkQueueSubmit2` fails after numbering, which no door injects (a new door would be a design change, so none was added). The reachable mutations of the same protocol were verified instead: dropping the door consumption turns `VkPrepareUploadTest.APrepareWhoseSubmitFailsPublishesNothingAndTheNextFrameUploadsAgain` and `VkWindowPresentTest.AFrameWhoseSubmitIsRefusedAnswersLostAndTheNextOnePresents` red; dropping the `completed` arm of the evidence rule turns `VkMultiSessionTest.APassHandleKeepsItsTargetAliveAfterARelease`, `VkMultiSessionTest.AFrameKeepsTheSourceItReadsUntilTheFrameEnds` and `VkResidencyTest.AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCouldNameIt` red. Build, `ctest -R test_vk`, all 22 gates and `git diff --check` green.
 
 ### 3.2 B2 — Frame phases
 

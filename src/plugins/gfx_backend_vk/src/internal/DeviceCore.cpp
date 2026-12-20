@@ -267,6 +267,93 @@ void DeviceCore::noteMemoryRefusal(const MemoryRefusalReport& account)
     }
 }
 
+DeviceCore::SubmissionOutcome DeviceCore::submitAndWait(const VkCommandBuffer commands,
+                                                        const VkFence         fence,
+                                                        const VkSemaphore     wait_semaphore,
+                                                        const VkPipelineStageFlags2 wait_stage,
+                                                        const VkSemaphore     signal_semaphore) noexcept
+{
+    // THE SUBMISSION IS THE 1.3 FORM, like every other queue-shaped statement this backend makes (see §2.7): the wait
+    // stage travels ON the semaphore, so no 1.0 `VkPipelineStageFlags` is paired with a 1.3 command buffer.
+    VkCommandBufferSubmitInfo command_info{};
+    command_info.sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+    command_info.commandBuffer = commands;
+
+    VkSemaphoreSubmitInfo wait_info{};
+    VkSemaphoreSubmitInfo signal_info{};
+    if (wait_semaphore != VK_NULL_HANDLE) {
+        wait_info.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+        wait_info.semaphore = wait_semaphore;
+        wait_info.stageMask = wait_stage;
+    }
+    if (signal_semaphore != VK_NULL_HANDLE) {
+        signal_info.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+        signal_info.semaphore = signal_semaphore;
+        // A signal's stage mask is not consulted (only a wait's is), but it must be a valid value.
+        signal_info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    }
+
+    VkSubmitInfo2 submit{};
+    submit.sType                  = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+    submit.commandBufferInfoCount = 1U;
+    submit.pCommandBufferInfos    = &command_info;
+    if (wait_semaphore != VK_NULL_HANDLE) {
+        submit.waitSemaphoreInfoCount = 1U;
+        submit.pWaitSemaphoreInfos    = &wait_info;
+    }
+    if (signal_semaphore != VK_NULL_HANDLE) {
+        submit.signalSemaphoreInfoCount = 1U;
+        submit.pSignalSemaphoreInfos    = &signal_info;
+    }
+
+    SubmissionOutcome outcome;
+    outcome.submit = [&]() {
+        // THE QUEUE IS EXTERNALLY SYNCHRONIZED (see queue_submit): another driver may be submitting on its own thread
+        // right now, and the lock is taken for the driver call only - the fence wait below stays outside it.
+        const std::lock_guard<std::mutex> submit_held(queue_submit);
+        if (takeSubmitRefusal()) {
+            return VK_ERROR_OUT_OF_HOST_MEMORY; // the test door (see Device::refuseNextSubmit): a failure, not a loss
+        }
+        // THE SUBMISSION'S NUMBER, taken where the queue is handed the buffer (see DeviceClock): inside this lock the
+        // numbers follow the order the queue sees, which is what makes "every submission up to N is complete" true.
+        outcome.submission = noteSubmission();
+        return device_table.vkQueueSubmit2(queue, 1U, &submit, fence);
+    }();
+    outcome.submitted = outcome.submit == VK_SUCCESS;
+    outcome.wait      = outcome.submitted ? device_table.vkWaitForFences(device, 1U, &fence, VK_TRUE, UINT64_MAX) : outcome.submit;
+    outcome.completed = outcome.wait == VK_SUCCESS;
+    // ONLY A PROVEN SUBMISSION IS COMPLETION EVIDENCE: a submission the queue refused never ran (nothing it named will
+    // ever execute) - its number is proven at once, or the device's watermark would wait forever for a submission that
+    // does not exist; a fence that signalled is proven; a buffer the queue accepted whose fence failed may still be
+    // executing, so its number stays pending - proving it here would let the park destroy images a lost device's
+    // submission can still read. (A submission the queue DID take whose fence never signalled can only be a lost device,
+    // and its teardown releases everything.)
+    if (outcome.submission != 0 && (outcome.completed || !outcome.submitted)) {
+        // THE COMPLETION EVIDENCE THE PARK QUEUE WAITS FOR (see releaseLater): this submission's GPU work is provably
+        // done, so every object a release handed over while it was in flight may now go - once every earlier submission
+        // is proven too, which is what the device's watermark folds (see DeviceClock).
+        noteCompletion(outcome.submission);
+    }
+    if (outcome.completed) {
+        // A FENCE IS RESET ONLY AFTER IT SIGNALED: a submission the queue refused never associated it with anything,
+        // while a fence whose wait failed may still be associated with an incomplete queue command - and
+        // `VUID-vkResetFences-pFences-01123` forbids resetting that one. A failed wait ends the session anyway; the
+        // next initialize() creates a fresh fence.
+        (void)device_table.vkResetFences(device, 1U, &fence);
+    }
+    if (!outcome.completed) {
+        // A LOST DEVICE GETS ITS OWN SENTENCE, ONCE (see noteDeviceLost); the caller's generic refusal is for the
+        // failures a retry can still fix, which is the difference that matters to a host.
+        outcome.lost = noteDeviceLost(outcome.submit, "vkQueueSubmit") || noteDeviceLost(outcome.wait, "vkWaitForFences");
+    }
+    return outcome;
+}
+
+StagingRunResult DeviceCore::runStaging(ReadbackStaging& staging) noexcept
+{
+    return staging.run(queue, queue_submit);
+}
+
 void DeviceCore::releaseAllParked()
 {
     caches.setRetirement({});
