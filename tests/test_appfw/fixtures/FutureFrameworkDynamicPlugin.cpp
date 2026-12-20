@@ -7,11 +7,7 @@
 
 VN_APPFW_NS_BEGIN
 
-class FutureFrameworkDynamicPlugin : public Plugin {
-    VN_OBJECT_META_DECL;
-};
-
-VN_OBJECT_META_IMPL(FutureFrameworkDynamicPlugin, Plugin)
+class FutureFrameworkDynamicPlugin : public Plugin {};
 
 VN_DECLARE_PLUGIN_DYNAMIC(FutureFrameworkDynamicPlugin,
                           u8"6a1b6d0e-0000-4000-8000-0000000000e3",

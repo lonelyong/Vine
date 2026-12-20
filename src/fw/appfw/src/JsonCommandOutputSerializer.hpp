@@ -27,8 +27,6 @@ VN_APPFW_NS_BEGIN
  */
 class VN_APPFW_API JsonCommandOutputSerializer final : public ICommandOutputSerializer
 {
-    VN_OBJECT_META_DECL;
-
   public:
     JsonCommandOutputSerializer();
     ~JsonCommandOutputSerializer() override;

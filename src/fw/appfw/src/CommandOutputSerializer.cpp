@@ -2,7 +2,7 @@
 
 VN_APPFW_NS_BEGIN
 
-VN_OBJECT_META_IMPL(ICommandOutputSerializer, Object)
+VN_DEFINE_INTERFACE(ICommandOutputSerializer)
 
 ICommandOutputSerializer::ICommandOutputSerializer() = default;
 

@@ -15,8 +15,6 @@
 
 VN_APPFW_NS_BEGIN
 
-VN_OBJECT_META_IMPL(JsonCommandOutputSerializer, ICommandOutputSerializer)
-
 JsonCommandOutputSerializer::JsonCommandOutputSerializer() = default;
 
 JsonCommandOutputSerializer::~JsonCommandOutputSerializer() = default;

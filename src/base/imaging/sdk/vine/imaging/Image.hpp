@@ -7,7 +7,6 @@
 #include <vector>
 
 #include <vine/Ptr.hpp>
-#include <vine/Object.hpp>
 
 #include "PixelFormat.hpp"
 
@@ -31,18 +30,16 @@ VN_IMAGING_NS_BEGIN
  * A renderer that needs the six faces together groups six `Image`s; the grouping is the renderer's, not the
  * pixel data's.
  *
- * WHY AN OBJECT. Pixels are large and they are shared: many draws sample the same image, and a read-back
- * result is handed to whoever asked for it. `Image` is reference-counted like every other shared asset here,
- * so those hand-offs are ownership transfers rather than copies.
+ * WHY SHARED. Pixels are large and they are shared: many draws sample the same image, and a read-back
+ * result is handed to whoever asked for it. `Image` is handed out through `sptr` like every other shared asset
+ * here, so those hand-offs are ownership transfers rather than copies.
  *
  * ACCESS IS TOTAL. The mip accessors clamp an out-of-range index to the last level instead of failing,
  * because they are `noexcept` and a size query is not the place to discover a caller's bug. The constructor
  * is where an out-of-range request is rejected, and it throws rather than quietly allocating a smaller image
  * than the caller asked for.
  */
-class VN_IMAGING_API Image : public Object {
-    VN_OBJECT_META_DECL;
-
+class VN_IMAGING_API Image {
   public:
     /**
      * @brief Allocates an image and its zero-initialised mip chain.

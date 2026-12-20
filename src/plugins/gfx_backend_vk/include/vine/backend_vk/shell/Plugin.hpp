@@ -19,8 +19,6 @@ VN_BACKEND_VK_NS_BEGIN
    *   lifetime, which is `Plugin`'s contract.
  */
 class VN_BACKEND_VK_API Plugin final : public vn::appfw::Plugin {
-    VN_OBJECT_META_DECL;
-
   public:
     Plugin();
     ~Plugin() override;

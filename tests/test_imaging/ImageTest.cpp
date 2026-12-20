@@ -7,8 +7,9 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
-
+#include <vine/Object.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/imaging/Image.hpp>
 #include <vine/imaging/PixelFormat.hpp>
@@ -390,12 +391,13 @@ TEST(ImageTest, GenerateMipChainRoundsHalfFloatsToNearestEven)
     EXPECT_EQ(readHalf(*generateMipChain(subnormal, 2), 1), 0x0001U);
 }
 
-TEST(ImageTest, IsAReferenceCountedObject)
+static_assert(!std::is_base_of_v<vn::Object, Image>,
+              "Image is a shared plain class, not a vn::Object: nothing queries its runtime type");
+
+TEST(ImageTest, IsSharedThroughSptr)
 {
     sptr<Image> image = vn::make_shared<Image>(2, 2, PixelFormat::R8Unorm);
 
-    ASSERT_NE(Image::desc(), nullptr);
-    EXPECT_EQ(image->getType(), Image::desc());
     EXPECT_EQ(image.useCount(), 1u);
 
     {

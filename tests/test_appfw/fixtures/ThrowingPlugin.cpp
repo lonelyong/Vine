@@ -10,16 +10,12 @@
 VN_APPFW_NS_BEGIN
 
 class ThrowingPlugin : public Plugin {
-    VN_OBJECT_META_DECL;
-
   public:
     /**
      * @brief Throws, so the loader never obtains an instance of this plugin.
      */
     ThrowingPlugin();
 };
-
-VN_OBJECT_META_IMPL(ThrowingPlugin, Plugin)
 
 ThrowingPlugin::ThrowingPlugin()
 {

@@ -4,8 +4,8 @@
 
 #include <span>
 
-#include <vine/Object.hpp>
 #include <vine/String.hpp>
+#include <vine/Type.hpp>
 
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
@@ -33,9 +33,9 @@ VN_APPFW_NS_BEGIN
  *   removes what it registered in `unload()`, like every other row it adds. A framework built-in cannot be removed:
  *   the manager promises that `json` answers in every host.
  */
-class VN_APPFW_API ICommandOutputSerializer : public Object
+class VN_APPFW_API ICommandOutputSerializer
 {
-    VN_OBJECT_META_DECL;
+    VN_DECLARE_INTERFACE(ICommandOutputSerializer)
 
   public:
     /**
@@ -43,7 +43,7 @@ class VN_APPFW_API ICommandOutputSerializer : public Object
      *        its rendering.
      */
     ICommandOutputSerializer();
-    ~ICommandOutputSerializer() override;
+    virtual ~ICommandOutputSerializer();
 
     /**
      * @brief The name `--format`, the configuration state and a listing select this format by.

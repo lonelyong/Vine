@@ -20,11 +20,7 @@ VN_APPFW_NS_BEGIN
 /**
  * @brief The plugin class: no commands, no services; the deployment rule is the subject.
  */
-class CliProductFixture : public Plugin {
-    VN_OBJECT_META_DECL;
-};
-
-VN_OBJECT_META_IMPL(CliProductFixture, Plugin)
+class CliProductFixture : public Plugin {};
 
 // Dynamic metadata: the description is built from what the plugin links (the private dependency this fixture proves),
 // which is not a constant expression - so this module carries no metadata blob and is discovered by loading it. That

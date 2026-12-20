@@ -48,7 +48,6 @@ class OffsetCurve : public Curve<T> {
     using value_type = T;
     using Point      = vn::math::Point3<T>;
     using Vector     = vn::math::Vector3<T>;
-    using BasisPtr   = std::shared_ptr<const Curve<T>>;
 
   public:
     /**
@@ -61,7 +60,7 @@ class OffsetCurve : public Curve<T> {
      *                                  Only its direction matters: any non-zero vector works, and the unit vector is
      *                                  formed where it is needed.
      */
-    OffsetCurve(BasisPtr basis, T offset_distance, const Vector& the_reference_direction)
+    OffsetCurve(std::shared_ptr<const Curve<T>> basis, T offset_distance, const Vector& the_reference_direction)
       : basis_curve(std::move(basis))
       , offset(offset_distance)
       , reference_direction(the_reference_direction)
@@ -316,7 +315,7 @@ class OffsetCurve : public Curve<T> {
 
   public:
     /// The curve the distance is measured from.
-    BasisPtr basis_curve;
+    std::shared_ptr<const Curve<T>> basis_curve;
 
     /// Signed distance from the basis curve.
     T offset{ T(0) };

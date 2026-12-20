@@ -22,8 +22,6 @@
 VN_APPFW_NS_BEGIN
 
 class HeadlessBootPlugin : public Plugin {
-    VN_OBJECT_META_DECL;
-
   public:
     /**
      * @brief Loads the plugin, optionally exercising the pool pattern the test nails.
@@ -38,8 +36,6 @@ class HeadlessBootPlugin : public Plugin {
      */
     vn::async::Task<void> load(PluginLoadContext* context) override;
 };
-
-VN_OBJECT_META_IMPL(HeadlessBootPlugin, Plugin)
 
 namespace
 {

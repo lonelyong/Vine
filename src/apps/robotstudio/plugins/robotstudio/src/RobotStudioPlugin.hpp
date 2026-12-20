@@ -54,8 +54,6 @@ namespace robotstudio
  *   module's queue is the one list.
  */
 class RobotStudioPlugin : public vn::appfw::Plugin {
-    VN_OBJECT_META_DECL;
-
   public:
     RobotStudioPlugin();
 

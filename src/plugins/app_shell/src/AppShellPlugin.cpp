@@ -94,8 +94,6 @@ void openDocumentFromCommandLine()
 namespace vn::app_shell
 {
 
-VN_OBJECT_META_IMPL(AppShellPlugin, vn::appfw::Plugin)
-
 AppShellPlugin::AppShellPlugin() = default;
 
 AppShellPlugin::~AppShellPlugin() = default;

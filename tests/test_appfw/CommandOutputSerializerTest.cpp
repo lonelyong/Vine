@@ -2,11 +2,13 @@
 
 #include <memory>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include <QStandardPaths>
 
+#include <vine/Object.hpp>
 #include <vine/String.hpp>
 
 #include <vine/appfw/AppConfig.hpp>
@@ -25,12 +27,13 @@ namespace
 using vn::String;
 namespace fw = vn::appfw;
 
+static_assert(!std::is_base_of_v<vn::Object, fw::ICommandOutputSerializer>,
+              "ICommandOutputSerializer is an interface (VN_DECLARE_INTERFACE), not a vn::Object");
+
 /**
  * @brief A serializer a case registers: the answer states the format ran, so a lookup/render path is observable.
  */
 class MarkerCommandOutputSerializer final : public fw::ICommandOutputSerializer {
-    VN_OBJECT_META_DECL;
-
   public:
     String name() const override
     {
@@ -49,14 +52,10 @@ class MarkerCommandOutputSerializer final : public fw::ICommandOutputSerializer 
     }
 };
 
-VN_OBJECT_META_IMPL(MarkerCommandOutputSerializer, fw::ICommandOutputSerializer)
-
 /**
  * @brief A format whose name is empty: registration must refuse it, because the name IS the registry key.
  */
 class NamelessCommandOutputSerializer final : public fw::ICommandOutputSerializer {
-    VN_OBJECT_META_DECL;
-
   public:
     String name() const override
     {
@@ -73,8 +72,6 @@ class NamelessCommandOutputSerializer final : public fw::ICommandOutputSerialize
         return String{};
     }
 };
-
-VN_OBJECT_META_IMPL(NamelessCommandOutputSerializer, fw::ICommandOutputSerializer)
 
 /**
  * @brief Boots a host with no plugins: the manager's own vocabulary is what these cases judge.
@@ -128,6 +125,16 @@ TEST_F(CommandOutputSerializerTest, TheJsonDocumentIsRegisteredByTheManagerItsel
     const fw::ICommandOutputSerializer* serializer = manager->commandOutputSerializer(String(u8"json"));
     ASSERT_NE(serializer, nullptr);
     EXPECT_EQ(serializer->description(), json->description);
+}
+
+// The format writer is an interface in the runtime type system: its descriptor is the Interface kind, so an
+// obj_cast<ICommandOutputSerializer> answer never depends on a class-parent chain.
+TEST_F(CommandOutputSerializerTest, TheFormatInterfaceRegistersOneInterfaceDescriptor)
+{
+    const vn::Type* type = fw::ICommandOutputSerializer::desc();
+    ASSERT_NE(type, nullptr);
+    EXPECT_TRUE(type->isInterface());
+    EXPECT_EQ(type->parent(), nullptr);
 }
 
 // The registry answers the same bytes the serializer writes: `--format json` adds nothing and loses nothing.

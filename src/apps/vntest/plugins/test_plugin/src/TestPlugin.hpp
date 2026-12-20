@@ -9,8 +9,6 @@ namespace vn::test_plugin
  * @brief Test plugin that depends on the plugin_manager plugin.
  */
 class TestPlugin : public vn::appfw::Plugin {
-    VN_OBJECT_META_DECL;
-
   public:
     TestPlugin();
 

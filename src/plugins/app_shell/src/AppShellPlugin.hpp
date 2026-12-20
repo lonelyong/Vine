@@ -31,8 +31,6 @@ class NavigationPreferenceLink;
  *   draws.
  */
 class AppShellPlugin : public vn::appfw::Plugin {
-    VN_OBJECT_META_DECL;
-
   public:
     AppShellPlugin();
 

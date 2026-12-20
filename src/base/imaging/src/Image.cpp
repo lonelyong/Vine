@@ -46,8 +46,6 @@ std::size_t levelByteSize(int width, int height, PixelFormat format) noexcept
 
 } // namespace
 
-VN_OBJECT_META_IMPL(Image, vn::Object);
-
 int Image::mipCapacity(int width, int height) noexcept
 {
     if (width <= 0 || height <= 0) {

@@ -2,8 +2,10 @@
 
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
+#include <vine/Object.hpp>
 #include <vine/math/Isometry3.hpp>
 #include <vine/robotics/kinematics/DofInfo.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
@@ -22,6 +24,15 @@ using namespace vn::robotics::workcell;
 
 namespace
 {
+
+static_assert(std::is_base_of_v<vn::Object, Frame>,
+              "Frame is a vn::Object: the kinematic frame tree belongs to the workcell object hierarchy");
+static_assert(std::is_base_of_v<vn::Object, FramedObject>,
+              "FramedObject is a vn::Object: Link and SceneObject share its Object base and metatype chain");
+static_assert(std::is_base_of_v<vn::Object, Link>, "Link is a vn::Object through FramedObject");
+static_assert(std::is_base_of_v<vn::Object, SceneObject>,
+              "SceneObject is a vn::Object: the Device / MotionDevice / Scanner / RigidObject kinds are queried by "
+              "dynamic_cast");
 
 /**
  * @brief Compares two isometries within a small tolerance.

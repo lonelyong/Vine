@@ -14,7 +14,6 @@
 #include <utility>
 #include <vector>
 
-#include <vine/Object.hpp>
 #include <vine/Uuid.hpp>
 #include <vine/async/Task.hpp>
 #include <vine/Ptr.hpp>
@@ -289,6 +288,11 @@
  * type, signature and member, and a self-keep call takes the caller's own handle instead of `weakRef()`. Every plugin
  * is rebuilt with the header.
  *
+ * 43u: `Plugin` and `ICommandOutputSerializer` no longer derive `vn::Object`: nothing queries a plugin's or a
+ * serializer's runtime type, and the metatype base stays only where an `obj_cast` or an `Object*` channel names a
+ * type (`ADR-2026-12-19-what-derives-object.md`). The two exported classes lose the base and their metatype, so every
+ * plugin is rebuilt with the header.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -298,7 +302,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 42u
+#define VN_APPFW_PLUGIN_ABI_VERSION 43u
 
 VN_APPFW_NS_BEGIN
 
@@ -1064,7 +1068,7 @@ inline std::optional<std::span<const std::byte>> findPluginInfoBlob(std::span<co
 /**
  * @brief Base class of a loadable plugin.
  *
- * A plugin is an Object loaded by the PluginManager. The lifecycle is: preLoad()
+ * A plugin is loaded by the PluginManager. The lifecycle is: preLoad()
  * for every plugin, then load() for every plugin, then postLoad() for every
  * plugin once all have loaded (cross-plugin wiring); on shutdown unload() runs
  * for every loaded plugin in reverse dependency order (dependents first).
@@ -1074,8 +1078,10 @@ inline std::optional<std::span<const std::byte>> findPluginInfoBlob(std::span<co
  * plugin library can be created only once per process, so unload() must tolerate
  * being called on a plugin whose load() did not complete.
  */
-class VN_APPFW_API Plugin : public Object {
-    VN_OBJECT_META_DECL;
+class VN_APPFW_API Plugin {
+  public:
+    /** @brief Destroys the plugin instance; virtual so a plugin is destroyed through its own type. */
+    virtual ~Plugin() = default;
 
   public:
     /**

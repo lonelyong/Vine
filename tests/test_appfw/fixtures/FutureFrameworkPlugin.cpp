@@ -23,11 +23,7 @@ const PoisonPill s_poison_pill;
 
 VN_APPFW_NS_BEGIN
 
-class FutureFrameworkPlugin : public Plugin {
-    VN_OBJECT_META_DECL;
-};
-
-VN_OBJECT_META_IMPL(FutureFrameworkPlugin, Plugin)
+class FutureFrameworkPlugin : public Plugin {};
 
 VN_DECLARE_PLUGIN(FutureFrameworkPlugin,
                   u8"6a1b6d0e-0000-4000-8000-0000000000e2",

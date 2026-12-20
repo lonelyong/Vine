@@ -4,11 +4,7 @@
 
 VN_APPFW_NS_BEGIN
 
-class LoopBPlugin : public Plugin {
-    VN_OBJECT_META_DECL;
-};
-
-VN_OBJECT_META_IMPL(LoopBPlugin, Plugin)
+class LoopBPlugin : public Plugin {};
 
 VN_DECLARE_PLUGIN(LoopBPlugin,
                   u8"6a1b6d0e-0000-4000-8000-00000000000b",

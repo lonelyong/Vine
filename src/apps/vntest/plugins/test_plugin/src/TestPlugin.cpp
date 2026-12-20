@@ -13,7 +13,6 @@
 namespace vn::test_plugin
 {
 
-VN_OBJECT_META_IMPL(TestPlugin, vn::appfw::Plugin)
 VN_OBJECT_META_IMPL(WaitCommand, vn::appfw::Command)
 
 TestPlugin::TestPlugin() = default;

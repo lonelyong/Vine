@@ -20,9 +20,11 @@ THE FIVE RULES (all pure text, all cheap):
      declaration is two answers to one question.
   D. A `XxxBuilder` produces a value: it must have `build()` returning by value.
   E. A per-type pointer alias is not an ownership spelling: `using FooPtr = sptr<Foo>;`
-     (or `rptr` / `wptr`) shortens the template name while hiding which handle it is
-     (`UserIOPtr` was a `rptr`). A public signature spells `sptr<T>` / `sptr<const T>` /
-     `rptr<T>` directly (see the ownership vocabulary in graphics_global.hpp).
+     (or `rptr` / `wptr` / `std::shared_ptr` / `std::weak_ptr`) shortens the template name
+     while hiding which handle it is (`UserIOPtr` was a `rptr`, `BasisPtr` a const
+     `std::shared_ptr`). A public signature spells the handle itself (see the ownership
+     vocabulary in graphics_global.hpp). Unlike A-D, rule E is an ownership-vocabulary rule
+     and applies to every public SDK header under `src/**/sdk`, not only the graphics SDK.
 
 DEPRECATED SHIMS ARE NOT NEW API. A declaration carrying `[[deprecated` is a
 compatibility shim the compiler itself marks for removal; flagging it would force
@@ -61,7 +63,10 @@ FUNCTION_RE = re.compile(r"std::function\s*<")
 GETTER_RE = re.compile(r"\b(get[A-Z]\w*)\s*\(")
 BOOL_OUT_RE = re.compile(r"\bbool\s+\w+\s*\([^;{}]*\b(\w+Result)\s*\*\s*\w+")
 BUILD_RE = re.compile(r"\b(\w+)\s*\(")
-PTR_ALIAS_RE = re.compile(r"^[ \t]*using\s+(\w+Ptr)\s*=\s*(?:sptr|wptr|rptr)\s*<", re.MULTILINE)
+PTR_ALIAS_RE = re.compile(
+    r"^[ \t]*using\s+(\w+Ptr)\s*=\s*(?:(?:std::)?(?:shared|weak|intrusive)_ptr|sptr|wptr|rptr)\s*<",
+    re.MULTILINE,
+)
 
 # Known findings today (file name, symbol, rule). Each line belongs to a batch of
 # the audit's §10; the batch removes it.
@@ -127,29 +132,49 @@ def scan(path: Path) -> list[tuple[str, str, int, str]]:
         line = text.count("\n", 0, match.start()) + 1
         findings.append((path.name, match.group(1), line, "C"))
 
+    findings.extend(scan_pointer_aliases(path))
+
+    return findings
+
+
+def scan_pointer_aliases(path: Path) -> list[tuple[str, str, int, str]]:
+    """Returns the rule-E findings (per-type pointer aliases) for one header."""
+    text = path.read_text(encoding="utf-8")
+    findings: list[tuple[str, str, int, str]] = []
     for match in PTR_ALIAS_RE.finditer(text):
         line = text.count("\n", 0, match.start()) + 1
         findings.append((path.name, match.group(1), line, "E"))
-
     return findings
 
 
 def main() -> int:
     show_all = "--list" in sys.argv[1:]
-    headers = sorted(p for directory in DIRS if directory.exists() for p in directory.glob("*.hpp"))
+    graphics_headers = {p for directory in DIRS if directory.exists() for p in directory.glob("*.hpp")}
+    sdk_headers = {
+        p
+        for directory in (ROOT / "src").glob("**/sdk")
+        if directory.is_dir()
+        for p in directory.rglob("*.hpp")
+    }
+    headers = sorted(graphics_headers | sdk_headers)
+
+    findings: list[tuple[str, str, int, str]] = []
+    for header in sorted(graphics_headers):
+        findings.extend(scan(header))
+    for header in sorted(sdk_headers - graphics_headers):
+        findings.extend(scan_pointer_aliases(header))
 
     new: list[tuple[str, str, int, str]] = []
     known = 0
-    for header in headers:
-        for finding in scan(header):
-            file, symbol, line, rule = finding
-            if (file, symbol, rule) in BASELINE:
-                known += 1
-                if show_all:
-                    print(f"  baseline  {file}:{line}  {symbol}  (rule {rule})")
-            else:
-                new.append(finding)
-                print(f"  NEW       {file}:{line}  {symbol}  (rule {rule})")
+    for finding in findings:
+        file, symbol, line, rule = finding
+        if (file, symbol, rule) in BASELINE:
+            known += 1
+            if show_all:
+                print(f"  baseline  {file}:{line}  {symbol}  (rule {rule})")
+        else:
+            new.append(finding)
+            print(f"  NEW       {file}:{line}  {symbol}  (rule {rule})")
 
     print(f"--- {len(new)} new, {known} baseline, {len(headers)} header(s)")
     return 1 if new else 0

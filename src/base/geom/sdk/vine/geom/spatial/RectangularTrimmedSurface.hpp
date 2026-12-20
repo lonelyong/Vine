@@ -43,7 +43,6 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
   public:
     using typename Surface<T>::Point;
     using typename Surface<T>::Vector;
-    using BasisPtr = std::shared_ptr<const Surface<T>>;
 
   public:
     /**
@@ -55,7 +54,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
      * @param first_v       Lower bound of the @p v range.
      * @param last_v        Upper bound of the @p v range.
      */
-    RectangularTrimmedSurface(BasisPtr basis_surface, T first_u, T last_u, T first_v, T last_v)
+    RectangularTrimmedSurface(std::shared_ptr<const Surface<T>> basis_surface, T first_u, T last_u, T first_v, T last_v)
       : basis(std::move(basis_surface))
       , first_u(first_u)
       , last_u(last_u)
@@ -323,7 +322,7 @@ class RectangularTrimmedSurface : public BoundedSurface<T> {
 
   public:
     /// The surface the rectangle is taken on.
-    BasisPtr basis;
+    std::shared_ptr<const Surface<T>> basis;
 
     /// Lower bound of the @p u range.
     T first_u{ T(0) };

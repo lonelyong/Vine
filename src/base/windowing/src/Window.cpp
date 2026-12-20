@@ -8,8 +8,6 @@ Window::Window() = default;
 
 Window::~Window() = default;
 
-VN_OBJECT_META_IMPL(Window, Object)
-
 void Window::processEvents(const sptr<Window>& self)
 {
     // THE WINDOW OUTLIVES ITS OWN DISPATCH (`N6`, see the header): a handler may release the owner's last reference,

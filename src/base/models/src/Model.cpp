@@ -4,8 +4,6 @@
 
 VN_MODELS_NS_BEGIN
 
-VN_OBJECT_META_IMPL(Model, vn::Object)
-
 Model::Model()
 {}
 

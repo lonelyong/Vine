@@ -3,7 +3,6 @@
 #include "windowing_global.hpp"
 
 #include <vine/Ptr.hpp>
-#include <vine/Object.hpp>
 #include <vine/Signal.hpp>
 #include <vine/String.hpp>
 
@@ -52,15 +51,13 @@ struct WindowOptions {
  * @warning Not thread-safe: create, use, pump and destroy on one thread. The X11 half owns a display connection and
  *          the Win32 half a message queue, and both belong to the calling thread.
  */
-class VN_WINDOWING_API Window : public Object {
-    VN_OBJECT_META_DECL;
-
+class VN_WINDOWING_API Window {
   public:
     /** @brief Creates the contract's state; the platform half creates the native window. */
     Window();
 
     /** @brief Releases the contract; the platform half has already released the native window. */
-    ~Window() override;
+    virtual ~Window();
 
   public:
     /**

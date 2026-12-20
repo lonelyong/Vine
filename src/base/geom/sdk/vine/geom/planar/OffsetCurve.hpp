@@ -54,7 +54,6 @@ class OffsetCurve : public Curve<T> {
     using value_type = T;
     using Point      = vn::math::Point2<T>;
     using Vector     = vn::math::Vector2<T>;
-    using BasisPtr   = std::shared_ptr<const Curve<T>>;
 
   public:
     /**
@@ -63,7 +62,7 @@ class OffsetCurve : public Curve<T> {
      * @param basis_curve     The curve to offset; shared, never copied.
      * @param offset_distance Signed distance: positive is to the left of the basis' direction of travel.
      */
-    OffsetCurve(BasisPtr basis_curve, T offset_distance)
+    OffsetCurve(std::shared_ptr<const Curve<T>> basis_curve, T offset_distance)
       : basis_curve(std::move(basis_curve))
       , distance(offset_distance)
     {}
@@ -350,7 +349,7 @@ class OffsetCurve : public Curve<T> {
 
   public:
     /// The curve being offset.
-    BasisPtr basis_curve;
+    std::shared_ptr<const Curve<T>> basis_curve;
 
     /// Signed offset distance: positive is to the left of the basis' direction of travel.
     T distance{ T(0) };

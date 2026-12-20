@@ -12,8 +12,6 @@
 VN_APPFW_NS_BEGIN
 
 class TranslationPlugin : public Plugin {
-    VN_OBJECT_META_DECL;
-
   public:
     /**
      * @brief Records the plugin's own translated text so a test can read it back.
@@ -23,8 +21,6 @@ class TranslationPlugin : public Plugin {
      */
     vn::async::Task<void> load(PluginLoadContext* context) override;
 };
-
-VN_OBJECT_META_IMPL(TranslationPlugin, Plugin)
 
 vn::async::Task<void> TranslationPlugin::load(PluginLoadContext* context)
 {

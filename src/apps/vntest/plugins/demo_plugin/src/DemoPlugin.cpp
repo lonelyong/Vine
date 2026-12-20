@@ -17,8 +17,6 @@
 namespace vn::demo
 {
 
-VN_OBJECT_META_IMPL(DemoPlugin, vn::appfw::Plugin)
-
 DemoPlugin::DemoPlugin() = default;
 
 vn::async::Task<void> DemoPlugin::load(vn::appfw::PluginLoadContext* context)

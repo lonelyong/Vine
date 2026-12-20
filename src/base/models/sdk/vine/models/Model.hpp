@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <vector>
 
-#include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/math/Matrix4x4.hpp>
 
@@ -37,9 +36,7 @@ VN_MODELS_NS_BEGIN
  * it (the loader builds a model once and hands it out through an sptr,
  * so one model is shared rather than copied).
  */
-class VN_MODELS_API Model : public vn::Object {
-    VN_OBJECT_META_DECL;
-
+class VN_MODELS_API Model {
   public:
     /**
      * @brief One node of the tree: a name, a local transform and what it refers to.

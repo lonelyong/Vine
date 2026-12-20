@@ -22,8 +22,9 @@ VN_ROBOTICS_WORKCELL_NS_BEGIN
  *   `unique_ptr` and hands this base the pointer), while a link's base frame is the joint frame its `Device` owns. The
  *   base therefore holds a non-owning pointer and states no lifetime of its own; that difference is exactly why the
  *   two kinds are not one type (`G14`, `2.35`).
- * - It is the single class parent of both, so the metatype chain stays one `vn::Object` per object (a second `Object`
- *   base under `RigidObject` would be a diamond with two `getType()` - see `D19`).
+ * - It is the single class parent of both: the name implementation and the borrowed base frame live once for a
+ *   device link and a scene object alike (`G1`), and the metatype chain stays one `vn::Object` per object (a second
+ *   `Object` base under `RigidObject` would be a diamond with two `getType()` - see `D19`).
  */
 class VN_ROBOTICS_CORE_API FramedObject : public vn::Object, public vn::INameable {
     VN_OBJECT_META_DECL;

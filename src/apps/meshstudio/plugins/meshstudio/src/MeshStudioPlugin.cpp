@@ -33,8 +33,6 @@
 namespace meshstudio
 {
 
-VN_OBJECT_META_IMPL(MeshStudioPlugin, vn::appfw::Plugin)
-
 /// Dock-panel identities are looked up by `DockPanelManager::findPanel()` and are the slot a persisted layout would
 /// key on, so they carry the product id like the ribbon tab and the Backstage provider: two products' panels cannot
 /// land in one slot (apps-product-template.md 2.11).

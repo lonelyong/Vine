@@ -46,7 +46,6 @@ class TrimmedCurve : public Curve<T> {
     using value_type = T;
     using Point      = vn::math::Point2<T>;
     using Vector     = vn::math::Vector2<T>;
-    using BasisPtr   = std::shared_ptr<const Curve<T>>;
 
   public:
     /**
@@ -56,7 +55,7 @@ class TrimmedCurve : public Curve<T> {
      * @param first_parameter First parameter of the trim.
      * @param last_parameter  Last parameter of the trim.
      */
-    TrimmedCurve(BasisPtr basis, T first_parameter, T last_parameter)
+    TrimmedCurve(std::shared_ptr<const Curve<T>> basis, T first_parameter, T last_parameter)
       : basis_curve(std::move(basis))
       , first_parameter(first_parameter)
       , last_parameter(last_parameter)
@@ -254,7 +253,7 @@ class TrimmedCurve : public Curve<T> {
 
   public:
     /// The curve the range is taken on.
-    BasisPtr basis_curve;
+    std::shared_ptr<const Curve<T>> basis_curve;
 
     /// First parameter of the trim.
     T first_parameter{ T(0) };

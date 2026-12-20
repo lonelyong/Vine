@@ -11,8 +11,6 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-VN_OBJECT_META_IMPL(vn::backend_vk::Plugin, vn::appfw::Plugin)
-
 Plugin::Plugin()  = default;
 Plugin::~Plugin() = default;
 

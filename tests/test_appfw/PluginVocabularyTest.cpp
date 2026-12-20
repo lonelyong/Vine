@@ -1,13 +1,16 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <type_traits>
 
 #include <QStandardPaths>
 
+#include <vine/Object.hpp>
 #include <vine/String.hpp>
 
 #include <vine/appfw/AppConfig.hpp>
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/Plugin.hpp>
 #include <vine/appfw/PluginManager.hpp>
 
 namespace
@@ -17,6 +20,9 @@ using vn::String;
 using vn::appfw::PluginDomain;
 using vn::appfw::PluginScope;
 using vn::appfw::PluginState;
+
+static_assert(!std::is_base_of_v<vn::Object, vn::appfw::Plugin>,
+              "Plugin is a plain polymorphic base, not a vn::Object: nothing queries a plugin's runtime type");
 
 /**
  * @brief Puts the process-wide product id back when a case leaves by any path.

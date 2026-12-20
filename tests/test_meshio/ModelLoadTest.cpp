@@ -7,6 +7,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <vine/Object.hpp>
@@ -27,6 +28,11 @@ using vn::meshio::MeshLoader;
 
 namespace
 {
+
+static_assert(!std::is_base_of_v<vn::Object, Model>,
+              "Model is a shared plain class, not a vn::Object: nothing queries its runtime type");
+static_assert(std::is_base_of_v<vn::Object, vn::models::Shape>,
+              "Shape stays a vn::Object: obj_cast and getType dispatch over its subclasses");
 
 /** @brief A unique temporary directory that is removed when it goes out of scope. */
 class TempDir {

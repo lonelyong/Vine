@@ -3,11 +3,7 @@
 
 VN_APPFW_NS_BEGIN
 
-class ReservedTranslationContextPlugin : public Plugin {
-    VN_OBJECT_META_DECL;
-};
-
-VN_OBJECT_META_IMPL(ReservedTranslationContextPlugin, Plugin)
+class ReservedTranslationContextPlugin : public Plugin {};
 
 VN_DECLARE_PLUGIN(ReservedTranslationContextPlugin,
                   u8"6a1b6d0e-0000-4000-8000-0000000000f4",

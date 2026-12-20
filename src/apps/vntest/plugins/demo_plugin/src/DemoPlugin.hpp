@@ -28,8 +28,6 @@ namespace vn::demo
  * Exactly one demo document exists at a time: the command switches to the open one instead of creating a second.
  */
 class DemoPlugin : public vn::appfw::Plugin {
-    VN_OBJECT_META_DECL;
-
   public:
     DemoPlugin();
 

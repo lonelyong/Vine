@@ -8,11 +8,7 @@
 
 VN_APPFW_NS_BEGIN
 
-class TwinIdentityPlugin : public Plugin {
-    VN_OBJECT_META_DECL;
-};
-
-VN_OBJECT_META_IMPL(TwinIdentityPlugin, Plugin)
+class TwinIdentityPlugin : public Plugin {};
 
 VN_DECLARE_PLUGIN(TwinIdentityPlugin,
                   u8"6a1b6d0e-0000-4000-8000-0000000000f1",

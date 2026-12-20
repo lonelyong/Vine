@@ -100,8 +100,6 @@ vn::appfw::gui::DockPanel* installPanel(vn::appfw::gui::DockPanelManager& docks,
 
 } // namespace
 
-VN_OBJECT_META_IMPL(RobotStudioPlugin, vn::appfw::Plugin)
-
 RobotStudioPlugin::RobotStudioPlugin() = default;
 
 RobotStudioPlugin::~RobotStudioPlugin() = default;

@@ -11,9 +11,11 @@
 #include <functional>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
+#include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/windowing/NativeWindowHandle.hpp>
 #include <vine/windowing/Window.hpp>
@@ -28,6 +30,9 @@ using vn::windowing::NativeApi;
 using vn::windowing::Window;
 using vn::windowing::WindowCreateResult;
 using vn::windowing::WindowOptions;
+
+static_assert(!std::is_base_of_v<vn::Object, Window>,
+              "Window is a plain polymorphic contract, not a vn::Object: nothing queries its runtime type");
 
 /**
  * @brief One real window per case, or a skip carrying the platform's own sentence.

@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <type_traits>
+
+#include <vine/Object.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/Exception.hpp>
 #include <vine/di/Container.hpp>
@@ -14,6 +17,9 @@ using vn::di::ServiceBase;
 
 namespace
 {
+
+static_assert(std::is_base_of_v<vn::Object, ServiceBase>,
+              "ServiceBase is a vn::Object: the container answers services by runtime type (isKindOf / TypeId)");
 
 class DiServiceBase : public ServiceBase {
     VN_OBJECT_META_DECL

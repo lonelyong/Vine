@@ -45,8 +45,6 @@ namespace meshstudio
  * 管理器拥有它并按 id 查找；何时创建由产品自己决定（能力守卫之后），不是缺一张注册表。
  */
 class MeshStudioPlugin : public vn::appfw::Plugin {
-    VN_OBJECT_META_DECL;
-
   public:
     MeshStudioPlugin();
 

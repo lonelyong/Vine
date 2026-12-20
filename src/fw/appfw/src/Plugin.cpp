@@ -8,8 +8,6 @@
 
 VN_APPFW_NS_BEGIN
 
-VN_OBJECT_META_IMPL(Plugin, Object)
-
 const PluginInfo& Plugin::info() const
 {
     return info_;
