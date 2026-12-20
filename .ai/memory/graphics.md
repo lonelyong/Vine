@@ -5188,3 +5188,25 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   read (pre-existing before B5); remaining big units: FrameDriver.cpp 1607, ContentImages.cpp
   1307, ContentPrograms.cpp 1267, DeviceLifecycle.cpp 1077.
 - **Verified**: build + `test_vk` + all 22 static gates green; `git diff --check` clean.
+
+
+## 2026-12-20 — vsg-era upload-staging wording cleaned from graphics-content-lifecycle.md
+
+- **What**: the content-lifecycle page's upload-staging prose still described the retired vsg backend
+  (`DataToCopy` / `_transferData()` / `fence->status()` / `minimumStagingBufferSize` / a reusable
+  minimum block, a `2 × slots + 1` park expiry, and links to deleted vsg-only ADRs
+  `ADR-2026-11-10-upload-staging-is-not-retained.md` and
+  `ADR-2026-11-13-staging-keeps-the-reusable-block.md`).
+- **Now**: §2.8, §5.2 R2, §5.3 N7–N9, §6.3, §7 D6/D7/D8/D13/D14/D15/D16 and §9.1 state the vk design:
+  one staging buffer per upload (every layer and mip), recorded into the driver's command buffer and
+  handed to `ContentImages::BatchId`; the frame tail calls `ContentCaches::endFrame(batch, completed)`
+  → `ContentImages::batchCompleted` (destroys the staging once the driver's fence was waited) or
+  `batchAbandoned` (parks it); there is no retained reusable staging block (the device memory pool
+  makes the next upload cheap) and no host verb; the evidence is the driver's fence
+  (`DeviceCore::submitAndWait`), never a timeline window or an extra device idle; the sweep runs under
+  the content lock and touches only that driver's batch.
+- **Left in tree on purpose**: the vsg-only ADRs (e.g. `ADR-2026-11-13-staging-keeps-the-reusable-block.md`)
+  and `vsg-backend.md` / `vsg-pitfalls.md` stay as records (`.ai/decisions/`, `.ai/bugs/`,
+  `.ai/memory/`, `.ai/research/` are exempt from name resolution; ADR-2026-11-23 D4 step 4).
+- **Verified**: `.ai/design/graphics-content-lifecycle.md` only (doc); all 22 static gates green;
+  `git diff --check` clean.

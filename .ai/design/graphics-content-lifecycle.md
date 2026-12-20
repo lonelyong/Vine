@@ -47,10 +47,10 @@ This file defines the current design of graphics content lifecycle: release and 
     - **variant id**: the handle that recognises "this one compiled result" in the backend's own table, and it may be invalidated across frames.
 
 2.8 **The staging one upload relays through lives for "one upload", not for residency**: `releaseContent()` answers "does the host still want a GPU copy of this object kept",
-while the host staging one upload relays through (one host-visible buffer for the whole upload, only ever grown) has
-**no second reader** once the copy has landed — it is neither the host object's residency nor a reusable cache, just temporary memory not yet given back to the system. Why: only once it is classified can anyone decide "when to give it back". It cannot enter `releaseContent`'s scope (that would decide residency on the host's behalf),
+while the staging buffer one upload relays through (one host-visible buffer holding every layer and mip of that upload) has
+**no second reader** once the copy has landed — it is neither the host object's residency nor a reusable cache, just temporary memory not yet given back to the pool. Why: only once it is classified can anyone decide "when to give it back". It cannot enter `releaseContent`'s scope (that would decide residency on the host's behalf),
 nor should it become a capacity cap / budget (`G8`: no consumer).
-Boundary: **this staging is no longer retained, but the reusable minimum size stays** (see `../decisions/ADR-2026-11-13-staging-keeps-the-reusable-block.md`). It is the source of **one** upload copy, with no second reader; the moment that batch's command buffer completes it is dead weight.
+Boundary: **the staging is not retained once its copy completes**: it is created with the upload, recorded in the driver's command buffer and handed to that driver's batch (`ContentImages::BatchId`); the frame tail destroys it in `ContentImages::batchCompleted` once the driver's submission was waited for, or parks it in `batchAbandoned` when it was not. The device memory pool is what makes the next upload cheap; there is no staging block retained of its own. It is the source of **one** upload copy, with no second reader; the moment that batch's command buffer completes it is dead weight.
 So "when to give it back" is not a question anyone has to decide: give it back when the evidence (that batch's command buffer completing) arrives, and the trigger is the **frame boundary**, with the host neither participating nor needing to know (F16–F17).
 Satisfies `G1` / `G7` / `G10`: one rule, zero waiting; and the same thing no longer has a second name (there is no longer a "clear one upload" verb on `RenderDevice`).
 The cost: the backend must keep a batch's staging alive until that batch's submitted command buffer has completed — the per-batch bookkeeping (`ContentImages::BatchId`) is the whole of it.
@@ -134,7 +134,7 @@ The cost: the backend must keep a batch's staging alive until that batch's submi
 |---|---|---|
 | F16 | Not retained | The staging buffer of one upload is released once the copy completes: the batch's staging is destroyed when its command buffer has completed (`ContentImages::batchCompleted`), and the next upload allocates again. |
 | F17 | The evidence is that batch's own completion | The upload batch's submitted command buffer having completed means "the copy that read it is done". No timeline window, no retirement queue, no `deviceWaitIdle` (see N8). |
-| F18 | The trigger is the frame boundary | the frame tail that recorded the uploads ends its batch through `ContentCaches::endFrame(batch, completed)` → `ContentImages::batchCompleted(batch)` when the fence was waited, or `batchAbandoned(batch)` when it was not: a completed batch destroys its staging and publishes what it copied; an abandoned one parks both. A warm-up's copies go into the same driver batch (`FrameDriver::uploadBatch()`), closed by the same call. The host does not call it and does not need to know (an explicit host verb was withdrawn, see `ADR-2026-11-10-upload-staging-is-not-retained`). |
+| F18 | The trigger is the frame boundary | the frame tail that recorded the uploads ends its batch through `ContentCaches::endFrame(batch, completed)` → `ContentImages::batchCompleted(batch)` when the fence was waited, or `batchAbandoned(batch)` when it was not: a completed batch destroys its staging and publishes what it copied; an abandoned one parks both. A warm-up's copies go into the same driver batch (`FrameDriver::uploadBatch()`), closed by the same call. The host does not call it and does not need to know — there is no host verb for staging. |
 | F19 | The frame boundary must not block | The frame waits on its own fence (C1 / C2), so a batch's evidence arrives on this path; a submit the queue refused is abandoned (`batchAbandoned`) and parked — nothing is carried over to the next frame. |
 | F20 | Per batch, independently | a batch is one frame driver (`ContentImages::BatchId`, minted by `ContentImages::openBatch()` when the driver creates its scratch and dropped by `closeBatch()`), so releasing one batch never waits for a frame still recording under another — the reason a second driver does not inherit the first one's staging. |
 | F21 | Deliberately not exposed | No SDK API reports upload-staging occupancy: the steady state is 0 bytes beyond the in-flight batch, and a counter nobody branches on would be a capability with no consumer (`G8`). |
@@ -192,7 +192,7 @@ Upload staging **has no entry point**: it reclaims itself at the frame boundary 
 | # | Requirement |
 |---|---|
 | R1 | `releaseContent()` releases GPU residency; it does not decide lifetime for the host. |
-| R2 | Never idle the device; `releaseContent` forgets the entry and parks its objects (F2). Staging reclamation is lighter still: fence evidence (F17), zero waiting, zero idle, no retirement queue. |
+| R2 | Never idle the device; `releaseContent` forgets the entry and parks its objects (F2). Staging reclamation adds no new wait: the driver's fence the frame already waits for is its evidence (F17) — a completed batch frees its staging at once, an abandoned one parks it, and neither idles the device. |
 | R3 | No global budget / trim / shrink is introduced. |
 | R4 | Staging reclamation needs no host participation: it is not a policy but "give it back once used" (F18). There is no call site on the host side any more, and no switch. |
 
@@ -206,9 +206,9 @@ Upload staging **has no entry point**: it reclaims itself at the frame boundary 
 | N4 | The release path does not idle the device; only the destruction path uses a counted idle. Staging reclamation is such a destruction path (see R2's exception). |
 | N5 | The frame ring grows only by adding slabs and never moves an old slice (old spans must stay valid). |
 | N6 | Alignment comes from device limits; do not hardcode 16 / 256. |
-| N7 | There is no timer and no "collect after a few quiet frames": the criterion is that block's own fence (F17), and the frame boundary is only "when to look". |
-| N8 | The evidence for destroying staging is neither a timeline window nor device idleness: a timeline needs frames (if the host stops it never expires), and `deviceWaitIdle` stops the whole device. |
-| N9 | Staging reclamation **does no internal synchronisation**: what it reads and writes is state the frame path is reading (the task's blocks, the blocks' `staging` / `buffer_data` / `fence`). It only runs at the frame boundary (once per frame, one thread); calling it on another thread is undetectable. |
+| N7 | There is no timer and no "collect after a few quiet frames": the criterion is the driver's own fence the frame waits for (F17), and the frame boundary is only "when to look". |
+| N8 | The evidence for destroying staging is neither a timeline window nor an extra device idle: the frame waits on the driver's fence anyway (C1 / C2), while a timeline needs frames (if the host stops it never expires) and `deviceWaitIdle` stops the whole device. |
+| N9 | Staging reclamation runs at the frame tail under the content lock (`ContentCaches::endFrame` → `ContentImages::batchCompleted` / `batchAbandoned`) and touches only that driver's own batch (`staging` / `pending` / `retired`); another driver's recording batch is never walked. |
 | N10 | Clear **only the upload's staging** (not the image it fed, not the pool): the staging is the temporary half, so destroying it early frees bytes still being copied and keeping it turns an upload into a residency. |
 ## 6. Caveats and Traps
 
@@ -226,16 +226,14 @@ Upload staging **has no entry point**: it reclaims itself at the frame boundary 
 
 ### 6.3 Upload staging: when to give it back
 
-- How it fails (A): taking a "timeline window" as evidence. The window counts frames, while the copy's completion is a fact of the device: a park needs `2 × slots + 1` frames to expire,
-  and if the host stops it never expires (measured: after loading a large model 1.2 GB stayed resident for minutes, the process at 1% of one core / 0% GPU).
+- How it fails (A): taking a "timeline window" as evidence. The window counts frames, while the copy's completion is a fact of the device: a window wide enough to cover the frames in flight expires only while the host keeps submitting, and if the host stops it never expires.
 - How it fails (B): taking "device idle" as evidence. `deviceWaitIdle()` stops the whole device, while correctness only needs "this one copy is done".
 - How it fails (C): making "is there anything to give back" a question the host must answer (an explicit verb). The most common host in the product (load, then do nothing)
   never calls it, so another "ask again = now" has to be added — one feature with two semantics.
 - How it fails (D): using the device-level "how many uploads happened" in place of "does this session still hold staging". One session succeeding masks the other's answer.
-- How it fails (E): adding a cheap "this DataToCopy still has data to copy, so do not clear it yet" check to the sweep. Such a table can stay non-empty for a long time with nothing pending
-  (`_transferData()` returns early and does not clear it), so the sweep skips forever and the whole staging becomes resident again.
+- How it fails (E): deferring the batch behind a second "is it still copying" condition. The driver's completed submission is already the one proof; a flag that can lag keeps the staging alive with nothing pending.
 - How to detect it: `FrameReport::uploads` does not fall back to 0 after things go quiet, or `RetentionStats::device_waits` rises on this line.
-- How to prevent it: only recognise that block's own `fence->status()` (F17), sweep once at the frame boundary (F18), and **add no extra condition** (E).
+- How to prevent it: only the driver's completed submission is evidence (F17): the frame waits on its fence (`DeviceCore::submitAndWait`) and its tail calls `ContentCaches::endFrame(batch, completed)` once (F18); **add no extra condition** (E).
 
 ### 6.4 Hidden / culled content does **not** lose its uploads (only leaving the tree does)
 
@@ -270,17 +268,17 @@ Upload staging **has no entry point**: it reclaims itself at the frame boundary 
 | D3 | Idling the device on release | Only the destruction path needs it; release forgets the entry and parks its objects. |
 | D4 | Global budget / trim / shrink | No consumer; the host manages explicitly. |
 | D5 | A seam that reads back old frames | F−N is an observation gap, not a production race; not done. |
-| D6 | Making reclamation an explicit entry point (called by the host or a user command) | The most common host (load, then nothing) never calls it; and a park expiry needs `2 × slots + 1` frames, so another "ask again = one counted idle" has to be added. See [ADR](../decisions/ADR-2026-11-10-upload-staging-is-not-retained.md). |
-| D7 | A timeline park (or `deviceWaitIdle`) as evidence | The evidence is that block's own fence, which is stronger than a window and cheaper than device idleness: zero waiting, zero idle. |
-| D8 | The engine "kindly" calling reclamation once per frame | The engine should have no resource policy, and it cannot see "has this copy completed". Looking at the fence at the frame boundary, in the backend itself, is the right place for the same thing. |
+| D6 | Making reclamation an explicit entry point (called by the host or a user command) | The most common host (load, then nothing) never calls it, so a retention deadline would have to be invented as well. |
+| D7 | A timeline park (or `deviceWaitIdle`) as evidence | The evidence is the driver's fence the frame already waits for, which is stronger than a window and cheaper than device idleness: zero waiting, zero idle. |
+| D8 | The engine "kindly" calling reclamation once per frame | The engine should have no resource policy, and it cannot see "has this copy completed". The frame tail in the backend (`ContentCaches::endFrame`) is that one place. |
 | D9 | An environment variable as a switch | It is equivalent to "give it back once used", not an optional policy; a switch would only add one more line to explain. |
 | D10 | Adding a per-frame upload count to `FrameCounters` for the engine to trigger on | An SDK field nobody reads (`G8`). **The observation surface is `FrameReport::uploads`** (`FrameUploads`: this frame's stream/texture uploads, bytes and releases); the engine still does not trigger on it. |
 | D11 | Adding a forwarding entry point to the engine | The engine already has `device()`; one more entry point that only hops once is the same thing under two names (`G4`). |
 | D12 | Registering only a "to be cleaned" mark and leaving the real cleaning to the next frame | Registering is not giving back; the frame boundary is that "next frame", and no extra state is needed. |
-| D13 | Asking "does this DataToCopy still have data to copy" before clearing a block | It looks cheap, but such a table can stay non-empty for a long time with nothing pending, so the sweep skips forever (see 6.3 E). |
-| D14 | Using the device-level upload count (`uploads()` / `count()`) to decide "do I hold a block" | The count answers for the device, not for the session being asked (see 6.3 D). Ask the session's own task instead (F22). |
-| D15 | Replacing the whole upload batch to release | It throws away the batch's command pool / command buffer / fence and has to get the ordering right again; releasing only its staging loses just those bytes. |
-| D16 | Clearing only blocks larger than `minimumStagingBufferSize` (keeping a reusable small block) | ~~Rejected~~ **Adopted (T26)**: a host that uploads every frame reaches a steady state with zero allocations, and a one-off large block is still given back; see `../decisions/ADR-2026-11-13-staging-keeps-the-reusable-block.md`. |
+| D13 | Deferring a completed batch behind a second "still copying" condition | The driver's completed submission is already the one proof; a flag that can lag would keep the staging alive with nothing pending — the batch completes or abandons in one place (F18). |
+| D14 | Using the device-level upload count (`uploads()` / `count()`) to decide "do I hold a block" | The count answers for the device, not for the session being asked (see 6.3 D). Ask the batch's own books instead (`ContentImages::hasPendingUploads(batch)`; F22). |
+| D15 | Tearing the driver's frame machinery down to reclaim its staging | A batch is only a book in `ContentImages`; `batchCompleted` frees its staging in place (F16) — there is nothing else to tear down. |
+| D16 | Retaining a reusable staging block below a size threshold | The staging is destroyed when its batch completes, and the device memory pool is what makes the next upload cheap; a retained staging block would be a second cache beside the residency the host owns. No reusable minimum is kept. |
 
 ## 8. Tests and Acceptance
 
@@ -308,7 +306,7 @@ Upload staging **has no entry point**: it reclaims itself at the frame boundary 
 
 Current design; features and interfaces are as the tables above. The reclamation half is the frame-end sweep of §2.10 (`vk-backend.md` 2.25): every cache entry
 holds its key, so a superseded shape revision and a dropped object release their residency without a host verb. F16–F22 (upload staging) have landed: the shipped
-backend's frame tail releases that batch's staging once its command buffer has completed (`ContentCaches::endFrame` → `ContentImages::batchCompleted`; zero waiting, zero idle),
+backend's frame tail releases that batch's staging once its command buffer has completed (`ContentCaches::endFrame` → `ContentImages::batchCompleted`; no extra wait, no idle),
 the SDK side has **no** corresponding verb, and MeshStudio needs to call nothing either (the `release_render_memory` command was deleted with it).
 
 ### 9.2 Known gaps / backlog
