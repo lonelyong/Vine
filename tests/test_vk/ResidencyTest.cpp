@@ -448,7 +448,7 @@ TEST(VkResidencyTest, ReleasingAGeometryLowersResidencyAndTheNextFrameUploadsItA
 
     // RESIDENCY DROPS IMMEDIATELY: this device's queue is idle between frames, so a release is a destruction. The
     // shape's channels and primitives ARE the buffers it reads, so the announcement names those bytes and the shared
-    // uploads leave with the entry (see ContentCaches::releaseGeometry).
+    // uploads leave with the entry (see ContentGeometry::releaseGeometry).
     const FrameReport released = backend->frameReport();
     const std::optional<ResidencyRow> after = rowOf(released, ResidencyKind::Geometry);
     ASSERT_TRUE(after.has_value());
@@ -623,6 +623,119 @@ TEST(VkResidencyTest, ReleasingATextureLowersTheImageResidency)
     const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 0, 255, 255 }));
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkResidencyTest, ANewTextureRevisionReplacesTheResidentImage)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    // A TEXTURE IS ONE RESIDENT IMAGE, EVEN ACROSS REVISIONS (`Texture::setImage` bumps `ref()`): a revision edit
+    // must replace the resident row rather than leave the superseded image beside the new one for the session.
+    Content sampled                             = makeContent();
+    sampled.program                             = makeProgramWith(kTextureFragment);
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const auto                         texture  = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
+    material->setTexture(TextureSlot::BaseColor, texture);
+    const auto pixelImage = [](const std::uint8_t red, const std::uint8_t green, const std::uint8_t blue) {
+        auto                       image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
+        const std::span<std::byte> texel = image->mipData(0);
+        texel[0]                         = static_cast<std::byte>(red);
+        texel[1]                         = static_cast<std::byte>(green);
+        texel[2]                         = static_cast<std::byte>(blue);
+        texel[3]                         = std::byte{ 255U };
+        return image;
+    };
+    texture->setImage(pixelImage(0U, 0U, 255U));
+
+    const sptr<RenderTarget> target = makeTarget();
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(sampled, material))), PresentOutcome::Skipped);
+    const FrameReport first = backend->frameReport();
+    ASSERT_TRUE(first.uploads.has_value());
+    EXPECT_EQ(first.uploads->texture_uploads, 1U);
+    const ColorReadback first_read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(first_read.ok());
+    EXPECT_EQ(pixelAt(first_read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 0, 255, 255 }));
+
+    texture->setImage(pixelImage(255U, 0U, 0U));
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(sampled, material))), PresentOutcome::Skipped);
+    const FrameReport second = backend->frameReport();
+    ASSERT_TRUE(second.uploads.has_value());
+    EXPECT_EQ(second.uploads->texture_uploads, 1U) << "the new revision was uploaded";
+    const std::optional<ResidencyRow> textures = rowOf(second, ResidencyKind::Textures);
+    ASSERT_TRUE(textures.has_value());
+    EXPECT_EQ(textures->live, 1U) << "the superseded revision stayed resident beside the new one";
+    const ColorReadback second_read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(second_read.ok());
+    EXPECT_EQ(pixelAt(second_read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkResidencyTest, AnEditNoFrameDrawsLeavesTheSupersededTextureBehindAtOnce)
+{
+    // THE TEXTURE HALF OF THE SAME RULE `AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce` states for streams:
+    // a texture entry is keyed by `Texture::ref()` = `(id, revision)`, and `viewFor` only asks for the current
+    // revision - so a superseded revision can never be served again and must not stay resident until the texture or
+    // the session ends. Without the revision arm the weak handle stays alive (the same Texture object holds the new
+    // pixels), the image and its device memory are held with it, and the residency row reports live = 1 for a revision
+    // nobody asked for.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    Content sampled                             = makeContent();
+    sampled.program                             = makeProgramWith(kTextureFragment);
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    const auto                         texture  = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
+    material->setTexture(TextureSlot::BaseColor, texture);
+    const auto pixelImage = [](const std::uint8_t red, const std::uint8_t green, const std::uint8_t blue) {
+        auto                       image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
+        const std::span<std::byte> texel = image->mipData(0);
+        texel[0]                         = static_cast<std::byte>(red);
+        texel[1]                         = static_cast<std::byte>(green);
+        texel[2]                         = static_cast<std::byte>(blue);
+        texel[3]                         = std::byte{ 255U };
+        return image;
+    };
+    texture->setImage(pixelImage(0U, 0U, 255U));
+
+    const sptr<RenderTarget> target = makeTarget();
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(sampled, material))), PresentOutcome::Skipped);
+    const FrameReport first = backend->frameReport();
+    ASSERT_TRUE(first.uploads.has_value());
+    EXPECT_EQ(first.uploads->texture_uploads, 1U);
+    ASSERT_EQ(rowOf(first, ResidencyKind::Textures)->live, 1U);
+
+    // THE PIXELS MOVE (`Texture::setImage` bumps `ref()`) and the next frame draws nothing that samples the texture:
+    // its frame end still runs the ownership sweep.
+    texture->setImage(pixelImage(255U, 0U, 0U));
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), emptyDraw())), PresentOutcome::Skipped);
+
+    const FrameReport                swept   = backend->frameReport();
+    const std::optional<ResidencyRow> textures = rowOf(swept, ResidencyKind::Textures);
+    ASSERT_TRUE(textures.has_value());
+    EXPECT_EQ(textures->live, 0U) << "the superseded texture revision stayed resident without being drawn";
+    EXPECT_EQ(textures->bytes.value_or(1U), 0U);
+
+    // THE NEXT FRAME THAT SAMPLES IT UPLOADS THE CURRENT REVISION ONCE AND READS ITS PIXELS.
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(sampled, material))), PresentOutcome::Skipped);
+    const FrameReport rebuilt = backend->frameReport();
+    ASSERT_TRUE(rebuilt.uploads.has_value());
+    EXPECT_EQ(rebuilt.uploads->texture_uploads, 1U);
+    ASSERT_EQ(rowOf(rebuilt, ResidencyKind::Textures)->live, 1U);
+    const ColorReadback read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     backend->shutdown();
@@ -1010,7 +1123,7 @@ TEST(VkResidencyTest, ASupersededShapeLeavesTheResidencyItReplaced)
     // NOTHING NAMES THE PREVIOUS SHAPE ANY MORE: its streams must leave at the frame end (the residency this backend
     // promises for content that left - see vk-backend.md N11). THE HOST LETS GO OF THE BUFFER IT REPLACED TOO: an
     // upload is shared, so it is resident while a reader binds it OR the host still holds its bytes (see
-    // ContentCaches::sweepUnheldStreams) - and `FpsOverlay::writePattern`, the in-tree host this case models, drops the
+    // ContentGeometry's sweepUnheldStreams) - and `FpsOverlay::writePattern`, the in-tree host this case models, drops the
     // buffer it replaced because the geometry's next revision names the new one.
     held              = DrawPacket{};
     content.positions = nullptr;

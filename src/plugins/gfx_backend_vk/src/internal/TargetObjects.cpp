@@ -504,11 +504,15 @@ void TargetObjects::resetLayouts() noexcept
     for (ImageLayout& layout : color_layouts) {
         layout = ImageLayout::Undefined;
     }
-    // THE DEPTH HALF MAY BELONG TO ANOTHER RECORD (a borrowed depth is the LENDER's picture), so the rewind goes through
-    // the setters - they know whose record it is - instead of touching the fields. Only THIS set's images move: a
-    // lender's colour attachments were never written by this set and keep their records.
-    setDepthAttachmentLayout(ImageLayout::Undefined);
-    setDepthPictureLayout(ImageLayout::Undefined);
+    // THE DEPTH HALF MAY BELONG TO ANOTHER RECORD (a borrowed depth is the LENDER's picture), and this rewind runs for
+    // a failure that never reached the queue: only THIS set's images move. The lender's record is logged and restored by
+    // the frame body before/around the borrowed pass (see FrameDriver::executeFrame), because clearing it here would
+    // discard a picture the lender wrote. A lender's colour attachments were never written by this set and keep their
+    // records.
+    if (!depth_borrowed) {
+        setDepthAttachmentLayout(ImageLayout::Undefined);
+        setDepthPictureLayout(ImageLayout::Undefined);
+    }
     fresh.store(true, std::memory_order_relaxed);
 }
 

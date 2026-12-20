@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <span>
 #include <utility>
@@ -463,7 +465,7 @@ void ContentDraw::record(const DrawScope&                         scope,
                    vn::String(u8"vk: the frame head did not resolve every command of this draw packet"));
         return;
     }
-    // THE 1x1 WHITE STAND-IN was made at the frame head (see ContentCaches::resolveTextures), outside the render
+    // THE 1x1 WHITE STAND-IN was made at the frame head (see ContentPlanner::resolveTextures), outside the render
     // pass - the only place its copy is legal. A frame without one binds nothing, so it records nothing.
     if (draw.commands->empty()) {
         return; // nothing named, nothing drawn (not a refusal: the call is simply empty)
@@ -615,7 +617,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         bind_offsets_.clear();
         for (const FrameHead::DrawPlan::VertexBinding& stream : plan.vertex_streams) {
             // THE OFFSET IS THE CHANNEL'S, not zero: a segment of an arena binds the shared upload where its own first
-            // vertex is (`ContentCaches::fillStreams` derived it as first_scalar * sizeof(float)).
+            // vertex is (`ContentGeometry` derived it as first_scalar * sizeof(float)).
             bind_buffers_.push_back(stream.buffer);
             bind_offsets_.push_back(stream.offset);
         }
@@ -703,8 +705,20 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     // source's entry moves name, taken once (see BarrierPlan).
     const VkImageLayout sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
     const std::uint32_t color_count    = static_cast<std::uint32_t>(source.views.size());
-    const std::uint32_t depth_slot     = color_count;
-    const std::uint32_t first_import   = depth_slot + (source.depth_view != VK_NULL_HANDLE ? 1U : 0U);
+    // THE FULL-SCREEN ABI'S SAMPLER SPAN IS FIVE BINDINGS: a source with more colour attachments than that has
+    // attachments no full-screen shader can name at all. Report it by its own cause and skip the draw instead of
+    // recording a partial source or blaming an import that was never declared.
+    if (color_count > kFullscreenSamplerBindings) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::FullscreenSourceTooWide),
+                   vn::String(u8"vk: a full-screen draw's source target has ") + vn::String::number(color_count) +
+                       u8" colour attachments; the full-screen ABI binds at most " + vn::String::number(kFullscreenSamplerBindings) +
+                       u8", so the draw was skipped");
+        return;
+    }
+    const bool          depth_bound  = source.depth_view != VK_NULL_HANDLE && color_count < kFullscreenSamplerBindings;
+    const std::uint32_t depth_slot   = color_count;
+    const std::uint32_t first_import = depth_slot + (depth_bound ? 1U : 0U);
     // THE DECLARATION THAT HAS NO BINDING IS REPORTED, not folded into the stand-in silently: the recorder is the party
     // that knows the source's picture set, so it is where "does this import fit" is answered.
     if (first_import + plan.import_count > kFullscreenSamplerBindings) {
@@ -723,7 +737,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
             slots[slot_index].imageView = source.views[slot_index];
             slots[slot_index].sampler   = head.fallback_sampler;
         }
-        else if (slot_index == depth_slot && source.depth_view != VK_NULL_HANDLE) {
+        else if (slot_index == depth_slot && depth_bound) {
             slots[slot_index].imageView = source.depth_view;
             slots[slot_index].sampler   = head.fallback_sampler;
         }

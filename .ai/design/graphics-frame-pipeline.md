@@ -205,7 +205,7 @@
 | F4 | Residency follows the references | a snapshot row holds the shape / values it names, and a backend entry is ended by the frame end whose sweep finds no other holder (`graphics-content-lifecycle.md` 2.10, `vk-backend.md` 2.25) | landed (the reference backend's engine-wide row table is retired with it; no engine-side content table exists) |
 | F5 | An entry ends when nobody else names its key | `releaseContent` forgets it now and parks its objects; the frame-end sweep ends what has no outside holder - culling and hiding move no holding, so they end nothing | landed |
 | F6 | A plan is a value | a by-name difference at a frame boundary + plan validation with stable codes | landed: `Plan` + `validatePlan` + `applyPlan` (session and scope forms, `PlanResult` three states) + `plan()` / `planFor(owner)`; `Target` is still an explicit `RenderTarget` handle |
-| F7 | Preparation entry point | `prepare()` answers what is needed; after it, recording's `builds` delta is 0 | landed: one planner (`ContentCaches::planDraw`) answers preparation and the frame head; `RenderEngine::prepare()` → `prepareFrame(value)` pre-builds halves / sets / uploads / pipeline identity from the same answer |
+| F7 | Preparation entry point | `prepare()` answers what is needed; after it, recording's `builds` delta is 0 | landed: one planner (`ContentPlanner::planCommand` / `planFullscreen`) answers preparation and the frame head; `RenderEngine::prepare()` → `prepareFrame(value)` pre-builds halves / sets / uploads / pipeline identity from the same answer |
 | F9 | `publish` returns a result | an explicit "not published" inside a batch, no null | landed: the public `Scene::publish()` has three states (`Posted`/`Unchanged`/`InsideBatch`); the old four-state `PublishOutcome` is gone |
 | F10 | Prototypes and instances | `Instance` references a prototype; fold once; acyclicity and the row budget | not done |
 | F11 | Total-order sort key | a documented total-order value (layer included), two transparent segments | landed: `detail::SortKey` (drawOrder → layer → opaque/transparent segment → quantised camera depth → row/primitive index); the representative point is the world box centre |
@@ -336,10 +336,10 @@
 - **Caveat** (`P8` / `P11`): preparation is a **query**, not "compile everything"; and it **cannot** be implemented as "run a frame without submitting" (see `P11`).
   The transfer batch is not a variant of that rejected shape: it must be "the copies the frame would have recorded before its first render pass",
   and no copies means no submission (preparing the same frame a second time submits nothing).
-  **The seam**: one planner answers both verbs — `ContentCaches::planDraw` resolves a draw into a `FrameHead::DrawPlan` at the frame head, and `prepareFrame` asks the same
+  **The seam**: one planner answers both verbs — `ContentPlanner::planCommand` / `planFullscreen` resolves a draw into a `FrameHead::DrawPlan` at the frame head, and `prepareFrame` asks the same
   planner; the recorder (`ContentDraw::record` / `recordFullscreen`) only reads the plan it was handed, so "what preparation built" and "what the frame looks up" cannot drift (`G1`).
   **Where it lives**: `sdk/vine/graphics/PrepareReport.hpp`, `RenderFrameExecutor::prepareFrame`, `RenderEngine::prepare()`, and the shipped backend's
-  `Device::FrameDriver::prepareFrame` (its cold paths are `internal/ContentCaches.cpp` / `internal/ContentImages.cpp`). The backend walks the same frame head the frame will walk,
+  `FrameDriver::prepareFrame` (its cold paths are `internal/ContentPlanner.cpp` / `internal/ContentPrograms.cpp` / `internal/ContentGeometry.cpp` / `internal/ContentImages.cpp`). The backend walks the same frame head the frame will walk,
   stops at "identity ensured" and records only its own transfer work: it builds no command graph for a pass and writes no per-frame block.
   **Preparation takes no frame slot**: the frame scratch's ring and descriptor pool belong to frames (`FrameScratch::beginFrame` hands slices from the beginning again), so
   preparation resolves identities without opening a frame — `T33` pins "no frame slot was opened" with the frame report's numbers.
@@ -594,7 +594,7 @@
   that image, so "record once and throw it away" does not even cover it — preparation would leave an acquire starvation behind under pixel cases that look green.
 - How to detect it: the `builds` delta assertion does not hold, or the second frame's `beginFrame()` answers an empty token / an acquire-timeout VUID appears.
 - How to prevent it: preparation does the **value** side only (halves / sets / uploads) through the same planner the frame head uses, and reads a target's shape from the target,
-  not from an acquired image. The implementation is the executor's `prepareFrame` (the shipped backend's `Device::FrameDriver::prepareFrame`): it records only its own
+  not from an acquired image. The implementation is the executor's `prepareFrame` (the shipped backend's `FrameDriver::prepareFrame`): it records only its own
   transfer batch and **never** acquires or presents, so the frame progress watermark (`submitted` / `presented`) does not move — which is exactly what `T33` asserts.
 - **Boundary** (ADR-2026-11-14): `P11` is about a **frame** — `beginFrame`'s acquire, submission, drawing into the swap-chain image, present. Preparation's own
   **transfer-only** batch does not follow that rule: it has no frame, no swap-chain image and no present, and the frame progress does not move; its difference from
@@ -697,7 +697,7 @@ A step that breaks its own `K` ⇒ that step is rolled back and the conclusion i
   F6 (a plan is a value), F7 (the preparation entry point: the answer + the pre-build), F9 (publication's three-state answer + the snapshot handle), F11 (the total-order sort key).
   `SnapshotSource` answers every draw of Published mode, and `Scene::collectDrawItems` is Direct mode's direct path;
   the plan lives in `Plan.hpp` / `Plan.cpp` / `EngineCompile.cpp` (`applyPlan`); preparation lives in the executor's `prepareFrame`:
-  `RenderEngine::prepare()` → `RenderFrameExecutor::prepareFrame` → the shipped backend's `Device::FrameDriver::prepareFrame`.
+  `RenderEngine::prepare()` → `RenderFrameExecutor::prepareFrame` → the shipped backend's `FrameDriver::prepareFrame`.
 - **The plan's value shapes**: `PassDesc::target` is a CLOSED `Target` (`window()` / `explicitTarget(target)` /
   `transient(identity, shape, extent)`, private fields, read-only accessors), `PassDesc::output` is a closed `Output`
   whose `Kind` says whether the name promises the whole drawn target, one image of it, or nothing, and
@@ -744,7 +744,7 @@ scope (`BuiltinPipeline::build(engine, desc, owner)`) so that a rebuild updates 
 - `src/viz/graphics/src/SceneRows.cpp` (the publication's cache side)
 - `src/viz/graphics/src/DrawListBake.cpp` (the live collection and sorting)
 - `src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/ResidencyClaims.hpp` (who may BUILD a key)
-- `src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/FrameHead.hpp` (`planDraw`: the values preparation and recording share by value)
+- `src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/FrameHead.hpp` (the values preparation and recording share by value; written by `ContentPlanner::planCommand` / `planFullscreen`)
 - `src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/TargetTable.hpp` (target rows and the per-frame lease)
 
 ### 10.2 Documents and ADRs

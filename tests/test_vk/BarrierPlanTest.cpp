@@ -50,6 +50,17 @@ TEST(BarrierPlanTest, EveryUsageHasItsOwnLayoutAndStage)
     EXPECT_EQ(layouts.size(), kUsages.size()) << "two usages sharing a layout would make one of them a lie";
 }
 
+TEST(BarrierPlanTest, ShaderReadOnlyCoversBothGraphicsStages)
+{
+    // The content and full-screen set layouts declare their sampler bindings for vertex AND fragment stages, so the
+    // transition to SHADER_READ_ONLY_OPTIMAL must wait for both: a vertex-stage fetch is a legal consumer of the same
+    // sampled view and a fragment-only mask would leave that fetch unsynchronised.
+    const ImageState state = stateOf(ImageLayout::ShaderReadOnly);
+    EXPECT_EQ(state.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    EXPECT_NE(state.stages & VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, 0U) << "a vertex-stage sampler read is a consumer";
+    EXPECT_NE(state.stages & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0U) << "a fragment-stage sampler read is a consumer";
+}
+
 TEST(BarrierPlanTest, AUsageTransitionsNoLayoutAgainstItself)
 {
     // WHAT THE ANSWER MEANS: `requiresTransition` describes the LAYOUT half only. Two identical usages need no layout

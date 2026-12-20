@@ -1,0 +1,993 @@
+#include <vine/backend_vk/internal/ContentGeometry.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <span>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <volk.h>
+
+#include <vine/backend_vk/internal/ContentAbi.hpp>
+#include <vine/backend_vk/internal/FrameBuilds.hpp>
+#include <vine/backend_vk/internal/HostBuffer.hpp>
+#include <vine/backend_vk/internal/StreamKey.hpp>
+#include <vine/graphics/Geometry.hpp>
+
+VN_BACKEND_VK_NS_BEGIN
+
+namespace
+{
+
+using detail::vertexFormatOf;
+
+/**
+ * @brief Which usage one buffer kind is uploaded for: a `float` buffer is read as vertex/instance data, a
+ *        `std::uint32_t` buffer as indices.
+ *
+ * @details
+ * - THE ELEMENT TYPE IS THE ONLY THING THAT DECIDES, so it is the only place it is decided. A `Buffer<float>` can never
+ *   be an index stream (`Primitive::IndexSpan` is a `BufferSlice<std::uint32_t>`) and a `Buffer<std::uint32_t>` can
+ *   never be a channel or an instance stream (`AttributeChannel`, `BufferSlice<float>`), so a `usage` parameter would be
+ *   a second answer to a question the signature already answers (`G1` / `G4`).
+ * - VULKAN DECIDES THIS AT CREATION ONLY, which is why it can never be ORed in later: one buffer is one entry, built for
+ *   one usage.
+ */
+template <typename T>
+struct StreamUsage;
+
+template <>
+struct StreamUsage<float> {
+    static constexpr VkBufferUsageFlags value = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+};
+
+template <>
+struct StreamUsage<std::uint32_t> {
+    static constexpr VkBufferUsageFlags value = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+};
+
+} // namespace
+
+struct ContentGeometry::Impl {
+    const VolkDeviceTable* table{ nullptr };
+    /// The table `residence()` / `progress()` answer before `create` (and after `destroy`).
+    VolkDeviceTable empty_table{};
+    VkDevice        device{ VK_NULL_HANDLE };
+    /// The device's memory pool (borrowed: the device owns it and outlives this recorder).
+    MemoryAllocator* allocator{ nullptr };
+
+    /**
+     * @brief What the device does with an object a frame may still name (see ContentParkFn).
+     *
+     * @details
+     * - EMPTY DESTROYS AT ONCE, which is correct at both ends of a session: before `initialize` nothing has been
+     *   submitted, and during `shutdown` the device has already idled its queue and flushed it.
+     */
+    ContentParkFn park{};
+
+    /// One entry per geometry IDENTITY (`ContentRef`: the geometry's id and the revision its shape was read at); the
+    /// entry NAMES the description it was built from (a lease, see GeometryEntry / C8).
+    using GeometryTable = std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<GeometryEntry>>;
+    GeometryTable geometries;
+    /**
+     * @brief THE UPLOADED BYTES: one entry per `(Buffer, revision)`, shared by every reader of them.
+     *
+     * @details
+     * - ONE TABLE, ONE UPLOAD PATH (`G1` / `G6`). A vertex channel, a primitive's indices and an instance matrix list
+     *   all read bytes somebody had to copy; this is the one place those copies live, and `ensureStream` is the one
+     *   place they are made. A shape edit then uploads exactly the buffers whose identity moved, and two geometries
+     *   reading one arena share one copy.
+     * - THE ENTRY NAMES ITS KEY, IT DOES NOT HOLD IT (`StreamEntry`): the row holds a lease of the buffer, so the
+     *   allocator CAN hand the address to a later `Buffer` - and every lookup validates the lease before serving a row
+     *   (`C8`), which is what keeps a predecessor's bytes off the new object. Naming instead of holding leaves an
+     *   obligation behind: nothing keeps the host's bytes alive for the table, so an entry whose buffer ended - or
+     *   moved past its revision - must END (`sweepUnheldStreams`).
+     * - NO ADMISSION TABLE OF ITS OWN (`G8`). A stream is built inside a geometry build, and the geometry key is
+     *   already admitted by `ResidencyClaims`; a second geometry reading the same buffer in the same frame finds the
+     *   key absent at worst twice, uploads identical bytes twice, and the table keeps the second (`insert_or_assign`
+     *   semantics of `emplace` on a miss is enough: equal keys mean equal bytes, so nothing can disagree).
+     */
+    using StreamTable = std::unordered_map<StreamKey, std::shared_ptr<StreamEntry>, StreamKeyHash>;
+    StreamTable streams;
+    /**
+     * @brief WHO MAY BUILD a geometry: the device table two frame drivers share (F4, see `ResidencyClaims`).
+     *
+     * @details
+     * - IT AGREES WITH @c geometries AT ALL TIMES: an entry exists there while its key is `Resident` (published), and
+     *   a key leaves the table when its entry does (`releaseGeometry` forgets, `destroyAll` clears). The map stays the
+     *   TRUTH - a table that names a key this map does not hold is repaired, never trusted (see `ensureGeometry`).
+     * - ITS OWN LOCK, SO THE ADMISSION DOES NOT NEED THIS CACHE'S: a competitor asks before it needs the tables. The
+     *   order is always cache-lock-then-table-lock (see the class note).
+     */
+    ResidencyClaims residence;
+
+    /// M6's books (see Progress): cumulative builds and releases; the live totals are counted from the tables, so a
+    /// hole a release left is never reported as resident.
+    std::uint64_t stream_builds_{ 0 };
+    std::uint64_t stream_bytes_{ 0 };
+    std::uint64_t stream_releases_{ 0 };
+
+    [[nodiscard]] bool createHostBuffer(const VkDeviceSize size, const VkBufferUsageFlags usage, VkBuffer& buffer, MemorySlice& memory) const
+    {
+        return detail::createHostBuffer(*table, device, *allocator, size, usage, buffer, memory);
+    }
+
+    void destroyBuffer(VkBuffer& buffer, MemorySlice& memory) const noexcept
+    {
+        detail::destroyBuffer(*table, device, *allocator, buffer, memory);
+    }
+
+    /**
+     * @brief Runs @p destroy now, or parks it with the device until no submitted frame can still name the object.
+     *
+     * @details
+     * - THE DEVICE DECIDES *WHEN*; THIS RECORDER ONLY SAYS *WHAT*. A released entry leaves the table immediately, so
+     *   the residency numbers keep answering the question they are asked ("is this content resident?"), while the
+     *   Vulkan objects behind it live until the device's completion watermark has passed the frame that could still
+     *   read them.
+     * - WITHOUT A QUEUE IT RUNS AT ONCE, which is correct at both ends of a session: before `initialize` nothing has
+     *   been submitted, and during `shutdown` the device has already idled its queue and flushed it (see
+     *   Device::shutdown).
+     *
+     * @param named   The entry whose objects @p destroy will release (the park's share probe; empty = nobody else can
+     *                hold it - a frame-owned copy, say).
+     * @param destroy What to run when the object may go. It keeps the entry alive, which is what the probe counts.
+     */
+    void releaseLater(std::weak_ptr<const void> named, std::function<void()> destroy)
+    {
+        if (park) {
+            park(std::move(named), std::move(destroy));
+            return;
+        }
+        destroy();
+    }
+
+    /**
+     * @brief Creates a buffer and copies @p bytes into it (host-visible coherent memory).
+     *
+     * @param bytes  Bytes to upload (must be non-empty).
+     * @param usage  Buffer usage flags.
+     * @param buffer Receives the buffer.
+     * @param memory Receives the pool range the buffer is bound into.
+     * @return true when the bytes are in the buffer.
+     */
+    [[nodiscard]] bool upload(std::span<const std::byte> bytes, VkBufferUsageFlags usage, VkBuffer& buffer, MemorySlice& memory) const
+    {
+        if (bytes.empty()) {
+            return false;
+        }
+        if (!createHostBuffer(static_cast<VkDeviceSize>(bytes.size()), usage, buffer, memory)) {
+            return false;
+        }
+        // THE POOL'S MAPPING IS PERSISTENT (see MemoryAllocator::map): coherent memory needs no flush, so the bytes are
+        // written and forgotten instead of mapped and unmapped around one memcpy.
+        void* const mapped = allocator->map(memory);
+        if (mapped == nullptr) {
+            destroyBuffer(buffer, memory);
+            return false;
+        }
+        std::memcpy(mapped, bytes.data(), bytes.size());
+        return true;
+    }
+
+    /**
+     * @brief Gets the upload of @p source's bytes at its current revision, copying the WHOLE buffer in on a miss.
+     *
+     * @details
+     * - ONE UPLOAD PER `(source, revision)`, SHARED BY EVERY READER (`T74`): the key is the buffer's identity (see
+     *   `StreamKey`), so two channels slicing one arena, two geometries reading one buffer, or a buffer read again at
+     *   the same revision all alias ONE `VkBuffer`. A shape edit therefore uploads exactly the buffers whose identity
+     *   moved, and it is returned to every caller that asks for the same bytes.
+     * - ONE OBSERVATION, MADE HERE: the revision is read BEFORE the bytes (`Buffer`'s publish rule), and this function
+     *   is the only writer of a `StreamEntry` (C1) - the bytes are immutable for the key's life.
+     * - AN EMPTY BUFFER NAMES NOTHING and answers null without creating an entry: whether "no bytes yet" is a hole (a
+     *   channel segment the host has not filled) or a refusal (an instance list with no transforms) is the READER's
+     *   decision, and it is the only one that can state it.
+     * - A REFUSED UPLOAD IS REMEMBERED (@c StreamEntry::failed) at the revision it failed at, so a broken upload costs
+     *   one allocation attempt, one copy and one report - not one per frame (`G11`, review 19 `Z13`). A new revision is
+     *   new bytes and therefore a new key: it retries.
+     *
+     * @param source The buffer whose bytes are read (its lease is captured when an entry is created).
+     * @return The shared upload, or null when there are no bytes or the bytes could not be uploaded.
+     */
+    template <typename T>
+    [[nodiscard]] std::shared_ptr<const StreamEntry> ensureStream(const vn::sptr<const vn::Buffer<T>>& source)
+    {
+        if (source == nullptr) {
+            return nullptr;
+        }
+        const StreamKey                  key   = streamKeyOf(source.get()); // the revision BEFORE the bytes (see Buffer)
+        const std::span<const std::byte> bytes = source->bytes();
+        if (bytes.empty()) {
+            return nullptr;
+        }
+        const auto found = streams.find(key);
+        if (found != streams.end()) {
+            if (found->second == nullptr || found->second->sourceIsStale()) {
+                // A STALE ROW: the buffer it named ended (or moved past its revision), and another object may now be
+                // allocated at the same address - so the bytes leave, and every binding naming them becomes a hole,
+                // before this key is filed again (see StreamEntry and withdrawStream).
+                (void)withdrawStream(found);
+            }
+            else {
+                return found->second->failed ? nullptr : found->second;
+            }
+        }
+        // THE ENTRY IS PUBLISHED EVEN WHEN THE UPLOAD FAILS: remembering the refusal is what makes the next frame pay
+        // nothing, and `failed` is what keeps it from being handed to a reader.
+        auto entry            = std::make_shared<StreamEntry>();
+        entry->source         = vn::wptr<const vn::Buffer<T>>(source);
+        entry->source_address = source.get();
+        entry->revision       = key.revision;
+        if (!upload(bytes, StreamUsage<T>::value, entry->buffer, entry->memory)) {
+            entry->failed = true;
+            streams.emplace(key, std::move(entry));
+            return nullptr;
+        }
+        entry->bytes = static_cast<std::uint64_t>(bytes.size());
+        ++stream_builds_;
+        stream_bytes_ += entry->bytes;
+        const std::shared_ptr<StreamEntry> published = std::move(entry);
+        streams.emplace(key, published);
+        return published;
+    }
+
+    /**
+     * @brief Ends ONE uploaded stream: the table's entry leaves now, its VkBuffer follows when the device says it may.
+     *
+     * @details
+     * - EVERY TRIGGER, ONE BODY: a host's announcement (`releaseStreams`), a stale lookup (`ensureStream`) and the
+     *   staleness sweep (`sweepUnheldStreams`) all say "this entry is not ours to keep", so all run this - a second
+     *   withdrawal body would be a second answer to when an entry ends.
+     * - EVERY BINDING TO IT BECOMES A HOLE FIRST: a geometry still naming `doomed` would keep the parked VkBuffer alive
+     *   forever (the park waits on every share), and a geometry nobody draws again would never re-resolve it. The
+     *   binding is replaced copy-on-write (see `clearBindings`), because another frame may still be recording from the
+     *   entry it resolved.
+     * - THE PARK STILL NAMES THE ENTRY. A frame that resolved a geometry binds this `StreamEntry` through it, and a
+     *   submitted command buffer may still read the VkBuffer; the parked act's own share is what the park's
+     *   `use_count` probe counts, so the entry has to travel with it.
+     *
+     * @param entry The table iterator for the entry this withdraws (erased by this call).
+     * @return true when a live stream was withdrawn; false when the entry held no uploaded buffer.
+     */
+    bool withdrawStream(StreamTable::iterator entry)
+    {
+        const std::shared_ptr<StreamEntry> doomed = std::move(entry->second);
+        streams.erase(entry);
+        if (doomed == nullptr) {
+            return false;
+        }
+        clearBindings([&doomed](const std::shared_ptr<const StreamEntry>& named) { return named == doomed; });
+        if (doomed->buffer == VK_NULL_HANDLE) {
+            return false;
+        }
+        ++stream_releases_;
+        const std::weak_ptr<const void> named = doomed;
+        releaseLater(named, [target = this, entry = std::move(doomed)]() { target->destroyBuffer(entry->buffer, entry->memory); });
+        return true;
+    }
+
+    /**
+     * @brief Re-points at a hole every binding whose upload @p stale accepts, by PUBLISHING a replacement entry.
+     *
+     * @details
+     * - COPY-ON-WRITE, NEVER IN PLACE (see `GeometryEntry`): a frame of another driver records from the entry it resolved
+     *   at its head, so a binding changes only by publishing a new entry and letting the old one live until every frame
+     *   that named it has ended.
+     * - ONE BODY FOR BOTH CALLERS (`G6`): a host's announcement clears the bindings of ONE buffer (`dropUploads`), and
+     *   the frame-end sweep clears the bindings of an upload whose bytes can no longer be asked for
+     *   (`sweepUnheldStreams`). Both say "this upload is nobody's to read any more", so both run this.
+     * - A CLEARED BINDING IS A HOLE, and `bindingsCurrent` is false for it, so the next frame that needs the bytes
+     *   resolves - and uploads - them again (see `republish`).
+     *
+     * @param stale Answers whether one binding's upload is one of those leaving.
+     */
+    template <typename Stale>
+    void clearBindings(Stale&& stale)
+    {
+        for (auto& [description, entry] : geometries) {
+            (void)description;
+            const auto names = [&stale](const auto& binding) { return binding.upload != nullptr && stale(binding.upload); };
+            const bool binds =
+                std::any_of(entry->streams.begin(), entry->streams.end(), names) || std::any_of(entry->indices.begin(), entry->indices.end(), names);
+            if (!binds) {
+                continue;
+            }
+            auto replacement = std::make_shared<GeometryEntry>(*entry);
+            for (ChannelBinding& binding : replacement->streams) {
+                if (names(binding)) {
+                    binding = ChannelBinding{}; // a hole: the next frame that needs it uploads once (see fillStreams)
+                }
+            }
+            for (IndexBinding& binding : replacement->indices) {
+                if (names(binding)) {
+                    binding = IndexBinding{}; // the same hole, on the index side
+                }
+            }
+            entry = std::move(replacement);
+        }
+    }
+
+    /**
+     * @brief Ends every uploaded stream whose bytes cannot be asked for any more, and clears the bindings that name it.
+     *
+     * @details
+     * - ONE QUESTION, ASKED OF THE BYTES (`G1`): `StreamEntry::sourceIsStale` - the buffer ended, or it moved past this
+     *   entry's revision. A binding that still names such an entry can only read the PREVIOUS revision, and every lookup
+     *   refuses it too (`bindingsCurrent` re-resolves it on the next draw), so it is not a reader of these bytes: the
+     *   sweep clears it copy-on-write and ends the entry in the SAME frame end. That is what makes a host that edits a
+     *   buffer and never draws the geometry again leave no VkBuffer behind.
+     * - A REFCOUNT IS NOT A LIVENESS ANSWER (review 43 `F1`): the entry holds a LEASE of the buffer (`StreamEntry`), not
+     *   a share, so the host dropping its own bytes is visible here. What the entry's share count still answers is "does
+     *   a FRAME name this entry" - and withdrawing parks the VkBuffer behind exactly that share (`withdrawStream`), so
+     *   the frame that resolved these bytes keeps them until its watermark passes.
+     * - WHY THE CACHE MUST ASK AT ALL: without this sweep an entry would keep a VkBuffer for the session's life once
+     *   the host was done with the bytes. The announcement (`releaseContent(Buffer)`, `releaseContent(Geometry)`)
+     *   ends an entry at once and remains how a host that KEEPS the buffer says "not resident"; this is the arm for
+     *   the host that dropped it or moved it on - the shape of a host that rebuilds one every frame, and has no verb to
+     *   announce.
+     * - WHERE: a frame's end, once, AFTER the geometry sweep (`ContentCaches::endFrame`): withdrawing a geometry entry
+     *   drops its bindings, which is what lets an upload whose only reader left be collected in the same frame end.
+     * - WHAT IT DOES NOT COVER: this backend's OTHER tables, each of which has its own sweep for its own key (a
+     *   geometry entry holds its shape, a program entry its revision, an image entry its texture).
+     */
+    void sweepUnheldStreams()
+    {
+        for (auto entry = streams.begin(); entry != streams.end();) {
+            auto next = entry;
+            ++next;
+            const std::shared_ptr<StreamEntry>& upload = entry->second;
+            if (upload != nullptr && upload->sourceIsStale()) {
+                // WITHDRAWING CLEARS EVERY READER FIRST (`withdrawStream`): a binding that names these bytes would
+                // otherwise keep the entry alive forever - the park waits on every share, and a geometry that is
+                // never drawn again would never re-resolve it.
+                (void)withdrawStream(entry);
+            }
+            entry = next;
+        }
+    }
+
+    /**
+     * @brief Drops every upload of @p buffer: the entries leave now and every reader is re-pointed at a hole.
+     *
+     * @details
+     * - THE READERS FIRST, THE TABLE SECOND - AND THAT ORDER IS THE LIFETIME RULE (see `GeometryEntry`): a frame of
+     *   another driver records from the entry it resolved at its head, so an entry that binds these bytes is REPLACED -
+     *   the old object keeps the uploads it named alive through that frame - and only then may the table forget them.
+     * - EVERY REVISION GOES: an announcement names the OBJECT, not one version of it, so a refused or superseded
+     *   entry for the same buffer leaves too (which is also what lets the next frame try the bytes again).
+     * - THE CALLER OWNS THE LOCK and decides what else the announcement means; both `releaseContent(Buffer)` and
+     *   `releaseContent(Geometry)` reach this, because in both cases the host named BYTES.
+     *
+     * @param buffer The buffer's identity (see `StreamKey`).
+     * @return Uploaded streams dropped (0 when no upload read it - already released).
+     */
+    std::size_t dropUploads(const void* buffer)
+    {
+        clearBindings([buffer](const std::shared_ptr<const StreamEntry>& upload) { return upload->sourceAddress() == buffer; });
+        std::size_t dropped = 0;
+        for (auto it = streams.begin(); it != streams.end();) {
+            auto next = it;
+            ++next;
+            if (it->second != nullptr && it->second->sourceAddress() == buffer && withdrawStream(it)) {
+                ++dropped;
+            }
+            it = next;
+        }
+        return dropped;
+    }
+
+    /**
+     * @brief Resolves an INSTANCE stream: the per-instance model matrices a command reads at locations 12-15.
+     *
+     * @details
+     * - IT IS ONE MORE READER OF UPLOADED BYTES (`StreamEntry`), not a second mechanism (`G1` / `G6`): its key is
+     *   already `(buffer, revision)`, its bytes are already the WHOLE buffer, and `first_instance` / `instance_count`
+     *   are DRAW arguments - so one upload serves every draw that reads the buffer. The table it used to have stated the
+     *   same rule a second time, and `T74` is the report that the other two readers needed exactly that rule.
+     * - AN EMPTY TRANSFORM LIST IS A REFUSAL, NOT A HOLE: a command that says "draw instanced" and carries no matrix
+     *   cannot be drawn, while an empty CHANNEL is a segment the host has not filled yet (see `fillStreams`).
+     * - A REFUSED UPLOAD IS REMEMBERED BY `ensureStream` at the revision it failed at (`G11`, review 19 `Z13`), so a
+     *   broken stream costs one allocation attempt and one report per revision rather than one per frame.
+     *
+     * @param transforms The instance segment the command reads (its buffer is not null: only an instanced command
+     *                   reaches this, see `ContentPlanner::planCommand`).
+     * @param why        Receives the reason when the bytes could not be uploaded.
+     * @return The shared upload, or null when it could not be built.
+     */
+    [[nodiscard]] std::shared_ptr<const StreamEntry> resolveInstanceStream(const vn::BufferSlice<float>& transforms, vn::String& why)
+    {
+        if (transforms.values == nullptr || transforms.values->empty()) {
+            why = vn::String(u8"vk: an instance stream carries no transforms");
+            return nullptr;
+        }
+        const std::shared_ptr<const StreamEntry> upload = ensureStream(transforms.values);
+        if (upload == nullptr) {
+            why = vn::String(u8"vk: an instance stream could not be uploaded");
+        }
+        return upload;
+    }
+
+    /**
+     * @brief Withdraws ONE geometry entry: the table's share leaves now, and the uploads it named are the stream
+     *        sweep's business.
+     *
+     * @details
+     * - TWO TRIGGERS, ONE BODY: the host's announcement (`ContentGeometry::releaseGeometry`) and the frame-end sweep
+     *   that ends an entry whose SHAPE nobody but this cache names (`sweepUnheldGeometries`) - the division
+     *   `withdrawStream` states for the same reason, because a second withdrawal body would be a second answer to when
+     *   an entry ends.
+     * - THE CLAIM IS FORGOTTEN FIRST, so after the withdrawal the table agrees with this cache (F4): a claim still in
+     *   flight over the key becomes STALE and cannot resurrect what nobody names any more (see
+     *   `ResidencyClaims::forget`), and the next frame finds `Absent` instead of a key this map does not hold.
+     * - NOTHING IS PARKED, BECAUSE THIS ENTRY OWNS NO VULKAN OBJECT (`GeometryEntry`): it holds shares of uploads that
+     *   live in their own table, so a frame that resolved it keeps exactly what it resolved, and the bytes leave only
+     *   when the stream sweep finds them unheld - which can be this same frame end.
+     *
+     * @param entry The table iterator for the entry this withdraws (erased by this call).
+     */
+    void withdrawGeometry(GeometryTable::iterator entry)
+    {
+        (void)residence.forget(entry->first);
+        geometries.erase(entry);
+    }
+
+    /**
+     * @brief Ends every geometry entry whose SHAPE this cache is the last holder of.
+     *
+     * @details
+     * - WHAT SAYS "NOBODY CAN ASK FOR THESE BYTES AGAIN": the description's own lease. A geometry holds the value for
+     *   the revision it is ON (`Geometry::description()` caches exactly one), a frame that is still recording holds
+     *   whatever its commands were built with, and a collection memo or a host-held command list holds whatever it may
+     *   draw again - so when the value ends, nothing can ever name its key again. The row does NOT hold the value (see
+     *   `GeometryEntry`), which is what makes the end observable at all.
+     * - WHY THE TABLE HAS TO ASK. A SHAPE REVISION IS A NEW IDENTITY (`Geometry::bumpRevision` -> a new description),
+     *   and `releaseContent(Geometry)` can only name the CURRENT one - the superseded description is unreachable from
+     *   the host, so without this sweep every regeneration keeps one entry's streams for the session's life. The in-tree
+     *   host that does this is `FpsOverlay::writePattern` (a fresh positions buffer plus `bumpRevision()` per published
+     *   rate).
+     * - WHAT IT DOES NOT COVER: culling or hiding. Those do not move the revision, so the geometry still holds its
+     *   description and the entry stays - which is F27 / F28's promise (becoming visible again retransmits nothing).
+     * - WHERE: a frame's end, once, BEFORE the stream sweep (`ContentCaches::endFrame`): dropping this entry drops its
+     *   bindings, which is what lets an upload whose only reader left be collected in the same frame end. The cost is
+     *   O(#resident entries) - one lease read per entry, never a walk over content rows (the criterion `I4` states).
+     *
+     * @return How many entries were withdrawn.
+     */
+    std::uint32_t sweepUnheldGeometries()
+    {
+        std::uint32_t withdrawn = 0;
+        for (auto entry = geometries.begin(); entry != geometries.end();) {
+            auto next = entry;
+            ++next;
+            // THE LEASE IS THE WHOLE PROBE (see the note above): every table row is built by `make_shared`, so the
+            // cache's share is never null.
+            if (entry->second->source.expired()) {
+                withdrawGeometry(entry);
+                ++withdrawn;
+            }
+            entry = next;
+        }
+        return withdrawn;
+    }
+
+    /**
+     * @brief Gets (or uploads) one geometry revision's streams, ASKING THE RESIDENCE TABLE WHO MAY BUILD IT (F4).
+     *
+     * @details
+     * - THREE ANSWERS, THREE FILLS (see `ResidencyClaims::admit`). `Use` returns the resident entry. `Build` fills the
+     *   cache's entry and keeps the claim for the frame to publish. `Copy` fills a DETACHED entry the caller's frame
+     *   owns and throws away - another driver is building this key, and waiting is the one shape in which two drivers
+     *   can deadlock each other (`P2`).
+     * - A REPEAT CALL PAYS NOTHING when every stream is resident, and repairs the HOLES a host release left: a
+     *   release drops the buffer of the streams it named while the entry - and its other streams - stay, so the
+     *   next frame uploads exactly what left (`RenderDevice::releaseContent(Buffer)`).
+     * - A REFUSED BUILD IS REMEMBERED: an entry that could not be uploaded answers null from then on, so a broken
+     *   geometry is reported once instead of failing the same way every frame. Its claim is NOT published - `Resident`
+     *   has to mean "usable" - so the key returns to `Absent` and the next frame may claim it again (it then finds the
+     *   remembered refusal and answers null without uploading).
+     * - THE FRAME ASKS ONCE per description: `builds` answers every later command of the same frame, so a frame with
+     *   a thousand draws of one geometry costs one admission, not a thousand.
+     *
+     * @param description The geometry's shape as a value (the entry only NAMES it: see `GeometryEntry`).
+     * @param builds      This frame's admissions (see `FrameBuilds`).
+     * @param why         Receives the first failure's reason.
+     * @return The entry this frame names (the cache's, or this frame's temporary copy), or null when a stream could not
+     *         be uploaded.
+     */
+    [[nodiscard]] GeometryEntry* ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description, FrameBuilds& builds, vn::String& why)
+    {
+        // ONE IDENTITY FOR THE WHOLE CALL (`ref()`): the frame's memo, the residence table and this cache's table are
+        // asked the same key, so no two of them can disagree about which value is being resolved (`G1`).
+        const vn::graphics::ContentRef ref = description->ref();
+        if (GeometryEntry* const known = builds.entryOf(ref)) {
+            return known;
+        }
+
+        ResidencyClaims::Decision decision = residence.admit(ref, builds.session());
+        if (decision.kind == ResidencyClaims::Decision::Kind::Use) {
+            const auto found = geometries.find(ref);
+            if (found != geometries.end() && !found->second->failed) {
+                // THE KEY IS THE IDENTITY (`C8`), so a hit needs no identity comparison: the row found under this ref is
+                // this value's row, whatever address the value that built it lived at. The lease is re-stated for the
+                // live value, so the frame-end sweep does not end a row this frame just used when a host re-described
+                // one identity (a revision set back).
+                found->second->source = description;
+                // A RESIDENT ENTRY IS DRAWN AS IT STANDS, unless it is not this description's row: a binding that
+                // stopped naming the upload of the bytes it reads (a byte edit, an announced release, a segment that
+                // filled), or a SHAPE the row was not built for. One comparison per binding, nothing allocated, so a
+                // steady frame pays nothing here (see `bindingsCurrent`).
+                if (!bindingsCurrent(*found->second, description) && republish(found->second, description, why) == nullptr) {
+                    return nullptr;
+                }
+                builds.noteUsed(ref, *found->second);
+                builds.borrow(found->second);
+                return found->second.get();
+            }
+            // THE TABLE AND THE TABLES DISAGREE: a key the table called usable that this cache does not hold cannot be
+            // used, and refusing the draw would charge the host for a bookkeeping slip. The cache is the truth, so
+            // the key is forgotten and asked again - one turn, which answers Build and builds it.
+            (void)residence.forget(ref);
+            return ensureGeometry(description, builds, why);
+        }
+
+        if (decision.kind == ResidencyClaims::Decision::Kind::Build) {
+            auto found = geometries.find(ref);
+            if (found != geometries.end() && found->second->failed) {
+                // THE REFUSAL WAS REPORTED WHEN IT HAPPENED: the claim is left to `decision`, whose destructor returns
+                // the key to Absent, so the answer is "broken" without pretending the key is resident.
+                return nullptr;
+            }
+            // THE ENTRY IS A SHARED OBJECT FROM THE MOMENT IT IS PUBLISHABLE (see borrow): a frame that resolves it
+            // keeps it alive while a host may already be releasing it. The empty placeholder is filed for this key
+            // BEFORE the fill so `republish` can replace it; the replacement is the one that carries the shape.
+            if (found == geometries.end()) {
+                found = geometries.emplace(ref, std::make_shared<GeometryEntry>()).first;
+            }
+            std::shared_ptr<GeometryEntry>& slot = found->second;
+            // THE FILL IS THE CLAIM'S. A failure here leaves `decision` owning the ticket, so the key returns to
+            // Absent at once - the next frame may try again instead of finding it Uploading forever (`P1`, `R4`).
+            if (republish(slot, description, why) == nullptr) {
+                return nullptr;
+            }
+            builds.noteUsed(ref, *slot);
+            builds.borrow(slot);
+            builds.noteClaim(std::move(decision.claim));
+            return slot.get();
+        }
+
+        // COPY: another driver is building this key, so this frame gets its own bindings and keeps none of them (see
+        // the class note and `FrameBuilds`). The copy is NOT inserted into the tables: a second entry under one key
+        // would be a second thing every later frame could find. ITS UPLOADS ARE THE TABLE'S, though (see `ensureStream`),
+        // so a copy that fills a missing upload hands every later reader the same bytes.
+        GeometryEntry copy = shapedFor(description);
+        if (!fillStreams(copy, description, why)) {
+            return nullptr; // the copy dies with this call: no table row remembers a frame-owned refusal
+        }
+        return builds.noteCopy(ref, std::move(copy));
+    }
+
+    /**
+     * @brief Whether @p entry answers for @p description as it stands: false means the row must be re-resolved.
+     *
+     * @details
+     * - ONE QUESTION, ASKED OF THE KEY AND THE LEASE: every binding must name a LIVE upload of the bytes the description
+     *   reads now - `(source, revision)`, the identity of one uploaded copy (`StreamKey`) - and the entry's lease must
+     *   still name the buffer (a recycled address with the same revision number is a different object, see
+     *   `StreamEntry::sourceIsStale`). A byte edit, an announced release (the binding was left a hole) and a hole whose
+     *   buffer has moved on are all "not current", and nothing else is.
+     * - IT DOES NOT COMPARE THE DECLARATION OR THE SHAPE, on purpose. A ref names ONE value: a host that reports an old
+     *   revision again (`Geometry::setRevision`, the hazard the SDK warns about and cannot detect) describes that
+     *   identity with another value, and every table in this backend then answers with the row the ref first named.
+     *   Comparing the declaration here was tried and rejected (`vk-backend.md` 2.5, `D16`): it cannot cover the VALUE
+     *   half (a program's text and a buffer's contents are compared nowhere), so it would answer one contract two ways,
+     *   at one live read per binding per frame. The obligation is the SDK's to make impossible, not a table's to guess.
+     * - THE BOUNDS ARE THE ONE THING IT CHECKS ITSELF: a description with more channel slots than the row holds cannot
+     *   be indexed by it, so the answer is "resolve", never an out-of-range read.
+     *
+     * @param entry       The candidate entry.
+     * @param description The shape the frame names.
+     * @return true when every binding names the bytes this description reads right now.
+     */
+    static bool bindingsCurrent(const GeometryEntry& entry, const vn::sptr<const vn::graphics::GeometryDescription>& description) noexcept
+    {
+        std::size_t slot = 0;
+        for (const vn::graphics::GeometryChannel& channel : description->channels()) {
+            if (channel.channel.empty()) {
+                continue; // an empty channel has no slot (see shapedFor) and feeds nothing
+            }
+            if (slot >= entry.streams.size()) {
+                return false; // this description cannot be indexed by the row (see the note)
+            }
+            const ChannelBinding& binding = entry.streams[slot++];
+            if (binding.upload == nullptr || binding.upload->sourceIsStale() || binding.upload->key() != streamKeyOf(channel.channel.values.get())) {
+                return false;
+            }
+        }
+        const std::span<const vn::graphics::Primitive> primitives = description->primitives();
+        if (slot != entry.streams.size() || primitives.size() != entry.indices.size()) {
+            return false; // the same bounds, counted on the other side
+        }
+        for (std::size_t index = 0; index < primitives.size(); ++index) {
+            const vn::BufferSlice<std::uint32_t>& slice   = primitives[index].indices;
+            const IndexBinding&                   binding = entry.indices[index];
+            if (slice.empty()) {
+                if (binding.upload != nullptr) {
+                    return false; // the primitive stopped naming indices: its binding is a hole now
+                }
+                continue;
+            }
+            if (binding.upload == nullptr || binding.upload->sourceIsStale() || binding.upload->key() != streamKeyOf(slice.values.get())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * @brief Re-resolves @p slot for @p description by PUBLISHING a replacement (see `GeometryEntry`).
+     *
+     * @details
+     * - THE REPLACEMENT IS SHAPED FROM THE DESCRIPTION, never copied from the row it replaces (`G1`): the row's shape
+     *   is the description's, and inheriting the old one is exactly what `bindingsCurrent` said is not current. It also
+     *   re-states the lease for the LIVE value, so the frame-end sweep does not end a row this frame just used because
+     *   the value that first built it ended.
+     * - THE OLD ENTRY IS NOT MUTATED, IT IS DROPPED. A frame of another driver records from the entry it resolved at
+     *   its head (`FrameBuilds::borrow`), so replacing a binding in place would take away the share that keeps an
+     *   upload alive under a command buffer that already names it. Publishing a new object leaves the old one - and
+     *   every share it holds - to exactly the frames that borrowed it.
+     * - NOTHING IS PARKED HERE, because a geometry entry owns no Vulkan object (see `withdrawGeometry`).
+     *
+     * @param slot        The table's share of the entry (replaced).
+     * @param description The geometry's shape.
+     * @param why         Receives the first failure's reason.
+     * @return The entry this frame may use, or null when a stream could not be resolved (the slot is then a shaped,
+     *         failed entry so the refusal is remembered rather than paid again).
+     */
+    GeometryEntry* republish(std::shared_ptr<GeometryEntry>& slot, const vn::sptr<const vn::graphics::GeometryDescription>& description, vn::String& why)
+    {
+        auto replacement = std::make_shared<GeometryEntry>(shapedFor(description));
+        if (!fillStreams(*replacement, description, why)) {
+            return failGeometry(slot, description);
+        }
+        slot = std::move(replacement);
+        return slot.get();
+    }
+
+    /**
+     * @brief Builds one entry's SLOT SHAPE: a stream per non-empty channel (binding order) and a slot per primitive.
+     *
+     * @param description The geometry's shape.
+     * @return The entry with every stream still missing (a null buffer) and its source leased.
+     */
+    static GeometryEntry shapedFor(const vn::sptr<const vn::graphics::GeometryDescription>& description)
+    {
+        GeometryEntry fresh;
+        fresh.source = description;
+        // One slot per NON-EMPTY channel, in channel order: that is the vertex-input binding order the pipeline
+        // states, so a hole and its binding stay aligned.
+        for (const vn::graphics::GeometryChannel& channel : description->channels()) {
+            if (!channel.channel.empty()) {
+                fresh.streams.emplace_back();
+            }
+        }
+        fresh.indices.resize(description->primitives().size());
+        return fresh;
+    }
+
+    /**
+     * @brief Resolves every binding of @p entry against the cache's uploads, building the ones whose bytes are absent.
+     *
+     * @details
+     * - WHAT IS UPLOADED IS THE WHOLE BUFFER, once per `(source, revision)` (see `ensureStream`): two channels that slice
+     *   one arena, and two geometries that read one buffer, share the copy. The SLICE is the reader's, so it lives on the
+     *   binding (`ChannelBinding::offset`, `IndexBinding::first_index`).
+     * - ONE OBSERVATION OF EACH SLICE: the length and the first element are read from the buffer the writer announced
+     *   (`BufferSlice::resolvedLength`), never re-read after the copy - which is what keeps a concurrent append from
+     *   moving the count between the read and the upload (`G10`).
+     * - A CHANNEL WITH NO SCALARS IS A HOLE, not a failure: the segment covers nothing yet and a later revision fills it.
+     *   A binding whose bytes CANNOT be uploaded is a failure, and `failGeometry` settles it.
+     * - THE DRAW COUNT IS THE SMALLEST BINDING'S: a vertex index in range for one attribute and out of range for another
+     *   is undefined behaviour, so the count names what every channel really holds.
+     * - THE ENTRY IS ALREADY SHAPED FOR THIS DESCRIPTION, and that is a PRECONDITION, not something this function
+     *   repairs: it fills slot N from channel N, so a row shaped for another shape is a caller's bug (`G4`). Every
+     *   caller builds the row with `shapedFor` first - one shape source, and no second place that could disagree.
+     *
+     * @param entry       The entry to fill (its slot shape must already match @p description: see `shapedFor`).
+     * @param description The geometry's shape.
+     * @param why         Receives the first failure's reason.
+     * @return true when every named binding is resolved.
+     */
+    [[nodiscard]] bool fillStreams(GeometryEntry& entry, const vn::sptr<const vn::graphics::GeometryDescription>& description, vn::String& why)
+    {
+        std::size_t   slot     = 0;
+        std::uint32_t smallest = std::numeric_limits<std::uint32_t>::max();
+        for (const vn::graphics::GeometryChannel& channel : description->channels()) {
+            if (channel.channel.empty()) {
+                continue; // an empty channel has no slot (see shapedFor) and feeds nothing
+            }
+            ChannelBinding&                       binding = entry.streams[slot++];
+            const vn::graphics::AttributeChannel& source  = channel.channel;
+            if (vertexFormatOf(source.components) == VK_FORMAT_UNDEFINED) {
+                why = vn::String(u8"vk: an attribute channel states a component count Vulkan has no format for");
+                return false;
+            }
+            const std::size_t length  = source.values != nullptr ? source.values->size() : 0U;
+            const std::size_t scalars = vn::BufferSlice<float>::resolvedLength(length, source.offset, source.scalarCount);
+            if (scalars == 0U) {
+                binding = ChannelBinding{}; // a hole: the segment covers nothing yet
+                continue;
+            }
+            const std::shared_ptr<const StreamEntry> upload = ensureStream(source.values);
+            if (upload == nullptr) {
+                why = vn::String(u8"vk: a vertex channel's buffer could not be uploaded");
+                return false;
+            }
+            binding = ChannelBinding{
+                .upload       = upload,
+                .offset       = static_cast<std::uint64_t>(std::min(source.offset, length)) * sizeof(float),
+                .vertex_count = static_cast<std::uint32_t>(std::min<std::size_t>(scalars / source.components, std::numeric_limits<std::uint32_t>::max())),
+            };
+            smallest = std::min(smallest, binding.vertex_count);
+        }
+        entry.vertex_count = smallest == std::numeric_limits<std::uint32_t>::max() ? 0U : smallest;
+
+        const std::span<const vn::graphics::Primitive> primitives = description->primitives();
+        for (std::size_t index = 0; index < primitives.size(); ++index) {
+            IndexBinding&                         binding = entry.indices[index];
+            const vn::BufferSlice<std::uint32_t>& slice   = primitives[index].indices;
+            if (slice.empty()) {
+                binding = IndexBinding{}; // a hole: the segment covers nothing yet
+                continue;
+            }
+            const std::shared_ptr<const StreamEntry> upload = ensureStream(slice.values);
+            if (upload == nullptr) {
+                why = vn::String(u8"vk: an index stream could not be uploaded");
+                return false;
+            }
+            binding = IndexBinding{
+                .upload      = upload,
+                .first_index = static_cast<std::uint32_t>(std::min<std::size_t>(slice.begin(), std::numeric_limits<std::uint32_t>::max())),
+                .count       = static_cast<std::uint32_t>(std::min<std::size_t>(slice.size(), std::numeric_limits<std::uint32_t>::max())),
+            };
+        }
+        return true;
+    }
+
+    /**
+     * @brief Marks one geometry entry refused: the cache keeps a broken SHAPED entry, so the refusal is not paid again.
+     *
+     * @details
+     * - THE ENTRY IS REPLACED, NOT MUTATED. `bindingsCurrent` is false for a failed entry (every binding is a hole), so
+     *   a replacement is what makes the next frame stop re-resolving it; and a frame that borrowed the old entry keeps
+     *   exactly what it resolved (see `GeometryEntry`).
+     * - NO OBJECT IS RELEASED HERE: the uploads the entry named are the stream table's, and they stay resident - a
+     *   build that failed on ONE channel must not throw away the bytes another geometry is already drawing with.
+     * - THE REASON STAYS THE CALLER'S, which is why it is not a parameter (`G4` / `G11`): a by-value copy would be
+     *   MOVED OUT of the caller and never read, so the refusal would reach the host with an empty sentence - the exact
+     *   silence a diagnostic exists to break.
+     *
+     * @param slot        The table's slot (replaced by a shaped, failed entry).
+     * @param description The geometry's shape (what the replacement is shaped for).
+     * @return Always null, so a caller can write `return failGeometry(...)` with its `why` still populated.
+     */
+    GeometryEntry* failGeometry(std::shared_ptr<GeometryEntry>& slot, const vn::sptr<const vn::graphics::GeometryDescription>& description)
+    {
+        auto broken    = std::make_shared<GeometryEntry>(shapedFor(description));
+        broken->failed = true;
+        slot           = std::move(broken);
+        return nullptr;
+    }
+
+    /** @brief Forgets every geometry entry (the uploads it named are `destroyStreams`'). */
+    void destroyGeometries() noexcept
+    {
+        geometries.clear();
+    }
+
+    /** @brief Destroys every uploaded stream buffer (a teardown is not a release: it moves no counter). */
+    void destroyStreams() noexcept
+    {
+        for (auto& [key, entry] : streams) {
+            (void)key;
+            if (entry != nullptr) {
+                destroyBuffer(entry->buffer, entry->memory);
+            }
+        }
+        streams.clear();
+    }
+
+    /**
+     * @brief The uploaded-bytes numbers, computed WITH the lock held (the caller owns it).
+     *
+     * @return The numbers (see Progress).
+     */
+    Progress progressLocked() const noexcept
+    {
+        Progress out;
+        out.stream_builds   = stream_builds_;
+        out.stream_bytes    = stream_bytes_;
+        out.stream_releases = stream_releases_;
+        // LIVE, FROM THE TABLE: ONE ROW PER UPLOADED BUFFER, so two geometries (or two channels) that share an arena
+        // count once - which is the number the residency question is actually about, and the number a release of one
+        // `Buffer` moves.
+        for (const auto& [key, entry] : streams) {
+            (void)key;
+            if (entry != nullptr && entry->buffer != VK_NULL_HANDLE) {
+                ++out.streams_live;
+                out.stream_bytes_live += entry->bytes;
+            }
+        }
+        // The uploads are streams too: a command that read one paid for its bytes and fills a row of the same ledger
+        // (see ResidencyKind::Geometry), so a host release that drops one is visible there like any other.
+        return out;
+    }
+
+    /**
+     * @brief Destroys every Vulkan object and blanks the books (the body of the public destroy, called with the lock).
+     *
+     * @details
+     * - ONE IMPLEMENTATION, TWO CALLERS: `create` needs the same teardown at its start and on every failed step, and it
+     *   already holds the lock - calling the public verb there would deadlock a non-recursive mutex.
+     */
+    void destroyAll() noexcept
+    {
+        // A TEARDOWN DESTROYS, IT DOES NOT PARK: the device has idled its queue before calling this, so nothing can
+        // still name what is about to go - and a park here would outlive the queue that would have run it.
+        park = {};
+        // THE RESIDENCE TABLE GOES WITH THE ENTRIES: nothing is resident after a teardown, and a claim that outlives
+        // one (a frame destroyed with the device) becomes stale rather than resurrecting what the device let go.
+        residence.clear();
+        if (device != VK_NULL_HANDLE && table != nullptr) {
+            destroyGeometries();
+            destroyStreams();
+        }
+        table            = nullptr;
+        device           = VK_NULL_HANDLE;
+        allocator        = nullptr;
+        stream_builds_   = 0;
+        stream_bytes_    = 0;
+        stream_releases_ = 0;
+    }
+};
+
+ContentGeometry::ContentGeometry()
+  : impl(std::make_unique<Impl>())
+{}
+
+ContentGeometry::~ContentGeometry()
+{
+    destroy();
+}
+
+bool ContentGeometry::create(const VolkDeviceTable& table, const VkDevice device, MemoryAllocator& allocator, const ContentLock::Lock& held)
+{
+    (void)held; // the type is the proof; an unheld lock cannot be built outside ContentLock (see `ContentLock`)
+    impl->destroyAll();
+    if (device == VK_NULL_HANDLE) {
+        return false;
+    }
+    impl->table     = &table;
+    impl->device    = device;
+    impl->allocator = &allocator;
+    return true;
+}
+
+void ContentGeometry::destroy() noexcept
+{
+    impl->destroyAll();
+}
+
+void ContentGeometry::setRetirement(ContentParkFn park, const ContentLock::Lock& held)
+{
+    (void)held;
+    impl->park = std::move(park);
+}
+
+ContentGeometry::GeometryEntry* ContentGeometry::ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description,
+                                                                FrameBuilds&                                             builds,
+                                                                vn::String&                                              why,
+                                                                const ContentLock::Lock&                                 held)
+{
+    (void)held;
+    return impl->ensureGeometry(description, builds, why);
+}
+
+std::shared_ptr<const ContentGeometry::StreamEntry>
+ContentGeometry::resolveInstanceStream(const vn::BufferSlice<float>& transforms, vn::String& why, const ContentLock::Lock& held)
+{
+    (void)held;
+    return impl->resolveInstanceStream(transforms, why);
+}
+
+std::size_t ContentGeometry::releaseGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description, const ContentLock::Lock& held)
+{
+    (void)held;
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr || description == nullptr) {
+        return 0;
+    }
+    // THE KEY IS THE VALUE'S OWN IDENTITY (`ref()`), read from the LIVE description the host named: the release answers
+    // for what the object left, not for what it moved on to (see `cachedDescription()`, `D8`).
+    const vn::graphics::ContentRef ref   = description->ref();
+    const auto                     found = impl->geometries.find(ref);
+    if (found == impl->geometries.end()) {
+        // THE KEY IS FORGOTTEN EVEN WHEN NOTHING WAS RESIDENT (F4): after an announcement the table must agree with the
+        // cache, or the next frame would find a key it may not claim. A claim still in flight over it becomes stale and
+        // cannot resurrect what the host let go (see ResidencyClaims::forget).
+        (void)impl->residence.forget(ref);
+        return 0; // nothing was resident: already released
+    }
+    // A GEOMETRY RELEASE NAMES BYTES TOO (see `dropUploads`): the shape's channels and primitives ARE the buffers this
+    // content reads, so the announcement takes those uploads away and every OTHER geometry that shares them is
+    // re-pointed at a hole - which is what lets the residency row drop now and the next frame upload exactly what left.
+    // A frame still recording keeps what it resolved (the replaced entries keep the shares).
+    for (const vn::graphics::GeometryChannel& channel : description->channels()) {
+        if (channel.channel.values != nullptr) {
+            (void)impl->dropUploads(channel.channel.values.get());
+        }
+    }
+    for (const vn::graphics::Primitive& primitive : description->primitives()) {
+        if (primitive.indices.values != nullptr) {
+            (void)impl->dropUploads(primitive.indices.values.get());
+        }
+        // A PRIMITIVE'S OWN INSTANCE SLICE IS ONE OF THE SHAPE'S BUFFERS (`Primitive::instance_transforms`; the engine
+        // copies it onto each draw, see DrawListBake). A slice a DRAW carries instead is a draw argument and stays -
+        // the division `vk-backend.md` 2.5 states for every upload, and the reason this loop names the shape and not
+        // the commands a frame happened to record.
+        if (primitive.instance_transforms.values != nullptr) {
+            (void)impl->dropUploads(primitive.instance_transforms.values.get());
+        }
+    }
+    // THE ENTRY LEAVES LAST, so nothing this call did is undone by its own withdrawal.
+    (void)impl->withdrawGeometry(found);
+    return 1;
+}
+
+std::size_t ContentGeometry::releaseStreams(const void* buffer, const ContentLock::Lock& held)
+{
+    (void)held;
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr || buffer == nullptr) {
+        return 0;
+    }
+    // THE HOST NAMED BYTES: every upload of this buffer leaves, and every geometry that binds one is re-pointed at a
+    // hole (see dropUploads). A frame still recording keeps what it resolved.
+    return impl->dropUploads(buffer);
+}
+
+std::uint32_t ContentGeometry::sweepUnheldGeometries(const ContentLock::Lock& held)
+{
+    (void)held;
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
+        return 0;
+    }
+    // GEOMETRIES BEFORE STREAMS, because withdrawing a geometry entry drops the bindings that keep its uploads alive:
+    // doing it in this order lets a stream whose only reader left be collected in THIS frame end (the report a host
+    // reads after the frame then says what it means).
+    const std::uint32_t withdrawn = impl->sweepUnheldGeometries();
+    impl->sweepUnheldStreams();
+    return withdrawn;
+}
+
+ContentGeometry::Progress ContentGeometry::progress(const ContentLock::Lock& held) const noexcept
+{
+    (void)held;
+    return impl->progressLocked();
+}
+
+ResidencyClaims& ContentGeometry::residence() noexcept
+{
+    return impl->residence;
+}
+
+const ResidencyClaims& ContentGeometry::residence() const noexcept
+{
+    return impl->residence;
+}
+
+VN_BACKEND_VK_NS_END

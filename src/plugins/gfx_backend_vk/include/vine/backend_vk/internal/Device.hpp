@@ -1,9 +1,13 @@
 #pragma once
 
+#include <vine/backend_vk/backend_vk_global.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 
-#include <vine/backend_vk/backend_vk_global.hpp>
 #include <vine/backend_vk/internal/Handles.hpp>
 #include <vine/backend_vk/internal/ImageLayout.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
@@ -15,6 +19,8 @@
 #include <vine/windowing/NativeWindowHandle.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
+
+class DeviceCore;
 
 /**
  * @brief The direct-Vulkan backend's device (milestone M0: lifecycle and honest capabilities).
@@ -381,7 +387,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @details
      * - THE SAME VALUE `executeFrame` takes, walked to the same identities: this device resolves each pass' target,
      *   each command's program and geometry and the pipeline its state selects (see `ContentDraw::prepare`), and it
-     *   records the pass' texture uploads and the 1x1 stand-in (see `ContentCaches::resolveTextures`), so a later frame of
+     *   records the pass' texture uploads and the 1x1 stand-in (see `ContentPlanner::resolveTextures`), so a later frame of
      *   the same declarations builds nothing (its upload/compile deltas are zero).
      * - WHAT IT DELIBERATELY DOES NOT DO. No swapchain image is acquired, no window is resized, no rendering instance
      *   is opened, nothing is drawn or presented, and `FrameProgress`'s `submitted` / `presented` do not move: those
@@ -673,6 +679,22 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     void refuseNextSubmit() noexcept;
 
     /**
+     * @brief Makes the NEXT initialize() answer false after the instance and its surfaces exist, so the no-device
+     *        teardown order is reachable from a test.
+     *
+     * @details
+     * - WHY A DOOR EXISTS, for the reason @ref refuseNextSubmit states: every real reason a session fails before its
+     *   device exists - no physical device, no suitable queue family, a refused `vkCreateDevice` - is a property of
+     *   the machine or driver that a test cannot produce, while the teardown that failure owes (a surface is a child
+     *   of the instance it was created on, and the instance's entry points die with it - see `shutdown()`) is a real
+     *   contract. This door stops the bring-up exactly between those two objects: after `createArea` made the
+     *   surfaces and after the debug-utils entry points were resolved, before any device was chosen.
+     * - It is consumed by the one initialize() call that reaches the door (a call answered true because a session is
+     *   already up returns before it) and is cleared when the door fires.
+     */
+    void refuseNextInitializeAfterInstance() noexcept;
+
+    /**
      * @brief LOWERS the number of distinct sampler states the device may hold, so the ceiling is reachable from a test.
      *
      * @details
@@ -688,44 +710,6 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     void limitSamplerCountForTest(std::uint32_t max_samplers) noexcept;
 
   private:
-    /**
-     * @brief Classifies a queue/acquire/present result: `VK_ERROR_DEVICE_LOST` ends the session and is reported once.
-     *
-     * @details
-     * - A LOST DEVICE IS NOT A FAILED OPERATION. Every other failed result leaves this session usable (a refused
-     *   submit is reported and the next frame tries again), while a lost device cannot answer another frame at all -
-     *   so the answer a host needs is a different one: `initialized()` stops answering true, frames are skipped
-     *   without touching the device, and the rebuild path is `shutdown()` + `initialize()` (`initialize()` also
-     *   performs it on its own when it finds a lost session).
-     * - Report ONCE per session: the sentence names the call that saw it, and a host polling frames after the loss
-     *   must not be flooded with the same fact.
-     *
-     * @param result The `VkResult` of the call (any value; only `VK_ERROR_DEVICE_LOST` is classified as a loss).
-     * @param what   The call's name, used in the sentence ("vkQueueSubmit", "vkQueuePresentKHR").
-     * @return true when @p result was `VK_ERROR_DEVICE_LOST` (the session is now marked over).
-     */
-    bool noteDeviceLost(VkResult result, const char* what);
-
-    /**
-     * @brief Turns one allocation's outcome into this backend's ONE answer for it (see MemoryRefusalReport).
-     *
-     * @details
-     * - THE ONE CLASSIFICATION POINT FOR MEMORY, the same way `noteDeviceLost` is the one for queue work. The pool
-     *   reports every allocation here (see `MemoryAllocator::setFailureSink`), which is what makes it impossible for an
-     *   allocation site to drop the reason: `allocate` has six callers and they only need "did it work".
-     * - WHAT EACH CLASS BECOMES: `DeviceLost` takes `noteDeviceLost` (so the session ends once, however many
-     *   allocations see it); `OutOfMemory` is a warning a host can act on by releasing content; `DriverRefused` is an
-     *   error naming the driver's own result; `NoType` says this device cannot host the resource; the two wiring
-     *   defects are reported as such rather than as memory pressure.
-     * - `Ok` RE-ARMS THE EPISODES: an allocation that worked says the pool can allocate again, which is where the
-     *   condition ends (the repository's `ReportOnce` rule).
-     * - The sentence carries the numbers a host can act on: what was asked, which memory type served it, and the
-     *   pool's reserved / used bytes at that moment.
-     *
-     * @param report The pool's account of one allocation (see MemoryRefusalReport).
-     */
-    void noteMemoryRefusal(const MemoryRefusalReport& report);
-
     /**
      * @brief Copies one image of a built target into @p staging, leaving the image in the layout it was found in.
      *
@@ -751,13 +735,10 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     copyImageToHost(ReadbackStaging& staging, VkImage image, VkImageAspectFlags aspect, ImageLayout current, VkExtent3D extent);
 
     /**
-     * @brief The frame driver this device owns (see the class note): it holds the command machinery and the gate.
+     * @brief The device's shared core (see DeviceCore): the Vulkan session, the memory pool, the caches, the tables,
+     *        the clock and the frame drivers the device owns.
      */
-    class FrameDriver;
-
-    struct Impl;
-
-    std::unique_ptr<Impl> impl;
+    std::unique_ptr<DeviceCore> impl;
 };
 
 VN_BACKEND_VK_NS_END

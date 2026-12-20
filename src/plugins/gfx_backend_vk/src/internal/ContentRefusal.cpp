@@ -8,7 +8,7 @@ const char8_t* contentRefusalCode(const ContentRefusalCause cause) noexcept
     // the compile-time half of "a refusal always names its cause" (D-22). The strings are the `vk.content.*`
     // family in scripts/diagnostic_codes.txt and are never reworded.
     //
-    // THE FOUR FULL-SCREEN CAUSES KEEP THEIR `screen` SPELLING: a code is identity a host matches, so the
+    // THE FULL-SCREEN CAUSES KEEP THEIR `screen` SPELLING: a code is identity a host matches, so the
     // enumerator (an internal name) says what the draw IS while the code keeps the spelling it shipped with
     // (BC-40, ../design/vk-backend.md).
     switch (cause) {
@@ -19,6 +19,7 @@ const char8_t* contentRefusalCode(const ContentRefusalCause cause) noexcept
     case ContentRefusalCause::FullscreenProgramRefused: return u8"vk.content.screen_program_refused";
     case ContentRefusalCause::FullscreenPipelineRefused: return u8"vk.content.screen_pipeline_refused";
     case ContentRefusalCause::FullscreenNoSource: return u8"vk.content.screen_no_source";
+    case ContentRefusalCause::FullscreenSourceTooWide: return u8"vk.content.screen_source_too_wide";
     case ContentRefusalCause::FullscreenImportSkipped: return u8"vk.content.screen_import_skipped";
     case ContentRefusalCause::GeometryRefused: return u8"vk.content.geometry_refused";
     case ContentRefusalCause::NoGeometry: return u8"vk.content.no_geometry";

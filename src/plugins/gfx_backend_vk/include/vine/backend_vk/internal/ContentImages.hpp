@@ -2,17 +2,19 @@
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 
+#include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 
 #include <volk.h>
 
+#include <vine/Ptr.hpp>
 #include <vine/String.hpp>
+#include <vine/backend_vk/internal/ContentLock.hpp>
+#include <vine/backend_vk/internal/ContentPark.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/graphics/Sampler.hpp>
 #include <vine/graphics/Texture.hpp>
-#include <vine/Ptr.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -47,16 +49,16 @@ struct RecordingTally;
  *   rule (`G4`), because a command the driver already holds cannot be taken back.
  *   What that forbids is the one destroy Vulkan cannot forgive: an object destroyed while a RECORDED command still
  *   names it. Every destroy this cache performs is either a prepare-phase refusal (no command names anything) or a
- *   release through the batch's books (@ref batchAbandoned / `ParkFn`).
+ *   release through the batch's books (@ref batchAbandoned / `ContentParkFn`).
  * - ONE STAGING BUFFER PER UPLOAD, NOT ONE PER LAYER: one allocation, one mapping and one `vkCmdCopyBufferToImage` for
  *   a cube map's six faces, and a refusal that costs one object instead of "the faces built so far".
  * - AN IMAGE BECOMES RESIDENT WHEN ITS COPY IS PROVEN, NOT WHEN ITS COPY IS RECORDED (`G6` / `G10`). The two kinds of
  *   content this backend fills from GPU work follow ONE rule: a geometry publishes on the frame's fence
- *   (`ContentCaches::FrameBuilds`), and a texture is PENDING in the batch that recorded it until that batch completes
+ *   (`FrameBuilds`), and a texture is PENDING in the batch that recorded it until that batch completes
  *   (@ref batchCompleted). Recording is not evidence - a frame whose submit failed would otherwise leave a resident
  *   entry whose image is still `UNDEFINED` and never re-uploaded (`T66`), and another driver's frame head would bind a
  *   view whose copy had not even been submitted. A competitor that wants the texture meanwhile copies it for itself,
- *   exactly as it does for a geometry (`ContentCaches::FrameBuilds`).
+ *   exactly as it does for a geometry (`FrameBuilds`).
  * - WHAT "ABSENT" MEANS. A slot whose texture is null, empty or incomplete is not uploaded; the caller binds
  *   @ref fallbackView (or @ref fallbackCubeView for a cube-sampled BaseColor slot) with @ref fallbackSampler and
  *   clears the material's slot bit, so the shader never reads a binding nobody wrote (the slot bits are the
@@ -69,31 +71,30 @@ struct RecordingTally;
 class VN_BACKEND_VK_API ContentImages final {
   public:
     /**
-     * @brief What the device does with an object that a frame may still name: park it, or destroy it now.
-     *
-     * @details
-     * - THE DEVICE DECIDES, THIS CACHE REPORTS (`G4`): whether an image may be destroyed is a question about the
-     *   device's completion watermark AND about who still names the entry, and the answer needs the clock and the park
-     *   queue - both of which belong to the device, not to a cache. The seam is a function so this header keeps naming
-     *   neither.
-     * - `named` IS THE SECOND WINDOW: a weak view of the entry the act is about to destroy. The park keeps the act
-     *   alive (the act holds the entry), asks `use_count` when its turn comes, and re-parks while a frame still holds a
-     *   share it got from `viewFor` - so a release announced while another driver records neither waits nor destroys.
-     */
-    using ParkFn = std::function<void(std::weak_ptr<const void> named, std::function<void()> destroy)>;
-
-    /**
      * @brief One served view, and the share that keeps the image behind it alive while a frame names it.
      *
      * @details
      * - THE SHARE IS THE RESIDENCY-BORROWING RULE (ADR-2026-11-24): a release ends residency, not the objects, so a
      *   frame that resolved a view keeps the entry until the frame ends. The frame stores `owner` in its own book
-     *   (`ContentCaches::FrameBuilds::borrow`) and records the raw handle it copied - so the park's `use_count` probe
+     *   (`FrameBuilds::borrow`) and records the raw handle it copied - so the park's `use_count` probe
      *   answers "is any frame still naming this?"
      */
     struct TextureView {
         VkImageView                 view{ VK_NULL_HANDLE }; ///< The image's view, or the 1x1 stand-in.
         std::shared_ptr<const void> owner{};                ///< The entry to keep; empty when no view was served.
+    };
+
+    /**
+     * @brief Both 1x1 stand-ins a resolved frame may bind, each with the share that keeps it alive for that frame.
+     *
+     * @details
+     * - BOTH SHARES TRAVEL TOGETHER (`G4`): a pass that binds the cube stand-in needs the same lifetime promise as one
+     *   that binds the 2D stand-in, so one answer carries both instead of leaving the cube entry unborrowed while
+     *   another batch's abandonment may park it (see `ContentPlanner::resolveTextures`).
+     */
+    struct FallbackViews {
+        TextureView two_d{}; ///< The 1x1 white 2D image (every absent 2D slot).
+        TextureView cube{};  ///< The 1x1 white cube image (a cube-sampled BaseColor slot).
     };
 
     /**
@@ -103,7 +104,7 @@ class VN_BACKEND_VK_API ContentImages final {
      * - A BATCH IS A FRAME DRIVER (`C2`), and a frame and its warm-up are the same driver: the staging buffer of one
      *   driver's uploads may be destroyed the moment THAT driver's submission completed, and no sooner - releasing it
      *   with another driver's frame end is the use-after-free two concurrent frames would otherwise hand the driver.
-     * - 0 IS "NOBODY": a driver's id comes from the device (see `Device::FrameDriver::uploadBatch`), so a real batch is
+     * - 0 IS "NOBODY": a driver's id comes from the device (see `FrameDriver::uploadBatch`), so a real batch is
      *   never 0.
      */
     using BatchId = std::uint64_t;
@@ -125,9 +126,10 @@ class VN_BACKEND_VK_API ContentImages final {
      * @param table     The device's entry points (volk table).
      * @param device    The logical device.
      * @param allocator The device's memory pool (every image and staging buffer asks it for a slice).
-     * @return true when the fallback sampler exists.
+     * @param held      The content lock proof (the caller holds the caches' lock).
+     * @return true when the fallback sampler exists; on failure nothing is left behind (see @ref destroy).
      */
-    [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device, MemoryAllocator& allocator);
+    [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device, MemoryAllocator& allocator, const ContentLock::Lock& held);
 
     /** @brief Destroys every image, view, sampler and staging buffer this cache owns (idempotent). */
     void destroy() noexcept;
@@ -141,8 +143,9 @@ class VN_BACKEND_VK_API ContentImages final {
      *   quality setting with silence is worse than answering it with the device's best.
      *
      * @param max_anisotropy The device's `maxSamplerAnisotropy`, or 1 when the feature is not enabled.
+     * @param held            The content lock proof (the caller holds the caches' lock).
      */
-    void setMaxAnisotropy(float max_anisotropy) noexcept;
+    void setMaxAnisotropy(float max_anisotropy, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Sets the largest LOD bias the device honours (see `Capabilities::limits.max_sampler_lod_bias`).
@@ -153,8 +156,9 @@ class VN_BACKEND_VK_API ContentImages final {
      *   above the device's answer would be a spec-invalid create - the same clamp-not-refuse rule `anisotropy` follows.
      *
      * @param max_lod_bias The device's `maxSamplerLodBias` (never negative; 0 clamps every bias to 0).
+     * @param held         The content lock proof (the caller holds the caches' lock).
      */
-    void setMaxSamplerLodBias(float max_lod_bias) noexcept;
+    void setMaxSamplerLodBias(float max_lod_bias, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Sets how many distinct sampler states the device can hold at once (0 = unstated, which refuses nothing).
@@ -166,8 +170,9 @@ class VN_BACKEND_VK_API ContentImages final {
      *   default sampler and the refusal names both numbers.
      *
      * @param max_samplers The device's `maxSamplerAllocationCount`, or 0 before the device answered.
+     * @param held         The content lock proof (the caller holds the caches' lock).
      */
-    void setMaxSamplerCount(std::uint32_t max_samplers) noexcept;
+    void setMaxSamplerCount(std::uint32_t max_samplers, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Sets the largest texture side the device creates (0 = unstated, which refuses nothing).
@@ -178,8 +183,9 @@ class VN_BACKEND_VK_API ContentImages final {
      *   texture by name instead - the same rule a target's extent follows (`TargetTable::ensure`).
      *
      * @param max_extent The device's smallest 2-D / cube image dimension, or 0 when nothing was answered.
+     * @param held       The content lock proof (the caller holds the caches' lock).
      */
-    void setMaxTextureExtent(std::uint32_t max_extent) noexcept;
+    void setMaxTextureExtent(std::uint32_t max_extent, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Hands this cache the device's park queue and completion clock, so a released image can be deferred.
@@ -190,8 +196,9 @@ class VN_BACKEND_VK_API ContentImages final {
      *   watermark has passed every frame that could still sample it.
      *
      * @param park What to do with an object that a frame may still name (empty destroys immediately).
+     * @param held The content lock proof (the caller holds the caches' lock).
      */
-    void setRetirement(ParkFn park);
+    void setRetirement(ContentParkFn park, const ContentLock::Lock& held);
 
     /**
      * @brief Marks one driver's upload batch COMPLETE: every copy its command buffer recorded becomes resident.
@@ -208,8 +215,9 @@ class VN_BACKEND_VK_API ContentImages final {
      *   driver's frame) would charge every time.
      *
      * @param batch The driver whose submission completed (see @ref BatchId).
+     * @param held  The content lock proof (the caller holds the caches' lock).
      */
-    void batchCompleted(BatchId batch) noexcept;
+    void batchCompleted(BatchId batch, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Marks one driver's upload batch ABANDONED: nothing it recorded is published.
@@ -226,8 +234,9 @@ class VN_BACKEND_VK_API ContentImages final {
      *   device's watermark.
      *
      * @param batch The driver whose submission did not complete (see @ref BatchId).
+     * @param held  The content lock proof (the caller holds the caches' lock).
      */
-    void batchAbandoned(BatchId batch) noexcept;
+    void batchAbandoned(BatchId batch, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Gets whether a copy has been recorded into a command buffer that has not been waited for yet.
@@ -240,11 +249,11 @@ class VN_BACKEND_VK_API ContentImages final {
      * - A BATCH'S PENDING ENTRIES ARE THE SAME FACT SPELLED AS "what is not published yet", which is why this asks
      *   them too: a promotion leaves both empty in the same call.
      *
-     * @return true when a recorded upload has not been published yet.
-     *
      * @param batch The driver to ask about (see @ref BatchId).
+     * @param held  The content lock proof (the caller holds the caches' lock).
+     * @return true when a recorded upload has not been published yet.
      */
-    bool hasPendingUploads(BatchId batch) const noexcept;
+    bool hasPendingUploads(BatchId batch, const ContentLock::Lock& held) const noexcept;
 
     /**
      * @brief What this cache has built, what it let go and what it holds now.
@@ -254,7 +263,7 @@ class VN_BACKEND_VK_API ContentImages final {
      *   cumulative ones (see FrameUploads), while residency is a question about NOW (see ResidencyLedger).
      * - A REVISION THE NEW ONE REPLACED IS A REBUILD, NOT A RELEASE: it leaves `live_bytes` and adds to `builds`,
      *   because the entry never stopped being resident - it was replaced. `releases` counts entries a HOST release
-     *   let go, which is the same rule the stream table follows.
+     *   or the unheld sweep let go, which is the same rule the stream table follows.
      * - `PENDING` IS THE OTHER HALF OF THE PUBLICATION RULE and it is deliberately NOT in `live`: a copy recorded by a
      *   frame whose fence has not been waited for is not resident yet, and a residency report that counted it would be
      *   the number `T66` was about.
@@ -262,48 +271,62 @@ class VN_BACKEND_VK_API ContentImages final {
     struct Progress {
         std::uint64_t builds{ 0 };        ///< Texture images built over this cache's lifetime.
         std::uint64_t bytes{ 0 };         ///< Bytes those images copied over its lifetime.
-        std::uint64_t releases{ 0 };      ///< Entries a host release or a replaced revision let go.
+        std::uint64_t releases{ 0 };      ///< Entries a host release or the unheld sweep let go.
         std::uint32_t live{ 0 };          ///< Texture images RESIDENT now (their copy is proven complete).
         std::uint64_t live_bytes{ 0 };    ///< GPU bytes those images occupy now (the bytes they were uploaded from).
         std::uint32_t pending{ 0 };       ///< Copies recorded and NOT proven yet (see @ref batchCompleted).
         std::uint64_t pending_bytes{ 0 }; ///< The bytes those pending images were uploaded from.
     };
 
-    /** @brief Gets the numbers (see Progress). */
-    Progress progress() const noexcept;
+    /**
+     * @brief Gets the numbers (see Progress).
+     *
+     * @param held The content lock proof (the caller holds the caches' lock).
+     * @return The numbers at this moment.
+     */
+    Progress progress(const ContentLock::Lock& held) const noexcept;
 
     /**
-     * @brief Drops @p texture's uploaded image, if there is one, so the next frame that samples it uploads it again.
+     * @brief Drops every uploaded revision of @p texture, so the next frame that samples it uploads it again.
      *
      * @details
-     * - THE ENTRY LEAVES THE TABLE NOW; THE OBJECTS FOLLOW WHEN THE DEVICE SAYS THEY MAY: the next frame that samples
+     * - EVERY REVISION OF THE OBJECT GOES: an announcement names the texture, not one version of it (the same rule
+     *   `ContentGeometry::dropUploads` states for a buffer), so a superseded or pending revision leaves with the
+     *   current one.
+     * - THE ENTRIES LEAVE THE TABLE NOW; THE OBJECTS FOLLOW WHEN THE DEVICE SAYS THEY MAY: the next frame that samples
      *   the texture uploads it again (that re-upload is what the release costs), while a frame that already resolved
      *   the view keeps its share, so the image is destroyed only once no frame names it and the submission watermark
-     *   has passed it (see `ParkFn`).
+     *   has passed it (see `ContentParkFn`).
      *
-     * @param texture Texture whose image leaves the cache (borrowed; the host keeps the object).
-     * @return true when the cache answered - a texture with no entry is already released, which is the same true.
+     * @param texture Texture whose images leave the cache (borrowed; the host keeps the object).
+     * @param held    The content lock proof (the caller holds the caches' lock).
+     * @return Entries dropped across every revision (resident rows plus pending copies; 0 when the cache is not up
+     *         or nothing was resident).
      */
-    bool releaseTexture(const vn::graphics::Texture& texture);
+    std::size_t releaseTexture(const vn::graphics::Texture& texture, const ContentLock::Lock& held);
 
     /**
-     * @brief Drops every image whose TEXTURE nobody holds any more: the texture half of the frame-end ownership sweep.
+     * @brief Drops every image whose TEXTURE ended or moved past its revision: the texture half of the frame-end
+     *        ownership sweep.
      *
      * @details
-     * - THE PROBE IS THE ENTRY'S WEAK HANDLE (see `Entry::source`): this cache holds no share of the texture, so "nobody
-     *   holds it any more" is the value's own answer - a material that names the texture holds a share of its own
-     *   (`TextureSlotBinding::texture`), and a pass' imported input does too (`ImageInput::byTexture`), so live content
-     *   keeps its texture alive and therefore keeps its image, without this sweep having to know which kind of content it
-     *   is.
+     * - THE PROBE IS THE ENTRY'S WEAK HANDLE AND ITS KEY (see `Entry::source`): this cache holds no share of the
+     *   texture, so "nobody holds it any more" is the value's own answer - a material that names the texture holds a
+     *   share of its own (`TextureSlotBinding::texture`), and a pass' imported input does too (`ImageInput::byTexture`),
+     *   so live content keeps its texture alive and therefore keeps its image, without this sweep having to know which
+     *   kind of content it is. THE SAME OBJECT MOVING TO A NEWER REVISION ENDS THE OLD ROW TOO: its key is
+     *   `(id, revision)` and `viewFor` only ever asks for the current `ref()`, so a superseded revision's image can
+     *   never be served again and must not stay resident until the texture or the session ends.
      * - WHY IT MUST EXIST. `releaseTexture` names the object, so a host that drops the last reference to a texture (a
      *   document closing, a thumbnail replaced) has no way to name it any more - and without this arm the image, its
      *   device memory and the host's own pixel data stay resident for the session.
      * - WHERE: the frame's end, once, beside the stream / geometry / program sweeps (see `ContentCaches::endFrame`).
      *   O(#resident textures) - one weak-handle read each.
      *
+     * @param held The content lock proof (the caller holds the caches' lock).
      * @return How many images were withdrawn.
      */
-    std::uint32_t sweepUnheldTextures() noexcept;
+    std::uint32_t sweepUnheldTextures(const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Gets the view of @p texture, recording its upload into @p commands when it is new or changed.
@@ -324,11 +347,17 @@ class VN_BACKEND_VK_API ContentImages final {
      * @param texture  The texture to sample.
      * @param commands The command buffer the current frame is being recorded into.
      * @param batch    The driver recording the copy (see @ref BatchId).
+     * @param held     The content lock proof (the caller holds the caches' lock).
      * @param why      Receives the reason when no view can be served, or null to ignore.
      * @param tally    Receives the barriers the upload recorded (see `RecordingTally`), or null.
      * @return The view and its share (`view == VK_NULL_HANDLE` when nothing can serve it).
      */
-    [[nodiscard]] TextureView viewFor(const vn::sptr<const vn::graphics::Texture>& texture, VkCommandBuffer commands, BatchId batch, vn::String* why, RecordingTally* tally = nullptr);
+    [[nodiscard]] TextureView viewFor(const vn::sptr<const vn::graphics::Texture>& texture,
+                                      VkCommandBuffer                              commands,
+                                      BatchId                                      batch,
+                                      const ContentLock::Lock&                     held,
+                                      vn::String*                                  why,
+                                      RecordingTally*                              tally = nullptr);
 
     /**
      * @brief Gets (or creates) the sampler for @p sampler.
@@ -342,10 +371,11 @@ class VN_BACKEND_VK_API ContentImages final {
      *   a spec-invalid one.
      *
      * @param sampler The read state (a value: equal state is one sampler).
+     * @param held    The content lock proof (the caller holds the caches' lock).
      * @param why     Receives the reason when no sampler can be served, or null to ignore.
      * @return The sampler, or `VK_NULL_HANDLE` when it could not be created or was refused (see @p why).
      */
-    [[nodiscard]] VkSampler samplerFor(const vn::graphics::Sampler& sampler, vn::String* why = nullptr);
+    [[nodiscard]] VkSampler samplerFor(const vn::graphics::Sampler& sampler, const ContentLock::Lock& held, vn::String* why = nullptr);
 
     /**
      * @brief Creates and uploads the 1x1 white 2D and cube fallback images on first use.
@@ -357,14 +387,16 @@ class VN_BACKEND_VK_API ContentImages final {
      *
      * @param commands The command buffer the current frame is being recorded into.
      * @param batch    The driver recording the copy (see @ref BatchId).
+     * @param held     The content lock proof (the caller holds the caches' lock).
      * @param why      Receives the reason when the 2D stand-in cannot be built, or null to ignore.
      * @param tally    Receives the barriers the upload recorded (see `RecordingTally`), or null.
-     * @return The 2D stand-in's view and its share (see `TextureView`); `view == VK_NULL_HANDLE` when it cannot be built.
+     * @return Both stand-ins' views and shares (`two_d.view == VK_NULL_HANDLE` when the 2D one cannot be built).
      *
-     * @note The cube stand-in is built as a paired side effect; a failure to build it leaves the 2D answer usable and
-     *       shows as a null @ref fallbackCubeView.
+     * @note The cube stand-in is built only when the 2D one is usable; a failure there leaves `two_d` usable and
+     *       answers a null `cube.view` without overwriting @p why.
      */
-    [[nodiscard]] TextureView ensureFallback(VkCommandBuffer commands, BatchId batch, vn::String* why, RecordingTally* tally = nullptr);
+    [[nodiscard]] FallbackViews
+    ensureFallback(VkCommandBuffer commands, BatchId batch, const ContentLock::Lock& held, vn::String* why, RecordingTally* tally = nullptr);
 
     /**
      * @brief Gets the 1x1 white 2D view every absent 2D slot is bound to (null until @ref ensureFallback succeeded).
@@ -374,18 +406,27 @@ class VN_BACKEND_VK_API ContentImages final {
      *   frame that finds it mid-fill binds it anyway rather than dropping every draw that needs it. The one thing that
      *   is NOT shared is its failure: a batch that never ran drops the stand-in so the next frame makes a fresh one
      *   (see @ref batchAbandoned), which is what keeps a black stand-in from outliving the frame that failed to fill it.
+     *
+     * @param held The content lock proof (the caller holds the caches' lock).
+     * @return The 2D stand-in's view, or `VK_NULL_HANDLE` before the fallback was built.
      */
-    VkImageView fallbackView() const noexcept;
+    VkImageView fallbackView(const ContentLock::Lock& held) const noexcept;
 
     /**
      * @brief Gets the 1x1x6 cube stand-in a cube-sampled BaseColor slot binds when its map is absent.
      *
+     * @param held The content lock proof (the caller holds the caches' lock).
      * @return The cube view, or `VK_NULL_HANDLE` before the fallback was built.
      */
-    VkImageView fallbackCubeView() const noexcept;
+    VkImageView fallbackCubeView(const ContentLock::Lock& held) const noexcept;
 
-    /** @brief Gets the sampler the fallback and absent slots are read with. */
-    VkSampler fallbackSampler() const noexcept;
+    /**
+     * @brief Gets the sampler the fallback and absent slots are read with.
+     *
+     * @param held The content lock proof (the caller holds the caches' lock).
+     * @return The fallback sampler, or `VK_NULL_HANDLE` before @ref create.
+     */
+    VkSampler fallbackSampler(const ContentLock::Lock& held) const noexcept;
 
   private:
     struct Impl;

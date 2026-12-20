@@ -22,30 +22,31 @@ VN_BACKEND_VK_NS_BEGIN
  */
 enum class ContentRefusalCause : std::uint8_t
 {
-    NoProgram,              // The drawable names no program and the frame has no default one either.
-    ProgramRefused,         // A content program could not be turned into a pipeline for this pass.
-    ProgramStageMissing,    // The program declares no module for a stage a graphics pipeline states.
-    FullscreenNoProgram,    // A full-screen draw names no program.
+    NoProgram,                 // The drawable names no program and the frame has no default one either.
+    ProgramRefused,            // A content program could not be turned into a pipeline for this pass.
+    ProgramStageMissing,       // The program declares no module for a stage a graphics pipeline states.
+    FullscreenNoProgram,       // A full-screen draw names no program.
     FullscreenProgramRefused,  // A full-screen program could not be compiled.
     FullscreenPipelineRefused, // A full-screen pipeline could not be created for this pass.
     FullscreenNoSource,        // A full-screen draw names a source target the device does not hold.
-    GeometryRefused,        // A geometry's streams could not be prepared for this pass.
-    NoGeometry,             // The drawable names no geometry.
-    PrimitiveAbsent,        // The geometry has no such primitive.
-    InstanceStreamRefused,  // The instance stream could not be prepared.
-    PipelineRefused,        // The pipeline for this draw could not be created (see the compile report beside it).
-    MaterialTextureSkipped, // A material texture slot could not be resolved; the draw uses the stand-in.
-    StandInMissing,         // The white stand-in image is not available: nothing can bind the sampled slots.
-    UniformRingFull,        // The per-draw uniform ring this frame uses is full.
-    DescriptorSetMissing,   // A descriptor set this draw needs is not cached.
-    NothingToDraw,          // The pass' content listed nothing this frame.
-    NoRunnablePass,         // The frame names a pass that has nothing it can record.
-    PlanMissing,            // The resolved draw plan for this pass is missing.
-    WrongPath,              // A draw was planned for the other path (content vs full-screen).
-    FullscreenImportSkipped, // A full-screen pass' imported texture could not be bound: the source's picture set
-                             // left it no binding, or the cache could not upload it. The binding samples the stand-in.
-    SamplerSkipped,          // A sampler state could not be served (a non-finite value, an inverted LOD range, or the
-                             // device's sampler ceiling): the slot reads with the default sampler.
+    FullscreenSourceTooWide,   // A full-screen draw's source target has more colour attachments than the ABI's sampler bindings.
+    GeometryRefused,           // A geometry's streams could not be prepared for this pass.
+    NoGeometry,                // The drawable names no geometry.
+    PrimitiveAbsent,           // The geometry has no such primitive.
+    InstanceStreamRefused,     // The instance stream could not be prepared.
+    PipelineRefused,           // The pipeline for this draw could not be created (see the compile report beside it).
+    MaterialTextureSkipped,    // A material texture slot could not be resolved; the draw uses the stand-in.
+    StandInMissing,            // The white stand-in image is not available: nothing can bind the sampled slots.
+    UniformRingFull,           // The per-draw uniform ring this frame uses is full.
+    DescriptorSetMissing,      // A descriptor set this draw needs is not cached.
+    NothingToDraw,             // The pass' content listed nothing this frame.
+    NoRunnablePass,            // The frame names a pass that has nothing it can record.
+    PlanMissing,               // The resolved draw plan for this pass is missing.
+    WrongPath,                 // A draw was planned for the other path (content vs full-screen).
+    FullscreenImportSkipped,   // A full-screen pass' imported texture could not be bound: the source's picture set
+                               // left it no binding, or the cache could not upload it. The binding samples the stand-in.
+    SamplerSkipped,            // A sampler state could not be served (a non-finite value, an inverted LOD range, or the
+                               // device's sampler ceiling): the slot reads with the default sampler.
 
     Count, // Number of causes (not a cause itself; lets a test walk the table).
 };

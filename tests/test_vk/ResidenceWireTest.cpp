@@ -279,7 +279,7 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     EXPECT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Uploading);
 
     // FRAME TWO, MEASURED: the copy uploads through the SHARED stream table (one upload per `(buffer, revision)`, see
-    // ContentCaches::ensureStream), so this frame's copy ALIASED the first one's bytes and copied nothing - a competitor
+    // ContentGeometry's ensureStream), so this frame's copy ALIASED the first one's bytes and copied nothing - a competitor
     // pays for the geometry once, not once per frame.
     const MemoryStats before = device->memoryStats();
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);

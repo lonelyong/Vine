@@ -93,7 +93,8 @@ inline constexpr std::uint32_t kFullscreenSamplerBindingBase = 0U;
 ///
 /// The pass' IMPORTED textures then take whatever bindings the source's picture set leaves, in declaration order: a
 /// one-colour source with no depth picture binds its first import at 1, one with a depth picture at 2. A declaration
-/// with no binding left is reported (`vk.content.screen_import_skipped`) and samples the 1x1 stand-in (F14).
+/// with no binding left is reported (`vk.content.screen_import_skipped`) and samples the 1x1 stand-in (F14); a
+/// source with more colour attachments than this span is refused (`vk.content.screen_source_too_wide`).
 inline constexpr std::uint32_t kFullscreenSamplerBindings = 5U;
 
 /// @brief Set 1: the per-draw block (`VineDrawBlock`), declared by `vine_params.glsl`.
@@ -116,7 +117,7 @@ static_assert(kFullscreenSamplerBindingBase + kFullscreenSamplerBindings <= kLig
 // `maxPerStageDescriptorSamplers >= 16`, and a content pass binds the texture slots plus the shadow map.
 static_assert(kTextureSlots + 1U <= 16U,
               "Vulkan guarantees maxPerStageDescriptorSamplers >= 16: the texture slots and the shadow map must fit under it");
-// THE FULL-SCREEN ABI OWNS ITS SAMPLER SPAN: `ContentCaches::create` lays out `kFullscreenSamplerBindings` sampler
+// THE FULL-SCREEN ABI OWNS ITS SAMPLER SPAN: `ContentPrograms::create` lays out `kFullscreenSamplerBindings` sampler
 // bindings at `kFullscreenSamplerBindingBase + slot`, and `FrameScratch::buildFullscreenSet` writes the same span - so
 // the full-screen set never depends on the material's kTextureSlots, and the sampler bindings cannot overwrite the
 // lights binding (the static_assert above bounds the span).

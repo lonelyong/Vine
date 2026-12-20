@@ -999,3 +999,81 @@ TEST(VkDeferredTest, AFullscreenProgramReadsItsImportedTextureAfterTheSourcePict
 
     backend->shutdown();
 }
+
+TEST(VkDeferredTest, ASingleSampledUnreadDepthIsNotBoundToTheFullscreenAbi)
+{
+    // A single-sampled depth declared unread (`setDepthPromotion(false)`) still names the image the pass writes, but
+    // it is not a sampleable picture: the full-screen source must leave its depth binding on the 1x1 white stand-in
+    // rather than sampling the depth attachment the host declared unread (graphics-rendering.md F14).
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    sptr<RenderTarget> source      = makeDepthSourceTarget();
+    sptr<RenderTarget> destination = makeColorTarget();
+    source->setDepthPromotion(false);
+
+    ASSERT_EQ(backend->executeFrame(depthCopyFrame(source.get(), destination.get(), 1), nullptr), PresentOutcome::Skipped);
+
+    const ColorReadback read = backend->readColorImage(destination, 0);
+    ASSERT_TRUE(read.ok()) << "the copy readback was refused: " << static_cast<int>(read.status);
+    const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+    EXPECT_EQ(centre[0], 255) << "binding 1 did not read the white stand-in: the unread depth was bound";
+    EXPECT_EQ(centre[1], 255);
+    EXPECT_EQ(centre[2], 255);
+    EXPECT_EQ(centre[3], 255);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+
+    backend->shutdown();
+}
+
+TEST(VkDeferredTest, AFullscreenSourceWithMoreColoursThanTheAbiIsRefused)
+{
+    // The full-screen ABI offers `kFullscreenSamplerBindings` sampler bindings. A source with more colour attachments
+    // than that cannot be represented; the recorder must refuse it by its own cause instead of silently truncating the
+    // source or misreporting an imported texture that was never declared.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    if (backend->capabilities().limits.max_color_attachments < 6U) {
+        GTEST_SKIP() << "this device cannot attach six colour targets";
+    }
+
+    sptr<RenderTarget> source = vn::make_shared<RenderTarget>();
+    source->setName(String(u8"vk_six_colour_source"));
+    for (int attachment = 0; attachment < 6; ++attachment) {
+        source->attachColor(RenderTarget::ColorFormat::RGBA8);
+    }
+    source->setSize(kTargetSize, kTargetSize);
+    sptr<RenderTarget> destination = makeColorTarget();
+
+    std::vector<vn::graphics::RenderDiagnostic> messages;
+    backend->setDiagnosticSink([&messages](const vn::graphics::RenderDiagnostic& diagnostic) { messages.push_back(diagnostic); });
+
+    FrameDescription frame;
+    frame.passes.push_back(writerEntry(source.get()));
+    frame.passes.push_back(copyFrame(source.get(), destination.get(), vn::graphics::fullscreenCopyProgram(0)).passes.front());
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+
+    int too_wide       = 0;
+    int import_skipped = 0;
+    for (const vn::graphics::RenderDiagnostic& message : messages) {
+        if (message.code == u8"vk.content.screen_source_too_wide") {
+            ++too_wide;
+        }
+        if (message.code == u8"vk.content.screen_import_skipped") {
+            ++import_skipped;
+        }
+        EXPECT_NE(message.severity, vn::graphics::DiagnosticSeverity::Error)
+            << "the driver rejected an object of the over-wide source frame: "
+            << std::string(reinterpret_cast<const char*>(message.message.data()), message.message.size());
+    }
+    EXPECT_EQ(too_wide, 1) << "the over-wide source has to be reported with its own cause";
+    EXPECT_EQ(import_skipped, 0) << "no imported texture was declared, so no import cause may be reported";
+
+    backend->shutdown();
+}

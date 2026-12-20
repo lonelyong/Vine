@@ -59,7 +59,7 @@ is cached in the instance, keyed by (parent revision, own revision). Resolve onc
 each slot = (`Texture` + `Sampler` + present or not). The slot's identity decides binding and colour space; the host may not invent names. Only
 base_color may be Cube; its kind selects the sampler variant (`Cube` -> `samplerCube` reading the geometry's three-scalar texcoord as direction, `D2` -> `sampler2D` reading the UV pair), and the other four take D2 only. The UV set is fixed at 0,
 a second UV is a geometry-format change, not a material change. The slot contract is enforced where a draw resolves its material
-(`ContentCaches::resolveTextures`, on the backend side of the seam): a Cube in a 2D-only slot or a transfer function that disagrees with the
+(`ContentPlanner::resolveTextures`, on the backend side of the seam): a Cube in a 2D-only slot or a transfer function that disagrees with the
 slot clears that slot's presence bit (the shader uses its constant fallback) and reports through `vk.content.material_texture_skipped`.
 
 2.5 **The variant is "is there a texture set", not "which slots are there"** (`G10`): one boolean bit `VN_TEXTURED`. With any slot present the program

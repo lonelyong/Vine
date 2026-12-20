@@ -384,7 +384,7 @@ TEST(VkProbeTest, AFailedMoveDropsTheBindingAndTheSameWindowCanBeAnnouncedAgain)
  *
  * @details
  * - THE MODULE STARTS NO THREAD AND NO LOOP (`windowing-design.md` N5): the device is the party that pumps the window
- *   it owns, and it does so at a presenting frame's start (`Device::FrameDriver::executeFrame`).
+ *   it owns, and it does so at a presenting frame's start (`FrameDriver::executeFrame`).
  * - THE OWNER DECIDES (N4): a close request does not tear the session down - it drops the window and DETACHES its
  *   target, so the frame that owed it a picture answers `Skipped` (there was no surface to present through) and the
  *   device stays up. A later ask brings a new window up.

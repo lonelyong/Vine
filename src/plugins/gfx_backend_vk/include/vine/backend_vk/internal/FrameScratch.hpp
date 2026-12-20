@@ -26,7 +26,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   set cache move with the frame, which is what makes a second `createFrameDriver()` "one more driver" rather than "one
  *   more way to corrupt the first".
  * - WHAT IT BORROWS, AND FROM WHOM. The device's entry points, its memory pool and the three descriptor-set layouts
- *   belong to the device (`ContentCaches::create` builds them, because a pipeline's layout is shared by every frame).
+ *   belong to the device (`ContentPrograms::create` builds them, because a pipeline's layout is shared by every frame).
  *   They are BORROWED: the owner must destroy this scratch before it destroys the layouts and the device.
  * - THE SET CACHE IS THE FRAME'S, and it is safe because a set names resources that are stable across frames: a
  *   content set depends on the five texture views and the shadow map, a full-screen set on the source's views and the map.
@@ -57,7 +57,7 @@ class VN_BACKEND_VK_API FrameScratch final {
      * @brief Creates the descriptor pool and the uniform ring over the device's borrowed state.
      *
      * @details
-     * - THE LAYOUTS ARE THE DEVICE'S (`ContentCaches::contentSetLayout()` and friends): a set is allocated against a
+     * - THE LAYOUTS ARE THE DEVICE'S (`ContentPrograms::contentSetLayout()` and friends): a set is allocated against a
      *   layout, and the layout is what the pipelines state, so borrowing is the only shape that cannot drift.
      * - On failure nothing is left behind, so a device that cannot hold 256 KiB of constants refuses to come up
      *   rather than answer frames with nothing.

@@ -144,6 +144,44 @@ TEST(VkBackendTest, TheDeviceComesUpAndGoesDownCleanly)
     EXPECT_TRUE(backend->initialized());
     backend->shutdown();
     EXPECT_FALSE(backend->initialized());
+    EXPECT_FALSE(device->debugMarkers()) << "the label entry points belonged to the destroyed instance";
+}
+
+TEST(VkBackendTest, AFailedInitializationReleasesItsSurfacesBeforeTheInstance)
+{
+    // INITIALIZATION CAN FAIL BETWEEN THE INSTANCE AND THE DEVICE: the surfaces are created on the instance right after
+    // it exists (the physical device is judged against them), so a machine with no suitable device - or a refused
+    // `vkCreateDevice` - leaves live `VkSurfaceKHR` children whose parent is about to be destroyed. The no-device
+    // shutdown path must clear them while the instance still exists (`VUID-vkDestroyInstance-instance-00629`), clear
+    // the instance's entry points with it, and leave a device that can still be brought up afterwards.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::Probe, nullptr });
+    ASSERT_NE(backend, nullptr);
+    auto* device = dynamic_cast<Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    // A machine without a display cannot build the window the door needs: skip on the condition the Probe cases use.
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no display a Probe window can be brought up on";
+    }
+    backend->shutdown();
+
+    // THE DOOR FAILS THE NEXT initialize() after the instance and the surface created on it exist, before a device.
+    device->refuseNextInitializeAfterInstance();
+    EXPECT_FALSE(backend->initialize());
+    EXPECT_FALSE(backend->initialized());
+    const Handles failed = device->handles();
+    EXPECT_EQ(failed.instance, VK_NULL_HANDLE);
+    EXPECT_EQ(failed.physical, VK_NULL_HANDLE);
+    EXPECT_EQ(failed.device, VK_NULL_HANDLE);
+    EXPECT_EQ(failed.graphics, VK_NULL_HANDLE);
+    EXPECT_FALSE(failed.validation);
+    EXPECT_FALSE(device->debugMarkers()) << "the label entry points belonged to the destroyed instance";
+
+    // THE FAILED TEARDOWN LEFT NOTHING HALF-OWNED BEHIND: a fresh session comes up and goes down cleanly.
+    ASSERT_TRUE(backend->initialize());
+    EXPECT_TRUE(backend->initialized());
+    backend->shutdown();
+    EXPECT_EQ(device->handles().device, VK_NULL_HANDLE);
 }
 
 TEST(VkBackendTest, AColourFormatIsATargetOnlyWhenTheDeviceBacksEveryUse)

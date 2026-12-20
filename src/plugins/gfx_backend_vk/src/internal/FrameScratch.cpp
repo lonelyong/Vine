@@ -574,7 +574,9 @@ bool FrameScratch::create(const VolkDeviceTable&      table,
     VkDescriptorPoolCreateInfo pool_info{};
     pool_info.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool_info.flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    pool_info.maxSets       = detail::kMaxCachedSets;
+    // ONE MORE SET THAN THE CACHE HOLDS: `draw_set` is a set too (one per ring generation), so a full cache plus
+    // the draw set must still fit or the last cached set would fail to allocate.
+    pool_info.maxSets       = detail::kMaxCachedSets + 1U;
     pool_info.poolSizeCount = 2U;
     pool_info.pPoolSizes    = pool_sizes;
     if (impl->table->vkCreateDescriptorPool(impl->device, &pool_info, nullptr, &impl->descriptor_pool) != VK_SUCCESS) {

@@ -123,6 +123,17 @@ class VN_BACKEND_VK_API PassTarget final {
         return has_later_writer_;
     }
 
+    /**
+     * @brief Gets the target whose depth this set borrows, or null when it owns its depth.
+     *
+     * @details
+     * - The borrowed depth image and its layout record belong to the LENDER; the frame body logs the lender's
+     *   previous record before a pass changes it so a failed frame can restore it exactly (see FrameDriver).
+     *
+     * @return The lender record, or null for an own-depth target or a window pass.
+     */
+    TargetObjects* borrowedDepthLender() const noexcept;
+
     /** @brief Gets how many colour attachments the set has (the blend rule and the clear-value count). */
     std::uint32_t colorCount() const noexcept
     {

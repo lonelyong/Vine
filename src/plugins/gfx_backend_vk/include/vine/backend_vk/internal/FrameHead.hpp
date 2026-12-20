@@ -37,7 +37,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   the draw packet's announced lights are matched against, because the switch lives on the light.
  * - AN EMPTY ONE MEANS "NO MAP": the content set binds the 1x1 white stand-in and the block's switch stays off, so
  *   the engine's forward text takes its unshadowed path with the same pipeline.
- * - IT IS RESOLVED AT THE CLAIM (`Device::FrameDriver::claimPasses`) WITH THE REST OF THE FRAME'S READ SET, and the
+ * - IT IS RESOLVED AT THE CLAIM (`FrameDriver::claimPasses`) WITH THE REST OF THE FRAME'S READ SET, and the
  *   record loop only states the transition the picture needs - so the resolution (which input is a map, is it readable,
  *   does this frame lend it) happens once, under the target map's lock, and never on the recording path.
  *
@@ -67,7 +67,7 @@ struct ShadowSource {
  * - A HEAD IS A VALUE, AND IT OWNS WHAT IT NAMES (`G4` / `G10`). Everything here was true when the caches were asked
  *   (the buffers, the pipeline, the state, the slots); a release or a replacement that lands while the frame records
  *   cannot change what this frame already resolved, and the objects the values name are parked until the device's
- *   watermark (see `ContentCaches::releaseLater`), so they stay valid for the frame that copied them.
+ *   watermark (see `ContentParkFn`), so they stay valid for the frame that copied them.
  * - WHAT IS FRAME-LEVEL AND WHAT IS PER PACKET. The 1x1 white stand-ins (2D and cube) and the two samplers are the
  *   same for every packet of one frame, so they live HERE (resolved once at the head); the slots a packet binds are
  *   its own, so they live in its `DrawPlan`. Recording reads the head and the plan, and asks no cache (`C3`).
@@ -76,7 +76,7 @@ struct ShadowSource {
  * - WHAT IT IS NOT. It is not a cache (see `ContentCaches`), and it is not the frame's scratch (see `FrameScratch`):
  *   a head lives for one frame, belongs to one frame driver, and is discarded with it.
  *
- * @see `ContentCaches::planCommand` / `planFullscreen` (what fills a plan), `ContentDraw` (the recorder that reads it).
+ * @see `ContentPlanner::planCommand` / `planFullscreen` (what fills a plan), `ContentDraw` (the recorder that reads it).
  */
 class FrameHead final {
   public:
@@ -100,7 +100,7 @@ class FrameHead final {
      *   call uses beside its slots, which is why they are the common half of this value.
      * - THE SLOTS ARE RESOLVED BEFORE THE RENDERING INSTANCE BEGINS, because a texture upload records a
      *   buffer-to-image copy and an image barrier, neither of which is legal inside a rendering instance (the same rule
-     *   `ContentCaches::resolveTextures` states for both frame verbs). The copies land on the frame's own command buffer,
+     *   `ContentPlanner::resolveTextures` states for both frame verbs). The copies land on the frame's own command buffer,
      *   ahead of every pass.
      * - A VERTEX STREAM IS A HANDLE AND AN OFFSET (see `VertexBinding`): two channels of one arena share ONE uploaded
      *   buffer and differ only where they start, so a `VkBuffer` alone cannot say what this draw reads.
@@ -134,7 +134,7 @@ class FrameHead final {
         /// imported textures are the two fields below).
         std::array<SlotBinding, detail::kTextureSlots> slots{};
 
-        /// A full-screen packet's imported textures, in declaration order (see ContentCaches::resolveImports): an
+        /// A full-screen packet's imported textures, in declaration order (see ContentPlanner::resolveImports): an
         /// absent entry is one the cache could not serve, and its binding samples the stand-in. The capacity is the
         /// full-screen ABI's sampler span; the recorder places them after the source's picture set - not at a constant
         /// binding (see ContentDraw::recordFullscreen).
@@ -192,7 +192,7 @@ class FrameHead final {
      * @brief ONE PASS of the frame, in the order the frame states them.
      */
     struct Pass {
-        /// The pass' facts, filled where the frame CLAIMS what it will run (see Device::FrameDriver::claimPasses): the
+        /// The pass' facts, filled where the frame CLAIMS what it will run (see FrameDriver::claimPasses): the
         /// frame entry (its name and declared inputs), the draw it carries, and WHERE IT DRAWS as one value. ONE PASS,
         /// ONE SLOT - the plan half below is what the head resolves INTO it, so the pass is one value here and not a
         /// second list beside it (`G1`).
@@ -204,7 +204,7 @@ class FrameHead final {
         PassTarget target{};
 
         /// The record each draw packet SAMPLES - a full-screen packet's source - one entry per packet, or null. It is
-        /// resolved where the frame CLAIMS the pass (see `Device::FrameDriver::resolveReadSet`), so a release announced
+        /// resolved where the frame CLAIMS the pass (see `FrameDriver::resolveReadSet`), so a release announced
         /// after the claim parks the record instead of taking the picture away, and the record loop reads this value
         /// rather than asking the target map again (which took its lock on the recording path).
         std::vector<std::shared_ptr<TargetObjects>> sources{};
@@ -336,7 +336,7 @@ class FrameHead final {
     }
 
   public:
-    /// The 1x1 white stand-in an absent 2D texture slot binds (see ContentCaches::resolveTextures); null when it
+    /// The 1x1 white stand-in an absent 2D texture slot binds (see ContentPlanner::resolveTextures); null when it
     /// could not be made, which is the one condition under which a call must not record.
     VkImageView fallback_view{ VK_NULL_HANDLE };
     /// The 1x1x6 white cube stand-in a cube-sampled BaseColor slot binds when its map is absent; paired with

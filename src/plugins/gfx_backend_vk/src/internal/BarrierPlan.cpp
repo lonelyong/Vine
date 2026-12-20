@@ -30,8 +30,10 @@ ImageState stateOf(const ImageLayout usage) noexcept
                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT };
     case ImageLayout::ShaderReadOnly:
+        // BOTH GRAPHICS STAGES SAMPLE: the content set declares its sampler bindings for vertex and fragment
+        // (`ContentPrograms.cpp`), so a vertex-stage fetch must wait for the transition as well as a fragment read.
         return ImageState{ VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                           VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                            VK_ACCESS_2_SHADER_READ_BIT };
     case ImageLayout::Present:
         // The one layout the platform owns rather than a queue operation: nothing is synchronised beyond handing the

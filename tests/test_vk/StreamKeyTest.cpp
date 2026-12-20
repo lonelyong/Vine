@@ -83,7 +83,7 @@ TEST(StreamKeyTest, ADifferentBufferIsAnotherKeyEvenAtTheSameRevision)
 TEST(StreamKeyTest, ANullBufferNamesNothing)
 {
     // AN EMPTY CHANNEL IS A HOLE, not an upload of zero bytes: the cache only builds a stream from bytes that exist, so
-    // a null buffer has to answer a key no entry can be filed under (see `ContentCaches::ensureStream`).
+    // a null buffer has to answer a key no entry can be filed under (see `ContentGeometry`'s ensureStream).
     const sptr<const vn::Buffer<float>> none;
     EXPECT_EQ(streamKeyOf(none.get()), StreamKey{}) << "a null buffer produced a key an entry could be filed under";
 }

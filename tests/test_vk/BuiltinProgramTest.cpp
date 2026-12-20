@@ -441,7 +441,7 @@ TEST(VkBuiltinProgramTest, AnInstanceStreamNamesItsBufferAndEndsWhenItDies)
     const std::uint32_t resident = streamsLive(backend->frameReport());
     ASSERT_GE(resident, 3U) << "positions, indices and the instance stream are three live streams";
 
-    // THE ENTRY NAMES THE BUFFER, IT DOES NOT HOLD IT (see ContentCaches' StreamEntry): a share held here would keep
+    // THE ENTRY NAMES THE BUFFER, IT DOES NOT HOLD IT (see ContentGeometry's StreamEntry): a share held here would keep
     // the buffer alive for as long as the entry exists, so the cache could never learn that the host let go. The lease
     // answers without owning, which leaves the count at this test's own reference.
     frame                       = FrameDescription{};
@@ -449,7 +449,7 @@ TEST(VkBuiltinProgramTest, AnInstanceStreamNamesItsBufferAndEndsWhenItDies)
     EXPECT_EQ(instances.useCount(), 1U) << "the instance stream names this buffer's address without keeping it alive";
 
     // THE HOST LETS GO, AND NOTHING ANNOUNCES A RELEASE: a frame's end is where the cache withdraws a stream whose
-    // buffer died (see ContentCaches::endFrame and StreamEntry::sourceIsStale).
+    // buffer died (see ContentGeometry::sweepUnheldGeometries and StreamEntry::sourceIsStale).
     instances.reset();
     backend->executeFrame(
         frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ commandOf(geometry, program, material) })),

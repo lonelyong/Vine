@@ -2,6 +2,7 @@
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -72,7 +73,9 @@ class VN_BACKEND_VK_API ContentDraw final {
      * - VIEWS ONLY. The source's IMAGES are not here because a recorder never moves them: the transitions a sampled
      *   picture needs are recorded in pass order, against the per-image records the source target owns (`G1`: one fact
      *   one owner, and the source is the owner). An empty span is a source this device never built, which makes the
-     *   call report and skip instead of binding nothing.
+     *   call report and skip instead of binding nothing. A source with more than `kFullscreenSamplerBindings` colours
+     *   is refused (`vk.content.screen_source_too_wide`) rather than silently sampled with its extra attachments
+     *   dropped.
      * - ONE CONTIGUOUS SPAN because the set binds 0..N-1 as one call (`vkUpdateDescriptorSets` over the same array),
      *   which is also why `PassRole` keeps its views in their own span.
      * - THE DEPTH PICTURE FOLLOWS THE COLOURS (`graphics-rendering.md` F14, `kFullscreenSamplerBindings`): a produced
@@ -80,7 +83,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      *   `views.size()` - the value is null when the source has no depth picture, or when the ABI has no slot left for
      *   one (a source with `kFullscreenSamplerBindings` colours fills every binding itself).
      * - THE PASS' IMPORTED TEXTURES ARE NOT HERE: they are the frame head's answer (`FrameHead::DrawPlan::imports`),
-     *   resolved by `ContentCaches::resolveImports`, and the recorder places them after this picture set, in declaration
+     *   resolved by `ContentPlanner::resolveImports`, and the recorder places them after this picture set, in declaration
      *   order - the party that knows the picture set is the one that decides where they start (F14).
      */
     struct FullscreenSource {
@@ -180,7 +183,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @brief Opens one recording run: forgets what the last frame left in its command buffer.
      *
      * @details
-     * - DYNAMIC STATE IS COMMAND BUFFER STATE, and every frame begins a NEW command buffer (see `Device::FrameDriver`),
+     * - DYNAMIC STATE IS COMMAND BUFFER STATE, and every frame begins a NEW command buffer (see `FrameDriver`),
      *   so what the last frame set is not a fact about this one. This call is where that boundary is stated, and it is
      *   why the recorder can skip a state command that has not changed.
      */

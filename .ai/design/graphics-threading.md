@@ -94,7 +94,7 @@ There is exactly one answer to "when does this copy expire": the publication val
 ### 2.4 Byte content: the counters are atomic, the bytes still do not take the value channel
 
 - **What it is**: a geometry's **shape** (channel set, slices, primitives) goes through the published description value; a geometry's/texture's **bytes** do not — bytes are written on the writer's own
-  thread (a loading worker, a streaming write), and a residency entry asks "is the revision I uploaded still the one it uploaded" (`ContentCaches::Progress`' `streams_live` and the revision in the
+  thread (a loading worker, a streaming write), and a residency entry asks "is the revision I uploaded still the one it uploaded" (`ContentGeometry::Progress`' `streams_live` and the revision in the
   residency key).
 - **Where the synchronisation is**: `Buffer::revision` and `Texture::revision` are `std::atomic<std::uint64_t>` — the writer (the `Edit` scope
   ending / `setRevision` / one fill) releases, the reader (`revision()`) acquires, so "observing the new revision" means "seeing the bytes written before
@@ -360,7 +360,7 @@ There is exactly one answer to "when does this copy expire": the publication val
   the residency claims' locks are leaves. A change that needs a second lock inside one of them states the new order here, in this list, before it lands -
   that sentence is the whole defence against an ABBA, and it is cheaper than a lock-order detector.
 - **The shipped backend**: `vk` keeps the frame machinery on the session/driver (collection staging, frame-head snapshot, the device gate's two sides, `FrameHead` value plans,
-  a lock-free recording path), and wires `ResidencyClaims` into the frame (F4) — `ContentCaches::ensureGeometry` asks the table first, and the frame-scoped `FrameBuilds`
+  a lock-free recording path), and wires `ResidencyClaims` into the frame (F4) — `ContentGeometry::ensureGeometry` asks the table first, and the frame-scoped `FrameBuilds`
   publishes after the frame fence waits. The decision and its argument are in `../decisions/ADR-2026-11-15-device-is-a-pool-sessions-own-frames.md`, and the shape of the
   implementation is in `graphics-sessions.md` (types, lock table, state machines).
 

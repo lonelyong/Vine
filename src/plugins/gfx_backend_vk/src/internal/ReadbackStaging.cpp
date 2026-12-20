@@ -125,9 +125,11 @@ StagingRunResult ReadbackStaging::run(const VkQueue queue, std::mutex& submit_lo
     }
     answered.wait = answered.submit == VK_SUCCESS ? table_->vkWaitForFences(device_, 1U, &fence_, VK_TRUE, UINT64_MAX)
                                                   : answered.submit;
-    (void)table_->vkResetFences(device_, 1U, &fence_);
 
     if (answered.wait == VK_SUCCESS) {
+        // A SIGNALED FENCE IS RESET BEFORE REUSE; a failed wait may leave it on an unfinished submission, which
+        // `VUID-vkResetFences-pFences-01123` forbids resetting (the staging object destroys it either way).
+        (void)table_->vkResetFences(device_, 1U, &fence_);
         // A failed mapping is not a failed copy: bytes() answers empty and the caller's "is this a whole picture"
         // check refuses the read (the mapping is a second fact, not a third way to lose the copy).
         mapped_ = allocator_->map(memory_);

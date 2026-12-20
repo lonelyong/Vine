@@ -233,7 +233,7 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      *   `createSwapchainObjects`), and the semaphores are fresh - so nothing is left signalled and no stale layout
      *   survives. It costs one device idle on a path that is already a failure; a steady frame never sees it.
      * - The DEVICE decides when: the frame body calls this on the paths where the command buffer did not run (see
-     *   `Device::FrameDriver::executeFrame`), and only while an image is acquired.
+     *   `FrameDriver::executeFrame`), and only while an image is acquired.
      */
     void abandonFrame() noexcept;
 

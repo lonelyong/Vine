@@ -1,13 +1,14 @@
 #pragma once
 
+#include <vine/backend_vk/backend_vk_global.hpp>
+
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string_view>
 #include <vector>
-
-#include <vine/backend_vk/backend_vk_global.hpp>
 
 #include <volk.h>
 
@@ -27,7 +28,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   which a plan that never learned the shape keeps; the two must not compare equal.
  * - THE KEY SURVIVES DYNAMIC RENDERING. It is a PIPELINE cache key fact (the attachment set a pipeline was built for),
  *   not a `VkRenderPass` handle: since Vulkan 1.3 states the attachments on the command buffer, the set is named by
- *   the compatibility the key belongs to (see `ContentCaches` and `DynamicRendering`).
+ *   the compatibility the key belongs to (see `ContentPrograms` and `DynamicRendering`).
  */
 inline constexpr vn::graphics::RenderPassKey kSingleSubpassRenderPass{ 1U };
 
@@ -383,7 +384,8 @@ struct TargetObjects {
     bool transitionDepthPicture(const VolkDeviceTable& table, VkCommandBuffer commands, ImageLayout to, RecordingTally* tally = nullptr) noexcept;
 
     /**
-     * @brief Puts every layout record back to `Undefined` because the commands that would have moved them never ran.
+     * @brief Puts this set's own layout records back to `Undefined` because the commands that would have moved them
+     *        never ran.
      *
      * @details
      * - WHY THIS IS NOT "IMPORTANTLY WRONG": the records follow the RECORDED commands on the premise that the command
@@ -392,10 +394,13 @@ struct TargetObjects {
      *   image is still where the LAST EXECUTED frame left it and its contents are the pass' own business. `Undefined`
      *   is the only honest answer then, and it is also the SAFE one: the next pass discards what is there instead of
      *   loading it, and a barrier stated from `Undefined` is legal whatever the image really holds.
+     * - A BORROWED DEPTH IS THE LENDER'S RECORD, so it is not this set's to reset: the frame body logs the lender's
+     *   previous layout before a borrowing pass opens and restores it in reverse on rewind (`FrameDriver`), because
+     *   clearing it here would discard a picture the lender wrote or lose the exact record a failed frame must keep.
      * - `fresh` follows: no pass has drawn into this set as far as anything on the GPU is concerned, so a readback's
      *   `NotReady` hint and a first pass' CLEAR are the right answers again (`G4`).
      * - NOT a mover: this is a bookkeeping rewind for a frame that did not run, and the only caller is the frame body's
-     *   failure path (see `Device::FrameDriver::executeFrame`).
+     *   failure path (see `FrameDriver::executeFrame`).
      */
     void resetLayouts() noexcept;
 

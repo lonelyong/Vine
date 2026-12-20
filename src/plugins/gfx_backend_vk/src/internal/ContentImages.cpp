@@ -4,8 +4,10 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -102,22 +104,28 @@ VkBorderColor borderColorOf(vn::graphics::Sampler::BorderColor color) noexcept
 }
 
 /**
- * @brief Rounds @p offset up to the four-byte boundary a `vkCmdCopyBufferToImage` source offset must respect.
+ * @brief Rounds @p offset up to a `VkBufferImageCopy` source offset boundary for @p alignment bytes per texel.
  *
  * @details
- * - `VkBufferImageCopy::bufferOffset` must be a multiple of the format's texel block size, which is four for every
- *   uncompressed format and larger only for block-compressed ones; a level that is not a multiple of four bytes (an odd
- *   `R8` mip, say) would otherwise put the next region at an offset the driver is entitled to refuse.
+ * - `VkBufferImageCopy::bufferOffset` must be a multiple of the format's texel block size
+ *   (VUID-vkCmdCopyBufferToImage-dstImage-07975). For the uncompressed colour formats this backend uploads that is
+ *   `bytesPerPixel`: 1, 2, 3, 4, 8 or 16 - not a universal four-byte boundary. An `Rgb8` texel block is three bytes
+ *   and an `Rgba16Float` block is eight, so centring every level on four would put the next region at an offset the
+ *   driver is entitled to refuse.
  * - It is a free function because it is a fact about the COPY, not about one upload: both the sizing walk and the
  *   writing walk of `prepareUpload` have to round the same way, or the buffer would be sized for one layout and filled
  *   by another.
  *
- * @param offset The byte offset to round.
- * @return The smallest four-byte multiple that is not below @p offset.
+ * @param offset    The byte offset to round.
+ * @param alignment The format's texel block size in bytes (1 or less rounds nothing).
+ * @return The smallest multiple of @p alignment that is not below @p offset.
  */
-constexpr VkDeviceSize alignedCopyOffset(const VkDeviceSize offset) noexcept
+constexpr VkDeviceSize alignedCopyOffset(const VkDeviceSize offset, const VkDeviceSize alignment) noexcept
 {
-    return (offset + 3U) & ~VkDeviceSize{ 3U };
+    if (alignment <= 1U) {
+        return offset;
+    }
+    return ((offset + alignment - 1U) / alignment) * alignment;
 }
 
 } // namespace
@@ -126,7 +134,7 @@ struct ContentImages::Impl {
     /**
      * @brief One uploaded texture revision.
      *
-     * THE ENTRY IS THE SHAREABLE UNIT (see ParkFn): the table owns one, and every frame that resolved its view holds
+     * THE ENTRY IS THE SHAREABLE UNIT (see ContentParkFn): the table owns one, and every frame that resolved its view holds
      * one too - so a release can erase the table's share while a recording frame keeps reading the image, and the park
      * destroys them when neither is left and the submission watermark has passed.
      * IT NAMES THE TEXTURE, IT DOES NOT HOLD IT (see the class note): `source` answers "did this texture end", and
@@ -147,8 +155,8 @@ struct ContentImages::Impl {
     /// The device's memory pool (borrowed: the device owns it and outlives this cache).
     MemoryAllocator* allocator{ nullptr };
 
-    /// The device's park seam (see ParkFn). Empty destroys immediately (before initialize, during teardown).
-    ParkFn park{};
+    /// The device's park seam (see ContentParkFn). Empty destroys immediately (before initialize, during teardown).
+    ContentParkFn park{};
 
     /// The largest anisotropy factor the device honours (see setMaxAnisotropy): a sampler built above it would be an
     /// invalid create, so the request is clamped here - the same number the capabilities report.
@@ -529,9 +537,11 @@ struct ContentImages::Impl {
      *   that lets the recording half answer no failure at all (review 19 `Z15`).
      * - ONE ALLOCATION AND ONE MAPPING FOR THE WHOLE UPLOAD: the layers of a cube map are regions of one buffer rather
      *   than six buffers, so a mid-way refusal cannot leave half the faces' staging behind - there is no half.
-     * - EVERY LEVEL'S BASE IS ROUNDED to the copy command's four-byte rule, so a mip chain whose levels are not a
-     *   multiple of four bytes (an `R8` texture with an odd level) still states a legal `bufferOffset` - the sizing walk
-     *   and the writing walk round identically, which is what keeps the buffer and the regions the same layout.
+     * - EVERY LEVEL'S BASE IS ROUNDED to the format's texel block size (`bytesPerPixel`), the alignment
+     *   `VkBufferImageCopy::bufferOffset` requires (VUID-vkCmdCopyBufferToImage-dstImage-07975). A level whose size is
+     *   not a multiple of the block size (an odd `R8` mip, an `Rgb8` row, an `Rgba16Float` texel) still states a legal
+     *   offset - the sizing walk and the writing walk round identically, which is what keeps the buffer and the
+     *   regions the same layout.
      *
      * @param texture The texture whose CPU images are staged.
      * @param staged  Receives the buffer, its slice, the image range and the regions (populated only on true).
@@ -540,9 +550,10 @@ struct ContentImages::Impl {
      */
     [[nodiscard]] bool prepareUpload(const vn::graphics::Texture& texture, StagedUpload& staged, vn::String* why)
     {
+        const VkDeviceSize copy_alignment = static_cast<VkDeviceSize>(vn::imaging::bytesPerPixel(texture.format()));
         // THE TOTAL FIRST, from the same walk the copy below takes: every level of every layer, each starting on a
-        // copy-aligned boundary.
-        VkDeviceSize total = 0;
+        // texel-block-aligned boundary.
+        VkDeviceSize total                = 0;
         for (int layer = 0; layer < texture.layerCount(); ++layer) {
             const rptr<const vn::imaging::Image> image = texture.layer(layer);
             if (image == nullptr) {
@@ -552,7 +563,7 @@ struct ContentImages::Impl {
                 return false;
             }
             for (int mip = 0; mip < image->mipCount(); ++mip) {
-                total = alignedCopyOffset(total) + static_cast<VkDeviceSize>(image->mipByteSize(mip));
+                total = alignedCopyOffset(total, copy_alignment) + static_cast<VkDeviceSize>(image->mipByteSize(mip));
             }
         }
         if (total == 0U) {
@@ -579,8 +590,8 @@ struct ContentImages::Impl {
             // THE IMAGE'S OWN MIP COUNT, the same walk the sizing above took: a chain that disagreed with the texture's
             // would otherwise state regions for levels it does not hold.
             for (int mip = 0; mip < image->mipCount(); ++mip) {
-                base                                      = alignedCopyOffset(base);
-                const std::size_t bytes                   = image->mipByteSize(mip);
+                base                    = alignedCopyOffset(base, copy_alignment);
+                const std::size_t bytes = image->mipByteSize(mip);
                 std::memcpy(mapped + base, image->mipData(mip).data(), bytes);
                 VkBufferImageCopy region{};
                 region.bufferOffset                    = base;
@@ -752,7 +763,7 @@ ContentImages::~ContentImages()
     destroy();
 }
 
-bool ContentImages::create(const VolkDeviceTable& table, const VkDevice device, MemoryAllocator& allocator)
+bool ContentImages::create(const VolkDeviceTable& table, const VkDevice device, MemoryAllocator& allocator, const ContentLock::Lock& held)
 {
     destroy();
     if (device == VK_NULL_HANDLE) {
@@ -762,36 +773,45 @@ bool ContentImages::create(const VolkDeviceTable& table, const VkDevice device, 
     impl->device    = device;
     impl->allocator = &allocator;
     // The fallback sampler reads the 1x1 white stand-in; it is also what an absent slot is sampled with.
-    impl->fallback_sampler = samplerFor(vn::graphics::Sampler{});
-    return impl->fallback_sampler != VK_NULL_HANDLE;
+    impl->fallback_sampler = samplerFor(vn::graphics::Sampler{}, held);
+    if (impl->fallback_sampler == VK_NULL_HANDLE) {
+        destroy(); // a refused fallback leaves no half-built cache behind (see the header)
+        return false;
+    }
+    return true;
 }
 
-void ContentImages::setMaxAnisotropy(const float max_anisotropy) noexcept
+void ContentImages::setMaxAnisotropy(const float max_anisotropy, const ContentLock::Lock& held) noexcept
 {
+    (void)held;
     // BELOW 2 THERE IS NOTHING TO FILTER ANISOTROPICALLY: the value is clamped up to 1 so a caller cannot build a
     // sampler with a meaningless factor.
     impl->max_anisotropy = max_anisotropy >= 1.0F ? max_anisotropy : 1.0F;
 }
 
-void ContentImages::setMaxTextureExtent(const std::uint32_t max_extent) noexcept
+void ContentImages::setMaxTextureExtent(const std::uint32_t max_extent, const ContentLock::Lock& held) noexcept
 {
+    (void)held;
     impl->max_texture_extent = max_extent;
 }
 
-void ContentImages::setMaxSamplerLodBias(const float max_lod_bias) noexcept
+void ContentImages::setMaxSamplerLodBias(const float max_lod_bias, const ContentLock::Lock& held) noexcept
 {
+    (void)held;
     // THE SPEC COMPARES THE ABSOLUTE VALUE, so the clamp is symmetric: a device answer below zero is not a smaller
     // range, it is no range at all, and 0 keeps every bias at 0 rather than inverting the sign.
     impl->max_sampler_lod_bias = max_lod_bias >= 0.0F ? max_lod_bias : 0.0F;
 }
 
-void ContentImages::setMaxSamplerCount(const std::uint32_t max_samplers) noexcept
+void ContentImages::setMaxSamplerCount(const std::uint32_t max_samplers, const ContentLock::Lock& held) noexcept
 {
+    (void)held;
     impl->max_sampler_count = max_samplers;
 }
 
-void ContentImages::setRetirement(ParkFn park)
+void ContentImages::setRetirement(ContentParkFn park, const ContentLock::Lock& held)
 {
+    (void)held;
     impl->park = std::move(park);
 }
 
@@ -832,20 +852,25 @@ void ContentImages::destroy() noexcept
             }
             stand_in = Impl::StandIn{};
         }
-        // The fallback sampler is one of `samplers` (created through samplerFor), so it was destroyed with them.
-        impl->fallback_sampler = VK_NULL_HANDLE;
     }
-    impl->table          = nullptr;
-    impl->device         = VK_NULL_HANDLE;
-    impl->allocator      = nullptr;
-    impl->built          = 0;
-    impl->uploaded_bytes = 0;
-    impl->released       = 0;
-    impl->bytes_total    = 0;
+    // The fallback sampler is one of `samplers` (created through samplerFor), so it was destroyed with them.
+    impl->fallback_sampler     = VK_NULL_HANDLE;
+    impl->table                = nullptr;
+    impl->device               = VK_NULL_HANDLE;
+    impl->allocator            = nullptr;
+    impl->built                = 0;
+    impl->uploaded_bytes       = 0;
+    impl->released             = 0;
+    impl->bytes_total          = 0;
+    impl->max_anisotropy       = 1.0F;
+    impl->max_sampler_lod_bias = 2.0F;
+    impl->max_sampler_count    = 0U;
+    impl->max_texture_extent   = 0U;
 }
 
-ContentImages::Progress ContentImages::progress() const noexcept
+ContentImages::Progress ContentImages::progress(const ContentLock::Lock& held) const noexcept
 {
+    (void)held;
     Progress out;
     out.builds     = impl->built;
     out.bytes      = impl->uploaded_bytes;
@@ -864,23 +889,28 @@ ContentImages::Progress ContentImages::progress() const noexcept
     return out;
 }
 
-bool ContentImages::releaseTexture(const vn::graphics::Texture& texture)
+std::size_t ContentImages::releaseTexture(const vn::graphics::Texture& texture, const ContentLock::Lock& held)
 {
+    (void)held;
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
-        return false;
+        return 0U;
     }
-    bool dropped = false;
-    const vn::graphics::ContentRef ref   = texture.ref();
-    const auto                     found = impl->textures.find(ref);
-    if (found != impl->textures.end()) {
-        impl->bytes_total -= found->second->bytes;
-        // THE IMAGE LEAVES THE TABLE NOW AND THE OBJECTS FOLLOW LATER (see releaseLater): the next frame uploads the
-        // texture again, which is what the release costs, and the Vulkan image dies once the device's watermark has
-        // passed the submission that could still sample it AND no frame still names the entry.
-        std::shared_ptr<Impl::Entry> doomed = std::move(found->second);
-        impl->textures.erase(found);
+    std::size_t                    dropped = 0U;
+    const vn::graphics::ContentRef ref     = texture.ref();
+    // EVERY REVISION OF THIS TEXTURE GOES: an announcement names the OBJECT, not one version of it (the rule
+    // `ContentGeometry::dropUploads` states for a buffer), so a superseded or pending revision leaves with the
+    // current one. THE IMAGES LEAVE THE TABLE NOW AND THE OBJECTS FOLLOW LATER (see releaseLater): the next frame
+    // uploads the texture again, while a frame that already resolved the view keeps its share until the watermark.
+    for (auto entry = impl->textures.begin(); entry != impl->textures.end();) {
+        if (entry->first.id != ref.id) {
+            ++entry;
+            continue;
+        }
+        impl->bytes_total -= entry->second->bytes;
+        std::shared_ptr<Impl::Entry> doomed = std::move(entry->second);
+        entry                               = impl->textures.erase(entry);
         impl->parkEntry(std::move(doomed));
-        dropped = true;
+        ++dropped;
     }
     // A COPY THAT IS NOT PUBLISHED YET GOES THE SAME WAY: a promotion must not resurrect a texture the host let go, so
     // the pending entry leaves its batch now - and its objects are parked like any other, because the batch's command
@@ -888,24 +918,25 @@ bool ContentImages::releaseTexture(const vn::graphics::Texture& texture)
     for (auto& [batch, book] : impl->batches) {
         (void)batch;
         for (auto pending = book.pending.begin(); pending != book.pending.end();) {
-            if ((*pending)->key != ref) {
+            if ((*pending)->key.id != ref.id) {
                 ++pending;
                 continue;
             }
             std::shared_ptr<Impl::Entry> doomed = std::move(*pending);
             pending                             = book.pending.erase(pending);
             impl->parkEntry(std::move(doomed));
-            dropped = true;
+            ++dropped;
         }
     }
-    if (dropped) {
+    if (dropped > 0U) {
         ++impl->released;
     }
-    return true;
+    return dropped;
 }
 
-std::uint32_t ContentImages::sweepUnheldTextures() noexcept
+std::uint32_t ContentImages::sweepUnheldTextures(const ContentLock::Lock& held) noexcept
 {
+    (void)held;
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
         return 0;
     }
@@ -914,10 +945,15 @@ std::uint32_t ContentImages::sweepUnheldTextures() noexcept
         auto next = entry;
         ++next;
         const std::shared_ptr<Impl::Entry>& candidate = entry->second;
-        // THE ENTRY'S LEASE IS THE PROBE (see the header): a material slot or a pass' imported input holds its own share
-        // of the texture, so a texture still named by content is alive - and only a texture nobody holds any more
-        // answers empty.
-        const bool unheld = candidate == nullptr || candidate->source.expired();
+        // THE ENTRY'S WEAK HANDLE AND ITS KEY ARE THE PROBE (see the header): a material slot or a pass' imported
+        // input holds its own share of the texture, so a texture still named by content is alive - and when the SAME
+        // object moves to a newer revision, the row's key names a revision nobody can ask for again (`viewFor` looks
+        // the current `ref()` up), so it ends here too - the arm `StreamEntry::sourceIsStale` gives the stream table.
+        bool unheld = candidate == nullptr;
+        if (!unheld) {
+            const vn::sptr<const vn::graphics::Texture> live = candidate->source.lock();
+            unheld = live == nullptr || live->ref() != candidate->key;
+        }
         if (unheld) {
             std::shared_ptr<Impl::Entry> doomed = std::move(entry->second);
             impl->textures.erase(entry);
@@ -933,8 +969,9 @@ std::uint32_t ContentImages::sweepUnheldTextures() noexcept
     return withdrawn;
 }
 
-void ContentImages::batchCompleted(const BatchId batch) noexcept
+void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock& held) noexcept
 {
+    (void)held;
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
         return;
     }
@@ -956,11 +993,34 @@ void ContentImages::batchCompleted(const BatchId batch) noexcept
             book.retired.push_back(std::move(entry));
             continue;
         }
-        const auto resident = impl->textures.find(key);
+        // ONE RESIDENT REVISION PER TEXTURE: the table may hold the same revision (a competitor's copy) or an earlier
+        // one (the texture was edited while this copy was in flight), so the resident row is looked up by KEY OR ID -
+        // a promotion replaces what the texture held rather than adding a second row for the same object.
+        auto resident = impl->textures.find(key);
+        if (resident == impl->textures.end()) {
+            for (auto candidate = impl->textures.begin(); candidate != impl->textures.end(); ++candidate) {
+                if (candidate->first.id == key.id) {
+                    resident = candidate;
+                    break;
+                }
+            }
+        }
         if (resident != impl->textures.end()) {
+            if (resident->first != key && key.revision < resident->first.revision) {
+                // AN OLDER REVISION THAT FINISHED AFTER A NEWER ONE NEVER REPLACES IT: this copy is retired and the
+                // newer row stays resident (revisions only move forward: see Texture::setLayer).
+                book.retired.push_back(std::move(entry));
+                continue;
+            }
             impl->bytes_total -= resident->second->bytes;
             book.retired.push_back(std::move(resident->second));
-            resident->second = std::move(entry);
+            if (resident->first == key) {
+                resident->second = std::move(entry);
+            }
+            else {
+                impl->textures.erase(resident);
+                impl->textures.emplace(key, std::move(entry));
+            }
         }
         else {
             impl->textures.emplace(key, std::move(entry));
@@ -988,8 +1048,9 @@ void ContentImages::batchCompleted(const BatchId batch) noexcept
     impl->batches.erase(found);
 }
 
-void ContentImages::batchAbandoned(const BatchId batch) noexcept
+void ContentImages::batchAbandoned(const BatchId batch, const ContentLock::Lock& held) noexcept
 {
+    (void)held;
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
         return;
     }
@@ -1027,8 +1088,9 @@ void ContentImages::batchAbandoned(const BatchId batch) noexcept
     impl->batches.erase(found);
 }
 
-bool ContentImages::hasPendingUploads(const BatchId batch) const noexcept
+bool ContentImages::hasPendingUploads(const BatchId batch, const ContentLock::Lock& held) const noexcept
 {
+    (void)held;
     // THE BATCH'S OWN BOOKS ARE THE LEDGER: a staging buffer exists from "a copy was recorded" until "that copy
     // completed", and a pending entry from the same moment until it is published - so either being non-empty means
     // this batch has recorded work that has not run yet.
@@ -1036,8 +1098,14 @@ bool ContentImages::hasPendingUploads(const BatchId batch) const noexcept
     return found != impl->batches.end() && (!found->second.staging.empty() || !found->second.pending.empty());
 }
 
-ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graphics::Texture>& texture, const VkCommandBuffer commands, const BatchId batch, vn::String* why, RecordingTally* tally)
+ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graphics::Texture>& texture,
+                                                  const VkCommandBuffer                        commands,
+                                                  const BatchId                                batch,
+                                                  const ContentLock::Lock&                     held,
+                                                  vn::String*                                  why,
+                                                  RecordingTally*                              tally)
 {
+    (void)held;
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
         return {};
     }
@@ -1066,7 +1134,7 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
         }
     }
     // NOTHING SERVES IT YET, so its copy is recorded here - and a copy may not be recorded inside a rendering instance:
-    // the frame head records every upload before the first pass begins (see ContentCaches::resolveTextures).
+    // the frame head records every upload before the first pass begins (see ContentPlanner::resolveTextures).
     if (commands == VK_NULL_HANDLE) {
         if (why != nullptr) {
             *why = vn::String(u8"vk: a material texture was not prepared before its rendering instance began");
@@ -1101,8 +1169,9 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
     return TextureView{ book.pending.back()->view, book.pending.back() };
 }
 
-VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, vn::String* why)
+VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, const ContentLock::Lock& held, vn::String* why)
 {
+    (void)held;
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
         return VK_NULL_HANDLE;
     }
@@ -1176,35 +1245,44 @@ VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, vn::St
 
     VkSampler handle = VK_NULL_HANDLE;
     if (impl->table->vkCreateSampler(impl->device, &info, nullptr, &handle) != VK_SUCCESS) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: vkCreateSampler refused the sampler state (see the loader's report)");
+        }
         return VK_NULL_HANDLE;
     }
     impl->samplers.emplace_back(sampler, handle);
     return handle;
 }
 
-ContentImages::TextureView ContentImages::ensureFallback(const VkCommandBuffer commands, const BatchId batch, vn::String* why, RecordingTally* tally)
+ContentImages::FallbackViews
+ContentImages::ensureFallback(const VkCommandBuffer commands, const BatchId batch, const ContentLock::Lock& held, vn::String* why, RecordingTally* tally)
 {
-    const TextureView two_d = impl->ensureStandIn(Impl::StandInKind::D2, commands, batch, why, tally);
-    if (two_d.view != VK_NULL_HANDLE) {
+    (void)held;
+    FallbackViews views;
+    views.two_d = impl->ensureStandIn(Impl::StandInKind::D2, commands, batch, why, tally);
+    if (views.two_d.view != VK_NULL_HANDLE) {
         // The cube stand-in is paired with the 2D one (see fallbackCubeView): a failure there leaves the 2D view usable
-        // and shows as a null fallbackCubeView rather than in this call's `why`.
-        (void)impl->ensureStandIn(Impl::StandInKind::Cube, commands, batch, nullptr, tally);
+        // and shows as a null cube view rather than in this call's `why`.
+        views.cube = impl->ensureStandIn(Impl::StandInKind::Cube, commands, batch, nullptr, tally);
     }
-    return two_d;
+    return views;
 }
 
-VkImageView ContentImages::fallbackView() const noexcept
+VkImageView ContentImages::fallbackView(const ContentLock::Lock& held) const noexcept
 {
+    (void)held;
     return impl->standInView(Impl::StandInKind::D2);
 }
 
-VkImageView ContentImages::fallbackCubeView() const noexcept
+VkImageView ContentImages::fallbackCubeView(const ContentLock::Lock& held) const noexcept
 {
+    (void)held;
     return impl->standInView(Impl::StandInKind::Cube);
 }
 
-VkSampler ContentImages::fallbackSampler() const noexcept
+VkSampler ContentImages::fallbackSampler(const ContentLock::Lock& held) const noexcept
 {
+    (void)held;
     return impl->fallback_sampler;
 }
 

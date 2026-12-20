@@ -26,7 +26,7 @@ VN_BACKEND_VK_NS_BEGIN
  *        leases two drivers contend for, and the release that parks what it removed.
  *
  * @details
- * - WHY ONE OBJECT (`G1` / `G5`). A target's lifetime used to be three owners: the device's map (`Impl::targets`),
+ * - WHY ONE OBJECT (`G1` / `G5`). A target's lifetime used to be three owners: the device's map,
  *   a claim table that decided who may build or write it, and the `TargetObjects` record that holds the images. "Who
  *   may build / change / release this target" could not be answered without reading all three. Here the table IS the
  *   answer: one lock for the map, one set of claim books, one release path - and `Device` only forwards.

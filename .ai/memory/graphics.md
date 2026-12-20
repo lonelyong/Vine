@@ -4830,3 +4830,152 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `test_vk`, `test_gui`, `test_robotstudio`, `test_meshstudio` green; `backend_abi`, `header_symbols`,
   `public_docs`, `include_hygiene`, `api_style` clean. ADR:
   `.ai/decisions/ADR-2026-12-20-a-material-binding-is-a-value.md`.
+
+## 2026-12-20 - backend_vk steady-frame allocations and FrameBuilds extraction
+
+- **Steady-frame allocation**: `FrameBuilds` moved out of `ContentCaches` to top-level
+  `internal/FrameBuilds.hpp/.cpp`; its `begin()`/`clear()` reuse the resolved-geometry memo and the claim / copy /
+  borrow vectors across frames, and `FrameDriver` holds one book for both frame verbs. The pipeline cache lookup
+  reuses `pipeline_key_scratch` (compatibility lists assigned in place) and skips vertex-input vector construction
+  on a hit; `buildPipeline` takes the key by const reference.
+- **Tests/gates**: `test_vk` green; `include_hygiene`, `vk_exposure`, `comment_blocks`, `api_style`,
+  `header_symbols`, `public_docs`, `diagnostic_formats`, `vk_layout_literals`, `vk_buffer_creation`, `vk_bindings`
+  clean (0 findings). Design docs updated (`vk-backend.md` 2.17/2.21/4.3, `graphics-sessions.md`).
+
+## 2026-12-20 - DeviceCore and first-class FrameDriver (Stage A of the vk backend structure split)
+
+- **What landed**: `Device::Impl` is now `DeviceCore` (`include/vine/backend_vk/internal/DeviceCore.hpp` +
+  `src/internal/DeviceCore.cpp`): the shared device state (Vulkan handles, allocator, caches, target table, window state,
+  clock + park queue, locks, report episodes, the driver pool) with the clock/queue/retirement and diagnostic verbs
+  (`addFrameDriver` / `removeFrameDriver` / `beginFrame` / `finishFrame` / `noteSubmission` / `noteCompletion` /
+  `noteDeviceWait` / `retirementNumbers` / `releaseAllParked`, `report` / `reportHostReentry` / `noteDeviceLost` /
+  `noteMemoryRefusal`). `Device::FrameDriver` is now the top-level `FrameDriver` (`internal/FrameDriver.hpp` +
+  `src/internal/FrameDriver.cpp`), borrowing `DeviceCore`; `FrameBooks` lives in `FrameDriver.hpp` and `FrameRecording` /
+  `MovedLayout` in `internal/FrameRecording.hpp`. `Device` is the `RenderBackend` facade: `Device.cpp` keeps lifecycle,
+  host verbs and the frame-driver seam, `DeviceReadback.cpp` holds the colour/depth readbacks and `copyImageToHost`, and
+  `DeviceReport.cpp` holds frame/diagnostic reporting and the test doors. No public SDK/ABI change (ABI stays 37u).
+- **Why**: one owner per concept (`G1` / `G2`): the device's shared state is one explicitly named object the drivers borrow,
+  and a driver is no longer a nested class reaching into `Device`'s private members (`P9`); the device facade no longer
+  carries the driver or the readback implementations.
+- **Tests/gates**: build `vn_plugin_gfx_backend_vk` + `test_vk`; `ctest -R test_vk` green (final run 12.18 s); all static gates green
+  (`include_hygiene`, `vk_exposure`, `comment_blocks`, `api_style`, `header_symbols`, `public_docs`, `diagnostic_formats`,
+  `vk_layout_literals`, `vk_buffer_creation`, `vk_bindings`, `ai_docs`, `design_docs`, `cross_refs`, `doc_symbols`); changed
+  lines and new files clang-format clean. Docs: `vk-backend.md` §2.11 / §4.3, `graphics-sessions.md` §2.7 / §3.1.2 /
+  §3.1.9 / §6.9 / §10.1, `graphics-frame-pipeline.md`.
+
+## 2026-12-20 - ContentCaches split into ContentLock / ContentPrograms / ContentGeometry / ContentPlanner (Stage B)
+
+- **What landed**: `ContentCaches` is now the coordinator (one `ContentLock`, the three units `ContentPrograms` /
+  `ContentGeometry` / `ContentImages`, the line-width limit and the uniform alignment; forwards release, `endFrame`,
+  `numbers` and the layout getters). `ContentPrograms` owns compiled programs (revision × variant), pipelines (shared
+  handles), the content / draw / fullscreen set layouts and two pipeline layouts, the pipeline cache and the
+  full-screen vertex stage (`ContentPrograms.hpp/.cpp`); `ContentGeometry` owns geometry entries, the
+  `(Buffer, revision)` stream table and the `ResidencyClaims` table (`ContentGeometry.hpp/.cpp`); `ContentImages`
+  keeps textures / samplers / stand-ins and takes the `ContentLock::Lock` proof on every table verb; `ContentLock`
+  (header-only lock + `Lock` proof guard) and `ContentPark.hpp` (`ContentParkFn` seam) are shared; `ContentPlanner`
+  (held by `FrameDriver` beside `ContentDraw`) is the frame-head resolver: `planCommand` / `planFullscreen` /
+  `resolveTextures` / `resolveImports`. `FrameBuilds` uses `ContentGeometry::GeometryEntry`; `DeviceCore`
+  `contentNumbers` / `noteResidency` read `Numbers{programs, geometry, images}`. No public SDK/ABI change (ABI stays 37u).
+- **Why**: one owner per concept (`G1` / `G2`): the monolith held four independent kinds of tables plus the planner;
+  each unit now owns only its tables, and the planner borrows the three through `ContentCaches`' accessors.
+- **Tests/gates**: build `vn_plugin_gfx_backend_vk` + `test_vk`; ctest `test_vk` green; static gates green
+  (`include_hygiene`, `vk_exposure`, `comment_blocks`, `api_style`, `header_symbols`, `public_docs`, `diagnostic_formats`,
+  `vk_layout_literals`, `vk_buffer_creation`, `vk_bindings`, `vk_limits`, `ai_docs --strict`, `design_docs`, `cross_refs`,
+  `doc_symbols`); new files and changed lines clang-format clean. Docs: `vk-backend.md` §2.11 / §2.16 / §2.17 / §2.25 /
+  §2.26 / §4.3 / §6.5 / §9.3, `graphics-sessions.md` §2.3 / §2.4 / §3.1.3 / §3.1.4 / §3.1.9 / §4.3,
+  `graphics-frame-pipeline.md` F7 / §3.7, `graphics-threading.md`, `graphics-content-lifecycle.md`, `graphics-material.md`,
+  `graphics-rendering.md`.
+
+## 2026-12-20 - Stage B follow-up review: sweep naming, create contracts, DeviceCore header slimmed
+
+- **What landed**: `ContentGeometry::sweepUnheld` -> `sweepUnheldGeometries` (matching
+  `ContentPrograms::sweepUnheldPrograms` and `ContentImages::sweepUnheldTextures`; `vk-backend.md` /
+  `graphics-content-lifecycle.md` and the `BuiltinProgramTest` comment updated). `ContentPrograms::create` now calls
+  `destroyAll()` when the engine's built-in full-screen vertex program is missing, and `ContentImages::create` calls
+  `destroy()` when the fallback sampler cannot be created: a failed create leaves nothing behind in every unit.
+  `DeviceCore`'s heavy inline bodies (`releaseAllParked`, both `releaseLater` overloads, `beginLabel` / `endLabel`,
+  `contentNumbers`, `resolveShadowSource`, `noteResidency`) moved to `DeviceCore.cpp`; `parkRelease` is now private.
+  `ContentImages`' duplicated `@return` and the `ProgramEntry` "A STAGE MAY BE ABSENT" bullet formatting were fixed,
+  and missing direct standard includes were added across the touched files (`<algorithm>`, `<unordered_map>`,
+  `<memory>`, `<cstdint>`, `<mutex>`, `<cstddef>`, `<utility>`, `<span>`); `Device.hpp` / `TargetObjects.hpp` now put
+  the module global header first.
+- **Why**: one naming pattern for the three frame-end sweeps, self-contained failure contracts on the extracted units,
+  and a `DeviceCore` header that declares state and verbs instead of carrying their implementations (`G1` / `G4` /
+  `G12`).
+- **Tests/gates**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean (0 errors); ctest `test_vk` green (7.97 s); all
+  static gates green (`include_hygiene`, `vk_exposure`, `comment_blocks`, `api_style`, `header_symbols`,
+  `diagnostic_formats`, `vk_layout_literals`, `vk_buffer_creation`, `vk_bindings`, `vk_limits`, `cross_refs`,
+  `doc_symbols`, `geom_layering`, `lease_announcement`, `export_annotations`, `backend_abi` 37u, `design_docs`,
+  `translations`, `public_docs --strict`, `ai_docs --strict`); untracked files and tracked changed lines
+  clang-format clean.
+
+## 2026-12-20 - Backend follow-up: stale stream leases, texture revisions, stand-in shares
+
+- **What landed**: `ContentGeometry` stream withdrawal is now one body (`withdrawStream`) that clears every binding naming
+  the entry copy-on-write (`clearBindings`) before parking, and `bindingsCurrent` rejects a stale upload lease
+  (`StreamEntry::sourceIsStale`) even when its address + revision key is recycled; `ensureGeometry` files the build slot
+  before `republish` and the dead frame-copy `failGeometry` overload is gone. `ContentImages` keeps ONE resident texture
+  row per texture id across revisions (`batchCompleted` retires the superseded row, parks an older late copy instead of
+  replacing a newer one; `releaseTexture` drops every revision and returns dropped entries), resets limits / fallback
+  sampler on destroy, reports a `vkCreateSampler` refusal through `why`, and `ensureFallback` returns `FallbackViews` so
+  `ContentPlanner::resolveTextures` borrows both 2D and cube stand-in shares for the frame. `ContentPrograms` destroys
+  modules of a failed compile before caching the failed row, resets `creation_feedback` on teardown, and fails create when
+  the pipeline cache cannot be created (matching its contract). `ContentCaches::destroyAll` resets line-width / uniform
+  alignment defaults; `Device::releaseContent` counts a texture release from the cache's dropped count (one lock, no
+  before/after progress read). New test: `VkResidencyTest.ANewTextureRevisionReplacesTheResidentImage`.
+- **Why**: `G1` / `G4` / `G10` - stale address/revision reuse must never serve old bytes, one texture owns one resident
+  image, a frame that can bind either stand-in must hold its share, and failure/teardown contracts match what the types
+  state.
+- **Tests/gates**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `ctest test_vk` green (9.11 s); 20 static gates
+  green (ABI 37u, `ai_docs --strict`, `design_docs`); changed lines + new files clang-format clean. Docs: `vk-backend.md`
+  §2.5 / §2.21 / §3.1.7.
+
+## 2026-12-20 — 3D/Vulkan practice audit: sampled stages, texel alignment, borrow rewind, completion proof
+
+- **Shader-read barriers covered both graphics stages**: `BarrierPlan::stateOf(ShaderReadOnly)` used only
+  `FRAGMENT_SHADER_BIT`, while the content and full-screen descriptor layouts declare their sampler bindings for
+  `VERTEX | FRAGMENT`; a vertex-stage fetch could race the transition. It now states both stages.
+- **Upload copy offsets use the format's texel block size**: `ContentImages::prepareUpload` rounded every mip's
+  `VkBufferImageCopy::bufferOffset` to a hardcoded four bytes, which violates
+  `VUID-vkCmdCopyBufferToImage-dstImage-07975` for `Rgb8` (3) / `Rgba16Float` (8) / `Rgba32Float` (16). The sizing
+  and writing walks now use `bytesPerPixel(texture.format())`.
+- **Borrowed-depth rewind does not write the lender**: `TargetObjects::resetLayouts()` reset borrowed depth through
+  the lender's record to `Undefined`; `FrameDriver` now logs the lender's previous layout before a borrowing pass,
+  restores `MovedLayout` entries in reverse order, and the borrower resets only its own records.
+- **Warm-up completion proof waits for the fence**: `FrameDriver::prepareFrame` called `noteCompletion` whenever
+  `noteSubmission` had minted a number, even if the queue accepted the submit and the fence failed. It now proves
+  only a completed submit or a never-submitted number; a failed fence leaves the submission pending for teardown.
+- **Full-screen ABI validation**: a source with more than `kFullscreenSamplerBindings` colours is refused as
+  `vk.content.screen_source_too_wide` (new cause/code) instead of silently recording a truncated source and blaming
+  an import; a source whose single-sampled depth is declared unread is not bound as a depth picture. The scratch pool
+  now reserves the draw-set slot (`kMaxCachedSets + 1`).
+- **Tests/gates**: added `BarrierPlanTest.ShaderReadOnlyCoversBothGraphicsStages` and two `VkDeferredTest` cases;
+  `vn_plugin_gfx_backend_vk` + `test_vk` build clean, `ctest test_vk` green; all static scripts (`check_ai_docs.py
+  --strict`, diagnostic, ABI, exposure, layout and header gates) pass. Docs: `graphics-rendering.md` F14,
+  `vk-backend.md` §2.7 / §2.15 / §3.1.6 / §3.1.7 / §6.17.
+
+## 2026-12-20 — resource-management audit: texture revision sweep, init-failure teardown, fence reset
+
+- **Superseded texture revisions leave at the frame end**: `ContentImages::sweepUnheldTextures` probed only the weak
+  handle, but `Texture::setImage` bumps `ref()` on the SAME object, so an edited-and-never-redrawn texture kept its old
+  image and device memory resident for the session and the residency row lied. The probe now also requires the row's
+  key to equal the live texture's current `ref()` (the stream table's `sourceIsStale` revision arm); a superseded row is
+  parked and counted, and the next sample uploads the current revision once.
+  `VkResidencyTest.AnEditNoFrameDrawsLeavesTheSupersededTextureBehindAtOnce` is red with the revision arm removed.
+- **A failed bring-up destroys surfaces before the instance**: `Device::shutdown` cleared `surfaces` only inside the
+  `device != VK_NULL_HANDLE` block, so a failure between `vkCreateInstance`/`createArea` and `vkCreateDevice` destroyed
+  the `VkInstance` while its `VkSurfaceKHR` children lived (`VUID-vkDestroyInstance-instance-00629`), then called
+  `vkDestroySurfaceKHR` with a destroyed instance (loader abort, `VUID-vkDestroySurfaceKHR-instance-parameter`). The
+  no-device path now clears surfaces while the instance is valid too. New door `Device::refuseNextInitializeAfterInstance()`
+  makes the failure reachable; `VkBackendTest.AFailedInitializationReleasesItsSurfacesBeforeTheInstance` crashes before
+  the fix and re-initializes cleanly after it.
+- **Instance-resolved entry points are cleared with the instance**: `debug_label_begin` / `debug_label_end` /
+  `debug_object_name` stayed non-null after `shutdown()`, so `debugMarkers()` claimed a gone session could label and a
+  later no-debug-utils session would call a dead instance's dispatch. `shutdown` now nulls them after `vkDestroyInstance`;
+  `debugMarkers()` false after shutdown is asserted in `TheDeviceComesUpAndGoesDownCleanly` and the failed-init case.
+- **Fences are reset only after a signaled wait**: `FrameDriver::executeFrame` / `prepareFrame` and
+  `ReadbackStaging::run` called `vkResetFences` unconditionally. A refused submission leaves the fence unassociated
+  (reset is harmless there), but a failed fence wait (`VK_ERROR_DEVICE_LOST`) leaves it on an unfinished queue command,
+  which `VUID-vkResetFences-pFences-01123` forbids; the reset now lives under the success/completion branch.
+- **Tests/gates**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `ctest test_vk` passes (8.4 s); all 22 static
+  gates pass; docs: `vk-backend.md` §2.25 / §4.1 / §6.14 / §6.23 / §8 T33–T34.

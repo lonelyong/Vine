@@ -4,7 +4,7 @@
  *
  * WHY THIS FILE EXISTS. S6a introduced the seam and deliberately answered the device's own driver. S6b makes the device
  * hand out a REAL second driver - its own command machinery, its own frame scratch, its own default program - while the
- * DEVICE still runs one frame body at a time (the caches/allocator/queue are shared; see `Impl::frame_mutex`). These
+ * DEVICE shares its caches, allocator, target table and queue behind their own locks (see `DeviceCore::body_gate`). These
  * cases pin what that shape promises: two different programs never cross (T8), two threads each drive a driver and the
  * pictures stay their own (T10), and a driver borrowed before the creator brings the device up is valid afterwards
  * (R1).
@@ -583,7 +583,7 @@ TEST(VkMultiSessionTest, TheDefaultProgramMayChangeWhileAnotherDriverFrames)
     });
 
     // The device's own driver is NOT the one framing, so its setting may change while the other runs; the write waits
-    // for the body in flight (see Impl::frame_mutex) and the next frame uses the new program.
+    // for the body in flight (see DeviceCore::body_gate) and the next frame uses the new program.
     device->setDefaultContentProgram(greenProgram());
     driver.join();
 
@@ -1129,7 +1129,7 @@ TEST(VkMultiSessionTest, APassHandleKeepsItsTargetAliveAfterARelease)
 {
     // THE HANDLE OWNS WHAT IT DRAWS INTO (see PassTarget). A release does not wait for the frames in flight (R6): it
     // erases the entry and parks the record, and the park's act asks TWO questions before it destroys - has the
-    // submitted work completed, and does any value still name the record (see Impl::releaseLater). This case pins the
+    // submitted work completed, and does any value still name the record (see DeviceCore::releaseLater). This case pins the
     // second half by holding the only other share: the queue's turn comes at every frame end, and it must DEFER while
     // the handle lives.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
@@ -1542,7 +1542,7 @@ TEST(VkMultiSessionTest, AReleaseRacingAFramesContentNeverLeavesACommandBufferNa
 {
     // T60: CONTENT IS THE SAME WINDOW THE TARGET HALF CLOSED. A frame head resolves the geometry streams and the
     // pipelines its commands name; a host may release that content at any moment afterwards (`R6`: a release does not
-    // wait for the frames in flight). Before the frame kept what it resolved (`ContentCaches::FrameBuilds::borrow`), the
+    // wait for the frames in flight). Before the frame kept what it resolved (`FrameBuilds::borrow`), the
     // park could destroy a `VkBuffer` that a live command buffer had already bound.
     //
     // THE INTERLEAVING IS NOT FORCED - nothing sits on the other side of the cache lock - so what this case requires is

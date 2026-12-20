@@ -84,10 +84,10 @@ Everything not shareable is **one copy per session**, so it needs no lock: owner
   under the exclusive lock (§2.4) and record the handle back into the session-local table. So "no lock" means exactly: **no lock on the recording path; one at the frame head**.
   The latter is the one at the start of this section and the former is its consequence — the two numbers are stated separately, never merged into "a steady-state frame takes
   0" (that is the recording path's claim, not the whole frame's).
-- **Shape**: one `ContentCaches` lock is taken **at the frame head**, and `planDraw` (both overloads) / `resolveTextures` hand the result **by value** to the driver
-  (`FrameHead`: one `FrameHead::DrawPlan` per draw packet, with the frame-level texture / sampler facts hanging off the head); texture uploads are recorded into the frame's
-  command buffer at the frame head as well; `record` / `recordFullscreen` read only those values. A whole frame's acquisition count is a constant **4** (1 at the frame head +
-  1 each for the frame head's and the frame tail's bookkeeping + 1 in `endFrame`) and **does not grow with the draw count** (`VkFrameHeadTest`).
+- **Shape**: one `ContentLock` hold is taken **at the frame head**, and `ContentPlanner::planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports` hand the result
+  **by value** to the driver (`FrameHead`: one `FrameHead::DrawPlan` per draw packet, with the frame-level texture / sampler facts hanging off the head); texture uploads are
+  recorded into the frame's command buffer at the frame head as well; `record` / `recordFullscreen` read only those values. A whole frame's acquisition count is a constant **4**
+  (1 at the frame head + 1 each for the frame head's and the frame tail's bookkeeping + 1 in `endFrame`) and **does not grow with the draw count** (`VkFrameHeadTest`).
 - **Recording is owned per driver too**: texture-upload staging and replaced images are grouped by `ContentImages::BatchId` (= `clock_window + 1`), and the frame tail
   releases **only its own** batch; a replaced image is parked to the watermark, because another driver's in-flight frame may still hold the old view.
 - **Pipelines are the exception, and they were always on a miss**: a pipeline key includes state (topology / blend / depth), state is resolved per command, and the frame head
@@ -116,7 +116,7 @@ A race (another session sees `Uploading` at its frame head): **build an unpublis
 `P2` explains why this is not "wait": waiting is the one shape that can lock two sessions **against each other**; copying is bounded (at most `N−1` copies per identity,
 and only in the frame where two engines first draw it at the same time). `prepare()` does it during loading, so a real host usually never hits it.
 
-**The three rules are enforced by the types and the wiring** — `ContentCaches::ensureGeometry` + `ContentCaches::FrameBuilds` — not by call sites remembering them. The
+**The three rules are enforced by the types and the wiring** — `ContentGeometry::ensureGeometry` + `FrameBuilds` — not by call sites remembering them. The
 frame head asks the table and dispatches on the answer (`Use` takes the cached entry and fills the hole a release punched / `Build` fills and leaves a claim / `Copy` builds
 this frame's own copy); `publishAll()` publishes this frame's claims only after the frame fence was waited on, a failed fill is never registered and the guard returns it to
 `Absent`, and the destructor collects unpublished claims and copies together. Two drivers' **frame-head resolution** still sits on the caches' one lock (`C3` is about the
@@ -147,7 +147,7 @@ recording path); what the wiring decides is "who may build and who copies".
   only once the completed watermark passes it *and* no value the device lent still names it (`ADR-2026-11-24-residency-borrowing`); so those two verbs **may be called while another session is framing**. The contract text at `RenderDevice.hpp:302`–`308` already says exactly
   this ("a device that retires asynchronously parks the free until every session is past it") — this page only makes vk such a device.
 - **Threads**: `DeviceClock` and `RetirementQueue` are contracted as "the caller serialises; a multi-threaded device supplies its own lock" (`P4`). The lock lives on the
-  **device** (`Impl::clock_mutex`), not inside the two SDK value types: a single-session device supplies none, and a lock inside the values would be a mechanism with no
+  **device** (`DeviceCore::clock_mutex`), not inside the two SDK value types: a single-session device supplies none, and a lock inside the values would be a mechanism with no
   consumer (`G8`). Every place that takes a `clock.timeline()` reference is inside the lock, and the reference does not leave the critical section.
 - **Several open frames**: `FrameTimeline` is "one per driver", not "one open frame slot": `begin()` mints a new number each time and `submitted` / `abandoned` close it by token.
   Otherwise the second driver would get the first one's token and the two frames would collapse into one in the watermark comparison.
@@ -208,14 +208,14 @@ virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // de
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
 | F1 | Session type and creation | the device owns sessions; `createFrameDriver()` lends one and answers `&executor()` by default | landed: the SDK's default seam + the engine holding it; vk has several drivers (each with its own command pool / fence / scratch / default program), **frame bodies really run in parallel**, and a window frame takes the body gate exclusively |
-| F2 | Per-session frame machinery | command pool / fence / timestamp pool / frame books / frame gate, one per session | landed: `Device::FrameDriver` owns the frame machinery and the frame body, and `Device` only forwards |
-| F3 | Device caches + frame-head snapshot | the caches are read once at the frame head; the recording path takes no lock | landed: `ContentCaches` / `FrameScratch` are separate; plans go by value; the observation point is `contentCacheCounters().cache_lock_acquisitions` (a constant 4 per frame) |
+| F2 | Per-session frame machinery | command pool / fence / timestamp pool / frame books / frame gate, one per session | landed: `FrameDriver` owns the frame machinery and the frame body, and `Device` only forwards |
+| F3 | Device caches + frame-head snapshot | the caches are read once at the frame head; the recording path takes no lock | landed: `ContentCaches` (one lock over `ContentPrograms` / `ContentGeometry` / `ContentImages`) / `ContentPlanner` / `FrameScratch` are separate; plans go by value; the observation point is `contentCacheCounters().cache_lock_acquisitions` (a constant 4 per frame) |
 | F4 | Residency's three states | `Absent → Uploading → Resident`, publish or withdraw, a race means a copy | landed: the state machine + `ensureGeometry` asking the table (`Use`/`Build`/`Copy`); `FrameBuilds` publishes when the frame completes, a racing frame builds a temporary copy, and failure and release each have an owner (see §3.1.4) |
 | F5 | Target claims | one claim per frame; a conflict skips only that pass | landed: the `TargetTable` claim set + the frame/preparation wiring; a conflict between two sessions really happens (that pass alone is skipped, reported as `vk.target.claim_conflict`) |
 | F6 | Cross-session retirement | vk adopts `DeviceClock` + `RetirementQueue`; a release may be called while another session frames | landed: the clock / the park queue / the watermark / the open-frame rule are all in the tree; release does not wait for a frame (R6) |
 | F7 | Device-level readback | its own pool and fence, waits for the device watermark before copying, counted in `deviceWaits()` | landed: `ReadbackStaging` carries its own command pool and fence; the wait is the body gate's "between frames", and each readback counts one `deviceWaits()`; a call from inside a frame body answers `Failed` (see §3.1.7) |
 | F8 | The default content program belongs to the session | settable on a session; the device level serves direct callers only; single-session backends behave unchanged | landed: the declaration is on `RenderFrameExecutor`; each of vk's `FrameDriver`s holds its own, and two drivers each draw with their own (the T8 case) |
-| F9 | A backend's session type and the device's lock table | the session owns the frame machinery, the scratch and its default program; the device owns the caches, the targets and the body gate; the frame head resolves, recording takes no device lock, submission takes the queue lock | landed: `Device::FrameDriver` (vk) is the shipped instance; §3.1.9 states every lock, when it is taken and by whom |
+| F9 | A backend's session type and the device's lock table | the session owns the frame machinery, the scratch and its default program; the device owns the caches, the targets and the body gate; the frame head resolves, recording takes no device lock, submission takes the queue lock | landed: `FrameDriver` (vk) is the shipped instance; §3.1.9 states every lock, when it is taken and by whom |
 | F10 | Closing out the contract and the docs | `C21` / `N18` rewritten, three headers' text, the ADR's status, the audit rows | landed: `C21` / `R18` / `N18` say "frames are concurrent per session"; the threading sections of `RenderDevice` / `RenderFrameExecutor` / vk's `Device` agree |
 
 ### 3.1.1 F1 Session type and creation
@@ -238,8 +238,9 @@ virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // de
 
 ### 3.1.3 F3 Device caches + frame-head snapshot
 
-- **Behaviour**: `ContentCaches` (the device) holds programs / geometries / pipelines / layouts / the image cache / the allocator; `FrameScratch` (the session) holds the ring,
-  descriptor pools, set tables, per-frame counters and the `FrameSnapshot`.
+- **Behaviour**: `ContentCaches` (the device) owns the lock and the three units (`ContentPrograms` programs / pipelines / layouts, `ContentGeometry` geometries / streams /
+  residence, `ContentImages` images / samplers); `ContentPlanner` resolves the head over them; `FrameScratch` (the session) holds the ring, descriptor pools, set tables,
+  per-frame counters and the `FrameSnapshot`.
 - **Constraints** (C3): the recording path **must not** take the device caches' lock; every device-cache read happens at the frame-head snapshot.
 - **Requirements** (R3): a steady-state frame's device-cache lock acquisition count is **0** (observable: one counter + one case).
 - **Acceptance** (T3): a 2000-draw frame has a lock count of 0; a frame with misses has a count ≤ the miss count + 1.
@@ -258,8 +259,8 @@ virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // de
 move-only `Claim`) / `Copy(owner)`; `Claim::publish()` is the owner's declaration that "the fill is complete", and an unresolved entry falls back to `Absent` when the `Claim` is
 destroyed (rule 3 is enforced by the type, not by call sites remembering it); tokens increase monotonically and are never reused, so an old claim cannot resurrect an entry
 after `forget` (`releaseContent`).
-**The wiring lands the three rules on the cache**: `ContentCaches::ensureGeometry` asks the table before uploading — `Use` takes the cached entry (filling the hole
-`releaseStreams` punched), `Build` fills the cached entry and hands the `Claim` to this frame's `ContentCaches::FrameBuilds`, and `Copy` builds a **detached** geometry outside
+**The wiring lands the three rules on the cache**: `ContentGeometry::ensureGeometry` asks the table before uploading — `Use` takes the cached entry (filling the hole
+`releaseStreams` punched), `Build` fills the cached entry and hands the `Claim` to this frame's `FrameBuilds`, and `Copy` builds a **detached** geometry outside
 the table that serves this frame only. `FrameBuilds` is a frame-scoped value: `publishAll()` publishes the fills that worked **after the frame fence was waited on** (a failed
 fill **never registers a claim**: the failure site lets the guard return it to `Absent`, so `Resident` can never be reached by a failed fill), and the destructor withdraws
 unpublished claims and destroys the temporary copies **immediately** (a copy never enters the table, only this frame could name it, and this frame is over; its upload counts in
@@ -329,9 +330,9 @@ must **wait**, then read that frame's pixels and count +1; a read from inside a 
 
 ### 3.1.9 F9 A backend's session type and the device's lock table
 
-- **Behaviour**: the session is a type the device owns. In the shipped backend it is `Device::FrameDriver` (nested in `Device`, so it reaches the device's private state
-  without a friend declaration, `P9`): it owns the frame machinery and the scratch, it implements the three executor verbs, and the device's own driver is the `executor()` a
-  direct caller is handed.
+- **Behaviour**: the session is a type the device owns. In the shipped backend it is `FrameDriver` (`backend_vk/internal/FrameDriver.hpp`), a top-level internal unit
+  that borrows the device's shared state through `DeviceCore` (`P9`): it owns the frame machinery and the scratch, it implements the executor verbs, and the device's own
+  driver is the `executor()` a direct caller is handed.
 - **Constraints** (C9): window duties (swap chain, presentation, `createSurfaceTarget`) do not move because of sessions.
 - **Requirements** (R9): the SDK carries exactly two session methods (`createFrameDriver` / `releaseFrameDriver`) and no session type; a backend adds one type and no SDK change.
 - **Acceptance** (T9): a backend that overrides neither method builds and its frames are unchanged (`test_graphics`), and the shipped one hands out a real second driver
@@ -342,7 +343,7 @@ must **wait**, then read that frame's pixels and count +1; a read from inside a 
 
 | Lock | Taken by | When | What it protects |
 |---|---|---|---|
-| the caches' `ContentCaches::Lock` | the frame head (`planDraw` / `resolveTextures`) | once per frame, once more per miss | the cache tables and the residency table; recording reads only the values in the plans (`C3`) |
+| the caches' `ContentLock` | the frame head (`ContentPlanner::planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports`) | once per frame, once more per miss | the cache tables and the residency table; recording reads only the values in the plans (`C3`) |
 | `graphics::FrameGate body_gate` | every frame body — **shared** for an offscreen frame, **exclusive** for a window frame; every host verb — **exclusive** | the whole frame body / the whole host verb | that a window frame is alone on the device while offscreen frames of different drivers overlap; a host verb called from a frame-body thread gets an empty lease and is refused (`vk.device.reentry`, readback `InsideFrame`) instead of waiting for itself |
 | `queue_submit` | `endFrame` and every `vkDeviceWaitIdle` | the driver call only | Vulkan's external synchronisation on the queue: two drivers may submit from two threads |
 | `clock_mutex` | the `DeviceClock` / `RetirementQueue` calls at the frame head and tail | one call | the watermark and the park queue (`P4`) |
@@ -383,10 +384,12 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 | Type | Responsibility | Notes |
 |---|---|---|
 | `FrameDriver` | frame machinery + frame scratch + frame gate + frame books + the claim set | its identity is a `graphics::FrameDriverId` (issued by `DeviceClock`) |
-| `ContentCaches` | programs / geometries / pipelines / layouts / images / allocator + one exclusive lock | split out of `ContentDraw` |
+| `ContentCaches` | the device coordinator: one exclusive `ContentLock` + `ContentPrograms` / `ContentGeometry` / `ContentImages` + device settings | split out of `ContentDraw` |
+| `ContentPrograms` / `ContentGeometry` / `ContentImages` | compiled programs/pipelines/layouts; geometries/streams/residence; textures/samplers/stand-ins | one owner per concept (`G1`) |
+| `ContentPlanner` | frame-head resolver over the three units (writes `FrameHead::DrawPlan` values) | borrowed by the driver beside `ContentDraw` |
 | `FrameScratch` | ring / descriptor pools / set tables / `FrameSnapshot` | split out of `ContentDraw` |
 | `ResidencyClaims` | the three states + publish / withdraw / retire | reuses `RetirementQueue`'s epoch semantics |
-| `ContentCaches::FrameBuilds` | one frame's admissions: the `Use` hits, the `Build` claims, the `Copy` temporaries | a frame-scoped value; `publishAll` is called once the frame completes and the destructor collects the rest |
+| `FrameBuilds` | one frame's admissions: the `Use` hits, the `Build` claims, the `Copy` temporaries | a frame-scoped value reused by its driver; `publishAll` is called once the frame completes and `clear` collects the rest |
 | `TargetTable` | target → session; try-claim / release | a conflict reports once, deduplicated by (target, episode) |
 
 ## 5. Constraints, Requirements and Invariants
@@ -494,12 +497,11 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 
 ### 6.9 P9 A nested class cannot reach its base class' `protected` members
 
-- How it fails: `Device::FrameDriver` is a **nested** class of the device and has access to `Device`'s private members — but `reportDiagnostic` is a **protected** member of
-  `RenderDevice`: calling it **through an object** is allowed only to a derived class, and a nested class does not count (C++'s rule on the requestor's scope). The frame body
-  has ~25 such calls, and moving it as it is produces a wall of compile errors.
+- How it fails: a frame body cannot call `RenderDevice::reportDiagnostic` directly — it is a **protected** member of `RenderDevice`, and `FrameDriver` is not a derived class
+  (C++'s rule on the requestor's scope). The frame body has ~25 such calls, and moving them through the device object as they are produces a wall of compile errors.
 - How to detect it: the compiler answers "call to non-static member function ... from nested type".
-- How to prevent it: the frame body does not ask the device directly but goes through the three faces the device assembles on `Impl` (`report` / `ensure_target` /
-  `note_device_lost`) — they happen to be called only "once per pass" and "once on failure", so they are not expensive even off the hot path (`G10`), and they turn "the
+- How to prevent it: the frame body does not ask the device directly but goes through the faces `DeviceCore` exposes (`report` / `noteDeviceLost` / `ensureTarget` and the
+  other shared services) — they happen to be called only "once per pass" and "once on failure", so they are not expensive even off the hot path (`G10`), and they turn "the
   decisions only the device can make" into an injectable face (which helps tests too).
 
 ## 7. Rejected Options
@@ -564,7 +566,7 @@ on the design side: release is two things (§2.6), and readback waits for the de
 
 - the contract: `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp`, `RenderFrameExecutor.hpp`, `RenderBackend.hpp`
 - the mechanisms: `src/viz/graphics/sdk/vine/graphics/FrameGate.hpp`, `DeviceClock.hpp`, `RetirementQueue.hpp`, `FrameTimeline.hpp`
-- vk's present shape: `src/plugins/gfx_backend_vk/src/internal/Device.cpp` (`FrameDriver`'s frame machinery),
+- vk's present shape: `src/plugins/gfx_backend_vk/src/internal/FrameDriver.cpp` (`FrameDriver`'s frame machinery), `DeviceCore.cpp` (shared device state), `Device.cpp` (the `RenderBackend` facade),
   `src/plugins/gfx_backend_vk/src/internal/ContentDraw.cpp` (the recorder and the cache wiring)
 - the engine side: `src/viz/graphics/src/RenderEngine.cpp` (`setDevice` / `frame`), `src/viz/graphics/src/RenderPass.cpp` (the single-pass driver)
 

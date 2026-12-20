@@ -26,6 +26,11 @@ PassTarget PassTarget::forWindow(WindowTarget& window) noexcept
     return target;
 }
 
+TargetObjects* PassTarget::borrowedDepthLender() const noexcept
+{
+    return images_ != nullptr && images_->borrowsDepth() ? images_->depth_lender.get() : nullptr;
+}
+
 bool PassTarget::holdsPicture() const noexcept
 {
     if (images_ == nullptr) {

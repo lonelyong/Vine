@@ -130,7 +130,7 @@ void main()
  *
  * @details
  * - THE SEGMENT IS THE ARENA CASE: `first_vertex` / `vertex_count` state which vertices of the shared buffer this geometry
- *   owns, and the backend turns that into a BIND OFFSET on one upload (see `ContentCaches::fillStreams`).
+ *   owns, and the backend turns that into a BIND OFFSET on one upload (see `ContentGeometry`'s fill).
  * - The indices are absolute vertex indices INTO THE BOUND SEGMENT, so one index buffer serves every segment.
  */
 [[nodiscard]] sptr<Geometry> triangleOver(const sptr<const vn::Buffer<float>>&        positions,

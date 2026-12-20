@@ -498,7 +498,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     case TargetAction::Rebuild:
         // The shape changed: the attachments are rebuilt; pipelines are keyed by compatibility, so the ones built for
         // the old shape are simply never asked for again (and a resize, which keeps the shape, reuses them - see
-        // ContentCaches).
+        // ContentPrograms).
         destroyTarget(*device_.table, device_.device, *device_.allocator, images);
         images.desc                = wanted;
         images.depth_borrowed      = lender != nullptr;
