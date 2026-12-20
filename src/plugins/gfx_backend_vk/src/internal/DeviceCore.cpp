@@ -17,10 +17,6 @@ VN_BACKEND_VK_NS_BEGIN
 namespace
 {
 
-/// @brief The size a Probe device's own window comes up at (the reference backend's own default: 640x360).
-constexpr int kProbeWindowWidth  = 640;
-constexpr int kProbeWindowHeight = 360;
-
 /**
  * @brief Spells a byte count the way a host reads it: "3.2 MiB", "512 KiB", "900 B".
  *
@@ -526,75 +522,9 @@ void DeviceCore::noteResidency(vn::graphics::ResidencyLedger& ledger) const
                                             .retired = program_numbers.pipeline_releases });
 }
 
-bool DeviceCore::ensureOwnWindow(vn::String* why)
+WindowDevice DeviceCore::windowDevice() noexcept
 {
-    if (own_window != nullptr) {
-        return true; // one window per device: the call is idempotent
-    }
-    if (desc.presentation != vn::graphics::DevicePresentation::Probe) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: this device does not own a window (DevicePresentation::Handle names the host's)");
-        }
-        return false;
-    }
-    // THE WINDOW IS THE MODULE'S (`windowing-design.md` 2.6): the backend names a title and a client size, and the
-    // platform half creates the native window. No toolkit, no platform type here.
-    vn::windowing::WindowOptions options;
-    options.title                             = vn::String(u8"Vine (vk)");
-    options.width                             = kProbeWindowWidth;
-    options.height                            = kProbeWindowHeight;
-    options.visible                           = true;
-    vn::windowing::WindowCreateResult created = vn::windowing::createWindow(options);
-    if (created.window == nullptr) {
-        if (why != nullptr) {
-            *why = created.reason.empty() ? vn::String(u8"vk: the device-owned window could not be created") : std::move(created.reason);
-        }
-        return false;
-    }
-    own_window       = std::move(created.window);
-    // THE CLOSE REQUEST IS RECORDED, NOT ACTED ON: the platform raises it inside `processEvents`, and the decision
-    // (drop the window, detach the targets) belongs to the frame's start, after that dispatch returned.
-    own_window_close = own_window->closeRequested.connect([this] { own_window_close_requested = true; });
-    return true;
-}
-
-void DeviceCore::pumpOwnWindow()
-{
-    if (own_window == nullptr) {
-        return;
-    }
-    // THE MODULE NEVER PUMPS BY ITSELF (window contract N5): the owner calls this, once per presenting frame, on the
-    // thread that owns the window.
-    own_window->processEvents(own_window);
-    if (!own_window_close_requested) {
-        return;
-    }
-    // THE OWNER DECIDES (N4): a close request on a window whose whole purpose is presenting ends the presentation.
-    releaseOwnWindow();
-    // AND THE SESSION SAYS SO: `capabilities().presentation` answers "can this device present a picture right now"
-    // (see Capabilities). The window is gone and its target is detached, so the answer is false until a host asks
-    // again (`createSurfaceTarget` brings up a new window and sets it back to true).
-    presentation_wanted = false;
-    caps.presentation   = false;
-}
-
-void DeviceCore::releaseOwnWindow() noexcept
-{
-    own_window_close.disconnect();
-    own_window_close_requested = false;
-    if (own_window == nullptr) {
-        return;
-    }
-    // SURFACES FIRST, THE WINDOW LAST (`Window`'s own note): a `VkSurfaceKHR` still names the native window while the
-    // window exists, so the targets detach before it goes. A target is left Detached - the next frame that names it
-    // answers the window's own state instead of touching a dead surface.
-    const vn::windowing::NativeWindowHandle own_handle = own_window->nativeHandle();
-    for (const auto& surface : surfaces) {
-        if (surface != nullptr && surface->nativeHandle() == own_handle) {
-            surface->setWindowHandle({});
-        }
-    }
-    own_window.reset();
+    return WindowDevice{ &device_table, instance, physical, device, queue, queue_family, &allocator };
 }
 
 VN_BACKEND_VK_NS_END

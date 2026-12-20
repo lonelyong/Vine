@@ -5085,3 +5085,27 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   red (SIGSEGV: two drivers share one batch book and free the other's staging) (restored).
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (8.23 s, 314 tests); all 22
   static gates pass; `git diff --check` clean.
+
+## 2026-12-20 — vk backend refactor B5: DeviceWindows and the presentation single source
+
+- **Unit**: new `DeviceWindows.hpp` / `DeviceWindows.cpp` owns the window system, Probe own window + close
+  subscription, `WindowTarget` list, creation intent (`mode_`), `presenting_` (the ONE source
+  `capabilities().presentation` answers from), `Reports` (was `DeviceCore::WindowReports`) and `prepare` /
+  `createSurfaces` / `attachSurfaces` / `createTarget` / `presenter` / `presentationSurface` / `pump` /
+  `releaseOwnWindow` / `releaseTargets` / `close`.
+- **DeviceCore / Device**: `DeviceCore` holds `DeviceWindows windows{ *this };` + `windowDevice()` and loses the
+  window fields/verbs/`WindowReports`/`kProbeWindow*`; `Device::capabilities()` merges `windows.presenting()`;
+  every `caps.presentation` assignment is gone; `createSurfaceTarget()` keeps the gate and delegates to
+  `createTarget()`; `initialize()` / `shutdown()` call `prepare` / `createSurfaces` / `attachSurfaces` /
+  `presentationSurface` / `stopPresenting` / `releaseTargets` / `close`.
+- **FrameDriver**: `resolvePresenter` → `owner.windows.presenter`, reports → `owner.windows.reports()`, presenting
+  frame → `owner.windows.pump()`.
+- **Findings**: §2.6 omits the surface read the physical-device selection needs → added
+  `DeviceWindows::presentationSurface()`; `windowDevice()` is non-const (allocator pointer); `DeviceWindows.hpp`
+  includes `RenderDevice.hpp` per §2.6 → `SEAM_SHARED_HEADERS` gains it in `scripts/check_include_hygiene.py`;
+  `createSurfaces`/`attachSurfaces` early-return when `!presenting_` to keep the old skip behaviour.
+- **Mutation**: dropping `presenting_ = false` from `pump()` turns
+  `VkProbeTest.ACloseRequestOnTheProbeWindowEndsThePresentation` red (restored); dropping
+  `reports_.rearmCreation()` from `createTarget` turns no existing case red (recorded).
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (7.99 s, 314 tests); all 22
+  static gates pass; `git diff --check` clean.

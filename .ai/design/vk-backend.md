@@ -297,7 +297,9 @@ and every cache has a witness a test can read.**
 - **The frame machinery** lives in the driver — command pool / fence / timestamp pool / frame books / `FrameGate` / clock window; the device owns it and destroys it in
   `shutdown()`; the frame body (`executeFrame` / `prepareFrame` / `frameReport`) is in the driver too, and `Device` keeps three one-line forwards.
   The shared device state lives in `DeviceCore` (`include/vine/backend_vk/internal/DeviceCore.hpp`): the Vulkan handles, the memory pool, the content caches, the
-  target table, the window state, the clock + park queue, the locks and the device-level report episodes. `FrameDriver`
+  target table, the clock + park queue, the locks and the device-level report episodes. `DeviceWindows`
+  (`include/vine/backend_vk/internal/DeviceWindows.hpp`, `src/internal/DeviceWindows.cpp`) is the window half it holds: the window system, the Probe own window,
+  the presented targets and the one presentation state `capabilities().presentation` answers from. `FrameDriver`
   (`include/vine/backend_vk/internal/FrameDriver.hpp`, `src/internal/FrameDriver.cpp`) is the first-class per-driver unit that borrows the core. `Device.cpp` keeps
   only the `RenderBackend` facade and its host verbs, with readbacks in `DeviceReadback.cpp` and reports/test doors in `DeviceReport.cpp` (§4.3).
 - **The session seam**: `createFrameDriver()` builds a `FrameDriver` (allowed before `initialize()`, which then starts it; built on the spot on a started device), and
@@ -1301,8 +1303,9 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | Unit | Responsibility | Key contract |
 |---|---|---|
 | `Device` | the `RenderBackend` facade: lifecycle, host verbs, surface targets, content release, readbacks and diagnostic/test accessors; forwards frame verbs to its own driver | 4.1 above |
-| `DeviceCore` | the device-level state shared by every driver and host verb: Vulkan handles, memory pool, content caches, target table, window state, clock + park queue, locks, report episodes, the driver pool; owns the clock/queue/retirement verbs and the one memory/loss classification points | §2.11 / §2.12 |
+| `DeviceCore` | the device-level state shared by every driver and host verb: Vulkan handles, memory pool, content caches, target table, `DeviceWindows` window half, clock + park queue, locks, report episodes, the driver pool; owns `windowDevice()`, the clock/queue/retirement verbs and the one memory/loss classification points | §2.11 / §2.12 |
 | `FrameDriver` | one frame driver, a first-class unit borrowing `DeviceCore`: command pool / fence / query pool, `FrameScratch`, `ContentDraw`, `ContentPlanner`, `FrameHead`, `FrameRecording`, `FrameBooks`, `FrameBuilds`, per-driver gate and report episodes; implements `executeFrame` / `prepareFrame` / `frameReport` | F2 / §2.11 / §2.20 / §2.21 |
+| `DeviceWindows` | the window half, borrowing `DeviceCore`: the `WindowSystem`, the Probe own window, the `WindowTarget` list, the presentation state (the one source of `capabilities().presentation`) and the window report episodes; `prepare` / `createSurfaces` / `attachSurfaces` / `createTarget` / `presenter` / `pump` / `close` | §2.11 / §2.28 |
 | `FrameRecording` | one frame's mutable recording state (window hold and promise, moved layouts, lent depths, clock sample buffer, counters), cleared per frame with its capacity kept | §2.20 / §2.21 |
 | `ContentCaches` | the device coordinator: one `ContentLock` (with its acquisition / wait counters), the three units `ContentPrograms` / `ContentGeometry` / `ContentImages`, the line-width limit and the uniform alignment; forwards release, `endFrame` (batch outcome then the three sweeps) and the numbers | §2.16 |
 | `ContentLock` / `ContentPark.hpp` (`ContentParkFn`) | the caches' one non-recursive lock with its `Lock` proof guard and atomic counters; the park seam every cache hands released objects through | §2.15 / §2.16 |

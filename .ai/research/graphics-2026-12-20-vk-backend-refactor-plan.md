@@ -414,7 +414,7 @@ Each batch is one session. Every batch leaves `vn_plugin_gfx_backend_vk` and `te
 | B2 | Frame phases (`Run`, `recordFrame`, `submitFrame`, `presentFrame`, claim helpers, warm-up submit) | B1 | [x] 2026-12-20 |
 | B3 | `FrameDriver` encapsulation, witness getters, `destroyScratch()` | B2 | [x] 2026-12-20 |
 | B4 | Upload batch identity owned by `ContentImages` | B3 | [x] 2026-12-20 |
-| B5 | `DeviceWindows` + presentation single source | B3 | [ ] |
+| B5 | `DeviceWindows` + presentation single source | B3 | [x] 2026-12-20 |
 | B6 | Session lifecycle (`DeviceCore::open()` / `close()`, `SessionOpen`, `reportDriverMessage`, limits gate anchor) | B4, B5 | [ ] |
 | B7 | Documentation closure (design pages, T117 deleted, this page deleted) | B6 | [ ] |
 
@@ -613,6 +613,30 @@ state).
 `WindowSurfaceTest`, `BackendTest`); 22 gates; `git diff --check`. Mutations: drop
 `presenting_ = false` from `pump()` → the Probe close-window case red; drop
 `reports_.rearmCreation()` from `createTarget` → a re-announce case red.
+
+**Status (2026-12-20).** Landed. New unit `DeviceWindows` (`DeviceWindows.hpp` / `DeviceWindows.cpp`):
+the `WindowSystem` lazily created, the Probe own window + close subscription, the `WindowTarget` list,
+`mode_` / `presenting_` (the one source of `capabilities().presentation`), `Reports` (moved from
+`DeviceCore::WindowReports`) and the §2.6 verbs. `DeviceCore` holds `DeviceWindows windows{ *this };`,
+exposes `windowDevice()`, and lost the window fields, the three window verbs, `WindowReports` and the Probe
+window constants. `Device::capabilities()` merges `windows.presenting()` into `caps`; every
+`caps.presentation` assignment is gone; `createSurfaceTarget()` keeps the gate and delegates to
+`windows.createTarget(...)`; `initialize()` / `shutdown()` delegate to `prepare` / `createSurfaces` /
+`attachSurfaces` / `presentationSurface` / `stopPresenting` / `releaseTargets` / `close`.
+`FrameDriver::resolvePresenter` delegates to `windows.presenter`, its claim path reads
+`owner.windows.reports()`, and the presenting frame calls `owner.windows.pump()`. `tests/test_vk/CMakeLists.txt`
+adds `DeviceWindows.cpp`; `vk-backend.md` §2.11 and §4.3 name the unit. Findings: (1) §2.6's interface list
+omits the read the physical-device selection needs (`Device.cpp`'s `presentation_surface`), so `DeviceWindows`
+adds `VkSurfaceKHR presentationSurface() const noexcept` for it; (2) `windowDevice()` is non-const because
+`WindowDevice::allocator` is `MemoryAllocator*` and `DeviceCore::allocator` is a value member (a `const`
+spelling would need a `const_cast`); (3) `DeviceWindows.hpp` includes `RenderDevice.hpp` per §2.6, so
+`scripts/check_include_hygiene.py`'s `SEAM_SHARED_HEADERS` gains `RenderDevice.hpp` (a gate-required decision
+outside the listed files); (4) `createSurfaces` / `attachSurfaces` return early when `!presenting_` so the old
+"no extension / failed surface skips attach" behaviour holds. Mutations: dropping `presenting_ = false` from
+`pump()` turns `VkProbeTest.ACloseRequestOnTheProbeWindowEndsThePresentation` red (restored); dropping
+`reports_.rearmCreation()` from `createTarget` turns no existing case red (no test performs a creation refusal,
+then a hand-out, then the same refusal; the `attach` episode re-arms on its own success path) — recorded, no
+test added in this batch. Build, `ctest -R test_vk` (314 tests), all 22 gates and `git diff --check` green.
 
 ### 3.6 B6 — Session lifecycle
 

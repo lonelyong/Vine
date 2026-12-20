@@ -14,9 +14,9 @@
 
 #include <volk.h>
 
-#include <vine/Signal.hpp>
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentCaches.hpp>
+#include <vine/backend_vk/internal/DeviceWindows.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/ImageLayout.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
@@ -25,8 +25,6 @@
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
-#include <vine/backend_vk/internal/WindowSystem.hpp>
-#include <vine/backend_vk/internal/WindowTarget.hpp>
 #include <vine/graphics/Capabilities.hpp>
 #include <vine/graphics/DeviceClock.hpp>
 #include <vine/graphics/FrameGate.hpp>
@@ -38,7 +36,6 @@
 #include <vine/graphics/ReportOnce.hpp>
 #include <vine/graphics/RetirementQueue.hpp>
 #include <vine/math/Matrix4x4.hpp>
-#include <vine/windowing/Window.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -87,12 +84,12 @@ deviceDiagnostic(const vn::graphics::DiagnosticSeverity severity, const vn::grap
 
 /**
  * @brief WHAT THE DEVICE SHARES BETWEEN ITS DRIVERS AND ITS HOST VERBS: the Vulkan handles, the memory pool, the
- *        content caches, the target table, the window state, the clock and the locks.
+ *        content caches, the target table, the `DeviceWindows` window half, the clock and the locks.
  *
  * @details
  * - WHY IT IS ONE OBJECT (`G1`, `.ai/design/vk-backend.md` §2.11). The device is a pool of frame drivers, and
  *   the state that outlives any one driver - the `VkInstance` / `VkDevice` / queue, the memory allocator, the content
- *   caches, the target table, the window system and surfaces, the device clock and the retirement queue, the host
+ *   caches, the target table, the `DeviceWindows` window half, the device clock and the retirement queue, the host
  *   verb gate and the diagnostic episodes - is shared by all of them. This type owns and protects that shared state,
  *   so a `Device` verb and a `FrameDriver` frame both act on one owner instead of reaching into a `Device`'s private
  *   members.
@@ -143,67 +140,6 @@ class VN_BACKEND_VK_API DeviceCore final {
      *   the session - the host fixes that wiring and hears nothing about what is actually wrong.
      */
     vn::graphics::ReportOnce prepare_target_report{};
-
-    /**
-     * @brief The window half's refusals, one episode each (see ReportOnce).
-     *
-     * @details
-     * - ONE EPISODE PER CONDITION, NOT ONE FLAG: "this device has no window of its own", "this window's surface could not be
-     *   created" and "the frame's image could not be acquired" are different facts with different repairs.
-     * - THE EPISODE ENDS WHEN THE HALF WORKS: `rearmCreation` once a window target is handed out, `rearmFrames` once a
-     *   window pass has acquired its image.
-     */
-    struct WindowReports {
-        /// A Handle device was asked for a target and has no valid native window handle.
-        vn::graphics::ReportOnce handle_missing;
-        /// A Probe device's own window could not be brought up.
-        vn::graphics::ReportOnce own_window;
-        /// A Probe device was handed a window it did not create (a host states Handle for its own window).
-        vn::graphics::ReportOnce foreign_window;
-        /// The window's surface / swapchain could not be created.
-        vn::graphics::ReportOnce attach;
-        /// A window this device already hands a target out for was asked for again.
-        vn::graphics::ReportOnce occupied;
-        /// A window pass named no presenter this device handed out.
-        vn::graphics::ReportOnce presenter;
-        /// A window pass named THIS device's presenter, but the window cannot present right now (see
-        /// WindowTarget::presentationState). Its own code, because the repair is the window's and the sentence used to
-        /// accuse the host of a foreign presenter (review 19 `Z14`).
-        vn::graphics::ReportOnce not_ready;
-        /// The window's next image could not be acquired.
-        vn::graphics::ReportOnce acquire;
-
-        /** @brief Ends every creation episode: a window target is being handed out (see createSurfaceTarget). */
-        void rearmCreation() noexcept
-        {
-            handle_missing.rearm();
-            own_window.rearm();
-            foreign_window.rearm();
-            attach.rearm();
-        }
-
-        /**
-         * @brief Ends every window episode: the next session starts with nothing reported (see shutdown).
-         *
-         * @details
-         * - `occupied` ends here and not in rearmCreation(): its episode is "the host still holds a target for a window", which is true until the session ends,
-         * so a window created afterwards does not end it.
-         *
-         * @note
-         * - The two FRAME episodes are re-armed at their own sites (a pass that found a presenter, an image that
-         *   arrived), not here: those are the moments each condition is observed to have ended.
-         */
-        void rearmAll() noexcept
-        {
-            rearmCreation();
-            occupied.rearm();
-            presenter.rearm();
-            not_ready.rearm();
-            acquire.rearm();
-        }
-    };
-
-    WindowReports window_reports{};
 
     /**
      * @brief The memory pool's refusals, one episode per class (see DeviceCore::noteMemoryRefusal).
@@ -591,40 +527,16 @@ class VN_BACKEND_VK_API DeviceCore final {
     void noteResidency(vn::graphics::ResidencyLedger& ledger) const;
 
     /**
-     * @brief Borrows this session's window-system services, creating the object on first use.
+     * @brief Gets the Vulkan handles and the memory pool a window target borrows from this session.
      *
      * @details
-     * - The object opens no connection itself: `WindowSystem::createArea` opens the one a handle's API needs (see
-     *   WindowSystem), so a Win32 session - or a device that never presents - holds none, and an X11 session holds only
-     *   the APIs its windows use. One per session; `shutdown()` closes and drops it.
+     * - ONE VALUE THE TWO WINDOW STEPS SHARE: `Device::createSurfaceTarget` attaches a target made after the session
+     *   is up, and `DeviceWindows::attachSurfaces` binds the targets a session brought up (see WindowDevice).
+     * - Call it only when the session is up: before `initialize()` and after `shutdown()` the handles are null.
      *
-     * @return The window system (created on first use).
+     * @return The aggregate (borrowed; the device owns every object it names).
      */
-    WindowSystem& windowSystem()
-    {
-        if (window_system == nullptr) {
-            window_system = std::make_unique<WindowSystem>();
-        }
-        return *window_system;
-    }
-
-    /**
-     * @brief Creates the window a `Probe` device owns, once per device.
-     *
-     * @param why Receives the reason when no window came up, or null.
-     * @return true when @ref own_window answers a live window (idempotent).
-     */
-    [[nodiscard]] bool ensureOwnWindow(vn::String* why);
-
-    /**
-     * @brief Pumps @ref own_window and acts on a close request (called at a presenting frame's start).
-     */
-    void pumpOwnWindow();
-
-    /**
-     * @brief Drops @ref own_window: every target on it detaches first, then the window itself goes (idempotent).
-     */
-    void releaseOwnWindow() noexcept;
+    WindowDevice windowDevice() noexcept;
 
   private:
     ///
@@ -781,35 +693,9 @@ class VN_BACKEND_VK_API DeviceCore final {
     /// image cache. The frame's own half (the uniform ring and the descriptor pool) is each driver's `FrameScratch`.
     ContentCaches caches{};
 
-    /// The window system this device's surfaces are created through (one per session, owned here).
-    ///
-    /// DECLARED FIRST OF THE SESSION'S WINDOW STATE so it is destroyed LAST (reverse member order): a target's surface
-    /// names the connection it was created on, and the connection must outlive every target made through it
-    /// (`WindowSystem`'s warning). `shutdown()` states that order explicitly as well, so a future field cannot silently
-    /// invert it.
-    std::unique_ptr<WindowSystem> window_system;
-
-    /**
-     * @brief The window a `Probe` device owns (see DevicePresentation): created through `windowing::createWindow()`.
-     *
-     * @details
-     * - THE BACKEND CREATES NO WINDOW OF ITS OWN (`windowing-design.md` 2.6): this is the module's window, held here
-     *   because the device is its owner until `shutdown()` (or a close request, see @ref pumpOwnWindow).
-     * - IT BELONGS TO ONE THREAD: created on the thread that first asks for it and pumped at each presenting frame's
-     *   start, so that thread is the one that drives the device's presenting frames.
-     * - DECLARED BEFORE THE TARGETS so it is destroyed AFTER them (reverse member order): a target's surface still
-     *   names the native window while the window exists (`Window`'s own note).
-     */
-    vn::sptr<vn::windowing::Window> own_window;
-    /// The subscription that records a close request (see @ref pumpOwnWindow); disconnected when the window goes.
-    vn::Connection own_window_close;
-    /// Set by the close handler, acted on by @ref pumpOwnWindow: the platform raised `closeRequested`, the OWNER decides.
-    bool own_window_close_requested{ false };
-
-    /// The windows this device presents through (one per host handle; owned here, borrowed by the host).
-    std::vector<std::unique_ptr<WindowTarget>> surfaces;
-    /// Whether this session serves a window (its window half came up); `capabilities().presentation` follows it.
-    bool presentation_wanted{ false };
+    /// The window half: the window system, the Probe own window, the presented targets and the presentation state
+    /// (`DeviceWindows`; its declaration order owns the surfaces-before-connections lifetime order).
+    DeviceWindows windows{ *this };
 
     /**
      * @brief The device's submission clock and its park queue: WHEN an object a host released may really be destroyed.

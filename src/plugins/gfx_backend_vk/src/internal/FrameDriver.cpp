@@ -378,16 +378,7 @@ void FrameDriver::closeFrameBooks(const ContentTotals& before, const vn::graphic
 
 WindowTarget* FrameDriver::resolvePresenter(PresentTarget* const present_to) const noexcept
 {
-    if (present_to == nullptr) {
-        return nullptr;
-    }
-    auto* candidate = dynamic_cast<WindowTarget*>(present_to);
-    for (const auto& surface : owner.surfaces) {
-        if (surface.get() == candidate) {
-            return candidate;
-        }
-    }
-    return nullptr;
+    return owner.windows.presenter(present_to);
 }
 
 bool FrameDriver::claimSampled(TargetTable::Claims& claims, FrameRecording& recording, const RenderTarget* const sampled)
@@ -480,7 +471,7 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
     // live swapchain" and "the presenter is fine" used to be two answers, and the second was reported as the first - so
     // a host whose own window lost its chain was told it had passed a foreign presenter.
     if (recording.window == nullptr) {
-        if (owner.window_reports.presenter.shouldReport()) {
+        if (owner.windows.reports().presenter.shouldReport()) {
             owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                           DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.window.presenter_missing",
@@ -499,7 +490,7 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
     //   - A WARM-UP acquires nothing (`P11`), so it asks the chain: preparing a pass against one that does not exist
     //     has nothing to prepare.
     if (mode != PassMode::Record && !recording.window->ready()) {
-        if (owner.window_reports.not_ready.shouldReport()) {
+        if (owner.windows.reports().not_ready.shouldReport()) {
             reportWindowState(*recording.window);
         }
         recording.refused_pass = true;
@@ -519,11 +510,11 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
             if (state == WindowTarget::PresentationState::Detached || state == WindowTarget::PresentationState::NotAttached) {
                 // THE WINDOW IS NOT A PLACE TO PRESENT: its own state is the answer, and the acquire's sentence would
                 // only repeat it (review 19 `Z14`).
-                if (owner.window_reports.not_ready.shouldReport()) {
+                if (owner.windows.reports().not_ready.shouldReport()) {
                     reportWindowState(*recording.window);
                 }
             }
-            else if (owner.window_reports.acquire.shouldReport()) {
+            else if (owner.windows.reports().acquire.shouldReport()) {
                 // AN IMAGE THIS FRAME COULD NOT HAVE, with the cause the target itself reported: a chain that exists
                 // but handed none out (a timeout, a surface error), or a rebuild that failed and named the allocation it
                 // was refused.
@@ -536,7 +527,7 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
             recording.refused_pass   = true;
             return PassClaim::Skipped;
         }
-        owner.window_reports.acquire.rearm(); // the image arrived: this episode is over
+        owner.windows.reports().acquire.rearm(); // the image arrived: this episode is over
         // THE PROMISE AND THE HOLD, TWO FACTS (see FrameRecording::picture_owed): taking the image commits this frame
         // to a present, and that answer survives the give-back every failure path below performs.
         recording.window_acquired = true;
@@ -550,8 +541,8 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
     }
     // THIS PASS FOUND A PRESENTER IT CAN DRAW INTO: the two episodes that name the ways it could not are over (see
     // ReportOnce - a condition is re-armed where it ends, not at shutdown).
-    owner.window_reports.presenter.rearm();
-    owner.window_reports.not_ready.rearm();
+    owner.windows.reports().presenter.rearm();
+    owner.windows.reports().not_ready.rearm();
     if (!claimPassSamples(claims, recording, draw, entry)) {
         return PassClaim::Skipped;
     }
@@ -830,7 +821,7 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
     // starts no thread and no loop, so the party that owns the window delivers what the platform queued - and only a
     // frame that presents has a reason to. A close request is acted on there, after the platform's dispatch returned.
     if (present_to != nullptr) {
-        owner.pumpOwnWindow();
+        owner.windows.pump();
     }
 
     if (!(owner.device != VK_NULL_HANDLE && !owner.device_lost)) {

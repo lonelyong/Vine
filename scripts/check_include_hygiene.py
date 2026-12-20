@@ -264,6 +264,7 @@ SEAM_SHARED_HEADERS = frozenset((
     "Readback.hpp",
     "RenderBackend.hpp",
     "RenderBackendRegistry.hpp",
+    "RenderDevice.hpp",
     "RenderState.hpp",
     "RenderTarget.hpp",
     "ReportOnce.hpp",
