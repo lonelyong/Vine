@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core_global.hpp"
+
 #include <format>
 #include <initializer_list>
 #include <string>
@@ -26,8 +28,7 @@ struct std::formatter<vn::String> : std::formatter<std::string_view> {
     }
 };
 
-namespace vn
-{
+VN_CORE_NS_BEGIN
 
 namespace detail
 {
@@ -133,4 +134,4 @@ inline String format(const String& pattern, std::initializer_list<String> values
     return detail::formatDispatch<kMaxValues>(detail::asFormatView(pattern), views, count);
 }
 
-} // namespace vn
+VN_CORE_NS_END
