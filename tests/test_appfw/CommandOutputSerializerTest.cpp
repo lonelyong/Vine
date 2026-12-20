@@ -17,7 +17,7 @@
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/CommandDocumentVocabulary.hpp>
 #include <vine/appfw/CommandManager.hpp>
-#include <vine/appfw/CommandOutputSerializer.hpp>
+#include <vine/appfw/ICommandOutputSerializer.hpp>
 
 #include "JsonCommandOutputSerializer.hpp"
 

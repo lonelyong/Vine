@@ -16,7 +16,7 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandInfo.hpp>
-#include <vine/appfw/CommandOutputSerializer.hpp>
+#include <vine/appfw/ICommandOutputSerializer.hpp>
 #include <vine/Ptr.hpp>
 
 VN_APPFW_NS_BEGIN

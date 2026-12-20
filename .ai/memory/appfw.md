@@ -1,6 +1,6 @@
 # appfw notes (`src/fw/appfw`)
 
-> **Last verified**: 2026-12-18.
+> **Last verified**: 2026-12-20.
 > The current design is split by module across the appfw pages under `.ai/design/`; this file holds only
 > the cross-module rules a working session must recall immediately.
 > History, rejected options and round-by-round review records are in git; open items are in
@@ -832,7 +832,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - **`CommandInfo` lives in `CommandInfo.hpp`**, not `CommandManager.hpp`: `Plugin::commandInfos()` and
   `PluginManager::commandInfosForPlugin()` return it, and a plugin consumer must not include the command manager to
   name the value (`CommandManager.hpp` still includes the new header, so existing includes keep working).
-- **`CommandOutputSerializerInfo` lives in `CommandOutputSerializer.hpp`**, beside the format interface whose name and
+- **`CommandOutputSerializerInfo` lives in `ICommandOutputSerializer.hpp`**, beside the format interface whose name and
   description it reports.
 - **The close vocabulary has two directional homes**: `CloseAnswer.hpp` is the INPUT (`CloseAnswer`, `refuse`/`cancel`,
   and its `presentCloseRefusal(const CloseAnswer&)`), `CloseResult.hpp` is the OUTCOME (`CloseRefusal`, `CloseResult`,

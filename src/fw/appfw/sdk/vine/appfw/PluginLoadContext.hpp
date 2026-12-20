@@ -14,8 +14,8 @@
 #include <vine/Type.hpp>
 #include <vine/Ptr.hpp>
 
-#include "CommandOutputSerializer.hpp"
 #include "ConfigStandard.hpp"
+#include "ICommandOutputSerializer.hpp"
 
 VN_APPFW_NS_BEGIN
 

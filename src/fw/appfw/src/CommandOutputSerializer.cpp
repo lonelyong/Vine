@@ -1,4 +1,4 @@
-#include <vine/appfw/CommandOutputSerializer.hpp>
+#include <vine/appfw/ICommandOutputSerializer.hpp>
 
 VN_APPFW_NS_BEGIN
 
