@@ -294,8 +294,7 @@ There is exactly one answer to "when does this copy expire": the publication val
   `setLights` are both gone, and `light_values` is the only channel. The live pointers that remain are `DrawItem::geometry/material/program`:
   they keep the authoring objects alive and answer the content-side fallbacks (`primitive()`, the three `*Description()` accessors,
   `isTransparent()` for a hand-built command), and the recording side reads only the **invariant** (id) from them — revision /
-  isTransparent / light values all come from values. Residency entries hold a `Lease` of the value they were built from, never a share
-  (`../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`).
+  isTransparent / light values all come from values. Residency entries hold a `wptr` of the value they were built from, never a share.
   A frame's pass and packet carry program VALUES only (`PassDraw::program_override_description` / `DrawPacket::program_description`), never a
   live `ShaderProgram`. Deleting the command's live pointers would need a content registration channel (the trigger of T30/T22), and there is no
   consumer today (`G8`).
@@ -592,37 +591,32 @@ There is exactly one answer to "when does this copy expire": the publication val
 
 ### 2.22 A lifetime ends where it is owned: the death is STATED, never called back (`G1` / `G10` / `G11`)
 
-- **What it is**: a value another thread caches states its own end - `detail::LeaseCell::announceDead()`, one release
-  store as the first statement of its destructor body - and every holder of a `Lease` of it reads the answer with an
-  acquire load (`Lease.hpp`). Nothing is NOTIFIED: no callback, no observer list, no queue, no work done at the instant of
-  death. The holders are the caches that already run at a frame end (`vk-backend.md` 2.25), and they ASK at their own
-  boundary, on their own thread.
+- **What it is**: a value another thread caches (`Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture`)
+  is created through `make_shared` and addressed by an owning `sptr`; a residency entry names it with a `wptr`, which
+  observes the control block without keeping the value alive (`base-shared-ownership.md` 2.3 / 3.4). When the last owning
+  handle drops, the value's destructor runs and the weak handle answers `expired()` / an empty `lock()`; the cache that
+  holds it runs at its frame end (`vk-backend.md` 2.25) and ASKS there, on its own thread. Nothing is NOTIFIED: no
+  callback, no observer list, no queue, no work done at the instant of death.
 - **Why a call is forbidden here** (`G10`): a destructor that calls out runs its callee on the destroying thread, inside
   whatever lock the destroyer's caller holds - and the callee would be the cache, whose lock a frame head already holds
   while it describes content, so the two orders form the ABBA the retirement queue exists to avoid. A notification also
-  cascades (one destructor chain calling N sinks) and makes the death `O(N)` inside a destructor. A store has none of
-  that: no lock, no allocation, no re-entrancy, one instruction on a thread that was going to run anyway.
+  cascades (one destructor chain calling N sinks) and makes the death `O(N)` inside a destructor. The strong count
+  reaching zero is none of that: no lock, no allocation, no re-entrancy, one atomic store on a thread that was going to
+  run anyway.
 - **Why not "a report" either**: `presentRecord()` (§2.12) is a value published FOR a reader that asks whenever it likes;
-  a lifetime has to be readable at the moment the holder asks, so it is a cell read, not a packet somebody must decide to
-  publish. Same family, different subject: a report says "how did it go", a cell says "is it there".
-- **How a holder may use the answer**: a non-null `get()` means "alive at the load", never "alive while I use it". The
-  intended cross-thread use is the EVICTING direction - a cache that acts on the empty answer and asks again next frame;
-  a reader that wants to USE the value needs its own strong reference or a quiesced owner (`Lease.hpp`'s `@warning`).
-- **Boundary**: the cell answers liveness only. It says nothing about validity (an entry's handles are its own) and
-  nothing about when a GPU object may be destroyed - that is still the retirement park (`vk-backend.md` §2.15).
-- **Where it is stated**: the four watched values (a `Buffer`, a `GeometryDescription`, a `ShaderProgramDescription`, a
-  `Texture`) each write the three lines, and an entry of a residency table holds the lease instead of a share
-  (`../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`).
-- **Where the two statements sit, exactly**: `announceAlive(this)` on a CONSTRUCTOR'S LAST LINE - after every refusal, so a
-  constructor that throws never advertises an object no caller can name - and `announceDead()` as a DESTRUCTOR BODY'S
-  FIRST STATEMENT, before anything the destructor owns is released. It is a rule of placement, so it has a witness that
-  reads the tree: `scripts/check_lease_announcement.py` (ctest `check_lease_announcement`) fails for any class under
-  `src/` that mints a `detail::LeaseCell` and places either statement wrong - measured 2026-12-10, `~RenderEngine`
-  announced after its teardown under a comment that claimed the opposite, and no compiler could see it
-  (`../decisions/ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md`, the announcement decision).
-- **Rejected**: a notification drained later (`D14`), an owner-side subscription list (`D15`), and a mixin that announces
-  automatically (`D16`) - each priced in that ADR, the first two on the lock they take inside a destructor and the third
-  on a declaration-order convention a later field silently breaks.
+  a lifetime has to be readable at the moment the holder asks, so it is the control block's count, not a packet somebody
+  must decide to publish. Same family, different subject: a report says "how did it go", the count says "is it there".
+- **How a holder may use the answer**: `expired() == false` means "alive at the load", never "alive while I use it"; an
+  `sptr` returned by `lock()` is the only thing that reserves the object. The intended cross-thread use is the EVICTING
+  direction - a cache that acts on the empty answer and asks again next frame; a reader that wants to USE the value holds
+  its own strong reference or a quiesced owner (`Ptr.hpp`'s `wptr` contract).
+- **Boundary**: the weak handle answers liveness only. It says nothing about validity (an entry's identity key is its
+  own) and nothing about when a GPU object may be destroyed - that is still the retirement park (`vk-backend.md` §2.15).
+- **Where it is held**: the four watched values are `make_shared` objects, and an entry of a residency table holds a
+  `wptr` of the value it was built from, never an `sptr` (`vk-backend.md` 2.25).
+- **Rejected**: an owner-side announcement cell (`detail::LeaseCell`, deleted with `Lease.hpp`), a notification drained <!-- drift-ok -->
+  later (`D14`), an owner-side subscription list (`D15`), and a mixin that announces automatically (`D16`) - a call
+  inside a destructor is the ABBA above, and the weak count already answers the question with no announcement to place.
 - **Acceptance**: T48.
 
 ## 3. Features
@@ -644,7 +638,7 @@ There is exactly one answer to "when does this copy expire": the publication val
 | F11 | Parallel select | the derivation layer goes parallel per chunk, bit-identical to serial | Not done (a pure function is its precondition) |
 | F12 | `inline` mode | no thread is built; the "engine thread" is the calling thread | Landed (default) |
 | F13 | Violations are diagnosable | publication is the only mutable → immutable conversion; pure derivation + item-by-item diff cases are the criterion | Landed (T34 / T17) |
-| F14 | A lifetime ends where it is owned | the owner states its end into a shared cell (one release store, destructor body); holders read it with an acquire load and evict at their own boundary - nothing is called back (§2.22) | Landed (T48) |
+| F14 | A lifetime ends where it is owned | the value's last owning `sptr` drops it; an entry's `wptr` reads the control block's count and evicts at its own boundary - nothing is called back (§2.22) | Landed (T48) |
 
 ### 3.1.1 F1 / F2 / F3 / F4 / F5: publication is the content side's "update protocol"
 
@@ -762,7 +756,7 @@ There is exactly one answer to "when does this copy expire": the publication val
 | C24 | **A take-back is accepted, never refused, and it names the rows its owner had when it asked** (`G4` / `G7` / `G10`). `RenderEngine::removePassesOwnedBy` (reached from `~PassChain`, `PassRegistry::clearOwnedBy`, `~SceneView`) is the one shape change whose caller is a destructor and cannot retry: between frames it is applied at once (backend release included), and while a frame records it is recorded and applied at the **next compile head** - and by `shutdown()` after the pump stopped, so it never outlives the engine. It does NOT report `engine.pass.changed_during_frame`, because that sentence asks for a retry a destructor cannot make. The record carries the registration ticket current when it was asked (`Slot::registration`, stamped by `insertSlot` under the same `phaseGate`), so the drain removes the rows that existed THEN and never a row a new object at a recycled address registered meanwhile; a frame already built keeps the shape it compiled, and a drained removal runs the same `removePass` walk (and release) an immediate one does. `applyPlan` / `bindPassContent` stay refusals (C20) - they are retryable, and the refusal is the whole answer to a caller that can wait. |
 | C25 | **A teardown is an interval entry, and a runner answers where a job will run before one is handed to it** (`G1` / `G4` / `G10`). `RenderEngine::shutdown()` takes the lease `prepare()` takes (`FramePump::beginBuild`) and holds it across the whole teardown (pump stopped, deferred take-backs applied, transients released, surface detached); a call from a frame body refuses with `engine.shutdown.refused_from_frame`, one from another host thread mid-build with `engine.shutdown.refused_in_flight` - one report per episode, and NOTHING is torn down - while a frame ANSWERED on the engine thread is waited for and joined, as a device verb waits. `detail::FrameRunner` has ONE life fact (`Inline` / `Running` / `Stopping` / `Stopped`): `accepting()` answers "a job submitted now is handed to the engine thread", `stop()` publishes `Stopping` under the lock `submit` decides under BEFORE it returns - including from the frame thread, where the join belongs to somebody else - a job handed over just before the stop is still run, and `wait` / `waitIdle` answer from the job in flight, never from "is there a thread". `FramePump::threaded()` publishes the runner's own answer, so the fact `frame()` reads stops being true when the stop is ASKED for, not when somebody joins. |
 | C26 | **The frame interval owns its engine, a destructor calls no refusable verb, and a thread handle may be released by the thread it drives** (`G4` / `G10`). `RenderEngine::frame(self)` and `prepare(self)` copy the caller's `const sptr<RenderEngine>& self` into a local `keep` for their whole duration (taken before the build guard, released after it) and the job handed to the frame thread carries a copy too, so a host may release its last reference from a hook or a diagnostic sink and destruction lands at the end of that half. `~RenderEngine` therefore calls the teardown body directly (`teardown`) instead of `shutdown()`: a destructor cannot be refused and has no later call to retry with, and the interval is free there by construction. `detail::FrameRunner`'s handshake lives in a block the loop and the handle share; `~FrameRunner` on the runner's own thread asks the loop to leave and DETACHES (every other thread joins), and the loop releases the caller's closure OUTSIDE the handshake lock, because that closure may run the teardown that asks `stop()`. |
-| C27 | **A lifetime ends where it is owned: the owner states its end, and nothing is called back** (`G1` / `G10` / `G11`). A value another thread caches (`Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture`) states `gone` with one release store as the FIRST statement of its destructor body, into the one `detail::LeaseCell` every `Lease` it minted shares; a holder answers with an acquire load and is expected to act on the EMPTY answer (evict at its own boundary) - a non-null answer is "alive at the load", never "alive while I use it". No destructor calls a sink, takes a lock, allocates, or runs cache code: the death path is one instruction, because its caller holds locks nobody can see and the callee could be the cache whose lock a frame head holds (§2.22). The owner-side pair is placed exactly - `announceAlive(this)` on a constructor's LAST line and `announceDead()` as the destructor body's FIRST statement - and `scripts/check_lease_announcement.py` reads every `LeaseCell` owner under `src/` for it. |
+| C27 | **A lifetime ends where it is owned: the owner's last handle ends the value, and nothing is called back** (`G1` / `G10` / `G11`). A value another thread caches (`Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture`) is created through `make_shared`; a cache entry that names it holds a `wptr`, never an `sptr`, and answers liveness with `expired()` / `lock()`, acting on the EMPTY answer (evict at its own boundary) - a live weak handle is "alive at the load", never "alive while I use it". No destructor calls a sink, takes a lock, allocates, or runs cache code: the last strong release destroys the payload through the control block and calls nothing, because its caller holds locks nobody can see and the callee could be the cache whose lock a frame head holds (§2.22). |
 ### 5.2 Requirements (R#)
 
 | # | Requirement |
@@ -877,7 +871,7 @@ VN_TSAN_TARGET=test_vk VN_TSAN_FILTER='-*Window*:*Probe*:*Plugin*' scripts/tsan_
 | D12 | A surface-event channel | one frame in flight + carried values already deliver every value the engine half needs (`G8`) | ADR-2026-11-12 |
 | D13 | A global lock around every device verb | it turns the complexity into "every call may block" (`G7`), and the lock's granularity is unrelated to the resource (`G1`: treating "thread safety" as one concept) | `ADR-2026-11-15-device-is-a-pool-sessions-own-frames.md` |
 | D14 | Answering `bool`, or reusing `EngineNotReadyReason`, from `setFrameThreading` | `G4`: a `bool` folds the two refusals into one answer, and `EngineNotReadyReason` means "this engine cannot drive a frame" - it carries `NoDevice` / `NotInitialized`, which a mode change cannot produce. The three-state `FrameThreadingOutcome` names the mistakes the episode codes name (`Z3`) | `../decisions/ADR-2026-11-27-the-last-interval-verb-answers-a-value.md` |
-| D15 | Notifying a holder that its value died: a callback, or an owner-side list of subscriptions drained by the cache | the callee would run on the destroying thread inside its caller's locks - the cache's own frame-head lock is the one that forms the ABBA - and a subscription is a second lifetime a holder must unregister when it ends for a reason of its own (`G10` / `G11` / `G7`). The shared cell needs neither: one store, and dropping the handle IS the unsubscription (§2.22) | `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md` (options B / C / D) |
+| D15 | Notifying a holder that its value died: a callback, or an owner-side list of subscriptions drained by the cache | the callee would run on the destroying thread inside its caller's locks - the cache's own frame-head lock is the one that forms the ABBA - and a subscription is a second lifetime a holder must unregister when it ends for a reason of its own (`G10` / `G11` / `G7`). The weak handle needs neither: dropping the last strong handle ends the value, and dropping a weak handle IS the unsubscription (§2.22) | `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md` (options B / C / D) |
 
 ## 8. Tests and Acceptance
 
@@ -905,7 +899,7 @@ VN_TSAN_TARGET=test_vk VN_TSAN_FILTER='-*Window*:*Probe*:*Plugin*' scripts/tsan_
 | T45 | a teardown is an interval entry and a runner says where a job will run: a shutdown from the frame thread (a sink reacting to a device report) is refused with the cause, said once, and tears nothing down - the engine keeps driving and the next frame is answered; a shutdown from another host thread mid-build is refused the same way and lands between frames; a stop asked from the frame thread leaves an inline runner and an inline pump BEFORE the join, and the next job runs instead of being handed to a loop that left | `RenderEngineTest.AShutdownFromTheFrameThreadIsRefusedAndTheEngineKeepsRunning` / `RenderEngineTest.ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBuilt` / `FrameRunnerReentryTest.ARunnerAStopHasLeftRunsTheNextJobOnTheCaller` / `FramePumpTest.AStopAskedFromTheFrameThreadLeavesAnInlinePump` | implemented |
 | T46 | an override is keyed by the scene's identity and ends with a withdrawal or with its scene: an empty handle binds an empty picture (not the withdrawal), `unbindSnapshot` hands the scene's latest publication back, a scene at a recycled address does not inherit the override, and the dead scene's row leaves the table at the frame open | `PublicationStoreTest.ABindingOverridesTheScenesLatestPublication` / `PublicationStoreTest.ASceneAtARecycledAddressDoesNotInheritAnOverride` / `FrameExpandTest.ABoundPublicationIsThePictureTheFrameDraws` | implemented |
 | T47 | the interval owns the engine, and a handle released on the frame thread detaches: an engine released from a diagnostic sink ON the frame thread is torn down at the end of its job (the answer still published, no UAF), the same release inline is honoured when `frame()` returns, a release from a sink OUTSIDE a frame (`initialize`, and `setDevice`'s borrowed driver reporting) is torn down when that verb returns, and a runner handle released by its own job detaches instead of terminating - with the two take-back declarations pinned as non-`noexcept` | `RenderEngineTest.AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame` / `RenderEngineTest.AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineReleasedFromASinkDuringInitializeIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineReleasedFromASinkDuringSetDeviceIsTornDownWhenTheCallReturns` / `FrameRunnerReentryTest.AHandleReleasedOnTheFrameThreadDetachesInsteadOfTerminating` + `ChainRegistrationTest`'s `static_assert`s + `scripts/asan_check.sh` (the ASan run is what turns the last two red without their guard) / `scripts/tsan_check.sh` | implemented |
-| T48 | a death is STATED, not called back: one value cached by two devices, the host's last reference dropped on a THIRD thread while both frame, and both residency ledgers at zero at their own next frame end (each entry holds its own lease, so neither device reads the other as an outside holder); a holder may ask from another thread while the owner dies, with TSan at zero reports | `VkResidencyTest.TwoDevicesEndTheirOwnEntryForOneSharedValue` (red on BOTH devices when an entry holds the value again) / `LeaseTest.EveryHolderOfOneCellSeesTheDeathAtOnce` / `LeaseTest.GoneIsStatedBeforeTheOwnersMembersAreDestroyed` / `LeaseTest.AHolderMayAskFromAnotherThreadWhileTheOwnerDies` / `scripts/tsan_check.sh` | implemented |
+| T48 | a death is STATED, not called back: one value cached by two devices, the host's last reference dropped on a THIRD thread while both frame, and both residency ledgers at zero at their own next frame end (each entry holds its own `wptr`, so neither device reads the other as an outside holder); a holder may ask from another thread while the owner dies, with TSan at zero reports | `VkResidencyTest.TwoDevicesEndTheirOwnEntryForOneSharedValue` (red on BOTH devices when an entry holds the value again) / `SharedPtrTest.LockRacesWithLastRelease` / `SharedPtrTest.DestructionAndReclamation` / `scripts/tsan_check.sh` | implemented |
 
 ## 9. Status and Evolution
 

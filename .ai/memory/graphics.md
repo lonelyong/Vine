@@ -6,7 +6,7 @@
 
 ## 1. Layering and one frame
 
-- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `VN_RENDER_BACKEND_ABI_VERSION` is 37u; appfw plugin ABI is 42u.
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 37u; appfw plugin ABI is 42u.
 - **No per-type pointer aliases (2026-12-19)**: every `XxxPtr` alias in the graphics SDK headers and appfw `UserIOPtr` is removed, as is the dead `VN_DEFINE_PTR` macro in `core_global.hpp`; public signatures spell `sptr<T>` / `sptr<const T>` / `rptr<T>` directly. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - `RenderEngine`: lifetime / `frame()` / device borrowing / size / capabilities and reports; the three facades are `PassRegistry`, `OutputRegistry`, `DiagnosticsRoute`.

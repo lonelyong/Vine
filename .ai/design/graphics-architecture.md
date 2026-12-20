@@ -175,7 +175,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     (the one-argument `resolveRenderState` → `applyStateDefaults`). Reasons and rejected options:
     [ADR-2026-11-18](ADR-2026-11-18-names-state-what-is-handed-over.md).
     * `Diagnostics` is the ROUTE (counting plus the host's sink) and is what a DEVICE is handed (`RenderDevice::setDiagnosticsRoute`);
-      `DiagnosticsHandle` is a borrowed `Lease` onto the engine's route, which is what the ENGINE hands out (`RenderEngine::diagnostics()`,
+      `DiagnosticsHandle` is a borrowed handle onto the engine's route (`wptr<RenderEngine>`), which is what the ENGINE hands out (`RenderEngine::diagnostics()`,
       and what a chain holds). The old name made the handle read as the route itself (`G1`).
     * A pointer alias declared in two headers, one of which never uses it, teaches the wrong owner; deleting the copy costs a host one
       include it already needed (`G1`).
@@ -327,8 +327,8 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
       address a different key (`../decisions/ADR-2026-11-11-content-identity-is-a-handle.md`);
     - **a backend table**: a content row is keyed by the value's OWN identity (`ContentRef` - the same `(id, revision)`
       shape the thread seam spells), and only an upload - whose value names none - keeps `(address, revision)`; the row
-      NAMES the value through a LEASE that keeps nothing alive, so a value nobody holds can be seen to have ended, and
-      the entry ends at the frame end whose walk asks the lease and is answered nothing
+      NAMES the value through a `wptr` that keeps nothing alive, so a value nobody holds can be seen to have ended, and
+      the entry ends at the frame end whose walk asks the weak handle and is answered nothing
       (`../decisions/ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md`,
       `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`, review 21 `Z25`);
     - **a row across frames**: the row's REGISTRATION TICKET (`detail::PassCost::registration`,
@@ -589,7 +589,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 
 | # | Invariant |
 |---|---|
-| N1 | `PassChain` only borrows the engine (`PassRegistry` / `DiagnosticsHandle` are leases) and does not own it; the engine dies first ⇒ `isValid()` false. |
+| N1 | `PassChain` only borrows the engine (`PassRegistry` / `DiagnosticsHandle` hold `wptr<RenderEngine>`) and does not own it; the engine dies first ⇒ `isValid()` false. |
 | N2 | The chain's passes are registered with the engine; the chain keeps no second pass list. |
 | N3 | `PassDesc::camera` is an owning `sptr<Camera>`; do not pass the address of a stack camera. |
 | N4 | One area, one picture; multi-cell layout belongs to the application layer, do not add a second area to the engine. |

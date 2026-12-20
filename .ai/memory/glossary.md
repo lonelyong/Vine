@@ -38,8 +38,7 @@
 | attachment | 附件 | One colour image or the depth image of a target. |
 | depth policy, `DepthPolicy` | 深度策略 | What a pass decides for content that authored no depth state (`Disabled` / `TestOnly` / `TestAndWrite`); a draw's own value is a `DepthState`. |
 | scene build, `SceneBuild` | — | The result of `sceneFromModel`: the node tree plus the conversion's counts; the caller attaches `root` to a `Scene`. |
-| lease, `TargetTable::Lease` | 租约 | One frame driver's per-frame claims; its destructor is the only release point. |
-| claim | 认领 | Taking a target for one frame driver, before its attachments are built. |
+| claim | 认领 | Taking a target for one frame driver, before its attachments are built (`TargetTable::Claims`, its destructor is the only release point). |
 | park | 停放 | What `release` does to a record: hand it to the retirement queue instead of destroying it. |
 | retirement, `RetirementQueue` | 退休 | Destroys what the device's completion watermark has passed. |
 | watermark | 水位 | The device's "every frame before this point is done" position. |
@@ -84,7 +83,8 @@ finishes that migration. Two spellings of one word are a defect even when they c
 | `ContentHalves` / `ContentSets` / `ContentPush` | `CompiledPrograms` / `BindingSets` / `PushRange` | B17 (S8), then B13 for the first (via `ProgramHalves`). |
 | `ProgramHalves` / `ResourceTable` / `ResidenceTable` | `CompiledPrograms` / `PinnedResources` / `ResidencyClaims` | B13: three near-names, one per role (compiled programs / pinned values / build claims). |
 | `TargetImages` / `OffscreenTarget` / `HostTargets` | `TargetObjects` / `TargetTable` | S4 (B5a/B5b). |
-| `TargetClaims` | the target table's lease | S4: one table answers map, shape and claims. |
+| `TargetClaims` | the target table's claims | S4: one table answers map, shape and claims. |
+| lease, `TargetTable::Lease` / `vn::Lease` | `claim` / `wptr` | The word meant two things and both moved: `TargetTable::Lease` is `Claims`, and `vn::Lease` (`Lease.hpp`) is deleted with the `sptr` / `wptr` migration - liveness without ownership is a `wptr`. |
 | `SceneBake` as "the production collector" | `DrawListBake::buildRows` + `selectSnapshot` | The frame compiles draws from the published snapshot. |
 | `RenderCommand` / `DrawDescription` / `MaterialBase` / `EngineNotReady` / `createSession` / `releaseSession` | `DrawItem` / `DrawPacket` / `MaterialValues` (retired 2026-12-20 in favor of `MaterialBinding`) / `EngineNotReadyReason` / `createFrameDriver` / `releaseFrameDriver` | B12 (2026-11-18): each name now says what the thing is; no aliases kept (see `graphics-rendering.md` 2.10). |
 | `visible_instances` / `visibleInstanceCount()` | `instance_count` / `instanceCount()` (capacity: `instanceCapacity()`) | "visible" promised a culling decision that never happened; the value is the draw's `instanceCount` parameter. |

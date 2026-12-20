@@ -32,7 +32,7 @@ VN_BACKEND_VK_NS_BEGIN
  * - PUBLISH OR WITHDRAW, AND NO THIRD PATH (`G12`). A `Claim` is an RAII ticket: `publish()` makes the entry
  *   `Resident`, `withdraw()` returns it to `Absent`, and the destructor withdraws whatever is still unresolved. An
  *   abandoned `Uploading` entry would make EVERY driver miss that key forever (`P1`), so leaving one is not a state
- *   the API can express - the guard is the same idea as `FrameGate::Lease` and `RetirementQueue`'s park rule.
+ *   the API can express - the guard is the same idea as `FrameGate`'s `Exclusive` / `Shared` lease and `RetirementQueue`'s park rule.
  * - A STALE TOKEN CANNOT RESURRECT ANYTHING. Every claim carries a monotonic token; `publish`/`withdraw` succeed only
  *   if the token still names the current entry. That is what keeps three real orderings honest: a claim whose frame
  *   died after the host released the content (`forget`), a claim that was already withdrawn, and a newer claim made

@@ -23,7 +23,7 @@ VN_BACKEND_VK_NS_BEGIN
 
 /**
  * @brief THE DEVICE'S OFF-SCREEN TARGETS, as one object: the map, the objects a host target became, the per-frame
- *        leases two drivers contend for, and the release that parks what it removed.
+ *        claims two drivers contend for, and the release that parks what it removed.
  *
  * @details
  * - WHY ONE OBJECT (`G1` / `G5`). A target's lifetime used to be three owners: the device's map,
@@ -39,9 +39,9 @@ VN_BACKEND_VK_NS_BEGIN
  *   the record to `Park` in one call, so "the target is gone" and "the image is parked" cannot be done apart.
  * - THE CLAIM IS NOT A LEASE (`C5`). `claim(driver)` hands out a `Claims`, and `Claims::claim(target)` answers false
  *   when another driver holds it, so the caller SKIPS that pass (`T5`). Nobody waits: a conflict is a local per-pass
- *   decision, so one contended target cannot fail a whole frame (`G7`). The word is not `Lease` because `Lease` means
- *   LIVENESS everywhere else in this tree (`vn::Lease`, `graphics-threading.md` 2.22): this type is mutual exclusion,
- *   which is the opposite promise, and one word for both taught readers a false friend (`G6`).
+ *   decision, so one contended target cannot fail a whole frame (`G7`). The word is not `Lease`: a lease was the
+ *   liveness probe (`graphics-threading.md` 2.22, now a `wptr`), and this type is mutual exclusion, the opposite
+ *   promise - one word for both taught readers a false friend (`G6`).
  * - THE RELEASE POINT IS THE CLAIMS' DESTRUCTOR (`P3`): a frame has many early returns, and the one that forgot to
  *   release by hand would hold the target until the process exits.
  * - TWO LOCKS, ONE OWNER. The map and the claims keep separate mutexes because they answer different questions:
@@ -149,7 +149,7 @@ class VN_BACKEND_VK_API TargetTable final {
      * @brief One frame's CLAIMS: `claim` takes a target, the destructor gives every one of them back.
      *
      * @details
-     * - MUTUAL EXCLUSION, NOT LIVENESS (see the class note): this is a lock with an owner, and `vn::Lease` is the
+     * - MUTUAL EXCLUSION, NOT LIVENESS (see the class note): this is a lock with an owner, and a `wptr` is the
      *   liveness handle it deliberately is not.
      * - MOVING IS THE ONLY TRANSFER. The obligations move with the object; a moved-from set holds nothing.
      * - `release` exists for a pass that is finished with its target early; the frame end does the rest.
@@ -206,7 +206,7 @@ class VN_BACKEND_VK_API TargetTable final {
     /** @brief Builds an empty table: every target is free and nothing is built. */
     TargetTable() = default;
 
-    /** @brief Drops the books; a live lease must not outlive the table (see the class warning). */
+    /** @brief Drops the books; a live claim set must not outlive the table (see the class warning). */
     ~TargetTable();
 
     TargetTable(const TargetTable&)            = delete;

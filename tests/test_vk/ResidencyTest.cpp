@@ -1493,7 +1493,7 @@ TEST(VkResidencyTest, ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclar
 
 TEST(VkResidencyTest, TwoDevicesEndTheirOwnEntryForOneSharedValue)
 {
-    // `T6` / review 43 `F1`: the residency probe is the value's OWN lease, and each device holds one of its own. Nothing
+    // `T6` / review 43 `F1`: the residency probe is the value's OWN weak handle, and each device holds one of its own. Nothing
     // is shared between the two caches, so neither device's entry can look like an outside holder to the other - which
     // is exactly what the old entry did by holding a SHARE: two devices kept each other's rows alive for the session's
     // life, because each read the other's share as "somebody else still wants this".
@@ -1536,8 +1536,8 @@ TEST(VkResidencyTest, TwoDevicesEndTheirOwnEntryForOneSharedValue)
 
     // THE HOST DROPS IT ON A THIRD THREAD WHILE BOTH DEVICES FRAME. After the frame above neither frame thread names the
     // host's handles again (its packet carries no command), so the only cross-thread conversation is the one under
-    // test: a frame end asking a cell whose owner the third thread is destroying. That is `Lease`'s stated use - "a
-    // cache that EVICTS on gone" - and the reason the cell's target is atomic rather than a plain pointer.
+    // test: a frame end asking a weak handle whose owner the third thread is destroying. That is `wptr`'s stated use -
+    // "a cache that EVICTS on gone" - and the reason the control block's strong count is atomic rather than a plain field.
     std::atomic<bool> dropped{ false };
     const auto        drive = [&dropped](vn::graphics::RenderBackend* device, RenderTarget* target) {
         const FrameDescription sweep = drawingFrame(target, emptyDraw());

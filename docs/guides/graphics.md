@@ -1087,7 +1087,7 @@ surface->dismiss(surface->presentedView());
   的声明说；换背景色就把 `PassDesc::attachments` 的 `color` 改掉、把声明重述一次。
 - **生命周期**：视图与区互相**借用**（都不是对方的所有者）—— 视图先死就自己从区上退出去（区回到"还没有呈现"），
   区先死就把视图那一侧指回清掉（并把尺寸交回视图）。所以扔掉视图 = 撤掉它的呈现，`dismiss()` 是显式写法。
-- **谁让引擎活着**：视图与管线**借**引擎（视图持 `wptr<RenderEngine>`，链只持有注册表与诊断句柄的 `Lease`），都不持有它 —— 引擎活
+- **谁让引擎活着**：视图与管线**借**引擎（视图持 `wptr<RenderEngine>`，链只持有注册表与诊断句柄，它们也各持 `wptr<RenderEngine>`），都不持有它 —— 引擎活
   多久由创建它的人决定。你放掉引擎之后 `view->engine()` 回答空句柄、`pipeline->isValid()` 回答 false（而不是留一个悬垂
   指针），此后视图与管线的操作不再碰引擎；视图自己的尺寸、相机形状、布局步照旧可用。
 - **被拒的声明**（记一条 `PassProtocolViolation`，不静默）：视图挂在**别的引擎**上（它的 pass 注册在另一帧上，
@@ -1325,7 +1325,7 @@ transient）与 **`engine.diagnostics()`**（计数 + 宿主 sink + `report`）�
   而不是给某个类多加一个字段。配方自己的两个 role 是公开常量：
   `pass(BuiltinPipeline::kGizmoRole)` / `pass(BuiltinPipeline::kStatsRole)`。**一个 role 只对应一条 pass**：
   同一 role 下再声明另一条会被拒绝并报一次（同一个名字再声明是修改那一行）。
-- **引擎先死也不炸**：链依赖的是注册表与诊断句柄的 `Lease` —— 引擎没了，`isValid()` 回答 false，
+- **引擎先死也不炸**：链依赖的是注册表与诊断句柄的弱句柄（`wptr`）—— 引擎没了，`isValid()` 回答 false，
   析构时没有表可动（表跟着引擎一起没了），注册调用回答 null。
 - **谁在用**：`PassChain` 自己就是"注册范围 + 若干句柄"（`presentingPass()` / `target(BuiltinPipeline::kGBufferTarget)` /
   角色表里的那一行），它自己的析构不再有一条 for 循环，`passes` 也不再有第二份存储 —— 链的**行表**就是它声明的形状。

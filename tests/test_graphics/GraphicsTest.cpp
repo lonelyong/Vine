@@ -6758,7 +6758,7 @@ TEST(SceneViewViewportTest, AnApplicationWindowPassLeavesTheViewWithNothingToDec
 /**
  * @brief A view whose engine has been released reports it, instead of dangling or propping the engine up.
  *
- * The view and its chain BORROW the engine through leases (see Lease / RenderEngine::lease): the passes live in
+ * The view and its chain BORROW the engine through weak handles (`wptr<RenderEngine>`): the passes live in
  * the engine's list, so both must be able to reach it, but neither may keep it alive - an ownership edge from a child
  * to its parent means a "released" engine lives on for as long as anything it served still exists, and the day
  * something drops the last of those it dies under a live borrow.
@@ -8080,7 +8080,7 @@ TEST(PassChainTest, DroppingTheChainUnregistersItsPasses)
 /**
  * @brief A chain that outlives its engine neither keeps it alive nor calls into it.
  *
- * The chain borrows the engine through a lease (RenderEngine::lease) because its passes live in the engine's list
+ * The chain borrows the engine through a `wptr<RenderEngine>` because its passes live in the engine's list
  * and it must be able to reach that list - but a chain owning its engine from below would invert ownership: a
  * released engine would live on for as long as any chain it once served. So the two halves are asserted together:
  * the chain takes NO reference (useCount stays at its owner's one), and once the owner drops the engine the
@@ -8103,13 +8103,13 @@ TEST(PassChainTest, AChainOutlivingItsEngineNeitherHoldsNorCallsIntoIt)
         ASSERT_NE(pipeline, nullptr);
 
         EXPECT_TRUE(pipeline->isValid());
-        EXPECT_EQ(owner.useCount(), 1u) << "a pipeline leases the engine it draws through, it does not own it";
+        EXPECT_EQ(owner.useCount(), 1u) << "a pipeline borrows the engine it draws through, it does not own it";
     }
 
     EXPECT_FALSE(pipeline->isValid()) << "the engine is gone, so the borrow answers nothing rather than dangling";
 
     // Everything a host could still call on the kept chain has to survive that: the engine is the only place these
-    // would have reached, and each one asks the lease first.
+    // would have reached, and each one asks its weak handle first.
     EXPECT_FALSE(pipeline->setShadingMode(ShadingMode::Wireframe).applied())
         << "a declaration is restated through the engine's plan: with the engine gone there is no table to state it in";
     EXPECT_FALSE(pipeline->setPassEnabled(BuiltinPipeline::kGizmoRole, true).applied()) << "no gizmo was built; the refusal has nobody to report to";

@@ -119,16 +119,16 @@ and every cache has a witness a test can read.**
   `GeometryDescription::ref()` (the geometry's `NodeId`, its revision), a program by `ShaderProgramDescription::ref()` plus the variant bits, a texture by
   `Texture::ref()` (`TextureId`, its revision) - and by `StreamKey` = the `Buffer`'s address + revision for uploaded bytes, the one table whose value names no
   identity; `releaseContent` only empties the matching streams (leaving a hole) and the next frame fills the holes only. Every entry **names** the value its key
-  is, through a `Lease` of it (`StreamEntry::source`, a geometry entry's source, a program entry's source, a texture entry's source), and a lookup is a map find
+  is, through a `wptr` of it (`StreamEntry::source`, a geometry entry's source, a program entry's source, a texture entry's source), and a lookup is a map find
   plus a failed-entry check: no lookup compares a value against the row it found, because the key already says which value it is
   (`../decisions/ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md`).
 - **Why**: `G5` (the cache key is identity, release leaves a hole, no traversal to compare) + `G1` / `G4` (one answer per question: a generation-checked id
-  says WHICH value, the lease says WHETHER it ended) + `G10` (one release, one upload, not one rebuild).
+  says WHICH value, the weak handle says WHETHER it ended) + `G10` (one release, one upload, not one rebuild).
 - **Boundary**: the identity is minted and moved by `ContentRegistry` - a released slot's generation moves on and a wrapped generation retires the slot - so two
   values that lived at one address are two keys, and the row for the first can never be found by the second: the address-vs-identity guard every lookup used to
-  carry is DELETED rather than documented (`C8` is now the key itself). The upload table is the exception, because a `Buffer` names nothing: there the lease is
+  carry is DELETED rather than documented (`C8` is now the key itself). The upload table is the exception, because a `Buffer` names nothing: there the weak handle is
   what keeps the address honest, and a fresh `Buffer` starts at revision 0, so an entry keyed by a predecessor's address used to answer for the new object's
-  bytes **silently** - the revision check passed (review 19 `Z12`). The liveness half (why a lease and not a share) is
+  bytes **silently** - the revision check passed (review 19 `Z12`). The liveness half (why a weak handle and not a share) is
   `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`.
 - **The unit of residency is the uploaded bytes, not the reader** (`T74`, `G1` / `G6`): one `StreamEntry` per `(Buffer, revision)` owns one `VkBuffer` and the
   whole buffer's bytes; a geometry entry holds `ChannelBinding` / `IndexBinding` **shares** - where in that upload it reads (`offset`, `first_index`, counts) -
@@ -512,7 +512,7 @@ and every cache has a witness a test can read.**
 ### 2.18 The target table: objects, shapes and one holder per frame (`G1` / `G6` / `G7`)
 - **What it is**: the device holds one `TargetTable` — from the host's `RenderTarget*` to the `TargetObjects` it becomes (map + shape cache + build / rebuild / repair), the
   seven target-refusal episodes, and the per-frame claims (`RenderTarget* → FrameDriverId`) **are three questions of one table**; `claim(driver)` issues a frame-scoped
-  `Claims` (mutual exclusion, so neither a `vn::Lease` - which means liveness - nor a lock, `C5`);
+  `Claims` (mutual exclusion, so neither a liveness probe (`wptr`) nor a lock, `C5`);
   `executeFrame` and `prepareFrame` `claim` each pass' targets **before `ensure`**. On a conflict that pass **is skipped** (the frame's other passes still run) and  `vk.target.claim_conflict` is reported — **one per (target, episode)**, the episode ending after a frame or a preparation without a conflict.
 - **Why per pass rather than per frame**: one local conflict must not be amplified into "the frame failed"; the conflict takes the existing "this device cannot build this
   target" report path (`G6`), with one more code.
@@ -773,18 +773,19 @@ and every cache has a witness a test can read.**
 - **What it is**: the caches' four tables keep entries between frames, and every one of them NAMES the object its key is -
   an upload names the `Buffer` of its `(address, revision)` key, a geometry entry the `GeometryDescription` of its shape, a
   program entry the `ShaderProgramDescription` (with the pipelines compiled for it), a texture entry the `Texture`. The name
-  is a `Lease` (`vn::Lease`, the framework's borrowed handle), NOT a share. At a frame's end `ContentCaches::endFrame` ends
-  every entry whose lease is empty (`ContentGeometry::sweepUnheldGeometries` ends geometries then streams, `ContentPrograms::sweepUnheldPrograms`,
-  `ContentImages::sweepUnheldTextures`). The lease is the whole probe: a value nobody holds has ended, so its entries can
+  is a `wptr` (the framework's weak handle), NOT a share. At a frame's end `ContentCaches::endFrame` ends
+  every entry whose weak handle has expired (`ContentGeometry::sweepUnheldGeometries` ends geometries then streams, `ContentPrograms::sweepUnheldPrograms`,
+  `ContentImages::sweepUnheldTextures`). The `wptr` is the whole probe: a value nobody holds has ended, so its entries can
   answer no caller again. ONE OBJECT SPANS REVISIONS (`Texture::setImage` bumps `ref()`), so for the image cache the
   probe is the value AND the entry's key: a row whose `(id, revision)` is no longer the texture's current `ref()` can
   never be looked up again and is withdrawn by the same sweep. One withdrawal body per table serves both the host's
   announcement (`releaseContent`) and the sweep, so "when does this entry end" has one answer.
-- **Why a lease and not a share** (`G1` / `G10`): a share held by the cache keeps the value alive for as long as the entry
+- **Why a weak handle and not a share** (`G1` / `G10`): a share held by the cache keeps the value alive for as long as the entry
   exists, so the answer to "did the host let go" could never be "yes" - the old probe (`useCount()` at the sweep) could only
-  infer it by counting, and on programs that count was a census (`(description, variant)` rows times shares). The lease is
-  the value's own answer, taken once at construction and stated once in its destructor body - one release store that calls
-  nothing (`graphics-threading.md` 2.22, `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`); the entry
+  infer it by counting, and on programs that count was a census (`(description, variant)` rows times shares). The `wptr` is
+  the framework's weak handle over the value's own control block: it answers `expired()` without keeping the value alive,
+  and the last owning `sptr` drops the value with no call to anyone (`graphics-threading.md` 2.22,
+  `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`); the entry
   still owns nothing, so a release, a supersession and a dropped object all end at the same rule.
 - **Why holdings and not a policy**: a time window picks a number nobody can defend, and re-deriving "is this content alive"
   from the scene graph would put a second answer beside the host's own reference count (`G1`). The pin ADR
@@ -1409,10 +1410,10 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   `AFrameKeepsTheSourceItReadsUntilTheFrameEnds`).
 - **N11 A table entry names its key, and ends with it**: every cache table whose key is an object must stop answering for it once that object ended, and must never
   answer for a later object at the same address. An entry keyed by a value (`Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture`) holds a
-  **lease** of it, not a share: a share would keep the value alive for as long as the entry exists, so the host dropping it could never be observed (and a second
-  device's entry would look like an outside holder - review 43 `F1`). The key still carries `(address, revision)`, and every lookup AND the sweep ask the lease
+  **`wptr`** of it, not an `sptr`: an `sptr` would keep the value alive for as long as the entry exists, so the host dropping it could never be observed (and a second
+  device's entry would look like an outside holder - review 43 `F1`). The key still carries `(address, revision)`, and every lookup AND the sweep ask the weak handle
   first (`C8`), so a row whose value ended is never served, even when a later object is allocated at the same address. The entry ends either on the host's
-  announcement (`releaseContent`) or **at a frame's end once the lease is empty** (§2.25; `sweepUnheldGeometries` runs before `sweepUnheldStreams`, so an upload
+  announcement (`releaseContent`) or **at a frame's end once the weak handle has expired** (§2.25; `sweepUnheldGeometries` runs before `sweepUnheldStreams`, so an upload
   whose last reader a withdrawal dropped leaves in the same frame end), and a stale binding - one naming a revision its buffer has moved past - is cleared there
   too, so an upload nobody may legitimately read leaves even when the geometry that bound it is never drawn again. A program entry carries the `ContentRef` its pipelines were keyed by, so withdrawal never
   reads the ended description. The property both arms protect is the same one: an entry is never left keyed by an address or an identity the caller may hand to a
@@ -1712,7 +1713,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | D6 | implementing several frames in flight directly | `G4`: changing the "read when drawn" contract needs a decision document first; the measured ceiling is about 10% (the device is 90%) | `../decisions/ADR-2026-11-15-vk-keeps-one-frame-in-flight.md` |
 | D7 | splitting the device and the session objects right away | `G8`: the contract is one frame in flight, one at a time, and a split would only add a layer of forwarding; because concurrent frames are clearly wanted it lands in **two steps** (the gate + the contract first, then the split) rather than in one go | `../decisions/ADR-2026-11-15-device-is-a-pool-sessions-own-frames.md` |
 | D8 | an attachment-set base class for `TargetObjects` / `WindowTarget` | `G10` / `G12`: a vtable in a value type, and one header that would have to know both; a `PassTarget` VALUE (owner pointer + four answers) gives the frame body one shape without either cost (§2.20) | — |
-| D9 | giving `Buffer` a unique id, or a weak handle, so an entry can outlive its key's address | `G10` / `G1`: a `wptr` would make every cache entry a holder of the primitive every content value already shares, for one table's liveness question; an id neither ends the entry nor answers the multi-session case (two caches would hold it for ever) - `Lease` is the non-owning answer the table already uses | `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md` (option E, rejected) / `ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md` |
+| D9 | giving `Buffer` a unique id, or a weak handle, so an entry can outlive its key's address | `G10` / `G1`: a `wptr` would make every cache entry a holder of the primitive every content value already shares, for one table's liveness question; an id neither ends the entry nor answers the multi-session case (two caches would hold it for ever) - `wptr` is the non-owning answer the table already uses | `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md` (option E, rejected) / `ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md` |
 | D10 | ending an unheld entry by a TTL, an LRU or a byte cap | `G1`: the SDK states the opposite rule (`graphics-content-lifecycle.md` 2.3: no cap, no LRU, no pressure eviction), and "the host stopped holding it" is already observable exactly - the cache's share is the last one | `ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md` |
 | D11 | retrying a refused instance upload every frame (the report saved by the episode rule) | `G11` / `G10`: the message was deduplicated but the allocation, the copy and the refusal were not - a broken stream would ask the pool for a block every frame. `Z13` closed it with the flag the other two fills already carry | — |
 | D12 | reporting an unready presenter as `vk.window.presenter_missing` | `G4`: a code is an identity a host matches, and the second condition is not the first fact - the window's own state was never said. `Z14` split the codes and made the window answer `presentationState()` | — |
@@ -1757,7 +1758,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T29 | a sampler state past the device's count is refused instead of created | `VkContentDrawTest.TheSamplerCeilingRefusesTheNextStateInsteadOfCreatingIt` (the test door lowers the cache to the two states the backend itself creates - default and shadow - so the first authored state is the one past it: one `vk.content.sampler_skipped`, no driver message, and the slot reads with the default LINEAR sampler; dropping the count check reddens the picture half) and `BackendTest`'s `max_sampler_count >= 4000` - §2.27 |
 | T30 | a release names the value the object has CACHED and builds nothing; a superseded revision ends at the frame end that finds its value ended | `VkResidencyTest.AReleaseReadsTheCachedValueAndNeverDescribesTheContent` (a never-drawn geometry answers "nothing resident" and its `cachedDescription()` is still null afterwards, so the read did not build; then release-edited-then-release) and `AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameEnd` (edit + announce + release: the superseded row stays, the next frame's describe lets the old value end and the same frame end takes its streams; with `description()` in the verb the first case reddens - §2.5) |
 | T31 | an instance slice is a DRAW argument, and a primitive's slice is the shape's | `VkBuiltinProgramTest.TwoDrawsOfOneRevisionPlaceTheirOwnInstances` (two commands of ONE revision with different buffers: each triangle lands where its own matrix places it - an entry that kept the slice would place the second with the first's), `VkResidencyTest.ReleasingAGeometryLeavesTheInstanceStreamToItsBuffer` (a geometry release drops the vertex and index uploads and keeps the command's instance upload, which then leaves on its own announcement) and `ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclare` (`T97`: a slice the SHAPE declares leaves with it - red without that arm) |
-| T32 | two devices end their OWN entry for one shared value, with no shared accounting | `VkResidencyTest.TwoDevicesEndTheirOwnEntryForOneSharedValue` (two backends cache one geometry and one program; the host's last reference is dropped on a THIRD thread while both device threads frame, both residency rows read 0 live with their retired counts moved, and both still draw a fresh value afterwards - an entry that holds the value again reddens BOTH devices' rows, because a share anywhere keeps the description alive for every lease - §2.25) |
+| T32 | two devices end their OWN entry for one shared value, with no shared accounting | `VkResidencyTest.TwoDevicesEndTheirOwnEntryForOneSharedValue` (two backends cache one geometry and one program; the host's last reference is dropped on a THIRD thread while both device threads frame, both residency rows read 0 live with their retired counts moved, and both still draw a fresh value afterwards - an entry that holds the value again reddens BOTH devices' rows, because a share anywhere keeps the description alive for every weak handle - §2.25) |
 | T33 | a texture revision superseded without being drawn ends at the frame end; the current revision uploads once and reads back | `VkResidencyTest.AnEditNoFrameDrawsLeavesTheSupersededTextureBehindAtOnce` (draw, then `Texture::setImage` bumps `ref()`, then a frame that draws nothing else: the textures row reads 0 live / 0 bytes; the next draw uploads once and reads the new pixel - removing the key comparison reddens both readings - §2.5 / §2.25) |
 | T34 | a failed initialization clears its surfaces before the instance, clears the instance's entry points with it, and leaves a re-initializable device | `VkBackendTest.AFailedInitializationReleasesItsSurfacesBeforeTheInstance` (the test door fails the next `initialize()` after the instance and surfaces exist: with surfaces cleared after the instance the loader aborts on `VUID-vkDestroyInstance-instance-00629` / `VUID-vkDestroySurfaceKHR-instance-parameter`; leaving entry points non-null reddens `debugMarkers()` after shutdown in this case and `TheDeviceComesUpAndGoesDownCleanly` - §6.14 / §6.23) |
 
@@ -1768,7 +1769,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **298 cases / 49 suites** (2026-12-10), `test_graphics` **795 / 88** (2026-12-10, `--gtest_list_tests`). The target map, the shapes and the leases are one
+- `test_vk` **298 cases / 49 suites** (2026-12-10), `test_graphics` **795 / 88** (2026-12-10, `--gtest_list_tests`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

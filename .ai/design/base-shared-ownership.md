@@ -2,7 +2,7 @@
 
 > **Status**: implemented and migrated: `sptr` / `wptr` are the tree's only shared-ownership vocabulary and the legacy `RefCounted` / `intrusive_ptr` family is deleted
 > **Last verified**: 2026-12-19
-> **Scope**: the pointer vocabulary and factory-created control-block shared-ownership system in `base/core`: `rptr<T>`, `sptr<T>`, `wptr<T>` and `make_shared<T>()`. `rptr<T>` shares the public `Ptr.hpp` header with `sptr` / `wptr` without changing its non-owning semantics; the design does not change `Lease<T>`, `std::shared_ptr`, or geometry/model value types.
+> **Scope**: the pointer vocabulary and factory-created control-block shared-ownership system in `base/core`: `rptr<T>`, `sptr<T>`, `wptr<T>` and `make_shared<T>()`. `rptr<T>` shares the public `Ptr.hpp` header with `sptr` / `wptr` without changing its non-owning semantics; the design does not change `std::shared_ptr` or geometry/model value types.
 > **Sources**: implemented in `src/base/core/sdk/vine/Ptr.hpp` and `tests/test_core/SharedPtrTest.cpp`; self-keep call sites pass the caller's own handle (`src/base/windowing/sdk/vine/windowing/Window.hpp`, `src/viz/graphics/sdk/vine/graphics/RenderEngine.hpp`).
 > **Backlog**: `../backlog/base-core.md`
 
@@ -29,12 +29,12 @@ This design replaces that system with one factory-owned control block and the pu
 
 ### 1.3 Non-goals
 
-- No revival of the deleted `RefCounted` / `intrusive_ptr` family; `sptr` / `wptr` are the only handles, and `Lease<T>` remains the separate liveness-only primitive.
-- No conversion or interoperability between `sptr` / `wptr` and `std::shared_ptr` / `std::weak_ptr` / `Lease`.
+- No revival of the deleted `RefCounted` / `intrusive_ptr` family; `sptr` / `wptr` are the only handles.
+- No conversion or interoperability between `sptr` / `wptr` and `std::shared_ptr` / `std::weak_ptr`.
 - No adoption of a stack, member, container, placement-new or plain-`new` object by `sptr` or `wptr`; `sptr` is not a wrapper that remembers an external lifetime.
 - No array support (`make_shared<T[]>`), no aliasing constructor, no custom allocator parameter, no death callback and no observer list.
 - No `enable_shared_from_this`-style base, per-object weak-self member or `weakThis(T*)` function: a self-keep method takes the caller's handle.
-- No change to `rptr<T>`, `Lease<T>`, `std::span`, or the existing `std::shared_ptr<const T>` immutable-value convention.
+- No change to `rptr<T>`, `std::span`, or the existing `std::shared_ptr<const T>` immutable-value convention.
 
 ### 1.4 One-paragraph Conclusion
 
@@ -46,7 +46,7 @@ This design replaces that system with one factory-owned control block and the pu
 
 - **What it is**: ownership lives in `detail::ControlBlock` created by `make_shared<T>`, not in a `RefCounted<Derived>` base or a counter member of `T`. A managed class can be an ordinary polymorphic or non-polymorphic class with its own bases and constructors.
 - **Why**: the object's type states its domain role, not its ownership mechanism; removing the base lets ordinary business types and multiple-inheritance types share ownership through the same mechanism. The factory is the one creation point, so no per-class `operator new` or friend macro is needed to enforce it.
-- **Boundary**: only `make_shared<T>` creates a `ControlBlock`; `sptr` and `wptr` only observe or acquire existing blocks. No other ownership base or handle family exists in the tree; `Lease<T>` is a liveness probe, not a handle.
+- **Boundary**: only `make_shared<T>` creates a `ControlBlock`; `sptr` and `wptr` only observe or acquire existing blocks. No other ownership base or handle family exists in the tree.
 
 ### 2.2 Handles are `{ControlBlock*, T*}` and the block carries typed ops (G4, G10, G14)
 
@@ -74,9 +74,9 @@ This design replaces that system with one factory-owned control block and the pu
 
 ### 2.6 One ownership system (G1, G6, G14)
 
-- **What it is**: `sptr` / `wptr` is the tree's only shared-ownership vocabulary. The legacy `RefCounted` / `intrusive_ptr` headers and their tests are deleted; every former consumer uses `make_shared` / `sptr` / `wptr`. `Lease<T>` remains a separate liveness-only primitive for values with no strong shared owner.
+- **What it is**: `sptr` / `wptr` is the tree's only shared-ownership vocabulary. The legacy `RefCounted` / `intrusive_ptr` headers and their tests are deleted; every former consumer uses `make_shared` / `sptr` / `wptr`.
 - **Why**: two handle families with different sizes, construction rules and lifetime protocols would be two answers to one question (`G1`) and would force every boundary to say which system it speaks (`G6`). One vocabulary keeps the ownership rule in the header a reader already sees.
-- **Boundary**: no object is managed by two ownership systems and there is no conversion path between them. `std::shared_ptr<const T>` stays the immutable shared-value convention; `Lease<T>` stays a probe with no strong count.
+- **Boundary**: no object is managed by two ownership systems and there is no conversion path between them. `std::shared_ptr<const T>` stays the immutable shared-value convention.
 
 ### 2.7 Names, namespace and the `std::make_shared` collision rule (G4, G6, G12)
 
@@ -161,7 +161,7 @@ This design replaces that system with one factory-owned control block and the pu
 
 ### 3.8 F7 One ownership vocabulary
 
-- **Behaviour**: `sptr<T>`, `wptr<T>`, `make_shared<T>()` and the pointer casts live in `src/base/core/sdk/vine/Ptr.hpp` together with `rptr<T>`. The legacy `RefCounted<T>`, `intrusive_ptr<T>`, `weak_intrusive_ptr<T>` and `make_intrusive<T>` headers are deleted and no conversion exists to the current handles; `Lease<T>` remains the separate liveness-only primitive.
+- **Behaviour**: `sptr<T>`, `wptr<T>`, `make_shared<T>()` and the pointer casts live in `src/base/core/sdk/vine/Ptr.hpp` together with `rptr<T>`. The legacy `RefCounted<T>`, `intrusive_ptr<T>`, `weak_intrusive_ptr<T>` and `make_intrusive<T>` headers are deleted and no conversion exists to the current handles.
 - **Constraints**: `C11`.
 - **Requirements**: `R9`.
 - **Acceptance**: `T9`.
@@ -185,7 +185,6 @@ This design replaces that system with one factory-owned control block and the pu
 | Interface | Contract | Notes |
 |---|---|---|
 | `rptr<T>` | Non-owning borrow (`T*`); no lifetime extension | Declared in `Ptr.hpp`; unchanged semantics and borrow spelling |
-| `Lease<T>` | Liveness-only borrowed handle over a cell; no upgrade | Unchanged; separate primitive |
 | `std::shared_ptr<const T>` | Immutable shared value convention where an immutable shared value is the boundary type | Not interchanged with `sptr`; no public mutable `std::shared_ptr` is added |
 
 ### 4.3 Intended declaration shape
@@ -223,7 +222,6 @@ sptr<T> const_pointer_cast(const sptr<U>& source) noexcept;
 | `wptr<T>` | Weak observer of an `sptr`-managed object; upgrade only through `lock()` | The tree's weak vocabulary |
 | `rptr<T>` | Borrowed non-owning pointer, valid for the call or documented scope | Existing, unchanged |
 | `std::shared_ptr<const T>` | Immutable shared value in a boundary that already uses it | Existing; not a synonym for `sptr` |
-| `Lease<T>` | Liveness-only probe with no strong count | Existing; unchanged |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -241,7 +239,7 @@ sptr<T> const_pointer_cast(const sptr<U>& source) noexcept;
 | C8 | `useCount()` and `expired()` are snapshots, not reservations; only `lock()` returns a handle that keeps an object alive, and the caller must keep that handle while using the object. |
 | C9 | A handle declaration, copy, move, assignment, destruction, `reset`, `swap`, `expired` and `lock` work with an incomplete `T`; `make_shared<T>`, dereference and pointer conversions that need the compared types require complete types. |
 | C10 | The destruction path invokes no callback, takes no lock and performs no allocation beyond the object's own destructor semantics; weak handles may outlive the payload and keep only its allocation bytes, not its lifetime. |
-| C11 | The legacy `RefCounted` / `intrusive_ptr` / `weak_intrusive_ptr` / `make_intrusive` family does not exist in the tree; `sptr` / `wptr` are the only handles and `Lease<T>` remains the separate liveness-only primitive. |
+| C11 | The legacy `RefCounted` / `intrusive_ptr` / `weak_intrusive_ptr` / `make_intrusive` family does not exist in the tree; `sptr` / `wptr` are the only handles. |
 
 ### 5.2 Requirements
 
@@ -255,7 +253,7 @@ sptr<T> const_pointer_cast(const sptr<U>& source) noexcept;
 | R6 | Raw pointers, plain-`new` objects, stack objects, vector elements and `std::shared_ptr` values cannot be passed where `sptr<T>`/`wptr<T>` is expected; the refusal is a compile error, not a runtime convention. |
 | R7 | A method that needs the object alive across its call takes the caller's own `const sptr<T>& self`; no base, per-type opt-in or per-object weak-self storage is required, and a call holding that handle cannot observe the object destroyed mid-call. |
 | R8 | The last strong release runs the payload destructor exactly once even while weak handles exist; the last weak release frees once; ASan/LSan find no leak and no use-after-free. |
-| R9 | Every in-tree shared type uses `sptr` / `wptr`; no `intrusive_ptr`, `weak_intrusive_ptr`, `make_intrusive` or `RefCounted` derivation remains, and no conversion to `std::shared_ptr` / `std::weak_ptr` / `Lease` exists. |
+| R9 | Every in-tree shared type uses `sptr` / `wptr`; no `intrusive_ptr`, `weak_intrusive_ptr`, `make_intrusive` or `RefCounted` derivation remains, and no conversion to `std::shared_ptr` / `std::weak_ptr` exists. |
 
 ### 5.3 Invariants
 
@@ -283,7 +281,7 @@ sptr<T> const_pointer_cast(const sptr<U>& source) noexcept;
 | P5 | Converting a handle to a base pointer and passing it where exact-`T` destroy is expected | The handle's `T*` is base-adjusted, so destroying through it would be wrong if used as the destroy address | ASan/UBSan detections in multiple-inheritance tests; incorrect destructor order | `ops->destroy` always receives `block->object`, never the handle's `T*`; preserve the block in every cast; add a multiple-inheritance destructor-order test |
 | P6 | Dropping the implicit weak token too early or destroying twice | The last weak handle can free the block while `~T` is still running, or two threads can call destroy | ASan use-after-free in the destructor; double-destroy counter in tests | Perform strong `1 -> 0` destroy before the implicit weak decrement; use `fetch_sub(acq_rel)` and act only on the returned old value 1; stress the strong/weak race |
 | P7 | A `T` destructor that drops or mints weak handles | If the implicit token were already gone, dropping the last weak handle would free the block inside `~T`; if weak self is dropped, the block must stay alive | ASan/UBSan failure when a member `wptr` is destroyed during `~T` | Keep the implicit weak token until `ops->destroy` returns; document that `lock()` during destruction returns empty; test a member weak handle and a weak minted in the destructor |
-| P8 | Retaining a weak handle to a type with large inline data | `~T` has run, but the allocation bytes stay until the last weak handle drops; memory profile can look like a leak | Allocation counter or heap profile showing payload bytes alive after destroy | Keep large buffers out of line as in `Buffer` / `Image`, or release weak handles promptly; use `Lease` when only liveness is needed |
+| P8 | Retaining a weak handle to a type with large inline data | `~T` has run, but the allocation bytes stay until the last weak handle drops; memory profile can look like a leak | Allocation counter or heap profile showing payload bytes alive after destroy | Keep large buffers out of line as in `Buffer` / `Image`, or release weak handles promptly; hold a `wptr` when only liveness is needed |
 | P9 | Assuming the handle is 8 bytes or a pointer-sized ABI | A `sptr` / `wptr` is 16 bytes (`block`, `T*`); a module or buffer erasing it to `T*` corrupts the block pointer | ABI-size static_asserts and the cost-budget test (`T12`); a plugin compiled against the old headers is refused by the ABI handshake | Put the handle in the frozen ABI contract (`VN_RENDER_BACKEND_ABI_VERSION` / `VN_APPFW_PLUGIN_ABI_VERSION`) and rebuild modules on a change; never cast a handle to `T*` |
 | P10 | Calling a self-keep method from a context that holds no owning handle | There is no `T*` overload to reach; an empty `sptr` passed as `self` gives no guard and the call's lifetime is not protected | Compile error for a `T*`, or a null `self` the callee should reject in debug | Keep one owning `sptr` at the caller that drives the call; pass that handle as `self` |
 | P11 | 32-bit count overflow | Counters wrap, causing premature destroy or free | Impractical to hit; a debug assertion can check the old value before increment | Keep 32-bit counts out of contract; do not add a branch to the strong copy path |
@@ -331,7 +329,7 @@ sptr<T> const_pointer_cast(const sptr<U>& source) noexcept;
 
 ### 9.1 Current Status
 
-Implemented in `src/base/core/sdk/vine/Ptr.hpp` with `tests/test_core/SharedPtrTest.cpp` in `test_core`. The migration is complete: every in-tree shared type uses `make_shared` / `sptr` / `wptr`, the legacy `RefCounted` / `intrusive_ptr` headers and tests are deleted, and the two ABI contracts were bumped for the handle layout and signature change (`VN_RENDER_BACKEND_ABI_VERSION` 32u, `VN_APPFW_PLUGIN_ABI_VERSION` 42u); the render-backend revision moved to 33u when the mechanical `[[nodiscard]]` markers were removed from the contract declarations.
+Implemented in `src/base/core/sdk/vine/Ptr.hpp` with `tests/test_core/SharedPtrTest.cpp` in `test_core`. The migration is complete: every in-tree shared type uses `make_shared` / `sptr` / `wptr`, the legacy `RefCounted` / `intrusive_ptr` headers and tests are deleted, and the two ABI contracts were bumped for the handle layout and signature change (`VN_RENDER_BACKEND_ABI_VERSION` 32u, `VN_APPFW_PLUGIN_ABI_VERSION` 42u); the render-backend revision moved to 33u when the mechanical `[[nodiscard]]` markers were removed from the contract declarations. The former `Lease<T>` header (`Lease.hpp`) is deleted with its suite: a cache that needs liveness without ownership holds a `wptr<T>` and reads `expired()` / `lock()`. <!-- drift-ok -->
 
 ### 9.2 Known Gaps and Backlog
 
@@ -339,7 +337,6 @@ Implemented in `src/base/core/sdk/vine/Ptr.hpp` with `tests/test_core/SharedPtrT
 - Self-keep takes the caller's own `sptr<T>` (`const sptr<T>& self`); a caller holding only a `T*` has no handle to pass and cannot call such a method (`P4`, `P10`).
 - Allocator customization, array forms, aliasing constructors and a death-notification mechanism are deliberately absent; reopen only with a concrete consumer and a costed design (`G8`).
 - The `std::make_shared` name collision is a documented cost of the chosen name (`P1`); if it produces a real call-site defect, revisit the name rather than adding hidden conversion or overload tricks.
-- `Lease<T>` remains the separate liveness-only primitive; it is not a handle and never upgrades.
 
 ### 9.3 Compatibility and Migration
 
@@ -366,12 +363,10 @@ Implemented in `src/base/core/sdk/vine/Ptr.hpp` with `tests/test_core/SharedPtrT
 
 - `src/base/core/sdk/vine/Ptr.hpp` - pointer header: `rptr<T>` alias, `sptr<T>`, `wptr<T>`, `make_shared<T>`, the pointer casts and the control block.
 - `tests/test_core/SharedPtrTest.cpp` - `SharedPtrTest` acceptance suite.
-- `src/base/core/sdk/vine/Lease.hpp` - liveness-only `Lease<T>`; unchanged.
 - `src/base/windowing/sdk/vine/windowing/Window.hpp` / `src/base/windowing/src/Window.cpp` - `Window::processEvents(const sptr<Window>& self)`, the keep-alive-by-caller-handle site.
 - `tests/test_windowing/WindowTest.cpp` - `WindowTest.TheOwnerMayReleaseTheWindowFromASignalHandler`, the self-handle witness.
 - `src/viz/graphics/sdk/vine/graphics/RenderEngine.hpp` / `src/viz/graphics/src/RenderEngine.cpp` - the graphics `self`-handle keep-alive rule.
 - `src/viz/graphics/src/SessionShape.cpp` and the backend content tables - `wptr` users.
-- `tests/test_core/LeaseTest.cpp` - the liveness-only primitive's suite.
 
 ### 10.2 Documents and ADRs
 

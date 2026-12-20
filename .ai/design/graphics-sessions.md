@@ -273,8 +273,7 @@ fence.
 ### 3.1.5 F5 Target claims
 
 - **Behaviour**: the frame head claims this frame's targets; a conflict ⇒ skip that pass and report once; the frame tail releases them all.
-- **Constraints** (C5): one target has one session at a time; a claim is **mutual exclusion, not a lease and not a lock** - `vn::Lease`
-  means liveness in this tree, so the claim set is spelled `TargetTable::Claims` (`vk-backend.md` 2.18).
+- **Constraints** (C5): one target has one session at a time; a claim is **mutual exclusion, not a lease and not a lock** - `wptr` is the liveness handle in this tree, so the claim set is spelled `TargetTable::Claims` (`vk-backend.md` 2.18).
 - **Requirements** (R5): a target's rebuild is done by the claim holder only.
 - **Acceptance** (T5): two sessions drawing one target ⇒ one session's pass is skipped and reported once (and only once).
 - **Caveat** (P3): any early return must pass through that one release point (a scope guard).
@@ -403,7 +402,7 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 | C2 | The frame machinery (command pool / fence / ring / descriptor pools / frame books) exists **only** in a session. |
 | C3 | The recording path **must not** take the device caches' lock; device-cache reads happen at the frame-head snapshot only. The shipped backend holds it: vk's frame head resolves the cached values, and recording (`ContentDraw.cpp`) reads only that snapshot. |
 | C4 | Only a `Resident` entry may be used by a non-owner; `Uploading` equals `Absent` + a temporary copy for everyone else. |
-| C5 | One target has one session at a time; a claim is a lease, and the frame tail must give it back. |
+| C5 | One target has one session at a time; a claim is mutual exclusion, and the frame tail must give it back. |
 | C6 | Destruction may only happen after the **device watermark**; device idleness must not be traded for correctness. |
 | C7 | Readback borrows no session's frame machinery; it waits for the watermark and counts the wait. |
 | C8 | The default content program belongs to the session; when two engines declare different programs each draws with its own. |
@@ -525,7 +524,7 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 | T1 | a single-session backend changes no behaviour | `build/bin/test_graphics` (the default `createFrameDriver`) |
 | T2 | the shipped backend's own driver answers every frame the device runs | `build/bin/test_vk` (its counts come from `python3 scripts/measure_graphics_claims.py`) |
 | T3 | the recording path's cache locks are 0; the whole frame's count **does not grow with the draw count** (measured 4: 1 at the frame head + 2 for the books + 1 at the frame tail) | `test_vk` `VkFrameHeadTest.AFramesCacheWorkDoesNotGrowWithItsDrawingCalls` (1 vs 6 commands; the mutation 6 → 10 goes red) |
-| T4 | two sessions first-drawing the same geometry at once: no crash, both pictures right, uploads ≤ 2 | `test_vk` `VkResidenceWireTest.TwoDriversFirstDrawingOneGeometryShareOneEntryAndAtMostOneCopy` (really two sessions on two threads: claims 1 / published 1 / copies ≤ 1 / both pictures red / the next frame uploads nothing), `AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDiscarded` (a fake lease: a copy, exactly two streams, `used_bytes` back in place), `ARefusedBuildIsWithdrawnInsteadOfPublished`, `AReleasedGeometryIsForgottenSoTheNextFrameMayBuildItAgain`; mutations 3/3 red (not asking the table / publishing a failed fill / not forgetting on release) |
+| T4 | two sessions first-drawing the same geometry at once: no crash, both pictures right, uploads ≤ 2 | `test_vk` `VkResidenceWireTest.TwoDriversFirstDrawingOneGeometryShareOneEntryAndAtMostOneCopy` (really two sessions on two threads: claims 1 / published 1 / copies ≤ 1 / both pictures red / the next frame uploads nothing), `AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDiscarded` (a fake claim: a copy, exactly two streams, `used_bytes` back in place), `ARefusedBuildIsWithdrawnInsteadOfPublished`, `AReleasedGeometryIsForgottenSoTheNextFrameMayBuildItAgain`; mutations 3/3 red (not asking the table / publishing a failed fill / not forgetting on release) |
 | T5 | two sessions drawing one target: one pass skipped + one report | `test_vk` `TargetClaimFrameTest.AFrameThatLostItsTargetSkipsThatPassAndSaysSoOncePerEpisode`, `TargetTableTest.ASecondDriverIsRefusedAndSkipsOnlyItsOwnPass` |
 | T6 | a release overlapping an in-flight frame: the release does not wait for the frame to end, the frame still completes with the handles it resolved, the object parks to the watermark, and `deviceWaits()` does not rise |
   `VkMultiSessionTest.AReleaseDoesNotWaitForTheFrameInFlightAndDoesNotDestroyWhatItUses` (mutation: the release takes the body gate again ⇒ red) |

@@ -442,8 +442,8 @@ TEST(VkBuiltinProgramTest, AnInstanceStreamNamesItsBufferAndEndsWhenItDies)
     ASSERT_GE(resident, 3U) << "positions, indices and the instance stream are three live streams";
 
     // THE ENTRY NAMES THE BUFFER, IT DOES NOT HOLD IT (see ContentGeometry's StreamEntry): a share held here would keep
-    // the buffer alive for as long as the entry exists, so the cache could never learn that the host let go. The lease
-    // answers without owning, which leaves the count at this test's own reference.
+    // the buffer alive for as long as the entry exists, so the cache could never learn that the host let go. The weak
+    // handle answers without owning, which leaves the count at this test's own reference.
     frame                       = FrameDescription{};
     command.instance_transforms = BufferSlice<float>{};
     EXPECT_EQ(instances.useCount(), 1U) << "the instance stream names this buffer's address without keeping it alive";

@@ -96,7 +96,7 @@ TEST(ChainRegistrationTest, AChainTakesBackExactlyThePassesItRegistered)
 
 /*
  * @brief A chain can outlive the engine it registered on: it then answers "nothing" instead of reaching into freed
- * memory, which is the whole reason the engine is held through a lease and not a raw pointer.
+ * memory, which is the whole reason the engine is held through a weak handle and not a raw pointer.
  */
 TEST(ChainRegistrationTest, AChainOutlivingItsEngineAnswersNothing)
 {
@@ -346,7 +346,7 @@ TEST(ChainRegistrationTest, AHostRegistersAThirdOverlayWithoutTouchingTheChain)
 }
 
 /*
- * @brief The three narrow handles are leases: they may outlive the engine and then answer "nothing".
+ * @brief The three narrow handles hold `wptr`s: they may outlive the engine and then answer "nothing".
  *
  * A recipe holds the registry and the diagnostic route instead of the engine, so both have to survive the engine
  * being dropped without reaching into freed memory - the same rule the chain itself follows.

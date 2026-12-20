@@ -497,8 +497,8 @@ TEST(RenderAreaTest, DismissingAViewStopsFeedingItTheSize)
  *
  * The area borrows its engine (it is 1:1 with it and registers itself on it), and "borrowed" used to mean a raw
  * pointer plus a comment: a host that kept the area past the engine's destruction called into freed memory from
- * ~RenderArea, from resize() and from hasPresentation(). The borrow is a Lease now - the same one the view and
- * the pipeline hold - so every use asks whether the engine is still there.
+ * ~RenderArea, from resize() and from hasPresentation(). The borrow is a `wptr<RenderEngine>` now - the same one the
+ * view and the pipeline hold - so every use asks whether the engine is still there.
  */
 TEST(RenderAreaTest, AnAreaOutlivingItsEngineAnswersNothingInsteadOfCallingIntoIt)
 {
