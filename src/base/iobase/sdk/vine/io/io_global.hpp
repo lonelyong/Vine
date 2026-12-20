@@ -1,26 +1,27 @@
-#pragma once
+﻿#pragma once
 
-#include <vine/vi_global.hpp>
+#include <vine/vn_global.hpp>
 
-#ifdef V_IOBASE_LIB
-#    define V_IOBASE_API V_EXPORT
+#ifdef VN_IOBASE_LIB
+#    define VN_IOBASE_API VN_EXPORT
 #else
-#    define V_IOBASE_API V_IMPORT
+#    define VN_IOBASE_API VN_IMPORT
 #endif
 
 /**
- * @brief vine::io provides byte/stream/encoding primitives.
+ * @brief vn::io is the storage layer: byte sources and sinks, a virtual file tree, and ZIP.
  *
- * Scope: byte buffers, input/output streams, gzip/zlib (de)compression and
- * encodings (base64/hex). File-system path operations are out of scope; they
- * belong to the system module.
+ * Scope: the DataSource/DataSink byte vocabulary, the Vfs backends (a real directory, a ZIP archive, several trees
+ * mounted under one root) with their IoError/Result contract, path normalization, stream adapters, and zlib/ZIP
+ * (de)compression. Everything above it - file dialogs, documents, application policy - belongs to the modules that
+ * own those concepts.
  */
-#define V_IO_NS_BEGIN                                                                                                                                   \
-    namespace V_ROOT_NS                                                                                                                                 \
-    {                                                                                                                                                   \
-    namespace io                                                                                                                                        \
+#define VN_IO_NS_BEGIN                                                                                                                                         \
+    namespace VN_ROOT_NS                                                                                                                                       \
+    {                                                                                                                                                          \
+    namespace io                                                                                                                                               \
     {
 
-#define V_IO_NS_END                                                                                                                                     \
-    }                                                                                                                                                   \
+#define VN_IO_NS_END                                                                                                                                           \
+    }                                                                                                                                                          \
     }

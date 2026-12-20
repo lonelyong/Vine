@@ -1,10 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
-#include <vine/geometry/Sphere.hpp>
+#include <vine/models/Primitive.hpp>
+#include <vine/models/Sphere.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/proximity/CollisionContact.hpp>
@@ -20,13 +23,14 @@
 namespace
 {
 
-using namespace vine::robotics::proximity;
+using namespace vn::robotics::proximity;
 
-/// Mock geometry backend; the real one is FCL-backed and skipped here.
-class MockGeometry : public CollisionGeometry
-{
+/**
+ * @brief Mock geometry backend; the real one is FCL-backed and skipped here.
+ */
+class MockGeometry : public CollisionGeometry {
   public:
-    bool buildFromShape(const vine::intrusive_ptr<const vine::geometry::Shape>& shape) override
+    bool buildFromShape(const vn::sptr<const vn::models::Shape>& shape) override
     {
         valid_ = shape != nullptr && shape->isValid();
         return valid_;
@@ -41,14 +45,14 @@ class MockGeometry : public CollisionGeometry
     bool valid_{ false };
 };
 
-/// Mock collision object; a real backend overrides computeWorldTransform().
-class MockCollisionObject : public CollisionObject
-{
+/**
+ * @brief Mock collision object; a real backend overrides computeWorldTransform().
+ */
+class MockCollisionObject : public CollisionObject {
   public:
-    explicit MockCollisionObject(const vine::intrusive_ptr<CollisionGeometry>& geometry)
+    explicit MockCollisionObject(const vn::sptr<CollisionGeometry>& geometry)
       : CollisionObject(geometry)
-    {
-    }
+    {}
 
     bool isValid() const override
     {
@@ -56,9 +60,10 @@ class MockCollisionObject : public CollisionObject
     }
 };
 
-/// Mock detector; a real backend implements the do* hooks with FCL.
-class MockDetector : public CollisionDetector
-{
+/**
+ * @brief Mock detector; a real backend implements the do* hooks with FCL.
+ */
+class MockDetector : public CollisionDetector {
   protected:
     bool doAddCollisionObject(CollisionObject*) override
     {
@@ -76,7 +81,86 @@ class MockDetector : public CollisionDetector
     }
 
     void doEndUpdate() override
+    {}
+
+    CollisionResult doCheckCollision(const CollisionRequest&) const override
     {
+        return {};
+    }
+
+    CollisionResult doCheckCollision(const CollisionRequest&, const vn::robotics::kinematics::State&) const override
+    {
+        return {};
+    }
+
+    CollisionResult doCheckCollision(const CollisionDetector&, const CollisionRequest&, const vn::robotics::kinematics::State&) const override
+    {
+        return {};
+    }
+};
+
+/**
+ * @brief Mock geometry manager; the real one is FCL-backed and skipped here.
+ */
+class MockGeometryManager : public CollisionGeometryManager {
+  public:
+    vn::sptr<CollisionGeometry> createCollisionGeometry(const vn::sptr<const vn::models::Shape>& shape) const override
+    {
+        vn::sptr<CollisionGeometry> geometry = vn::make_shared<MockGeometry>();
+        geometry->buildFromShape(shape);
+        return geometry;
+    }
+
+    vn::sptr<CollisionObject> createCollisionObject(const vn::sptr<const vn::models::Shape>& shape) const override
+    {
+        const auto geometry = get(shape);
+        if (geometry == nullptr) {
+            return {};
+        }
+        return vn::make_shared<MockCollisionObject>(geometry);
+    }
+};
+
+/**
+ * @brief Mock detector that records the bodies it holds and can fail on a chosen add.
+ */
+class TrackingDetector : public CollisionDetector {
+  public:
+    /// Number of doEndUpdate() calls so far.
+    int end_update_calls{ 0 };
+    /// 0-based index of the doAddCollisionObject() call that throws; -1 never throws.
+    int fail_add_at{ -1 };
+    /// Bodies the engine side currently holds.
+    std::vector<CollisionObject*> bodies;
+
+  protected:
+    bool doAddCollisionObject(CollisionObject* object) override
+    {
+        if (add_calls_++ == fail_add_at) {
+            throw std::runtime_error("doAddCollisionObject failed");
+        }
+        bodies.push_back(object);
+        return true;
+    }
+
+    bool doRemoveCollisionObject(CollisionObject* object) override
+    {
+        const auto it = std::find(bodies.begin(), bodies.end(), object);
+        if (it == bodies.end()) {
+            return false;
+        }
+        bodies.erase(it);
+        return true;
+    }
+
+    bool doRebuild() override
+    {
+        return true;
+    }
+
+    void doEndUpdate() override
+    {
+        ++end_update_calls;
     }
 
     CollisionResult doCheckCollision(const CollisionRequest&) const override
@@ -84,45 +168,36 @@ class MockDetector : public CollisionDetector
         return {};
     }
 
-    CollisionResult doCheckCollision(const CollisionRequest&, const vine::robotics::kinematics::State&) const override
+    CollisionResult doCheckCollision(const CollisionRequest&, const vn::robotics::kinematics::State&) const override
     {
         return {};
     }
 
-    CollisionResult doCheckCollision(const CollisionDetector&, const CollisionRequest&,
-                                     const vine::robotics::kinematics::State&) const override
+    CollisionResult doCheckCollision(const CollisionDetector&, const CollisionRequest&, const vn::robotics::kinematics::State&) const override
     {
         return {};
     }
+
+  private:
+    int add_calls_{ 0 };
 };
 
-/// Mock geometry manager; the real one is FCL-backed and skipped here.
-class MockGeometryManager : public CollisionGeometryManager
+/**
+ * @brief Creates one mock collision body.
+ */
+vn::sptr<CollisionObject> makeCollisionObject()
 {
-  public:
-    vine::intrusive_ptr<CollisionGeometry>
-        createCollisionGeometry(const vine::intrusive_ptr<const vine::geometry::Shape>& shape) const override
-    {
-        vine::intrusive_ptr<CollisionGeometry> geometry(new MockGeometry());
-        geometry->buildFromShape(shape);
-        return geometry;
-    }
+    vn::sptr<CollisionGeometry> geometry = vn::make_shared<MockGeometry>();
+    geometry->buildFromShape(vn::make_shared<vn::models::Sphere>(0.5f));
+    return vn::make_shared<MockCollisionObject>(geometry);
+}
 
-    vine::intrusive_ptr<CollisionObject>
-        createCollisionObject(const vine::intrusive_ptr<const vine::geometry::Shape>& shape) const override
-    {
-        const auto geometry = get(shape);
-        if (geometry == nullptr) {
-            return {};
-        }
-        return vine::intrusive_ptr<CollisionObject>(new MockCollisionObject(geometry));
-    }
-};
-
-/// Returns a fixed frame with a pure translation.
-vine::math::Isometry3d translated(const vine::math::Vec3d& offset)
+/**
+ * @brief Returns a fixed frame with a pure translation.
+ */
+vn::math::Isometry3d translated(const vn::math::Vec3d& offset)
 {
-    vine::math::Isometry3d tf;
+    vn::math::Isometry3d tf;
     tf.postTranslate(offset);
     return tf;
 }
@@ -131,10 +206,10 @@ vine::math::Isometry3d translated(const vine::math::Vec3d& offset)
 
 TEST(CollisionPairTest, OrderIndependentEqualityAndHash)
 {
-    vine::robotics::kinematics::Frame a;
-    a.setName(vine::String(u8"a"));
-    vine::robotics::kinematics::Frame b;
-    b.setName(vine::String(u8"b"));
+    vn::robotics::kinematics::Frame a;
+    a.setName(vn::String(u8"a"));
+    vn::robotics::kinematics::Frame b;
+    b.setName(vn::String(u8"b"));
 
     const CollisionPair p1{ &a, &b };
     const CollisionPair p2{ &b, &a };
@@ -149,13 +224,13 @@ TEST(CollisionPairTest, OrderIndependentEqualityAndHash)
 
 TEST(CollisionMatrixTest, RegisterAndMinDistance)
 {
-    CollisionMatrix                   matrix;
-    vine::robotics::kinematics::Frame a;
-    a.setName(vine::String(u8"a"));
-    vine::robotics::kinematics::Frame b;
-    b.setName(vine::String(u8"b"));
-    vine::robotics::kinematics::Frame c;
-    c.setName(vine::String(u8"c"));
+    CollisionMatrix                 matrix;
+    vn::robotics::kinematics::Frame a;
+    a.setName(vn::String(u8"a"));
+    vn::robotics::kinematics::Frame b;
+    b.setName(vn::String(u8"b"));
+    vn::robotics::kinematics::Frame c;
+    c.setName(vn::String(u8"c"));
 
     matrix.registerObject(&a);
     matrix.registerObject(&b);
@@ -185,13 +260,13 @@ TEST(CollisionMatrixTest, RegisterAndMinDistance)
 
 TEST(CollisionMatrixTest, IgnoreAndShouldCheck)
 {
-    CollisionMatrix                   matrix;
-    vine::robotics::kinematics::Frame a;
-    a.setName(vine::String(u8"a"));
-    vine::robotics::kinematics::Frame b;
-    b.setName(vine::String(u8"b"));
-    vine::robotics::kinematics::Frame c;
-    c.setName(vine::String(u8"c"));
+    CollisionMatrix                 matrix;
+    vn::robotics::kinematics::Frame a;
+    a.setName(vn::String(u8"a"));
+    vn::robotics::kinematics::Frame b;
+    b.setName(vn::String(u8"b"));
+    vn::robotics::kinematics::Frame c;
+    c.setName(vn::String(u8"c"));
 
     matrix.registerObject(&a);
     matrix.registerObject(&b);
@@ -221,12 +296,12 @@ TEST(CollisionMatrixTest, IgnoreAndShouldCheck)
 
 TEST(CollisionMatrixTest, CopyOptionsAndUnregister)
 {
-    CollisionMatrix                   source;
-    CollisionMatrix                   target;
-    vine::robotics::kinematics::Frame a;
-    a.setName(vine::String(u8"a"));
-    vine::robotics::kinematics::Frame b;
-    b.setName(vine::String(u8"b"));
+    CollisionMatrix                 source;
+    CollisionMatrix                 target;
+    vn::robotics::kinematics::Frame a;
+    a.setName(vn::String(u8"a"));
+    vn::robotics::kinematics::Frame b;
+    b.setName(vn::String(u8"b"));
 
     source.registerObject(&a);
     source.registerObject(&b);
@@ -263,10 +338,10 @@ TEST(CollisionResultTest, Basic)
     CollisionResult result;
     EXPECT_FALSE(result.hasCollision());
 
-    vine::robotics::kinematics::Frame a;
-    a.setName(vine::String(u8"a"));
-    vine::robotics::kinematics::Frame b;
-    b.setName(vine::String(u8"b"));
+    vn::robotics::kinematics::Frame a;
+    a.setName(vn::String(u8"a"));
+    vn::robotics::kinematics::Frame b;
+    b.setName(vn::String(u8"b"));
 
     result.pairs[CollisionPair{ &a, &b }].push_back(CollisionContact{});
     EXPECT_TRUE(result.hasCollision());
@@ -282,30 +357,68 @@ TEST(CollisionResultTest, Basic)
     EXPECT_FALSE(os.str().empty());
 }
 
+TEST(CollisionResultTest, EmptyPairIsNotACollision)
+{
+    vn::robotics::kinematics::Frame a;
+    a.setName(vn::String(u8"a"));
+    vn::robotics::kinematics::Frame b;
+    b.setName(vn::String(u8"b"));
+    vn::robotics::kinematics::Frame c;
+    c.setName(vn::String(u8"c"));
+    const CollisionPair pair{ &a, &b };
+    const CollisionPair other_pair{ &a, &c };
+
+    // A pair that was checked and recorded no contacts is not a collision.
+    CollisionResult empty_pair;
+    (void)empty_pair.pairs[pair];
+    EXPECT_FALSE(empty_pair.hasCollision());
+
+    // Nor does it differ from a result that never mentioned the pair.
+    CollisionResult no_pairs;
+    EXPECT_TRUE(empty_pair.hasSameCollisionPairsAs(no_pairs));
+    EXPECT_TRUE(no_pairs.hasSameCollisionPairsAs(empty_pair));
+
+    // One empty pair does not hide a colliding one.
+    CollisionResult mixed;
+    (void)mixed.pairs[pair];
+    mixed.pairs[other_pair].push_back(CollisionContact{});
+    EXPECT_TRUE(mixed.hasCollision());
+
+    CollisionResult colliding;
+    colliding.pairs[other_pair].push_back(CollisionContact{});
+    EXPECT_TRUE(mixed.hasSameCollisionPairsAs(colliding));
+    EXPECT_TRUE(colliding.hasSameCollisionPairsAs(mixed));
+
+    // A pair with contacts vs the same pair without contacts differs.
+    CollisionResult same_pair_colliding;
+    same_pair_colliding.pairs[pair].push_back(CollisionContact{});
+    EXPECT_FALSE(same_pair_colliding.hasSameCollisionPairsAs(mixed));
+    EXPECT_FALSE(mixed.hasSameCollisionPairsAs(same_pair_colliding));
+}
+
 TEST(ProximityTest, CollisionObjectWorldTransform)
 {
     // root --(offset)--> joint
-    vine::robotics::kinematics::Frame root;
-    root.setName(vine::String(u8"root"));
-    root.setFixedTransform(translated(vine::math::Vec3d(1.0, 0.0, 0.0)));
-    vine::robotics::kinematics::Frame joint;
-    joint.setName(vine::String(u8"joint"));
-    joint.setFixedTransform(translated(vine::math::Vec3d(0.0, 2.0, 0.0)));
+    vn::robotics::kinematics::Frame root;
+    root.setName(vn::String(u8"root"));
+    root.setFixedTransform(translated(vn::math::Vec3d(1.0, 0.0, 0.0)));
+    vn::robotics::kinematics::Frame joint;
+    joint.setName(vn::String(u8"joint"));
+    joint.setFixedTransform(translated(vn::math::Vec3d(0.0, 2.0, 0.0)));
     root.addChild(&joint);
 
-    vine::robotics::kinematics::State state;
+    vn::robotics::kinematics::State state;
     state.setup(&root);
 
-    vine::intrusive_ptr<CollisionGeometry> geometry(new MockGeometry());
-    geometry->buildFromShape(vine::intrusive_ptr<const vine::geometry::Shape>(new vine::geometry::Sphere(0.5)));
+    vn::sptr<CollisionGeometry> geometry = vn::make_shared<MockGeometry>();
+    geometry->buildFromShape(vn::make_shared<vn::models::Sphere>(0.5f));
 
-    vine::intrusive_ptr<CollisionObject> object(new MockCollisionObject(geometry));
+    vn::sptr<CollisionObject> object = vn::make_shared<MockCollisionObject>(geometry);
     object->setFrame(&joint);
-    object->setLocalTransform(translated(vine::math::Vec3d(0.0, 0.0, 3.0)));
+    object->setLocalTransform(translated(vn::math::Vec3d(0.0, 0.0, 3.0)));
 
     object->computeWorldTransform(state);
-    const auto expected = vine::robotics::kinematics::Frame::frameInWorld(&joint, state)
-                          * object->localTransform();
+    const auto expected = vn::robotics::kinematics::Frame::frameInWorld(&joint, state) * object->localTransform();
     EXPECT_EQ(object->worldTransform().translation.x, expected.translation.x);
     EXPECT_EQ(object->worldTransform().translation.y, expected.translation.y);
     EXPECT_EQ(object->worldTransform().translation.z, expected.translation.z);
@@ -319,13 +432,13 @@ TEST(ProximityTest, CollisionObjectWorldTransform)
 TEST(ProximityTest, CollisionGeometryManager)
 {
     MockGeometryManager manager;
-    const auto          shape = vine::intrusive_ptr<const vine::geometry::Shape>(new vine::geometry::Sphere(1.0));
+    const auto          shape = vn::make_shared<vn::models::Sphere>(1.0f);
 
     EXPECT_TRUE(manager.add(shape));
     EXPECT_TRUE(manager.add(shape)); // cached
     EXPECT_NE(manager.get(shape), nullptr);
 
-    const auto missing = vine::intrusive_ptr<const vine::geometry::Shape>(new vine::geometry::Sphere(2.0));
+    const auto missing = vn::make_shared<vn::models::Sphere>(2.0f);
     EXPECT_EQ(manager.get(missing), nullptr);
 
     EXPECT_TRUE(manager.update(shape));
@@ -340,15 +453,15 @@ TEST(ProximityTest, CollisionGeometryManager)
 
 TEST(ProximityTest, DetectorBookkeeping)
 {
-    MockDetector detector;
-    vine::robotics::kinematics::Frame owner;
-    owner.setName(vine::String(u8"owner"));
-    vine::robotics::kinematics::State state;
+    MockDetector                    detector;
+    vn::robotics::kinematics::Frame owner;
+    owner.setName(vn::String(u8"owner"));
+    vn::robotics::kinematics::State state;
     state.setup(&owner);
 
-    vine::intrusive_ptr<CollisionGeometry> geometry(new MockGeometry());
-    geometry->buildFromShape(vine::intrusive_ptr<const vine::geometry::Shape>(new vine::geometry::Sphere(0.5)));
-    vine::intrusive_ptr<CollisionObject> object(new MockCollisionObject(geometry));
+    vn::sptr<CollisionGeometry> geometry = vn::make_shared<MockGeometry>();
+    geometry->buildFromShape(vn::make_shared<vn::models::Sphere>(0.5f));
+    vn::sptr<CollisionObject> object = vn::make_shared<MockCollisionObject>(geometry);
     object->setFrame(&owner);
 
     detector.beginUpdate();
@@ -363,4 +476,53 @@ TEST(ProximityTest, DetectorBookkeeping)
     detector.addObject(&owner, { object });
     detector.removeObject(&owner);
     detector.clear();
+}
+
+TEST(ProximityTest, UnpairedEndUpdateDoesNotRebuild)
+{
+    TrackingDetector detector;
+
+    detector.beginUpdate();
+    detector.endUpdate();
+    EXPECT_EQ(detector.end_update_calls, 1);
+
+    detector.beginUpdate();
+    detector.endUpdate();
+    EXPECT_EQ(detector.end_update_calls, 2);
+
+    // A stray endUpdate pairs with nothing and must not rebuild the engine side.
+    detector.endUpdate();
+    EXPECT_EQ(detector.end_update_calls, 2);
+
+    // The next real pair still works, so the depth did not drift.
+    detector.beginUpdate();
+    detector.endUpdate();
+    EXPECT_EQ(detector.end_update_calls, 3);
+}
+
+TEST(ProximityTest, AddObjectRollsBackWhenAHookThrows)
+{
+    TrackingDetector detector;
+    vn::robotics::kinematics::Frame owner;
+    owner.setName(vn::String(u8"owner"));
+
+    const auto object1 = makeCollisionObject();
+    const auto object2 = makeCollisionObject();
+
+    // The second body fails: the first one must not stay registered anywhere.
+    detector.fail_add_at = 1;
+    EXPECT_THROW(detector.addObject(&owner, { object1, object2 }), std::runtime_error);
+    EXPECT_TRUE(detector.bodies.empty());
+    detector.removeObject(&owner);
+    EXPECT_TRUE(detector.bodies.empty());
+
+    // A retry registers exactly the expected set.
+    detector.fail_add_at = -1;
+    detector.addObject(&owner, { object1, object2 });
+    ASSERT_EQ(detector.bodies.size(), 2u);
+    EXPECT_EQ(detector.bodies[0], object1.get());
+    EXPECT_EQ(detector.bodies[1], object2.get());
+
+    detector.clear();
+    EXPECT_TRUE(detector.bodies.empty());
 }

@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""check_include_hygiene.py — report include-GROUP inversions and duplicated includes.
+
+The repository's include rule (see .github/copilot-instructions.md) is a group
+order, not an alphabet:
+
+    1. the project's xxxGlobal.hpp (first)
+    2. C++ standard library
+    3. third-party libraries
+    4. local libraries (vine/..., and a product's own root - see local_owners)
+    5. same-directory headers (quoted)
+
+A QUOTED include is a path relative to the including file, so group 5 also holds
+`"../Private.hpp"` from a subdirectory - `group_of()` classifies a quoted path as
+same-directory, not as third-party, and a sibling header placed before the local
+group is therefore an inversion. The global header is exempt from the ORDER check
+(`check_file()` skips it): the tree's habit of letting it follow the std group is
+flagged only by the rule in `.github/copilot-instructions.md`.
+
+Two kinds of defect are invisible to the compiler and therefore rot silently:
+
+  * a group out of order (a `<vector>` after the local group), which makes the
+    file's dependencies unreadable — and hides the next one;
+  * an include written TWICE.  A real example lived in VsgContentSlot.cpp: the
+    file's own header at line 1 and again among the plugin headers, left behind
+    by the script that merged the public renderer header (§44) into each TU;
+    VsgProgramSlot.hpp included vine/graphics/Camera.hpp twice.  `#pragma once` makes
+    them harmless, which is exactly why nobody notices them.
+
+It also keeps the graphics module free of a render API and of any backend (one rule, same theme: a
+dependency the compiler cannot see). The property is about DEPENDENCY, not about a directory: one
+`vsg/` include under `graphics/` would tie every backend, present and future, to vsg (see
+graphics_module_findings).
+
+A third rule pins what the shipped backend reaches FROM the SDK: the set of SDK graphics headers the
+backend's own sources include directly, recorded in SEAM_SHARED_HEADERS, so a header entering or leaving
+the contract surface the backend binds to is a decision this check asks for. The backend's own mechanism
+implementations live in `gfx_backend_vk/internal` (ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md):
+the SDK keeps interfaces, contracts and values; what computes one backend's device state is the backend's.
+
+In a .cpp the FIRST include is the file's own header (the rule says so). That
+one fact IS checked - a `.cpp` whose first include is not its sibling `<stem>.hpp`
+is reported - but the GROUP order after it is checked only in headers:
+
+  * a header has one owner and one obvious order, so the rule applies verbatim;
+  * a plugin's .cpp files open with the module's own headers (its own header plus
+    the private ones it shares with sibling TUs, e.g. ContentDraw.cpp's run of
+    vine/backend_vk/internal/*.hpp) before the std / third-party groups.  Reordering those is a
+    separate decision about that house style, not a typo to gate on, and a gate
+    that fires 123 times on it would be turned off instead of followed.
+
+The own-header rule is checked by FILE NAME, which is what makes it cheap; a .cpp
+with no sibling header (main.cpp, an aggregator) is skipped. It exists because
+`SortIncludes: true` in .clang-format sorts WITHIN a blank-line block and would
+otherwise put `"<...Translation.hpp>"` in front of the file's own header whenever
+the two shared a block - appfw's MessageBox.cpp and CentralDocumentHost.cpp did.
+
+Duplicate includes are checked in both, and a .cpp's own header written a SECOND
+time among the plugin headers is reported (that is the §44 leftover this check was
+written after).
+
+Everything is read as utf-8-sig: 410 files in src/ start with a byte-order mark,
+and read as plain utf-8 it hides their first line from every rule above.
+
+Usage: python3 scripts/check_include_hygiene.py [paths...]
+       (defaults to src, tests and tools — the whole tree, which is clean)
+Exit status: 1 when something is suspicious, so it can gate a build.
+
+History worth knowing before trusting a number from this check: the first run of
+this script over `src/` reported 133 findings, of which 100 were ITS OWN bug — the
+standard-header list was missing <coroutine>, <format>, <source_location>,
+<stop_token>, <cerrno>, <concepts>, <semaphore>, <iosfwd> and <ostream>, so those
+read as third-party and every std group after them looked inverted. The real
+count was 33, all one pattern (a module's own headers before <std>), and all 33
+are fixed. A finding that says "std group after third-party" is therefore worth a
+second look at STD_HEADERS before it is worth an edit.
+"""
+import pathlib
+import re
+import sys
+
+GLOBAL_HEADER = 1
+STD = 2
+THIRD_PARTY = 3
+LOCAL = 4
+SAME_DIR = 5
+GROUP_NAMES = {STD: "std", THIRD_PARTY: "third-party", LOCAL: "local", SAME_DIR: "same-dir"}
+
+# C++ standard headers. A header that is not listed here is treated as a library
+# header, so a new standard header must be added HERE or it reads as third-party
+# and every std group after it looks inverted (measured once: <coroutine>,
+# <format>, <source_location> and friends hid the real state of base/async).
+STD_HEADERS = frozenset((
+    "algorithm", "any", "array", "atomic", "bit", "bitset", "cassert", "cctype", "cerrno", "cfenv",
+    "cfloat", "charconv", "chrono", "cinttypes", "climits", "clocale", "cmath", "codecvt", "compare",
+    "complex", "concepts", "condition_variable", "coroutine", "csetjmp", "csignal", "cstdarg",
+    "cstddef", "cstdint", "cstdio", "cstdlib", "cstring", "ctime", "cuchar", "cwchar", "cwctype",
+    "deque", "exception", "execution", "expected", "filesystem", "flat_map", "flat_set", "format",
+    "forward_list", "fstream", "functional", "future", "generator", "initializer_list", "iomanip",
+    "ios", "iosfwd", "iostream", "istream", "iterator", "latch", "limits", "list", "locale", "map",
+    "mdspan", "memory", "memory_resource", "mutex", "new", "numbers", "numeric", "optional",
+    "ostream", "print", "queue", "random", "ranges", "ratio", "regex", "semaphore", "set",
+    "shared_mutex", "source_location", "span", "sstream", "stack", "stdexcept", "stop_token",
+    "streambuf", "string", "string_view", "strstream", "syncstream", "system_error", "thread",
+    "tuple", "type_traits", "typeindex", "typeinfo", "unordered_map", "unordered_set", "utility",
+    "valarray", "variant", "vector", "version",
+    # the C headers spelled with .h
+    "assert.h", "ctype.h", "errno.h", "float.h", "inttypes.h", "limits.h", "locale.h", "math.h",
+    "setjmp.h", "signal.h", "stdarg.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h", "string.h",
+    "time.h", "uchar.h", "wchar.h", "wctype.h",
+))
+
+INCLUDE = re.compile(r'^#include\s*([<"])([^>"]+)[>"]\s*$')
+DEFAULT_PATHS = ("src", "tests", "tools")
+# The default tree is resolved against the REPOSITORY ROOT, not the caller's working directory: this script runs as a
+# ctest entry whose working directory is the build tree, and a relative `src/` there scans nothing - which the "no file
+# to scan" finding exists to report, but a gate should not report it on every run (review 42 F10). An explicitly passed
+# path keeps the CLI's normal meaning.
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SKIP_PARTS = ("build/", "_deps/")
+# The graphics module (its SDK and its sources) must stay API-agnostic (see
+# .ai/design/graphics-architecture.md): it may include the standard library and its own headers, but
+# nothing from a render API and nothing from a backend plugin. The old rule was stated over a
+# `backend/` directory; the property it protected is about DEPENDENCY, not about a path - one
+# `vine/backend_vk/...` include here ties the module to that backend, and the list grows with each
+# backend that lands.
+GRAPHICS_MODULE_DIRS = ("/graphics/src/", "/vine/graphics/")
+GRAPHICS_FORBIDDEN_PREFIXES = ("vine/backend_vk/",)
+
+
+def is_graphics_module(path):
+    """Return whether @p path belongs to the graphics module (its SDK headers or its sources)."""
+    text = str(path).replace("\\", "/")
+    return any(marker in text for marker in GRAPHICS_MODULE_DIRS)
+
+
+def graphics_module_findings(path, lines):
+    """Return the findings that keep the graphics module free of the render API and of any backend."""
+    if not is_graphics_module(path):
+        return []
+
+    findings = []
+    for number, line in enumerate(lines, start=1):
+        match = INCLUDE.match(line)
+        if not match:
+            continue
+        header = match.group(2)
+        for prefix in GRAPHICS_FORBIDDEN_PREFIXES:
+            if header.startswith(prefix):
+                findings.append(
+                    (number, f"the graphics module includes a render API or a backend ({header}): {line.strip()}"))
+                break
+    return findings
+
+
+_LOCAL_OWNERS = None
+
+
+def local_owners():
+    """Return the first path segments this tree owns, derived from the module SDK roots.
+
+    Every `src/**/sdk/<owner>/` directory is an installed include root, so `<owner>/...` is a local library and not
+    a third-party one. The set is derived rather than listed (`vine`, `meshstudio`, ...) because the owner names the
+    namespace and a new product's root joins the rule by existing - a list would be the second place to update
+    (ADR-2026-12-04-a-package-names-its-own-targets).
+    """
+    global _LOCAL_OWNERS
+    if _LOCAL_OWNERS is None:
+        owners = {"vine"}
+        src_dir = ROOT / "src"
+        if src_dir.is_dir():
+            for sdk in src_dir.rglob("sdk"):
+                if sdk.is_dir():
+                    owners.update(child.name for child in sdk.iterdir() if child.is_dir())
+        _LOCAL_OWNERS = frozenset(owners)
+    return _LOCAL_OWNERS
+
+
+def group_of(quote, header):
+    """Return the include group of one header, or None when it is not grouped."""
+    if header.endswith("_global.hpp") or header.endswith("Global.hpp"):
+        return GLOBAL_HEADER
+    if header.split("/")[0] in local_owners():
+        return LOCAL
+    if header in STD_HEADERS:
+        return STD
+    if quote == '"':
+        # A quoted include is a file path relative to the including file - "Sibling.hpp" or, from a subdirectory,
+        # "../Private.hpp". A library root is spelled with angle brackets (and the local roots above are checked
+        # first), so a quoted path is always this module's own private header: it belongs to the LAST group,
+        # path or no path. Classifying a quoted path as third-party would place a sibling header before the
+        # library group and call the inversion legal, which is how GuiApplicationData.hpp hid one.
+        return SAME_DIR
+    return THIRD_PARTY
+
+
+# A rule that finds no file is a false green (that has happened twice in this tree): the graphics
+# module's two roots are named here, and a missing one is a finding rather than an empty result.
+GRAPHICS_MODULE_ANCHORS = ("src/viz/graphics/sdk/vine/graphics", "src/viz/graphics/src")
+
+
+# ---- what the shipped backend reaches from the SDK -------------------------------
+# The SDK's public contract is what a host reads AND what a backend implements or is handed; the set the
+# shipped backend includes DIRECTLY is the contract surface it binds to. When it changes, the change is a
+# decision - a new value joins the contract the backend sees - so the check asks for
+# SEAM_SHARED_HEADERS to be updated in the same commit. The mechanism headers that once lived in the SDK
+# beside the host types now live in `gfx_backend_vk/internal` with the backend that owns them
+# (ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md); this list therefore records the remaining
+# SDK contract surface, not a shared implementation.
+SEAM_SHARED_HEADERS = frozenset((
+    "AttachmentPolicy.hpp",
+    "BackendAbi.hpp",
+    "BuiltinShaders.hpp",
+    "Capabilities.hpp",
+    "ContentId.hpp",
+    "DepthPolicy.hpp",
+    "DepthRange.hpp",
+    "Diagnostics.hpp",
+    "DrawAbi.hpp",
+    "DrawKind.hpp",
+    "FrameDescription.hpp",
+    "FrameReport.hpp",
+    "Geometry.hpp",
+    "ImageInput.hpp",
+    "LightAbi.hpp",
+    "MaterialAbi.hpp",
+    "MaterialDescription.hpp",
+    "MaterialParameters.hpp",
+    "PassSelection.hpp",
+    "PolygonMode.hpp",
+    "PrepareReport.hpp",
+    "PresentTarget.hpp",
+    "Primitive.hpp",
+    "ProgramVariant.hpp",
+    "Readback.hpp",
+    "RenderBackend.hpp",
+    "RenderBackendRegistry.hpp",
+    "RenderDevice.hpp",
+    "RenderDiagnostic.hpp",
+    "RenderState.hpp",
+    "RenderTarget.hpp",
+    "ReportOnce.hpp",
+    "Sampler.hpp",
+    "ShaderAbi.hpp",
+    "ShaderProgram.hpp",
+    "StateResolution.hpp",
+    "Texture.hpp",
+    "Topology.hpp",
+    "WindowPresentTarget.hpp",
+))
+SDK_GRAPHICS_ROOT = "src/viz/graphics/sdk/vine/graphics"
+BACKEND_ROOTS = ("src/plugins/gfx_backend_vk",)
+GRAPHICS_INCLUDE = re.compile(r'^#include\s*[<"]vine/graphics/([^>"]+)[>"]')
+
+
+def graphics_includes_of(root):
+    """Return the SDK graphics headers one backend's sources include directly."""
+    names = set()
+    for path in pathlib.Path(root).rglob("*"):
+        if path.suffix not in (".hpp", ".cpp"):
+            continue
+        for line in path.read_text(encoding="utf-8", errors="ignore").split("\n"):
+            match = GRAPHICS_INCLUDE.match(line)
+            if match:
+                names.add(match.group(1))
+    return names
+
+
+def seam_findings():
+    """Return the findings that keep the backend's SDK-include set honest (see SEAM_SHARED_HEADERS)."""
+    root = pathlib.Path(__file__).resolve().parent.parent
+    sdk = root / SDK_GRAPHICS_ROOT
+    if not sdk.is_dir():
+        return [f"{SDK_GRAPHICS_ROOT}: the SDK root is gone - the seam rule would silently cover nothing"]
+    missing_roots = [backend for backend in BACKEND_ROOTS if not (root / backend).is_dir()]
+    if missing_roots:
+        return [f"{backend}: the backend root is gone - the seam rule would silently cover nothing"
+                for backend in missing_roots]
+
+    direct = {backend: graphics_includes_of(root / backend) for backend in BACKEND_ROOTS}
+    shipped = direct[BACKEND_ROOTS[0]]
+    findings = []
+    for name in sorted(shipped - SEAM_SHARED_HEADERS):
+        findings.append(
+            f"{name}: the shipped backend now includes it directly, so it is part of the SDK contract surface"
+            " it reaches - add it to SEAM_SHARED_HEADERS (a mechanism belongs in the backend, not the SDK)")
+    for name in sorted(SEAM_SHARED_HEADERS - shipped):
+        findings.append(
+            f"{name}: SEAM_SHARED_HEADERS says the shipped backend includes it directly, but that is no longer"
+            " true - update the list (or restore the include)")
+    return findings
+
+
+def graphics_module_file_set_findings():
+    """Return a finding when either graphics root is gone, so the rule above cannot silently scan nothing."""
+    root = pathlib.Path(__file__).resolve().parent.parent
+    findings = []
+    for folder in GRAPHICS_MODULE_ANCHORS:
+        directory = root / folder
+        if not directory.is_dir() or not (any(directory.rglob("*.hpp")) or any(directory.rglob("*.cpp"))):
+            findings.append(
+                f"{folder}: the graphics root is gone - the API-agnostic rule would silently cover nothing")
+    return findings
+
+
+def check_file(path):
+    """Return the findings for one file as (line, message) pairs."""
+    # utf-8-sig, not utf-8: 410 files in src/ open with a byte-order mark, and read as plain utf-8 that mark stays
+    # in front of the first line, where `^\s*#` does not match - so the file's FIRST include was invisible to every
+    # rule below (a \".cpp\" whose own header was written there looked like a file with no own header at all).
+    lines = path.read_text(encoding="utf-8-sig", errors="ignore").split("\n")
+    includes = []
+    for number, line in enumerate(lines, start=1):
+        match = INCLUDE.match(line)
+        if match:
+            includes.append((number, group_of(match.group(1), match.group(2)), match.group(2), match.group(0)))
+
+    findings = []
+    if path.suffix == ".hpp":
+        highest = 0
+        for number, group, _, text in includes:
+            if group == GLOBAL_HEADER:
+                continue
+            if group < highest:
+                findings.append(
+                    (number, f"{GROUP_NAMES[group]} group after {GROUP_NAMES[highest]}: {text}"))
+            else:
+                highest = group
+    elif includes:
+        # A .cpp opens with its own header: that is the one TU where the declaration and the definition meet, so a
+        # header that has drifted from its implementation has nowhere else to show it. Checked only when a sibling
+        # `<stem>.hpp` exists (a main.cpp or an aggregator has none).
+        own = path.with_suffix(".hpp")
+        number, _, header, text = includes[0]
+        if own.exists() and header != own.name and not header.endswith("/" + own.name):
+            findings.append(
+                (number, f"a .cpp's first include is its own header ({own.name}), not: {text}"))
+
+    seen = {}
+    for number, _, _, text in includes:
+        if text in seen:
+            findings.append((number, f"duplicated (also on line {seen[text]}): {text}"))
+        else:
+            seen[text] = number
+    findings.extend(graphics_module_findings(path, lines))
+    return findings
+
+
+def collect(arguments):
+    """Expand the command line into the files to check."""
+    paths = arguments or [str(ROOT / name) for name in DEFAULT_PATHS]
+    files = []
+    for raw in paths:
+        path = pathlib.Path(raw)
+        if path.is_file():
+            files.append(path)
+        else:
+            files.extend(sorted(path.rglob("*.hpp")))
+            files.extend(sorted(path.rglob("*.cpp")))
+    return [f for f in files if not any(part in str(f) for part in SKIP_PARTS)]
+
+
+def main():
+    files = collect(sys.argv[1:])
+    total = 0
+    if not files:
+        # A run that scans nothing reports green for free - the same false green a renamed path produces.
+        print("no file to scan: pass a path, or run with no arguments to check the default tree")
+        total += 1
+    for path in files:
+        for number, message in check_file(path):
+            print(f"{path}:{number}: {message}")
+            total += 1
+    for message in graphics_module_file_set_findings():
+        print(message)
+        total += 1
+    for message in seam_findings():
+        print(message)
+        total += 1
+    print(f"--- {total} include-hygiene finding(s) in {len(files)} file(s)")
+    return 1 if total else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

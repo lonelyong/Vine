@@ -1,56 +1,54 @@
-#include "ShowRenderBackendsCommand.hpp"
+﻿#include "ShowRenderBackendsCommand.hpp"
+
+#include <utility>
+#include <vector>
 
 #include <vine/appfw/Application.hpp>
-#include <vine/appfw/UserIO.hpp>
+#include <vine/appfw/Translation.hpp>
 
 #include <vine/graphics/RenderBackendRegistry.hpp>
 
-V_APPFW_NS_BEGIN
+#include "ListSupport.hpp"
 
-V_OBJECT_META_IMPL(ShowRenderBackendsCommand, Command)
-
-vine::async::Task<CommandResult> ShowRenderBackendsCommand::execute(CommandExecutionContext* context)
+namespace vn::app_shell
 {
-    auto* app = context ? context->application() : nullptr;
-    auto* io  = app ? app->userIO() : nullptr;
 
-    const auto entries = vine::graphics::RenderBackendRegistry::instance().entries();
-    if (io) {
-        if (entries.empty()) {
-            io->putString(String(u8"没有已注册的渲染后端"));
-        }
-        // 每行输出：名称 (显示名) [技术] 描述 [版本, 厂商]；entries() 已按名字母序排列。
-        for (const auto& entry : entries) {
-            const auto& info = entry.info;
-            String line = info.name;
+VN_OBJECT_META_IMPL(ShowRenderBackendsCommand, vn::appfw::Command)
 
-            if (!info.display_name.empty() && info.display_name != info.name) {
-                line += String(u8" (") + info.display_name + String(u8")");
-            }
-            if (info.api_flags != vine::graphics::RenderApi::None) {
-                line += String(u8"  [") + vine::graphics::renderApiToString(info.api_flags)
-                        + String(u8"]");
-            }
-            if (!info.description.empty()) {
-                line += String(u8"  ") + info.description;
-            }
-            if (!info.version.empty() || !info.vendor.empty()) {
-                line += String(u8"  [");
-                if (!info.version.empty()) {
-                    line += String(u8"v") + info.version;
-                }
-                if (!info.vendor.empty()) {
-                    if (!info.version.empty()) {
-                        line += String(u8", ");
-                    }
-                    line += info.vendor;
-                }
-                line += String(u8"]");
-            }
-            io->putString(line);
-        }
-    }
-    co_return CommandResult(CommandStatus::Success);
+std::vector<vn::appfw::CommandOutput> ShowRenderBackendsCommand::outputs() const
+{
+    using vn::appfw::CommandOutput;
+    using vn::appfw::CommandParameterKind;
+
+    return { CommandOutput{ .name  = u8"rows",
+                            .shape = detail::rowsShape({ { u8"name", CommandParameterKind::String },
+                                                         { u8"display_name", CommandParameterKind::String },
+                                                         { u8"api", CommandParameterKind::String },
+                                                         { u8"description", CommandParameterKind::String },
+                                                         { u8"version", CommandParameterKind::String },
+                                                         { u8"vendor", CommandParameterKind::String } }) } };
 }
 
-V_APPFW_NS_END
+vn::async::Task<vn::appfw::CommandResult> ShowRenderBackendsCommand::execute(vn::appfw::CommandExecutionContext*)
+{
+    const auto                          entries = vn::graphics::RenderBackendRegistry::instance().entries();
+    std::vector<vn::appfw::CommandValue> rows;
+    // 每行：名称、显示名、技术、描述、版本、厂商；entries() 已按名字母序排列，字段保持分开由声明决定列。
+    for (const auto& entry : entries) {
+        const auto& info = entry.info;
+        rows.push_back(detail::rowValue({ vn::appfw::CommandValue(info.name),
+                                          vn::appfw::CommandValue(info.display_name),
+                                          vn::appfw::CommandValue(vn::graphics::renderApiToString(info.api_flags)),
+                                          vn::appfw::CommandValue(info.description),
+                                          vn::appfw::CommandValue(info.version),
+                                          vn::appfw::CommandValue(info.vendor) }));
+    }
+
+    const String message = rows.empty() ? vn::appfw::translate("app_shell", "No render backend is registered") : String{};
+
+    vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success, message);
+    result.setOutput(u8"rows", vn::appfw::CommandValue(std::move(rows)));
+    co_return result;
+}
+
+} // namespace vn::app_shell

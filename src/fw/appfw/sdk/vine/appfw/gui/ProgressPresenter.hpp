@@ -1,49 +1,77 @@
-#pragma once
+﻿#pragma once
 
 #include "Control.hpp"
 
 class QWidget;
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
 /**
  * @brief Automatic main-thread progress bar.
  *
- * Polls the ambient vine::progress::ProgressHost registry on a short timer
- * and renders the top of the foreground stack (the innermost long-running
- * command) in a compact bar with a cancel button; when nested commands push
- * deeper, a breadcrumb ("parent > child") is shown; concurrent background
- * hosts (outside the foreground chain) are summarized by a small badge. The
- * native widget is hidden by default, appears automatically once an operation
- * has been running past a short threshold, and hides shortly after all
- * operations end, so operations do not need to write any presentation code. A
- * foreground operation that reports no progress is shown as an indeterminate
- * (busy) bar; the cancel button stops the foreground operation.
+ * Subscribes to vn::appfw::ProgressHost::changed() and renders the top of the foreground stack
+ * (the innermost long-running command) in a compact bar with a cancel button; when nested commands
+ * push deeper, a breadcrumb ("parent > child") is shown; concurrent background hosts (outside the
+ * foreground chain) are summarized by a small badge. The native widget is hidden by default,
+ * appears automatically once an operation has been running past a short threshold, and hides
+ * shortly after all operations end, so operations do not need to write any presentation code. A
+ * foreground operation that reports no progress is shown as an indeterminate (busy) bar; the
+ * cancel button stops the foreground operation.
  *
- * Embed the native widget (impl()) into a status bar, e.g. through
- * QStatusBar::addPermanentWidget(); Qt then owns the native widget and the
- * presenter self-destructs with it (UIElement ownership model).
+ * Nothing is polled: a change in the registry redraws the bar, and the two delays (appearing and
+ * hiding) are the only timer the presenter arms - an idle window holds none at all. The
+ * notification may arrive on any thread, because operations report from wherever they run, and is
+ * marshalled to the application thread before a widget is touched.
+ *
+ * The cluster reads as one line of the status bar: a slim bar whose own text is the percentage, the cancel control, the
+ * background badge, and the stage message last (the breadcrumb while a nested chain is deeper than one). Only the
+ * message changes width, so no control ever moves under the pointer when a stage name changes. A host that has not
+ * reported progress (`position == 0`) is drawn as an indeterminate bar - the same rule the task list uses.
+ *
+ * Add it to the framework's status bar (`StatusBar::addItem(this, StatusBarSide::Right)`): the bar takes the native
+ * widget and the presenter releases itself with it (UIElement ownership model).
  */
-class V_APPFW_API ProgressPresenter : public Control {
-    V_OBJECT_META_DECL
+class VN_APPFW_API ProgressPresenter : public Control {
+    VN_OBJECT_META_DECL
 
   public:
     explicit ProgressPresenter(QWidget* parent = nullptr);
     ~ProgressPresenter() override;
 
     /**
-     * @brief Returns whether a progress-host-backed operation is running.
+     * @brief Returns whether any progress-host-backed operation is running.
      *
-     * @return true while the presenter is tracking an active host.
+     * @details
+     * - This is the presenter's engagement, not the busy gate: a background task keeps it true while the foreground
+     *   bar is empty. `Application::isBusy()` is the other question - whether a foreground host (the boot door or a
+     *   task that owns the bar) exists.
+     *
+     * @return true while at least one host is active, foreground or background.
      */
     bool isBusy() const;
 
+  public:
+    /**
+     * @brief Fired when the user clicks the background badge.
+     *
+     * @details
+     * - The badge says "some operations are running beside the one on the bar"; the list that names them is a
+     *   presentation the SHELL owns, so the presenter only reports the click and names no command: a host connects
+     *   this to whatever opens its task list (`show_tasks` in app_shell), and appfw keeps no knowledge of a shell
+     *   command (`G2`).
+     * - Fired on the application thread, from the widget's click handler.
+     */
+    Event<ProgressPresenter, EventArgs> tasks_requested;
+
   private:
-    void onTick();
+    /**
+     * @brief Redraws the bar from the registry; application thread only.
+     */
+    void refresh();
 
     struct Impl;
     Impl*       dptr();
     const Impl* dptr() const;
 };
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

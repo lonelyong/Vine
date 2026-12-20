@@ -1,338 +1,1076 @@
+#include <algorithm>
+#include <functional>
+#include <utility>
 #include <vine/graphics/RenderEngine.hpp>
 
+#include <vine/graphics/BuiltinShaders.hpp>
+#include <vine/graphics/ImageRef.hpp>
 #include <vine/graphics/RenderBackend.hpp>
 #include <vine/graphics/RenderPass.hpp>
+#include <vine/graphics/RenderArea.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/Scene.hpp>
 
-#include <algorithm>
+#include "EngineDiagnostics.hpp"
+#include "EngineFrame.hpp"
+#include "FrameExpand.hpp"
+#include "FramePump.hpp"
+#include "FrameResources.hpp"
+#include "FrameRunner.hpp"
+#include "PassScheduler.hpp"
+#include "PublicationStore.hpp"
+#include "SessionShape.hpp"
+#include "SurfaceLedger.hpp"
 
-V_GRAPHICS_NS_BEGIN
-
-V_OBJECT_META_IMPL(RenderEngine, vine::Object);
+VN_GRAPHICS_NS_BEGIN
 
 RenderEngine::RenderEngine()
+  : surface_(std::make_unique<detail::SurfaceLedger>(diagnostics_))
+  , resources_(std::make_unique<detail::FrameResources>())
+  , pump_(std::make_unique<detail::FramePump>())
+  , publications_(std::make_unique<detail::PublicationStore>())
+  , shape_(std::make_unique<detail::SessionShape>(diagnostics_, *publications_, *resources_))
+// THE PUBLICATION IS THE SOURCE (see the design's 2.11): every scene pass draws the content's PUBLISHED value, so a
+// frame's draws name nothing the content owns - which is what lets the engine half move to another thread. The
+// per-view memo it needs (one camera drawn by two passes collects once) is the shared DrawListMemo.
 {
-    // No implicit pipeline: the engine starts empty. The caller registers the
-    // scene passes explicitly (addPass()) or through a RenderPipelineBuilder;
+    // The ONE default in the shading path, and it is a named program: content with no program of its
+    // own is shaded with the engine's forward program until the host says otherwise. (Null would mean
+    // "draw such content not at all"; nothing is ever shaded with a program nobody named.)
+    default_content_program_ = forwardProgram();
+    // No implicit chain: the engine starts empty. The caller registers the
+    // scene passes explicitly (addPass()) or through BuiltinPipeline::build;
     // the primary interactive view (camera + content + navigation) lives in a
     // SceneView borrowing this engine.
 }
 
 RenderEngine::~RenderEngine()
 {
-    shutdown();
+    // A DESTRUCTOR CANNOT BE REFUSED, SO IT DOES NOT CALL A REFUSABLE VERB (`G4`): `shutdown()` answers a HOST - it
+    // reports why it tore nothing down and leaves the engine whole - and a destructor has no answer to give and no
+    // later call to retry with. It also never needs one: THE ENTRIES THAT RUN HOST CODE FOR A FRAME HOLD A REFERENCE
+    // (see frame / prepare, `graphics-threading.md` 2.21), so a host that releases its last one from a hook or a sink
+    // destroys the engine AFTER that verb returned, and the engine half's own reference dies at the end of its job,
+    // after the answer was published. The interval is therefore free here, and the teardown runs - on whichever
+    // thread released the last reference, which is `FrameRunner`'s business to survive (it is the thread the job
+    // ran on; see its ownership note).
+    teardown();
+    // The area is the SURFACE LEDGER's (createArea), and the ledger outlives this destructor's body by design: the area
+    // is released while the engine is still an object, its lease reads empty, and a host still holding a handle keeps
+    // a surface whose engine is gone rather than a dangling one.
+    // THE FRAME DRIVER GOES BACK FIRST: the device owns it (RenderDevice::createFrameDriver) and may destroy its
+    // machinery at once, so the borrowed reference must not outlive this engine.
+    if (device_ != nullptr && session_ != nullptr) {
+        device_->releaseFrameDriver(*session_);
+        session_ = nullptr;
+    }
+    // The route this engine installed on the device goes with it: the device BORROWS it (see
+    // RenderDevice::setDiagnosticsRoute), so a route that outlived its engine would be a dangling pointer the next
+    // report walks into.
+    if (device_ != nullptr) {
+        device_->removeDiagnosticsRoute(diagnostics_);
+    }
 }
 
-raw_ptr<RenderBackend> RenderEngine::backend() const
+rptr<RenderBackend> RenderEngine::device() const
 {
-    return backend_.get();
+    return device_.get();
 }
 
-void RenderEngine::setBackend(intrusive_ptr<RenderBackend> backend)
+void RenderEngine::setDevice(sptr<RenderBackend> device, const sptr<RenderEngine>& self)
 {
-    // Re-assigning the same backend is a no-op (idempotent).
-    if (backend_ == backend) {
+    const auto keep = self;
+    // Re-assigning the same device is a no-op (idempotent).
+    if (device_ == device) {
         return;
     }
-    backend_ = std::move(backend);
+    // A FRAME IN FLIGHT IS FINISHED FIRST. The driver about to go back is the one the engine half may be executing
+    // through, and `session_` is about to be replaced: every other session change already obeys this rule
+    // (`applyPlan` refuses while busy, `setFrameThreading` refuses while the interval is held, `shutdown` waits for the
+    // pump), so the one lifecycle swap that frees a driver must not be the exception (design `graphics-threading.md`
+    // §2.6).
+    pump_->waitIdle();
+    // The route this engine installed on the OLD device goes with the old device: it was borrowed there (see
+    // RenderDevice::setDiagnosticsRoute) and is about to stop being valid for it.
+    // THE OLD DRIVER GOES BACK TO THE OLD DEVICE, before that reference is replaced.
+    if (device_ != nullptr && session_ != nullptr) {
+        device_->releaseFrameDriver(*session_);
+    }
+    session_ = nullptr;
+    if (device_ != nullptr) {
+        device_->removeDiagnosticsRoute(diagnostics_);
+    }
+    device_ = std::move(device);
+    // A different device is a different answer: the "not up" episode starts over (see initialize).
+    device_not_up_.rearm();
+    // The device reports through THIS engine's one route (see Diagnostics.hpp): attaching it is what
+    // makes the engine's count the whole truth instead of half of it, and it is why a device set after
+    // the sink was installed needs nothing else done to it - the sink lives in the route, not in a copy.
+    if (device_ != nullptr) {
+        device_->setDiagnosticsRoute(diagnostics_);
+        // A DRIVER OF THIS ENGINE'S OWN (RenderDevice::createFrameDriver): one device may serve several engines, and this
+        // is the object that drives THIS one. A device that cannot hand one out leaves the engine without a driver,
+        // and its frames answer NotInitialized rather than guess one.
+        session_ = device_->createFrameDriver();
+        // The default content program travels with the DRIVER, not with the attach: the program shades frames, and
+        // the frame driver is what resolves it. A device that runs its own frames hands the same object back, so a
+        // direct driver keeps the shape it had.
+        if (session_ != nullptr) {
+            session_->setDefaultContentProgram(default_content_program_);
+        }
+    }
+}
+
+void RenderEngine::setDiagnosticSink(DiagnosticSink sink)
+{
+    diagnostics_.setSink(std::move(sink));
+}
+
+std::size_t RenderEngine::diagnosticCount() const noexcept
+{
+    return static_cast<std::size_t>(diagnostics_.total());
+}
+
+std::size_t RenderEngine::diagnosticCount(const DiagnosticOrigin origin) const noexcept
+{
+    return static_cast<std::size_t>(diagnostics_.total(origin));
+}
+
+std::size_t RenderEngine::diagnosticCount(DiagnosticCategory category) const noexcept
+{
+    return static_cast<std::size_t>(diagnostics_.count(category));
+}
+
+bool RenderEngine::diagnosticsClean() const noexcept
+{
+    return diagnostics_.clean();
+}
+
+void RenderEngine::reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message)
+{
+    // THE HOST'S FORM (see the header): the caller named no finer cause than the category, and the report is
+    // marked Host so the engine's own count (diagnosticCount) stays decidable (A-06).
+    vn::graphics::RenderDiagnostic diagnostic;
+    diagnostic.origin   = vn::graphics::DiagnosticOrigin::Host;
+    diagnostic.severity = severity;
+    diagnostic.category = category;
+    diagnostic.message  = message;
+    reportEngineProblem(diagnostic);
+}
+
+void RenderEngine::reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic)
+{
+    // ONE DOOR: the host's own reports and the engine's land on the same route. The compile's checks do not come
+    // through here - they collect their findings in the session shape, which decides what becomes an episode (see
+    // detail::SessionShape::reportPlanProblems) and emits the survivors through this same route.
+    diagnostics_.report(diagnostic);
+}
+
+Capabilities RenderEngine::capabilities() const noexcept
+{
+    // No device, nothing can be claimed - and a field that is false is the honest answer rather than a
+    // missing one (see Capabilities; it is also what a device that cannot do it answers).
+    if (device_ == nullptr) {
+        return Capabilities{};
+    }
+    // One answer, from the party that knows: the DEVICE describes itself, and whether it can present at all
+    // (Capabilities::presentation) is part of that description - which is what makes a display-less device a
+    // first-class state rather than a failure.
+    return device_->capabilities();
+}
+
+FrameReport RenderEngine::frameReport() const noexcept
+{
+    // No device, nothing is measured: every part stays disengaged rather than reading as zeros (see
+    // FrameReport - absent is not zero). The frame half of the device is what has the numbers.
+    return session_ != nullptr ? session_->frameReport() : FrameReport{};
 }
 
 bool RenderEngine::initialize()
 {
-    if (backend_ == nullptr) {
+    if (device_ == nullptr) {
         return false;
     }
-    if (native_handle_ != nullptr) {
-        backend_->setWindowHandle(native_handle_);
-    }
-    // Forward the shading preset before the backend builds its shader sets.
-    backend_->setShaderPreset(shader_preset_);
-    initialized_ = backend_->initialize();
-    if (initialized_) {
-        // Pre-frame warm-up: execute every enabled, non-clearing pass once so
-        // the backend builds and compiles its content before the first frame
-        // is submitted. Such passes (top / HUD content that draws over the
-        // main view, e.g. the axis gizmo) carry their own scene and window
-        // layer; compiling content first encountered mid-frame (i.e. inside
-        // frame()) has proven unreliable in the vsg backend, and the main
-        // content is pre-compiled during backend initialize. Re-execution in
-        // later frames is a no-op for already-built content. Each pass is
-        // announced with its explicit order so the backend can stack its
-        // retained content slots by that order even though the warm-up runs
-        // non-clearing passes ahead of the clearing ones.
-        for (const auto& slot : slots_) {
-            RenderPass* pass   = slot.pass.get();
-            Scene*      content = slot.content.get();
-            if (pass == nullptr || content == nullptr || !pass->enabled() || pass->clearEnabled()) {
-                continue;
-            }
-            backend_->setPassOrder(slot.order);
-            pass->execute(content, backend_.get());
+    // THE DEVICE IS BORROWED, so whether it is up is its CREATOR's doing (RenderDevice::initialize): an engine never
+    // brings it up - that would take a device shared with another engine down under it - and never takes it down.
+    // A device that is not up fails the attach and is said ONCE per episode: a frame driven through it would look
+    // like a running engine drawing nothing.
+    if (!device_->initialized()) {
+        initialized_ = false;
+        if (device_not_up_.shouldReport()) {
+            reportEngineProblem(detail::engineProblem(u8"engine.device.not_up",
+                                                      DiagnosticCategory::UnsupportedRequest,
+                                                      u8"RenderEngine::initialize(): the device this engine borrows is not up - the party "
+                                                      u8"that created it brings it up (RenderDevice::initialize); this engine only drives "
+                                                      u8"frames through it"));
         }
+        return false;
     }
-    return initialized_;
+    // A device that brings up a window of its OWN (the host named none) is asked for that target here, once (see
+    // detail::SurfaceLedger::attach): the frame path has to have something to present through, and the device is the
+    // party that knows whether it presents at all. A device that presents nothing answers `NoPresentation` with no
+    // target and NO report - a display-less device is a first-class state, and the frame path then presents nowhere.
+    surface_->attach(*device_);
+    // A size announced before initialization (a host sizes its widget before it has a device) is NOT replayed here:
+    // the first frame hands it to the target at its head (see frame), the same path every later size takes - one
+    // place that resizes a swapchain instead of two, and nothing to keep in step when the target object changes.
+    // NO PRE-FRAME WARM-UP. It used to execute every enabled, non-clearing pass once before the first frame, so
+    // a backend could see its whole pass set before presenting - which mattered when a frame arrived as a
+    // sequence of calls and content was built lazily inside a draw packet. A frame now arrives as ONE value
+    // (RenderFrameExecutor::executeFrame), so a backend has the whole pass set before it does anything, and the
+    // engine's own path to the backend is the same one the first frame takes (see frame()). What is left to
+    // pre-build is the backend's own business: the main content is compiled during device initialize().
+    initialized_ = true;
+    return true;
 }
 
-void RenderEngine::shutdown()
+void RenderEngine::shutdown(const sptr<RenderEngine>& self)
 {
-    if (backend_ != nullptr && initialized_) {
-        backend_->shutdown();
+    const auto keep                      = self;
+    // A TEARDOWN IS AN INTERVAL ENTRY (design 2.20 / C25): what it releases - the transients the frame allocates and
+    // the surface it presents through - is what a frame being BUILT or ANSWERED on any thread is using, and it joins
+    // the thread that answers. So it takes the pump's lease the way prepare() does, and answers the same two refusals:
+    // a call from a frame body (a diagnostic sink ON THE FRAME THREAD - where the vk backend reports a lost device - or
+    // a hook) cannot wait for itself, and a call from another host thread mid-build belongs between frames. Either
+    // way NOTHING is torn down: the half-stopped pump a refusal used to produce left a runner the next frame was handed
+    // to and never ran (review 19 Z21).
+    //
+    // THE LEASE IS HELD ACROSS THE WHOLE TEARDOWN: the interval is what keeps a second host thread from starting a
+    // frame against the tables being released below.
+    const detail::FramePump::Build build = pump_->beginBuild();
+    if (!build) {
+        // SAID ONCE PER EPISODE, WITH THE CAUSE (`G4`), exactly as a refused mode change does: a sink cannot act on it
+        // (it reports, and the host tears the engine down after the frame returns), so repeating it buys nothing.
+        if (shutdown_episode_.shouldReport()) {
+            if (build.refusal() == detail::FramePump::Build::Refusal::Reentrant) {
+                reportEngineProblem(detail::engineProblem(
+                    u8"engine.shutdown.refused_from_frame", DiagnosticCategory::PassProtocolViolation,
+                    u8"shutdown() was called from inside this engine's own frame (a hook or a diagnostic sink running on "
+                    u8"the frame thread); the frame is using what the teardown would release, and a thread cannot join "
+                    u8"itself - nothing was torn down, shut the engine down after the frame returns"));
+            }
+            else {
+                reportEngineProblem(detail::engineProblem(
+                    u8"engine.shutdown.refused_in_flight", DiagnosticCategory::PassProtocolViolation,
+                    u8"shutdown() was called from another host thread while a frame was being built; the teardown "
+                    u8"releases the tables that compile is walking, so nothing was torn down - ask between frames"));
+            }
+        }
+        return;
     }
+    shutdown_episode_.rearm();
+    teardown();
+}
+
+void RenderEngine::teardown()
+{
+    // THE ANSWER IN FLIGHT IS FINISHED FIRST, then the thread goes: a frame still executing while this call hands the
+    // device back would touch objects its creator may already own (design F10 / N11), and the thread is joined, never
+    // detached.
+    pump_->waitIdle();
+    pump_->stop();
+    // THE DEVICE IS NOT SHUT DOWN: this engine borrows it (see the declaration), and another engine may still be
+    // driving it. What is this engine's own is the area's binding - and it goes FIRST, because the target is one of
+    // the device's objects (see RenderDevice::createSurfaceTarget): nothing is left naming something the device's
+    // creator may destroy.
+    //
+    // A TAKE-BACK THAT WAS WAITING FOR A FRAME LANDS NOW: nothing records after the pump stopped, and the rows' backend
+    // state belongs to a device this engine is about to stop naming - leaving them for a frame that will never come
+    // would lose the release exactly the way the refusal did (review 19 Z22).
+    shape_->applyDeferredTakeBacks(device_.get());
+    // THE TRANSIENT TARGETS THIS ENGINE DECLARED GO BACK TOO. The device owns their GPU storage and may outlive this
+    // engine (it is borrowed, and one device may serve several engines), so a table dropped in silence would leave
+    // the device holding storage for targets nothing will ever ask about again - and `releaseAll` is the
+    // announcement that lets it park each release against the frame that last used it (see FrameResources).
+    if (device_ != nullptr) {
+        resources_->releaseAll(device_.get());
+    }
+    // The target this engine was resizing is gone (the area let go of it, or the device will): a re-initialized engine
+    // asks its device for a new one, whose size is the device's own until the next frame hands it the announced one.
+    surface_->detach();
     initialized_ = false;
 }
 
-void RenderEngine::frame(double dt)
+rptr<const RenderPass> RenderEngine::passNeedingAnUnsupportedTarget() const
 {
-    if (!initialized_ || backend_ == nullptr) {
-        return;
+    if (device_ == nullptr || device_->capabilities().render_targets) {
+        return nullptr;
     }
-    frame_ctx_.dt = dt;
-    backend_->beginFrame();
+    // Only ENABLED passes matter (see detail::SessionShape): a disabled pass is skipped, so its target is never
+    // asked for.
+    return shape_->firstEnabledPassWithATarget();
+}
 
-    // Fresh named-output registry per frame: every producer publishes during
-    // the ordered pass run, so a consumer only ever samples this frame's
-    // output and stale entries from removed producers disappear automatically.
-    outputs_.clear();
+void RenderEngine::bindSnapshot(Scene& scene, const SceneSnapshotRef& snapshot)
+{
+    // NO DEVICE AND NO FRAME IS CONSULTED: this states what this engine draws the scene with, and the next frame
+    // reads it. A scene the engine has not drawn before gets its source here, exactly as an implicit publication
+    // would have created one.
+    publications_->bindSnapshot(scene, snapshot);
+}
 
-    // Ordered pipeline in ascending order: negative orders run first (shadow
-    // / depth / g-buffer pre-pass), the window-present pass (master camera,
-    // null render target) conventionally sits at order 0, and positive orders
-    // run after (post-processing / compositing, then top / HUD passes). The
-    // pipeline is exactly what the caller registered - the engine auto-
-    // registers nothing. Each pass resolves its declared inputs just before
-    // it runs and publishes its named output right after; disabled passes are
-    // skipped. The pass's explicit order is announced to the backend before
-    // it runs so the backend can stack its retained content slots by that
-    // order (equal orders keep registration order).
-    for (const auto& slot : slots_) {
-        RenderPass* pass = slot.pass.get();
-        if (pass == nullptr || !pass->enabled()) {
+void RenderEngine::unbindSnapshot(Scene& scene)
+{
+    // The withdrawal is the same kind of statement as a bind: it changes what the NEXT frame takes, and a frame
+    // already built keeps the publication it took (see detail::PublicationStore).
+    publications_->unbindSnapshot(scene);
+}
+
+PrepareReport RenderEngine::prepare(const sptr<RenderEngine>& self)
+{
+    // The two reasons nothing can be prepared are the same two answers frame() gives, and they are values rather
+    // than silence: a host gating a load on this call has to be able to tell "no backend" from "not up yet".
+    if (device_ == nullptr) {
+        return PrepareReport{ PrepareReport::Outcome::NotReady, EngineNotReadyReason::NoDevice };
+    }
+    if (!initialized_) {
+        return PrepareReport{ PrepareReport::Outcome::NotReady, EngineNotReadyReason::NotInitialized };
+    }
+    if (session_ == nullptr) {
+        // A device that hands out no driver cannot be prepared through: the same answer as "not attached", because
+        // there is nothing this call could build.
+        return PrepareReport{ PrepareReport::Outcome::NotReady, EngineNotReadyReason::NotInitialized };
+    }
+
+    // THE INTERVAL HOLDS THE ENGINE ALIVE (design `graphics-threading.md` 2.21): the compile below runs host code - a
+    // pass' `describe`, a frame hook, and the report a diagnostic sink watches - and a host may release its last
+    // reference from any of them. Destruction must not land inside a frame: the teardown would have to wait for the
+    // work this call is inside, which is exactly what a thread cannot do for itself. So the interval takes a
+    // reference of its own, declared BEFORE the build guard so it is released AFTER it - the teardown always finds
+    // the interval free, whichever of the two the host released last.
+    const auto keep = self;
+
+    // A REQUEST FROM INSIDE THIS ENGINE'S OWN FRAME IS REFUSED, NOT WAITED OUT: the frame in flight IS the caller (a
+    // hook or a diagnostic sink driving the same engine), so `waitIdle` below would be the thread waiting for itself.
+    // The refusal is the pump's now (see FramePump::takeInterval), which is the class that owns the thread: it answers
+    // Reentrant for this thread and Concurrent for another, and this call only spells the answer.
+    //
+    // ONE INTERVAL, ONE OWNER, AND THE CLAIM COMES FIRST (see FramePump::beginBuild): a prepare from ANOTHER host
+    // thread is refused here as a value instead of blocking behind this one. The wait that follows is for the engine
+    // half that already owns the other slot - the expansion writes the per-view memos and those are that half's state
+    // (design 2.12) - and it cannot be deferred past the claim, because a refused caller must not wait at all.
+    //
+    // THE FRAME THE NEXT frame() WOULD BUILD, built and expanded the same way, and handed over as a QUERY. The slot
+    // is NOT advanced and no frame number is taken: nothing here is a frame, so the next frame() builds this same
+    // slot again from the declarations AS THEY STAND THEN - a camera that moved in between is in it, which is what
+    // keeps "prepared" a key rather than a frozen picture.
+    //
+    // A PREPARE IS A BUILD TOO (see FramePump::Build): the compile below walks the pass table exactly as a frame's
+    // does, so a shape change landing inside it corrupts the same rows - and it is the half of the interval that the
+    // runner cannot see, because a prepare is answered by nobody. Nothing is published into the plan afterwards: a
+    // prepare leaves the last ANSWERED frame's numbers alone (the costs a host reads come from that frame's own
+    // answer, see FramePump::publishAnswer).
+    const detail::FramePump::Build build = pump_->beginBuild();
+    if (!build) {
+        return PrepareReport{ PrepareReport::Outcome::NotReady,
+                              build.refusal() == detail::FramePump::Build::Refusal::Reentrant ? EngineNotReadyReason::Reentrant
+                                                                                              : EngineNotReadyReason::Concurrent };
+    }
+    pump_->waitIdle();
+    detail::EngineFrame& frame = build.frame();
+    buildContentHalf(frame);
+    // THE EXPANSION IS PART OF THE ANSWER. A compiled half is keyed per DRAW PACKET (its vertex layout, variant and
+    // counts are the command's), so a frame value whose draws carry no collected commands would describe nothing to
+    // build - the answer would be trivially zero and the first real frame would still compile. This is the same
+    // value step the engine half runs (see FrameExpand): no device call and no submission.
+    expandFrameValue(frame);
+    return session_->prepareFrame(frame.description, frame.target);
+}
+
+FrameCallOutcome RenderEngine::frame(const sptr<RenderEngine>& self)
+{
+    // A FRAME IS TWO HALVES (design 2.12): one built where the content is, one answered where the device is. Without a
+    // frame thread they run one after the other, here; with one, this call builds and hands over, and the picture
+    // follows one frame later.
+
+    // The two reasons a frame cannot be driven are different answers, and both used to look like a frame that ran
+    // and drew nothing: no device to hand anything to, or a device the engine is not attached to. The caller gets
+    // the reason as a value (see FrameCallOutcome); "ran but issued no draw" stays a FrameReport fact.
+    if (device_ == nullptr) {
+        return FrameCallOutcome{ FrameCallOutcome::Status::NotReady, EngineNotReadyReason::NoDevice };
+    }
+    if (!initialized_) {
+        return FrameCallOutcome{ FrameCallOutcome::Status::NotReady, EngineNotReadyReason::NotInitialized };
+    }
+    if (session_ == nullptr) {
+        // A device that handed out no driver has nothing to run this frame on (see setDevice).
+        return FrameCallOutcome{ FrameCallOutcome::Status::NotReady, EngineNotReadyReason::NotInitialized };
+    }
+
+    // THE INTERVAL HOLDS THE ENGINE ALIVE (design `graphics-threading.md` 2.21): everything below runs host code - a
+    // pass' `describe`, a frame hook, and the report a diagnostic sink watches - and a host may release its last
+    // reference from any of them. Destruction must not land inside a frame: the teardown would have to wait for the
+    // job this call is inside, and a thread cannot wait for itself. So the interval takes a reference of its own:
+    // here it covers the content half, and the job below takes another for the engine half. `keep` is declared
+    // BEFORE the build guard so it is released AFTER it - and after `submit` has handed the frame over, so the
+    // teardown always finds the interval free (see FramePump::takeInterval).
+    const auto keep = self;
+
+    // A FRAME ASKED FROM INSIDE THIS ENGINE'S OWN FRAME IS REFUSED, NOT QUEUED: the content half is built on the
+    // caller's thread and `beginFrame` waits for the frame in flight, which - on the frame thread - is the caller
+    // itself. The pump owns that answer (see FramePump::takeInterval), because it is the class that knows where the
+    // engine half runs; a hook or a diagnostic sink driving the same engine gets Reentrant and the frame it
+    // interrupted continues.
+
+    // The frame will really run, so this is where the frame clock takes its one reading (see frameContext): a
+    // NotReady frame is not a frame's interval, and counting it would report a stalled engine as one slow frame.
+    // THE BUILD IS THE INTERVAL A SHAPE CHANGE MUST NOT LAND IN (see FramePump::Build): from here until this call
+    // returns, the session is recording - inline and on the frame thread alike - and a plan applied from anywhere in
+    // that window is refused with Busy rather than walked into the compile's own rows.
+    //
+    // ONE FRAME IN FLIGHT, AND ONE OWNER OF THE INTERVAL (design 2.12, D12 / `graphics-threading.md` 2.17): the
+    // previous engine half is finished before this frame touches the mirrors or a slot - and a caller that finds the
+    // interval already held is REFUSED here, before anything is read or moved. A second frame is never QUEUED behind
+    // the one in flight and never RACES it: a queue of frames is a pipeline this design does not have, and rotating a
+    // slot from two threads is the corruption the rule exists to prevent.
+    const detail::FramePump::Build build = pump_->beginFrame();
+    if (!build) {
+        // TWO SPELLINGS, TWO ANSWERS (`G4`): "this thread already holds it" (a hook or a sink driving this engine) and
+        // "another host thread does" are different mistakes, and a host can only act on them as values.
+        return FrameCallOutcome{ FrameCallOutcome::Status::NotReady,
+                                 build.refusal() == detail::FramePump::Build::Refusal::Reentrant ? EngineNotReadyReason::Reentrant
+                                                                                                 : EngineNotReadyReason::Concurrent };
+    }
+
+    // The frame will really run, so this is where the frame clock takes its one reading (see frameContext): a NotReady
+    // frame is not a frame's interval, and counting it would report a stalled engine as one slow frame.
+    advanceFrameClock();
+
+    detail::EngineFrame& next = build.frame();
+    buildContentHalf(next);
+
+    if (!pump_->threaded()) {
+        answerEngineHalf(next);
+        return FrameCallOutcome{ FrameCallOutcome::Status::Ran };
+    }
+    detail::EngineFrame* const submitted = &next;
+    // THE JOB OWNS A REFERENCE TOO (see `keep` above): the engine half is the last half of the interval, and a host
+    // may release its last reference from a diagnostic sink watching it - the frame the job is answering must not be
+    // torn down underneath the job. The reference dies with the job, after the answer was published, so the teardown
+    // lands at a moment the interval is free (`FramePump::takeInterval`).
+    pump_->submit([keep, this, submitted]() { answerEngineHalf(*submitted); });
+    return FrameCallOutcome{ FrameCallOutcome::Status::Submitted };
+}
+
+FrameThreadingOutcome RenderEngine::setFrameThreading(FrameThreading mode, const sptr<RenderEngine>& self)
+{
+    const auto keep                                 = self;
+    // A SWITCH IS AN ENTRY LIKE A FRAME'S (see FramePump::setThreaded): it takes the same interval and answers the same
+    // two refusals, because it changes the fact a frame asks before it builds and ends by joining the thread an answer
+    // runs on. THE ANSWER LEAVES AS A VALUE, ALWAYS (`G4`, review 19 Z3): the pump's refusal used to be reported only
+    // as a diagnostic, so a host had to poll frameThreading() and correlate a string to learn that nothing moved.
+    const detail::FramePump::Build::Refusal refusal = pump_->setThreaded(mode == FrameThreading::EngineThread);
+    if (refusal == detail::FramePump::Build::Refusal::None) {
+        frame_thread_change_episode_.rearm();
+        return FrameThreadingOutcome{ FrameThreadingOutcome::Status::Applied };
+    }
+    // SAID ONCE PER EPISODE, WITH THE CAUSE: "asked from inside the frame that is running" and "asked while another
+    // host thread is building one" are two different mistakes with two different repairs. The episode governs the
+    // REPORT; the value below answers every call, because a caller that made the mistake twice still needs it once.
+    const FrameThreadingOutcome::Status status = refusal == detail::FramePump::Build::Refusal::Reentrant
+                                                     ? FrameThreadingOutcome::Status::RefusedFromFrame
+                                                     : FrameThreadingOutcome::Status::RefusedInFlight;
+    if (frame_thread_change_episode_.shouldReport()) {
+        if (refusal == detail::FramePump::Build::Refusal::Reentrant) {
+            reportEngineProblem(detail::engineProblem(u8"engine.threading.refused_from_frame",
+                                                      DiagnosticCategory::PassProtocolViolation,
+                                                      u8"setFrameThreading() was called from this engine's own frame thread; the mode a "
+                                                      u8"frame is running under cannot be changed from inside it - ask between frames"));
+        }
+        else {
+            reportEngineProblem(detail::engineProblem(u8"engine.threading.refused_in_flight",
+                                                      DiagnosticCategory::PassProtocolViolation,
+                                                      u8"setFrameThreading() was called from another host thread while a frame was being "
+                                                      u8"built; switching the mode ends by joining the frame thread, so it is an entry that "
+                                                      u8"belongs between frames - the frame in flight was left alone"));
+        }
+    }
+    return FrameThreadingOutcome{ status };
+}
+
+FrameThreading RenderEngine::frameThreading() const noexcept
+{
+    return pump_->threaded() ? FrameThreading::EngineThread : FrameThreading::Inline;
+}
+
+std::uint64_t RenderEngine::frameNumber() const noexcept
+{
+    return pump_->lastNumber();
+}
+
+void RenderEngine::advanceFrameClock() noexcept
+{
+    // ONE READING PER FRAME, KEPT HERE (see frameContext): the interval between two frames is what "how fast is this
+    // loop running" means, and measuring it once is what stops two overlays from windowing the same frame
+    // differently. A frame that never ran (NotReady) takes no reading, so a stalled engine does not report a
+    // spurious interval on its first frame afterwards.
+    const auto now = std::chrono::steady_clock::now();
+    if (frame_tick_taken_) {
+        frame_context_.elapsed_seconds = std::chrono::duration<double>(now - last_frame_tick_).count();
+    }
+    last_frame_tick_ = now;
+    frame_tick_taken_ = true;
+}
+
+FrameContext RenderEngine::frameContext() const noexcept
+{
+    // THE THREE FACTS ARE READ LIVE AND THE TIME IS THE HEAD OF THE LAST FRAME: the size is the one the passes are
+    // laid out on right now rather than the one the previous frame used, and the frame id names the frame a frame()
+    // call would build next. Two calls are therefore NOT promised the same answer across a frame or a resize - the
+    // guarantee is that a host takes ONE value per frame and hands it to the whole update (review 19 Z4).
+    FrameContext context = frame_context_;
+    context.frame_number = frameNumber() + 1;
+    context.area_width   = areaWidth();
+    context.area_height  = areaHeight();
+    context.pixel_ratio  = surface_ != nullptr ? surface_->pixelRatio() : 1.0;
+    return context;
+}
+
+bool RenderEngine::waitForFrame(std::uint64_t number, std::chrono::milliseconds timeout)
+{
+    return pump_->wait(number, timeout);
+}
+
+bool RenderEngine::waitForFrame(std::chrono::milliseconds timeout)
+{
+    return waitForFrame(frameNumber(), timeout);
+}
+
+std::optional<CameraSnapshot> RenderEngine::presentedCamera() const
+{
+    const FrameResult answer = pump_->result();
+    return answer.query.view.camera.present ? std::optional<CameraSnapshot>(answer.query.view.camera) : std::nullopt;
+}
+
+FrameResult RenderEngine::frameResult() const
+{
+    return pump_->result();
+}
+
+RenderEngine::PresentRecord RenderEngine::presentRecord() const noexcept
+{
+    const std::uint64_t packed = pump_->packedPresent();
+    PresentRecord       record;
+    record.frame   = packed >> 8U;
+    record.outcome = static_cast<PresentOutcome>(packed & 0xFFU);
+    return record;
+}
+
+void RenderEngine::compileFrame(detail::EngineFrame& frame)
+{
+    // The compile belongs to the session shape (see detail::SessionShape): the engine lends the device for the
+    // transients a declaration may release, and the shape owns the declarations-to-frame translation.
+    shape_->compile(frame, device_.get());
+}
+
+void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
+{
+    // Everything below describes into THIS slot (see detail::SessionShape::compile): the frame is passed explicitly,
+    // and the engine half takes its own as an argument - so neither half reaches for the other's slot.
+    // THE FRAME'S SIZE AND TARGET ARE TAKEN ONCE, when the frame starts: the passes below lay themselves out on these
+    // numbers, and the engine half applies THAT size to THAT target - so an announcement arriving while the frame is
+    // being answered belongs to the next frame instead of tearing this one in half (design 2.12).
+    frame.width         = surface_->width();
+    frame.height        = surface_->height();
+    frame.target        = surface_->frameTarget();
+    frame.pixel_ratio   = surface_->area() != nullptr ? surface_->area()->pixelRatio() : 1.0;
+    frame.content_frame = content_frame_;
+    // THE CAMERA THE USER WILL BE LOOKING AT, taken now as the same value `describe` puts in the frame's draws: the pass
+    // that presents this engine's area is the picture, so its camera is the one a pointer query must aim with once this
+    // frame is answered (design N17). Nothing presents the area (an offline bake, a device with no window) => empty,
+    // and a query keeps aiming with the live camera.
+    frame.presented_view = View{};
+    if (rptr<RenderArea> area = surface_->area(); area != nullptr) {
+        if (sptr<RenderPass> presenting = area->presentingPass();
+            presenting != nullptr && presenting->camera() != nullptr) {
+            // The SAME VIEW the pass describes: its camera as a value, the device-pixel rectangle it lands in, and
+            // the layers it draws. A query that aims with this value asks about the picture the user is looking at.
+            frame.presented_view.camera     = CameraSnapshot::of(*presenting->camera());
+            frame.presented_view.layer_mask = presenting->layerMask();
+            Viewport viewport               = presenting->viewport().value_or(Viewport{});
+            if (!viewport.isValid()) {
+                if (rptr<RenderTarget> target = presenting->renderTarget(); target != nullptr) {
+                    viewport = Viewport{ 0, 0, target->width(), target->height() };
+                }
+                else {
+                    viewport = presenting->drawSize();
+                }
+            }
+            frame.presented_view.viewport = viewport;
+        }
+    }
+    // THE PUBLICATION THE PICTURE IS DRAWN FROM, taken the same way and at the same moment as the camera: the presenting
+    // pass' content, as this frame resolves it (a bound publication wins over the scene's latest, see bindSnapshot), or
+    // empty when that pass draws no content at all.
+    frame.presented_snapshot = SceneSnapshotRef{};
+    if (rptr<RenderArea> area = surface_->area(); area != nullptr) {
+        if (sptr<RenderPass> presenting = area->presentingPass()) {
+            if (rptr<Scene> scene = presenting->content()) {
+                frame.presented_snapshot = publications_->publicationFor(*scene);
+            }
+        }
+    }
+    // The diagnostics THIS frame produces are the delta of the engine's one counter (see FrameResult): taken before the
+    // compile, because everything the frame reports - wiring problems here, the device's during the engine half - lands
+    // between these two reads.
+    frame.diagnostics_before = diagnosticCount();
+
+    // Announce the content frame BEFORE the passes run: every scene this frame
+    // renders may then memoise the command list it collects (see
+    // Scene::setContentFrame), so the multi-pass pipelines that draw one scene
+    // through one camera several times per frame (G-buffer + lighting + ...)
+    // walk the tree once instead of once per pass. The token is idempotent, so
+    // a scene shared by several slots is announced any number of times.
+    ++content_frame_;
+    frame.content_frame = content_frame_;
+    for (const detail::SessionShape::Slot& slot : shape_->slots()) {
+        if (slot.pass == nullptr) {
             continue;
         }
-        raw_ptr<Scene> content = slot.content.get();
-        backend_->setPassOrder(slot.order);
-        resolvePassInputs(pass);
-        drawScenePass(pass, content);
-        publishPassOutput(pass);
-    }
-
-    backend_->endFrame();
-    backend_->swapBuffers();
-}
-
-const FrameContext& RenderEngine::frameContext() const
-{
-    return frame_ctx_;
-}
-
-bool RenderEngine::hasWindowPass(raw_ptr<Camera> camera) const
-{
-    for (const auto& slot : slots_) {
-        RenderPass* pass = slot.pass.get();
-        if (pass != nullptr && pass->enabled() && pass->camera() == camera
-            && pass->renderTarget() == nullptr) {
-            return true;
+        if (rptr<Scene> scene = slot.pass->content()) {
+            scene->setContentFrame(content_frame_);
         }
     }
-    return false;
+
+    // A frame starts by COMPILING its declarations: which pass runs when, what its declared inputs resolve
+    // to, which transient target it draws into, and what is wrong with the set (see detail::SessionShape). Nothing
+    // tells the engine that a declaration moved - reading the declarations IS the compile, so a re-wired
+    // pass lands in THIS frame and there is no revision to keep in step, no gate to forget, and no second
+    // table (the old wiring registry) that had to be rebuilt per frame to answer the same questions.
+    compileFrame(frame);
+
+    // A backend whose capabilities say "no off-screen targets" IGNORES a non-null target, so a pass staged
+    // through one is recorded where the pipeline never put it — a WRONG PICTURE rather than a slow one,
+    // and silent unless the engine asks (see RenderDevice::capabilities). Asked here, once per
+    // frame, and reported as an EPISODE: the pass is still run (its content is the host's to place), but
+    // the host is told that the pipeline it built cannot mean what it says.
+    if (rptr<const RenderPass> unsupported = passNeedingAnUnsupportedTarget(); unsupported != nullptr) {
+        if (unsupported_target_reported_.shouldReport()) {
+            reportEngineProblem(detail::engineProblem(u8"engine.target.unsupported_offscreen",
+                                                      vn::graphics::DiagnosticCategory::TargetBuildFailed,
+                                                      String(u8"the backend reports no off-screen render target support, so pass '") +
+                                                          detail::reportedPassName(unsupported) +
+                                                          String(u8"' (and any other pass rendering into a target) is not drawn where "
+                                                                 u8"the pipeline expects it: the backend ignores the target and draws "
+                                                                 u8"into the window")));
+        }
+    }
+    else {
+        // The pipeline stopped asking for what the backend cannot do, so a later ask is a new problem.
+        unsupported_target_reported_.rearm();
+    }
+
+    // The half ends with a COMPLETE VALUE: the compile above ends by assembling what every pass described (see
+    // buildFrameValue, called from compileFrame), and the size and target were taken when the frame started. What
+    // runs from here on is runEngineHalf - the half that touches the mirrors and the device.
 }
 
-void RenderEngine::addPass(intrusive_ptr<RenderPass> pass, int order)
+void RenderEngine::runEngineHalf(detail::EngineFrame& frame)
 {
-    addPass(std::move(pass), nullptr, order);
+    // THE FRAME'S ENGINE HALF, IN ORDER: the extent the frame was laid out on goes to the window half, then the
+    // described draws are answered, then the whole frame is executed (acquire, record, submit, present).
+    //
+    // THE WINDOW HALF OF THE SIZE FOLLOWS THE FRAME (design 2.12): the size is the FRAME's (taken when it started, see
+    // buildContentHalf), so a host resizing while this frame is answered costs the NEXT frame its resize and leaves
+    // this one whole (see detail::SurfaceLedger::applyFrameSize).
+    surface_->applyFrameSize(frame.target, frame.width, frame.height);
+
+    expandFrameValue(frame);
+
+    // The WHOLE FRAME happens inside this ONE call (see RenderFrameExecutor::executeFrame): the device acquires the
+    // presentable image, the record submits, and the frame's tail presents it through the target it names. The engine
+    // does not present afterwards - presenting twice would be presenting somebody else's frame (or nothing at all).
+    frame.outcome = session_->executeFrame(frame.description, frame.target);
+
+    // A LOST PICTURE IS THE SURFACE ASKING TO BE REBUILT, and the size is how that request is made: a swapchain is
+    // rebuilt by re-announcing the extent it hangs off (PresentTarget::resize -> the session follows the surface and
+    // builds a new one, counted as a device wait). So the engine FORGETS what it told the target, and the next frame
+    // hands it the same numbers again - one repair, on the side that owns the swapchain's size. If that repair does
+    // not take (the window itself is gone), the next frame answers Lost again, and the HOST's move is the attach
+    // (a new handle, a new target) - never both at once, and never a repair loop inside the frame.
+    //
+    // AN OUT-OF-DATE CHAIN IS THE SAME REPAIR FOR A DIFFERENT REASON: the surface moved under a frame that had already
+    // acquired its image, so the chain no longer matches it and the backend has already asked for a replacement (see
+    // WindowTarget::present). The size is forgotten for the same reason as above - the announcement is what a rebuild
+    // hangs off - and nothing is lost: the next frame draws the same content into the new chain. There is NO retry
+    // here on purpose. A retry after the present would mean recording and submitting the frame a second time, which is
+    // a new frame by every number this engine reports (frame count, per-pass cost, the books the driver closes), to win
+    // one display tick; the host's frame drive is already the retry, and it costs 16 ms.
+    if (frame.outcome == PresentOutcome::Lost || frame.outcome == PresentOutcome::Outdated) {
+        surface_->forgetFrameSize();
+    }
+
+    // The frame is answered: what a host's waitForFrame is actually waiting for (see design 2.12 - the completion is a
+    // fact of the frame, not a callback into anybody's thread). Its per-pass cost travels WITH that answer (see
+    // publishFrameAnswer): the number was measured on this frame's own value, so the engine half still never writes the
+    // engine's tables - inline and threaded publish at the same moment, and the two halves share no mutable state.
+    publishFrameAnswer(frame);
 }
 
-void RenderEngine::addPass(intrusive_ptr<RenderPass> pass, intrusive_ptr<Scene> content, int order)
+void RenderEngine::answerEngineHalf(detail::EngineFrame& frame)
 {
-    if (pass == nullptr) {
+    // A FRAME IS ALWAYS ANSWERED (design 2.12). An engine half that throws used to leave the frame unanswered - inline
+    // the exception reached the host, and on a frame thread it left the thread function, which is `std::terminate`.
+    // Neither is an answer, so a throw becomes one here: the same completion a host's waitForFrame blocks on, plus a
+    // coded report saying the frame was not drawn.
+    try {
+        runEngineHalf(frame);
+    }
+    catch (const std::exception& error) {
+        reportEngineHalfFailure(frame, error.what());
+    }
+    catch (...) {
+        reportEngineHalfFailure(frame, "an exception that is not a std::exception");
+    }
+}
+
+void RenderEngine::reportEngineHalfFailure(detail::EngineFrame& frame, const char* what)
+{
+    // ONE REPORT, THEN A DEFINITE OUTCOME. Severity is Error: unlike the wiring problems this route usually carries,
+    // this frame drew nothing at all - and a host that only counted warnings would never learn why its picture stopped.
+    RenderDiagnostic diagnostic =
+        detail::engineProblem(u8"engine.frame.failed",
+                              DiagnosticCategory::SubmissionFailed,
+                              String(u8"the frame's engine half threw, so the frame was not drawn: ") + String::fromUtf8(what),
+                              String(u8"frame ") + String::fromUtf8(std::to_string(frame.number).c_str()));
+    diagnostic.severity = DiagnosticSeverity::Error;
+    // THE REPORT CANNOT COST THE FRAME ITS ANSWER: `Diagnostics::report` counts first and never propagates a sink's
+    // exception (see its comment), so the publication below runs even when the host's callback throws. That is the
+    // "a frame is always answered" guarantee of `answerEngineHalf`, and it holds for every report site, not this one.
+    diagnostics_.report(diagnostic);
+
+    frame.outcome = PresentOutcome::Failed;
+    publishFrameAnswer(frame);
+}
+
+void RenderEngine::publishFrameAnswer(detail::EngineFrame& frame)
+{
+    // ONE VERB FOR EVERYTHING AN ANSWERED FRAME OWES A HOST (see detail::FramePump::publishAnswer): what became of the
+    // picture (the packed word presentRecord reads), what the frame consisted of, what each of its passes cost, and the
+    // completion waitForFrame blocks on - published in one call, in that order, so a host that polls without waiting
+    // cannot read one frame's picture beside the previous frame's numbers. ONE function for an answered frame and a
+    // failed one: a host reading the answer must not have to know which of the two produced it.
+    FrameResult result;
+    result.frame          = frame.number;
+    result.present        = frame.outcome;
+    result.query.snapshot = frame.presented_snapshot;
+    result.query.view     = frame.presented_view;
+    for (const FrameDescription::Pass& pass : frame.description.passes) {
+        ++result.passes; // every pass the compiled value CARRIED (a clear-only or idle pass is still one)
+        if (!pass.draw.has_value()) {
+            continue;
+        }
+        for (const DrawPacket& draw : pass.draw->packets) {
+            if (!packetDraws(draw)) {
+                continue; // a packet with no view / no program / no commands issues nothing
+            }
+            ++result.draw_packets;
+            result.draws += drawItemsOf(draw);
+        }
+    }
+    const std::size_t reported = diagnosticCount();
+    result.diagnostics = reported >= frame.diagnostics_before ? static_cast<std::uint64_t>(reported - frame.diagnostics_before) : 0U;
+    // ...AND WHAT THE FRAME COST, IN THE SAME BREATH: the numbers live on this frame's own value (detail::PassCost), so
+    // they reach a host with the answer that names the frame they belong to, and the two halves never write one shared
+    // cell at two different times.
+    pump_->publishAnswer(frame.number, frame.outcome, std::move(result), frame.pass_costs);
+}
+
+std::uint64_t RenderEngine::contentCollectCount() const noexcept
+{
+    return publications_->memoStores();
+}
+
+std::uint64_t RenderEngine::contentCollectReuseCount() const noexcept
+{
+    return publications_->memoHits();
+}
+
+int RenderEngine::areaWidth() const noexcept
+{
+    return surface_->width();
+}
+
+int RenderEngine::areaHeight() const noexcept
+{
+    return surface_->height();
+}
+
+std::optional<int> RenderEngine::passOrder(const sptr<RenderPass>& pass) const
+{
+    return shape_->passOrder(pass);
+}
+
+FrameTable RenderEngine::frameTable() const
+{
+    // THE ROWS ARE THE DECLARATIONS AS THEY STAND; THE NUMBERS ARE THE LAST ANSWERED FRAME'S (see
+    // FramePump::publishAnswer): a host that read this right after `waitForFrame(N)` sees N's whole cost, and a frame
+    // that has not been answered yet leaves them alone rather than publishing half of itself into the table.
+    return shape_->frameTable(pump_->answeredPassCosts());
+}
+
+const FrameDescription& RenderEngine::frameDescription() const noexcept
+{
+    // What the last compile produced. Before the first frame it is empty: nothing has been decided yet, and an
+    // invented value would be a second answer to "what does this frame do".
+    return pump_->currentFrame().description;
+}
+
+std::optional<std::unique_lock<std::mutex>> RenderEngine::beginShapeChange(const char* verb)
+{
+    // THE DECISION AND THE CHANGE ARE ONE CRITICAL SECTION (see FramePump::phaseGate): a frame start flips the phase
+    // under the same gate, so "nothing is recording, so the shape may change" cannot be overtaken by "a compile began
+    // between the check and the change". The old predicate asked the RUNNER, which is blind to the content half - and
+    // inline to the whole frame - so the change landed inside the compile it was meant to be refused by (C20).
+    std::unique_lock<std::mutex> gate = pump_->phaseGate();
+    if (!pump_->recording()) {
+        // Nothing is building or answering: the change is applied and the episode re-arms, so a later, separate mistake
+        // still speaks once.
+        session_change_episode_.rearm();
+        return std::optional<std::unique_lock<std::mutex>>(std::move(gate));
+    }
+    // THE GATE IS RELEASED BEFORE THE REPORT: a sink is host code and may ask for a shape change itself, and a report
+    // made while holding the gate would make that a self-deadlock instead of the refusal it deserves.
+    gate.unlock();
+    if (session_change_episode_.shouldReport()) {
+        reportEngineProblem(detail::engineProblem(u8"engine.pass.changed_during_frame",
+                                                  DiagnosticCategory::PassProtocolViolation,
+                                                  String(u8"a session's passes cannot change while a frame is being built or answered: ") +
+                                                      String::fromUtf8(verb) +
+                                                      String(u8" was refused (wait for the frame with RenderEngine::waitForFrame, or change "
+                                                             "passes between frames)")));
+    }
+    return std::nullopt;
+}
+
+void RenderEngine::removePassesOwnedBy(const void* owner, const sptr<RenderEngine>& self)
+{
+    const auto keep                   = self;
+    // A TAKE-BACK IS THE ONE SHAPE CHANGE ITS CALLER CANNOT RETRY (review 19 Z22): a destructor asks for it
+    // (`~PassChain`, `~SceneView`) and there is no later call. So it is never REFUSED - between frames it is applied
+    // now, and inside one it is DEFERRED to the next frame head (see SessionShape::deferTakeBack). The gate's
+    // refusal used to mean "dropped", which left the rows in the frame with a dead owner and skipped the backend
+    // release `removePass` performs.
+    //
+    // THE DECISION AND THE TICKET ARE ONE CRITICAL SECTION: the ask records the registration count under the gate a
+    // registration takes, so the drain later removes the rows this owner had NOW and never a row a new object at the
+    // same address registers in between.
+    std::unique_lock<std::mutex> gate = pump_->phaseGate();
+    if (!pump_->recording()) {
+        // The gate stays held across the change, as it does for a plan (see beginShapeChange): the table a frame
+        // would walk must not start being walked between the decision and the walk.
+        shape_->removePassesOwnedBy(owner, device_.get());
         return;
     }
-    // Registering the same pass instance twice is ignored: it would otherwise
-    // run twice per frame. To rebind content use bindPassContent(); to change
-    // the order remove the pass and re-add it.
-    for (const auto& existing : slots_) {
-        if (existing.pass.get() == pass.get()) {
-            return;
-        }
-    }
-    // Keep the slots ascending by order; equal orders preserve insertion
-    // order (stable), so ties are resolved by the addPass() call sequence.
-    const auto it = std::find_if(slots_.begin(), slots_.end(),
-                                 [order](const Slot& slot) { return slot.order > order; });
-    slots_.insert(it, Slot{ std::move(pass), std::move(content), order });
+    // NO REPORT: `engine.pass.changed_during_frame` tells a caller to wait or to change between frames, and a
+    // destructor can do neither - the accepted-and-deferred answer is the whole answer (graphics-threading.md 2.19).
+    shape_->deferTakeBack(owner);
 }
 
-void RenderEngine::removePass(raw_ptr<RenderPass> pass)
+PlanResult RenderEngine::applyPlan(const Plan& plan, const sptr<RenderEngine>& self)
 {
-    const auto old_size = slots_.size();
-    // Capture the removed pass's order — the content-slot key of the window
-    // content it drew through — before the slot is dropped.
-    int order = 0;
-    for (const auto& slot : slots_) {
-        if (slot.pass.get() == pass) {
-            order = slot.order;
-            break;
-        }
-    }
-    slots_.erase(std::remove_if(slots_.begin(), slots_.end(),
-                                [pass](const Slot& slot) { return slot.pass.get() == pass; }),
-                 slots_.end());
-
-    // A pass is registered at most once, so any removal drops its only user:
-    // release the backend window content slot it kept keyed by (pass camera,
-    // pass order) and any off-screen target the pass owns.
-    if (backend_ != nullptr && pass != nullptr && slots_.size() != old_size) {
-        if (raw_ptr<Camera> camera = pass->camera(); camera != nullptr) {
-            backend_->releaseWindowLayer(camera, order);
-        }
-        if (raw_ptr<RenderTarget> target = pass->renderTarget(); target != nullptr) {
-            backend_->releaseRenderTarget(target);
-        }
-    }
+    const auto keep = self;
+    return applyPlan(plan, nullptr, PlanScope::Merge, self);
 }
 
-void RenderEngine::clearPasses()
+PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScope scope, const sptr<RenderEngine>& self)
 {
-    // Snapshot every registered (pass, order) pair — the order is the
-    // content-slot key of the window content each pass drew — drop all slots,
-    // then release the backend resources each removed pass owned.
-    std::vector<std::pair<raw_ptr<RenderPass>, int>> removed;
-    removed.reserve(slots_.size());
-    for (const auto& slot : slots_) {
-        if (slot.pass != nullptr) {
-            removed.emplace_back(slot.pass.get(), slot.order);
-        }
+    const auto keep                                     = self;
+    // THE SHAPE IS A VALUE, so applying it is one call - but the table it replaces is what a frame may be walking, so
+    // the one rule every shape change obeys still holds here (see beginShapeChange). A busy engine is a REFUSAL, not a
+    // problem with the shape: the plan was not even examined, and the same call works between frames.
+    std::optional<std::unique_lock<std::mutex>> allowed = beginShapeChange("applyPlan");
+    if (!allowed.has_value()) {
+        PlanResult refused;
+        refused.outcome = PlanResult::Outcome::Refused;
+        refused.refusal = PlanRefusal::Busy;
+        return refused;
     }
+    return shape_->applyPlan(plan, owner, scope, device_.get());
+}
 
-    slots_.clear();
+bool RenderEngine::releaseContent(rptr<const Object> content)
+{
+    rptr<RenderBackend> target = device();
+    return target != nullptr && target->releaseContent(content);
+}
 
-    if (backend_ != nullptr) {
-        for (const auto& entry : removed) {
-            RenderPass* pass = entry.first;
-            if (raw_ptr<Camera> camera = (pass != nullptr) ? pass->camera() : nullptr; camera != nullptr) {
-                backend_->releaseWindowLayer(camera, entry.second);
-            }
-            if (raw_ptr<RenderTarget> target = (pass != nullptr) ? pass->renderTarget() : nullptr; target != nullptr) {
-                backend_->releaseRenderTarget(target);
-            }
-        }
-    }
+bool RenderEngine::releaseContent(const Material& material)
+{
+    rptr<RenderBackend> target = device();
+    return target != nullptr && target->releaseContent(material);
+}
+
+bool RenderEngine::releaseContent(const MaterialInstance& instance)
+{
+    rptr<RenderBackend> target = device();
+    return target != nullptr && target->releaseContent(instance);
+}
+
+bool RenderEngine::releaseContent(const vn::Buffer<float>& buffer)
+{
+    rptr<RenderBackend> target = device();
+    return target != nullptr && target->releaseContent(buffer);
+}
+
+bool RenderEngine::releaseContent(const vn::Buffer<std::uint32_t>& buffer)
+{
+    rptr<RenderBackend> target = device();
+    return target != nullptr && target->releaseContent(buffer);
 }
 
 std::size_t RenderEngine::passCount() const
 {
-    return slots_.size();
+    return shape_->passCount();
 }
 
-void RenderEngine::bindPassContent(raw_ptr<RenderPass> pass, intrusive_ptr<Scene> content)
+ContentBindOutcome RenderEngine::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, const sptr<RenderEngine>& self)
 {
-    for (auto& slot : slots_) {
-        if (slot.pass.get() == pass) {
-            slot.content = std::move(content);
-            return;
+    const auto keep                                     = self;
+    // A CONTENT BIND IS A SHAPE CHANGE (see beginShapeChange): it rewrites the pass' declaration - "the same one
+    // storage a plan writes and the compile reads" - so it takes the same gate and answers the same refusal. It used
+    // to be the one door that skipped the gate, which is a race against the compile rather than a value the host can
+    // act on (review 19 Z2).
+    std::optional<std::unique_lock<std::mutex>> allowed = beginShapeChange("bindPassContent");
+    if (!allowed.has_value()) {
+        ContentBindOutcome refused;
+        refused.status = ContentBindOutcome::Status::Refused;
+        return refused;
+    }
+    ContentBindOutcome outcome; // NotRegistered until the table says otherwise
+    if (shape_->bindPassContent(pass, std::move(content))) {
+        outcome.status = ContentBindOutcome::Status::Bound;
+    }
+    return outcome;
+}
+
+rptr<Scene> RenderEngine::contentOf(const sptr<RenderPass>& pass) const
+{
+    return shape_->contentOf(pass);
+}
+
+sptr<RenderPass> RenderEngine::pass(const String& name) const
+{
+    return shape_->pass(name);
+}
+
+sptr<RenderPass> RenderEngine::passFor(const String& name, const void* owner) const
+{
+    return shape_->passFor(name, owner);
+}
+
+Plan RenderEngine::plan() const
+{
+    return shape_->plan();
+}
+
+Plan RenderEngine::planFor(const void* owner) const
+{
+    return shape_->planFor(owner);
+}
+
+std::size_t RenderEngine::transientTargetCount() const noexcept
+{
+    return resources_->transientCount();
+}
+
+rptr<RenderTarget> RenderEngine::transientTarget(const String& identity) const
+{
+    return resources_->transient(identity);
+}
+
+void RenderEngine::expandFrameValue(detail::EngineFrame& frame)
+{
+    // A FRAME IS OPEN: the token every per-view memo is keyed by (a list outlives one frame, but nothing is memoised
+    // outside one - see DrawListMemo). Opened HERE and not where the frame was built, because it writes the publications'
+    // memos - the very state this half reads - and because the token travels on the frame (see detail::EngineFrame):
+    // a frame answered late opens its OWN number, never the one the content has moved on to.
+    publications_->beginFrame(frame.content_frame);
+
+    // THE ENGINE HALF'S EXPANSION: every draw of the described frame is answered here, one expansion per pass, in
+    // run order (see design 2.12 - the two halves are the seam a thread crosses, so they are two functions and not one
+    // loop). Nothing in this function reads content: every scene draw was bound to its content's publication by the
+    // content half (see detail::bindSceneDraws) and `expandPass` asks that publication, which is exactly what makes it
+    // safe to run away from the content's thread.
+    //
+    // record_micros keeps meaning "describe + collect": the content half measured its part per pass while it described
+    // the frame, and the expansion adds its own share to the SAME frame value here - one clock read per pass, not per
+    // draw. Nothing is written into the plan: the number travels with the frame's answer (see publishFrameAnswer).
+    std::size_t entry = 0;
+    for (const std::uint32_t index : frame.engine_order) {
+        FrameDescription::Pass& described = frame.description.passes[entry++];
+        const auto              started   = std::chrono::steady_clock::now();
+        if (described.draw.has_value()) {
+            detail::expandPass(*described.draw);
+        }
+        const std::uint64_t micros =
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count());
+        if (index < frame.pass_costs.size()) {
+            frame.pass_costs[index].micros += micros;
         }
     }
 }
 
-raw_ptr<Scene> RenderEngine::contentOf(raw_ptr<RenderPass> pass) const
+void RenderEngine::publish(const String& name, sptr<RenderTarget> target, const sptr<RenderEngine>& self)
 {
-    for (const auto& slot : slots_) {
-        if (slot.pass.get() == pass) {
-            return slot.content.get();
-        }
-    }
-    return nullptr;
-}
-
-void RenderEngine::drawScenePass(raw_ptr<RenderPass> pass, raw_ptr<Scene> content)
-{
-    // The pass decides what a null content means: the base RenderPass draws
-    // nothing (execute returns when the scene is null), while content-agnostic
-    // passes such as ScreenPass still execute against their resolved inputs.
-    if (pass != nullptr) {
-        pass->execute(content, backend_.get());
+    const auto   keep    = self;
+    const String problem = resources_->publish(name, std::move(target));
+    if (!problem.empty()) {
+        reportEngineProblem(detail::engineProblem(u8"engine.target.publish_refused", vn::graphics::DiagnosticCategory::ContentSkipped, problem));
     }
 }
 
-void RenderEngine::resolvePassInputs(raw_ptr<RenderPass> pass)
+rptr<RenderTarget> RenderEngine::resolve(const String& name) const
 {
-    if (pass == nullptr) {
-        return;
-    }
-    const auto& names = pass->inputNames();
-    if (names.empty()) {
-        return;
-    }
-    std::vector<raw_ptr<RenderTarget>> resolved;
-    resolved.reserve(names.size());
-    for (const auto& name : names) {
-        resolved.push_back(resolve(name));
-    }
-    pass->resolveInputTextures(resolved);
-}
-
-void RenderEngine::publishPassOutput(raw_ptr<RenderPass> pass)
-{
-    if (pass == nullptr) {
-        return;
-    }
-    const String&    name   = pass->outputName();
-    raw_ptr<RenderTarget> target = pass->renderTarget();
-    if (name.empty() || target == nullptr) {
-        return;
-    }
-    publish(name, intrusive_ptr<RenderTarget>(target));
-}
-
-void RenderEngine::publish(const String& name, intrusive_ptr<RenderTarget> target)
-{
-    if (name.empty() || target == nullptr) {
-        return;
-    }
-    outputs_[name] = std::move(target);
-}
-
-raw_ptr<RenderTarget> RenderEngine::resolve(const String& name) const
-{
-    const auto it = outputs_.find(name);
-    return (it != outputs_.end()) ? it->second.get() : nullptr;
+    // The last compiled frame's answer: a pass publication (that pass ran, so its content is this frame's),
+    // else a standing host binding.
+    return resources_->resolve(name);
 }
 
 void RenderEngine::unpublish(const String& name)
 {
-    outputs_.erase(name);
+    // A pass' publication lives only inside the frame that compiled it (see compileFrame), so the only binding
+    // there is to withdraw is the host's: the next compile stops answering the name on its own.
+    resources_->unpublish(name);
 }
 
-void RenderEngine::setShaderPreset(ShaderPreset preset)
+void RenderEngine::setDefaultContentProgram(sptr<const ShaderProgram> program, const sptr<RenderEngine>& self)
 {
-    shader_preset_ = preset;
-}
-
-ShaderPreset RenderEngine::shaderPreset() const
-{
-    return shader_preset_;
-}
-
-void RenderEngine::resize(int width, int height)
-{
-    if (width <= 0 || height <= 0) {
-        return;
+    const auto keep          = self;
+    default_content_program_ = std::move(program);
+    if (session_ != nullptr) {
+        // Forwarded straight away: the driver treats a call before initialize() as the session
+        // decision and one after it as a live switch (rebuild the window sets, drop the slots), so
+        // the engine's accessor and the picture cannot disagree.
+        session_->setDefaultContentProgram(default_content_program_);
     }
-    frame_ctx_.surface_width  = width;
-    frame_ctx_.surface_height = height;
-    if (initialized_ && backend_ != nullptr) {
-        backend_->resize(width, height);
-    }
-    // No layout fan-out here: target sizes, pass viewports and camera
-    // projections are maintained by their creators on the surface size
-    // (e.g. SceneView::addSurfaceLayout). The engine only rebuilds its own
-    // swapchain and records the surface size.
 }
 
-void RenderEngine::setWindowHandle(void* native_handle)
+sptr<const ShaderProgram> RenderEngine::defaultContentProgram() const
 {
-    native_handle_ = native_handle;
+    return default_content_program_;
 }
 
-V_GRAPHICS_NS_END
+void RenderEngine::announceAreaSize(rptr<const RenderArea> from, int width, int height)
+{
+    // The rules (only the engine's own area is heard, the number is recorded even before a device exists) live with
+    // the ledger that owns the size: this is the door the area knocks on (see RenderArea::resize).
+    surface_->announce(from, width, height);
+}
+
+bool RenderEngine::drivesArea(rptr<const RenderArea> area) const noexcept
+{
+    // The question RenderArea::present asks before it lets a declaration through (see RenderArea): one engine drives
+    // one area, and an area another engine drives would present nothing at all.
+    return area != nullptr && surface_->area() == area;
+}
+
+sptr<RenderArea> RenderEngine::createArea(const sptr<RenderEngine>& self)
+{
+    // ONE engine drives ONE area, and the ledger owns it (see detail::SurfaceLedger): the relation has an owner
+    // instead of a paragraph of documentation, so "the area must die first" and "a second area is refused" stop
+    // being conventions.
+    return surface_->createArea(self);
+}
+
+VN_GRAPHICS_NS_END

@@ -1,4 +1,4 @@
-#include <vine/Uuid.hpp>
+﻿#include <vine/Uuid.hpp>
 
 #include <cstdio>
 #include <string>
@@ -9,12 +9,14 @@
 extern "C" BOOLEAN NTAPI SystemFunction036(PVOID pbBuffer, ULONG dwLength);
 #endif // _WIN32
 
-V_CORE_NS_BEGIN
+VN_CORE_NS_BEGIN
 
 namespace
 {
 
-/// Fills 16 bytes with cryptographically random data.
+/**
+ * @brief Fills 16 bytes with cryptographically random data.
+ */
 bool fillRandom(std::array<std::uint8_t, 16>& out)
 {
 #if defined(_WIN32)
@@ -30,7 +32,9 @@ bool fillRandom(std::array<std::uint8_t, 16>& out)
 #endif
 }
 
-/// Converts one hex character to its value; returns false if invalid.
+/**
+ * @brief Converts one hex character to its value; returns false if invalid.
+ */
 bool hexValue(char8_t c, std::uint8_t& out)
 {
     if (c >= u8'0' && c <= u8'9') {
@@ -77,9 +81,9 @@ Uuid Uuid::parse(const String& text)
     }
 
     std::array<std::uint8_t, 16> bytes{};
-    const char8_t* p = text.data();
-    std::size_t byte_index = 0;
-    int nibble = 0;
+    const char8_t*               p          = text.data();
+    std::size_t                  byte_index = 0;
+    int                          nibble     = 0;
 
     for (std::size_t i = 0; i < 36; ++i) {
         const char8_t c = p[i];
@@ -98,8 +102,9 @@ Uuid Uuid::parse(const String& text)
         }
         if (nibble == 0) {
             bytes[byte_index] = static_cast<std::uint8_t>(v << 4);
-            nibble = 1;
-        } else {
+            nibble            = 1;
+        }
+        else {
             bytes[byte_index] |= v;
             ++byte_index;
             nibble = 0;
@@ -130,7 +135,7 @@ bool Uuid::isNull() const
 String Uuid::toString() const
 {
     static constexpr char hex[] = "0123456789abcdef";
-    std::string s;
+    std::string           s;
     s.reserve(36);
     for (std::size_t i = 0; i < 16; ++i) {
         if (i == 4 || i == 6 || i == 8 || i == 10) {
@@ -162,4 +167,4 @@ bool Uuid::operator<(const Uuid& other) const
     return false;
 }
 
-V_CORE_NS_END
+VN_CORE_NS_END

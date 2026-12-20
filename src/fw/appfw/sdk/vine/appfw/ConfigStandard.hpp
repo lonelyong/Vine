@@ -1,10 +1,12 @@
-#pragma once
+﻿#pragma once
 
 #include "appfw_global.hpp"
 
+#include <cstdint>
+
 #include <vine/String.hpp>
 
-V_APPFW_NS_BEGIN
+VN_APPFW_NS_BEGIN
 
 /**
  * @brief Standard configuration categories.
@@ -13,15 +15,15 @@ V_APPFW_NS_BEGIN
  * (machine-facing) name — which is also the first segment of the item keys
  * registered under it — and a localized display label.
  */
-enum class StandardCategory
+enum class StandardCategory : std::uint8_t
 {
-    General,    ///< 通用
-    Appearance, ///< 外观
-    Logging,    ///< 日志
-    Files,      ///< 文件
-    Editor,     ///< 编辑器
-    Rendering,  ///< 渲染
-    Plugins,    ///< 插件
+    General,
+    Appearance,
+    Logging,
+    Files,
+    Editor,
+    Rendering,
+    Plugins,
 };
 
 /**
@@ -30,16 +32,16 @@ enum class StandardCategory
  * Well-known groups inside standard categories. Like categories, each maps to
  * a canonical name (the second segment of an item key) and a display label.
  */
-enum class StandardGroup
+enum class StandardGroup : std::uint8_t
 {
-    Startup,  ///< 启动
-    Behavior, ///< 行为
-    Theme,    ///< 主题
-    Language, ///< 语言
-    Console,  ///< 控制台
-    File,     ///< 文件
-    Autosave, ///< 自动保存
-    Paths,    ///< 路径
+    Startup,
+    Behavior,
+    Theme,
+    Language,
+    Console,
+    File,
+    Autosave,
+    Paths,
 };
 
 /**
@@ -48,15 +50,23 @@ enum class StandardGroup
  * @param id Standard category.
  * @return The canonical name.
  */
-V_APPFW_API String standardCategoryName(StandardCategory id);
+VN_APPFW_API String standardCategoryName(StandardCategory id);
 
 /**
  * @brief Localized display label of a standard category.
  *
+ * @details
+ * - The label is UI text, not an identifier: it is looked up in the `appfw` catalog at call time and returned in the
+ *   language installed when the function runs. Use standardCategoryName() wherever a stable key is needed.
+ * - The Chinese source text is returned verbatim when no catalog is installed, so a non-GUI tool or a unit test that
+ *   never boots an Application sees the Chinese label rather than an empty string.
+ * - ConfigRegistry::standardCategory() writes this label into the node it creates, which is why a config tree must be
+ *   built after the language catalogs are installed (Application::initialize() does that before it registers anything).
+ *
  * @param id Standard category.
- * @return The display label.
+ * @return The display label in the installed UI language.
  */
-V_APPFW_API String standardCategoryLabel(StandardCategory id);
+VN_APPFW_API String standardCategoryLabel(StandardCategory id);
 
 /**
  * @brief Sort weight of a standard category.
@@ -64,7 +74,7 @@ V_APPFW_API String standardCategoryLabel(StandardCategory id);
  * @param id Standard category.
  * @return The sort weight (smaller comes first).
  */
-V_APPFW_API int standardCategoryOrder(StandardCategory id);
+VN_APPFW_API int standardCategoryOrder(StandardCategory id);
 
 /**
  * @brief Canonical name of a standard group.
@@ -72,14 +82,18 @@ V_APPFW_API int standardCategoryOrder(StandardCategory id);
  * @param id Standard group.
  * @return The canonical name.
  */
-V_APPFW_API String standardGroupName(StandardGroup id);
+VN_APPFW_API String standardGroupName(StandardGroup id);
 
 /**
  * @brief Localized display label of a standard group.
  *
+ * @details
+ * - Same rule as standardCategoryLabel(): UI text resolved in the `appfw` catalog at call time, Chinese source text
+ *   when no catalog is installed. standardGroupName() is the identity that never changes with the language.
+ *
  * @param id Standard group.
- * @return The display label.
+ * @return The display label in the installed UI language.
  */
-V_APPFW_API String standardGroupLabel(StandardGroup id);
+VN_APPFW_API String standardGroupLabel(StandardGroup id);
 
-V_APPFW_NS_END
+VN_APPFW_NS_END

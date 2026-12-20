@@ -1,28 +1,30 @@
-#include "ShowPluginsCommand.hpp"
+﻿#include "ShowPluginsCommand.hpp"
 
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/PluginManagerDialog.hpp>
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/PluginManager.hpp>
 
-V_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-V_OBJECT_META_IMPL(ShowPluginsCommand, Command)
+VN_OBJECT_META_IMPL(ShowPluginsCommand, vn::appfw::Command)
 
-vine::async::Task<CommandResult> ShowPluginsCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> ShowPluginsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     auto* pm  = app ? app->pluginManager() : nullptr;
     if (!pm) {
-        co_return CommandResult(CommandStatus::Failed, String(u8"应用未就绪"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "The application is not ready"));
     }
 
-    auto* dlg = new gui::PluginManagerDialog(pm);
-    dlg->setWindowTitle(u8"插件管理器");
+    auto* dlg = new vn::appfw::gui::PluginManagerDialog(pm);
+    dlg->setWindowTitle(vn::appfw::translate("app_shell", "Plugin manager"));
     dlg->resize(780, 500);
     dlg->exec();
     delete dlg;
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-V_APPFW_NS_END
+} // namespace vn::app_shell

@@ -1,6 +1,9 @@
-#include <vine/appfw/gui/ConfigWindow.hpp>
+﻿#include <vine/appfw/gui/ConfigWindow.hpp>
 
-#include <any>
+#include <limits>
+#include <optional>
+#include <type_traits>
+#include <variant>
 #include <vector>
 
 #include <QCheckBox>
@@ -9,32 +12,171 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
+#include <QMetaObject>
+#include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QVBoxLayout>
+#include <QValidator>
 
+#include <vine/appfw/Application.hpp>
 #include <vine/appfw/ConfigCategory.hpp>
 #include <vine/appfw/ConfigGroup.hpp>
+#include <vine/appfw/Translation.hpp>
 
-#include <vine/appfw/gui/UIElementData.hpp>
+#include "Convert.hpp"
+#include "GuiText.hpp"
+#include "WindowData.hpp"
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
 namespace
 {
 
-QString toQString(const String& s)
+// Fallback range of an editor whose item declares no range: it must never clamp
+// the value it is asked to show. Wide enough for any setting, and still far from
+// double extremes that QDoubleSpinBox cannot round sanely.
+constexpr double kUnboundedDouble = 1.0e15;
+
+class OptionalSpinBox : public QSpinBox {
+  public:
+    using QSpinBox::QSpinBox;
+
+    QLineEdit* input() const
+    {
+        return lineEdit();
+    }
+
+    std::optional<int> optionalValue() const
+    {
+        const QString text = lineEdit()->text();
+        if (text.isEmpty() || !lineEdit()->hasAcceptableInput())
+            return std::nullopt;
+        bool      ok    = false;
+        const int value = QLocale().toInt(text, &ok);
+        return ok ? std::optional<int>(value) : std::nullopt;
+    }
+
+  protected:
+    QValidator::State validate(QString& text, int& position) const override
+    {
+        if (text.isEmpty())
+            return QValidator::Acceptable;
+        return QSpinBox::validate(text, position);
+    }
+};
+
+class OptionalDoubleSpinBox : public QDoubleSpinBox {
+  public:
+    using QDoubleSpinBox::QDoubleSpinBox;
+
+    QLineEdit* input() const
+    {
+        return lineEdit();
+    }
+
+    std::optional<double> optionalValue() const
+    {
+        const QString text = lineEdit()->text();
+        if (text.isEmpty() || !lineEdit()->hasAcceptableInput())
+            return std::nullopt;
+        bool         ok    = false;
+        const double value = QLocale().toDouble(text, &ok);
+        return ok ? std::optional<double>(value) : std::nullopt;
+    }
+
+  protected:
+    QValidator::State validate(QString& text, int& position) const override
+    {
+        if (text.isEmpty())
+            return QValidator::Acceptable;
+        return QDoubleSpinBox::validate(text, position);
+    }
+};
+
+class OptionalNumericValueEditor : public QStackedWidget {
+  public:
+    OptionalNumericValueEditor(QAbstractSpinBox* value_editor, QLineEdit* input, bool required)
+      : value_editor_(value_editor)
+      , input_(input)
+      , unset_button_(new QPushButton(required ? translate("appfw", "Required, click to set") : translate("appfw", "(Not set)"), this))
+      , clear_button_(new QPushButton(QStringLiteral("×"), this))
+    {
+        setObjectName(QStringLiteral("optionalNumericValueEditor"));
+        unset_button_->setObjectName(QStringLiteral("configValueUnset"));
+        clear_button_->setObjectName(QStringLiteral("configValueClear"));
+        clear_button_->setToolTip(translate("appfw", "Clear setting"));
+        clear_button_->setVisible(!required);
+
+        auto* value_page   = new QWidget(this);
+        auto* value_layout = new QHBoxLayout(value_page);
+        value_layout->setContentsMargins(0, 0, 0, 0);
+        value_layout->addWidget(value_editor);
+        value_layout->addWidget(clear_button_);
+        addWidget(unset_button_);
+        addWidget(value_page);
+    }
+
+    QAbstractSpinBox* valueEditor() const
+    {
+        return value_editor_;
+    }
+
+    QPushButton* unsetButton() const
+    {
+        return unset_button_;
+    }
+
+    QPushButton* clearButton() const
+    {
+        return clear_button_;
+    }
+
+    void beginEditing()
+    {
+        const QSignalBlocker blocker(input_);
+        input_->clear();
+        setCurrentIndex(1);
+        input_->setFocus();
+    }
+
+    void setConfigured(bool configured)
+    {
+        setCurrentIndex(configured ? 1 : 0);
+    }
+
+  private:
+    QAbstractSpinBox* value_editor_;
+    QLineEdit*        input_;
+    QPushButton*      unset_button_;
+    QPushButton*      clear_button_;
+};
+
+/**
+ * @brief The visible hint on a row whose new value only takes effect after a restart; empty for every other row.
+ */
+QString restartMarker(const ConfigItem& item)
 {
-    auto u16 = s.toUtf16();
-    return QString::fromStdU16String(u16);
+    if (!item.isRestartRequired())
+        return QString();
+    return QStringLiteral(" (") + translate("appfw", "takes effect after restart") + QLatin1Char(')');
 }
 
-String fromQString(const QString& qs)
+/**
+ * @brief Shows or hides the restart notice. It asks the application, not this window: the fact belongs to the run, so two windows agree and a window opened
+ *   later still reports a change made earlier.
+ */
+void updateRestartNotice(QLabel* banner)
 {
-    return String::fromUtf16((const char16_t*)qs.utf16(), qs.size());
+    const Application* app = Application::current();
+    banner->setVisible(app != nullptr && !app->pendingRestartKeys().empty());
 }
 
 // Tab title: label > name > "General".
@@ -44,7 +186,7 @@ String categoryTitle(const ConfigCategory* cat)
         return cat->label();
     if (!cat->name().empty())
         return cat->name();
-    return String(u8"通用");
+    return vn::appfw::translate("appfw", "General");
 }
 
 // Group title: label > name.
@@ -63,57 +205,113 @@ QWidget* makeEditorWidget(ConfigManager* config, const ConfigItem& item)
     case ConfigItemType::String:
     {
         auto* e = new QLineEdit();
-        if (item.readOnly())
-            e->setReadOnly(true);
-        QObject::connect(e, &QLineEdit::textChanged, [config, key](const QString& t) { config->setString(key, fromQString(t)); });
+        e->setPlaceholderText(item.isRequired() ? translate("appfw", "Required") : translate("appfw", "(Not set)"));
+        QObject::connect(e, &QLineEdit::textChanged, [config, key, item](const QString& t) {
+            const String value = Convert::fromQString(t);
+            if (value.empty()) {
+                if (!item.isRequired())
+                    config->remove(key);
+                return;
+            }
+            if (item.isValidString(value))
+                config->setString(key, value);
+        });
         return e;
     }
     case ConfigItemType::Bool:
     {
         auto* e = new QCheckBox();
-        QObject::connect(e, &QCheckBox::toggled, [config, key](bool on) { config->setBool(key, on); });
+        e->setTristate(true);
+        e->setObjectName(QStringLiteral("configBoolEditor"));
+        QObject::connect(e, &QCheckBox::checkStateChanged, [config, key, item, e](Qt::CheckState state) {
+            if (state == Qt::PartiallyChecked) {
+                if (!item.isRequired()) {
+                    config->remove(key);
+                    e->setText(translate("appfw", "(Not set)"));
+                }
+                else if (config->contains(key)) {
+                    const QSignalBlocker blocker(e);
+                    e->setCheckState(config->getBool(key, false) ? Qt::Checked : Qt::Unchecked);
+                }
+                return;
+            }
+            e->setText(QString());
+            config->setBool(key, state == Qt::Checked);
+        });
         return e;
     }
     case ConfigItemType::Int:
     {
-        auto* e = new QSpinBox();
+        auto* e = new OptionalSpinBox();
         if (item.hasRange())
             e->setRange(item.minInt(), item.maxInt());
         else
-            e->setRange(0, 1000000);
+            e->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
         e->setSingleStep(item.step() >= 1.0 ? static_cast<int>(item.step()) : 1);
-        QObject::connect(e, QOverload<int>::of(&QSpinBox::valueChanged), [config, key](int v) { config->setInt(key, v); });
-        return e;
+        auto* editor = new OptionalNumericValueEditor(e, e->input(), item.isRequired());
+        QObject::connect(editor->unsetButton(), &QPushButton::clicked, [editor] { editor->beginEditing(); });
+        QObject::connect(editor->clearButton(), &QPushButton::clicked, [config, key, editor] {
+            config->remove(key);
+            editor->setConfigured(false);
+        });
+        QObject::connect(e, QOverload<int>::of(&QSpinBox::valueChanged), [config, key, item, e](int) {
+            const auto value = e->optionalValue();
+            if (value && item.isValidInt(*value))
+                config->setInt(key, *value);
+        });
+        QObject::connect(e->input(), &QLineEdit::textEdited, [config, key, item, e](const QString&) {
+            const auto value = e->optionalValue();
+            if (value && item.isValidInt(*value))
+                config->setInt(key, *value);
+        });
+        return editor;
     }
     case ConfigItemType::Double:
     {
-        auto* e = new QDoubleSpinBox();
+        auto* e = new OptionalDoubleSpinBox();
         if (item.hasRange())
             e->setRange(item.minDouble(), item.maxDouble());
         else
-            e->setRange(0.0, 1000000.0);
+            e->setRange(-kUnboundedDouble, kUnboundedDouble);
         e->setSingleStep(item.step());
         e->setDecimals(6);
-        QObject::connect(e, QOverload<double>::of(&QDoubleSpinBox::valueChanged), [config, key](double v) { config->setDouble(key, v); });
-        return e;
+        auto* editor = new OptionalNumericValueEditor(e, e->input(), item.isRequired());
+        QObject::connect(editor->unsetButton(), &QPushButton::clicked, [editor] { editor->beginEditing(); });
+        QObject::connect(editor->clearButton(), &QPushButton::clicked, [config, key, editor] {
+            config->remove(key);
+            editor->setConfigured(false);
+        });
+        QObject::connect(e, QOverload<double>::of(&QDoubleSpinBox::valueChanged), [config, key, item, e](double) {
+            const auto value = e->optionalValue();
+            if (value && item.isValidDouble(*value))
+                config->setDouble(key, *value);
+        });
+        QObject::connect(e->input(), &QLineEdit::textEdited, [config, key, item, e](const QString&) {
+            const auto value = e->optionalValue();
+            if (value && item.isValidDouble(*value))
+                config->setDouble(key, *value);
+        });
+        return editor;
     }
     case ConfigItemType::Choice:
     {
         auto*      e       = new QComboBox();
         const auto choices = item.choices();
-        for (const auto& c : choices) e->addItem(toQString(c.description));
-        QObject::connect(e, QOverload<int>::of(&QComboBox::currentIndexChanged), [config, key, choices](int idx) {
+        const int  offset  = item.isRequired() ? 0 : 1;
+        if (offset != 0)
+            e->addItem(translate("appfw", "(Not set)"));
+        else
+            e->setPlaceholderText(translate("appfw", "Select an option"));
+        for (const auto& c : choices) e->addItem(Convert::toQString(c.description));
+        QObject::connect(e, QOverload<int>::of(&QComboBox::currentIndexChanged), [config, key, choices, offset](int idx) {
+            if (offset != 0 && idx == 0) {
+                config->remove(key);
+                return;
+            }
+            idx -= offset;
             if (idx < 0 || static_cast<size_t>(idx) >= choices.size())
                 return;
-            const auto& v = choices[static_cast<size_t>(idx)].value;
-            if (const auto* p = std::any_cast<int>(&v))
-                config->setInt(key, *p);
-            else if (const auto* p = std::any_cast<double>(&v))
-                config->setDouble(key, *p);
-            else {
-                const String* sp = std::any_cast<String>(&v);
-                config->setString(key, sp != nullptr ? *sp : String());
-            }
+            config->setValue(key, choices[static_cast<size_t>(idx)].value);
         });
         return e;
     }
@@ -121,14 +319,120 @@ QWidget* makeEditorWidget(ConfigManager* config, const ConfigItem& item)
     return nullptr;
 }
 
+// Index of the matching stored choice, or -1 when the panel must not claim a selection.
+int choiceIndex(const ConfigManager& config, const ConfigItem& item)
+{
+    const String& key    = item.key();
+    const bool    stored = config.contains(key);
+    if (!stored)
+        return item.isRequired() ? -1 : 0;
+    const auto& cs = item.choices();
+
+    for (size_t i = 0; i < cs.size(); ++i) {
+        // The stored value of THIS option's type is the question, so a String option cannot match an int setting.
+        const bool matches = std::visit(
+            [&](const auto& option) -> bool {
+                using T = std::decay_t<decltype(option)>;
+                if constexpr (std::is_same_v<T, String>)
+                    return config.getString(key) == option;
+                else if constexpr (std::is_same_v<T, bool>)
+                    return config.getBool(key) == option;
+                else if constexpr (std::is_same_v<T, int>)
+                    return config.getInt(key) == option;
+                else
+                    return config.getDouble(key) == option;
+            },
+            cs[i].value);
+        if (matches)
+            return static_cast<int>(i) + (item.isRequired() ? 0 : 1);
+    }
+    return -1;
+}
+
+// Writes the value stored for item into its editor without emitting signals.
+// Every item is addressed by its own key, never by the position of the editor in
+// the window: a plugin may register items after the window was built, which
+// changes the traversal order of the registry.
+void writeEditorValue(QWidget* widget, const ConfigManager& config, const ConfigItem& item)
+{
+    const String key = item.key();
+    switch (item.type()) {
+    case ConfigItemType::String:
+    {
+        auto*                line_edit = static_cast<QLineEdit*>(widget);
+        const QSignalBlocker blocker(line_edit);
+        const String         value = config.contains(key) ? config.getString(key, String()) : String();
+        line_edit->setText(Convert::toQString(value));
+        break;
+    }
+    case ConfigItemType::Bool:
+    {
+        auto*                checkbox = static_cast<QCheckBox*>(widget);
+        const QSignalBlocker blocker(checkbox);
+        if (config.contains(key)) {
+            checkbox->setCheckState(config.getBool(key, false) ? Qt::Checked : Qt::Unchecked);
+            checkbox->setText(QString());
+        }
+        else {
+            checkbox->setCheckState(Qt::PartiallyChecked);
+            checkbox->setText(translate("appfw", item.isRequired() ? "Required" : "(Not set)"));
+        }
+        break;
+    }
+    case ConfigItemType::Int:
+    {
+        auto*                editor = static_cast<OptionalNumericValueEditor*>(widget);
+        auto*                spin   = static_cast<OptionalSpinBox*>(editor->valueEditor());
+        const QSignalBlocker blocker(spin);
+        const bool           configured = config.contains(key);
+        if (configured)
+            spin->setValue(config.getInt(key, spin->value()));
+        else
+            spin->input()->clear();
+        editor->setConfigured(configured);
+        break;
+    }
+    case ConfigItemType::Double:
+    {
+        auto*                editor = static_cast<OptionalNumericValueEditor*>(widget);
+        auto*                spin   = static_cast<OptionalDoubleSpinBox*>(editor->valueEditor());
+        const QSignalBlocker blocker(spin);
+        const bool           configured = config.contains(key);
+        if (configured)
+            spin->setValue(config.getDouble(key, spin->value()));
+        else
+            spin->input()->clear();
+        editor->setConfigured(configured);
+        break;
+    }
+    case ConfigItemType::Choice:
+    {
+        auto*                combo = static_cast<QComboBox*>(widget);
+        const QSignalBlocker blocker(combo);
+        combo->setCurrentIndex(choiceIndex(config, item));
+        break;
+    }
+    }
+}
+
 } // namespace
 
-V_OBJECT_META_IMPL(ConfigWindow, Window)
+VN_OBJECT_META_IMPL(ConfigWindow, Window)
 
-struct ConfigWindow::Impl : public UIElementData {
-    ConfigRegistry*       registry = nullptr;
-    ConfigManager*        config   = nullptr;
-    std::vector<QWidget*> editors; // Parallel to the tree traversal order
+struct ConfigWindow::Impl : public WindowData {
+    /**
+     * @brief One editable item: the editor widget and the ConfigManager key it shows.
+     */
+    struct Editor {
+        QWidget* widget = nullptr;
+        String   key;
+    };
+
+    ConfigRegistry*     registry = nullptr;
+    ConfigManager*      config   = nullptr;
+    QLabel*             banner   = nullptr;
+    vn::Connection      config_changed{};
+    std::vector<Editor> editors; // Window traversal order, always addressed by key
 };
 
 ConfigWindow::ConfigWindow(ConfigRegistry* registry, ConfigManager* config)
@@ -153,142 +457,103 @@ ConfigWindow::ConfigWindow(ConfigRegistry* registry, ConfigManager* config)
             const auto items = grp->items();
             if (items.empty())
                 continue; // Skip empty groups
-            auto* box = new QGroupBox(toQString(groupTitle(grp)));
+            auto* box = new QGroupBox(Convert::toQString(groupTitle(grp)));
             if (!grp->description().empty())
-                box->setToolTip(toQString(grp->description()));
+                box->setToolTip(Convert::toQString(grp->description()));
             auto* form = new QFormLayout(box);
             vlay->addWidget(box);
             for (const ConfigItem* item : items) {
                 auto* editor = makeEditorWidget(config, *item);
-                data->editors.push_back(editor);
-                if (item->readOnly())
+                data->editors.push_back(Impl::Editor{ editor, item->key() });
+                if (item->isReadOnly())
                     editor->setEnabled(false);
-                auto* label = new QLabel(toQString(item->label()));
+                auto* label = new QLabel(Convert::toQString(item->label()) + restartMarker(*item));
                 if (!item->description().empty())
-                    label->setToolTip(toQString(item->description()));
+                    label->setToolTip(Convert::toQString(item->description()));
                 form->addRow(label, editor);
                 has_item = true;
             }
         }
         if (!has_item) {
-            auto* tip = new QLabel(QStringLiteral("(空)"));
+            auto* tip = new QLabel(translate("appfw", "(empty)"));
             vlay->addWidget(tip);
         }
         scroll->setWidget(container);
-        tabs->addTab(scroll, toQString(categoryTitle(cat)));
+        tabs->addTab(scroll, Convert::toQString(categoryTitle(cat)));
         if (!cat->description().empty())
-            tabs->setTabToolTip(tabs->count() - 1, toQString(cat->description()));
+            tabs->setTabToolTip(tabs->count() - 1, Convert::toQString(cat->description()));
     }
 
     if (registry->categories().empty()) {
-        auto* tip = new QLabel(QStringLiteral("(未注册配置项)"));
-        tabs->addTab(tip, QStringLiteral("通用"));
+        auto* tip = new QLabel(translate("appfw", "(no config item registered)"));
+        tabs->addTab(tip, translate("appfw", "General"));
     }
+
+    auto* banner = new QLabel(translate("appfw", "Some changes take effect only after a restart"));
+    banner->setWordWrap(true);
+    banner->setVisible(false);
+    data->banner = banner;
+
     auto* lay = new QVBoxLayout(root);
     lay->setContentsMargins(0, 0, 0, 0);
+    lay->addWidget(banner);
     lay->addWidget(tabs);
+
+    data->config_changed = config->changed.connect([banner](ConfigManager&, ConfigChangedEventArgs&) {
+        QMetaObject::invokeMethod(banner, [banner] { updateRestartNotice(banner); }, Qt::AutoConnection);
+    });
+    updateRestartNotice(banner);
 
     refresh();
 }
 
 ConfigWindow::~ConfigWindow()
 {
-    // d is released by UIElement
+    // The handler runs from ConfigManager::changed, so it must go before the banner (a child widget) is destroyed.
+    dptr()->config_changed.disconnect();
 }
 
 void ConfigWindow::refresh()
 {
-    auto*  data = dptr();
-    size_t idx  = 0;
-    for (ConfigCategory* cat : data->registry->categories()) {
-        for (ConfigGroup* grp : cat->groups()) {
-            for (const ConfigItem* item : grp->items()) {
-                if (idx >= data->editors.size())
-                    return;
-                QWidget*     w   = data->editors[idx++];
-                const String key = item->key();
-                w->blockSignals(true);
-                switch (item->type()) {
-                case ConfigItemType::String:
-                    static_cast<QLineEdit*>(w)->setText(toQString(data->config->getString(key, item->hasDefault() ? item->defaultString() : String())));
-                    break;
-                case ConfigItemType::Bool: static_cast<QCheckBox*>(w)->setChecked(data->config->getBool(key, item->hasDefault() && item->defaultBool())); break;
-                case ConfigItemType::Int: static_cast<QSpinBox*>(w)->setValue(data->config->getInt(key, item->hasDefault() ? item->defaultInt() : 0)); break;
-                case ConfigItemType::Double:
-                    static_cast<QDoubleSpinBox*>(w)->setValue(data->config->getDouble(key, item->hasDefault() ? item->defaultDouble() : 0.0));
-                    break;
-                case ConfigItemType::Choice:
-                {
-                    auto*       combo = static_cast<QComboBox*>(w);
-                    const auto& cs    = item->choices();
-                    int         idx   = -1;
-                    for (size_t i = 0; i < cs.size(); ++i) {
-                        const auto& v = cs[i].value;
-                        if (const auto* p = std::any_cast<int>(&v)) {
-                            if (data->config->getInt(key, *p) == *p) {
-                                idx = static_cast<int>(i);
-                                break;
-                            }
-                        }
-                        else if (const auto* p = std::any_cast<double>(&v)) {
-                            if (data->config->getDouble(key, *p) == *p) {
-                                idx = static_cast<int>(i);
-                                break;
-                            }
-                        }
-                        else if (const auto* p = std::any_cast<String>(&v)) {
-                            if (data->config->getString(key, *p) == *p) {
-                                idx = static_cast<int>(i);
-                                break;
-                            }
-                        }
-                    }
-                    combo->setCurrentIndex(idx >= 0 ? idx : 0);
-                    break;
-                }
-                }
-                w->blockSignals(false);
-            }
-        }
+    auto* data = dptr();
+    for (const auto& editor : data->editors) {
+        const ConfigItem* item = data->registry->item(editor.key);
+        if (item == nullptr)
+            continue; // the registry changed after the window was built
+        writeEditorValue(editor.widget, *data->config, *item);
     }
 }
 
 void ConfigWindow::reset()
 {
     auto* data = dptr();
-    for (ConfigCategory* cat : data->registry->categories()) {
-        for (ConfigGroup* grp : cat->groups()) {
-            for (const ConfigItem* item : grp->items()) {
-                if (item->hasDefault()) {
-                    switch (item->type()) {
-                    case ConfigItemType::String: data->config->setString(item->key(), item->defaultString()); break;
-                    case ConfigItemType::Bool: data->config->setBool(item->key(), item->defaultBool()); break;
-                    case ConfigItemType::Int: data->config->setInt(item->key(), item->defaultInt()); break;
-                    case ConfigItemType::Double: data->config->setDouble(item->key(), item->defaultDouble()); break;
-                    case ConfigItemType::Choice:
-                        switch (item->defaultType()) {
-                        case ConfigItemType::Int: data->config->setInt(item->key(), item->defaultInt()); break;
-                        case ConfigItemType::Double: data->config->setDouble(item->key(), item->defaultDouble()); break;
-                        default: data->config->setString(item->key(), item->defaultString()); break;
-                        }
-                        break;
-                    }
-                }
-                else {
-                    data->config->remove(item->key());
-                }
-            }
+    for (const auto& editor : data->editors) {
+        const ConfigItem* item = data->registry->item(editor.key);
+        if (item == nullptr)
+            continue; // the registry changed after the window was built
+        const std::optional<ConfigValue> value = item->defaultValue();
+        if (!value) {
+            if (!item->isRequired())
+                data->config->remove(item->key());
+            continue;
         }
+        // An optional String item whose default is empty resets to "not set": storing "" would make the key present
+        // and the panel would then claim a value the user never chose.
+        if (const auto* text = std::get_if<String>(&*value); text != nullptr && text->empty() && !item->isRequired()) {
+            data->config->remove(item->key());
+            continue;
+        }
+        data->config->setValue(item->key(), *value);
     }
     refresh();
 }
 
-raw_ptr<ConfigRegistry> ConfigWindow::registry() const
+rptr<ConfigRegistry> ConfigWindow::registry() const
 {
     return dptr()->registry;
 }
 
-raw_ptr<ConfigManager> ConfigWindow::config() const
+rptr<ConfigManager> ConfigWindow::config() const
 {
     return dptr()->config;
 }
@@ -303,4 +568,4 @@ inline auto ConfigWindow::dptr() const -> const Impl*
     return static_cast<const Impl*>(Window::d);
 }
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

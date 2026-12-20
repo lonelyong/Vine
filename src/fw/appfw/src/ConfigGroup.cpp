@@ -1,11 +1,11 @@
-#include <vine/appfw/ConfigGroup.hpp>
+﻿#include <vine/appfw/ConfigGroup.hpp>
 
 #include <memory>
 #include <utility>
 
 #include <vine/appfw/ConfigRegistry.hpp>
 
-V_APPFW_NS_BEGIN
+VN_APPFW_NS_BEGIN
 
 struct ConfigGroup::Impl {
     ConfigRegistry* owner = nullptr;
@@ -28,7 +28,9 @@ ConfigGroup::~ConfigGroup() = default;
 
 bool ConfigGroup::addItem(const ConfigItem& item)
 {
-    if (d->owner != nullptr && d->owner->item(item.key()) != nullptr)
+    // The owner is the registry that created this category (ConfigCategory's constructor is private and only the
+    // registry builds one), so the duplicate-key rule needs no null guard.
+    if (d->owner->item(item.key()) != nullptr)
         return false; // Key already exists in the registry, reject
     d->items.push_back(std::make_unique<ConfigItem>(item));
     return true;
@@ -100,4 +102,4 @@ ConfigGroup& ConfigGroup::order(int v)
     return *this;
 }
 
-V_APPFW_NS_END
+VN_APPFW_NS_END

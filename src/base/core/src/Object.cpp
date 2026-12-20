@@ -4,7 +4,7 @@
 #include <vine/String.hpp>
 #include <vine/Type.hpp>
 
-V_CORE_NS_BEGIN
+VN_CORE_NS_BEGIN
 
 const Type* Object::getType() const noexcept
 {
@@ -28,8 +28,8 @@ String Object::toString() const
 
 const Type* Object::desc()
 {
-    static Type* t = new Type(typeid(Object), nullptr);
+    static const Type* t = Type::obtain(typeid(Object), nullptr);
     return t;
 }
 
-V_CORE_NS_END
+VN_CORE_NS_END

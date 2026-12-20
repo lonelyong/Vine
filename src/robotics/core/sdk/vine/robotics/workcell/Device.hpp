@@ -4,13 +4,13 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <vector>
 
 #include <vine/String.hpp>
-#include <vine/geometry/Material.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/models/Material.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/KinematicsBase.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
@@ -20,24 +20,24 @@
 #include "Link.hpp"
 #include "SceneObject.hpp"
 
-V_ROBOTICS_WORKCELL_NS_BEGIN
+VN_ROBOTICS_WORKCELL_NS_BEGIN
 
 /**
  * @brief Kind of a device.
  */
 enum class DeviceKind
 {
-    // 机械臂
+    /// Robot arm.
     Manipulator = 1,
-    // 外部轴
+    /// External axis.
     ExternalAxis,
-    // 变位机
+    /// Positioner.
     Positioner,
-    // 扫描仪
+    /// Scanner.
     Scanner,
-    // 工具
+    /// Tool.
     Tool,
-    // 其他类型
+    /// Anything else.
     Other = 255
 };
 
@@ -50,7 +50,7 @@ enum class DeviceKind
 enum class LengthUnit
 {
     /// Meter.
-    Meter = 1,
+    Meter      = 1,
     /// Millimeter (in-memory default).
     Millimeter = 1000,
 };
@@ -62,21 +62,20 @@ enum class LengthUnit
  * fields (timestamps, length unit, default IK solver) are carried here so
  * the IO layer can round-trip them.
  */
-struct V_ROBOTICS_CORE_API DeviceMetadata
-{
-    // 身份信息
+struct VN_ROBOTICS_CORE_API DeviceMetadata {
+    /// Identity of the device: id, its own name, description and serial number.
     String id;
-    String name; // 设备原本名称(非实例名称)
+    String name; // The device's own name (not the instance name).
     String description;
     String sn;
-    // 产品信息
+    /// Product: manufacturer and model.
     String manufacturer;
     String model;
-    // 作者
+    /// Author of the definition.
     String author;
-    // 版本信息
+    /// Version of the definition.
     String version;
-    // 序列化信息
+    /// Serialization: the timestamps, the length unit and the IK solver type travel with the file.
     String                   create_time;
     String                   modified_time;
     LengthUnit               length_unit{ LengthUnit::Millimeter };
@@ -89,12 +88,11 @@ struct V_ROBOTICS_CORE_API DeviceMetadata
  * Visuals reference device materials by name; the material object is shared
  * between the library and the referencing visuals.
  */
-struct V_ROBOTICS_CORE_API DeviceMaterial
-{
+struct VN_ROBOTICS_CORE_API DeviceMaterial {
     /// Material name (unique within a device).
     String name;
     /// The material object.
-    vine::intrusive_ptr<vine::geometry::Material> material;
+    vn::sptr<vn::models::Material> material;
 };
 
 /**
@@ -108,21 +106,25 @@ struct V_ROBOTICS_CORE_API DeviceMaterial
  * Supports clone() for deep-copying the definition (e.g. one builder snapshot
  * per build()). Owns links and joints with unique ownership.
  */
-struct V_ROBOTICS_CORE_API DeviceData
-{
-    DeviceMetadata                                  metadata;
-    DeviceKind                                      kind{ DeviceKind::Other };
-    /// Named material library; visuals reference these by name.
-    std::vector<DeviceMaterial>                     materials;
-    std::vector<std::unique_ptr<Link>>              links;
-    std::vector<std::unique_ptr<Joint>>             joints;
+struct VN_ROBOTICS_CORE_API DeviceData {
+    /// Flat string key/value pairs a definition carries beyond its geometry (misc / attachment data).
+    using AdditionalParameters = std::map<vn::String, vn::String>;
 
-    DeviceData() = default;
-    // 独占所有权, 不可拷贝; 虚析构支持派生定义数据多态
-    virtual ~DeviceData() = default;
-    DeviceData(const DeviceData&)            = delete;
-    DeviceData& operator=(const DeviceData&) = delete;
-    DeviceData(DeviceData&&) noexcept        = default;
+    DeviceMetadata metadata;
+    DeviceKind     kind{ DeviceKind::Other };
+    /// Named material library; visuals reference these by name.
+    std::vector<DeviceMaterial>         materials;
+    std::vector<std::unique_ptr<Link>>  links;
+    std::vector<std::unique_ptr<Joint>> joints;
+    /// Misc / attachment data a tool or a customer stores with the device; it is not geometry and never affects posing.
+    AdditionalParameters additional_parameters;
+
+    DeviceData()                                 = default;
+    // Sole ownership, not copyable; the virtual destructor destroys a derived definition data through the base.
+    virtual ~DeviceData()                        = default;
+    DeviceData(const DeviceData&)                = delete;
+    DeviceData& operator=(const DeviceData&)     = delete;
+    DeviceData(DeviceData&&) noexcept            = default;
     DeviceData& operator=(DeviceData&&) noexcept = default;
 
     /**
@@ -134,6 +136,29 @@ struct V_ROBOTICS_CORE_API DeviceData
      * @return A new definition data object of the same type.
      */
     virtual std::unique_ptr<DeviceData> clone() const;
+
+    /**
+     * @brief Moves every common field of another definition into this one.
+     *
+     * @details
+     * - The wrap path every device kind needs (`MotionDevice::asMotionData`, `Scanner::asScannerData`) turns a plain
+     *   `DeviceData` into its own derived definition; that transfer is ONE list of fields, stated here, so a field added
+     *   to `DeviceData` reaches every kind without each wrap path being edited - and without one of them silently
+     *   dropping the material library or the misc parameters (`G1`, `G5`).
+     * - Nothing is copied: the links and joints keep their pointer identity, so a wrap does not invalidate a caller's
+     *   raw pointer into the definition.
+     *
+     * @param other The definition to move from; it is left empty.
+     */
+    void takeBaseFrom(DeviceData&& other) noexcept
+    {
+        metadata              = std::move(other.metadata);
+        kind                  = other.kind;
+        materials             = std::move(other.materials);
+        links                 = std::move(other.links);
+        joints                = std::move(other.joints);
+        additional_parameters = std::move(other.additional_parameters);
+    }
 
   protected:
     /**
@@ -163,10 +188,10 @@ struct V_ROBOTICS_CORE_API DeviceData
  *    are non-owning views generated by init().
  *  - A parent reference is a non-owning frame pointer; a parent must belong to
  *    the same Workcell and must outlive its children (the Workcell detaches
- *    children when a device is removed).
+ *    children when a device is removed, and a re-init re-parents the objects
+ *    mounted on the replaced joint frames onto the device base frame).
  */
-class V_ROBOTICS_CORE_API Device : public SceneObject
-{
+class VN_ROBOTICS_CORE_API Device : public SceneObject {
   protected:
     /**
      * @brief Constructs an empty device; configure it with init().
@@ -246,6 +271,31 @@ class V_ROBOTICS_CORE_API Device : public SceneObject
     const DeviceMetadata& metadata() const;
 
     /**
+     * @brief Returns the flat key/value parameters the definition carries.
+     *
+     * @details
+     * - Misc / attachment data a tool or a customer stores with a device without it becoming geometry: a projection
+     *   radius, a customer code, a vendor field. Posing, drawing and collision never read it (`G13`).
+     * - The map belongs to the definition (`DeviceData`), so it clones with the device and travels with its file; a
+     *   device that is not initialized answers an empty map.
+     *
+     * @return The parameters.
+     */
+    const DeviceData::AdditionalParameters& additionalParameters() const;
+
+    /**
+     * @brief Replaces the flat key/value parameters.
+     *
+     * @details
+     * - Only the misc keys change: links, joints, materials and the frame tree are untouched, so no re-init is needed
+     *   and every pose the device answers stays the same.
+     * - The values live in the definition data, which is what `additionalParameters()` reads back (`G14`).
+     *
+     * @param parameters The new parameters; an empty map removes them.
+     */
+    void setAdditionalParameters(const DeviceData::AdditionalParameters& parameters);
+
+    /**
      * @brief Checks whether the device is fully configured and usable.
      *
      * A device becomes valid once init() has built a kinematic chain with at
@@ -264,9 +314,22 @@ class V_ROBOTICS_CORE_API Device : public SceneObject
      * After init() the definition is immutable; the device owns it and builds
      * its link / joint views, ends and the coordinate-frame tree from it.
      *
-     * @param data The device definition data.
+     * @details
+     * - Calling init() on an initialized device replaces the previous
+     *   definition: its joint frames are destroyed and the new ones are built.
+     * - Before the old joint frames are released, every scene object mounted
+     *   directly on one of them is re-parented onto the device base frame; the
+     *   mounted object's fixed transform is kept, so its world pose changes.
+     *   A caller that needs a mount point of the new definition re-mounts it
+     *   afterwards. Objects mounted on those objects stay under their parent.
+     * - The old joint frames are unlinked from the tree first, so no frame of
+     *   the workcell points at freed memory after the call.
+     *
+     * @param data The device definition data, or null to leave the device
+     *             uninitialized.
      * @throws std::logic_error when the definitions are invalid (missing base
-     *         link, joint referencing a null link, multiple parents, ...).
+     *         link, joint referencing a null link, multiple parents, ...); the
+     *         device then keeps its previous definition unchanged.
      */
     virtual void init(std::unique_ptr<DeviceData> data);
 
@@ -298,7 +361,7 @@ class V_ROBOTICS_CORE_API Device : public SceneObject
      *
      * @return The links, non-owning views.
      */
-    std::vector<raw_ptr<Link>> links() const
+    std::vector<rptr<Link>> links() const
     {
         return links_;
     }
@@ -308,7 +371,7 @@ class V_ROBOTICS_CORE_API Device : public SceneObject
      *
      * @return The joints, non-owning views.
      */
-    std::vector<raw_ptr<Joint>> joints() const
+    std::vector<rptr<Joint>> joints() const
     {
         return joints_;
     }
@@ -318,7 +381,7 @@ class V_ROBOTICS_CORE_API Device : public SceneObject
      *
      * @return The base link, or null when the device is invalid.
      */
-    raw_ptr<Link> baseLink() const
+    rptr<Link> baseLink() const
     {
         return links_.empty() ? nullptr : links_.front();
     }
@@ -338,7 +401,7 @@ class V_ROBOTICS_CORE_API Device : public SceneObject
      *
      * @return The end frames, non-owning views.
      */
-    std::vector<raw_ptr<kinematics::Frame>> getEnds() const
+    std::vector<rptr<kinematics::Frame>> getEnds() const
     {
         return ends_;
     }
@@ -349,7 +412,7 @@ class V_ROBOTICS_CORE_API Device : public SceneObject
      * @param index The end index.
      * @return The end frame, or null when out of range.
      */
-    raw_ptr<kinematics::Frame> getEnd(std::size_t index) const
+    rptr<kinematics::Frame> getEnd(std::size_t index) const
     {
         return index < ends_.size() ? ends_[index] : nullptr;
     }
@@ -357,19 +420,28 @@ class V_ROBOTICS_CORE_API Device : public SceneObject
     /**
      * @brief Returns the device's joint values from a scene state.
      *
+     * @details
+     * - One value per degree of freedom (a fixed joint owns no slot). A joint whose frame the state did not register
+     *   (for example a state never set up for this tree, or one set up on a middle frame that registers only its
+     *   subtree) keeps its slot and reads zero, so a missing joint never shifts the ones after it.
+     *
      * @param state The scene state.
-     * @return The joint values, empty when the device is not registered in
-     *         the state.
+     * @return The joint values, one per dof; empty when the device has no degree of freedom.
      */
     kinematics::Q getQ(const kinematics::State& state) const;
 
     /**
      * @brief Writes the device's joint values into a scene state.
      *
+     * @details
+     * - The size is checked against the whole device before the first joint is written, so a rejected vector leaves the
+     *   state untouched.
+     *
      * @param q The joint values; its size must match the device dof.
      * @param state The scene state to write into.
-     * @throws std::invalid_argument when q.size() differs from the device
-     *         dof.
+     * @throws std::logic_error when the device is not initialized (it has no joint to write).
+     * @throws std::invalid_argument when q.size() differs from the device dof, or the state did not register one of
+     *         the device's joints.
      */
     void setQ(const kinematics::Q& q, kinematics::State& state);
 
@@ -378,7 +450,9 @@ class V_ROBOTICS_CORE_API Device : public SceneObject
      * @brief Takes ownership of the definition and generates the intermediate
      *        data (link / joint views, ends, frame tree).
      *
-     * Called exactly once by init(); re-init releases the previous ownership.
+     * Called by init(); a second call releases the previous definition, after
+     * re-parenting the objects mounted directly on its joint frames and
+     * unlinking those frames from the tree.
      *
      * @param data The device definition data.
      * @throws std::logic_error when the definitions are invalid.
@@ -386,23 +460,47 @@ class V_ROBOTICS_CORE_API Device : public SceneObject
     void initDevice(std::unique_ptr<DeviceData> data);
 
     /**
-     * @brief Sets the device kind.
+     * @brief Sets the kind a subclass identity names.
      *
-     * @param kind The new kind.
+     * @details
+     * - This is the kind that stands when a definition names none (`DeviceData::kind == Other`), including after
+     *   re-initializing with such a definition; a definition that names a kind overrides it for that init.
+     *
+     * @param kind The kind.
      */
     void setDeviceKind(DeviceKind kind)
     {
-        device_kind_ = kind;
+        default_device_kind_ = kind;
+        device_kind_         = kind;
+    }
+
+    /**
+     * @brief Returns the definition data for a content edit.
+     *
+     * @details
+     * - The DEVICE OWNS the data, so editing a field through the pointer it owns does not cast away the constness of a
+     *   const object; this accessor states that intent once instead of at each edit site. `data()` stays the read path,
+     *   and a caller that only reads uses it (`G4`).
+     * - The structure of the definition is not editable this way: a link, a joint or a part is added or removed by
+     *   building new data and calling `init()`, because the device's views and frame tree derive from it.
+     *
+     * @return The definition data, or null when the device is not initialized.
+     */
+    DeviceData* editableData() const
+    {
+        return owned_data_.get();
     }
 
   private:
+    /// The kind the subclass names (Other unless setDeviceKind() set it); a definition without a kind keeps it.
+    DeviceKind                              default_device_kind_{ DeviceKind::Other };
     DeviceKind                              device_kind_{ DeviceKind::Other };
     std::filesystem::path                   file_path_;
     std::unique_ptr<DeviceData>             owned_data_;
-    std::vector<raw_ptr<Link>>              links_;
-    std::vector<raw_ptr<Joint>>             joints_;
-    std::vector<raw_ptr<kinematics::Frame>> ends_;
+    std::vector<rptr<Link>>              links_;
+    std::vector<rptr<Joint>>             joints_;
+    std::vector<rptr<kinematics::Frame>> ends_;
     bool                                    is_valid_{ false };
 };
 
-V_ROBOTICS_WORKCELL_NS_END
+VN_ROBOTICS_WORKCELL_NS_END

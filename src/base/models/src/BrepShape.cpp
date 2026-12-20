@@ -1,0 +1,28 @@
+#include <vine/models/BrepShape.hpp>
+
+VN_MODELS_NS_BEGIN
+
+VN_OBJECT_META_IMPL(BrepShape, Shape)
+
+BrepShape::BrepShape()
+  : Shape(ShapeType::BrepShape)
+{}
+
+BrepShape::~BrepShape() = default;
+
+const TopoDS_Shape* BrepShape::shape() const noexcept
+{
+    return shape_.get();
+}
+
+void BrepShape::setShape(std::shared_ptr<const TopoDS_Shape> shape)
+{
+    shape_ = std::move(shape);
+}
+
+bool BrepShape::isValid() const
+{
+    return shape_ != nullptr;
+}
+
+VN_MODELS_NS_END

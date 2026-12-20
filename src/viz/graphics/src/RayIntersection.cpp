@@ -1,65 +1,46 @@
 #include <vine/graphics/RayIntersection.hpp>
 
+#include <algorithm>
+#include <array>
+#include <optional>
+#include <utility>
+
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Node.hpp>
 #include <vine/graphics/Scene.hpp>
-#include <vine/geometry/IndexedTriangleMesh.hpp>
-#include <vine/geometry/TriangleMesh.hpp>
+#include <vine/graphics/ShaderAbi.hpp>
 #include <vine/math/Transform3.hpp>
 
-#include <algorithm>
-#include <utility>
+#include "TriangleStream.hpp"
 
-V_GRAPHICS_NS_BEGIN
+VN_GRAPHICS_NS_BEGIN
+
+/**
+ * @brief The picker's write half of `Geometry::triangleTestCount()`.
+ *
+ * @details
+ * - A picker that never ran a tree has no way to prove the tree paid off, and a geometry that lets anyone move its
+ *   diagnostic can say anything. So the counter has one reader (public) and one writer (this, reached through
+ *   friendship), and both live where the work happens.
+ * - It is a friend type rather than a public method for the same reason `Mesh::buildBvh()` is not "add a million
+ *   primitives": the number is evidence, not an input.
+ */
+struct GeometryPickStats {
+    /**
+     * @brief Records @p count exact triangle tests against @p geometry.
+     *
+     * @param geometry Geometry the tests were run on.
+     * @param count    Triangle tests just performed.
+     */
+    static void record(const Geometry& geometry, std::uint64_t count) noexcept
+    {
+        geometry.triangle_tests_ += count;
+    }
+};
 
 namespace
 {
-
-/**
- * @brief Ray-triangle intersection using the Möller–Trumbore algorithm.
- *
- * The ray is given by origin + dir * t; dir does not need to be unit length
- * (t is measured along dir). All inputs must live in the same space.
- *
- * @param origin Ray origin.
- * @param dir    Ray direction (not normalised).
- * @param a      Triangle vertex A.
- * @param b      Triangle vertex B.
- * @param c      Triangle vertex C.
- * @param out_t  Receives the hit distance when intersecting.
- * @return true when the ray hits the triangle.
- */
-bool intersectTriangle(const Vec3d& origin, const Vec3d& dir,
-                       const Vec3d& a, const Vec3d& b, const Vec3d& c,
-                       double& out_t)
-{
-    constexpr double eps = 1e-9;
-    const Vec3d edge1 = b - a;
-    const Vec3d edge2 = c - a;
-    const Vec3d h = dir.cross(edge2);
-    const double det = edge1.dot(h);
-    if (std::abs(det) < eps) {
-        return false;
-    }
-    const double inv_det = 1.0 / det;
-    const Vec3d s = origin - a;
-    const double u = s.dot(h) * inv_det;
-    if (u < 0.0 || u > 1.0) {
-        return false;
-    }
-    const Vec3d q = s.cross(edge1);
-    const double v = dir.dot(q) * inv_det;
-    if (v < 0.0 || u + v > 1.0) {
-        return false;
-    }
-    const double t = edge2.dot(q) * inv_det;
-    if (t > eps) {
-        out_t = t;
-        return true;
-    }
-    return false;
-}
 
 /**
  * @brief Computes the normal of a triangle.
@@ -74,74 +55,8 @@ Vec3d faceNormal(const Vec3d& a, const Vec3d& b, const Vec3d& c)
     return (b - a).cross(c - a).normalized();
 }
 
-// Forward declaration: defined below but used by transformBounds().
+// Forward declaration: defined below but used by makeTriangleHit() and traverseMesh().
 Vec3d toWorld(const Mat4d& m, double x, double y, double z);
-
-/**
- * @brief Slab test: whether a ray (origin + dir * t, t >= 0) hits an AABB.
- *
- * @param origin Ray origin.
- * @param dir    Ray direction (need not be unit length).
- * @param box    Axis-aligned box in the same space.
- * @return true when the ray intersects the box.
- */
-bool rayIntersectsBox(const Vec3d& origin, const Vec3d& dir, const Aabbd& box)
-{
-    constexpr double eps = 1e-12;
-    double t_near = 0.0;
-    double t_far = std::numeric_limits<double>::max();
-    const double o[3] = { origin.x, origin.y, origin.z };
-    const double d[3] = { dir.x, dir.y, dir.z };
-    const double lo[3] = { box.min().x, box.min().y, box.min().z };
-    const double hi[3] = { box.max().x, box.max().y, box.max().z };
-    for (int i = 0; i < 3; ++i) {
-        if (std::abs(d[i]) < eps) {
-            if (o[i] < lo[i] || o[i] > hi[i]) {
-                return false;
-            }
-            continue;
-        }
-        double t1 = (lo[i] - o[i]) / d[i];
-        double t2 = (hi[i] - o[i]) / d[i];
-        if (t1 > t2) {
-            std::swap(t1, t2);
-        }
-        t_near = std::max(t_near, t1);
-        t_far = std::min(t_far, t2);
-        if (t_near > t_far) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/**
- * @brief Transforms a local-space AABB by an affine matrix.
- *
- * The result is the world-space AABB enclosing all eight transformed corners.
- *
- * @param local Box in local space.
- * @param m     World matrix of the geometry.
- * @return World-space AABB (empty when the local box is empty).
- */
-Aabbd transformBounds(const Aabbd& local, const Mat4d& m)
-{
-    Aabbd box = Aabbd::empty();
-    if (!local.isValid()) {
-        return box;
-    }
-    const double x[2] = { local.min().x, local.max().x };
-    const double y[2] = { local.min().y, local.max().y };
-    const double z[2] = { local.min().z, local.max().z };
-    for (int i = 0; i < 2; ++i) {
-        for (int j = 0; j < 2; ++j) {
-            for (int k = 0; k < 2; ++k) {
-                box.expandBy(toWorld(m, x[i], y[j], z[k]));
-            }
-        }
-    }
-    return box;
-}
 
 /**
  * @brief Computes the local AABB enclosing the given positions.
@@ -149,7 +64,7 @@ Aabbd transformBounds(const Aabbd& local, const Mat4d& m)
  * @param positions Position array.
  * @return The bounding box (empty for an empty array).
  */
-Aabbd boundsOfPositions(const vine::geometry::Vec3fArray& positions)
+Aabbd boundsOfPositions(std::span<const vn::math::Vec3f> positions)
 {
     Aabbd box = Aabbd::empty();
     for (const auto& p : positions) {
@@ -172,49 +87,104 @@ Aabbd boundsOfPositions(const vine::geometry::Vec3fArray& positions)
  */
 Vec3d toWorld(const Mat4d& m, double x, double y, double z)
 {
-    const vine::math::Point3d p = m * vine::math::Point3d(x, y, z);
+    const vn::math::Point3d p = m * vn::math::Point3d(x, y, z);
     return Vec3d(p.x, p.y, p.z);
 }
 
 /**
- * @brief Owned vertex/index data resolved from a buffer-only Geometry.
+ * @brief Which hits a triangle walk reports, and therefore whether it may prune against the closest hit so far.
  *
- * Positions are materialised from the packed location-0 attribute into a
- * typed array the picker can walk; indices (when present) alias the
- * geometry's index buffer. Lifetime spans the caller's picking call only.
+ * @details
+ * - kNearest is the closest-hit search: a hit that cannot become the nearest one is not worth reporting, so the
+ *   walk may lower its distance limit as it goes - which is what lets a triangle tree skip subtrees.
+ * - kAll is "every triangle hit", the AllHits mode: the SET of hits is the answer, so nothing may be pruned.
+ *   The tree still culls by the ray itself; it just never skips by distance.
  */
-struct GeometryMesh {
-    vine::geometry::Vec3fArray positions;
-    const vine::geometry::UInt32Array* indices = nullptr;
-
-    /** @brief Returns whether position data is available. */
-    bool valid() const { return !positions.empty(); }
+enum class HitPolicy
+{
+    kNearest,
+    kAll,
 };
 
 /**
- * @brief Resolves the vertex/index arrays of a buffer-only Geometry.
- *
- * @param geometry Geometry to read.
- * @return GeometryMesh with no positions for an empty geometry.
+ * @brief What one walk over a draw's triangles found.
  */
-GeometryMesh meshOfGeometry(const Geometry* geometry)
+struct MeshWalk {
+    bool        any   = false; ///< At least one triangle was hit.
+    std::size_t tests = 0;     ///< Exact triangle tests run (see Geometry::triangleTestCount).
+};
+
+// Declared before its first use: a template that calls a later template needs the name visible at definition time, and
+// relying on the compiler to find it at instantiation instead is not portable.
+template <typename OnHit>
+MeshWalk traverseMesh(const TriangleStream&                    stream,
+                      const vn::geom::spatial::Bvh<double>*    tree,
+                      const vn::geom::spatial::Rayd&           ray,
+                      const Mat4d&                             world,
+                      HitPolicy                                policy,
+                      OnHit&&                                  on_hit);
+
+/**
+ * @brief Walks every TRIANGLE primitive of @p geometry and reports each hit it produces.
+ *
+ * A geometry is a set of primitives, and only the triangle ones are surfaces: a mesh drawn with its edge
+ * lines and a selected-point set has one triangle primitive and two that cannot be hit. Each hit is tagged
+ * with the primitive it came from, so a caller can tell "which part of the asset" from "which geometry".
+ *
+ * @param geometry  Geometry to intersect.
+ * @param ray       The ray, in world space.
+ * @param world     The geometry's world matrix.
+ * @param policy    Whether only the closest hit matters (permits pruning) or every hit does.
+ * @param visit     Called for every hit (receives it by value, already tagged).
+ */
+template <typename Visit>
+void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial::Rayd& ray, const Mat4d& world, HitPolicy policy, Visit&& visit)
 {
-    GeometryMesh mesh;
-    if (geometry != nullptr) {
-        if (const auto* position_attr = geometry->buffer(0);
-            position_attr != nullptr && !position_attr->empty() &&
-            position_attr->components >= 3u) {
-            const auto& data = *position_attr->data;
-            mesh.positions.reserve(data.size() / 3u);
-            for (std::size_t i = 0; i + 2 < data.size(); i += 3) {
-                mesh.positions.emplace_back(data[i], data[i + 1], data[i + 2]);
-            }
+    if (geometry == nullptr) {
+        return;
+    }
+    std::size_t tests = 0u;
+    for (std::size_t index = 0; index < geometry->primitiveCount(); ++index) {
+        const Primitive* primitive = geometry->primitive(index);
+        if (primitive == nullptr || !isTriangleTopology(primitive->topology)) {
+            continue; // a line or point primitive is not a surface
         }
-        if (geometry->hasIndices()) {
-            mesh.indices = geometry->indices();
+        // One stream for the whole draw, and the tree prepared over that same stream: the linear walk, the tree's
+        // build and the ordinal a tree query reports all take "which triangle is number t" from here.
+        const DrawTriangleStream view(*geometry, index);
+        if (!view.valid()) {
+            continue;
+        }
+        const TriangleStream&              stream = view.stream();
+        const vn::geom::spatial::Bvh<double>* tree = geometry->bvh(index);
+        const auto tag = [&](RayIntersectionResult& hit, std::uint32_t instance) {
+            hit.primitiveIndex = static_cast<std::uint32_t>(index);
+            hit.geometry       = geometry;
+            hit.instanceIndex  = instance;
+        };
+        if (!primitive->hasInstances()) {
+            tests += traverseMesh(stream, tree, ray, world, policy, [&](const RayIntersectionResult& hit) {
+                RayIntersectionResult tagged = hit;
+                tag(tagged, std::numeric_limits<std::uint32_t>::max());
+                visit(tagged);
+            }).tests;
+            continue;
+        }
+        const std::size_t instances = primitive->instanceCount();
+        for (std::size_t instance = 0; instance < instances; ++instance) {
+            const std::optional<Mat4d> matrix = primitive->instanceMatrix(instance);
+            if (!matrix.has_value()) {
+                continue; // the buffer shrank under the visible count
+            }
+            tests += traverseMesh(stream, tree, ray, world * *matrix, policy, [&](const RayIntersectionResult& hit) {
+                RayIntersectionResult tagged = hit;
+                tag(tagged, static_cast<std::uint32_t>(instance));
+                visit(tagged);
+            }).tests;
         }
     }
-    return mesh;
+    // The witness of the tree cache: what this pick cost, so a caller can see whether prepareBvh() paid off.
+    GeometryPickStats::record(*geometry, tests);
 }
 
 /**
@@ -223,132 +193,214 @@ GeometryMesh meshOfGeometry(const Geometry* geometry)
  * @param a               Triangle vertex A (local).
  * @param b               Triangle vertex B (local).
  * @param c               Triangle vertex C (local).
- * @param local_origin    Ray origin in local space.
- * @param local_dir       Ray direction in local space (un-normalised).
- * @param t               Hit distance along the local direction.
+ * @param local_ray       The ray in the mesh's local space (unit direction).
+ * @param t               Hit distance along the local ray.
  * @param triangle_index  Triangle index within the mesh.
  * @param ray             The world-space ray.
  * @param world           World matrix of the geometry.
+ * @param mirrored        Whether @p world has a negative determinant (the caller computes it once per walk).
  * @return The populated hit result (hit == true).
  */
-RayIntersectionResult makeTriangleHit(const Vec3d& a, const Vec3d& b, const Vec3d& c,
-                                      const Vec3d& local_origin, const Vec3d& local_dir,
-                                      double t, std::size_t triangle_index,
-                                      const Ray& ray, const Mat4d& world)
+RayIntersectionResult makeTriangleHit(const Vec3d&             a,
+                                      const Vec3d&             b,
+                                      const Vec3d&             c,
+                                      const vn::geom::spatial::Rayd& local_ray,
+                                      double                   t,
+                                      std::size_t              triangle_index,
+                                      const vn::geom::spatial::Rayd& ray,
+                                      const Mat4d&             world,
+                                      const bool               mirrored)
 {
-    RayIntersectionResult r;
-    const Vec3d local_hit = local_origin + local_dir * t;
-    const Vec3d world_hit = toWorld(world, local_hit.x, local_hit.y, local_hit.z);
-    r.hit = true;
-    r.point = world_hit;
-    r.normal = faceNormal(toWorld(world, a.x, a.y, a.z),
-                          toWorld(world, b.x, b.y, b.z),
-                          toWorld(world, c.x, c.y, c.z));
-    r.distance = (world_hit - ray.origin).length();
-    r.triangleIndex = triangle_index;
+    RayIntersectionResult   r;
+    const vn::math::Point3d local_hit = local_ray.pointAt(t);
+    const Vec3d             world_hit = toWorld(world, local_hit.x, local_hit.y, local_hit.z);
+    r.hit                             = true;
+    r.point                           = world_hit;
+    r.normal = faceNormal(toWorld(world, a.x, a.y, a.z), toWorld(world, b.x, b.y, b.z), toWorld(world, c.x, c.y, c.z));
+    // A REFLECTED PLACEMENT REVERSES THE WINDING, NOT THE AUTHORED SIDE: the world-space cross product is
+    // det(M) * M^-T * n_local, so a negative determinant turns the world normal inward. The renderer flips the
+    // front face for the same placement (DrawItem::reversesWinding); the picker must report the same authored
+    // side, or snapping and orientation read a normal the picture does not show.
+    if (mirrored) {
+        r.normal = -r.normal;
+    }
+    r.distance = (world_hit - Vec3d(ray.origin.x, ray.origin.y, ray.origin.z)).length();
+    r.triangleIndex                 = triangle_index;
     return r;
 }
 
 /**
- * @brief Walks every triangle of a mesh and calls on_hit for each hit.
+ * @brief Walks a draw's triangles and calls on_hit for each hit it reports.
  *
- * The geometry is rejected when the ray misses its world-space AABB (cheap
- * slab test). Surviving meshes are tested in LOCAL space: the ray is
- * transformed once instead of transforming every vertex into world space,
- * which removes a 4x4 multiply per vertex and naturally honours non-uniform
- * scaling. The Möller–Trumbore t is measured along the un-normalised local
- * direction, so the local hit is recovered with the same vector that was
- * tested.
+ * Two walks, ONE set of ordinals. Without a tree the geometry is rejected when the ray misses its world-space AABB
+ * (cheap slab test) and then every triangle is tested. With a tree the tree's own boxes do that rejection and the
+ * walk only tests the candidates it hands out - the exact test, the reported ordinal and the hit record are the same
+ * code in both cases, so the two answers can only differ in what they cost.
  *
- * @param positions  Vertex positions (local space).
- * @param indices    Triangle index array, or null for consecutive triples.
+ * Triangles are tested in LOCAL space: the ray is transformed once instead of transforming every vertex into world
+ * space, which removes a 4x4 multiply per vertex and naturally honours non-uniform scaling. The ray is normalized on
+ * the way in - geometry's Ray keeps its direction unit length - so the t it reports can be replayed with pointAt().
+ *
+ * A SINGULAR world matrix is rejected here, before the local space is built.
+ * Matrix4x4::inverted() cannot report failure — it returns the original matrix
+ * unchanged — so an inversion that was not checked silently tested the ray in
+ * a space that is not the geometry's at all, which reports a hit for content
+ * the ray never crossed (or misses content it did): a wrong answer from a
+ * function whose whole contract is the answer. A world transform that
+ * collapses a dimension has no volume to intersect, so nothing is picked
+ * there — the same visible outcome as a hidden node.
+ *
+ * @param stream     The draw's triangle stream; its ordinal IS the reported triangleIndex, so a tree built over the
+ *                   same stream reports the same number.
+ * @param tree       The tree prepared over @p stream, or null to walk every triangle.
  * @param ray        The world-space ray.
  * @param world      World matrix of the geometry.
- * @param on_hit     Invoked for each triangle hit with its hit result.
- * @return true when at least one triangle was hit.
+ * @param policy     Whether only the closest hit matters (then the walk may prune by distance).
+ * @param on_hit     Invoked for each reported triangle hit with its hit result.
+ * @return Whether anything was hit and how many exact triangle tests it took.
  */
 template <typename OnHit>
-bool traverseMesh(const vine::geometry::Vec3fArray& positions,
-                  const vine::geometry::UInt32Array* indices,
-                  const Ray& ray, const Mat4d& world, OnHit&& on_hit)
+MeshWalk traverseMesh(const TriangleStream&                    stream,
+                      const vn::geom::spatial::Bvh<double>*    tree,
+                      const vn::geom::spatial::Rayd&           ray,
+                      const Mat4d&                             world,
+                      HitPolicy                                policy,
+                      OnHit&&                                  on_hit)
 {
-    if (positions.empty()) {
-        return false;
+    MeshWalk walk;
+    if (stream.positions().empty()) {
+        return walk;
     }
-    const Aabbd local_bounds = boundsOfPositions(positions);
-    if (local_bounds.isValid() &&
-        !rayIntersectsBox(ray.origin, ray.direction, transformBounds(local_bounds, world))) {
-        return false;
-    }
-
-    const Mat4d inv = world.inverted();
-    const Vec3d local_origin =
-        toWorld(inv, ray.origin.x, ray.origin.y, ray.origin.z);
-    const Vec3d local_dir =
-        toWorld(inv, ray.origin.x + ray.direction.x, ray.origin.y + ray.direction.y,
-                ray.origin.z + ray.direction.z) -
-        local_origin;
-
-    const std::size_t n = indices != nullptr ? indices->size() : positions.size();
-    bool any = false;
-    for (std::size_t tri = 0; tri + 2 < n; tri += 3) {
-        std::size_t i0 = tri;
-        std::size_t i1 = tri + 1;
-        std::size_t i2 = tri + 2;
-        if (indices != nullptr) {
-            i0 = (*indices)[tri];
-            i1 = (*indices)[tri + 1];
-            i2 = (*indices)[tri + 2];
-            if (i0 >= positions.size() || i1 >= positions.size() || i2 >= positions.size()) {
-                continue;
+    if (tree == nullptr) {
+        const Aabbd local_bounds = boundsOfPositions(stream.positions());
+        if (local_bounds.isValid()) {
+            vn::geom::spatial::RayHitd world_hit;
+            if (!local_bounds.transformed(world).intersectWith(ray, world_hit)) {
+                return walk; // the world-space box is the cheap rejection; the mesh itself is tested in local space
             }
         }
-        const Vec3d a(positions[i0].x, positions[i0].y, positions[i0].z);
-        const Vec3d b(positions[i1].x, positions[i1].y, positions[i1].z);
-        const Vec3d c(positions[i2].x, positions[i2].y, positions[i2].z);
-        double t = 0.0;
-        if (!intersectTriangle(local_origin, local_dir, a, b, c, t)) {
-            continue;
-        }
-        any = true;
-        on_hit(makeTriangleHit(a, b, c, local_origin, local_dir, t, tri / 3, ray, world));
     }
-    return any;
+
+    // Copy first: invert() reports failure by returning false and leaving the matrix as it was
+    // (see the note above), so the check has to be on THIS copy, not on the caller's matrix.
+    Mat4d inv = world;
+    if (!inv.invert()) {
+        return walk; // singular world transform: no local space to test the ray in
+    }
+    const Vec3d local_origin = toWorld(inv, ray.origin.x, ray.origin.y, ray.origin.z);
+    const Vec3d local_dir    = toWorld(inv, ray.origin.x + ray.direction.x, ray.origin.y + ray.direction.y, ray.origin.z + ray.direction.z) - local_origin;
+
+    // geometry's ray keeps its direction unit length, so a hit parameter is a distance in this local space.
+    const vn::geom::spatial::Rayd local_ray(vn::math::Point3d(local_origin.x, local_origin.y, local_origin.z), local_dir);
+
+    const auto vertex = [&](std::uint32_t index) {
+        const auto& p = stream.positions()[index];
+        return Vec3d(p.x, p.y, p.z);
+    };
+
+    // The distance limit a hit must beat to be worth reporting. It stays infinite when every hit matters, which is
+    // what keeps the AllHits answer identical to the linear walk's.
+    double     limit    = std::numeric_limits<double>::infinity();
+    const bool mirrored = world.determinant() < 0.0;
+
+    const auto test = [&](std::size_t triangle) {
+        std::array<std::uint32_t, 3> corners{};
+        if (!stream.triangleCorners(triangle, corners)) {
+            return; // a corner that names no stored vertex is not a triangle of this draw
+        }
+        const Vec3d                a = vertex(corners[0]);
+        const Vec3d                b = vertex(corners[1]);
+        const Vec3d                c = vertex(corners[2]);
+        vn::geom::spatial::RayHitd local_hit;
+        ++walk.tests;
+        if (!vn::geom::spatial::intersectTriangle(local_ray,
+                                                 vn::math::Point3d(a.x, a.y, a.z),
+                                                 vn::math::Point3d(b.x, b.y, b.z),
+                                                 vn::math::Point3d(c.x, c.y, c.z),
+                                                 local_hit)) {
+            return;
+        }
+        if (local_hit.t > limit) {
+            return; // cannot become the closest hit, and only the closest hit matters
+        }
+        if (policy == HitPolicy::kNearest) {
+            limit = local_hit.t;
+        }
+        walk.any = true;
+        on_hit(makeTriangleHit(a, b, c, local_ray, local_hit.t, triangle, ray, world, mirrored));
+    };
+
+    if (tree != nullptr) {
+        tree->forEachRay(local_ray, [&](const vn::geom::spatial::Bvh<double>::PrimId id, const Aabbd&, double& max_t) {
+            // The tree hands over its own working limit, and a closer hit tightens it - which is what prunes the rest
+            // of the tree. A "every hit matters" walk keeps the limit infinite instead.
+            limit = policy == HitPolicy::kNearest ? max_t : std::numeric_limits<double>::infinity();
+            test(static_cast<std::size_t>(id));
+            if (policy == HitPolicy::kNearest) {
+                max_t = limit;
+            }
+            return true;
+        });
+        return walk;
+    }
+
+    const std::size_t count = stream.triangleCount();
+    for (std::size_t triangle = 0; triangle < count; ++triangle) {
+        test(triangle);
+    }
+    return walk;
 }
 
 /**
  * @brief Recursively keeps the closest hit of a ray over a node subtree.
  *
- * @param ray   The ray.
- * @param node  Node to traverse.
- * @param best  Closest intersection found so far (in/out).
+ * @param ray                The ray.
+ * @param node               Node to traverse.
+ * @param inherited_layers   Layers @p node inherits from its ancestors (kDefaultLayer at the top).
+ * @param layer_mask         Layers this query picks (see Node::setLayers).
+ * @param inherited_opacity  Opacity folded above @p node (Scene::opacity() at the top); a subtree that multiplies to
+ *                           zero is not picked, exactly as it is not drawn (review 17 W9).
+ * @param best               Closest intersection found so far (in/out).
  */
-void intersectNode(const Ray& ray, const Node* node, RayIntersectionResult& best)
+void intersectNode(const vn::geom::spatial::Rayd& ray,
+                   const sptr<Node>&             node,
+                   std::uint32_t                 inherited_layers,
+                   std::uint32_t                 layer_mask,
+                   float                         inherited_opacity,
+                   RayIntersectionResult&        best)
 {
     if (node == nullptr || !node->isVisible()) {
         return;
     }
-    if (const auto* geometry = dynamic_cast<const Geometry*>(node)) {
-        // Leaf geometry: test against its data placed by the ancestor
-        // MatrixTransform chain.
-        const GeometryMesh mesh = meshOfGeometry(geometry);
-        if (!mesh.valid()) {
-            return;
-        }
-        const Mat4d world = node->worldMatrix();
-        Geometry* geom = const_cast<Geometry*>(geometry);
-        traverseMesh(mesh.positions, mesh.indices, ray, world,
-                     [&](const RayIntersectionResult& hit) {
-                         if (hit.distance < best.distance) {
-                             best = hit;
-                             best.geometry = geom;
-                         }
-                     });
+    // A FULLY FADED SUBTREE IS NOT PICKED: the fold multiplies every ancestor's multiplier into this value, so a zero
+    // is zero for everything below (see the bake's own prune) - a faded-out part must not catch clicks.
+    const float opacity = inherited_opacity * node->opacity();
+    if (opacity <= 0.0F) {
         return;
     }
-    if (const auto* group = dynamic_cast<const Group*>(node)) {
+    if ((node->subtreeLayerUnion(inherited_layers) & layer_mask) == 0) {
+        return; // no resolved layer in this subtree can match: skip it whole (see Node::subtreeLayerUnion)
+    }
+    const std::uint32_t layers = node->layers().value_or(inherited_layers);
+    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+        // The content selection, taken at the drawn node like the collection walk (see
+        // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
+        if ((layers & layer_mask) == 0) {
+            return;
+        }
+        // Leaf geometry: test against its data placed by the ancestor
+        // MatrixTransform chain.
+        const Mat4d world = node->worldMatrix();
+        forEachTriangleHit(geometry, ray, world, HitPolicy::kNearest, [&](RayIntersectionResult hit) {
+            if (hit.distance < best.distance) {
+                best = std::move(hit);
+            }
+        });
+        return;
+    }
+    if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            intersectNode(ray, child.get(), best);
+            intersectNode(ray, child, layers, layer_mask, opacity, best);
         }
     }
 }
@@ -356,28 +408,51 @@ void intersectNode(const Ray& ray, const Node* node, RayIntersectionResult& best
 /**
  * @brief Recursively collects the closest hit of each geometry in a subtree.
  *
- * @param ray   The ray.
- * @param node  Node to traverse.
- * @param out   Output result list (one entry per geometry that was hit).
+ * @param ray              The ray.
+ * @param node             Node to traverse.
+ * @param inherited_layers Layers @p node inherits from its ancestors (kDefaultLayer at the top).
+ * @param layer_mask       Layers this query picks (see Node::setLayers).
+ * @param out              Output result list (one entry per geometry that was hit).
  */
-void collectNodeNearest(const Ray& ray, const Node* node,
+void collectNodeNearest(const vn::geom::spatial::Rayd& ray,
+                        const sptr<Node>&             node,
+                        std::uint32_t                 inherited_layers,
+                        std::uint32_t                 layer_mask,
+                        float                         inherited_opacity,
                         std::vector<RayIntersectionResult>& out)
 {
     if (node == nullptr || !node->isVisible()) {
         return;
     }
-    if (const auto* geometry = dynamic_cast<const Geometry*>(node)) {
-        const Mat4d world = node->worldMatrix();
-        RayIntersectionResult r = RayIntersection::intersect(
-            ray, const_cast<Geometry*>(geometry), world);
-        if (r.hit) {
-            out.push_back(std::move(r));
+    const float opacity = inherited_opacity * node->opacity();
+    if (opacity <= 0.0F) {
+        return; // fully faded: neither drawn nor picked (see intersectNode)
+    }
+    if ((node->subtreeLayerUnion(inherited_layers) & layer_mask) == 0) {
+        return;
+    }
+    const std::uint32_t layers = node->layers().value_or(inherited_layers);
+    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+        // The content selection, taken at the drawn node like the collection walk (see
+        // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
+        if ((layers & layer_mask) == 0) {
+            return;
+        }
+        const Mat4d           world = node->worldMatrix();
+        RayIntersectionResult best;
+        forEachTriangleHit(geometry, ray, world, HitPolicy::kNearest, [&](RayIntersectionResult hit) {
+            if (hit.distance < best.distance) {
+                best = std::move(hit);
+            }
+        });
+        if (best.hit) {
+            out.push_back(std::move(best));
         }
         return;
     }
-    if (const auto* group = dynamic_cast<const Group*>(node)) {
+    if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            collectNodeNearest(ray, child.get(), out);
+            collectNodeNearest(ray, child, layers, layer_mask, opacity, out);
         }
     }
 }
@@ -385,66 +460,70 @@ void collectNodeNearest(const Ray& ray, const Node* node,
 /**
  * @brief Recursively collects every triangle hit over a node subtree.
  *
- * @param ray   The ray.
- * @param node  Node to traverse.
- * @param out   Output result list (multiple entries per geometry possible).
+ * @param ray              The ray.
+ * @param node             Node to traverse.
+ * @param inherited_layers Layers @p node inherits from its ancestors (kDefaultLayer at the top).
+ * @param layer_mask       Layers this query picks (see Node::setLayers).
+ * @param out              Output result list (multiple entries per geometry possible).
  */
-void collectNodeHits(const Ray& ray, const Node* node,
+void collectNodeHits(const vn::geom::spatial::Rayd& ray,
+                     const sptr<Node>&             node,
+                     std::uint32_t                 inherited_layers,
+                     std::uint32_t                 layer_mask,
+                     float                         inherited_opacity,
                      std::vector<RayIntersectionResult>& out)
 {
     if (node == nullptr || !node->isVisible()) {
         return;
     }
-    if (const auto* geometry = dynamic_cast<const Geometry*>(node)) {
-        const GeometryMesh mesh = meshOfGeometry(geometry);
-        if (!mesh.valid()) {
+    const float opacity = inherited_opacity * node->opacity();
+    if (opacity <= 0.0F) {
+        return; // fully faded: neither drawn nor picked (see intersectNode)
+    }
+    if ((node->subtreeLayerUnion(inherited_layers) & layer_mask) == 0) {
+        return;
+    }
+    const std::uint32_t layers = node->layers().value_or(inherited_layers);
+    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+        // The content selection, taken at the drawn node like the collection walk (see
+        // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
+        if ((layers & layer_mask) == 0) {
             return;
         }
         const Mat4d world = node->worldMatrix();
-        Geometry* geom = const_cast<Geometry*>(geometry);
-        traverseMesh(mesh.positions, mesh.indices, ray, world,
-                     [&](const RayIntersectionResult& hit) {
-                         RayIntersectionResult copy = hit;
-                         copy.geometry = geom;
-                         out.push_back(std::move(copy));
-                     });
+        forEachTriangleHit(geometry, ray, world, HitPolicy::kAll, [&](RayIntersectionResult hit) {
+            RayIntersectionResult copy = std::move(hit);
+            out.push_back(std::move(copy));
+        });
         return;
     }
-    if (const auto* group = dynamic_cast<const Group*>(node)) {
+    if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            collectNodeHits(ray, child.get(), out);
+            collectNodeHits(ray, child, layers, layer_mask, opacity, out);
         }
     }
 }
 
-}  // namespace
+} // namespace
 
-RayIntersectionResult RayIntersection::intersect(const Ray& ray, raw_ptr<Geometry> geometry,
-                                                 const Mat4d& world)
+RayIntersectionResult RayIntersection::intersect(const vn::geom::spatial::Rayd& ray, const sptr<Geometry>& geometry, const Mat4d& world)
 {
     RayIntersectionResult result;
     if (geometry == nullptr) {
         return result;
     }
-    const GeometryMesh mesh = meshOfGeometry(geometry);
-    if (!mesh.valid()) {
-        return result;
-    }
-    traverseMesh(mesh.positions, mesh.indices, ray, world,
-                 [&](const RayIntersectionResult& hit) {
-                     if (hit.distance < result.distance) {
-                         result = hit;
-                     }
-                 });
+    forEachTriangleHit(geometry, ray, world, HitPolicy::kNearest, [&](RayIntersectionResult hit) {
+        if (hit.distance < result.distance) {
+            result = std::move(hit);
+        }
+    });
     if (result.hit) {
         result.geometry = geometry;
     }
     return result;
 }
 
-std::vector<RayIntersectionResult> RayIntersection::intersect(const Ray& ray,
-                                                              raw_ptr<Geometry> geometry,
-                                                              const Mat4d& world, Mode mode)
+std::vector<RayIntersectionResult> RayIntersection::intersect(const vn::geom::spatial::Rayd& ray, const sptr<Geometry>& geometry, const Mat4d& world, Mode mode)
 {
     std::vector<RayIntersectionResult> results;
     if (geometry == nullptr) {
@@ -457,51 +536,52 @@ std::vector<RayIntersectionResult> RayIntersection::intersect(const Ray& ray,
         }
         return results;
     }
-    const GeometryMesh mesh = meshOfGeometry(geometry);
-    if (!mesh.valid()) {
-        return results;
-    }
-    traverseMesh(mesh.positions, mesh.indices, ray, world,
-                 [&](const RayIntersectionResult& hit) {
-                     RayIntersectionResult copy = hit;
-                     copy.geometry = geometry;
-                     results.push_back(std::move(copy));
-                 });
+    forEachTriangleHit(geometry, ray, world, HitPolicy::kAll, [&](RayIntersectionResult hit) {
+        RayIntersectionResult copy = std::move(hit);
+        copy.geometry              = geometry;
+        results.push_back(std::move(copy));
+    });
     return results;
 }
 
-RayIntersectionResult RayIntersection::intersectScene(const Ray& ray, raw_ptr<Scene> scene)
+RayIntersectionResult RayIntersection::intersectScene(const vn::geom::spatial::Rayd& ray, rptr<Scene> scene, std::uint32_t layer_mask)
 {
     RayIntersectionResult best;
     if (scene == nullptr) {
         return best;
     }
-    if (const auto root = scene->root(); root != nullptr) {
-        intersectNode(ray, root.get(), best);
+    // A HIDDEN SCENE IS NOT PICKED (review 17 W4): the collection prunes the whole picture of a scene whose
+    // `isVisible()` is false (Scene::collectDrawItems), so a query that ignored it would answer for content nobody
+    // can see - a selection and a picture disagreeing about whether there is anything there at all.
+    if (!scene->isVisible()) {
+        return best;
+    }
+    if (const sptr<Node> root = scene->root(); root != nullptr) {
+        intersectNode(ray, root, kDefaultLayer, layer_mask, scene->opacity(), best);
     }
     return best;
 }
 
-std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const Ray& ray,
-                                                                      raw_ptr<Scene> scene,
-                                                                      Mode mode)
+std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::geom::spatial::Rayd& ray, rptr<Scene> scene, Mode mode, std::uint32_t layer_mask)
 {
     std::vector<RayIntersectionResult> results;
     if (scene == nullptr) {
         return results;
     }
-    if (const auto root = scene->root(); root != nullptr) {
+    // The same rule as the nearest-hit entry: a hidden scene has no picture to answer about (see above).
+    if (!scene->isVisible()) {
+        return results;
+    }
+    if (const sptr<Node> root = scene->root(); root != nullptr) {
         if (mode == Mode::Nearest) {
-            collectNodeNearest(ray, root.get(), results);
-        } else {
-            collectNodeHits(ray, root.get(), results);
+            collectNodeNearest(ray, root, kDefaultLayer, layer_mask, scene->opacity(), results);
+        }
+        else {
+            collectNodeHits(ray, root, kDefaultLayer, layer_mask, scene->opacity(), results);
         }
     }
-    std::sort(results.begin(), results.end(),
-              [](const RayIntersectionResult& lhs, const RayIntersectionResult& rhs) {
-                  return lhs.distance < rhs.distance;
-              });
+    std::sort(results.begin(), results.end(), [](const RayIntersectionResult& lhs, const RayIntersectionResult& rhs) { return lhs.distance < rhs.distance; });
     return results;
 }
 
-V_GRAPHICS_NS_END
+VN_GRAPHICS_NS_END

@@ -1,6 +1,6 @@
-#include <vine/robotics/workcell/Scanner.hpp>
+﻿#include <vine/robotics/workcell/Scanner.hpp>
 
-V_ROBOTICS_WORKCELL_NS_BEGIN
+VN_ROBOTICS_WORKCELL_NS_BEGIN
 
 namespace
 {
@@ -20,16 +20,6 @@ kinematics::Frame* findFrameByName(const SceneObject& object, const String& name
 
 } // namespace
 
-math::Isometry3d Scanner::Camera::designTransform() const
-{
-    return frame ? frame->fixedTransform() : math::Isometry3d{};
-}
-
-math::Isometry3d Scanner::Projector::designTransform() const
-{
-    return frame ? frame->fixedTransform() : math::Isometry3d{};
-}
-
 Scanner::Scanner()
 {
     setDeviceKind(DeviceKind::Scanner);
@@ -48,46 +38,48 @@ std::unique_ptr<DeviceData> ScannerData::clone() const
     auto out = std::make_unique<ScannerData>();
     out->copyBaseFrom(*this);
     for (const auto& cam : cameras) {
-        auto c = std::make_unique<Scanner::Camera>(*cam);
-        c->frame = nullptr; // frame 绑定由设备构建时按 frame_name 重建
+        auto c   = std::make_unique<Scanner::Camera>(*cam);
+        c->frame = nullptr; // The frame binding is rebuilt from frame_name when the device is constructed.
         out->cameras.push_back(std::move(c));
     }
     for (const auto& proj : projectors) {
-        auto p = std::make_unique<Scanner::Projector>(*proj);
+        auto p   = std::make_unique<Scanner::Projector>(*proj);
         p->frame = nullptr;
         out->projectors.push_back(std::move(p));
     }
+    out->measurement_parameters              = measurement_parameters;
+    out->measurement_parameters.origin_frame = nullptr; // rebound by name when the clone is built
     return out;
 }
 
-std::unique_ptr<ScannerData> Scanner::AsScannerData(std::unique_ptr<DeviceData> data)
+std::unique_ptr<ScannerData> Scanner::asScannerData(std::unique_ptr<DeviceData> data)
 {
-    // 定义数据向下转型为 ScannerData; 若为普通 DeviceData 则包装补全
-    auto* const raw = data.release();
-    std::unique_ptr<ScannerData> sdata(dynamic_cast<ScannerData*>(raw));
-    if (!sdata) {
-        sdata = std::make_unique<ScannerData>();
-        if (raw) {
-            sdata->metadata = std::move(raw->metadata);
-            sdata->links    = std::move(raw->links);
-            sdata->joints   = std::move(raw->joints);
-            delete raw;
-        }
+    // A null definition means "leave the device uninitialized" (Device::init's contract); it must reach initDevice()
+    // as null instead of being wrapped into an empty definition that initDevice() would reject as having no base link.
+    if (!data) {
+        return nullptr;
     }
+    // Down-cast the definition data to ScannerData; a plain DeviceData is wrapped to fill in the scanner fields.
+    if (auto* const scanner = dynamic_cast<ScannerData*>(data.get())) {
+        data.release();
+        return std::unique_ptr<ScannerData>(scanner);
+    }
+    auto sdata = std::make_unique<ScannerData>();
+    sdata->takeBaseFrom(std::move(*data));
     return sdata;
 }
 
 void Scanner::init(std::unique_ptr<DeviceData> data)
 {
-    initScanner(AsScannerData(std::move(data)));
+    initScanner(asScannerData(std::move(data)));
 }
 
 void Scanner::initScanner(std::unique_ptr<ScannerData> data)
 {
-    // 基础构建(连杆/关节/末端视图), 设备不可变, 仅此一次
+    // Base construction (link / joint / end views); a device is immutable, so this runs once.
     initDevice(std::move(data));
 
-    // 相机/投影仪视图与 frame 绑定(基础构建完成后 TF 树已就绪)
+    // Camera / projector views and their frame bindings (the TF tree is ready once the base construction finished).
     cameras_.clear();
     projectors_.clear();
     if (!this->data()) {
@@ -101,7 +93,7 @@ void Scanner::initScanner(std::unique_ptr<ScannerData> data)
         projectors_.push_back(proj.get());
     }
 
-    // 按 frame_name 重新绑定 frame
+    // Rebind each frame from its frame_name.
     for (auto* const cam : cameras_) {
         if (!cam->frame_name.empty()) {
             cam->frame = findFrameByName(*this, cam->frame_name);
@@ -112,6 +104,44 @@ void Scanner::initScanner(std::unique_ptr<ScannerData> data)
             proj->frame = findFrameByName(*this, proj->frame_name);
         }
     }
+    bindMeasurementOrigin();
 }
 
-V_ROBOTICS_WORKCELL_NS_END
+ScannerData* Scanner::scannerData() const
+{
+    // `initScanner` installed a ScannerData, so the down-cast is the identity; it is checked, because an uninitialized
+    // scanner has no data at all and a future subclass could hand in something else.
+    return dynamic_cast<ScannerData*>(editableData());
+}
+
+const Scanner::MeasurementParameters& Scanner::measurementParameters() const
+{
+    static const MeasurementParameters kEmpty;
+    const auto* const                  sdata = scannerData();
+    return sdata != nullptr ? sdata->measurement_parameters : kEmpty;
+}
+
+void Scanner::setMeasurementParameters(const MeasurementParameters& parameters)
+{
+    auto* const sdata = scannerData();
+    if (sdata == nullptr) {
+        return;
+    }
+    sdata->measurement_parameters = parameters;
+    bindMeasurementOrigin();
+}
+
+void Scanner::bindMeasurementOrigin()
+{
+    auto* const sdata = scannerData();
+    if (sdata == nullptr) {
+        return;
+    }
+    MeasurementParameters& params = sdata->measurement_parameters;
+    params.origin_frame           = nullptr;
+    if (!params.origin_frame_name.empty()) {
+        params.origin_frame = findFrameByName(*this, params.origin_frame_name);
+    }
+}
+
+VN_ROBOTICS_WORKCELL_NS_END

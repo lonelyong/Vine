@@ -2,12 +2,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
 #include <vine/ThreadPool.hpp>
 
-using vine::ThreadPool;
+using vn::ThreadPool;
 
 namespace
 {
@@ -17,6 +18,24 @@ TEST(ThreadPoolTest, EnqueueReturnsResult)
     ThreadPool pool(2);
     auto       future = pool.enqueue([](int a, int b) { return a + b; }, 20, 22);
     EXPECT_EQ(future.get(), 42);
+}
+
+TEST(ThreadPoolTest, DiscardingTheFutureStillRunsTheTask)
+{
+    // A caller with no result to collect takes the same entry point: the future is dropped, the callable still runs.
+    ThreadPool         pool(1);
+    std::promise<void> done;
+    auto               future = done.get_future();
+    (void)pool.enqueue([&done] { done.set_value(); });
+    EXPECT_EQ(future.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+}
+
+TEST(ThreadPoolTest, EnqueueOnAStoppedPoolThrows)
+{
+    // The refusal is thrown where the request is made, so a caller holding a future holds a task that will run.
+    ThreadPool pool(2);
+    pool.stop();
+    EXPECT_THROW(pool.enqueue([] { return 1; }), std::logic_error) << "the caller was handed a future for a task the pool will never run";
 }
 
 TEST(ThreadPoolTest, ExecutesAllTasks)

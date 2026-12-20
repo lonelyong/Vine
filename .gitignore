@@ -1,9 +1,12 @@
 /build
+/Testing/
 /vs_build
 /vsc_build
 /build_*
 /build-*
+/vcpkg_installed
 /dist
 .vscode
 .vs
 .cache
+__pycache__

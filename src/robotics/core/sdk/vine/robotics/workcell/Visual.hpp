@@ -1,15 +1,15 @@
 #pragma once
 
+#include <vine/Ptr.hpp>
 #include <vine/robotics/robot_core_global.hpp>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/math/Isometry3.hpp>
 #include <vine/String.hpp>
+#include <vine/math/Isometry3.hpp>
 
-#include <vine/geometry/Material.hpp>
-#include <vine/geometry/Shape.hpp>
+#include <vine/models/Material.hpp>
+#include <vine/models/Shape.hpp>
 
-V_ROBOTICS_WORKCELL_NS_BEGIN
+VN_ROBOTICS_WORKCELL_NS_BEGIN
 
 /**
  * @brief Visual geometry: shape, transform and surface material.
@@ -18,15 +18,14 @@ V_ROBOTICS_WORKCELL_NS_BEGIN
  * material; the owning scene/model keeps them alive, so a visual only borrows
  * them. A value type owned by the rigid body it belongs to.
  */
-class Visual
-{
+class Visual {
   public:
     /**
      * @brief Returns the shape to render.
      *
      * @return The shape, or null when unset.
      */
-    const vine::intrusive_ptr<vine::geometry::Shape>& shape() const
+    const vn::sptr<vn::models::Shape>& shape() const
     {
         return shape_;
     }
@@ -36,7 +35,7 @@ class Visual
      *
      * @param shape New shape.
      */
-    void setShape(const vine::intrusive_ptr<vine::geometry::Shape>& shape)
+    void setShape(const vn::sptr<vn::models::Shape>& shape)
     {
         shape_ = shape;
     }
@@ -66,7 +65,7 @@ class Visual
      *
      * @return The material, or null when unset.
      */
-    const vine::intrusive_ptr<vine::geometry::Material>& material() const
+    const vn::sptr<vn::models::Material>& material() const
     {
         return material_;
     }
@@ -76,7 +75,7 @@ class Visual
      *
      * @param material New material.
      */
-    void setMaterial(const vine::intrusive_ptr<vine::geometry::Material>& material)
+    void setMaterial(const vn::sptr<vn::models::Material>& material)
     {
         material_ = material;
     }
@@ -102,10 +101,10 @@ class Visual
     }
 
   private:
-    vine::intrusive_ptr<vine::geometry::Shape>    shape_;
-    math::Isometry3d                             tf_;
-    vine::intrusive_ptr<vine::geometry::Material> material_;
-    String                                       material_name_;
+    vn::sptr<vn::models::Shape>    shape_;
+    math::Isometry3d                          tf_;
+    vn::sptr<vn::models::Material> material_;
+    String                                    material_name_;
 };
 
-V_ROBOTICS_WORKCELL_NS_END
+VN_ROBOTICS_WORKCELL_NS_END

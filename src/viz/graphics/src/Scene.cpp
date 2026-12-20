@@ -1,95 +1,28 @@
 #include <vine/graphics/Scene.hpp>
 
-#include <vine/graphics/Camera.hpp>
-#include <vine/graphics/Geometry.hpp>
-#include <vine/graphics/Group.hpp>
-#include <vine/graphics/Material.hpp>
-#include <vine/graphics/RenderCommand.hpp>
-#include <vine/graphics/StateNode.hpp>
-#include <vine/math/Transform3.hpp>
+#include "LayerEpoch.hpp"
+#include "ScenePublisher.hpp"
 
 #include <algorithm>
-#include <array>
+#include <memory>
+#include <utility>
+#include <vector>
 
-V_GRAPHICS_NS_BEGIN
+#include <vine/graphics/AutoTransform.hpp>
+#include <vine/graphics/Camera.hpp>
+#include <vine/graphics/Group.hpp>
+#include <vine/graphics/LightRig.hpp>
+#include <vine/graphics/DrawItem.hpp>
 
-using vine::math::Vec3d;
-using vine::math::Vec4d;
+VN_GRAPHICS_NS_BEGIN
 
-V_OBJECT_META_IMPL(Scene, vine::Object);
+VN_OBJECT_META_IMPL(Scene, vn::Object);
 
-namespace
+// The collector's internals: the frustum, the per-pass bound cache, the folded inherited state and the baked half of
+// a collection. Named `detail` (not an anonymous namespace) because Scene's header forward-declares the bake type -
+// nothing outside this translation unit names any of them.
+namespace detail
 {
-
-/**
- * @brief View frustum defined by six planes, used for culling.
- *
- * Planes are stored in the order: left, right, bottom, top, near, far.
- * Each plane is a 4-vector (a, b, c, d) satisfying
- * a*x + b*y + c*z + d = 0 in world space.
- */
-class Frustum {
-  public:
-    /** @brief Extracts the frustum from a combined view-projection matrix.
-     *
-     * @param vp Combined projection * view matrix.
-     * @return Frustum with normalized plane equations.
-     */
-    static Frustum fromViewProjection(const Mat4d& vp)
-    {
-        Frustum f;
-        const auto row = [&vp](int r) {
-            return Vec4d(vp.element(r, 0), vp.element(r, 1), vp.element(r, 2),
-                         vp.element(r, 3));
-        };
-        const Vec4d r0 = row(0);
-        const Vec4d r1 = row(1);
-        const Vec4d r2 = row(2);
-        const Vec4d r3 = row(3);
-        f.planes_[0] = r3 + r0;  // left
-        f.planes_[1] = r3 - r0;  // right
-        f.planes_[2] = r3 + r1;  // bottom
-        f.planes_[3] = r3 - r1;  // top
-        f.planes_[4] = r3 + r2;  // near
-        f.planes_[5] = r3 - r2;  // far
-        for (auto& p : f.planes_) {
-            const Vec3d n(p.x, p.y, p.z);
-            const double len = n.length();
-            if (len > 1e-12) {
-                p.x /= len;
-                p.y /= len;
-                p.z /= len;
-                p.w /= len;
-            }
-        }
-        return f;
-    }
-
-    /** @brief Tests whether a box lies fully outside the frustum.
-     *
-     * Uses the p-vertex test: the box is outside when its corner most in the
-     * direction of a plane normal is still behind that plane.
-     *
-     * @param box World-space axis-aligned bounding box.
-     * @return true when the box is fully outside the frustum.
-     */
-    bool isOutside(const Aabbd& box) const
-    {
-        for (const auto& p : planes_) {
-            const Vec3d n(p.x, p.y, p.z);
-            const Vec3d pos{ (n.x >= 0.0) ? box.max().x : box.min().x,
-                             (n.y >= 0.0) ? box.max().y : box.min().y,
-                             (n.z >= 0.0) ? box.max().z : box.min().z };
-            if (n.dot(pos) + p.w < 0.0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-  private:
-    std::array<Vec4d, 6> planes_{};
-};
 
 /**
  * @brief Recursively finds a node by name.
@@ -98,78 +31,96 @@ class Frustum {
  * @param name Name to find.
  * @return Matching node, or null.
  */
-NodePtr findNodeRecursive(const Node* node, const String& name)
+sptr<Node> findNodeRecursive(const sptr<Node>& node, const String& name)
 {
     if (node == nullptr) {
-        return NodePtr();
+        return sptr<Node>();
     }
     if (node->name() == name) {
-        return NodePtr(const_cast<Node*>(node));
+        return node;
     }
-    if (const auto* group = dynamic_cast<const Group*>(node)) {
+    if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            NodePtr found = findNodeRecursive(child.get(), name);
+            sptr<Node> found = findNodeRecursive(child, name);
             if (found != nullptr) {
                 return found;
             }
         }
     }
-    return NodePtr();
+    return sptr<Node>();
 }
 
 /**
- * @brief Recursively collects render commands from a node subtree.
+ * @brief Unions the world-space boxes of a subtree's VISIBLE content the @p layer_mask selects.
  *
- * Container nodes (Group and its subclasses) are descended into; a leaf
- * Geometry emits one render command baked with its world matrix (the product
- * of enclosing MatrixTransforms). Nodes fully outside the frustum (and their
- * subtrees) are culled.
+ * The scene's box answers for what it would DRAW (see Scene::boundingBox), so an invisible node prunes
+ * its whole subtree - the same rule the draw list's build (bakeSubtree in DrawListBake) and the ray walks
+ * (RayIntersection) apply. The layers fold down (nearest declaration wins) and the mask is tested where
+ * a box is contributed (the drawn node), like the collection: a container stands for structure and is
+ * never pruned by the mask. Every other node answers through its own boundingBox(), which stays the
+ * purely GEOMETRIC query (see Node::boundingBox) - the selection is this query's own fold, not a change
+ * to what a node says about itself. A billboard (AutoTransform) is answered by its own conservative box
+ * before the Group recursion: its orientation depends on the drawing camera, so a per-view box here
+ * would make the scene bound depend on which pass looked last.
  *
- * @param node    Root node to traverse.
- * @param frustum View frustum for culling.
- * @param out     Output command list.
+ * @param node             Subtree root to measure.
+ * @param inherited_layers Layers @p node inherits from its ancestors (kDefaultLayer at the top).
+ * @param layer_mask       Layers this query measures (see Node::setLayers).
+ * @return World-space union of the selected visible content, empty when nothing in it is selected.
  */
-void collectNodeCommands(const Node* node, const Frustum& frustum, float opacity,
-                         std::vector<RenderCommand>& out)
+Aabbd visibleWorldBox(const Node& node, std::uint32_t inherited_layers, std::uint32_t layer_mask)
 {
-    if (node == nullptr || !node->isVisible()) {
-        return;
+    if (!node.isVisible()) {
+        return Aabbd::empty();
     }
-    if (frustum.isOutside(node->boundingBox())) {
-        return;
+    if ((node.subtreeLayerUnion(inherited_layers) & layer_mask) == 0) {
+        return Aabbd::empty();
     }
-    // Opacity multiplies down the hierarchy: scene x ancestors x node. A leaf
-    // Geometry is itself a node, so its own opacity folds here; a material
-    // never contributes transparency.
-    const float node_opacity = opacity * node->opacity();
-
-    if (const auto* geometry = dynamic_cast<const Geometry*>(node)) {
-        Material* material = geometry->material();
-        const float effective = std::clamp(node_opacity, 0.0f, 1.0f);
-        auto& cmd = out.emplace_back(
-            intrusive_ptr<Geometry>(const_cast<Geometry*>(geometry)),
-            intrusive_ptr<Material>(material), node->worldMatrix());
-        cmd.opacity = effective;
-        cmd.isTransparent = effective < 1.0f - 1e-6f;
-        // Render state folds along the node path: every StateNode from the
-        // scene root to this geometry contributes, deeper nodes overriding.
-        cmd.renderState = effectiveRenderState(node);
-        // Shading program resolves leaf-first then ancestor StateNodes.
-        cmd.program = effectiveProgram(node);
-        return;
+    const std::uint32_t layers = node.layers().value_or(inherited_layers);
+    if (const auto* billboard = obj_cast<AutoTransform>(&node)) {
+        // A billboard's world box depends on the camera that draws it. Its own answer is the conservative
+        // sphere-box, which is a superset of every orientation (and of every layer selection) - a scene
+        // bound may be too large, never too small.
+        return billboard->boundingBox();
     }
-    if (const auto* group = dynamic_cast<const Group*>(node)) {
+    if (const auto* group = obj_cast<Group>(&node)) {
+        Aabbd box = Aabbd::empty();
         for (const auto& child : group->children()) {
-            collectNodeCommands(child.get(), frustum, node_opacity, out);
+            const Aabbd child_box = visibleWorldBox(*child, layers, layer_mask);
+            if (child_box.isValid()) {
+                box.expandBy(child_box);
+            }
         }
+        return box;
     }
+    // The content selection, taken where the box is contributed (the drawn node): a container stands
+    // for structure, so the mask never prunes it (see Scene::collectDrawItems).
+    if ((layers & layer_mask) == 0) {
+        return Aabbd::empty();
+    }
+    return node.boundingBox();
 }
 
-}  // namespace
 
-Scene::Scene() = default;
 
-Scene::~Scene() = default;
+} // namespace
+
+Scene::Scene()
+  : id_(ContentRegistry::instance().allocate<SceneTag>())
+  , publisher_(std::make_unique<detail::ScenePublisher>(*this))
+{}
+
+Scene::~Scene()
+{
+    // The id leaves with the scene: a table that still names it afterwards reads "gone" instead of resolving to
+    // whatever occupies the same address next (see ContentId.hpp and PublicationStore's binding key).
+    ContentRegistry::instance().release(id_.handle());
+}
+
+SceneId Scene::id() const noexcept
+{
+    return id_;
+}
 
 String Scene::name() const
 {
@@ -188,7 +139,14 @@ bool Scene::isVisible() const
 
 void Scene::setVisible(bool visible)
 {
+    if (visible_ == visible) {
+        return; // no content change: keep the frame's memo usable
+    }
     visible_ = visible;
+    // NO ANNOUNCEMENT, AND NO WALK. The flag is read where the derived table is built (ScenePublisher::ensureRows), so
+    // hiding a scene empties its next publication by the same call that would have rebuilt it, and showing it again
+    // rebuilds from the tree that never left - while an announcement here would invalidate every node's box for a
+    // switch no node states (review 22 `Z29`).
 }
 
 float Scene::opacity() const
@@ -198,58 +156,114 @@ float Scene::opacity() const
 
 void Scene::setOpacity(float opacity)
 {
+    // Clamped where it is authored, like Node::setOpacity (review 17 W9): the fold is a product of fractions, and a
+    // multiplier outside the range has no meaning the picture could express.
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    if (opacity_ == opacity) {
+        return; // no content change: keep the frame's memo usable
+    }
     opacity_ = opacity;
+    invalidateContent();
 }
 
-NodePtr Scene::root() const
+sptr<Node> Scene::root() const
 {
     return root_;
 }
 
-void Scene::setRoot(intrusive_ptr<Node> root)
+void Scene::setRoot(sptr<Node> root)
 {
+    if (root_ == root) {
+        return; // no content change: keep the frame's memo usable
+    }
+    // A root must be a ROOT (see the class note): a node that is still a child of a Group is detached first,
+    // exactly like Group::addChild detaches from the old parent. Without this, "set this as my root" would
+    // silently render the subtree at another tree's transform. Only Groups own children, so the cast is the
+    // same one Group::addChild uses to reach an old parent.
+    if (root != nullptr && root->parent() != nullptr) {
+        if (auto* old_parent = obj_cast<Group>(root->parent())) {
+            old_parent->removeChild(root.get());
+        }
+    }
     root_ = std::move(root);
+    detail::announceLayerChange();
+    // NO CONTENT ANNOUNCEMENT: the derived table records WHICH root it describes (`ScenePublisher::baked_root_`), so
+    // the swap is caught by identity on the next collect - and announcing on the new tree would invalidate every box
+    // of a tree that is only now being adopted (review 22 `Z30`).
 }
 
-NodePtr Scene::findNode(const String& name) const
+bool Scene::hasRootedRoot() const
+{
+    return root_ != nullptr && root_->parent() == nullptr;
+}
+
+sptr<Node> Scene::findNode(const String& name) const
 {
     if (root_ != nullptr) {
-        return findNodeRecursive(root_.get(), name);
+        return detail::findNodeRecursive(root_, name);
     }
-    return NodePtr();
+    return sptr<Node>();
 }
 
 void Scene::clear()
 {
+    if (root_ == nullptr) {
+        return;
+    }
+    // The table follows the root by IDENTITY (see ScenePublisher::ensureRows): dropping the share here is all it takes
+    // for the next collect to answer an empty picture, and the publication cache is reset then (review 22 `Z30`).
     root_.reset();
+    detail::announceLayerChange();
 }
 
-void Scene::addLight(intrusive_ptr<Light> light)
+void Scene::invalidateLightSet() noexcept
+{
+    // THE LIST IS THE CACHE'S IDENTITY: a list mutator is the one moment a removed light's id is released and its slot
+    // may be reused. Dropping the cached answer here keeps the cache a statement about the list it was built from; the
+    // key itself is `(LightId, revision)`, so a stale id can never resolve to a later light either (see ContentId.hpp).
+    light_set_.reset();
+    light_key_.clear();
+}
+
+void Scene::addLight(sptr<Light> light)
 {
     if (light == nullptr) {
         return;
     }
     lights_.emplace_back(std::move(light));
+    invalidateLightSet();
 }
 
-void Scene::removeLight(raw_ptr<Light> light)
+void Scene::removeLight(rptr<Light> light)
 {
     if (light == nullptr) {
         return;
     }
-    auto it = std::find_if(lights_.begin(), lights_.end(),
-                           [light](const LightPtr& ptr) { return ptr.get() == light; });
+    auto it = std::find_if(lights_.begin(), lights_.end(), [light](const sptr<Light>& ptr) { return ptr.get() == light; });
     if (it != lights_.end()) {
         lights_.erase(it);
+        invalidateLightSet();
     }
 }
 
 void Scene::clearLights()
 {
     lights_.clear();
+    invalidateLightSet();
 }
 
-const std::vector<LightPtr>& Scene::lights() const
+void Scene::addLighting(const LightRig& rig)
+{
+    rig.addTo(*this);
+}
+
+void Scene::setLighting(const LightRig& rig)
+{
+    clearLights();
+    rig.addTo(*this);
+}
+
+const std::vector<sptr<Light>>& Scene::lights() const
 {
     return lights_;
 }
@@ -259,39 +273,110 @@ bool Scene::hasLights() const
     return !lights_.empty();
 }
 
-Aabbd Scene::boundingBox() const
+sptr<const LightSet> Scene::lightSet() const
 {
-    if (!visible_ || root_ == nullptr || !root_->isVisible()) {
+    // THE KEY IS THE LIST ITSELF, AS IDENTITY + REVISION: a light's setters write fields in place (nothing on the graph
+    // announces it), so the revision is what tells "the same eight lights" from "the same eight lights, one recoloured".
+    // THE IDENTITY IS THE LIGHT'S OWN HANDLE (LightId), not its address: a removed light's id is released, so a stale
+    // entry can never match a later light built in the same block (see ContentId.hpp).
+    // A LIST EDIT IS NOT COMPARED AT ALL: every mutator dropped this cache (see invalidateLightSet).
+    // The comparison walks the list on every ask - the copy it replaces walked and copied the same values.
+    bool unchanged = light_set_ != nullptr && light_key_.size() == lights_.size();
+    for (std::size_t index = 0; unchanged && index < lights_.size(); ++index) {
+        const Light* light = lights_[index].get();
+        const LightId id   = light != nullptr ? light->id() : LightId{};
+        unchanged          = light_key_[index].first == id &&
+                             light_key_[index].second == (light != nullptr ? light->revision() : 0U);
+    }
+    if (!unchanged) {
+        std::vector<LightValue> values;
+        values.reserve(lights_.size());
+        light_key_.resize(lights_.size());
+        for (std::size_t index = 0; index < lights_.size(); ++index) {
+            const Light* light = lights_[index].get();
+            // A null entry keeps its slot as the default disabled light, exactly as the per-pass copy did.
+            values.push_back(light != nullptr ? light->value() : LightValue{});
+            light_key_[index] = { light != nullptr ? light->id() : LightId{}, light != nullptr ? light->revision() : 0U };
+        }
+        light_set_ = LightSet::create(std::move(values));
+    }
+    return light_set_;
+}
+
+Aabbd Scene::boundingBox(std::uint32_t layer_mask) const
+{
+    if (!visible_ || !hasRootedRoot()) {
         return Aabbd::empty();
     }
-    return root_->boundingBox();
+    return detail::visibleWorldBox(*root_, kDefaultLayer, layer_mask);
 }
 
-std::vector<RenderCommand> Scene::collectRenderCommands(raw_ptr<const Camera> camera) const
+std::shared_ptr<const std::vector<DrawItem>>
+Scene::collectDrawItems(rptr<const Camera> camera, std::uint32_t layer_mask, const Viewport* viewport) const
 {
-    std::vector<RenderCommand> commands;
-    if (camera == nullptr || !visible_ || root_ == nullptr) {
-        return commands;
+    if (camera == nullptr) {
+        // The empty answer, shared rather than built: a caller with no camera asks for nothing.
+        return detail::noCommands();
     }
-    const Mat4d view_proj = camera->projectionMatrix() * camera->viewMatrix();
-    const Frustum frustum = Frustum::fromViewProjection(view_proj);
-    collectNodeCommands(root_.get(), frustum, opacity_, commands);
-    // Sort: opaque front-to-back (near first), transparent back-to-front
-    // (far first) after the opaque batch. Transparent objects need painter's
-    // order for correct alpha blending.
-    const Vec3d eye = camera->eye();
-    std::stable_sort(commands.begin(), commands.end(),
-                     [&eye](const RenderCommand& lhs, const RenderCommand& rhs) {
-                         if (lhs.isTransparent != rhs.isTransparent) {
-                             return !lhs.isTransparent;
-                         }
-                         const auto lhs_pos = lhs.modelMatrix * vine::math::Point3d(0.0, 0.0, 0.0);
-                         const auto rhs_pos = rhs.modelMatrix * vine::math::Point3d(0.0, 0.0, 0.0);
-                         const double lhs_dist = (lhs_pos.asVector() - eye).length();
-                         const double rhs_dist = (rhs_pos.asVector() - eye).length();
-                         return lhs.isTransparent ? lhs_dist > rhs_dist : lhs_dist < rhs_dist;
-                     });
-    return commands;
+    // The camera overload states the same view as the value overload: one camera snapshot, the rectangle the caller
+    // could state, and the layers to draw (see View).
+    View view;
+    view.camera     = CameraSnapshot::of(*camera);
+    view.viewport   = viewport != nullptr ? *viewport : Viewport{};
+    view.layer_mask = layer_mask;
+    return collectDrawItems(view);
 }
 
-V_GRAPHICS_NS_END
+std::shared_ptr<const std::vector<DrawItem>> Scene::collectDrawItems(const View& view) const
+{
+    // THE QUESTION BELONGS TO THE DERIVED SIDE (see detail::ScenePublisher): this scene's baked rows, its memo key
+    // and its edit batch are what the answer depends on, and none of them is authored content.
+    return publisher_->collectDrawItems(view);
+}
+
+ScenePublishResult Scene::publish()
+{
+    return publisher_->publish();
+}
+
+SceneSnapshotRef Scene::publishedSnapshot() const
+{
+    return publisher_->publishedSnapshot();
+}
+
+void Scene::beginEdit()
+{
+    publisher_->beginEdit();
+}
+
+void Scene::endEdit()
+{
+    publisher_->endEdit();
+}
+
+void Scene::setContentFrame(std::uint64_t frame)
+{
+    publisher_->setContentFrame(frame);
+}
+
+void Scene::invalidateContent()
+{
+    publisher_->invalidateContent();
+}
+
+std::uint64_t Scene::contentCollectCount() const noexcept
+{
+    return publisher_->collectCount();
+}
+
+std::uint64_t Scene::contentCollectReuseCount() const noexcept
+{
+    return publisher_->reuseCount();
+}
+
+std::uint64_t Scene::contentBakeCount() const noexcept
+{
+    return publisher_->bakeCount();
+}
+
+VN_GRAPHICS_NS_END

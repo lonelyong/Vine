@@ -1,6 +1,6 @@
-#include <vine/robotics/workcell/MotionDevice.hpp>
+﻿#include <vine/robotics/workcell/MotionDevice.hpp>
 
-V_ROBOTICS_WORKCELL_NS_BEGIN
+VN_ROBOTICS_WORKCELL_NS_BEGIN
 
 MotionDevice::MotionDevice() = default;
 
@@ -17,62 +17,68 @@ std::unique_ptr<DeviceData> MotionDeviceData::clone() const
     return out;
 }
 
-std::unique_ptr<MotionDeviceData> MotionDevice::AsMotionData(std::unique_ptr<DeviceData> data)
+std::unique_ptr<MotionDeviceData> MotionDevice::asMotionData(std::unique_ptr<DeviceData> data)
 {
-    // 定义数据向下转型为 MotionDeviceData; 若为普通 DeviceData 则包装补全
-    auto* const raw = data.release();
-    std::unique_ptr<MotionDeviceData> motion_data(dynamic_cast<MotionDeviceData*>(raw));
-    if (!motion_data) {
-        motion_data = std::make_unique<MotionDeviceData>();
-        if (raw) {
-            motion_data->metadata = std::move(raw->metadata);
-            motion_data->links    = std::move(raw->links);
-            motion_data->joints   = std::move(raw->joints);
-            delete raw;
-        }
+    // A null definition means "leave the device uninitialized" (Device::init's contract); it must reach initDevice()
+    // as null instead of being wrapped into an empty definition that initDevice() would reject as having no base link.
+    if (!data) {
+        return nullptr;
     }
+    // Down-cast the definition data to MotionDeviceData; a plain DeviceData is wrapped to fill in the motion fields.
+    if (auto* const motion = dynamic_cast<MotionDeviceData*>(data.get())) {
+        data.release();
+        return std::unique_ptr<MotionDeviceData>(motion);
+    }
+    auto motion_data = std::make_unique<MotionDeviceData>();
+    motion_data->takeBaseFrom(std::move(*data));
     return motion_data;
 }
 
 void MotionDevice::init(std::unique_ptr<DeviceData> data)
 {
-    initMotion(AsMotionData(std::move(data)));
+    initMotion(asMotionData(std::move(data)));
 }
 
 void MotionDevice::initMotion(std::unique_ptr<MotionDeviceData> data)
 {
-    // 基础构建(连杆/关节/末端视图)
+    // Base construction: the link / joint / end views.
     initDevice(std::move(data));
 
-    // 基础构建失败(如无关节或无末端)则清空运动数据缓存, 使空设备状态一致
+    // A failed base construction (no joints, or no end) clears the motion cache, so an empty device still reads consistently.
     if (!isValid() || !getEnd(0)) {
         kinematics_.reset();
-        home_q_             = kinematics::Q{};
-        lower_bounds_       = kinematics::Q{};
-        upper_bounds_       = kinematics::Q{};
-        velocity_limits_    = kinematics::Q{};
-        acceleration_limits_ = kinematics::Q{};
+        home_q_ = kinematics::Q{};
         return;
     }
 
-    // 目前所有运动设备都按串联链处理: 由基座坐标系到第一个末端建立运动学模型
+    // Every motion device is a serial chain today: the kinematics model runs from the base frame to the first end.
     kinematics_ = std::make_unique<kinematics::SerialKinematics>(baseFrame(), getEnd(0));
 
-    // 从运动学推导运动范围与速度/加速度上限(逐自由度)
-    lower_bounds_        = kinematics_->lowerBounds();
-    upper_bounds_        = kinematics_->upperBounds();
-    velocity_limits_     = kinematics_->maxVelocityLimits();
-    acceleration_limits_ = kinematics_->maxAccelerationLimits();
+    // The definition RECORDS the IK solver it prefers, and the preference is applied HERE because `init()` is the one
+    // door a definition enters through - a package read from a file and a definition installed by an edit then answer
+    // the same solver. `None` means "no preference recorded" (an older file) and leaves the default in place, the rule
+    // the loader stated before it asked `init()` for the device. An analytic solver the chain cannot use falls back to
+    // the iterative one: keeping it would leave the device with no IK at all.
+    const kinematics::IKSolverType recorded = metadata().ik_solver_type;
+    if (recorded != kinematics::IKSolverType::None) {
+        kinematics_->setIKSolverType(recorded);
+        const kinematics::IKSolver* const solver = kinematics_->ikSolver();
+        if (recorded != kinematics::IKSolverType::Iterative && (solver == nullptr || !solver->isValid())) {
+            kinematics_->setIKSolverType(kinematics::IKSolverType::Iterative);
+        }
+    }
 
-    // 默认 Home 位: 取最靠近 0 且在运动范围内的关节状态
+    // Default home pose: the joint state closest to 0 that is inside the motion range; an unbounded joint (lower >= upper) homes at 0.
+    const kinematics::Q& lower = kinematics_->lowerBounds();
+    const kinematics::Q& upper = kinematics_->upperBounds();
     home_q_ = kinematics::Q{};
-    for (std::size_t i = 0; i < lower_bounds_.size(); ++i) {
+    for (std::size_t i = 0; i < lower.size(); ++i) {
         double value = 0.0;
-        if (value < lower_bounds_[i] || value > upper_bounds_[i]) {
-            value = (lower_bounds_[i] + upper_bounds_[i]) * 0.5;
+        if (lower[i] < upper[i] && (value < lower[i] || value > upper[i])) {
+            value = (lower[i] + upper[i]) * 0.5;
         }
         home_q_.append(value);
     }
 }
 
-V_ROBOTICS_WORKCELL_NS_END
+VN_ROBOTICS_WORKCELL_NS_END

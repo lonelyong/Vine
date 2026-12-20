@@ -1,115 +1,101 @@
 #include <vine/graphics/AxisGizmo.hpp>
 
-#include <vine/Colorf.hpp>
-#include <vine/graphics/Camera.hpp>
-#include <vine/graphics/Geometry.hpp>
-#include <vine/graphics/Group.hpp>
-#include <vine/graphics/Material.hpp>
-#include <vine/graphics/Node.hpp>
-#include <vine/graphics/RenderBackend.hpp>
-#include <vine/graphics/Scene.hpp>
-#include <vine/geometry/IndexedTriangleMesh.hpp>
-
-#include <cstdint>
 #include <utility>
 
-V_GRAPHICS_NS_BEGIN
+#include <vine/graphics/Camera.hpp>
+#include <vine/graphics/CameraMirror.hpp>
+#include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/Group.hpp>
+#include <vine/graphics/Light.hpp>
+#include <vine/graphics/Scene.hpp>
 
-V_OBJECT_META_IMPL(AxisGizmo, RenderPass);
+#include "PixelGeometry.hpp"
+
+VN_GRAPHICS_NS_BEGIN
+
+VN_OBJECT_META_IMPL(AxisGizmo, Object);
 
 namespace
 {
 
-/**
- * @brief Appends an axis-aligned box to the mesh arrays.
- *
- * Builds six flat-shaded faces with outward, counter-clockwise (seen from the
- * outside) winding so the box is consistent and renders from either side.
- *
- * @param positions Box vertex positions (appended).
- * @param normals   Per-vertex face normals (appended).
- * @param indices   Triangle indices (appended).
- * @param mn        Minimum corner.
- * @param mx        Maximum corner.
- */
-void appendBox(vine::geometry::Vec3fArray& positions, vine::geometry::Vec3fArray& normals,
-               vine::geometry::UInt32Array& indices, const vine::math::Vec3f& mn,
-               const vine::math::Vec3f& mx)
-{
-    using vine::math::Vec3f;
+/// Ambient floor of the marker's own rig: an arrow's colour stays readable where the key light does not reach.
+constexpr float kAmbientIntensity = 0.45f;
+/// Key light of the marker's own rig: enough shading to read a shaft as a cylinder and a tip as a cone.
+constexpr float kKeyIntensity = 0.75f;
 
-    const Vec3f c = (mn + mx) * 0.5f;
-    const float h[3] = { (mx.x - mn.x) * 0.5f, (mx.y - mn.y) * 0.5f, (mx.z - mn.z) * 0.5f };
-    const auto axis = [](int a) {
-        return a == 0 ? Vec3f(1.0f, 0.0f, 0.0f) : (a == 1 ? Vec3f(0.0f, 1.0f, 0.0f)
-                                                           : Vec3f(0.0f, 0.0f, 1.0f));
-    };
-    const float cu[4] = { -1.0f, 1.0f, 1.0f, -1.0f };
-    const float cv[4] = { -1.0f, -1.0f, 1.0f, 1.0f };
-
-    for (int f = 0; f < 6; ++f) {
-        const int a = f / 2;        // face normal axis.
-        const bool neg = (f % 2) == 1;
-        const int nxt = (a + 1) % 3;
-        const int nxt2 = (a + 2) % 3;
-        const int ua = neg ? nxt2 : nxt;
-        const int va = neg ? nxt : nxt2;
-        const Vec3f n = neg ? -axis(a) : axis(a);
-        const Vec3f u = axis(ua);
-        const Vec3f v = axis(va);
-
-        const std::uint32_t base = static_cast<std::uint32_t>(positions.size());
-        for (int k = 0; k < 4; ++k) {
-            positions.push_back(c + n * h[a] + u * (cu[k] * h[ua]) + v * (cv[k] * h[va]));
-            normals.push_back(n);
-        }
-        indices.push_back(base + 0);
-        indices.push_back(base + 1);
-        indices.push_back(base + 2);
-        indices.push_back(base + 0);
-        indices.push_back(base + 2);
-        indices.push_back(base + 3);
-    }
-}
-
-}  // namespace
+} // namespace
 
 AxisGizmo::AxisGizmo()
 {
-    // Framing camera: square perspective that fits the unit sticks at the
+    // Framing camera: square perspective that fits the unit marker at the
     // mirror distance. The view is overwritten every frame by Orientation
     // mirroring; only the framing distance and projection are kept. Owned by
     // this gizmo so the pass' raw camera pointer never dangles.
-    camera_ = intrusive_ptr<Camera>(new Camera());
-    // Framing distance chosen so the unit sticks fill most of the square
+    camera_ = vn::make_shared<Camera>();
+    // Framing distance chosen so the unit marker fills most of the square
     // sub-viewport (half-height = 3.3 * tan(22.5) ~ 1.37 world units maps a
-    // length-1 stick to ~73% of the half box).
-    camera_->setViewMatrixAsLookAt(vine::math::Vec3d(0.0, 0.0, 3.3), vine::math::Vec3d(0.0, 0.0, 0.0),
-                                   vine::math::Vec3d(0.0, 1.0, 0.0));
-    camera_->setProjectionMatrixAsPerspective(45.0, 1.0, 0.05, 20.0);
-    setCamera(camera_.get());
+    // length-1 arrow to ~73% of the half box).
+    camera_->lookAt(vn::math::Vec3d(0.0, 0.0, 3.3), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
+    camera_->setPerspective(45.0, 0.05, 20.0);
+    // The picture's shape is the camera's (see Camera), and the box this camera frames is a SQUARE
+    // (see onSurfaceResized) - so it is 1:1, stated here where the camera is configured rather than left to
+    // whatever the rectangle it ends up drawing into happens to be.
+    camera_->setAspect(1.0);
 
-    // A HUD pass draws over the main content each frame: never clear.
-    setClearEnabled(false);
+    // The marker carries its OWN light rig: a HUD overlay is drawn in its own scene, whose only other source of light
+    // would be the backends' flat ambient fallback - which leaves the arrows as colour silhouettes, with no shading
+    // to read a shaft as a cylinder or a tip as a cone. The key light follows the camera (see applyMirror), so the
+    // face the camera sees is the lit one from every orbit.
+    ambient_   = Light::createAmbient();
+    ambient_->setIntensity(kAmbientIntensity);
+    key_light_ = Light::createDirectional(vn::math::Vec3d(0.0, 0.0, -1.0));
+    key_light_->setIntensity(kKeyIntensity);
+
     rebuild();
 }
 
 AxisGizmo::~AxisGizmo() = default;
 
+sptr<Camera> AxisGizmo::camera() const
+{
+    return camera_;
+}
+
+Viewport AxisGizmo::boxViewport() const
+{
+    return box_;
+}
+
 void AxisGizmo::setAxisLength(double length)
 {
-    if (length > 0.0 && length != axis_length_) {
-        axis_length_ = length;
+    if (length > 0.0 && length != style_.length) {
+        style_.length = length;
         rebuild();
     }
 }
 
 void AxisGizmo::setThickness(double thickness)
 {
-    if (thickness > 0.0 && thickness != thickness_) {
-        thickness_ = thickness;
+    if (thickness > 0.0 && thickness != style_.tip_radius) {
+        // An arrow's widest radius is its cone's; the shaft keeps the share a default marker gives it, so a thicker
+        // marker stays an arrow rather than becoming a spike on a hairline.
+        style_.tip_radius   = thickness;
+        style_.shaft_radius = thickness * kAxesShaftToTipRatio;
         rebuild();
     }
+}
+
+void AxisGizmo::setStyle(const AxesStyle& style)
+{
+    if (style != style_) {
+        style_ = style;
+        rebuild();
+    }
+}
+
+const AxesStyle& AxisGizmo::axesStyle() const
+{
+    return style_;
 }
 
 void AxisGizmo::setBoxSize(int size)
@@ -128,19 +114,19 @@ void AxisGizmo::setPixelRatio(double ratio)
     }
 }
 
-void AxisGizmo::setSourceCamera(raw_ptr<Camera> camera)
+void AxisGizmo::setSourceCamera(const sptr<Camera>& camera)
 {
     source_camera_ = camera;
 }
 
-raw_ptr<Camera> AxisGizmo::sourceCamera() const
+sptr<Camera> AxisGizmo::sourceCamera() const
 {
-    return source_camera_;
+    return source_camera_.lock();
 }
 
-raw_ptr<Scene> AxisGizmo::content() const
+sptr<Scene> AxisGizmo::content() const
 {
-    return content_.get();
+    return content_;
 }
 
 void AxisGizmo::onSurfaceResized(int width, int height)
@@ -150,82 +136,82 @@ void AxisGizmo::onSurfaceResized(int width, int height)
     if (surface_w_ <= 0 || surface_h_ <= 0) {
         return;
     }
-    // Convert the Qt logical surface size into device pixels, which is the
-    // space the backend's native surface uses for viewports.
-    const int dev_w = static_cast<int>(surface_w_ * pixel_ratio_);
-    const int dev_h = static_cast<int>(surface_h_ * pixel_ratio_);
-    if (dev_w <= 0 || dev_h <= 0) {
+    // Convert the host's logical surface size into device pixels, which is the space the backend's native
+    // surface uses for viewports. The box and its margin are DEVICE pixels (the same unit the readout next door
+    // states): a host on a high-DPI display that wants a larger gizmo states a larger size, so nothing is scaled
+    // twice here.
+    const detail::DeviceSize device = detail::toDeviceSize(detail::LogicalSize{ surface_w_, surface_h_ }, detail::PixelRatio{ pixel_ratio_ });
+    if (!device.isValid()) {
         return;
     }
     // Bottom-left corner in top-left-origin device coordinates.
-    const int side = size_px_ > dev_h - 2 * margin_px_ ? dev_h - 2 * margin_px_ : size_px_;
-    setViewport(margin_px_, dev_h - margin_px_ - side, side, side);
+    //
+    // A window mid-layout can be smaller than the box plus its margins (measured 100x30 on the demo's
+    // first shown frame): then the box does not fit and the honest spelling of that is a ZERO-area
+    // rectangle, which the backend's empty-rectangle rule skips. The naive `device.height - 2 * margin_px_`
+    // went NEGATIVE there and announced a -2x-2 viewport - the same skip downstream, but as garbage
+    // handed to the backend rather than a stated decision.
+    const int fitted = device.height - 2 * margin_px_;
+    const int side   = fitted > 0 ? (size_px_ > fitted ? fitted : size_px_) : 0;
+    box_             = Viewport{ area_x_ + margin_px_, area_y_ + device.height - margin_px_ - side, side, side };
 }
 
-void AxisGizmo::execute(raw_ptr<Scene> /*scene*/, raw_ptr<RenderBackend> backend)
+void AxisGizmo::setAreaOrigin(int x, int y)
+{
+    if (area_x_ == x && area_y_ == y) {
+        return;
+    }
+    area_x_ = x;
+    area_y_ = y;
+    // Re-lay out inside the new area with the size that is already known, so the overlay is where it belongs
+    // on the very next frame rather than on the next resize.
+    onSurfaceResized(surface_w_, surface_h_);
+}
+
+void AxisGizmo::onFrame(const FrameContext&)
 {
     applyMirror();
-    RenderPass::execute(content_.get(), backend);
+    // WHAT THIS HOOK WROTE IS WHAT THE FRAME DRAWS: a frame takes the scene's latest publication (see
+    // detail::PublicationStore), so an update that moved content posts one - a hook that edited content and stayed
+    // silent would leave the frame drawing the previous picture.
+    if (content_ != nullptr) {
+        (void)content_->publish();
+    }
 }
 
 void AxisGizmo::applyMirror()
 {
-    applyCameraMirror(camera_.get(), source_camera_, MirrorMode::Orientation);
+    if (const sptr<Camera> source = source_camera_.lock(); source != nullptr) {
+        applyCameraMirror(camera_.get(), source.get(), MirrorMode::Orientation);
+    }
+
+    // The key light travels from the eye towards what the framing camera looks at, so the side the camera sees is the
+    // lit one at every orbit (a world-fixed light would leave an arrow flat exactly when the view arrives from its far
+    // side). The framing camera always looks at the marker's origin - applyCameraMirror() builds it that way.
+    if (key_light_ != nullptr) {
+        const vn::math::Vec3d forward = camera_->target() - camera_->eye();
+        if (forward.length() > 1.0e-9) {
+            key_light_->setDirection(forward.normalized());
+        }
+    }
 }
 
 void AxisGizmo::rebuild()
 {
-    using vine::math::Vec3f;
-    const float l = static_cast<float>(axis_length_);
-    const float t = static_cast<float>(thickness_);
+    // ONE geometry, ONE draw: the marker's three arrows share a vertex stream and are told apart by their vertex
+    // colour (see makeAxesMarker). What the gizmo adds to that geometry is its camera, its light rig and its box - the
+    // arrows' streams are a prototype's, shared with every other marker built from the same style.
+    auto axes = makeAxesMarker(style_);
+    axes->setName(u8"axis_gizmo");
 
-    struct Stick {
-        Vec3f mn;
-        Vec3f mx;
-        Colorf color;
-    };
-    const Stick sticks[3] = {
-        { Vec3f(0.0f, -t, -t), Vec3f(l, t, t), Colorf(0.9f, 0.2f, 0.2f, 1.0f) },
-        { Vec3f(-t, 0.0f, -t), Vec3f(t, l, t), Colorf(0.2f, 0.8f, 0.2f, 1.0f) },
-        { Vec3f(-t, -t, 0.0f), Vec3f(t, t, l), Colorf(0.2f, 0.4f, 0.95f, 1.0f) },
-    };
+    auto root = vn::make_shared<Group>();
+    root->addChild(axes);
 
-    auto scene = intrusive_ptr<Scene>(new Scene());
-    // Single root: one identity Group owns the three axis sticks.
-    auto root = intrusive_ptr<Group>(new Group());
-    for (const auto& stick : sticks) {
-        vine::geometry::Vec3fArray positions;
-        vine::geometry::Vec3fArray normals;
-        vine::geometry::UInt32Array indices;
-        appendBox(positions, normals, indices, stick.mn, stick.mx);
-
-        auto mesh = intrusive_ptr<vine::geometry::IndexedTriangleMesh>(
-            new vine::geometry::IndexedTriangleMesh());
-        mesh->setPositions(std::move(positions));
-        mesh->setNormals(std::move(normals));
-        mesh->setIndices(std::move(indices));
-
-        auto geometry = intrusive_ptr<Geometry>(new Geometry());
-        geometry->setShape(mesh);
-
-        auto material = intrusive_ptr<Material>(new Material());
-        material->setDiffuse(stick.color);
-        // Flat unshaded sticks: with the gizmo lit by a pure ambient light,
-        // phong's ambientColor = diffuse * ambient * ambient.a, so a WHITE
-        // ambient material makes ambientColor == diffuse == the stick colour
-        // regardless of viewing direction (a directional headlight made the
-        // sticks go dark/black when the camera looked along a diagonal).
-        material->setAmbient(Colorf(1.0f, 1.0f, 1.0f, 1.0f));
-        // Black specular avoids any white highlight.
-        material->setSpecular(Colorf(0.0f, 0.0f, 0.0f, 1.0f));
-        geometry->setMaterial(material);
-
-        auto group = intrusive_ptr<Group>(new Group());
-        group->addChild(geometry);
-        root->addChild(group);
-    }
+    auto scene = vn::make_shared<Scene>();
     scene->setRoot(root);
+    scene->addLight(ambient_);
+    scene->addLight(key_light_);
     content_ = std::move(scene);
 }
 
-V_GRAPHICS_NS_END
+VN_GRAPHICS_NS_END

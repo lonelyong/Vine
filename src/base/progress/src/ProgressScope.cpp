@@ -1,27 +1,40 @@
-#include <vine/progress/ProgressScope.hpp>
+﻿#include <vine/progress/ProgressScope.hpp>
 
 #include <vine/progress/ProgressIndicator.hpp>
 #include <vine/progress/ProgressRange.hpp>
 
-V_PROGRESS_NS_BEGIN
+VN_PROGRESS_NS_BEGIN
 
-ProgressScope::ProgressScope() = default;
+namespace
+{
+
+/// Smallest local length a scope accepts: a zero-length scope cannot map a step and would complete instantly.
+constexpr double kMinLength = 1e-6;
+
+} // namespace
+
+ProgressScope::ProgressScope()
+  : global_length_(0.0)
+  , local_length_(0.0)
+{}
 
 ProgressScope::ProgressScope(ProgressIndicator* indicator)
   : indicator_(indicator)
   , active_(indicator != nullptr)
 {}
 
-ProgressScope::ProgressScope(const ProgressRange& range, const std::string& name, double max)
+ProgressScope::ProgressScope(ProgressRange&& range, const std::string& name, double max)
   : indicator_(range.parent_scope_ != nullptr ? range.parent_scope_->indicator_ : nullptr)
   , parent_(range.parent_scope_)
   , name_(name)
   , start_(range.start_)
   , global_length_(range.delta_)
-  , local_length_(max > 1e-6 ? max : 1e-6)
-  , active_(indicator_ != nullptr && !range.used_)
+  , local_length_(max > kMinLength ? max : kMinLength)
+  , active_(indicator_ != nullptr)
 {
-    range.used_ = true;
+    // The scope owns the reporting obligation from here on: the range must not report the same portion when it
+    // is destroyed, so it is left empty.
+    range.clear();
 }
 
 ProgressScope::~ProgressScope()
@@ -35,9 +48,20 @@ ProgressRange ProgressScope::next(double step)
         return ProgressRange();
     }
 
+    // A step is bounded by what the stage still owns. A loop that reports more units than the stage declared - a count
+    // that grew, a total that was an estimate - would otherwise map past global_length_ and spend a later stage's
+    // share, which is how a bar reaches 100 % while work is still running. The overrun is inert: the stage's share is
+    // spent, and further steps report nothing.
+    const double remaining = local_length_ - local_pos_;
+    if (remaining <= kMinLength) {
+        return ProgressRange();
+    }
+
+    const double applied = step < remaining ? step : remaining;
+
     const double current = localToGlobal(local_pos_);
-    const double next    = localToGlobal(local_pos_ + step);
-    local_pos_ += step;
+    local_pos_ += applied;
+    const double next = localToGlobal(local_pos_);
 
     const double delta = next - current;
     if (delta <= 0.0) {
@@ -60,7 +84,8 @@ bool ProgressScope::isActive() const
 double ProgressScope::localPos() const
 {
     if (!active_) {
-        return local_length_;
+        // An inert scope is inside no stage: 0 is the honest answer, while local_length_ would read as "complete".
+        return 0.0;
     }
 
     const double global = indicator_->position() - start_;
@@ -69,7 +94,7 @@ double ProgressScope::localPos() const
     }
 
     const double distance = global_length_ - global;
-    if (distance <= 1e-6) {
+    if (distance <= kMinLength) {
         return local_length_;
     }
 
@@ -108,7 +133,7 @@ void ProgressScope::complete()
     }
 
     const double current = localToGlobal(local_pos_);
-    local_pos_ = local_length_;
+    local_pos_           = local_length_;
 
     const double delta = global_length_ - current;
     if (delta > 0.0) {
@@ -124,11 +149,11 @@ double ProgressScope::localToGlobal(double value) const
         return 0.0;
     }
 
-    if (local_length_ - value <= 1e-6) {
+    if (local_length_ - value <= kMinLength) {
         return global_length_;
     }
 
     return global_length_ * value / local_length_;
 }
 
-V_PROGRESS_NS_END
+VN_PROGRESS_NS_END

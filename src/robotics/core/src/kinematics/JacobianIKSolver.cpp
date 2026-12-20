@@ -1,4 +1,4 @@
-#include <vine/robotics/kinematics/JacobianIKSolver.hpp>
+﻿#include <vine/robotics/kinematics/JacobianIKSolver.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -10,22 +10,21 @@
 #include <vine/math/Quaternion.hpp>
 #include <vine/math/Vector3.hpp>
 
-V_ROBOTICS_KINEMATICS_NS_BEGIN
+#include "JointLimitUtils.hpp"
+
+VN_ROBOTICS_KINEMATICS_NS_BEGIN
 
 namespace
 {
 
-constexpr double kPosTol        = 1e-6;   // position convergence tolerance  (m)
-constexpr double kRotTol        = 1e-6;   // orientation convergence tolerance (rad)
-constexpr double kPosWeight     = 1.0;    // task weight: position error
-constexpr double kRotWeight     = 1.0;    // task weight: orientation error
-constexpr int    kMaxIter       = 150;    // max iterations per seed
-constexpr int    kMaxSeeds      = 8;      // random restart seeds
-constexpr double kMinLambda     = 1e-4;   // min DLS damping
-constexpr double kInitLambda    = 0.1;    // initial DLS damping
-constexpr double kMaxAngularStep = 0.5;   // max revolute step per iteration  (rad)
-constexpr double kMaxLinearStep  = 0.1;   // max prismatic step per iteration  (m)
-constexpr double kMaxLambda     = 10.0;   // damping ceiling
+constexpr double kPosWeight      = 1.0;  // task weight: position error
+constexpr double kRotWeight      = 1.0;  // task weight: orientation error
+constexpr double kMinLambda      = 1e-4;   // min DLS damping
+constexpr double kInitLambda     = 0.1;    // initial DLS damping
+constexpr double kMaxAngularStep = 0.5;    // max revolute step per iteration  (rad)
+constexpr double kMaxLinearStep  = 100.0;  // max prismatic step per iteration  (mm - the in-memory length unit)
+constexpr double kMaxLambda      = 10.0;   // damping ceiling
+constexpr double kJointLimitTol  = detail::kJointLimitTolerance; // joint-bound check tolerance (rad / mm)
 
 /*
  * Orientation error — exact SO(3) logarithmic map.
@@ -44,12 +43,16 @@ inline math::Vec3d orientationError(const math::Quatd& current, const math::Quat
     math::Quatd qe = target * current.conj();
     qe.normalize();
     if (qe.w < 0.0) {
-        qe.x = -qe.x; qe.y = -qe.y; qe.z = -qe.z; qe.w = -qe.w;
+        qe.x = -qe.x;
+        qe.y = -qe.y;
+        qe.z = -qe.z;
+        qe.w = -qe.w;
     }
     const double v_norm = std::sqrt(qe.x * qe.x + qe.y * qe.y + qe.z * qe.z);
-    if (v_norm < 1e-15) return { 0.0, 0.0, 0.0 };
+    if (v_norm < 1e-15)
+        return { 0.0, 0.0, 0.0 };
     const double theta = 2.0 * std::atan2(v_norm, qe.w);
-    const double s = theta / v_norm;
+    const double s     = theta / v_norm;
     return { s * qe.x, s * qe.y, s * qe.z };
 }
 
@@ -69,8 +72,12 @@ bool solve6x6(double A[6][6], double b[6], double x[6])
         int    piv = i;
         double pv  = std::abs(A[i][i]);
         for (int r = i + 1; r < N; ++r)
-            if (std::abs(A[r][i]) > pv) { pv = std::abs(A[r][i]); piv = r; }
-        if (pv < 1e-15) return false;
+            if (std::abs(A[r][i]) > pv) {
+                pv  = std::abs(A[r][i]);
+                piv = r;
+            }
+        if (pv < 1e-15)
+            return false;
         if (piv != i) {
             for (int c = i; c < N; ++c) std::swap(A[i][c], A[piv][c]);
             std::swap(b[i], b[piv]);
@@ -129,40 +136,44 @@ bool solve6x6(double A[6][6], double b[6], double x[6])
  * All other buffers are caller-allocated and reused — zero heap traffic
  * in the hot loop.
  */
-bool solveFromSeed(std::span<const DofInfo>        dofs,
-                   const math::Isometry3d&          target,
-                   std::vector<Q>&                  solutions,
-                   std::span<math::Isometry3d>      T_chain,
-                   std::span<math::Vec3d>           p_world,
-                   std::span<math::Vec3d>           z_world,
-                   std::span<double>                Jc,
-                   std::span<double>                q,
-                   std::span<double>                dq)
+bool solveFromSeed(std::span<const DofInfo>    dofs,
+                   const math::Isometry3d&     target,
+                   const IterativeIKSolver&    settings,
+                   std::vector<Q>&             solutions,
+                   std::span<math::Isometry3d> T_chain,
+                   std::span<math::Vec3d>      p_world,
+                   std::span<math::Vec3d>      z_world,
+                   std::span<double>           Jc,
+                   std::span<double>           q,
+                   std::span<double>           dq)
 {
     const size_t n = dofs.size();
-    if (n == 0) return false;
+    if (n == 0)
+        return false;
+
+    const std::array<bool, 6>& enabled   = settings.constraintMask();
+    const double               tolerance = settings.maxError();
 
     double lambda   = kInitLambda;
     double prev_err = std::numeric_limits<double>::max();
 
-    for (int iter = 0; iter < kMaxIter; ++iter) {
+    for (int iter = 0; iter < settings.maxIterations(); ++iter) {
         // ---- forward kinematics ----
         math::Isometry3d T;
         for (size_t i = 0; i < n; ++i) {
-            T = T * dofs[i].origin;                       // joint input frame
-            p_world[i] = T.translation.asVector();         //   → position p_i
-            z_world[i] = T.rotation * dofs[i].axis;        //   → axis     z_i
+            T          = T * dofs[i].origin;        // joint input frame
+            p_world[i] = T.translation.asVector();  //   → position p_i
+            z_world[i] = T.rotation * dofs[i].axis; //   → axis     z_i
 
             if (dofs[i].type == DofType::PrismaticJoint) {
                 const double d = q[i];
-                T = T * math::Isometry3d(
-                    math::Point3d(dofs[i].axis.x * d, dofs[i].axis.y * d, dofs[i].axis.z * d),
-                    math::Quatd(1, 0, 0, 0));
-            } else {
-                T = T * math::Isometry3d(math::Point3d(0, 0, 0),
-                                         math::Quatd(q[i], dofs[i].axis));
+                // A prismatic joint only translates: its rotation is the identity quaternion (0, 0, 0, 1).
+                T = T * math::Isometry3d(math::Point3d(dofs[i].axis.x * d, dofs[i].axis.y * d, dofs[i].axis.z * d), math::Quatd{});
             }
-            T_chain[i] = T;                                // joint output frame
+            else {
+                T = T * math::Isometry3d(math::Point3d(0, 0, 0), math::Quatd(q[i], dofs[i].axis));
+            }
+            T_chain[i] = T; // joint output frame
         }
         const math::Isometry3d& T_ee = T_chain.back();
 
@@ -170,12 +181,38 @@ bool solveFromSeed(std::span<const DofInfo>        dofs,
         const math::Vec3d pos_err = target.translation.asVector() - T_ee.translation.asVector();
         const math::Vec3d rot_err = orientationError(T_ee.rotation, target.rotation);
 
-        const double pos_norm = pos_err.length();
-        const double rot_norm = rot_err.length();
-        const double err      = kPosWeight * pos_norm + kRotWeight * rot_norm;
+        const double pos_c[3] = { pos_err.x, pos_err.y, pos_err.z };
+        const double rot_c[3] = { rot_err.x, rot_err.y, rot_err.z };
 
-        // ---- convergence ----
-        if (pos_norm < kPosTol && rot_norm < kRotTol) {
+        // ---- convergence: every enabled task component within tolerance ----
+        bool   converged = true;
+        double err       = 0.0;
+        for (int c = 0; c < 3; ++c) {
+            if (enabled[c]) {
+                err += pos_c[c] * pos_c[c];
+                if (std::abs(pos_c[c]) > tolerance)
+                    converged = false;
+            }
+            if (enabled[c + 3]) {
+                err += rot_c[c] * rot_c[c];
+                if (std::abs(rot_c[c]) > tolerance)
+                    converged = false;
+            }
+        }
+
+        if (converged) {
+            // A seed that reaches the target outside the bounds is not a solution. A value within the round-off
+            // tolerance of a bound is snapped to the bound itself, so the returned q always satisfies the stated
+            // contract (validators compare against the exact bounds).
+            if (settings.isCheckingJointLimits()) {
+                for (size_t i = 0; i < n; ++i) {
+                    if (!dofs[i].isBounded())
+                        continue;
+                    if (q[i] < dofs[i].lower - kJointLimitTol || q[i] > dofs[i].upper + kJointLimitTol)
+                        return false;
+                    q[i] = std::clamp(q[i], dofs[i].lower, dofs[i].upper);
+                }
+            }
             Q sol;
             for (size_t i = 0; i < n; ++i) sol.push_back(q[i]);
             solutions.push_back(std::move(sol));
@@ -189,26 +226,31 @@ bool solveFromSeed(std::span<const DofInfo>        dofs,
             if (dofs[i].type == DofType::PrismaticJoint) {
                 Jv = z_world[i];
                 Jw = { 0, 0, 0 };
-            } else {
+            }
+            else {
                 Jv = z_world[i].cross(p_ee - p_world[i]);
                 Jw = z_world[i];
             }
             double* col = &Jc[i * 6];
-            col[0] = kPosWeight * Jv.x; col[1] = kPosWeight * Jv.y; col[2] = kPosWeight * Jv.z;
-            col[3] = kRotWeight * Jw.x; col[4] = kRotWeight * Jw.y; col[5] = kRotWeight * Jw.z;
+            col[0]      = enabled[0] ? kPosWeight * Jv.x : 0.0;
+            col[1]      = enabled[1] ? kPosWeight * Jv.y : 0.0;
+            col[2]      = enabled[2] ? kPosWeight * Jv.z : 0.0;
+            col[3]      = enabled[3] ? kRotWeight * Jw.x : 0.0;
+            col[4]      = enabled[4] ? kRotWeight * Jw.y : 0.0;
+            col[5]      = enabled[5] ? kRotWeight * Jw.z : 0.0;
         }
 
-        // ---- error vector (weighted) ----
-        const double e_vec[6] = { kPosWeight * pos_err.x, kPosWeight * pos_err.y, kPosWeight * pos_err.z,
-                                  kRotWeight * rot_err.x, kRotWeight * rot_err.y, kRotWeight * rot_err.z };
+        // ---- error vector (weighted, disabled components zeroed) ----
+        const double e_vec[6] = { enabled[0] ? kPosWeight * pos_err.x : 0.0, enabled[1] ? kPosWeight * pos_err.y : 0.0,
+                                  enabled[2] ? kPosWeight * pos_err.z : 0.0, enabled[3] ? kRotWeight * rot_err.x : 0.0,
+                                  enabled[4] ? kRotWeight * rot_err.y : 0.0, enabled[5] ? kRotWeight * rot_err.z : 0.0 };
 
         // ---- DLS: accumulate J·Jᵀ (6×6) + λ²I ----
         double JJt[6][6] = {};
         for (size_t i = 0; i < n; ++i) {
             const double* col = &Jc[i * 6];
             for (int r = 0; r < 6; ++r)
-                for (int c = 0; c < 6; ++c)
-                    JJt[r][c] += col[r] * col[c];
+                for (int c = 0; c < 6; ++c) JJt[r][c] += col[r] * col[c];
         }
         const double lambda2 = lambda * lambda;
         for (int i = 0; i < 6; ++i) JJt[i][i] += lambda2;
@@ -227,29 +269,28 @@ bool solveFromSeed(std::span<const DofInfo>        dofs,
         // ---- Δq = Jᵀ·y  (damped minimum-norm, works for all n) ----
         for (size_t i = 0; i < n; ++i) {
             const double* col = &Jc[i * 6];
-            dq[i] = col[0] * y[0] + col[1] * y[1] + col[2] * y[2] +
-                    col[3] * y[3] + col[4] * y[4] + col[5] * y[5];
+            dq[i]             = col[0] * y[0] + col[1] * y[1] + col[2] * y[2] + col[3] * y[3] + col[4] * y[4] + col[5] * y[5];
         }
 
         // ---- step clamp (per-joint-type limits), joint limits ----
         double step = 1.0;
         for (size_t i = 0; i < n; ++i) {
-            const double limit = (dofs[i].type == DofType::PrismaticJoint)
-                                     ? kMaxLinearStep : kMaxAngularStep;
+            const double limit = (dofs[i].type == DofType::PrismaticJoint) ? kMaxLinearStep : kMaxAngularStep;
             if (std::abs(dq[i]) > limit)
                 step = std::min(step, limit / std::abs(dq[i]));
         }
 
         for (size_t i = 0; i < n; ++i) {
             q[i] += step * dq[i];
-            if (dofs[i].lower < dofs[i].upper)
-                q[i] = std::clamp(q[i], dofs[i].lower, dofs[i].upper);
+            if (settings.isClampToBounds() && dofs[i].isBounded())
+                q[i] = detail::clampIntoRange(q[i], dofs[i], kJointLimitTol);
         }
 
         // ---- adaptive damping (heuristic, not true LM) ----
         if (err < prev_err) {
             lambda = std::max(kMinLambda, lambda * 0.7);
-        } else {
+        }
+        else {
             lambda = std::min(lambda * 2.0, kMaxLambda);
         }
         prev_err = err;
@@ -261,60 +302,71 @@ bool solveFromSeed(std::span<const DofInfo>        dofs,
 } // anonymous namespace
 
 /*
- * Public entry point.
+ * Public entry points.
  *
- * Tries up to kMaxSeeds random-restart configurations.  Returns as soon
- * as the first valid IK solution is found — this is the preferred
- * behaviour for real-time control loops where a single feasible
- * configuration is sufficient.  The `solutions` vector receives at most
+ * Tries up to maxSeeds() configurations, the first of which is `seed` (the clamped zero configuration when the caller
+ * did not give one), and returns as soon as the first valid IK solution is found - the preferred behaviour for
+ * real-time control loops where a single feasible configuration is sufficient. The `solutions` vector receives at most
  * one entry.
  *
- * All working buffers are allocated once here and reused across seeds
- * and iterations.
+ * All working buffers are allocated once here and reused across seeds and iterations.
  */
-bool JacobianIKSolver::solve(const math::Isometry3d& target,
-                             std::vector<Q>&          solutions) const
+bool JacobianIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& solutions) const
 {
+    return solve(target, solutions, Q{});
+}
+
+bool JacobianIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& solutions, const Q& seed) const
+{
+    solutions.clear();
+
     const size_t n = dofs_.size();
-    if (n == 0) return false;
+    if (n == 0 || maxSeeds() <= 0)
+        return false;
 
     // -------- pre-allocated buffers (reused across all seeds) --------
     std::vector<math::Isometry3d> T_chain(n);
     std::vector<math::Vec3d>      p_world(n);
     std::vector<math::Vec3d>      z_world(n);
-    std::vector<double>           Jc(n * 6);   // Jacobian columns, 6 doubles/joint
-    std::vector<double>           q(n);        // working joint vector
-    std::vector<double>           dq(n);       // joint update
+    std::vector<double>           Jc(n * 6); // Jacobian columns, 6 doubles/joint
+    std::vector<double>           q(n);      // working joint vector
+    std::vector<double>           dq(n);     // joint update
 
     std::mt19937                           rng(42);
     std::uniform_real_distribution<double> dist(-math::PI, math::PI);
 
-    // -------- Seed 0: zero (clamped to limits) --------
+    // -------- Seed 0: the caller's configuration, or zero when none was given; clamped to the bounds --------
+    const bool seed_usable = seed.size() == n;
     for (size_t i = 0; i < n; ++i) {
-        if (dofs_[i].lower < dofs_[i].upper)
-            q[i] = std::clamp(0.0, dofs_[i].lower, dofs_[i].upper);
-        else
-            q[i] = 0.0;
+        const double value = seed_usable ? seed[i] : 0.0;
+        q[i]               = dofs_[i].isBounded() ? std::clamp(value, dofs_[i].lower, dofs_[i].upper) : value;
     }
-    if (solveFromSeed(dofs_, target, solutions, T_chain, p_world, z_world, Jc, q, dq))
+    if (solveFromSeed(dofs_, target, *this, solutions, T_chain, p_world, z_world, Jc, q, dq))
         return true;
 
-    // -------- Seeds 1..kMaxSeeds-1: uniform random within limits --------
-    for (int seed = 1; seed < kMaxSeeds; ++seed) {
+    // -------- Seeds 1..maxSeeds()-1: uniform random within limits --------
+    for (int seed_index = 1; seed_index < maxSeeds(); ++seed_index) {
         for (size_t i = 0; i < n; ++i) {
-            const double lo = dofs_[i].lower, hi = dofs_[i].upper;
-            if (lo < hi) {
+            if (dofs_[i].isBounded()) {
+                const double lo = dofs_[i].lower, hi = dofs_[i].upper;
                 std::uniform_real_distribution<double> jdist(lo, hi);
                 q[i] = jdist(rng);
-            } else {
+            }
+            else if (dofs_[i].type == DofType::PrismaticJoint) {
+                // A prismatic variable is a length in the in-memory unit (mm), not an angle: draw a seed in the
+                // range the solver can actually traverse rather than [-π, π] (which is ±3 mm in millimetres).
+                std::uniform_real_distribution<double> jdist(-kMaxLinearStep, kMaxLinearStep);
+                q[i] = jdist(rng);
+            }
+            else {
                 q[i] = dist(rng);
             }
         }
-        if (solveFromSeed(dofs_, target, solutions, T_chain, p_world, z_world, Jc, q, dq))
+        if (solveFromSeed(dofs_, target, *this, solutions, T_chain, p_world, z_world, Jc, q, dq))
             return true;
     }
 
     return false;
 }
 
-V_ROBOTICS_KINEMATICS_NS_END
+VN_ROBOTICS_KINEMATICS_NS_END

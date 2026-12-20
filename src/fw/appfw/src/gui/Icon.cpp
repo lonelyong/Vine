@@ -1,41 +1,42 @@
-#include <vine/appfw/gui/Icon.hpp>
+﻿#include <vine/appfw/gui/Icon.hpp>
 
 #include <QIcon>
 
-V_APPFWGUI_NS_BEGIN
+#include "TextConversion.hpp"
+
+VN_APPFWGUI_NS_BEGIN
 
 struct Icon::Impl {
     QIcon qicon;
 };
 
 Icon::Icon()
-    : d(new Impl())
-{
-}
+  : d(new Impl())
+{}
 
 Icon::Icon(const QIcon& qicon)
-    : d(new Impl())
+  : d(new Impl())
 {
     d->qicon = qicon;
 }
 
 Icon::Icon(const String& path)
-    : d(new Impl())
+  : d(new Impl())
 {
-    auto utf16 = path.toUtf16();
-
-    d->qicon = QIcon(QString::fromStdU16String(utf16));
+    d->qicon = QIcon(vn::appfw::detail::toQString(path));
 }
 
 Icon::Icon(const Icon& other)
-    : d(new Impl())
+  : d(new Impl())
 {
     d->qicon = other.d->qicon;
 }
 
 Icon& Icon::operator=(const Icon& other)
 {
-    if (this != &other) { d->qicon = other.d->qicon; }
+    if (this != &other) {
+        d->qicon = other.d->qicon;
+    }
 
     return *this;
 }
@@ -57,4 +58,4 @@ Icon::operator QIcon() const
     return d->qicon;
 }
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

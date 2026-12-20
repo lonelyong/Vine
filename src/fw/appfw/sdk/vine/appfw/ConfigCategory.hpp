@@ -6,10 +6,11 @@
 #include <vector>
 
 #include <vine/String.hpp>
+#include <vine/Ptr.hpp>
 
 #include "ConfigGroup.hpp"
 
-V_APPFW_NS_BEGIN
+VN_APPFW_NS_BEGIN
 
 class ConfigRegistry;
 
@@ -19,20 +20,27 @@ class ConfigRegistry;
  * Created and owned by ConfigRegistry::addCategory(); may carry label, description
  * and order metadata and host groups (ConfigGroup). Qt-free, non-copyable
  * (owned by the registry).
+ *
+ * @note Lifetime: the returned pointers stay valid until their node is removed
+ * (removeGroup(), or removeCategory()/clear() on the registry).
+ * @note Threading: not synchronized; register before worker threads read the tree.
  */
-class V_APPFW_API ConfigCategory {
+class VN_APPFW_API ConfigCategory {
   public:
     ConfigCategory(const ConfigCategory&)            = delete;
     ConfigCategory& operator=(const ConfigCategory&) = delete;
+    /**
+     * @brief Destroys the category and every group it owns.
+     */
     ~ConfigCategory();
 
     /**
      * @brief Adds a group.
      *
      * @param name Unique group name.
-     * @return The new group, or nullptr if a group with the same name exists.
+     * @return The new group (borrowed; owned by this category), or nullptr if a group with the same name exists.
      */
-    ConfigGroup* addGroup(String name);
+    rptr<ConfigGroup> addGroup(String name);
 
     /**
      * @brief Returns the group with the given name, creating it if absent.
@@ -41,9 +49,9 @@ class V_APPFW_API ConfigCategory {
      * calls with the same name share one group node.
      *
      * @param name Group name.
-     * @return The existing or newly created group.
+     * @return The existing or newly created group (borrowed; owned by this category).
      */
-    ConfigGroup* getOrAddGroup(String name);
+    rptr<ConfigGroup> ensureGroup(String name);
     /**
      * @brief Removes the group with the given name.
      *
@@ -53,22 +61,27 @@ class V_APPFW_API ConfigCategory {
     bool removeGroup(const String& name);
     /**
      * @brief All groups (display order, stable-sorted by order).
+     *
+     * @return Borrowed views of the groups; the caller must not keep them past the node's removal.
      */
-    std::vector<ConfigGroup*> groups() const;
+    std::vector<rptr<ConfigGroup>> groups() const;
     /**
      * @brief Looks up a group by name.
      *
      * @param name Group name.
-     * @return The group, or nullptr if not found.
+     * @return The group (borrowed), or nullptr if not found.
      */
-    ConfigGroup* group(const String& name) const;
+    rptr<ConfigGroup> group(const String& name) const;
 
     /**
      * @brief Unique name (given at addGroup time).
      */
     const String& name() const;
     /**
-     * @brief Tab title; falls back to name() when unset ("General" if name is empty).
+     * @brief The configured tab title; empty when the category has none.
+     *
+     * @note The fallback is the presenter's: `gui::ConfigWindow` shows name(), or "General" when that is empty too,
+     *       so an empty answer here means "not configured", not "no title".
      */
     const String& label() const;
     /**
@@ -82,23 +95,29 @@ class V_APPFW_API ConfigCategory {
 
     /**
      * @brief Sets the tab title.
+     *
+     * @param v Title to show; empty returns the node to the presenter's fallback.
      */
     ConfigCategory& label(const String& v);
     /**
      * @brief Sets the tab tooltip.
+     *
+     * @param v Tooltip text.
      */
     ConfigCategory& description(const String& v);
     /**
      * @brief Sets the sort weight.
+     *
+     * @param v Sort weight; smaller comes first.
      */
     ConfigCategory& order(int v);
 
   private:
-    ConfigCategory(String name, ConfigRegistry* owner);
+    ConfigCategory(String name, rptr<ConfigRegistry> owner);
     friend class ConfigRegistry;
 
     struct Impl;
     std::unique_ptr<Impl> d;
 };
 
-V_APPFW_NS_END
+VN_APPFW_NS_END

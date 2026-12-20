@@ -1,0 +1,41 @@
+#include <vine/graphics/ImageRef.hpp>
+
+VN_GRAPHICS_NS_BEGIN
+
+ImageRef::ImageRef(const String& label, Kind kind)
+  : label_(label)
+  , kind_(kind)
+{}
+
+const String& ImageRef::label() const noexcept
+{
+    return label_;
+}
+
+ImageRef::Kind ImageRef::kind() const noexcept
+{
+    return kind_;
+}
+
+void ImageRef::bind(sptr<RenderTarget> target, int attachment)
+{
+    target_     = target;
+    attachment_ = (target_ != nullptr) ? attachment : 0;
+}
+
+rptr<RenderTarget> ImageRef::target() const noexcept
+{
+    return target_.get();
+}
+
+int ImageRef::attachment() const noexcept
+{
+    return attachment_;
+}
+
+bool ImageRef::isBound() const noexcept
+{
+    return target_ != nullptr;
+}
+
+VN_GRAPHICS_NS_END

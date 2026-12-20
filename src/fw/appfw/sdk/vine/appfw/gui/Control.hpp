@@ -1,11 +1,11 @@
-#pragma once
+﻿#pragma once
 
 #include "Gui.hpp"
 #include "UIElement.hpp"
 
 class QWidget;
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
 /**
  * @brief Generic control container: wraps any native QWidget so it fits into
@@ -22,40 +22,72 @@ V_APPFWGUI_NS_BEGIN
  * control is taken over by a host (e.g. SARibbonPanel), destroying the
  * control triggers this container's release automatically.
  */
-class V_APPFW_API Control : public UIElement {
-    V_OBJECT_META_DECL
+class VN_APPFW_API Control : public UIElement {
+    VN_OBJECT_META_DECL
 
   public:
     explicit Control(QWidget* native, bool owns = true);
-    virtual ~Control();
+    ~Control() override;
 
   public:
-    /// Whether the control is enabled.
+    /**
+     * @brief Whether the control is enabled.
+     */
     void setEnabled(bool on);
-    bool enabled() const;
-    /// Whether the control is visible.
+
+    /**
+     * @brief Gets whether the control accepts interaction.
+     *
+     * @return true when the native control is enabled.
+     */
+    bool isEnabled() const;
+
+    /**
+     * @brief Shows or hides the control.
+     *
+     * @details
+     * - While the wrapped widget has a parent, the request goes straight to Qt.
+     * - A control with NO parent is being built (`appfw-ribbon.md` 2.11): the request is honoured without a window - the
+     *   widget and its children report themselves visible, but `Qt::WA_DontShowOnScreen` keeps the window system from
+     *   mapping it - and the request is applied as the ordinary child it becomes once a parent gives it a place.
+     *
+     * @note
+     * - A top-level is a `Window`, whose `show()` opens the window. This method never maps a parentless control itself.
+     *
+     * @param on true to show the control, false to hide it.
+     */
     void setVisible(bool on);
-    bool visible() const;
-    /// Tooltip text.
+
+    /**
+     * @brief Gets whether the control is shown.
+     *
+     * @return true when the native control is visible; a control being built answers for what it was asked, while the
+     *         window system has not seen it yet.
+     */
+    bool isVisible() const;
+    /**
+     * @brief Tooltip text.
+     */
     void   setTooltip(const String& t);
     String tooltip() const;
-    /// Control width.
+    /**
+     * @brief Control width.
+     */
     int width() const;
-    /// Control height.
+    /**
+     * @brief Control height.
+     */
     int height() const;
-    /// Control size.
+    /**
+     * @brief Control size.
+     */
     Size size() const;
     void setSize(const Size& s);
 
   protected:
-    // Lets derived classes (RibbonButton, etc.) pass custom Impl to keep the
-    // inheritance chain extensible.
+    // Lets derived classes (RibbonButton, etc.) pass their own data block, deriving from ControlData
+    // (see the private ControlData.hpp), so the data hierarchy mirrors the widget hierarchy.
     Control(UIElementData* data, QWidget* native, bool owns = true);
-
-  private:
-    struct Impl;
-    Impl*       dptr();
-    const Impl* dptr() const;
 };
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

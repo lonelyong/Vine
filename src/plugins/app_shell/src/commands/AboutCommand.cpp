@@ -1,29 +1,41 @@
-#include "AboutCommand.hpp"
+﻿#include "AboutCommand.hpp"
 
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/AboutDialog.hpp>
+#include <vine/appfw/gui/Backstage.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
 
 #include <vine/appfw/Application.hpp>
 
-V_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-V_OBJECT_META_IMPL(AboutCommand, Command)
+VN_OBJECT_META_IMPL(AboutCommand, vn::appfw::Command)
 
-vine::async::Task<CommandResult> AboutCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> AboutCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     if (!app) {
-        co_return CommandResult(CommandStatus::Failed, String(u8"应用未就绪"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "The application is not ready"));
     }
 
-    auto* dlg = new gui::AboutDialog();
-    dlg->setAppName(u8"Vine");
-    dlg->setVersion(u8"1.0.0");
-    dlg->setDescription(u8"基于 Qt 与 C++20 的模块化应用框架");
-    dlg->setCopyright(u8"© 2026 Vine");
-    dlg->resize(420, 260);
+    // “关于”是 Backstage 的一页：命令只是把它打开，内容由外壳在装配时填进 AboutPanel。
+    if (auto* window = vn::appfw::gui::MainWindow::current(); window != nullptr) {
+        if (auto* backstage = window->backstage(); backstage != nullptr) {
+            if (auto* page = backstage->findPage(vn::appfw::gui::BackstagePageRole::About); page != nullptr) {
+                backstage->setCurrentPage(page);
+                backstage->open();
+                co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+            }
+        }
+    }
+
+    // 没有 Backstage 的宿主（或没装那页）：退回对话框；它读的也是 Application::appInfo()，与页面同一份内容。
+    auto* dlg = new vn::appfw::gui::AboutDialog();
+    dlg->resize(460, 360);
     dlg->exec();
     delete dlg;
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-V_APPFW_NS_END
+} // namespace vn::app_shell

@@ -66,6 +66,7 @@ class DockingPaneContainer : public DockingPaneBase {
     };
 
     friend class DockingPaneManager;
+    friend class DockingPaneTabbedContainer; // swaps the page a tab member shows
 
   public:
     /**
@@ -90,9 +91,21 @@ class DockingPaneContainer : public DockingPaneBase {
      * @brief Turns the pane into a floating window, offset by pos from its current position.
      *
      * Removes the pane from the docking tree via closePane() first, then floats it at the recorded global position.
+     * @note The argument is a displacement, not a target: pass QPoint(0, 0) to keep the
+     *       pane where it is.
      * @note Requires a valid dockingManager() and mainWindow() (otherwise it becomes a parentless top-level window).
      */
-    void floatPane(QPoint pos);
+    void floatPane(QPoint offset);
+
+    /**
+     * @brief Height of the pane's title bar.
+     *
+     * Font dependent, so callers that need to place a floating pane relative to the
+     * cursor use this instead of a constant.
+     *
+     * @return The title bar height in pixels, or 0 before the title bar exists.
+     */
+    int titleHeight() const;
 
     /**
      * @brief Opens the auto-hide flyout.
@@ -121,8 +134,15 @@ class DockingPaneContainer : public DockingPaneBase {
 
     /**
      * @brief The current client-area widget.
+     *
+     * @details
+     * - Inline because it reads one member: a consumer that reaches a pane across a module boundary (the framework's
+     *   DLL carries this static library, whose symbols are not exported) can still read the recorded page.
      */
-    QWidget* clientWidget();
+    QWidget* clientWidget()
+    {
+        return (m_clientWidget);
+    }
 
     /**
      * @brief Sets the client-area widget.
@@ -130,6 +150,20 @@ class DockingPaneContainer : public DockingPaneBase {
      */
     virtual void setClientWidget(QWidget* widget);
 
+  protected:
+    /**
+     * @brief Records the widget the pane shows WITHOUT laying it out; the holder of the page owns its placement.
+     *
+     * @details
+     * - A tab member's page lives in its group's stack, so only `DockingPaneTabbedContainer` may swap it: calling
+     *   setClientWidget() there would reparent the widget out of the stack again. This is the record half of that call,
+     *   shared so `clientWidget()` and the focus proxy always name the same widget.
+     *
+     * @param widget Widget to record; nullptr clears the record.
+     */
+    void setPageWidget(QWidget* widget);
+
+  public:
     void saveLayout(QDomNode* parentNode, bool includeGeometry = false) override;
 
     /**
@@ -148,11 +182,19 @@ class DockingPaneContainer : public DockingPaneBase {
     DockingPaneGlow* floatingGlow();
 
     /**
-     * @brief Whether the pane is closable (only controls the visibility of the title-bar close button).
+     * @brief Sets whether the pane is closable (only controls the visibility of the title-bar close button).
      * @note Does not prevent other close paths such as programmatic closePane()/removeDockPanel().
      */
     void setClosable(bool closable);
-    bool isClosable() const;
+
+    /**
+     * @brief Whether the pane is closable.
+     * @note Inline for the same reason as clientWidget(): the answer is one member.
+     */
+    bool isClosable() const
+    {
+        return (m_closable);
+    }
 
     /// Close callback: returning false vetoes the close (lets the host intercept it).
     using CloseCallback = bool (*)(DockingPaneContainer*);

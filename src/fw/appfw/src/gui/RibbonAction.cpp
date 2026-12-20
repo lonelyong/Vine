@@ -1,21 +1,31 @@
-#include <vine/appfw/gui/RibbonAction.hpp>
+﻿#include <vine/appfw/gui/RibbonAction.hpp>
+
+#include <optional>
+#include <utility>
 
 #include <QAction>
 #include <QIcon>
 
-#include <vine/appfw/Application.hpp>
-#include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/gui/CommandTarget.hpp>
 
-#include <vine/appfw/gui/UIElementData.hpp>
+#include "CommandBinding.hpp"
+#include "TextConversion.hpp"
+#include "UIElementData.hpp"
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
-V_OBJECT_META_IMPL(RibbonAction, UIElement)
+VN_OBJECT_META_IMPL(RibbonAction, UIElement)
 
 struct RibbonAction::Impl : public UIElementData {
     void*     user = nullptr;
     EventArgs triggeredArgs;
-    String    command;
+
+    /// The values this entry sends when it is one call; `has_arguments` tells "none stated" from "an empty set".
+    CommandArguments arguments;
+    bool             has_arguments = false;
+
+    /// Keeps the action in step with the command setCommand() names (enabled/tooltip/checked).
+    detail::CommandBinding binding;
 };
 
 RibbonAction::RibbonAction()
@@ -29,14 +39,51 @@ RibbonAction::RibbonAction()
     }
 
     // When a command is configured, execute it when the action is triggered.
-    triggered.addHandler([](RibbonAction& self, EventArgs&) {
-        const String cmd = self.command();
-        if (!cmd.empty()) {
-            if (auto* app = Application::current()) {
-                app->commandManager()->executeDetached(cmd);
+    // detach(): this is the widget wiring its own signal, so the subscription should last
+    // exactly as long as the widget does.
+    triggered
+        .connect([](RibbonAction& self, EventArgs&) {
+            // Resolve at dispatch and carry it: a ribbon control belongs to one window, so the window that is current
+            // here is the one whose view the command acts on (single window today; the initiator's own window once
+            // there are several). An entry that states its values sends them; one that does not asks for them through
+            // the generated form.
+            if (self.hasArguments()) {
+                executeCommandFromUi(self.command(), self.arguments());
             }
-        }
-    });
+            else {
+                executeCommandFromUi(self.command());
+            }
+
+            // A checkable action toggles ITSELF when it is triggered. The entry is a view of the command's state, so
+            // the answer is re-read here: a refused click (the gate, the interaction slot) cannot leave a menu entry
+            // showing a state the command never reached.
+            self.dptr()->binding.refresh();
+        })
+        .detach();
+
+    // A command action is a view of its command (menu entries and Backstage items included): derive its state here.
+    // `shown` is honoured where the native action controls its row (a menu drops a hidden action); the Backstage builds
+    // its own item widgets, and no Backstage item asks for `CommandRefusalPolicy::Hide` today.
+    dptr()->binding.attach(
+        [this](bool shown, bool enabled, const String& tip, std::optional<bool> checked) {
+            auto* act = impl<QAction>();
+            if (!act) {
+                return;
+            }
+            act->setVisible(shown);
+            act->setEnabled(enabled);
+
+            const QString desired = vn::appfw::detail::toQString(tip);
+            if (act->toolTip() != desired) {
+                act->setToolTip(desired);
+            }
+
+            if (checked.has_value()) {
+                act->setCheckable(true);
+                act->setChecked(*checked);
+            }
+        },
+        [this] { return tooltip(); });
 }
 
 RibbonAction::~RibbonAction()
@@ -49,8 +96,7 @@ void RibbonAction::setText(const String& t)
     auto* act = impl<QAction>();
     if (!act)
         return;
-    auto utf16 = t.toUtf16();
-    act->setText(QString::fromStdU16String(utf16));
+    act->setText(vn::appfw::detail::toQString(t));
 }
 
 String RibbonAction::text() const
@@ -58,8 +104,7 @@ String RibbonAction::text() const
     auto* act = impl<QAction>();
     if (!act)
         return {};
-    auto qs = act->text();
-    return String::fromUtf16((const char16_t*)qs.utf16(), qs.size());
+    return vn::appfw::detail::fromQString(act->text());
 }
 
 void RibbonAction::setIcon(const Icon& ic)
@@ -83,8 +128,7 @@ void RibbonAction::setTooltip(const String& t)
     auto* act = impl<QAction>();
     if (!act)
         return;
-    auto utf16 = t.toUtf16();
-    act->setToolTip(QString::fromStdU16String(utf16));
+    act->setToolTip(vn::appfw::detail::toQString(t));
 }
 
 String RibbonAction::tooltip() const
@@ -92,8 +136,7 @@ String RibbonAction::tooltip() const
     auto* act = impl<QAction>();
     if (!act)
         return {};
-    auto qs = act->toolTip();
-    return String::fromUtf16((const char16_t*)qs.utf16(), qs.size());
+    return vn::appfw::detail::fromQString(act->toolTip());
 }
 
 void RibbonAction::setEnabled(bool on)
@@ -104,7 +147,7 @@ void RibbonAction::setEnabled(bool on)
     act->setEnabled(on);
 }
 
-bool RibbonAction::enabled() const
+bool RibbonAction::isEnabled() const
 {
     auto* act = impl<QAction>();
     return act && act->isEnabled();
@@ -118,7 +161,7 @@ void RibbonAction::setCheckable(bool on)
     act->setCheckable(on);
 }
 
-bool RibbonAction::checkable() const
+bool RibbonAction::isCheckable() const
 {
     auto* act = impl<QAction>();
     return act && act->isCheckable();
@@ -132,7 +175,7 @@ void RibbonAction::setChecked(bool on)
     act->setChecked(on);
 }
 
-bool RibbonAction::checked() const
+bool RibbonAction::isChecked() const
 {
     auto* act = impl<QAction>();
     return act && act->isChecked();
@@ -150,12 +193,36 @@ void* RibbonAction::data() const
 
 void RibbonAction::setCommand(const String& command)
 {
-    dptr()->command = command;
+    dptr()->binding.setCommand(command);
+    dptr()->arguments     = {};
+    dptr()->has_arguments = false;
+}
+
+void RibbonAction::setCommand(const String& command, CommandArguments arguments)
+{
+    dptr()->binding.setCommand(command);
+    dptr()->arguments     = std::move(arguments);
+    dptr()->has_arguments = true;
 }
 
 String RibbonAction::command() const
 {
-    return dptr()->command;
+    return dptr()->binding.command();
+}
+
+bool RibbonAction::hasArguments() const
+{
+    return dptr()->has_arguments;
+}
+
+const CommandArguments& RibbonAction::arguments() const
+{
+    return dptr()->arguments;
+}
+
+void RibbonAction::setCheckedProvider(std::function<bool()> provider)
+{
+    dptr()->binding.setCheckedProvider(std::move(provider));
 }
 
 inline auto RibbonAction::dptr() -> Impl*
@@ -168,4 +235,4 @@ inline auto RibbonAction::dptr() const -> const Impl*
     return static_cast<const Impl*>(UIElement::d);
 }
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

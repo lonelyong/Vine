@@ -9,7 +9,7 @@
 
 #include "Math.hpp"
 
-V_MATH_NS_BEGIN
+VN_MATH_NS_BEGIN
 template <typename T>
 class Point2;
 
@@ -68,7 +68,6 @@ class Vector2 {
      * @brief View this vector as a point without copying.
      * @return Const reference to the same memory as a point.
      */
-    [[nodiscard]]
     constexpr const Point2<T>& asPoint() const
     {
         return reinterpret_cast<const Point2<T>&>(*this);
@@ -81,7 +80,6 @@ class Vector2 {
      * @param other Right-hand vector.
      * @return Dot product value.
      */
-    [[nodiscard]]
     T dot(const Vector2<T>& other) const requires(Real<T>)
     {
         return static_cast<T>(x * other.x + y * other.y);
@@ -94,7 +92,6 @@ class Vector2 {
      * @param other Right-hand vector.
      * @return Signed scalar cross product.
      */
-    [[nodiscard]]
     T cross(const Vector2<T>& other) const requires(Real<T>)
     {
         return static_cast<T>(x * other.y - y * other.x);
@@ -106,7 +103,6 @@ class Vector2 {
      *        for integer types, overflow is possible.
      * @return Squared vector length.
      */
-    [[nodiscard]]
     constexpr TypeF<T> length2() const requires(Real<T>)
     {
         return safeLengthSquared(x, y);
@@ -117,7 +113,6 @@ class Vector2 {
      *        only for real types (floating point and integers) not boolean.
      * @return Vector length.
      */
-    [[nodiscard]]
     constexpr TypeF<T> length() const requires(Real<T>)
     {
         return safeLength(x, y);
@@ -129,7 +124,6 @@ class Vector2 {
      * @return the angle in radians.
      *         only for real types (floating point and integers) not boolean.
      */
-    [[nodiscard]]
     constexpr TypeF<T> angleTo(const Vector2<T>& other) const requires(Real<T>)
     {
         /**
@@ -200,7 +194,6 @@ class Vector2 {
      *
      * @return A new vector with unit length in the same direction.
      */
-    [[nodiscard]]
     constexpr Vector2<T> normalized() const requires(FP<T>)
     {
         Vector2<T> result = *this;
@@ -212,7 +205,6 @@ class Vector2 {
      * @brief Check whether all components are zero.
      * @return True when x and y are exactly zero.
      */
-    [[nodiscard]]
     constexpr bool isZero() const
     {
         return x == T(0) && y == T(0);
@@ -223,7 +215,6 @@ class Vector2 {
      * @param eps Tolerance used for comparison.
      * @return True when both components are within tolerance of zero.
      */
-    [[nodiscard]]
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         return math::isZero<T>(x, eps) && math::isZero<T>(y, eps);
@@ -234,7 +225,6 @@ class Vector2 {
      * @param other Vector to compare.
      * @return True when components are equal.
      */
-    [[nodiscard]]
     constexpr bool isEqual(const Vector2<T>& other) const
     {
         return x == other.x && y == other.y;
@@ -246,7 +236,6 @@ class Vector2 {
      * @param eps Tolerance used for comparison.
      * @return True when components are equal within tolerance.
      */
-    [[nodiscard]]
     constexpr bool isEqual(const Vector2<T>& other, T eps) const requires(Real<T>)
     {
         return math::isEqual<T>(x, other.x, eps) && math::isEqual<T>(y, other.y, eps);
@@ -258,7 +247,6 @@ class Vector2 {
      * @param right Right-hand vector.
      * @return True when vectors are equal.
      */
-    [[nodiscard]]
     constexpr bool operator==(const Vector2<T>& right) const
     {
         return x == right.x && y == right.y;
@@ -269,7 +257,6 @@ class Vector2 {
      * @param right Right-hand vector.
      * @return True when vectors are not equal.
      */
-    [[nodiscard]]
     constexpr bool operator!=(const Vector2<T>& right) const
     {
         return x != right.x || y != right.y;
@@ -284,7 +271,6 @@ class Vector2 {
      * @param right Right-hand vector.
      * @return Sum vector.
      */
-    [[nodiscard]]
     constexpr Vector2<T> operator+(const Vector2<T>& right) const
     {
         return Vector2<T>(arithmeticAdd(x, right.x), arithmeticAdd(y, right.y));
@@ -299,7 +285,6 @@ class Vector2 {
      * @param right Right-hand vector.
      * @return Difference vector.
      */
-    [[nodiscard]]
     constexpr Vector2<T> operator-(const Vector2<T>& right) const
     {
         return Vector2<T>(arithmeticSub(x, right.x), arithmeticSub(y, right.y));
@@ -314,7 +299,6 @@ class Vector2 {
      * @param scale Scalar multiplier.
      * @return Scaled vector.
      */
-    [[nodiscard]]
     constexpr Vector2<T> operator*(T scale) const
     {
         Vector2<T> v;
@@ -334,7 +318,6 @@ class Vector2 {
      * @param scale Scalar divisor.
      * @return Scaled vector.
      */
-    [[nodiscard]]
     constexpr Vector2<T> operator/(T scale) const
     {
         Vector2<T> v;
@@ -421,7 +404,6 @@ class Vector2 {
      *
      * @return Vector with negated components.
      */
-    [[nodiscard]]
     constexpr Vector2<T> operator-() const
     {
         return Vector2<T>(arithmeticNagate(x), arithmeticNagate(y));
@@ -432,7 +414,6 @@ class Vector2 {
      * @param other Right-hand vector.
      * @return Dot product value.
      */
-    [[nodiscard]]
     constexpr T operator*(const Vector2<T>& other) const requires(Real<T>)
     {
         return dot(other);
@@ -443,7 +424,6 @@ class Vector2 {
      * @param other Right-hand vector.
      * @return Signed scalar cross product.
      */
-    [[nodiscard]]
     constexpr T operator^(const Vector2<T>& other) const requires(Real<T>)
     {
         return cross(other);
@@ -454,7 +434,6 @@ class Vector2 {
      * @param index Component index (0 for x, 1 for y).
      * @return Mutable component reference.
      */
-    [[nodiscard]]
     constexpr T& operator[](size_t index)
     {
         assert(index < 2);
@@ -466,7 +445,6 @@ class Vector2 {
      * @param index Component index (0 for x, 1 for y).
      * @return Const component reference.
      */
-    [[nodiscard]]
     constexpr const T& operator[](size_t index) const
     {
         assert(index < 2);
@@ -477,7 +455,6 @@ class Vector2 {
     /**
      * @brief Unit vector along the X axis (1, 0).
      */
-    [[nodiscard]]
     static constexpr Vector2<T> unitX()
     {
         return Vector2<T>(T(1), T(0));
@@ -486,7 +463,6 @@ class Vector2 {
     /**
      * @brief Unit vector along the Y axis (0, 1).
      */
-    [[nodiscard]]
     static constexpr Vector2<T> unitY()
     {
         return Vector2<T>(T(0), T(1));
@@ -495,7 +471,6 @@ class Vector2 {
     /**
      * @brief Zero vector (0, 0).
      */
-    [[nodiscard]]
     static constexpr Vector2<T> zero()
     {
         return Vector2<T>(T(0), T(0));
@@ -526,4 +501,4 @@ using Vec2ui   = Vec2ui32;
 using Vec2f    = Vector2<float>;
 using Vec2d    = Vector2<double>;
 
-V_MATH_NS_END
+VN_MATH_NS_END

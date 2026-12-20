@@ -1,700 +1,235 @@
-#include <vine/appfw/gui/RenderControl.hpp>
+﻿#include <vine/appfw/gui/RenderControl.hpp>
 
-#include <QAction>
-#include <QCursor>
-#include <QEvent>
-#include <QKeyEvent>
-#include <QMenu>
-#include <QMouseEvent>
-#include <QObject>
-#include <QPlatformSurfaceEvent>
-#include <QResizeEvent>
-#include <QSurface>
-#include <QTimer>
-#include <QVariant>
-#include <QWheelEvent>
+#include <QVBoxLayout>
 #include <QWidget>
-#include <QWindow>
 
-#include <vine/graphics/RenderBackendRegistry.hpp>
-#include <vine/graphics/RenderEngine.hpp>
-#include <vine/graphics/SceneView.hpp>
+#include <vine/appfw/gui/Viewer.hpp>
 
-#include <vine/window/InputEvent.hpp>
-#include <vine/window/KeyCode.hpp>
-#include <vine/window/MouseButton.hpp>
+#include <vine/graphics/RenderArea.hpp>
 
-#include <functional>
+#include "ControlData.hpp"
+#include "SurfaceWindow.hpp"
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
-V_OBJECT_META_IMPL(RenderControl, Control)
+VN_OBJECT_META_IMPL(RenderControl, Control)
+
+struct RenderControl::Impl : public ControlData {
+    /// The surface and the render session on it. It is created bare and handed to the window
+    /// container, which owns it from then on, so it lives exactly as long as this control's widget
+    /// tree does.
+    SurfaceWindow* surface = nullptr;
+    /// The widget that holds the surface (a QWindowContainer). What the host sees of this control is this
+    /// widget's visibility: a frame in the surface is what makes it worth showing (see the constructor).
+    QWidget* container     = nullptr;
+};
 
 namespace
 {
 
-/**
- * @brief Creates the host QWidget with a nested native QWindow render surface.
- *
- * The QWindow is the actual render surface the backend binds to; it is nested
- * inside a QWidget (QWidget::createWindowContainer) so the QWidget-based
- * Control can host it.
- *
- * @return The host QWidget (owned by the Control base).
- */
-QWidget* makeHost()
+/// The backend name the application stated (see RenderControl::setDefaultBackendName). Process-wide, like the registry it is
+/// read against: every surface in the process attaches to the same backend, and the host writes this once, at startup,
+/// before anything has attached.
+String s_default_backend_name;
+
+} // namespace
+
+String RenderControl::defaultBackendName()
 {
-    auto* surface = new QWindow();
-    // Vulkan surface: Qt does not composite a raster backing store over the
-    // render surface, so the Vulkan content stays visible.
-    surface->setSurfaceType(QSurface::VulkanSurface);
-
-    auto* widget = QWidget::createWindowContainer(surface);
-
-    // Keep the surface pointer on the host so RenderControl can recover it:
-    // windowHandle() on a non-top-level container returns null, so the QWindow
-    // cannot be queried back reliably.
-    widget->setProperty("_vine_surface", QVariant::fromValue(static_cast<void*>(surface)));
-    return widget;
+    return s_default_backend_name;
 }
 
-vine::window::ModifierKey toModifiers(Qt::KeyboardModifiers m)
+void RenderControl::setDefaultBackendName(const String& name)
 {
-    using namespace vine::window;
-    ModifierKey r = ModifierKey::None;
-    if (m & Qt::ShiftModifier) {
-        r |= ModifierKey::Shift;
-    }
-    if (m & Qt::ControlModifier) {
-        r |= ModifierKey::Control;
-    }
-    if (m & Qt::AltModifier) {
-        r |= ModifierKey::Alt;
-    }
-    if (m & Qt::MetaModifier) {
-        r |= ModifierKey::Super;
-    }
-    return r;
+    s_default_backend_name = name;
 }
-
-vine::window::MouseButton toMouseButton(Qt::MouseButton b)
-{
-    using namespace vine::window;
-    switch (b) {
-        case Qt::LeftButton:   return MouseButton::Left;
-        case Qt::RightButton:  return MouseButton::Right;
-        case Qt::MiddleButton: return MouseButton::Middle;
-        case Qt::XButton1:     return MouseButton::XButton1;
-        case Qt::XButton2:     return MouseButton::XButton2;
-        default:               return MouseButton::None;
-    }
-}
-
-vine::window::KeyCode toKeyCode(int key, bool numpad)
-{
-    using namespace vine::window;
-    using KC = KeyCode;
-
-    if (key >= Qt::Key_A && key <= Qt::Key_Z) {
-        return static_cast<KC>(static_cast<int>(KC::A) + (key - Qt::Key_A));
-    }
-    if (key >= Qt::Key_0 && key <= Qt::Key_9) {
-        return numpad ? static_cast<KC>(static_cast<int>(KC::Numpad0) + (key - Qt::Key_0))
-                      : static_cast<KC>(static_cast<int>(KC::D0) + (key - Qt::Key_0));
-    }
-    if (key >= Qt::Key_F1 && key <= Qt::Key_F12) {
-        return static_cast<KC>(static_cast<int>(KC::F1) + (key - Qt::Key_F1));
-    }
-
-    switch (key) {
-        case Qt::Key_Space:        return KC::Space;
-        case Qt::Key_Return:       return numpad ? KC::NumpadEnter : KC::Enter;
-        case Qt::Key_Enter:        return KC::NumpadEnter;
-        case Qt::Key_Tab:          return KC::Tab;
-        case Qt::Key_Backspace:    return KC::Backspace;
-        case Qt::Key_Delete:       return KC::Delete;
-        case Qt::Key_Insert:       return KC::Insert;
-        case Qt::Key_Home:         return KC::Home;
-        case Qt::Key_End:          return KC::End;
-        case Qt::Key_PageUp:       return KC::PageUp;
-        case Qt::Key_PageDown:     return KC::PageDown;
-        case Qt::Key_Left:         return KC::Left;
-        case Qt::Key_Right:        return KC::Right;
-        case Qt::Key_Up:           return KC::Up;
-        case Qt::Key_Down:         return KC::Down;
-        case Qt::Key_Shift:        return KC::Shift;
-        case Qt::Key_Control:      return KC::Control;
-        case Qt::Key_Alt:          return KC::Alt;
-        case Qt::Key_Meta:         return KC::Super;
-        case Qt::Key_Minus:        return numpad ? KC::NumpadSubtract : KC::Minus;
-        case Qt::Key_Equal:        return KC::Equal;
-        case Qt::Key_Plus:         return numpad ? KC::NumpadAdd : KC::Equal;
-        case Qt::Key_Asterisk:     return numpad ? KC::NumpadMultiply : KC::Unknown;
-        case Qt::Key_Slash:        return numpad ? KC::NumpadDivide : KC::Slash;
-        case Qt::Key_Period:       return numpad ? KC::NumpadDecimal : KC::Period;
-        case Qt::Key_BracketLeft:  return KC::BracketLeft;
-        case Qt::Key_BracketRight: return KC::BracketRight;
-        case Qt::Key_Backslash:    return KC::Backslash;
-        case Qt::Key_Semicolon:    return KC::Semicolon;
-        case Qt::Key_Apostrophe:   return KC::Apostrophe;
-        case Qt::Key_Comma:        return KC::Comma;
-        case Qt::Key_QuoteLeft:    return KC::Grave;
-        case Qt::Key_Escape:       return KC::Escape;
-        case Qt::Key_Print:        return KC::PrintScreen;
-        case Qt::Key_Pause:        return KC::Pause;
-        case Qt::Key_Menu:         return KC::Menu;
-        case Qt::Key_Context1:     return KC::ContextMenu;
-        case Qt::Key_CapsLock:     return KC::CapsLock;
-        case Qt::Key_NumLock:      return KC::NumLock;
-        case Qt::Key_ScrollLock:   return KC::ScrollLock;
-        default:                   break;
-    }
-    return KC::Unknown;
-}
-
-/**
- * @brief Translates Qt events from the render surface and its host widget.
- *
- * Installed as an event filter on the native QWindow render surface and on
- * the host QWidget. It forwards resizes and input events to RenderControl and
- * reports native-surface destruction through std::function callbacks, so the
- * render control handles Qt's native-window lifecycle directly (no separate
- * window-context object).
- */
-class SurfaceHostFilter : public QObject {
-  public:
-    using MouseFn  = std::function<void(const vine::window::MouseEvent&)>;
-    using KeyFn    = std::function<void(const vine::window::KeyEvent&)>;
-    using ScrollFn = std::function<void(const vine::window::ScrollEvent&)>;
-    using ResizeFn = std::function<void(int, int)>;
-    using VoidFn   = std::function<void()>;
-
-    SurfaceHostFilter(QObject* surface, QObject* host)
-      : QObject(nullptr)
-    {
-        if (surface != nullptr) {
-            surface->installEventFilter(this);
-        }
-        if (host != nullptr) {
-            host->installEventFilter(this);
-        }
-    }
-
-    MouseFn on_mouse;
-    KeyFn on_key;
-    ScrollFn on_scroll;
-    ResizeFn on_resize;
-    VoidFn on_created;
-    VoidFn on_destroyed;
-    VoidFn on_update;
-
-  private:
-    // Last size forwarded through on_resize, used to de-duplicate the host
-    // and surface resize events of the same layout pass.
-    int last_w_ = -1;
-    int last_h_ = -1;
-
-  protected:
-    bool eventFilter(QObject* obj, QEvent* event) override
-    {
-        switch (event->type()) {
-            case QEvent::Resize: {
-                auto* e = static_cast<QResizeEvent*>(event);
-                const int w = e->size().width();
-                const int h = e->size().height();
-                // A container resize delivers a QResizeEvent to both the host
-                // QWidget and the nested surface QWindow with the same final
-                // size. Forward only the first so we do not rebuild/render
-                // twice per resize (an identical size needs no rebuild anyway).
-                if (w == last_w_ && h == last_h_) {
-                    break;
-                }
-                last_w_ = w;
-                last_h_ = h;
-                if (on_resize) {
-                    on_resize(w, h);
-                }
-                break;
-            }
-            case QEvent::PlatformSurface: {
-                auto* e = static_cast<QPlatformSurfaceEvent*>(event);
-                // Qt may destroy and recreate the native platform surface (new
-                // HWND) on layout changes. Report both phases: the backend is
-                // released on destruction and re-attached once the new surface
-                // is created and laid out.
-                if (e->surfaceEventType()
-                    == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
-                    if (on_destroyed) {
-                        on_destroyed();
-                    }
-                } else if (e->surfaceEventType()
-                           == QPlatformSurfaceEvent::SurfaceCreated) {
-                    if (on_created) {
-                        on_created();
-                    }
-                }
-                break;
-            }
-            case QEvent::UpdateRequest: {
-                if (on_update) {
-                    on_update();
-                }
-                break;
-            }
-            case QEvent::MouseButtonPress:
-            case QEvent::MouseButtonRelease: {
-                auto* e = static_cast<QMouseEvent*>(event);
-                vine::window::MouseEvent me;
-                me.button    = toMouseButton(e->button());
-                me.modifiers = toModifiers(e->modifiers());
-                me.x         = e->position().x();
-                me.y         = e->position().y();
-                me.pressed   = (event->type() == QEvent::MouseButtonPress);
-                if (on_mouse) {
-                    on_mouse(me);
-                }
-                break;
-            }
-            case QEvent::MouseMove: {
-                auto* e = static_cast<QMouseEvent*>(event);
-                vine::window::MouseEvent me;
-                me.button    = vine::window::MouseButton::None;
-                me.modifiers = toModifiers(e->modifiers());
-                me.x         = e->position().x();
-                me.y         = e->position().y();
-                if (on_mouse) {
-                    on_mouse(me);
-                }
-                break;
-            }
-            case QEvent::Wheel: {
-                auto* e     = static_cast<QWheelEvent*>(event);
-                const auto delta = e->angleDelta();
-                vine::window::ScrollEvent se;
-                // Qt angleDelta is in 1/8-degree units; convert to notches/lines.
-                se.deltaX    = delta.x() / 120.0;
-                se.deltaY    = delta.y() / 120.0;
-                se.modifiers = toModifiers(e->modifiers());
-                if (on_scroll) {
-                    on_scroll(se);
-                }
-                break;
-            }
-            case QEvent::KeyPress:
-            case QEvent::KeyRelease: {
-                auto* e          = static_cast<QKeyEvent*>(event);
-                const bool numpad = bool(e->modifiers() & Qt::KeypadModifier);
-                vine::window::KeyEvent ke;
-                ke.code      = toKeyCode(e->key(), numpad);
-                ke.modifiers = toModifiers(e->modifiers());
-                ke.pressed   = (event->type() == QEvent::KeyPress);
-                ke.repeat    = e->isAutoRepeat();
-                if (on_key) {
-                    on_key(ke);
-                }
-                break;
-            }
-            default:
-                break;
-        }
-        return false;
-    }
-};
-
-}  // namespace
-
-struct RenderControl::Impl {
-    vine::intrusive_ptr<vine::graphics::RenderEngine> engine;
-    vine::intrusive_ptr<vine::graphics::SceneView> view;
-    QWindow* surface = nullptr;
-    QObject* surface_filter = nullptr;
-    bool wired = false;
-    bool initialized = false;
-    bool init_ok = false;
-    // Whether a mouse button is currently held (drives drag refresh).
-    bool mouse_down = false;
-    // Right-button click tracking: distinguishes a plain right-click (opens
-    // the context menu) from a right-drag (pan).
-    bool right_press_active = false;
-    double right_press_x = 0.0;
-    double right_press_y = 0.0;
-    // Whether the native surface currently exists and is laid out (cleared on
-    // SurfaceAboutToBeDestroyed, set again on resize/surface-created).
-    bool surface_ok = false;
-    // Coalesces resize/surface-created notices into one deferred update.
-    bool resize_pending = false;
-    // Remaining display-synced settle frames owed after the last resize.
-    int settle_frames = 0;
-    void* initialized_handle = nullptr;
-};
 
 RenderControl::RenderControl()
-  : Control(makeHost())
-  , d(new Impl())
+  : Control(new Impl(), new QWidget())
 {
-    // Recover the render surface QWindow stashed by makeHost (windowHandle()
-    // is unreliable for a non-top-level container widget).
-    QWindow* surface = static_cast<QWindow*>(
-        impl<QWidget>()->property("_vine_surface").value<void*>());
-    d->surface = surface;
-    d->engine  = vine::intrusive_ptr<vine::graphics::RenderEngine>(
-        new vine::graphics::RenderEngine());
-    // Design B: RenderEngine starts empty (no passes) and is a pure
-    // scheduler - it holds no camera and no content scene. The interactive
-    // primary view - its camera, content scene and orbit manipulator - lives
-    // in a SceneView that borrows the engine and binds its content to the
-    // window pass it registers (SceneView::ensureWindowPass, called in
-    // init()).
-    d->view  = vine::intrusive_ptr<vine::graphics::SceneView>(
-        new vine::graphics::SceneView());
-    d->view->setEngine(d->engine.get());
+    auto* data = dptr();
+
+    // The surface is built here, where the control can simply keep it: Qt exposes no accessor for the
+    // window inside a QWindowContainer (the container is not the window, and its own windowHandle() is
+    // null), so a factory that only returned the host widget would leave the surface to be looked up
+    // again - a round-trip this does not need.
+    data->surface = new SurfaceWindow(impl<QWidget>());
+
+    // A QWidget-based host embeds the surface through a window container, which is laid out to fill the
+    // host: the native window is then exactly the area this control was given, wherever the host puts it.
+    auto* container = QWidget::createWindowContainer(data->surface, impl<QWidget>());
+    auto* layout    = new QVBoxLayout(impl<QWidget>());
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(container);
+    data->container = container;
+
+    // The area shows render output exactly when a frame is in the surface, and this widget is where that rule
+    // lives. Qt's window container fills its own rectangle with Qt::TRANSPARENT - it punches a hole for the native
+    // child window it holds - so painting a background here is pointless (that fill is erased in the same pass)
+    // and a *visible* container that has no frame in it is a hole whatever is behind the window shows through.
+    // Hidden, the widget is not painted at all: there is no hole, and the window's own background shows in its
+    // place. The container also owns the embedded window's visibility (Qt shows and hides it together with the
+    // container), so nothing has to be called on the surface itself.
+    container->setVisible(false);
+
+    // The host widget is the one that reports resizes and shows to the surface, and the only one that has to: the
+    // container is laid out to fill it exactly (margins 0), so their sizes never differ, and the native window's own
+    // resize arrives on the window itself (SurfaceWindow::resizeEvent). Watching the host is also what makes a
+    // control that has not attached yet work at all: its container is HIDDEN until a frame is in the surface (see
+    // below), Qt sends no show event to a hidden child, and the host's own show is the "we have reached the screen"
+    // an unattached control waits for.
+    impl<QWidget>()->installEventFilter(data->surface);
+
+    // Everything below is forwarding. The state signal is the one part of it that has to be relayed
+    // rather than merely passed on: transitions are decided on the surface, and the control re-publishes
+    // them so hosts keep the single subscription point this class documents - and shows or hides the area
+    // with them, which is what the host observes as "there is a picture" / "there is nothing yet".
+    data->surface->on_state_changed = [this](SurfaceState state) {
+        auto* data = dptr();
+        // A picture is in the surface: the area can show it. Warming counts too - there IS a picture, it is simply the
+        // one from before the last resize; hiding the area here would stop the very frames that serve that resize (a
+        // hidden window asks for none) and leave a hole on screen. Only Pending means there is nothing to show at all
+        // (a platform window is being replaced), so the area goes back into the background.
+        data->container->setVisible(state == SurfaceState::Presenting || state == SurfaceState::Warming);
+        state_changed.trigger(state);
+    };
+    data->surface->on_needs_visible_surface = [this] {
+        // The platform wants a surface that is on screen before it will attach (see SurfaceWindow): showing the
+        // area is the only way to give it one, hole and all.
+        dptr()->container->setVisible(true);
+    };
 }
 
 RenderControl::~RenderControl()
 {
-    delete d->surface_filter;
-    delete d;
+    // Stop listening before the base destroys the widget: the window outlives this body by a moment,
+    // and its teardown reports the platform surface going away. Nothing is freed here - the Impl is
+    // the object UIElement keeps in its d and releases with the rest of the control.
+    auto* data = dptr();
+    if (data != nullptr && data->surface != nullptr) {
+        data->surface->on_state_changed         = nullptr;
+        data->surface->on_needs_visible_surface = nullptr;
+    }
 }
 
-vine::graphics::RenderEngine* RenderControl::engine() const
+vn::sptr<vn::graphics::RenderEngine> RenderControl::engine() const
 {
-    return d->engine.get();
+    return dptr()->surface->engine();
 }
 
-vine::graphics::SceneView* RenderControl::view() const
+void RenderControl::setFrameThreading(vn::graphics::FrameThreading mode)
 {
-    return d->view.get();
+    // The engine owns the decision (and the thread); this is the control's spelling of it, so a host that owns a
+    // control does not have to reach for engine()->... to ask for the one thing that changes how frames are driven.
+    if (const vn::sptr<vn::graphics::RenderEngine> engine = this->engine(); engine != nullptr) {
+        engine->setFrameThreading(mode, engine);
+    }
 }
 
-void* RenderControl::nativeHandle() const
+vn::graphics::FrameThreading RenderControl::frameThreading() const
 {
-    return (d->surface != nullptr) ? reinterpret_cast<void*>(d->surface->winId()) : nullptr;
+    const vn::sptr<vn::graphics::RenderEngine> engine = this->engine();
+    return engine != nullptr ? engine->frameThreading() : vn::graphics::FrameThreading::Inline;
 }
 
-int RenderControl::surfaceWidth() const
+vn::sptr<vn::graphics::SceneView> RenderControl::view() const
 {
-    return (d->surface != nullptr) ? d->surface->width() : 0;
+    return dptr()->surface->view();
 }
 
-int RenderControl::surfaceHeight() const
+vn::sptr<vn::graphics::RenderArea> RenderControl::area() const
 {
-    return (d->surface != nullptr) ? d->surface->height() : 0;
+    return dptr()->surface->area();
 }
 
-double RenderControl::devicePixelRatio() const
+Viewer* RenderControl::viewer() const
 {
-    return (d->surface != nullptr) ? d->surface->devicePixelRatio() : 1.0;
+    return dptr()->surface->viewer();
 }
 
-bool RenderControl::surfaceVisible() const
+ViewerOptions RenderControl::viewerOptions() const
 {
-    return (d->surface != nullptr) && d->surface->isVisible();
+    // This control's own view: one control hosts one render area, and one area draws one picture (see Viewer).
+    return viewer()->viewerOptions();
+}
+
+bool RenderControl::setRecipe(const PipelineRecipe& recipe)
+{
+    return viewer()->setRecipe(recipe);
+}
+
+bool RenderControl::setStyle(const ViewStyle& style)
+{
+    return viewer()->setStyle(style);
+}
+
+bool RenderControl::setShadingMode(vn::graphics::ShadingMode mode)
+{
+    return viewer()->setShadingMode(mode);
 }
 
 bool RenderControl::init()
 {
-    // Idempotent: repeated calls are harmless and return the current result.
-    if (d->initialized) {
-        return d->init_ok;
-    }
-    if (d->engine == nullptr || d->surface == nullptr) {
-        return false;
-    }
-
-    // Wire the backend + event handling once, then attach when the native
-    // surface is usable (the host calls init() after the window is shown). If
-    // the surface is not ready yet the attach is deferred: the host retries
-    // init(), or a later surface/resize notice re-attaches, so we never fall
-    // back to creating a separate window.
-    wireEvents();
-
-    // Design B: the engine auto-registers no pipeline and is camera-agnostic.
-    // The SceneView owns the primary view (camera + content scene +
-    // manipulator); it registers the minimal default viewer - an order-0
-    // window pass drawing its content through its camera to the backbuffer -
-    // unless an application pass already presents that camera to the window
-    // (e.g. a deferred-lighting main pass carrying the view's camera). Apps
-    // assembling an explicit pipeline via addPass()/RenderPipelineBuilder keep
-    // full control; apps that only add helper / HUD passes (which draw
-    // through their own cameras) still get the default window pass.
-    d->view->ensureWindowPass();
-
-    if (nativeHandle() != nullptr) {
-        initializeBackend();
-    }
-    if (d->init_ok) {
-        // The deferred app_shell init() can land before the dock layout has
-        // fully settled, and Qt may still recreate the platform window right
-        // after. Re-check a few times so the backend ends up bound to and
-        // rendering at the live surface size; each check is a no-op when the
-        // surface is unchanged (handleSurfaceUpdate deduplicates via the
-        // coalescing flag).
-        QTimer::singleShot(150, d->surface, [this] { scheduleSurfaceUpdate(); });
-        QTimer::singleShot(400, d->surface, [this] { scheduleSurfaceUpdate(); });
-        QTimer::singleShot(900, d->surface, [this] { scheduleSurfaceUpdate(); });
-    }
-    return d->init_ok;
+    return dptr()->surface->init();
 }
 
-void RenderControl::wireEvents()
+vn::async::Task<bool> RenderControl::initAsync()
 {
-    if (d->wired) {
-        return;
-    }
-    d->wired = true;
-
-    // Default to the first registered render backend when none was attached
-    // by the caller through engine()->setBackend().
-    if (d->engine->backend() == nullptr) {
-        const auto entries = vine::graphics::RenderBackendRegistry::instance().entries();
-        if (!entries.empty()) {
-            d->engine->setBackend(
-                entries.front().factory->create());
-        }
-    }
-
-    // A default orbit manipulator (bound to the view's camera and scene) is
-    // provided lazily by the SceneView on first input / fit; the view forwards
-    // window input events to it, so nothing is wired here.
-
-    // The host widget is the Control's own QWidget; the surface QWindow is
-    // nested inside it. One filter observes both (resize on the host also
-    // covers maximize, on which the embedded QWindow misses its resize).
-    auto* filter = new SurfaceHostFilter(d->surface, impl<QWidget>());
-    d->surface_filter = filter;
-
-    // Qt-translated input is pushed to the view (whose manipulator drives the
-    // camera), then a frame is rendered so the view follows the interaction
-    // live. The Vulkan surface is render-on-demand: vsg only draws when
-    // renderFrame() runs, so without a refresh here orbit/pan/zoom would
-    // update the camera but never repaint. Pure hover moves are skipped (no
-    // button held => the manipulator does not change the view); press/release
-    // and scroll/key always refresh.
-    filter->on_mouse = [this](const vine::window::MouseEvent& e) {
-        // A right press starts a pan drag; a release close to the press (no
-        // movement) is a plain right-click and opens the context menu.
-        const bool is_right = e.button == vine::window::MouseButton::Right;
-        if (is_right) {
-            if (e.pressed) {
-                d->right_press_active = true;
-                d->right_press_x = e.x;
-                d->right_press_y = e.y;
-            } else if (d->right_press_active) {
-                d->right_press_active = false;
-                const double dx = e.x - d->right_press_x;
-                const double dy = e.y - d->right_press_y;
-                if ((dx * dx + dy * dy) < 36.0) {  // within 6 px: a click
-                    QTimer::singleShot(0, [this] { showContextMenu(); });
-                }
-            }
-        }
-        d->view->pushEvent(e);
-        if (e.button != vine::window::MouseButton::None) {
-            d->mouse_down = e.pressed;
-        }
-        if (e.button != vine::window::MouseButton::None || d->mouse_down) {
-            renderFrame();
-        }
-    };
-    filter->on_scroll = [this](const vine::window::ScrollEvent& e) {
-        d->view->pushEvent(e);
-        renderFrame();
-    };
-    filter->on_key = [this](const vine::window::KeyEvent& e) {
-        d->view->pushEvent(e);
-        renderFrame();
-    };
-
-    filter->on_resize    = [this](int, int) { onSurfaceResized(); };
-    filter->on_created   = [this] { onSurfaceResized(); };
-    filter->on_destroyed = [this] { onSurfaceDestroyed(); };
-    filter->on_update    = [this] { onSurfaceUpdate(); };
+    return dptr()->surface->initAsync();
 }
 
-void RenderControl::onSurfaceDestroyed()
+void RenderControl::setContinuousRendering(bool on, int interval_ms)
 {
-    // Qt destroys and recreates the native platform surface (new HWND) on
-    // layout changes. Release the backend now; the next created/resize notice
-    // re-attaches to the new surface.
-    d->surface_ok = false;
-    if (d->initialized) {
-        d->engine->shutdown();
-    }
-    d->initialized = false;
-    d->init_ok = false;
-    d->initialized_handle = nullptr;
-}
-
-void RenderControl::onSurfaceResized()
-{
-    d->surface_ok = true;
-    scheduleSurfaceUpdate();
-}
-
-void RenderControl::scheduleSurfaceUpdate()
-{
-    if (d->resize_pending) {
-        return;
-    }
-    d->resize_pending = true;
-    // Run after the current Qt layout pass, not synchronously inside the
-    // resize dispatch: the native child window must be at its final geometry
-    // before the backend rebuilds its swapchain (vsg's Win32 window resize()
-    // reads the real HWND client rect, so a rebuild mid-layout would keep the
-    // old size and the view would never refresh).
-    QTimer::singleShot(0, d->surface_filter, [this] { handleSurfaceUpdate(); });
-}
-
-void RenderControl::handleSurfaceUpdate()
-{
-    d->resize_pending = false;
-    void* h = nativeHandle();
-    const int w = surfaceWidth();
-    const int sh = surfaceHeight();
-
-    // Before init() has wired a backend, the host drives the first attach
-    // itself (via init()); never auto-initialize here.
-    if (!d->wired || !d->surface_ok || h == nullptr || w <= 0 || sh <= 0) {
-        return;
-    }
-
-    if (!d->initialized || h != d->initialized_handle) {
-        // The native surface was recreated by Qt (new handle) or the backend
-        // is down after such a shutdown: attach again now that the surface is
-        // created and laid out.
-        initializeBackend();
-        requestSettleFrames();
-        return;
-    }
-
-    // Normal resize of the attached surface: rebuild the swapchain at the
-    // final native size, refresh the view's camera projection aspect, present,
-    // then request settle frames so the resized view is actually displayed.
-    d->engine->resize(w, sh);
-    d->view->onSurfaceResized(w, sh);
-    renderFrame();
-    requestSettleFrames();
-}
-
-void RenderControl::requestSettleFrames()
-{
-    // A single present right after a size change can be dropped by the
-    // presentation pipeline while the native surface settles (e.g. Vulkan
-    // returns VK_ERROR_OUT_OF_DATE_KHR after a swapchain rebuild and, with
-    // render-on-demand, no later frame re-presents), leaving a stale image.
-    // This is backend-independent. Re-render on a few display-synced updates
-    // (QWindow::requestUpdate() -> QEvent::UpdateRequest); each frame also
-    // lets the backend re-sync to the current surface size.
-    d->settle_frames = 3;
-    if (d->surface != nullptr) {
-        d->surface->requestUpdate();
-    }
-}
-
-void RenderControl::onSurfaceUpdate()
-{
-    if (d->settle_frames > 0) {
-        --d->settle_frames;
-        renderFrame();
-        if (d->settle_frames > 0 && d->surface != nullptr) {
-            d->surface->requestUpdate();
-        }
-    }
-}
-
-void RenderControl::initializeBackend()
-{
-    void* h = nativeHandle();
-    if (d->initialized) {
-        // Already bound; only re-attach when the native surface was swapped
-        // for a new one (Qt recreated the platform window).
-        if (h != nullptr && h != d->initialized_handle) {
-            d->engine->shutdown();
-            d->initialized = false;
-            d->init_ok = false;
-            d->initialized_handle = nullptr;
-        } else {
-            return;
-        }
-    }
-    if (h == nullptr || surfaceWidth() <= 0 || surfaceHeight() <= 0) {
-        // No usable native surface yet (Qt destroying/recreating the platform
-        // window, or the window not laid out yet): defer so we never attach to
-        // a dead or empty handle. Retried on SurfaceCreated/expose/resize.
-        return;
-    }
-    // Give the engine the native window the backend must attach to; the
-    // handle is refreshed here so re-initialization after a surface recreate
-    // uses the new HWND.
-    d->engine->setWindowHandle(h);
-    d->init_ok = d->engine->initialize();
-    if (d->init_ok) {
-        d->initialized = true;
-        d->initialized_handle = h;
-        // Deliver the current surface size so the view's camera projection
-        // aspect is set on the first frame (undistorted) and the backend
-        // viewport tracks the surface.
-        d->engine->resize(surfaceWidth(), surfaceHeight());
-        d->view->onSurfaceResized(surfaceWidth(), surfaceHeight());
-        renderFrame();
-        // The first attach can land mid-layout (e.g. the deferred init from
-        // app_shell runs at 100ms, before the dock layout has settled), so the
-        // native surface may still be resized afterwards. Request settle frames
-        // so a few display-synced updates re-sync the swapchain to the final
-        // size and the first content is actually presented (a single present
-        // against a soon-to-resize surface can otherwise be dropped, leaving
-        // the view empty).
-        requestSettleFrames();
-    }
-    // On failure, initialized stays false so expose/resize can retry.
-}
-
-void RenderControl::fitToScreen()
-{
-    if (d->view != nullptr) {
-        if (!d->view->fitToScreen()) {
-            d->view->home();
-        }
-    }
-    renderFrame();
-}
-
-void RenderControl::showContextMenu()
-{
-    if (d->view == nullptr) {
-        return;
-    }
-    QMenu menu(impl<QWidget>());
-    QAction* fit = menu.addAction(QString::fromUtf8("适应屏幕"));
-    QObject::connect(fit, &QAction::triggered, [this] { fitToScreen(); });
-    menu.exec(QCursor::pos());
+    dptr()->surface->setContinuousRendering(on, interval_ms);
 }
 
 void RenderControl::renderFrame()
 {
-    if (d->engine == nullptr || d->surface == nullptr) {
-        return;
-    }
-    // Never run the vsg frame loop (acquire/present) against a stale or hidden
-    // surface: acquireNextFrame() calls Window::resize() on a dead HWND and
-    // spams validation errors. Only render while the backend is attached to
-    // the surface the QWindow currently reports and the window is visible.
-    void* h = nativeHandle();
-    if (h == nullptr || !surfaceVisible()) {
-        return;
-    }
-    if (d->initialized && h != d->initialized_handle) {
-        // Qt recreated the native surface (new HWND) but no surface/resize
-        // notice was observed; rebind to the live window so we never keep
-        // presenting to a dead handle. initializeBackend() releases the old
-        // backend and renders the first frame on the new surface, then
-        // returns.
-        initializeBackend();
-        return;
-    }
-    if (d->initialized) {
-        d->engine->frame();
-    }
+    dptr()->surface->renderFrame();
 }
 
-V_APPFWGUI_NS_END
+void RenderControl::requestFrame()
+{
+    dptr()->surface->requestFrame();
+}
+
+void RenderControl::fitToScreen()
+{
+    dptr()->surface->fitToScreen();
+}
+
+double RenderControl::devicePixelRatio() const
+{
+    return dptr()->surface->devicePixelRatio();
+}
+
+RenderControl::SurfaceState RenderControl::state() const
+{
+    return dptr()->surface->state();
+}
+
+bool RenderControl::hasPresented() const
+{
+    // The states a caller stops waiting in: a frame is in the surface (which is how the surface came on screen) - at
+    // the settled size or not, the picture exists - or the backend cannot come up at all. Warming is one of them on
+    // purpose: the caller is waiting for "something to show", and a probe frame already is something to show.
+    const SurfaceState current = state();
+    return current == SurfaceState::Presenting || current == SurfaceState::Warming || current == SurfaceState::Failed;
+}
+
+String RenderControl::failureReason() const
+{
+    return dptr()->surface->failureReason();
+}
+
+inline auto RenderControl::dptr() -> Impl*
+{
+    return static_cast<Impl*>(UIElement::d);
+}
+
+inline auto RenderControl::dptr() const -> const Impl*
+{
+    return static_cast<const Impl*>(UIElement::d);
+}
+
+VN_APPFWGUI_NS_END

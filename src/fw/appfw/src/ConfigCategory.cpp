@@ -1,4 +1,4 @@
-#include <vine/appfw/ConfigCategory.hpp>
+﻿#include <vine/appfw/ConfigCategory.hpp>
 
 #include <algorithm>
 #include <memory>
@@ -6,7 +6,7 @@
 
 #include <vine/appfw/ConfigGroup.hpp>
 
-V_APPFW_NS_BEGIN
+VN_APPFW_NS_BEGIN
 
 struct ConfigCategory::Impl {
     ConfigRegistry* owner = nullptr;
@@ -35,7 +35,7 @@ ConfigGroup* ConfigCategory::addGroup(String name)
     return d->groups.back().get();
 }
 
-ConfigGroup* ConfigCategory::getOrAddGroup(String name)
+ConfigGroup* ConfigCategory::ensureGroup(String name)
 {
     if (ConfigGroup* existing = group(name))
         return existing;
@@ -110,4 +110,4 @@ ConfigCategory& ConfigCategory::order(int v)
     return *this;
 }
 
-V_APPFW_NS_END
+VN_APPFW_NS_END

@@ -1,24 +1,25 @@
-#include "ShowHelpCommand.hpp"
+﻿#include "ShowHelpCommand.hpp"
+
+#include <utility>
 
 #include <vine/appfw/Application.hpp>
-#include <vine/appfw/UserIO.hpp>
+#include <vine/appfw/Translation.hpp>
 
-V_APPFW_NS_BEGIN
-
-V_OBJECT_META_IMPL(ShowHelpCommand, Command)
-
-vine::async::Task<CommandResult> ShowHelpCommand::execute(CommandExecutionContext* context)
+namespace vn::app_shell
 {
-    auto* app = context ? context->application() : nullptr;
-    auto* io  = app ? app->userIO() : nullptr;
 
-    if (io) {
-        io->putString(String(u8"Vine 帮助"));
-        io->putString(String(u8"  输入 list_commands 查看所有命令"));
-        io->putString(String(u8"  输入 clear 清空控制台"));
-        io->putString(String(u8"  在控制台输入命令名并按回车即可执行"));
-    }
-    co_return CommandResult(CommandStatus::Success);
+VN_OBJECT_META_IMPL(ShowHelpCommand, vn::appfw::Command)
+
+vn::async::Task<vn::appfw::CommandResult> ShowHelpCommand::execute(vn::appfw::CommandExecutionContext*)
+{
+    // The help is prose, so it is the run's WORDS: `message` carries it, both hosts show it, and a format run puts the
+    // same text in its document instead of dropping it. Nothing is declared: a sentence is not a contract (`G1`).
+    String text = vn::appfw::translate("app_shell", "Vine help");
+    text += String(u8"\n  ") + vn::appfw::translate("app_shell", "Type list_commands to list every command");
+    text += String(u8"\n  ") + vn::appfw::translate("app_shell", "Type clear to clear the console");
+    text += String(u8"\n  ") + vn::appfw::translate("app_shell", "Type a command name in the console and press Enter to run it");
+
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, std::move(text));
 }
 
-V_APPFW_NS_END
+} // namespace vn::app_shell

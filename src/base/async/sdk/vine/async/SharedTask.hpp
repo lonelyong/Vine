@@ -1,8 +1,7 @@
-#pragma once
+﻿#pragma once
 
 #include "async_global.hpp"
 
-#include <algorithm>
 #include <coroutine>
 #include <exception>
 #include <memory>
@@ -11,55 +10,91 @@
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
+#include "Concepts.hpp"
 #include "DetachedTask.hpp"
 #include "Task.hpp"
+#include "detail/WaiterQueue.hpp"
 
-V_ASYNC_NS_BEGIN
+VN_ASYNC_NS_BEGIN
 
-namespace detail {
+namespace detail
+{
+
+template <typename T>
+class SharedTaskAwaiter;
 
 /**
  * @brief Cached result storage; empty for a void shared task.
  */
-template<typename T>
-struct SharedValue
-{
+template <typename T>
+struct SharedTaskValue {
     std::optional<T> value{};
 };
 
-template<>
-struct SharedValue<void>
-{
-};
+template <>
+struct SharedTaskValue<void> {};
 
 /**
  * @brief Shared state of a SharedTask: the source task plus the cached outcome.
  *
  * Lives behind a shared_ptr so copies of a SharedTask share one computation
  * and one cached result. The first awaiter takes ownership of the source task
- * and drives it to completion (runShared); later awaiters just read the cache.
+ * and drives it to completion (runSharedTask); later awaiters just read the cache.
  *
  * State machine:
- *   NotStarted: source_ set, started_ == false
+ *   NotStarted: source set, started == false
  *     -> first co_await claims ownership -> Running
- *   Running: started_ == true, source_ moved out
+ *   Running: started == true, source moved out
  *     -> source completes -> Completed
- *   Completed: completed_ == true, result_ or exception_ set; awaiters read
+ *   Completed: completed == true, result or exception set; awaiters read
  *   the cache directly.
  */
-template<typename T>
-struct SharedTaskState
-{
-    std::mutex mutex_;
-    std::optional<Task<T>> source_{};
-    bool started_{ false };
-    bool completed_{ false };
-    SharedValue<T> result_{};
-    std::exception_ptr exception_{};
-    std::vector<std::coroutine_handle<>> waiters_;
+template <typename T>
+struct SharedTaskState {
+    std::mutex                        mutex;
+    std::optional<Task<T>>            source{};
+    bool                              started{ false };
+    bool                              completed{ false };
+    SharedTaskValue<T>                result{};
+    std::exception_ptr                exception{};
+    WaiterQueue<SharedTaskAwaiter<T>> waiters;
 };
+
+template <typename T>
+void resumeSharedWaiters(const std::shared_ptr<SharedTaskState<T>>& state);
+
+/**
+ * @brief Marks the shared task completed and resumes every registered waiter.
+ *
+ * Waiters are popped and resumed one at a time, never holding a handle across
+ * a resume: a resumed waiter whose completion destroys a still-suspended
+ * sibling (e.g. a whenAny winner destroying the losers) unregisters itself, so
+ * the next iteration simply does not find it. Swapping the whole list out
+ * first would resume a destroyed frame instead.
+ *
+ * @param state Shared state whose waiters are drained.
+ */
+template <typename T>
+void resumeSharedWaiters(const std::shared_ptr<SharedTaskState<T>>& state)
+{
+    for (;;) {
+        std::coroutine_handle<> h;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            // Published before the first resume: a waiter resumed below may
+            // re-enter (await the SharedTask again) and must see it completed.
+            state->completed = true;
+            if (state->waiters.empty()) {
+                break;
+            }
+            auto* awaiter    = state->waiters.popFront();
+            awaiter->queued_ = false;
+            h                = awaiter->handle_;
+        }
+        h.resume(); // Resume outside the lock.
+    }
+}
 
 /**
  * @brief Drives a SharedTask's source task once and publishes the outcome.
@@ -68,69 +103,54 @@ struct SharedTaskState
  * caches the result (or exception) in the shared state and resumes every
  * waiter. The caller must not hold the state mutex when spawning this.
  */
-template<typename T>
-DetachedTask runShared(std::shared_ptr<SharedTaskState<T>> state)
+template <typename T>
+DetachedTask runSharedTask(std::shared_ptr<SharedTaskState<T>> state)
 {
     Task<T> source;
     {
-        std::lock_guard<std::mutex> lock(state->mutex_);
-        source = std::move(*state->source_);
-        state->source_.reset();
+        std::lock_guard<std::mutex> lock(state->mutex);
+        source = std::move(*state->source);
+        state->source.reset();
     }
 
-    try
-    {
-        if constexpr (std::is_void_v<T>)
-        {
+    try {
+        if constexpr (std::is_void_v<T>) {
             co_await std::move(source);
         }
-        else
-        {
+        else {
             std::optional<T> value;
             value.emplace(co_await std::move(source));
-            std::lock_guard<std::mutex> lock(state->mutex_);
-            state->result_.value = std::move(value);
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->result.value = std::move(value);
         }
     }
-    catch (...)
-    {
-        std::lock_guard<std::mutex> lock(state->mutex_);
-        state->exception_ = std::current_exception();
+    catch (...) {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->exception = std::current_exception();
     }
 
-    std::vector<std::coroutine_handle<>> to_resume;
-    {
-        std::lock_guard<std::mutex> lock(state->mutex_);
-        state->completed_ = true;
-        to_resume.swap(state->waiters_);
-    }
-    for (auto h : to_resume)
-    {
-        h.resume();
-    }
+    resumeSharedWaiters(state);
 }
 
 /**
  * @brief Awaiter that awaits a SharedTask; unregisters on destruction.
  */
-template<typename T>
-class SharedTaskAwaiter
-{
+template <typename T>
+class SharedTaskAwaiter : public WaiterLink<SharedTaskAwaiter<T>> {
   public:
     explicit SharedTaskAwaiter(std::shared_ptr<SharedTaskState<T>> state) noexcept
       : state_(std::move(state))
     {}
 
-    SharedTaskAwaiter(const SharedTaskAwaiter&) = delete;
+    SharedTaskAwaiter(const SharedTaskAwaiter&)            = delete;
     SharedTaskAwaiter& operator=(const SharedTaskAwaiter&) = delete;
 
-    ~SharedTaskAwaiter()
+    ~SharedTaskAwaiter() noexcept
     {
-        if (handle_)
-        {
-            std::lock_guard<std::mutex> lock(state_->mutex_);
-            auto& waiters = state_->waiters_;
-            waiters.erase(std::remove(waiters.begin(), waiters.end(), handle_), waiters.end());
+        if (queued_) {
+            std::lock_guard<std::mutex> lock(state_->mutex);
+            state_->waiters.unlink(*this);
+            queued_ = false;
         }
     }
 
@@ -139,73 +159,97 @@ class SharedTaskAwaiter
      *
      * @return true when the result is available without suspending.
      */
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
-        std::lock_guard<std::mutex> lock(state_->mutex_);
-        return state_->completed_;
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        return state_->completed;
     }
 
     /**
-     * @brief Starts the source on the first await, then suspends until done.
+     * @brief Registers as a waiter, starting the shared computation on the first one.
      *
-     * The source is spawned before this awaiter registers itself, so a source
-     * that completes synchronously never resumes the still-suspending
-     * coroutine (no re-entrancy).
+     * @details
+     * - Registration is intrusive and allocates nothing. Starting the computation allocates the
+     *   detached driver's coroutine frame; that failure escapes, and the language resumes this
+     *   coroutine and rethrows at the `co_await`, so it becomes the awaiting task's error.
      *
-     * @return false to resume inline when already completed.
+     * @param h Coroutine to park.
+     * @return false when the result is already there (the caller reads it inline).
+     * @throws std::bad_alloc when the detached driver's coroutine frame cannot be allocated.
      */
-    bool await_suspend(std::coroutine_handle<> h) noexcept
+    bool await_suspend(std::coroutine_handle<> h)
     {
-        handle_ = h;
+        handle_           = h;
         bool should_start = false;
         {
-            std::lock_guard<std::mutex> lock(state_->mutex_);
-            if (state_->completed_)
-            {
+            std::lock_guard<std::mutex> lock(state_->mutex);
+            if (state_->completed) {
+                handle_ = {};
                 return false;
             }
-            if (!state_->started_)
-            {
-                state_->started_ = true;
-                should_start = true;
+            if (!state_->started) {
+                state_->started = true;
+                should_start    = true;
             }
         }
-        if (should_start)
-        {
-            detail::runShared(state_);
-        }
-        {
-            std::lock_guard<std::mutex> lock(state_->mutex_);
-            if (state_->completed_)
-            {
-                return false; // Completed during spawn; resume inline.
+        if (should_start) {
+            try {
+                detail::runSharedTask(state_);
             }
-            state_->waiters_.push_back(h);
+            catch (...) {
+                // Spawning the detached driver failed (its frame could not be allocated). Another
+                // awaiter may have registered while this thread was starting, so publish the failure
+                // to the shared state and let resumeSharedWaiters mark the task completed and wake
+                // those waiters before rethrowing to the starter; resetting `started` alone would
+                // leave them parked with nobody left to run the source.
+                {
+                    std::lock_guard<std::mutex> lock(state_->mutex);
+                    state_->exception = std::current_exception();
+                }
+                handle_ = {};
+                detail::resumeSharedWaiters(state_);
+                throw;
+            }
         }
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        if (state_->completed) {
+            handle_ = {};
+            return false; // Completed during spawn; resume inline.
+        }
+        queued_ = true;
+        state_->waiters.pushBack(*this);
         return true;
     }
 
     /**
      * @brief Yields the cached result or rethrows the recorded exception.
      *
-     * @return The shared result (const reference), or void for a void task.
+     * @return The shared result (const reference), valid while some SharedTask for this computation
+     *         is alive; void for a void task.
      */
     decltype(auto) await_resume()
     {
-        if (state_->exception_)
-        {
-            std::rethrow_exception(state_->exception_);
+        // The wait has ended (the completing thread popped the registration before resuming),
+        // so the destructor has nothing left to withdraw.
+        handle_ = {};
+        queued_ = false;
+
+        if (state_->exception) {
+            std::rethrow_exception(state_->exception);
         }
-        if constexpr (!std::is_void_v<T>)
-        {
-            return std::as_const(*state_->result_.value);
+        if constexpr (!std::is_void_v<T>) {
+            return std::as_const(*state_->result.value);
         }
     }
 
   private:
+    friend void resumeSharedWaiters<T>(const std::shared_ptr<SharedTaskState<T>>& state);
+
     std::shared_ptr<SharedTaskState<T>> state_;
-    std::coroutine_handle<> handle_{};
+    std::coroutine_handle<>             handle_{};
+
+    /// true while this awaiter is linked into the state's waiter queue.
+    bool queued_{ false };
 };
 
 } // namespace detail
@@ -216,7 +260,7 @@ class SharedTaskAwaiter
  * A SharedTask wraps a source Task that runs exactly once, on the first
  * co_await; every awaiter receives the same cached result (or rethrows the
  * same exception). It is copyable, so multiple places can hold and await the
- * same computation, and after completion result()/isReady() give non-coroutine
+ * same computation, and after completion value()/isCompleted() give non-coroutine
  * access. The value type only needs to be movable: the cached value is exposed
  * as a const reference and is never copied by the library.
  *
@@ -225,33 +269,37 @@ class SharedTaskAwaiter
  * concurrently by another thread while the source is completing (see the
  * framework contract in async_global.hpp).
  *
- * @tparam T Result type; void for a result-less shared task.
+ * The cached value is handed out as a const reference and never copied, so it stays valid while at
+ * least one SharedTask for that computation is alive. Awaiting a temporary dangles the reference it
+ * yields: `const T& v = co_await sharedTask(t);` outlives the temporary at the end of that
+ * full-expression, while `auto v = co_await sharedTask(t);` copies safely.
+ *
+ * @tparam T Result type; void for a result-less shared task. Must be storable
+ *           (see StorableValue).
  */
-template<typename T>
-class SharedTask
-{
+template <StorableValue T>
+class SharedTask {
   public:
     using value_type = T;
 
     SharedTask() noexcept = default;
 
-    SharedTask(const SharedTask&) = default;
+    SharedTask(const SharedTask&)            = default;
     SharedTask& operator=(const SharedTask&) = default;
 
     /**
-     * @brief Returns whether the source has completed.
+     * @brief Returns whether the source has completed and value() may be read.
      *
-     * @return true once result() may be called; false for an empty task.
+     * @return true once the cached outcome is available to value() (and to co_await); false
+     *         before completion and for an empty task.
      */
-    [[nodiscard]]
-    bool isReady() const noexcept
+    bool isCompleted() const noexcept
     {
-        if (!state_)
-        {
+        if (!state_) {
             return false;
         }
-        std::lock_guard<std::mutex> lock(state_->mutex_);
-        return state_->completed_;
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        return state_->completed;
     }
 
     /**
@@ -259,47 +307,64 @@ class SharedTask
      *
      * @return true if the SharedTask was created from a source task.
      */
-    [[nodiscard]]
     explicit operator bool() const noexcept
     {
         return static_cast<bool>(state_);
     }
 
     /**
-     * @brief Returns the cached result; call only when ready.
+     * @brief Returns the cached value of a completed task; throws before completion.
      *
-     * @return The shared result (const reference).
+     * @details
+     * - The name follows std::optional::value(): a read that throws when no value exists yet.
+     *   The source runs on its first co_await, so a task that has never been awaited has no
+     *   cached value: this reports that as std::logic_error instead of reading an empty slot.
+     * - isCompleted() is the cheap question ("may I call this now"); calling it first keeps the
+     *   normal path from paying for the exception.
+     * - The reference points into the cached state and is valid while this SharedTask is alive;
+     *   a copy of the result has to be made before the last SharedTask handle goes away.
+     * - Unlike Task::result(), this only reads the cache: it never starts the source and never
+     *   blocks (before completion it throws std::logic_error instead).
+     *
+     * @return The shared result (const reference), valid as long as a SharedTask for this
+     *         computation is alive.
      */
-    [[nodiscard]]
-    decltype(auto) result() const requires (!std::is_void_v<T>)
+    decltype(auto) value() const requires(!std::is_void_v<T>)
     {
-        if (!state_)
-        {
+        if (!state_) {
             throw std::logic_error("async::SharedTask: accessing an empty task");
         }
-        std::lock_guard<std::mutex> lock(state_->mutex_);
-        if (state_->exception_)
-        {
-            std::rethrow_exception(state_->exception_);
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        if (!state_->completed) {
+            throw std::logic_error("async::SharedTask: value() before completion");
         }
-        return std::as_const(*state_->result_.value);
+        if (state_->exception) {
+            std::rethrow_exception(state_->exception);
+        }
+        return std::as_const(*state_->result.value);
     }
 
     /**
      * @brief Awaits the shared computation; yields the cached result.
+     *
+     * @details
+     * - The result is a const reference into the cached state, valid only while some SharedTask for
+     *   this computation is still alive. Awaiting a temporary and binding the reference -
+     *   `const T& v = co_await sharedTask(t);` - leaves it dangling once that statement ends;
+     *   `auto v = ...` copies, and `co_await t` on a named SharedTask is safe.
+     *
+     * @return An awaiter yielding the cached result.
      */
-    [[nodiscard]]
     detail::SharedTaskAwaiter<T> operator co_await() const
     {
-        if (!state_)
-        {
+        if (!state_) {
             throw std::logic_error("async::SharedTask: awaiting an empty task");
         }
         return detail::SharedTaskAwaiter<T>{ state_ };
     }
 
   private:
-    template<typename U>
+    template <StorableValue U>
     friend SharedTask<U> sharedTask(Task<U>);
 
     explicit SharedTask(std::shared_ptr<detail::SharedTaskState<T>> state) noexcept
@@ -319,12 +384,13 @@ class SharedTask
  * @param task Source task; must be non-empty.
  * @return A copyable SharedTask sharing the single computation.
  */
-template<typename T>
+template <StorableValue T>
+[[nodiscard]]
 SharedTask<T> sharedTask(Task<T> task)
 {
     auto state = std::make_shared<detail::SharedTaskState<T>>();
-    state->source_.emplace(std::move(task));
+    state->source.emplace(std::move(task));
     return SharedTask<T>{ std::move(state) };
 }
 
-V_ASYNC_NS_END
+VN_ASYNC_NS_END

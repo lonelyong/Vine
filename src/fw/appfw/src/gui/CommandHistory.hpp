@@ -1,20 +1,27 @@
-#pragma once
+﻿#pragma once
 
 #include <vine/appfw/appfw_global.hpp>
-#include <vine/String.hpp>
 
 #include <cstddef>
 #include <utility>
 #include <vector>
 
-V_APPFWGUI_NS_BEGIN
+#include <vine/String.hpp>
+
+VN_APPFWGUI_NS_BEGIN
 
 /**
  * @brief Up/down command history for the console input line.
  */
-class CommandHistory
-{
+class CommandHistory {
   public:
+    /// Entries kept; the oldest is dropped first.
+    ///
+    /// History is a convenience, not a log: a session that runs for days must not grow one entry per executed line
+    /// forever. The bound matches the console's own scrollback order of magnitude rather than the manager's command
+    /// history, because this list is only ever walked by a person pressing Up.
+    static constexpr std::size_t kMaxEntries = 256;
+
     /**
      * @brief Records a command; empty commands are ignored.
      *
@@ -22,9 +29,11 @@ class CommandHistory
      */
     void add(String command)
     {
-        if (command.empty())
-        {
+        if (command.empty()) {
             return;
+        }
+        if (items_.size() >= kMaxEntries) {
+            items_.erase(items_.begin());
         }
         items_.push_back(std::move(command));
         reset();
@@ -38,12 +47,10 @@ class CommandHistory
      */
     String previous(const String& currentInput)
     {
-        if (pos_ == items_.size())
-        {
+        if (pos_ == items_.size()) {
             saved_ = currentInput;
         }
-        if (pos_ > 0)
-        {
+        if (pos_ > 0) {
             --pos_;
         }
         return pos_ < items_.size() ? items_[pos_] : String();
@@ -56,8 +63,7 @@ class CommandHistory
      */
     String next()
     {
-        if (pos_ + 1 < items_.size())
-        {
+        if (pos_ + 1 < items_.size()) {
             ++pos_;
             return items_[pos_];
         }
@@ -80,4 +86,4 @@ class CommandHistory
     String              saved_;
 };
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

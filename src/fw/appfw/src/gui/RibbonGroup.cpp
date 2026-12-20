@@ -1,21 +1,29 @@
-#include <vine/appfw/gui/RibbonGroup.hpp>
+﻿#include <vine/appfw/gui/RibbonGroup.hpp>
+
+#include <algorithm>
+#include <vector>
 
 #include <QToolButton>
 #include <SARibbon.h>
+
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 #include <vine/appfw/gui/RibbonButton.hpp>
+#include <vine/appfw/gui/RibbonComboBox.hpp>
 
-#include <vine/appfw/gui/UIElementData.hpp>
+#include "ControlData.hpp"
+#include "TextConversion.hpp"
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
-V_OBJECT_META_IMPL(RibbonGroup, Control)
+VN_OBJECT_META_IMPL(RibbonGroup, Control)
 
 namespace
 {
 
-/// Item size -> panel row proportion
+/**
+ * @brief Item size -> panel row proportion
+ */
 SARibbonPanelItem::RowProportion rowProportionFor(RibbonItemSize s)
 {
     switch (s) {
@@ -49,11 +57,20 @@ RibbonPanelLayoutMode fromSarPanelLayoutMode(SARibbonPanel::PanelLayoutMode m)
 
 } // namespace
 
-struct RibbonGroup::Impl : public UIElementData {
+struct RibbonGroup::Impl : public ControlData {
     String                  title;
+    String                  id;
     bool                    word_wrap   = false;
     RibbonAction*           option_item = nullptr;
     QMetaObject::Connection option_conn; // option-button QAction destruction callback
+    /// The buttons this group added, borrowed: the panel owns their widgets and deletes them on removal.
+    std::vector<RibbonButton*> buttons;
+    /// Controls added by `addControl()` / `addComboBox()`: content that is not a command and never hides itself.
+    int controls = 0;
+    /// How this group's buttons present a refusal; a button added later inherits it (`setRefusalPolicy`).
+    CommandRefusalPolicy refusal_policy = CommandRefusalPolicy::Disable;
+    /// Whether at least one item of this group is on the page.
+    bool shown = true;
 };
 
 RibbonGroup::RibbonGroup()
@@ -73,14 +90,23 @@ void RibbonGroup::setTitle(const String& t)
     dptr()->title = t;
     auto* pnl     = impl<SARibbonPanel>();
     if (pnl) {
-        auto utf16 = t.toUtf16();
-        pnl->setPanelName(QString::fromStdU16String(utf16));
+        pnl->setPanelName(vn::appfw::detail::toQString(t));
     }
 }
 
 String RibbonGroup::title() const
 {
     return dptr()->title;
+}
+
+void RibbonGroup::setId(const String& id)
+{
+    dptr()->id = id;
+}
+
+String RibbonGroup::id() const
+{
+    return dptr()->id;
 }
 
 void RibbonGroup::addButton(RibbonButton* b)
@@ -91,12 +117,27 @@ void RibbonGroup::addButton(RibbonButton* b)
     auto* pnl = impl<SARibbonPanel>();
     if (w && pnl)
         pnl->addWidget(w, rowProportionFor(b->buttonSize()));
+
+    // The group follows its items: an entry taken off the page (`2.12`) must not leave a titled band with nothing in
+    // it, so the last shown item's departure hides the group and the first one's return brings it back.
+    dptr()->buttons.push_back(b);
+    b->setRefusalPolicy(dptr()->refusal_policy);
+    b->setShownHook([this] { updateShownItems(); });
+    updateShownItems();
 }
 
 void RibbonGroup::removeButton(RibbonButton* b)
 {
     if (!b)
         return;
+
+    const auto found = std::find(dptr()->buttons.begin(), dptr()->buttons.end(), b);
+    if (found != dptr()->buttons.end()) {
+        dptr()->buttons.erase(found);
+        // The widget is released below; the hook must not point back into a group that no longer tracks this button.
+        b->setShownHook({});
+    }
+
     auto* pnl = impl<SARibbonPanel>();
     if (!pnl)
         return;
@@ -121,8 +162,17 @@ void RibbonGroup::addControl(Control* w, RibbonItemSize size)
         return;
     auto  wgt = w->impl<QWidget>();
     auto* pnl = impl<SARibbonPanel>();
-    if (wgt && pnl)
+    if (wgt && pnl) {
         pnl->addWidget(wgt, rowProportionFor(size));
+        // A control is content that never hides itself, so a group carrying one is shown whatever its buttons say.
+        ++dptr()->controls;
+        updateShownItems();
+    }
+}
+
+void RibbonGroup::addComboBox(RibbonComboBox* b, RibbonItemSize size)
+{
+    addControl(b, size);
 }
 
 void RibbonGroup::removeControl(Control* w)
@@ -136,6 +186,10 @@ void RibbonGroup::removeControl(Control* w)
     if (!wgt)
         return;
 
+    if (dptr()->controls > 0) {
+        --dptr()->controls;
+    }
+
     auto* action = wgt->findChild<QAction*>(QString(), Qt::FindDirectChildrenOnly);
     if (!action) {
         if (auto* tb = qobject_cast<QToolButton*>(wgt))
@@ -146,6 +200,9 @@ void RibbonGroup::removeControl(Control* w)
 
     wgt->setParent(nullptr);
     wgt->deleteLater();
+
+    // Losing content can leave the group with nothing shown, which is the same fact the buttons report.
+    updateShownItems();
 }
 
 void RibbonGroup::addSeparator()
@@ -153,6 +210,38 @@ void RibbonGroup::addSeparator()
     auto* pnl = impl<SARibbonPanel>();
     if (pnl)
         pnl->addSeparator();
+}
+
+void RibbonGroup::setRefusalPolicy(CommandRefusalPolicy policy)
+{
+    dptr()->refusal_policy = policy;
+    // Existing buttons re-apply their answer; a button added later is told by addButton().
+    for (RibbonButton* button : dptr()->buttons) {
+        button->setRefusalPolicy(policy);
+    }
+    updateShownItems();
+}
+
+bool RibbonGroup::hasShownItems() const
+{
+    return dptr()->shown;
+}
+
+void RibbonGroup::updateShownItems()
+{
+    // An empty group is its builder's defect, not a document-type fact: this rule only takes a group off the page once
+    // it HAS content and none of it is shown.
+    if (dptr()->buttons.empty() && dptr()->controls == 0) {
+        return;
+    }
+
+    bool any = dptr()->controls > 0;
+    for (const RibbonButton* button : dptr()->buttons) {
+        any = any || button->shownByBinding();
+    }
+
+    dptr()->shown = any;
+    setVisible(any);
 }
 
 void RibbonGroup::setLayoutMode(RibbonPanelLayoutMode m)
@@ -290,7 +379,7 @@ void RibbonGroup::setOptionAction(RibbonAction* item)
     }
 }
 
-raw_ptr<RibbonAction> RibbonGroup::optionAction() const
+rptr<RibbonAction> RibbonGroup::optionAction() const
 {
     return dptr()->option_item;
 }
@@ -305,4 +394,4 @@ inline auto RibbonGroup::dptr() const -> const Impl*
     return static_cast<const Impl*>(UIElement::d);
 }
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

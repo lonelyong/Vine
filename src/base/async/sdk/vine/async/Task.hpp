@@ -1,121 +1,28 @@
-#pragma once
+﻿#pragma once
 
 #include "async_global.hpp"
 
+#include <cassert>
 #include <coroutine>
 #include <exception>
-#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
-V_ASYNC_NS_BEGIN
+#include <vine/CancellationToken.hpp>
 
-template<typename T>
-class Task;
+#include "Concepts.hpp"
+#include "detail/BlockingDrive.hpp"
+#include "detail/TaskPromise.hpp"
 
-namespace detail {
-
-/**
- * @brief State shared by every Task promise: continuation and exception.
- *
- * continuation_ links this task to the coroutine that awaits it: awaiting a
- * Task stores the waiter's handle here, symmetric-transfers into the task
- * body, and TaskFinalAwaiter resumes continuation_ when the task completes.
- * This forms the await chain that unwinds control back to the caller on
- * suspension.
- */
-struct TaskPromiseBase
-{
-    /// Non-owning handle of the coroutine awaiting this task; resumed on completion.
-    std::coroutine_handle<> continuation_{};
-
-    /// Exception captured by unhandled_exception, rethrown from await_resume.
-    std::exception_ptr exception_{};
-};
-
-/**
- * @brief Storage for a Task result; empty for void.
- */
-template<typename T>
-struct TaskResult
-{
-    std::optional<T> value{};
-};
-
-template<>
-struct TaskResult<void>
-{
-};
-
-/**
- * @brief Provides return_value for non-void tasks and return_void for void tasks.
- */
-template<typename T, typename Promise>
-struct TaskPromiseReturn : TaskResult<T>
-{
-    void return_value(T value)
-    {
-        this->value.emplace(std::move(value));
-    }
-};
-
-template<typename Promise>
-struct TaskPromiseReturn<void, Promise> : TaskResult<void>
-{
-    void return_void() noexcept {}
-};
-
-/**
- * @brief The final suspend point's control-transfer rule: jump to the waiter.
- *
- * final_suspend() returns this awaiter, so co_await on it decides where
- * control goes after co_return. The key is await_suspend's return type — it
- * returns a std::coroutine_handle<>, which is the "transfer rule" that tells
- * the compiler "symmetric-transfer to this coroutine" (as opposed to void,
- * which just hands control back to the caller). That is exactly how "the
- * child finishes and wakes up the parent": control jumps to continuation_.
- *
- * await_ready() is always false, so the coroutine always suspends once at
- * completion and never resumes into a destroyed frame. If nobody awaited the
- * task, continuation_ is null and it transfers to std::noop_coroutine(); the
- * frame is then freed by handle_.destroy().
- */
-template<typename Promise>
-struct TaskFinalAwaiter
-{
-    [[nodiscard]]
-    bool await_ready() const noexcept
-    {
-        return false; // Always suspend: never resume into a destroyed frame.
-    }
-
-    /**
-     * @brief The child finishes here and wakes up whoever awaited it.
-     *
-     * Called at co_return. It reads continuation_ — the parent coroutine
-     * that Awaiter::await_suspend registered earlier — and symmetric-
-     * transfers back to it: "I'm done, go resume the parent that is
-     * waiting for my result." If nobody awaited the task, it transfers to
-     * std::noop_coroutine() instead.
-     */
-    std::coroutine_handle<> await_suspend(std::coroutine_handle<Promise> h) noexcept
-    {
-        auto continuation = h.promise().continuation_;
-        return continuation ? continuation : std::noop_coroutine();
-    }
-
-    void await_resume() const noexcept {}
-};
-
-} // namespace detail
+VN_ASYNC_NS_BEGIN
 
 /**
  * @brief Lazy, move-only, single-consumer asynchronous operation.
  *
  * A Task wraps the compiler-generated coroutine frame of a co_await/co_return
  * function and exposes it as an awaitable handle. The body does not run until
- * the task is awaited or passed to syncWait: initial_suspend() returns
+ * the task is awaited or its result is read (Task::result()): initial_suspend() returns
  * suspend_always, so control returns to the caller immediately.
  *
  * Execution flow:
@@ -130,11 +37,18 @@ struct TaskFinalAwaiter
  * A task can be awaited exactly once, after which it is empty. Destroying an
  * un-awaited task destroys the frame without running the body.
  *
+ * The result type must be storable (see StorableValue): references, arrays and
+ * function types are rejected here rather than inside std::optional.
+ *
+ * The type itself is [[nodiscard]]: calling a coroutine that returns a Task only builds the frame,
+ * so discarding the result means the body never runs at all - a silent no-op that a warning at
+ * the call site is the only way to show. (DetachedTask, which starts eagerly, is discardable on
+ * purpose.)
+ *
  * @tparam T Result type of the asynchronous operation; void for no result.
  */
-template<typename T>
-class Task
-{
+template <StorableValue T>
+class [[nodiscard]] Task {
   public:
     /**
      * @brief The coroutine's control room, living inside the frame.
@@ -147,13 +61,11 @@ class Task
      * - initial_suspend(): decides whether the body runs immediately.
      * - final_suspend(): decides what happens when the body co_returns.
      * - unhandled_exception(): catches whatever the body throws.
-     * It also inherits the shared state (continuation_ / exception_ / value)
+     * It also inherits the shared state (continuation / exception / value)
      * from TaskPromiseBase and TaskPromiseReturn, so the Task's awaiter and
      * final awaiter can find everything in one place.
      */
-    struct promise_type : detail::TaskPromiseBase,
-                          detail::TaskPromiseReturn<T, promise_type>
-    {
+    struct promise_type : detail::TaskPromiseBase, detail::TaskPromiseReturn<T> {
         /**
          * @brief Hands back the Task the caller receives.
          *
@@ -161,7 +73,6 @@ class Task
          * turns the promise's own address into a coroutine_handle, so the
          * returned Task can reach the frame with no extra allocation.
          */
-        [[nodiscard]]
         Task<T> get_return_object() noexcept
         {
             return Task<T>{ std::coroutine_handle<promise_type>::from_promise(*this) };
@@ -186,7 +97,10 @@ class Task
          * @return An awaiter that always suspends first, deferring the body
          * until the task is awaited.
          */
-        std::suspend_always initial_suspend() noexcept { return {}; }
+        std::suspend_always initial_suspend() noexcept
+        {
+            return {};
+        }
 
         /**
          * @brief Suspends at final_suspend and transfers control to the
@@ -210,7 +124,7 @@ class Task
          * the awaiting coroutine has resumed and collected the result.
          *
          * TaskFinalAwaiter::await_suspend() performs a symmetric transfer to
-         * the awaiting coroutine stored in continuation_. The parent then
+         * the awaiting coroutine stored in continuation. The parent then
          * resumes at the suspension point of co_await and obtains the result
          * through await_resume().
          *
@@ -224,16 +138,55 @@ class Task
          *   another coroutine.
          *
          * std::suspend_always uses the void form, so it cannot perform the
-         * required symmetric transfer to continuation_. Task therefore uses a
+         * required symmetric transfer to continuation. Task therefore uses a
          * custom TaskFinalAwaiter.
          *
          * @return An awaiter that suspends the completed coroutine and
          * transfers control to its awaiting coroutine.
          */
-        detail::TaskFinalAwaiter<promise_type> final_suspend() noexcept { return {}; }
+        detail::TaskFinalAwaiter<promise_type> final_suspend() noexcept
+        {
+            return {};
+        }
 
-        /// If the body throws, stash the exception so await_resume can rethrow it.
-        void unhandled_exception() noexcept { exception_ = std::current_exception(); }
+        /**
+         * @brief If the body throws, stash the exception so await_resume can rethrow it.
+         */
+        void unhandled_exception() noexcept
+        {
+            exception = std::current_exception();
+        }
+
+        /// Environment of this coroutine: the stop token a caller handed over (empty unless
+        /// someone did). Read through co_await currentStopToken(); see StopToken.hpp.
+        CancellationToken token{};
+
+        /**
+         * @brief Answers the environment request, and passes every other co_await through.
+         *
+         * A promise that defines await_transform intercepts *all* co_await expressions in its
+         * body, so the second overload exists to let everything else behave exactly as before.
+         *
+         * @return The environment token, in an awaiter that never suspends.
+         */
+        detail::ValueAwaiter<CancellationToken> await_transform(detail::StopTokenRequest) noexcept
+        {
+            return detail::ValueAwaiter<CancellationToken>{ token };
+        }
+
+        /**
+         * @brief Leaves every other co_await untouched.
+         *
+         * @tparam A Type of the awaited operand.
+         * @param awaited Operand of the co_await expression.
+         * @return The operand itself, forwarded unchanged.
+         */
+        template <typename A>
+        requires(!std::same_as<std::remove_cvref_t<A>, detail::StopTokenRequest>)
+        A&& await_transform(A&& awaited) noexcept
+        {
+            return std::forward<A>(awaited);
+        }
     };
 
     using handle_type = std::coroutine_handle<promise_type>;
@@ -244,14 +197,17 @@ class Task
   public:
     Task() noexcept = default;
 
-    explicit Task(handle_type h) noexcept : handle_(h) {}
+    explicit Task(handle_type h) noexcept
+      : handle_(h)
+    {}
 
-    Task(Task&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
+    Task(Task&& other) noexcept
+      : handle_(std::exchange(other.handle_, {}))
+    {}
 
     Task& operator=(Task&& other) noexcept
     {
-        if (this != &other)
-        {
+        if (this != &other) {
             destroy();
             handle_ = std::exchange(other.handle_, {});
         }
@@ -263,7 +219,7 @@ class Task
         destroy();
     }
 
-    Task(const Task&) = delete;
+    Task(const Task&)            = delete;
     Task& operator=(const Task&) = delete;
 
     /**
@@ -271,10 +227,35 @@ class Task
      *
      * @return true if the task is non-empty.
      */
-    [[nodiscard]]
     explicit operator bool() const noexcept
     {
         return static_cast<bool>(handle_);
+    }
+
+    /**
+     * @brief Blocks the calling thread until the body has finished, and returns what it produced.
+     *
+     * The read that looks like C#'s `task.Result` - and it carries the same trap, so it is worth
+     * naming it: the calling thread is blocked for the whole body, so whatever the body's next step
+     * needs FROM THAT THREAD cannot happen. Blocking a thread whose machinery the body is waiting for
+     * (an event loop that has to deliver a queued call, a UI thread whose continuation goes back to
+     * it) therefore deadlocks, exactly like `.Result` does in C#.
+     *
+     * Two ways out, and neither belongs here: await the task when the caller is allowed to (the
+     * coroutine shape), or use runToCompletion(), which keeps running a pump while it waits.
+     *
+     * What this does do is block, and that is all it claims: the body starts on the calling thread
+     * and runs up to its first suspension, and work handed to another thread (the pool, a device) is
+     * waited for correctly - only work that needs this thread back does not arrive.
+     *
+     * @note Unlike SharedTask::value(), this starts and consumes the task and blocks; SharedTask::value()
+     *       only reads a cached result and never starts the source.
+     *
+     * @return The task's result; the task is empty afterwards.
+     */
+    T result()
+    {
+        return detail::driveBlocking<T>(std::move(*this), [](detail::WaitEvent& event) { event.wait(); });
     }
 
   public:
@@ -287,17 +268,25 @@ class Task
      * to the waiting coroutine. await_resume yields the stored value or
      * rethrows the exception captured during execution.
      */
-    class Awaiter
-    {
+    class Awaiter {
       public:
-        /// Takes ownership of the task's frame handle (moved in by operator co_await).
-        explicit Awaiter(handle_type h) noexcept : handle_(h) {}
+        /**
+         * @brief Takes ownership of the task's frame handle (moved in by operator co_await).
+         */
+        explicit Awaiter(handle_type h) noexcept
+          : handle_(h)
+        {}
 
-        Awaiter(const Awaiter&) = delete;
+        Awaiter(const Awaiter&)            = delete;
         Awaiter& operator=(const Awaiter&) = delete;
 
-        /// Transfers the frame handle, leaving the source awaiter empty.
-        Awaiter(Awaiter&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
+        /**
+         * @brief Transfers the frame handle, leaving the source awaiter empty.
+         */
+        Awaiter(Awaiter&& other) noexcept
+          : handle_(std::exchange(other.handle_, {}))
+        {}
+
         Awaiter& operator=(Awaiter&&) = delete;
 
         /**
@@ -321,7 +310,6 @@ class Task
          * @return false when the task is still running, so the coroutine
          * suspends and starts the task body via await_suspend().
          */
-        [[nodiscard]]
         bool await_ready() const noexcept
         {
             return !handle_ || handle_.done();
@@ -334,8 +322,8 @@ class Task
          * Called by the compiler right after await_ready() returned false,
          * when the parent coroutine reaches this co_await. The parent is
          * about to suspend, so it does two things:
-         * 1. Saves its own handle as the task's continuation_ — "I'm going
-         *    to sleep, wake me up when you're done" — so the task knows
+         * 1. Saves its own handle as the task's continuation - "I'm going
+         *    to sleep, wake me up when you're done" - so the task knows
          *    whom to resume on completion.
          * 2. Returns the task's handle for symmetric transfer, so the thread
          *    jumps straight into the task body instead of first returning to
@@ -348,7 +336,7 @@ class Task
         std::coroutine_handle<> await_suspend(std::coroutine_handle<> waiter) noexcept
         {
             // Save the parent's handle: "I'm sleeping, wake me up when done."
-            handle_.promise().continuation_ = waiter;
+            handle_.promise().continuation = waiter;
             // Jump straight into the child body instead of returning to the parent.
             return handle_;
         }
@@ -357,7 +345,7 @@ class Task
          * @brief The parent wakes up here to collect the child's result.
          *
          * Called by the compiler inside the parent's own resume function, so
-         * no waiter handle is needed — the parent is already running. Its
+         * no waiter handle is needed - the parent is already running. Its
          * return value becomes the value of `co_await task`: the stored
          * result on success, or a rethrown exception on failure. It then
          * destroys the child's frame.
@@ -366,37 +354,34 @@ class Task
          */
         decltype(auto) await_resume()
         {
-            if (!handle_)
-            {
+            if (!handle_) {
                 throw std::logic_error("async::Task: awaiting an empty task");
             }
 
             auto& promise = handle_.promise();
-            if (promise.exception_)
-            {
-                std::exception_ptr ex = std::move(promise.exception_);
+            if (promise.exception) {
+                std::exception_ptr ex = std::move(promise.exception);
                 destroy();
                 std::rethrow_exception(ex);
             }
 
-            if constexpr (!std::is_void_v<T>)
-            {
+            if constexpr (!std::is_void_v<T>) {
                 T value = std::move(promise.value).value();
                 destroy();
                 return value;
             }
-            else
-            {
+            else {
                 destroy();
             }
         }
 
       private:
-        /// Destroys the owned frame, leaving the awaiter empty.
+        /**
+         * @brief Destroys the owned frame, leaving the awaiter empty.
+         */
         void destroy() noexcept
         {
-            if (handle_)
-            {
+            if (handle_) {
                 handle_.destroy();
                 handle_ = {};
             }
@@ -416,7 +401,6 @@ class Task
      *
      * @return An awaiter that runs the task and yields its result.
      */
-    [[nodiscard]]
     Awaiter operator co_await() && noexcept
     {
         // std::exchange returns the old handle and resets handle_ to null:
@@ -426,19 +410,34 @@ class Task
     }
 
   private:
-    /// Destroys the owned frame, leaving the task empty.
+    /**
+     * @brief Destroys the owned frame, leaving the task empty.
+     */
     void destroy() noexcept
     {
-        if (handle_)
-        {
+        if (handle_) {
             handle_.destroy();
             handle_ = {};
         }
     }
 
+    friend struct detail::TaskEnvironment;
+
     /// Owns the coroutine frame.
     handle_type handle_{};
 };
+
+namespace detail
+{
+
+template <StorableValue T>
+void TaskEnvironment::setToken(Task<T>& task, CancellationToken token) noexcept
+{
+    assert(task.handle_);
+    task.handle_.promise().token = std::move(token);
+}
+
+} // namespace detail
 
 /**
  * @brief Task with no result value; the C#-style non-generic Task.
@@ -459,10 +458,11 @@ using AnyTask = Task<void>;
  * @param task Task to run; its result is ignored.
  * @return A task that completes when task completes.
  */
-template<typename T>
+template <StorableValue T>
+[[nodiscard]]
 Task<void> discard(Task<T> task)
 {
     co_await std::move(task);
 }
 
-V_ASYNC_NS_END
+VN_ASYNC_NS_END

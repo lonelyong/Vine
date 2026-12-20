@@ -1,18 +1,18 @@
-#pragma once
+﻿#pragma once
 
-#include <vine/vi_global.hpp>
+#include <vine/vn_global.hpp>
 
-#ifdef V_PROGRESS_LIB
-#    define V_PROGRESS_API V_EXPORT
+#ifdef VN_PROGRESS_LIB
+#    define VN_PROGRESS_API VN_EXPORT
 #else
-#    define V_PROGRESS_API V_IMPORT
+#    define VN_PROGRESS_API VN_IMPORT
 #endif
 
-#define V_PROGRESS_NS_BEGIN \
-    V_ROOT_NS_BEGIN         \
-    namespace progress      \
+#define VN_PROGRESS_NS_BEGIN                                                                                                                                   \
+    VN_ROOT_NS_BEGIN                                                                                                                                           \
+    namespace progress                                                                                                                                         \
     {
 
-#define V_PROGRESS_NS_END \
-    }                     \
-    V_ROOT_NS_END
+#define VN_PROGRESS_NS_END                                                                                                                                     \
+    }                                                                                                                                                          \
+    VN_ROOT_NS_END

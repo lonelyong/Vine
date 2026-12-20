@@ -1,9 +1,9 @@
-#include <vine/robotics/workcell/Workcell.hpp>
+﻿#include <vine/robotics/workcell/Workcell.hpp>
 
 #include <algorithm>
 #include <queue>
 
-V_ROBOTICS_WORKCELL_NS_BEGIN
+VN_ROBOTICS_WORKCELL_NS_BEGIN
 
 Workcell::Workcell()
   : world_frame_(std::make_unique<kinematics::Frame>())
@@ -13,31 +13,28 @@ Workcell::Workcell()
 
 Workcell::~Workcell()
 {
-    // 解除所有对象对工作站的归属
+    // Release every object's ownership link to this workcell.
     for (auto& object : objects_) {
         object->workcell_ = nullptr;
     }
 }
 
-raw_ptr<SceneObject> Workcell::addSceneObject(std::unique_ptr<SceneObject> object,
-                                              raw_ptr<kinematics::Frame>   parent_frame)
+rptr<SceneObject> Workcell::addObject(std::unique_ptr<SceneObject> object, rptr<kinematics::Frame> parent_frame)
 {
     if (!object) {
         return nullptr;
     }
-    // 已被其它工作站持有
+    // Already held by another workcell.
     if (object->workcell_) {
         return nullptr;
     }
-    // 名称不能重复(允许空名)
-    if (!object->name().empty() && findSceneObject(object->name())) {
+    // Names are unique; an empty name is allowed.
+    if (!object->name().empty() && findObject(object->name())) {
         return nullptr;
     }
 
     const auto attach = parent_frame ? parent_frame : world_frame_.get();
-
-    // 防止出现坐标系环: 不能挂到自身或其子树中的坐标系
-    if (attach == object->baseFrame() || object->baseFrame()->isAncestorOf(attach)) {
+    if (!isMountableOn(object.get(), attach)) {
         return nullptr;
     }
 
@@ -48,22 +45,17 @@ raw_ptr<SceneObject> Workcell::addSceneObject(std::unique_ptr<SceneObject> objec
     return result;
 }
 
-bool Workcell::removeSceneObject(const String& name)
+bool Workcell::removeObject(const String& name)
 {
-    const auto it = std::find_if(objects_.begin(), objects_.end(), [&name](const auto& object)
-    {
-        return object->name() == name;
-    });
+    const auto it = std::find_if(objects_.begin(), objects_.end(), [&name](const auto& object) { return object->name() == name; });
     if (it == objects_.end()) {
         return false;
     }
 
     const auto removed = it->get();
 
-    // 将挂载在 removed 子树上的对象重新挂到 removed 的父坐标系(或 world)
-    const auto reparent_frame = removed->baseFrame()->parent()
-                                    ? removed->baseFrame()->parent()
-                                    : world_frame_.get();
+    // Re-parent the objects mounted in removed's subtree onto removed's parent frame (or world).
+    const auto reparent_frame = removed->baseFrame()->parent() ? removed->baseFrame()->parent() : world_frame_.get();
     for (const auto& object : objects_) {
         if (object.get() == removed) {
             continue;
@@ -85,16 +77,13 @@ bool Workcell::removeSceneObject(const String& name)
     return true;
 }
 
-raw_ptr<SceneObject> Workcell::findSceneObject(const String& name) const
+rptr<SceneObject> Workcell::findObject(const String& name) const
 {
-    const auto it = std::find_if(objects_.begin(), objects_.end(), [&name](const auto& object)
-    {
-        return object->name() == name;
-    });
+    const auto it = std::find_if(objects_.begin(), objects_.end(), [&name](const auto& object) { return object->name() == name; });
     return it == objects_.end() ? nullptr : it->get();
 }
 
-raw_ptr<SceneObject> Workcell::findSceneObjectByFrame(raw_ptr<const kinematics::Frame> frame) const
+rptr<SceneObject> Workcell::findObject(rptr<const kinematics::Frame> frame) const
 {
     if (!frame) {
         return nullptr;
@@ -108,9 +97,9 @@ raw_ptr<SceneObject> Workcell::findSceneObjectByFrame(raw_ptr<const kinematics::
     return nullptr;
 }
 
-std::vector<raw_ptr<SceneObject>> Workcell::sceneObjects() const
+std::vector<rptr<SceneObject>> Workcell::objects() const
 {
-    std::vector<raw_ptr<SceneObject>> result;
+    std::vector<rptr<SceneObject>> result;
     result.reserve(objects_.size());
     for (const auto& object : objects_) {
         result.push_back(object.get());
@@ -118,53 +107,24 @@ std::vector<raw_ptr<SceneObject>> Workcell::sceneObjects() const
     return result;
 }
 
-raw_ptr<SceneObject> Workcell::parentOf(raw_ptr<const SceneObject> object) const
+std::vector<rptr<SceneObject>> Workcell::descendantsOf(rptr<const SceneObject> object) const
 {
-    if (!object) {
-        return nullptr;
-    }
-    return findSceneObjectByFrame(object->baseFrame()->parent());
-}
-
-std::vector<raw_ptr<SceneObject>> Workcell::childrenOf(raw_ptr<const SceneObject> object) const
-{
-    std::vector<raw_ptr<SceneObject>> children;
-    if (!object) {
-        return children;
-    }
-    for (const auto& candidate : objects_) {
-        if (candidate.get() != object && parentOf(candidate.get()) == object) {
-            children.push_back(candidate.get());
-        }
-    }
-    return children;
-}
-
-std::vector<raw_ptr<SceneObject>> Workcell::descendantsOf(raw_ptr<const SceneObject> object) const
-{
-    std::vector<raw_ptr<SceneObject>> descendants;
+    std::vector<rptr<SceneObject>> descendants;
     if (!object) {
         return descendants;
     }
     for (const auto& candidate : objects_) {
-        if (candidate.get() != object
-            && object->baseFrame()->isAncestorOf(candidate->baseFrame())) {
+        if (candidate.get() != object && candidate->isDescendantOf(object)) {
             descendants.push_back(candidate.get());
         }
     }
     return descendants;
 }
 
-bool Workcell::isAncestorOf(raw_ptr<const SceneObject> ancestor, raw_ptr<const SceneObject> object) const
+std::vector<rptr<kinematics::Frame>> Workcell::allFrames() const
 {
-    return ancestor && object && ancestor != object
-           && ancestor->baseFrame()->isAncestorOf(object->baseFrame());
-}
-
-std::vector<raw_ptr<kinematics::Frame>> Workcell::allFrames() const
-{
-    std::vector<raw_ptr<kinematics::Frame>> frames;
-    std::queue<raw_ptr<kinematics::Frame>> queue;
+    std::vector<rptr<kinematics::Frame>> frames;
+    std::queue<rptr<kinematics::Frame>>  queue;
     queue.push(world_frame_.get());
 
     while (!queue.empty()) {
@@ -179,7 +139,7 @@ std::vector<raw_ptr<kinematics::Frame>> Workcell::allFrames() const
     return frames;
 }
 
-bool Workcell::changeObjectParent(raw_ptr<SceneObject> object, raw_ptr<kinematics::Frame> new_parent_frame)
+bool Workcell::changeObjectParent(rptr<SceneObject> object, rptr<kinematics::Frame> new_parent_frame)
 {
     if (!object || !new_parent_frame) {
         return false;
@@ -187,18 +147,13 @@ bool Workcell::changeObjectParent(raw_ptr<SceneObject> object, raw_ptr<kinematic
     if (object->workcell_ != this) {
         return false;
     }
-    // 新父坐标系必须属于本工作站(或为 world)
-    if (new_parent_frame != world_frame_.get() && !findSceneObjectByFrame(new_parent_frame)) {
+    // The new parent frame must belong to this workcell (or be world) and must not form a cycle.
+    if (!isMountableOn(object, new_parent_frame)) {
         return false;
     }
-    // 父级未变化
+    // Parent unchanged.
     if (new_parent_frame == object->baseFrame()->parent()) {
         return true;
-    }
-    // 不能挂到自身或其子树中的坐标系(防止环)
-    if (new_parent_frame == object->baseFrame()
-        || object->baseFrame()->isAncestorOf(new_parent_frame)) {
-        return false;
     }
 
     const auto old_parent = object->baseFrame()->parent();
@@ -209,7 +164,18 @@ bool Workcell::changeObjectParent(raw_ptr<SceneObject> object, raw_ptr<kinematic
     return true;
 }
 
-bool Workcell::changeObjectName(raw_ptr<SceneObject> object, const String& new_name)
+bool Workcell::isMountableOn(rptr<const SceneObject> object, rptr<const kinematics::Frame> frame) const
+{
+    // The parent frame must be world or a frame of an object in this workcell; a foreign frame would mount the object
+    // on a tree this workcell cannot see and leave a dangling parent() pointer.
+    if (!frame || (frame != world_frame_.get() && !findObject(frame))) {
+        return false;
+    }
+    // Refuse a frame cycle: the target must be neither the object's own frame nor one inside its subtree.
+    return frame != object->baseFrame() && !object->baseFrame()->isAncestorOf(frame);
+}
+
+bool Workcell::changeObjectName(rptr<SceneObject> object, const String& new_name)
 {
     if (!object || object->workcell_ != this) {
         return false;
@@ -217,11 +183,11 @@ bool Workcell::changeObjectName(raw_ptr<SceneObject> object, const String& new_n
     if (new_name.empty()) {
         return false;
     }
-    if (const auto existing = findSceneObject(new_name); existing && existing != object) {
+    if (const auto existing = findObject(new_name); existing && existing != object) {
         return false;
     }
     object->setName(new_name);
     return true;
 }
 
-V_ROBOTICS_WORKCELL_NS_END
+VN_ROBOTICS_WORKCELL_NS_END

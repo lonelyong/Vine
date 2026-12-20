@@ -73,6 +73,21 @@ class DockingPaneTabbedContainer : public DockingPaneContainer {
     void                     saveLayout(QDomNode* parentNode, bool includeGeometry = false) override;
     DockingPaneFlyoutWidget* openFlyout(bool hasFocus, QWidget* parent, FlyoutPosition pos, DockingPaneContainer* pane) override;
     void                     setClientWidget(QWidget* widget) override;
+    /**
+     * @brief Replaces the page one member shows, keeping its tab position.
+     *
+     * @details
+     * - A tab member's page IS its client widget, held in this group's stack: swapping it through
+     *   `DockingPaneContainer::setClientWidget()` alone would leave the stack showing the old page while the new widget
+     *   waited in a container the window does not show.
+     * - The old page is removed from the stack but NOT deleted: whoever owns it decides (a host that swapped its own
+     *   content deletes the widget it took out).
+     *
+     * @param pane   Member whose page is replaced.
+     * @param widget New page; nullptr keeps the current one.
+     * @return true when @p pane is a member and its page is (now) @p widget.
+     */
+    bool replaceClientWidget(DockingPaneContainer* pane, QWidget* widget);
 
   protected:
     /**

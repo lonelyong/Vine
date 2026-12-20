@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "async_global.hpp"
 
@@ -7,45 +7,72 @@
 #include <memory>
 #include <mutex>
 
-#include "AsyncEvent.hpp"
+#include "AsyncManualResetEvent.hpp"
 #include "Task.hpp"
 
-V_ASYNC_NS_BEGIN
+VN_ASYNC_NS_BEGIN
 
-namespace detail {
+namespace detail
+{
 
 /**
  * @brief Shared state of an AsyncLatch.
  */
-struct LatchState
-{
-    std::mutex mutex_;
-    std::size_t count_{ 0 };
-    AsyncEvent done_;
+struct LatchState {
+    std::mutex            mutex;
+    std::size_t           count{ 0 };
+    AsyncManualResetEvent done;
 };
+
+/**
+ * @brief Drives wait() with the latch state already copied into the coroutine frame.
+ *
+ * The public member is a plain forwarder: its state copy happens at call time, before the task
+ * is returned, so destroying the latch before the task is awaited is safe.
+ *
+ * @param state Shared latch state kept alive by the coroutine frame.
+ * @return A task completing when the latch releases.
+ */
+inline Task<void> waitOnLatch(std::shared_ptr<LatchState> state)
+{
+    co_await state->done;
+}
 
 } // namespace detail
 
 /**
  * @brief Count-down latch for one-time synchronization.
  *
- * wait() suspends until the initial count reaches zero via countDown(); once
- * released it returns immediately forever (manual-reset semantics). Thread-safe.
+ * wait() suspends until the initial count reaches zero via count_down(); once
+ * released it returns immediately forever (manual-reset semantics). A latch
+ * constructed with a count of zero is already released: wait() completes
+ * without suspending and isReady() reports true from the start. Thread-safe.
+ *
+ * Threading: count_down() may be called from any thread, and the waiters it releases are
+ * resumed on the thread that called it. A destroyed waiter unregisters itself (see AsyncManualResetEvent),
+ * and the latch object itself may be destroyed by a waiter released inside that resume, because
+ * the call holds the shared state for its duration.
  */
-class AsyncLatch
-{
+class AsyncLatch {
   public:
     /**
      * @brief Constructs a latch.
      *
-     * @param count Number of countDown() calls required to release waiters.
+     * @param count Number of count_down() calls required to release waiters.
      */
-    explicit AsyncLatch(std::size_t count) : state_(std::make_shared<detail::LatchState>())
+    explicit AsyncLatch(std::size_t count)
+      : state_(std::make_shared<detail::LatchState>())
     {
-        state_->count_ = count;
+        state_->count = count;
+        if (count == 0) {
+            // A latch that starts at zero is already released: wait() must not
+            // suspend, otherwise it would hang forever (isReady() already
+            // reports true for it, and no count_down() is pending).
+            state_->done.set();
+        }
     }
 
-    AsyncLatch(const AsyncLatch&) = delete;
+    AsyncLatch(const AsyncLatch&)            = delete;
     AsyncLatch& operator=(const AsyncLatch&) = delete;
 
     /**
@@ -53,21 +80,24 @@ class AsyncLatch
      *
      * @param n Amount to decrement (clamped at the current count).
      */
-    void countDown(std::size_t n = 1)
+    void count_down(std::size_t n = 1)
     {
+        // Hold the state from entry: the last waiter released inside set() may destroy the latch
+        // object before this call returns, and the state must stay alive for the whole call.
+        auto state = state_;
+
         bool ready = false;
         {
-            std::lock_guard<std::mutex> lock(state_->mutex_);
-            if (n > state_->count_)
-            {
-                n = state_->count_;
+            std::lock_guard<std::mutex> lock(state->mutex);
+            const bool was_pending = state->count != 0;
+            if (n > state->count) {
+                n = state->count;
             }
-            state_->count_ -= n;
-            ready = (state_->count_ == 0);
+            state->count -= n;
+            ready = was_pending && state->count == 0;
         }
-        if (ready)
-        {
-            state_->done_.set();
+        if (ready) {
+            state->done.set();
         }
     }
 
@@ -76,27 +106,28 @@ class AsyncLatch
      *
      * @return true if wait() would not suspend.
      */
-    [[nodiscard]]
     bool isReady() const
     {
-        std::lock_guard<std::mutex> lock(state_->mutex_);
-        return state_->count_ == 0;
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        return state_->count == 0;
     }
 
     /**
      * @brief Awaits until the count reaches zero.
+     *
+     * The returned task keeps the latch state alive, so the latch object may be destroyed before
+     * the task is awaited.
      *
      * @return A task completing when the latch releases.
      */
     [[nodiscard]]
     Task<void> wait()
     {
-        auto state = state_; // Keep the latch alive while awaiting.
-        co_await state->done_;
+        return detail::waitOnLatch(state_);
     }
 
   private:
     std::shared_ptr<detail::LatchState> state_;
 };
 
-V_ASYNC_NS_END
+VN_ASYNC_NS_END

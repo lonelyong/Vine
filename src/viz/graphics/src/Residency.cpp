@@ -1,0 +1,60 @@
+#include <vine/graphics/Residency.hpp>
+
+VN_GRAPHICS_NS_BEGIN
+
+ResidencyLedger::ResidencyLedger() noexcept
+{
+    // One row per kind, bought once: a report a host asks for every frame must not grow the storage it reports
+    // into (see the class note on the steady state).
+    rows_.reserve(kResidencyKindCount);
+}
+
+void ResidencyLedger::reset() noexcept
+{
+    rows_.clear();
+}
+
+void ResidencyLedger::note(ResidencyRow row) noexcept
+{
+    // ONE ROW PER KIND: a second note for the same kind is the caller's arithmetic being corrected, not a second
+    // fact. The bound is the vocabulary's size, so a full ledger cannot grow either.
+    for (ResidencyRow& existing : rows_) {
+        if (existing.kind == row.kind) {
+            existing = row;
+            return;
+        }
+    }
+    if (rows_.size() < kResidencyKindCount) {
+        rows_.push_back(row);
+    }
+}
+
+std::span<const ResidencyRow> ResidencyLedger::rows() const noexcept
+{
+    return rows_;
+}
+
+std::uint32_t ResidencyLedger::live() const noexcept
+{
+    // The ONE sum this ledger gives: every row reports `live`, so this cannot mix measured with unmeasured (see the
+    // accessor's note for why bytes are not summed).
+    std::uint32_t live = 0;
+    for (const ResidencyRow& row : rows_) {
+        live += row.live;
+    }
+    return live;
+}
+
+const char* ResidencyLedger::nameOf(ResidencyKind kind) noexcept
+{
+    switch (kind) {
+    case ResidencyKind::Geometry: return "geometry";
+    case ResidencyKind::Textures: return "textures";
+    case ResidencyKind::Materials: return "materials";
+    case ResidencyKind::Programs: return "programs";
+    case ResidencyKind::Count: return "count";
+    }
+    return "unknown";
+}
+
+VN_GRAPHICS_NS_END

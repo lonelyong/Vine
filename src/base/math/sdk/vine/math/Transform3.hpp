@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "math_global.hpp"
 
@@ -11,7 +11,7 @@
 #include "Quaternion.hpp"
 #include "Vector3.hpp"
 
-V_MATH_NS_BEGIN
+VN_MATH_NS_BEGIN
 
 /**
  * @brief Create a translation matrix from vector.
@@ -93,6 +93,24 @@ Matrix3x3<T, Order> rotate3x3(const Quaternion<T>& quat)
 }
 
 /**
+ * @brief Recover the rotation quaternion from a 3×3 rotation matrix.
+ *
+ * @details
+ * - The inverse of rotate3x3(); the branch on the largest diagonal term keeps the divisor away from zero for
+ *   rotations near 180°.
+ * - The result is normalized; q and -q describe the same rotation.
+ *
+ * @warning
+ * - The matrix must be a rotation (orthonormal columns, determinant +1); this function neither checks nor repairs
+ *   a non-rotation input, so a scaled or degenerate matrix yields an arbitrary quaternion.
+ *
+ * @param m Rotation matrix.
+ * @return Unit quaternion describing the same rotation.
+ */
+template <typename T, typename Order>
+Quaternion<T> toQuaternion(const Matrix3x3<T, Order>& m);
+
+/**
  * @brief Create a rotation matrix from a unit quaternion.
  * @param quat Rotation quaternion.
  * @return Rotation matrix.
@@ -100,12 +118,24 @@ Matrix3x3<T, Order> rotate3x3(const Quaternion<T>& quat)
 template <typename T, typename Order = ColMajor>
 Matrix4x4<T, Order> rotate(const Quaternion<T>& quat)
 {
-    const auto R = rotate3x3(quat);
+    const auto          R = rotate3x3(quat);
     Matrix4x4<T, Order> m;
-    m(0, 0) = R(0, 0); m(0, 1) = R(0, 1); m(0, 2) = R(0, 2); m(0, 3) = T(0);
-    m(1, 0) = R(1, 0); m(1, 1) = R(1, 1); m(1, 2) = R(1, 2); m(1, 3) = T(0);
-    m(2, 0) = R(2, 0); m(2, 1) = R(2, 1); m(2, 2) = R(2, 2); m(2, 3) = T(0);
-    m(3, 0) = T(0);    m(3, 1) = T(0);    m(3, 2) = T(0);    m(3, 3) = T(1);
+    m(0, 0) = R(0, 0);
+    m(0, 1) = R(0, 1);
+    m(0, 2) = R(0, 2);
+    m(0, 3) = T(0);
+    m(1, 0) = R(1, 0);
+    m(1, 1) = R(1, 1);
+    m(1, 2) = R(1, 2);
+    m(1, 3) = T(0);
+    m(2, 0) = R(2, 0);
+    m(2, 1) = R(2, 1);
+    m(2, 2) = R(2, 2);
+    m(2, 3) = T(0);
+    m(3, 0) = T(0);
+    m(3, 1) = T(0);
+    m(3, 2) = T(0);
+    m(3, 3) = T(1);
     return m;
 }
 
@@ -399,4 +429,4 @@ Matrix4x4<T, Order> matrix4x4(const Isometry3<T>& tf)
     return m;
 }
 
-V_MATH_NS_END
+VN_MATH_NS_END

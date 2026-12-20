@@ -1,77 +1,60 @@
-#pragma once
+﻿#pragma once
 
 #include "async_global.hpp"
 
-#include <algorithm>
-#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <coroutine>
 #include <memory>
-#include <mutex>
+#include <optional>
 #include <stop_token>
-#include <thread>
 #include <utility>
 
 #include <vine/CancellationToken.hpp>
 
 #include "Cancellation.hpp"
 #include "Task.hpp"
+#include "detail/TimerService.hpp"
 
-V_ASYNC_NS_BEGIN
+VN_ASYNC_NS_BEGIN
 
-namespace detail {
-
-/**
- * @brief Shared state that lets a sleeping coroutine cancel its timer.
- *
- * When the awaiting coroutine is destroyed while suspended, the awaiter's
- * destructor marks this state cancelled and wakes the timer thread, which then
- * refuses to resume the dangling coroutine. This mirrors AsyncEvent's
- * abandonment safety for detached-thread timers.
- *
- * cancelled_ is atomic so the timer thread can perform a final, cheap check
- * immediately before resuming; the mutex + condition_variable still serialize
- * the "cancel vs keep sleeping" decision while the thread is inside wait_for.
- */
-struct SleepState
+namespace detail
 {
-    std::mutex mutex_;
-    std::condition_variable cv_;
-    std::atomic<bool> cancelled_{ false };
-};
 
 /**
  * @brief Awaiter that resumes a coroutine after a duration, or on cancellation.
  *
- * A detached thread sleeps in small slices so that a cancelled token wakes the
- * coroutine within one slice; await_resume then throws TaskCancelledException.
+ * The wait is one deadline in the shared TimerService: no thread per sleep, no
+ * polling, and a cancelled token wakes the coroutine at once (on the timer
+ * thread). await_resume then throws TaskCancelledException. Destroying the
+ * awaiting frame before the deadline abandons the wait, so the timer thread
+ * never resumes a destroyed frame.
  */
-class SleepAwaiter
-{
+class SleepAwaiter {
   public:
-    SleepAwaiter(std::chrono::milliseconds duration, CancellationToken token) noexcept
-      : duration_(duration), token_(std::move(token))
+    SleepAwaiter(std::chrono::milliseconds duration, CancellationToken token)
+      : node_(std::make_shared<TimerNode>())
+      , duration_(duration)
+      , token_(std::move(token))
     {}
 
-    SleepAwaiter(const SleepAwaiter&) = delete;
+    SleepAwaiter(const SleepAwaiter&)            = delete;
     SleepAwaiter& operator=(const SleepAwaiter&) = delete;
 
     /**
-     * @brief Cancels the timer when the awaiting frame is destroyed.
+     * @brief Abandons the wait when the awaiting frame is destroyed.
      *
-     * The flag is stored under the mutex so the timer thread either observes
-     * it while still waiting (and never resumes) or has already passed the
-     * final check; the latter case falls under the framework contract in
-     * async_global.hpp (no concurrent destroy during the resume itself).
+     * The token registration is dropped first, so no callback can be in flight
+     * (or fire) once the node is claimed; the timer thread either observes the
+     * claim while the node is still queued and never resumes it, or it already
+     * passed the resume itself, which is the framework contract in
+     * async_global.hpp (no concurrent destroy during a resume).
      */
-    ~SleepAwaiter()
+    ~SleepAwaiter() noexcept
     {
-        {
-            std::lock_guard<std::mutex> lock(state_->mutex_);
-            state_->cancelled_.store(true, std::memory_order_release);
+        stop_callback_.reset();
+        if (scheduled_) {
+            TimerService::instance().abandon(node_);
         }
-        state_->cv_.notify_all();
     }
 
     /**
@@ -79,64 +62,78 @@ class SleepAwaiter
      *
      * @return true for zero/negative durations or an already-cancelled token.
      */
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return duration_.count() <= 0 || token_.stop_requested();
     }
 
     /**
-     * @brief Starts a detached timer thread and suspends.
+     * @brief Arms the shared timer and suspends.
      *
-     * @param h Coroutine to resume after the duration (or cancellation).
+     * @param h Coroutine to resume at the deadline (or on cancellation).
+     * @return true to suspend; false when the token was stop-requested while arming,
+     * in which case the wait was never scheduled and await_resume throws.
      */
-    void await_suspend(std::coroutine_handle<> h)
+    bool await_suspend(std::coroutine_handle<> h)
     {
-        auto state = state_;
-        auto token = token_;
-        auto duration = duration_;
+        node_->deadline     = std::chrono::steady_clock::now() + duration_;
+        node_->continuation = h;
 
-        std::thread([h, state = std::move(state), token = std::move(token), duration]() mutable {
-            auto remaining = duration;
-            while (remaining > std::chrono::milliseconds(0) && !token.stop_requested())
-            {
-                const auto slice = std::min(remaining, std::chrono::milliseconds(10));
-                std::unique_lock<std::mutex> lock(state->mutex_);
-                state->cv_.wait_for(lock, slice, [&] {
-                    return state->cancelled_.load(std::memory_order_acquire);
-                });
-                if (state->cancelled_.load(std::memory_order_acquire))
-                {
-                    return; // The awaiting coroutine was destroyed; never resume it.
-                }
-                remaining -= slice;
-            }
-            // Final check narrows the destroy/resume race to this single point.
-            // Destroying the coroutine during the resume itself remains UB and
-            // is governed by the framework contract (see async_global.hpp).
-            if (state->cancelled_.load(std::memory_order_acquire))
-            {
-                return;
-            }
-            h.resume();
-        }).detach();
+        if (token_.stop_possible()) {
+            // May invoke the callback synchronously when the token is already
+            // stopped. requestStop() then only marks the node, so nothing is
+            // resumed while we are still inside await_suspend.
+            stop_callback_.emplace(token_, StopRequest{ node_ });
+        }
+
+        // Publish last: schedule() hands the node to the timer thread, and the
+        // destructor (which may run on that thread, at the deadline) reads this
+        // flag, so it has to be written before the node becomes visible.
+        scheduled_ = true;
+        if (!TimerService::instance().schedule(node_)) {
+            scheduled_ = false; // Never published, so there is nothing to abandon.
+            return false;       // Stop-requested while arming: no wait, await_resume throws.
+        }
+        return true;
     }
 
     /**
-     * @brief Throws when the sleep was cut short by cancellation.
+     * @brief Ends the wait and throws when it was cut short by cancellation.
      */
     void await_resume()
     {
-        if (token_.stop_requested())
-        {
+        // The wait is over - the timer claimed the node, or the wait was never armed - so the
+        // destructor has nothing left to abandon.
+        scheduled_ = false;
+        if (token_.stop_requested()) {
             throw TaskCancelledException{};
         }
     }
 
   private:
+    /**
+     * @brief Stop-callback body: asks the service to wake this wait early.
+     */
+    struct StopRequest {
+        std::shared_ptr<TimerNode> node;
+
+        void operator()() const noexcept
+        {
+            TimerService::instance().requestStop(node);
+        }
+    };
+
+    /// This wait's identity in the timer service; the awaiter owns it.
+    std::shared_ptr<TimerNode> node_;
+
     std::chrono::milliseconds duration_;
-    CancellationToken token_;
-    std::shared_ptr<SleepState> state_{ std::make_shared<SleepState>() };
+    CancellationToken         token_;
+
+    /// Token registration; declared after node_ so it dies before it.
+    std::optional<std::stop_callback<StopRequest>> stop_callback_;
+
+    /// true while the node sits in the deadline queue: set before schedule(), cleared when schedule() refuses or await_resume() ends the wait; only then does the destructor abandon().
+    bool scheduled_{ false };
 };
 
 } // namespace detail
@@ -144,19 +141,25 @@ class SleepAwaiter
 /**
  * @brief Suspends the coroutine for the given duration.
  *
- * A detached thread sleeps in small slices and resumes the coroutine when the
- * duration elapses or the token is cancelled. Cancellation resumes the
- * coroutine within one slice (10 ms) and await_resume throws
- * TaskCancelledException. Destroying the awaiting task before the timer fires
- * cancels the timer safely.
+ * @details
+ * - The wake-up is a deadline in the process-wide timer service, so a sleep costs one timer entry
+ *   rather than one OS thread, and one wake-up rather than one per polling slice.
+ * - The continuation runs on **that timer thread** - after the deadline, after an early wake and
+ *   after a cancelled sleep - and one thread runs every timer in the process. Keep the code that
+ *   follows a `sleepFor` short, and use `scheduleOn` / `resumeOn` to get back to the thread a caller
+ *   wants. Blocking there (on the `result()` of another task, on a UI thread's queue) stalls every
+ *   sleep, every `withTimeout` and every queue hand-off in the process, including its own.
+ * - Cancelling the token resumes the coroutine immediately and await_resume throws
+ *   TaskCancelledException; destroying the awaiting task before the deadline abandons the wait safely.
  *
  * @param duration Sleep duration; zero or negative returns immediately.
  * @param token Optional cancellation token.
  * @return A task that completes after the duration.
  */
+[[nodiscard]]
 inline Task<void> sleepFor(std::chrono::milliseconds duration, CancellationToken token = {})
 {
     co_await detail::SleepAwaiter{ duration, std::move(token) };
 }
 
-V_ASYNC_NS_END
+VN_ASYNC_NS_END

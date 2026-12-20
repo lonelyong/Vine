@@ -6,9 +6,7 @@
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/ConfigRegistry.hpp>
 
-V_APPFW_NS_BEGIN
-
-V_OBJECT_META_IMPL(Plugin, Object)
+VN_APPFW_NS_BEGIN
 
 const PluginInfo& Plugin::info() const
 {
@@ -32,28 +30,37 @@ std::vector<CommandInfo> Plugin::commandInfos() const
     return cm ? cm->commandInfosForPlugin(name()) : std::vector<CommandInfo>{};
 }
 
-std::vector<const ConfigItem*> Plugin::configItems() const
+std::vector<rptr<const ConfigItem>> Plugin::configItems() const
 {
     auto* app = Application::current();
     auto* reg = app ? app->configRegistry() : nullptr;
     return reg ? reg->itemsForPlugin(name()) : std::vector<const ConfigItem*>{};
 }
 
-void Plugin::preLoad(PluginLoadContext* context)
+vn::async::Task<void> Plugin::preLoad(PluginLoadContext* context)
 {
-    // Commands (V_DECLARE_COMMAND) are registered by the PluginManager through
+    // Commands (VN_DECLARE_COMMAND) are registered by the PluginManager through
     // the plugin DLL's vinePluginRegisterCommands entry, which runs inside the
     // plugin module and flushes its per-module queue.
     (void)context;
+    // Every hook body is a coroutine, `co_return` included: a body without it is an ordinary function that returns an
+    // empty task, and the caller waits for work that never runs (see the note on Plugin::load()).
+    co_return;
 }
 
-void Plugin::load(PluginLoadContext* context)
-{}
+vn::async::Task<void> Plugin::load(PluginLoadContext* context)
+{
+    (void)context;
+    co_return;
+}
 
-void Plugin::postLoad(PluginLoadContext* context)
-{}
+vn::async::Task<void> Plugin::postLoad(PluginLoadContext* context)
+{
+    (void)context;
+    co_return;
+}
 
 void Plugin::unload(PluginLoadContext* context)
 {}
 
-V_APPFW_NS_END
+VN_APPFW_NS_END

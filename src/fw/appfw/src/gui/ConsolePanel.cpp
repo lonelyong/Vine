@@ -1,57 +1,71 @@
-#include <vine/appfw/gui/ConsolePanel.hpp>
+﻿#include <vine/appfw/gui/ConsolePanel.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <functional>
 #include <memory>
 
+#include <QAction>
 #include <QColor>
+#include <QDialog>
+#include <QDir>
+#include <QEvent>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFont>
+#include <QFontDatabase>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QScreen>
+#include <QStringList>
+#include <QStyle>
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QVBoxLayout>
 #include <QWidget>
 
-#include <vine/appfw/Application.hpp>
-#include <vine/appfw/gui/GuiApplication.hpp>
-#include <vine/appfw/gui/UIElementData.hpp>
-
 #include "CommandCompleter.hpp"
 #include "CommandHistory.hpp"
+#include "ControlData.hpp"
+#include "Convert.hpp"
+#include "GuiText.hpp"
+#include "TextTable.hpp"
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/Translation.hpp>
+#include <vine/appfw/gui/GuiApplication.hpp>
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
 namespace
 {
-
-QString toQString(const String& s)
-{
-    auto u16 = s.toUtf16();
-    return QString::fromStdU16String(u16);
-}
-
-String fromQString(const QString& qs)
-{
-    return String::fromUtf16((const char16_t*)qs.utf16(), qs.size());
-}
 
 QColor toQColor(const Color& c)
 {
     return QColor(c.r, c.g, c.b, c.a);
 }
 
+/// Output blocks kept before the oldest are dropped.
+///
+/// The console is a log a process may write to for days, and every line holds a block: unbounded scrollback is the
+/// one place where a long-running session grows without limit. Ten thousand lines is far more than a user scrolls and
+/// still a fixed cost; `QPlainTextEdit` drops the oldest block itself when the cap is reached.
+constexpr int kScrollbackBlocks = 10000;
+
+/// Rows the completion popup shows before it scrolls.
+///
+/// A menu taller than this covers the output it is completing for; the rest of the candidates stay one wheel step away.
+constexpr int kMaxVisibleSuggestRows = 10;
+
 /**
- * @brief Single-line input routing Up/Down/Tab/Esc to the panel.
+ * @brief Single-line input routing Up/Down/Esc/Ctrl+O to the panel, and Tab to completion.
  */
-class InputLine : public QLineEdit
-{
+class InputLine : public QLineEdit {
   public:
     using QLineEdit::QLineEdit;
 
@@ -59,39 +73,64 @@ class InputLine : public QLineEdit
     std::function<void()> onHistoryUp;
     std::function<void()> onHistoryDown;
     std::function<void()> onTab;
+    std::function<void()> onBrowse;
 
   protected:
+    /**
+     * @brief Routes a plain Tab to completion before QWidget::event() turns it into focus traversal.
+     *
+     * @details
+     * - QWidget::event() answers Tab with focusNextPrevChild() before keyPressEvent() runs, so a Tab case there
+     *   only ever runs when no next widget exists. In a console line Tab is completion and must never move the
+     *   focus, so it is decided here.
+     * - Tab is consumed even when there is no candidate: moving the focus would answer nothing either.
+     * - Shift+Tab (Key_Backtab) and Control/Alt/Meta combinations keep their platform meaning.
+     *
+     * @param e Event to inspect.
+     * @return true when the event was handled here.
+     */
+    bool event(QEvent* e) override
+    {
+        if (e->type() == QEvent::KeyPress) {
+            auto* key = static_cast<QKeyEvent*>(e);
+            if (key->key() == Qt::Key_Tab && key->modifiers() == Qt::NoModifier) {
+                if (onTab) {
+                    onTab();
+                }
+                return true;
+            }
+        }
+        return QLineEdit::event(e);
+    }
+
     void keyPressEvent(QKeyEvent* e) override
     {
-        switch (e->key())
-        {
+        switch (e->key()) {
         case Qt::Key_Escape:
-            if (onEscape)
-            {
+            if (onEscape) {
                 onEscape();
             }
             return;
         case Qt::Key_Up:
-            if (onHistoryUp)
-            {
+            if (onHistoryUp) {
                 onHistoryUp();
             }
             return;
         case Qt::Key_Down:
-            if (onHistoryDown)
-            {
+            if (onHistoryDown) {
                 onHistoryDown();
             }
             return;
-        case Qt::Key_Tab:
-            if (onTab)
-            {
-                onTab();
-            }
-            return;
-        default:
-            break;
+        default: break;
         }
+
+        // The picker's inline button cannot take focus, so the keyboard needs its own way to it - and only while a read
+        // actually offers one (onBrowse is cleared together with the button).
+        if (onBrowse && e->matches(QKeySequence::Open)) {
+            onBrowse();
+            return;
+        }
+
         QLineEdit::keyPressEvent(e);
     }
 };
@@ -102,40 +141,87 @@ namespace
 {
 
 /**
- * @brief Hides the suggestion popup when the user clicks outside it.
- *
- * A Qt::Tool window (unlike Qt::Popup) does not grab the mouse, so outside
- * clicks are detected with an application-wide event filter instead.
+ * @brief One row of the completion popup: what it displays and what accepting it puts into the line.
  */
-class SuggestCloseFilter : public QObject
+struct CompletionRow {
+    /// Text the popup displays.
+    QString label;
+    /// Text replacing the word being completed; already quoted when it holds a separator.
+    String insert;
+    /// True when accepting ends the word (a command name), so the next keystroke starts its arguments.
+    bool ends_word{ false };
+};
+
+/**
+ * @brief The popup text of a command candidate: "source: name (aliases)  description".
+ *
+ * @param entry Candidate command.
+ * @return The text its row displays.
+ */
+QString commandLabel(const ConsoleCommandEntry& entry)
 {
+    QString text = Convert::toQString(entry.name);
+    if (!entry.source.empty()) {
+        text = Convert::toQString(entry.source) + QStringLiteral(": ") + text;
+    }
+    if (!entry.aliases.empty()) {
+        QString aliases;
+        bool    first = true;
+        for (const auto& alias : entry.aliases) {
+            if (!first) {
+                aliases += QStringLiteral(", ");
+            }
+            aliases += Convert::toQString(alias);
+            first = false;
+        }
+        text += QStringLiteral(" (") + aliases + QStringLiteral(")");
+    }
+    if (!entry.description.empty()) {
+        text += QStringLiteral("  ") + Convert::toQString(entry.description);
+    }
+    return text;
+}
+
+/**
+ * @brief The popup text of an argument-word candidate: "text  description".
+ *
+ * @param suggestion Candidate word.
+ * @return The text its row displays.
+ */
+QString wordLabel(const ConsoleWordSuggestion& suggestion)
+{
+    QString text = Convert::toQString(suggestion.text);
+    if (!suggestion.description.empty()) {
+        text += QStringLiteral("  ") + Convert::toQString(suggestion.description);
+    }
+    return text;
+}
+
+/**
+ * @brief Hides the completion popup when the user presses the mouse outside it.
+ *
+ * A Qt::Tool window (unlike Qt::Popup) does not grab the mouse, so outside clicks are detected with an
+ * application-wide event filter instead. Keys are not this filter's business: Escape is the panel's, which owns
+ * the same state the filter has to keep in step with.
+ */
+class SuggestCloseFilter : public QObject {
   public:
     QListWidget* popup = nullptr;
+    /// Invoked when the click landed outside the popup: hiding and forgetting are one state, not two.
+    std::function<void()> onClosed;
 
   protected:
     bool eventFilter(QObject* watched, QEvent* e) override
     {
-        if (popup == nullptr || !popup->isVisible())
-        {
-            return QObject::eventFilter(watched, e);
-        }
-
-        if (e->type() == QEvent::MouseButtonPress)
-        {
+        if (popup != nullptr && popup->isVisible() && e->type() == QEvent::MouseButtonPress) {
             auto* me = static_cast<QMouseEvent*>(e);
-            if (!popup->geometry().contains(me->globalPosition().toPoint()))
-            {
-                popup->hide();
-            }
-        }
-        else if (e->type() == QEvent::KeyPress)
-        {
-            auto* ke = static_cast<QKeyEvent*>(e);
-            if (ke->key() == Qt::Key_Escape)
-            {
-                // Consume the first Escape: it only closes the popup.
-                popup->hide();
-                return true;
+            if (!popup->geometry().contains(me->globalPosition().toPoint())) {
+                if (onClosed) {
+                    onClosed();
+                }
+                else {
+                    popup->hide();
+                }
             }
         }
         return QObject::eventFilter(watched, e);
@@ -144,14 +230,26 @@ class SuggestCloseFilter : public QObject
 
 } // namespace
 
-V_OBJECT_META_IMPL(ConsolePanel, Control)
+VN_OBJECT_META_IMPL(ConsolePanel, Control)
 
-struct ConsolePanel::Impl : public UIElementData
-{
+struct ConsolePanel::Impl : public ControlData {
     /// Owning panel, used by the input handlers to trigger signals.
     ConsolePanel*   panel  = nullptr;
     QPlainTextEdit* output = nullptr;
     InputLine*      input  = nullptr;
+
+    /// Two-pixel line under the input line, shown while the line answers a read: it marks "this line is answering
+    /// something" without the panel growing a border of its own.
+    QWidget* accent = nullptr;
+
+    /// True between beginInput() and endInput(): the line answers a read, so it is not command history and offers no
+    /// completion.
+    bool answering = false;
+
+    /// Picker the input line offers; kind == None while the line is a plain command line.
+    ConsoleInputAction action;
+    /// The inline button inside the input line (owned by the line edit through the action).
+    QAction* pick_action = nullptr;
 
     /// VS Code-style completion popup (frameless Qt::Tool window, owned here).
     std::unique_ptr<QListWidget> suggest;
@@ -160,14 +258,17 @@ struct ConsolePanel::Impl : public UIElementData
 
     ConsoleTheme theme = ConsoleTheme::dark();
 
-    /// Handler id of the GuiApplication::theme_changed subscription (0 = unset).
-    std::size_t theme_handler_id_{ 0 };
+    /// Connection to the application theme; cancelling it is the handle's job.
+    vn::Connection theme_handler_{};
 
     CommandHistory   history;
     CommandCompleter completer;
 
-    /// Current prefix matches shown in the popup.
-    std::vector<ConsoleCommandEntry> matches;
+    /// Rows the popup shows for the line as it stands, in the completer's order; empty = nothing to offer.
+    std::vector<CompletionRow> completion_rows;
+
+    /// Byte offset in the line where the word being completed starts.
+    std::size_t completion_word_begin{ 0 };
 
     /**
      * @brief Resolves the display color for a message type from the theme.
@@ -179,17 +280,57 @@ struct ConsolePanel::Impl : public UIElementData
 
     void appendFormatted(ConsoleMessageType type, const String& text);
     void onTextChanged();
+    /**
+     * @brief Recomputes the rows from the line and shows them.
+     */
+    void refreshCompletion();
     void updateSuggest();
+    /**
+     * @brief Drops the rows and hides the popup: the two are one state, so a closed popup never leaves a stale row behind.
+     */
+    void clearCompletion();
     void onEscape();
     void onReturnPressed();
     void onHistoryUp();
     void onHistoryDown();
     void onTab();
+    /**
+     * @brief Accepts one row into the line: it replaces the word being completed, and a candidate that ends its word is followed by a space.
+     *
+     * @param row Candidate to accept, in the popup's own order; a row outside the current list is ignored.
+     */
+    void acceptSuggestion(int row);
+    /**
+     * @brief Applies the stored ConsoleInputAction to the input line (button and its keyboard shortcut).
+     */
+    void applyInputAction();
+    /**
+     * @brief Shows the accent while the line answers a read and hides it otherwise.
+     */
+    void updateAccent();
+    /**
+     * @brief Opens the dialog the current action asks for and writes what was picked into the input line.
+     */
+    void openPicker();
+    /**
+     * @brief Writes picked paths into the input line: replacing it for a single answer, appending with ';' for several.
+     */
+    void insertPickedPaths(const std::vector<String>& paths, bool append);
+    /**
+     * @brief Repaints the pending underline from the current theme.
+     */
+    void updateAccentColor();
 
     ~Impl();
 };
 
-ConsolePanel::Impl::~Impl() = default;
+ConsolePanel::Impl::~Impl()
+{
+    // The popup and its filter are parentless (single owner), and the filter must leave the application before it dies.
+    if (auto* core_app = QCoreApplication::instance()) {
+        core_app->removeEventFilter(suggest_filter.get());
+    }
+}
 
 ConsolePanel::ConsolePanel(QWidget* parent)
   : Control(new Impl(), new QWidget(parent))
@@ -205,8 +346,23 @@ ConsolePanel::ConsolePanel(QWidget* parent)
 
     data->output = new QPlainTextEdit(root);
     data->output->setReadOnly(true);
+    data->output->setMaximumBlockCount(kScrollbackBlocks);
 
     data->input = new InputLine(root);
+
+    // A console is fixed-pitch: the result renderer lays facts out in display columns, and only a fixed font makes a
+    // space-padded column align. The platform's fixed font is the one a terminal would use, and the input line shares
+    // it so a typed command and its output start at the same column.
+    const QFont fixed = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    data->output->setFont(fixed);
+    data->input->setFont(fixed);
+
+    // The pending underline: it marks the input line as "answering something". Hidden by default and never visible for
+    // a plain command line (see updateAccent()).
+    data->accent = new QWidget(root);
+    data->accent->setFixedHeight(2);
+    data->accent->setAutoFillBackground(true);
+    data->accent->hide();
 
     // VS Code-style completion popup: a frameless Qt::Tool window under the input
     // line. Unlike Qt::Popup it does not grab the mouse (the main window stays
@@ -218,19 +374,24 @@ ConsolePanel::ConsolePanel(QWidget* parent)
     data->suggest->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     data->suggest->hide();
 
-    data->suggest_filter = std::make_unique<SuggestCloseFilter>();
-    data->suggest_filter->popup = data->suggest.get();
-    if (auto* app = QCoreApplication::instance())
-    {
+    data->suggest_filter           = std::make_unique<SuggestCloseFilter>();
+    data->suggest_filter->popup    = data->suggest.get();
+    data->suggest_filter->onClosed = [data] { data->clearCompletion(); };
+    if (auto* app = QCoreApplication::instance()) {
         app->installEventFilter(data->suggest_filter.get());
     }
 
     layout->addWidget(data->output);
     layout->addWidget(data->input);
+    layout->addWidget(data->accent);
 
     QObject::connect(data->input, &QLineEdit::returnPressed, root, [data] { data->onReturnPressed(); });
     QObject::connect(data->input, &QLineEdit::textChanged, root, [data] { data->onTextChanged(); });
-    QObject::connect(data->suggest.get(), &QListWidget::itemClicked, root, [data] { data->onReturnPressed(); });
+    // A click accepts a candidate into the line, exactly like Tab: only Enter submits, so clicking a name in the list
+    // never runs a command the user did not get to finish reading.
+    QObject::connect(data->suggest.get(), &QListWidget::itemClicked, root, [data](QListWidgetItem* item) {
+        data->acceptSuggestion(item != nullptr ? data->suggest->row(item) : -1);
+    });
     data->input->onEscape      = [data] { data->onEscape(); };
     data->input->onHistoryUp   = [data] { data->onHistoryUp(); };
     data->input->onHistoryDown = [data] { data->onHistoryDown(); };
@@ -239,22 +400,12 @@ ConsolePanel::ConsolePanel(QWidget* parent)
     // Follow the application theme for the semantic color scheme so the text
     // stays readable in both light and dark themes.
     if (auto* app = obj_cast<GuiApplication>(Application::current())) {
-        data->theme_handler_id_ = app->theme_changed.addHandler([this](Theme) { applyAppTheme(); });
+        data->theme_handler_ = app->theme_changed.connect([this](Theme) { applyAppTheme(); });
     }
     applyAppTheme();
 }
 
-ConsolePanel::~ConsolePanel()
-{
-    if (auto* app = obj_cast<GuiApplication>(Application::current())) {
-        app->theme_changed.removeHandler(dptr()->theme_handler_id_);
-    }
-    if (auto* core_app = QCoreApplication::instance()) {
-        core_app->removeEventFilter(dptr()->suggest_filter.get());
-    }
-    // The popup and its filter are parentless (single owner), so they are
-    // released automatically when d (Impl) is deleted by UIElement.
-}
+ConsolePanel::~ConsolePanel() = default;
 
 void ConsolePanel::append(ConsoleMessageType type, const String& text)
 {
@@ -266,12 +417,28 @@ void ConsolePanel::clear()
     dptr()->output->clear();
 }
 
-void ConsolePanel::beginInput(const String& prompt)
+void ConsolePanel::beginInput(const String& prompt, const String& initial_text)
 {
-    auto* data = dptr();
+    auto* data      = dptr();
+    data->answering = true;
+    data->updateAccent();
+
+    // The completion belongs to command entry, and the line is about to hold an answer.
+    data->clearCompletion();
+
     data->appendFormatted(ConsoleMessageType::Prompt, prompt);
-    data->input->clear();
+    data->input->setText(Convert::toQString(initial_text));
     data->input->setFocus();
+}
+
+void ConsolePanel::endInput()
+{
+    auto* data      = dptr();
+    data->answering = false;
+    data->updateAccent();
+
+    // The picker belongs to the read that offered it; dropping it here keeps the button from outliving its prompt.
+    setInputAction(ConsoleInputAction{});
 }
 
 void ConsolePanel::clearInput()
@@ -279,12 +446,19 @@ void ConsolePanel::clearInput()
     dptr()->input->clear();
 }
 
+void ConsolePanel::setInputAction(const ConsoleInputAction& action)
+{
+    auto* data   = dptr();
+    data->action = action;
+    data->applyInputAction();
+}
+
 void ConsolePanel::setCommandEntries(const std::vector<ConsoleCommandEntry>& entries)
 {
     auto* data = dptr();
+    // Drop the rows first: they borrow the entry set the completer is about to replace.
+    data->clearCompletion();
     data->completer.setEntries(entries);
-    data->matches.clear();
-    data->suggest->hide();
 }
 
 void ConsolePanel::setTheme(const ConsoleTheme& theme)
@@ -297,29 +471,186 @@ const ConsoleTheme& ConsolePanel::theme() const
     return dptr()->theme;
 }
 
+std::size_t ConsolePanel::columns() const
+{
+    const auto*            data    = dptr();
+    const QFontMetricsF    metrics(data->output->font());
+    const qreal            advance = metrics.horizontalAdvance(QLatin1Char('M'));
+    const int              viewport = data->output->viewport()->width();
+    if (advance <= 0.0) {
+        return appfw::detail::kDefaultTextColumns;
+    }
+    const auto columns = static_cast<std::size_t>(viewport / advance);
+    return columns == 0 ? appfw::detail::kDefaultTextColumns : columns;
+}
+
 void ConsolePanel::applyAppTheme()
 {
-    const auto* app = obj_cast<GuiApplication>(Application::current());
-    if (app == nullptr) {
+    auto* data = dptr();
+
+    if (const auto* app = obj_cast<GuiApplication>(Application::current())) {
+        data->theme = app->theme() == Theme::Dark ? ConsoleTheme::dark() : ConsoleTheme::light();
+    }
+    data->updateAccentColor();
+}
+
+void ConsolePanel::Impl::updateAccentColor()
+{
+    // The highlight is "this line is answering", so it takes the prompt color - the one role that already means that.
+    QPalette palette = accent->palette();
+    palette.setColor(QPalette::Window, toQColor(theme.prompt));
+    accent->setPalette(palette);
+}
+
+void ConsolePanel::Impl::updateAccent()
+{
+    // The accent says "this line is answering", which beginInput()/endInput() decide; it is not the picker's shadow.
+    if (answering) {
+        accent->show();
+    }
+    else {
+        accent->hide();
+    }
+}
+
+void ConsolePanel::Impl::applyInputAction()
+{
+    const bool offered = action.kind != ConsoleInputKind::None;
+
+    if (pick_action != nullptr) {
+        input->removeAction(pick_action);
+        pick_action->deleteLater();
+        pick_action = nullptr;
+    }
+    input->onBrowse = nullptr;
+
+    if (!offered) {
         return;
     }
-    dptr()->theme = app->theme() == Theme::Dark ? ConsoleTheme::dark() : ConsoleTheme::light();
+
+    const bool directory = action.kind == ConsoleInputKind::Directory || action.kind == ConsoleInputKind::Directories;
+    const bool saving    = action.kind == ConsoleInputKind::SaveFile;
+
+    // The icon comes from the style rather than from a resource: appfw ships no icon files, and a standard icon follows
+    // the platform and its palette for free.
+    const QStyle::StandardPixmap pick_icon =
+        directory ? QStyle::SP_DirOpenIcon : saving ? QStyle::SP_DialogSaveButton : QStyle::SP_FileIcon;
+    auto* pick = new QAction(input->style()->standardIcon(pick_icon), QString(), input);
+    pick->setToolTip(Convert::toQString(action.tooltip));
+    QObject::connect(pick, &QAction::triggered, input, [this] { openPicker(); });
+
+    input->addAction(pick, QLineEdit::TrailingPosition);
+    pick_action     = pick;
+    input->onBrowse = [this] { openPicker(); };
+}
+
+void ConsolePanel::Impl::openPicker()
+{
+    const ConsoleInputKind opened_for = action.kind;
+    if (opened_for == ConsoleInputKind::None) {
+        return;
+    }
+
+    // Where to start: the input line already points at something (the suggestion), so use it - a directory directly, a
+    // file through its folder.
+    const QString   typed = input->text();
+    const QFileInfo typed_info(typed);
+    QString         start = typed_info.isDir() ? typed : typed_info.absolutePath();
+    if (start.isEmpty() || !QFileInfo::exists(start)) {
+        start.clear();
+    }
+
+    const QString  filter = Convert::toQString(action.filter);
+    QWidget* const parent = input->window();
+    const QString  title  = opened_for == ConsoleInputKind::File        ? translate("appfw", "Choose a file")
+                            : opened_for == ConsoleInputKind::Files     ? translate("appfw", "Choose files")
+                            : opened_for == ConsoleInputKind::Directory ? translate("appfw", "Choose a directory")
+                            : opened_for == ConsoleInputKind::SaveFile  ? translate("appfw", "Save file as")
+                                                                        : translate("appfw", "Choose directories");
+    QStringList    picked;
+
+    switch (opened_for) {
+    case ConsoleInputKind::File: picked.append(QFileDialog::getOpenFileName(parent, title, start, filter)); break;
+    case ConsoleInputKind::SaveFile: picked.append(QFileDialog::getSaveFileName(parent, title, start, filter)); break;
+    case ConsoleInputKind::Files: picked = QFileDialog::getOpenFileNames(parent, title, start, filter); break;
+    case ConsoleInputKind::Directory: picked.append(QFileDialog::getExistingDirectory(parent, title, start)); break;
+    case ConsoleInputKind::Directories:
+    {
+        // A native directory dialog cannot select several directories, so this one case has to be the Qt dialog; every
+        // other case keeps the platform's own.
+        QFileDialog dialog(parent, title, start);
+        dialog.setFileMode(QFileDialog::Directory);
+        dialog.setOption(QFileDialog::ShowDirsOnly, true);
+        dialog.setOption(QFileDialog::DontUseNativeDialog, true);
+        if (dialog.exec() != QDialog::Accepted) {
+            break;
+        }
+        picked = dialog.selectedFiles();
+        break;
+    }
+    case ConsoleInputKind::None: break;
+    }
+
+    // The dialog ran a nested event loop, and calls posted from other threads keep running inside it: the read may be
+    // over by now (even replaced by an idle command line). "Is this still the kind I opened for?" is exactly the
+    // question, and a stale answer is dropped rather than written into a line that no longer asks for it.
+    if (action.kind != opened_for) {
+        return;
+    }
+
+    std::vector<String> paths;
+    paths.reserve(static_cast<std::size_t>(picked.size()));
+    for (const QString& one : picked) {
+        if (one.isEmpty()) {
+            continue;
+        }
+
+        // The dialog hands back '/' separated paths even on Windows (that is how Qt builds them): show them the way the
+        // platform writes them, since this text is what the user sees in the console line. std::filesystem reads both.
+        const String text = Convert::fromQString(QDir::toNativeSeparators(one));
+        if (text.find(u8';') != String::npos) {
+            // ';' separates the answers of a multiple read, so a path containing it cannot be expressed in that line:
+            // say so instead of quietly writing a path that would be cut in half.
+            appendFormatted(ConsoleMessageType::Warning,
+                            vn::appfw::translate("appfw", "The path contains ';', which cannot be expressed on this line: ") + text);
+            continue;
+        }
+        paths.push_back(text);
+    }
+
+    if (paths.empty()) {
+        return;
+    }
+
+    const bool append = action.kind == ConsoleInputKind::Files || action.kind == ConsoleInputKind::Directories;
+    insertPickedPaths(paths, append);
+    input->setFocus();
+}
+
+void ConsolePanel::Impl::insertPickedPaths(const std::vector<String>& paths, bool append)
+{
+    String joined;
+    for (const String& path : paths) {
+        if (!joined.empty()) {
+            joined += u8";";
+        }
+        joined += path;
+    }
+
+    // A multiple read appends: picking twice is "two paths", isomorphic to typing "a;b". A single read replaces, because
+    // two paths are not something it accepts.
+    const String existing = append ? Convert::fromQString(input->text()).trimmed() : String();
+    input->setText(Convert::toQString(existing.empty() ? joined : existing + u8";" + joined));
 }
 
 QColor ConsolePanel::Impl::colorFor(ConsoleMessageType type) const
 {
-    switch (type)
-    {
-    case ConsoleMessageType::Command:
-        return toQColor(theme.command);
-    case ConsoleMessageType::Prompt:
-        return toQColor(theme.prompt);
-    case ConsoleMessageType::Warning:
-        return toQColor(theme.warning);
-    case ConsoleMessageType::Error:
-        return toQColor(theme.error);
-    default:
-        return toQColor(theme.normal);
+    switch (type) {
+    case ConsoleMessageType::Command: return toQColor(theme.command);
+    case ConsoleMessageType::Prompt: return toQColor(theme.prompt);
+    case ConsoleMessageType::Warning: return toQColor(theme.warning);
+    case ConsoleMessageType::Error: return toQColor(theme.error);
+    default: return toQColor(theme.normal);
     }
 }
 
@@ -327,79 +658,84 @@ void ConsolePanel::Impl::appendFormatted(ConsoleMessageType type, const String& 
 {
     QTextCharFormat fmt;
     fmt.setForeground(colorFor(type));
-    if (type == ConsoleMessageType::Command || type == ConsoleMessageType::Prompt)
-    {
+    if (type == ConsoleMessageType::Command || type == ConsoleMessageType::Prompt) {
         fmt.setFontWeight(QFont::Bold);
     }
 
     QTextCursor cursor(output->document());
     cursor.movePosition(QTextCursor::End);
-    cursor.insertText(toQString(text) + QStringLiteral("\n"), fmt);
+    cursor.insertText(Convert::toQString(text) + QStringLiteral("\n"), fmt);
     output->setTextCursor(cursor);
     output->ensureCursorVisible();
 }
 
+void ConsolePanel::Impl::clearCompletion()
+{
+    completion_rows.clear();
+    completion_word_begin = 0;
+    suggest->hide();
+}
+
 void ConsolePanel::Impl::onTextChanged()
 {
-    const String current = fromQString(input->text());
-    if (current.empty())
-    {
-        // An empty prompt hides the popup; otherwise clearing the input after
-        // running a command would match every command and re-show the popup.
-        matches.clear();
-        suggest->hide();
+    if (answering) {
+        // What is typed here is an answer, so no command can start with it.
+        clearCompletion();
         return;
     }
-    matches       = completer.complete(current);
+    refreshCompletion();
+}
+
+void ConsolePanel::Impl::refreshCompletion()
+{
+    completion_rows.clear();
+    completion_word_begin = 0;
+
+    const String current = Convert::fromQString(input->text());
+    if (!current.empty()) {
+        // The first word is the command name; from the first separator on, the word being typed is an argument and
+        // completion comes from the command's declaration (options, choice values, paths).
+        if (current.find_first_of(u8" \t") != String::npos) {
+            const ConsoleWordCompletion words = completer.completeWord(current);
+            completion_word_begin            = words.replace_begin;
+            for (const ConsoleWordSuggestion& suggestion : words.suggestions) {
+                completion_rows.push_back(CompletionRow{ wordLabel(suggestion), suggestion.text, false });
+            }
+        }
+        else {
+            for (const ConsoleCommandEntry* entry : completer.completeCommand(current)) {
+                completion_rows.push_back(CompletionRow{ commandLabel(*entry), entry->name, true });
+            }
+        }
+    }
     updateSuggest();
 }
 
 void ConsolePanel::Impl::updateSuggest()
 {
-    if (matches.empty())
-    {
+    if (completion_rows.empty()) {
+        // Nothing fits the line: a popup with no row would only re-open on the next keystroke.
         suggest->hide();
         return;
     }
 
     suggest->clear();
-    for (const auto& entry : matches)
-    {
-        // VS Code-style "source: name", e.g. "app_shell: show_plugins".
-        QString text = toQString(entry.name);
-        if (!entry.source.empty())
-        {
-            text = toQString(entry.source) + QStringLiteral(": ") + text;
-        }
-        if (!entry.aliases.empty())
-        {
-            QString aliases;
-            bool    first = true;
-            for (const auto& alias : entry.aliases)
-            {
-                if (!first)
-                {
-                    aliases += QStringLiteral(", ");
-                }
-                aliases += toQString(alias);
-                first = false;
-            }
-            text += QStringLiteral(" (") + aliases + QStringLiteral(")");
-        }
-        if (!entry.description.empty())
-        {
-            text += QStringLiteral("  ") + toQString(entry.description);
-        }
-        suggest->addItem(text);
+    for (const CompletionRow& row : completion_rows) {
+        suggest->addItem(row.label);
     }
 
-    suggest->setCurrentRow(0);
     suggest->setFixedWidth(std::max(input->width(), 360));
-    const int height = static_cast<int>(matches.size()) * 22 + 4;
-    suggest->setFixedHeight(std::min(height, 220));
 
-    if (!suggest->isVisible())
-    {
+    // The height comes from the rows' real height, not from a pixels-per-row guess: the delegate derives a row's height
+    // from the font and the display's scaling, so a fixed 22-pixel assumption clips the last row (two candidates then
+    // show one and a half) while a longer list only hides the clipping in its scrollbar.
+    const int row_height   = suggest->sizeHintForRow(0);
+    const int visible_rows = std::min(static_cast<int>(completion_rows.size()), kMaxVisibleSuggestRows);
+    suggest->setFixedHeight(visible_rows * (row_height > 0 ? row_height : 22) + 2 * suggest->frameWidth());
+
+    suggest->setCurrentRow(0);
+
+    if (!suggest->isVisible()) {
         suggest->show();
         suggest->raise();
     }
@@ -407,11 +743,9 @@ void ConsolePanel::Impl::updateSuggest()
     // Position the popup right below the input line; flip it above when it
     // would run off the bottom of the screen, and clamp it to the screen.
     QPoint pos = input->mapToGlobal(QPoint(0, input->height() + 2));
-    if (QScreen* scr = input->window() ? input->window()->screen() : nullptr)
-    {
+    if (QScreen* scr = input->window() ? input->window()->screen() : nullptr) {
         const QRect avail = scr->availableGeometry();
-        if (pos.y() + suggest->height() > avail.bottom())
-        {
+        if (pos.y() + suggest->height() > avail.bottom()) {
             pos.setY(input->mapToGlobal(QPoint(0, 0)).y() - suggest->height() - 2);
         }
         pos.setX(std::clamp(pos.x(), avail.left(), avail.right() - suggest->width()));
@@ -424,95 +758,101 @@ void ConsolePanel::Impl::updateSuggest()
 
 void ConsolePanel::Impl::onEscape()
 {
-    if (suggest->isVisible())
-    {
-        suggest->hide();
+    if (!completion_rows.empty()) {
+        // The first Escape dismisses the completion; the next one belongs to the caller.
+        clearCompletion();
         return;
     }
-    panel->escapePressed.trigger();
+    panel->escape_pressed.trigger();
 }
 
 void ConsolePanel::Impl::onReturnPressed()
 {
-    String text = fromQString(input->text());
-    if (suggest->isVisible() && suggest->currentRow() >= 0
-        && suggest->currentRow() < static_cast<int>(matches.size()))
-    {
-        // Keep the typed text when it is already a complete command or alias;
-        // otherwise run the highlighted suggestion's canonical name.
-        bool exact = false;
-        for (const auto& m : matches)
-        {
-            if (m.name == text)
-            {
-                exact = true;
-                break;
-            }
-            for (const auto& a : m.aliases)
-            {
-                if (a == text)
-                {
-                    exact = true;
-                    break;
-                }
-            }
-            if (exact)
-            {
-                break;
-            }
-        }
-        if (!exact)
-        {
-            text = matches[suggest->currentRow()].name;
-        }
-    }
-    suggest->hide();
+    const String text = Convert::fromQString(input->text());
+
+    // Enter runs the line as typed: it never applies the highlighted suggestion, so the command that runs is the one
+    // the user can read. Tab (or a click on the popup) is the only way a candidate enters the line.
+    clearCompletion();
     input->clear();
-    history.add(text);
-    panel->lineEntered.trigger(text);
+
+    // An answer is not a command: recalling a typed path with Up would offer it for execution.
+    if (!answering) {
+        history.add(text);
+    }
+    panel->line_entered.trigger(text);
 }
 
 void ConsolePanel::Impl::onHistoryUp()
 {
-    if (suggest->isVisible())
-    {
+    if (!completion_rows.empty()) {
         const int row = suggest->currentRow();
         suggest->setCurrentRow(row > 0 ? row - 1 : 0);
         return;
     }
-    const String current = fromQString(input->text());
+    const String current = Convert::fromQString(input->text());
     const String cmd     = history.previous(current);
-    if (!cmd.empty())
-    {
-        input->setText(toQString(cmd));
+    if (!cmd.empty()) {
+        input->setText(Convert::toQString(cmd));
     }
 }
 
 void ConsolePanel::Impl::onHistoryDown()
 {
-    if (suggest->isVisible())
-    {
-        const int row    = suggest->currentRow();
-        const int last   = suggest->count() - 1;
+    if (!completion_rows.empty()) {
+        const int row  = suggest->currentRow();
+        const int last = suggest->count() - 1;
         suggest->setCurrentRow(row >= 0 && row < last ? row + 1 : row);
         return;
     }
     const String cmd = history.next();
-    input->setText(toQString(cmd));
+    input->setText(Convert::toQString(cmd));
 }
 
 void ConsolePanel::Impl::onTab()
 {
-    if (matches.empty())
-    {
+    if (answering) {
+        // An answer is not a command line: no word is being completed, and the key must not move the focus either.
         return;
     }
+    if (input->text().isEmpty()) {
+        return;
+    }
+
+    // Tab completes from the line, not from the popup: Escape or a click elsewhere may have dismissed it, and a shell
+    // completes the word in front of the cursor all the same.
+    if (completion_rows.empty()) {
+        refreshCompletion();
+    }
+    if (completion_rows.empty()) {
+        return;
+    }
+
     const int row = suggest->currentRow() >= 0 ? suggest->currentRow() : 0;
-    if (row >= 0 && row < static_cast<int>(matches.size()))
-    {
-        input->setText(toQString(matches[row].name));
+    acceptSuggestion(row);
+}
+
+void ConsolePanel::Impl::acceptSuggestion(int row)
+{
+    if (row < 0 || row >= static_cast<int>(completion_rows.size())) {
+        return;
+    }
+
+    const CompletionRow& chosen = completion_rows[static_cast<std::size_t>(row)];
+    String               text   = Convert::fromQString(input->text());
+    if (completion_word_begin <= text.size()) {
+        // Accepting replaces the word being typed in both cases; a command name additionally ends its word, so the
+        // next keystroke starts its arguments - and the popup, now completing that word, offers the command's own
+        // options. An argument word is inserted as it is (a directory keeps its trailing separator).
+        text = text.substr(0, completion_word_begin) + chosen.insert;
+        if (chosen.ends_word) {
+            text += u8" ";
+        }
+        input->setText(Convert::toQString(text));
         input->setCursorPosition(input->text().size());
     }
+
+    // A click on the popup must leave the keyboard on the line.
+    input->setFocus();
 }
 
 inline auto ConsolePanel::dptr() -> Impl*
@@ -525,4 +865,4 @@ inline auto ConsolePanel::dptr() const -> const Impl*
     return static_cast<const Impl*>(UIElement::d);
 }
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

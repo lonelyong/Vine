@@ -1,0 +1,49 @@
+# LeakSanitizer suppressions for the ASan gate (scripts/asan_check.sh).
+#
+# Only library-internal retention that the framework cannot control belongs here,
+# plus allocations the framework retains ON PURPOSE with the decision written down
+# next to it in the code (see the entry below). Anything the framework allocates
+# and simply fails to release must stay reported, so keep this file minimal and
+# justify every entry.
+#
+# A suppression hides a whole class of reports at once, so an entry is only
+# acceptable when the code says why the memory is still there; "it is only a few
+# bytes" is not a reason.
+
+# libfontconfig keeps its parsed font configuration (320 B) allocated after Qt's
+# QFontDatabase initialization and never releases it at exit. The allocation is
+# reachable only from the library's own static state; the framework neither
+# created nor holds it.
+leak:libfontconfig
+leak:libexpat
+
+# The plugin loader's libraries and its bookkeeping (a map of DynamicLibrary
+# handles, one per plugin) are retained DELIBERATELY. ~DynamicLibraryLoader
+# releases its impl instead of destroying it, because destroying it would dlclose
+# the loaded plugins during static destruction -- and the process-wide registries
+# (CommandManager, RenderBackendRegistry) are destroyed in an order relative to
+# that, while still holding callables and factory pointers INTO the plugin code,
+# so unmapping it first segfaults on exit. The reasoning, and what a future
+# unload implementation must do instead, is written next to that release() in
+# src/base/runtime/src/DynamicLibraryLoader.cpp.
+#
+# Measured (2026-09-16, on the then-current test_vsg suite): this was the ONLY
+# leak that run reported -- 808 B in 16 allocations, all in
+# vn::runtime::DynamicLibraryLoader / DynamicLibrary::DynamicLibrary, with no
+# frame in the backend. Before this entry, that run had to be judged with
+# VN_ASAN_LEAK_SCOPE (report leaks outside a pattern without failing); with it,
+# such a suite runs with plain all-or-nothing leak judging, which is the
+# stronger setting.
+leak:vn::runtime::DynamicLibrary
+
+# glslang's SPIR-V builder creates its extension-type instructions EAGERLY in its constructor
+# (makeHitObjectEXTType / createCooperativeMatrixPerElementOp: 12 instructions, 672 B, per builder) and its
+# own teardown never releases them; the backend compiles every program variant through glslang and holds no
+# handle on the builder's internal type tables, so this retention is upstream's, not the framework's.
+# Measured (2026-09-26, with the tree on ONE shared ASan runtime - see asan_check.sh): ~6 KB in ~106 chunks,
+# EVERY entry INDIRECT - LSan sees them held by other leaked chunks (the loader retention above). This entry
+# matches the entries whose frames the symbolizer can resolve (2 of them in the measured run); the rest
+# arrive as indirect children under the loader entry and are handled by the harness's verdict rule, which
+# fails on any DIRECT leak. With the old two-static-runtimes setup these same bytes were reported with
+# garbled symbols and could not be attributed at all.
+leak:spv::Builder::

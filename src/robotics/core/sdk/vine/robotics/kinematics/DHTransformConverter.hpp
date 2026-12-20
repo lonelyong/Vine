@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
@@ -7,7 +7,7 @@
 #include <vine/math/Isometry3.hpp>
 #include <vine/robotics/kinematics/DHParameter.hpp>
 
-V_ROBOTICS_KINEMATICS_NS_BEGIN
+VN_ROBOTICS_KINEMATICS_NS_BEGIN
 
 /* ========================================================================= */
 /*  Forward transforms (always succeed)                                      */
@@ -20,8 +20,7 @@ V_ROBOTICS_KINEMATICS_NS_BEGIN
  * @param dd      Offset added to d  (prismatic joint variable).
  * @param dtheta  Offset added to θ (revolute joint variable).
  */
-V_ROBOTICS_CORE_API math::Isometry3d mdhToTransform(const DHParameter& mdh,
-                                double dd = 0.0, double dtheta = 0.0);
+VN_ROBOTICS_CORE_API math::Isometry3d mdhToTransform(const DHParameter& mdh, double dd = 0.0, double dtheta = 0.0);
 
 /*
  * SDH: T = Rot_z(θ + dtheta) · Trans_z(d + dd) · Rot_x(α) · Trans_x(a)
@@ -30,30 +29,31 @@ V_ROBOTICS_CORE_API math::Isometry3d mdhToTransform(const DHParameter& mdh,
  * @param dd      Offset added to d  (prismatic joint variable).
  * @param dtheta  Offset added to θ (revolute joint variable).
  */
-V_ROBOTICS_CORE_API math::Isometry3d sdhToTransform(const DHParameter& sdh,
-                                double dd = 0.0, double dtheta = 0.0);
+VN_ROBOTICS_CORE_API math::Isometry3d sdhToTransform(const DHParameter& sdh, double dd = 0.0, double dtheta = 0.0);
 
 /* ========================================================================= */
 /*  Representability checks                                                  */
 /* ========================================================================= */
 
 /*
- * Check whether the rotation satisfies the MDH structural constraint:
+ * Check whether the transform satisfies the MDH structural constraint:
  *
- *   R = Rot_x(α) · Rot_z(θ)  ⇔  R(0,2) = 0
+ *   R = Rot_x(α) · Rot_z(θ),  t = [a, −d·sinα, d·cosα]ᵀ
  *
- * (element at row 0, column 2 of the 3×3 rotation matrix).
+ * That is R(0,2) = 0 (element at row 0, column 2 of the 3×3 rotation matrix) and the yz part of the translation
+ * has no component perpendicular to (−sinα, cosα) — the direction the d term can move along.
  */
-V_ROBOTICS_CORE_API bool isMdhRepresentable(const math::Isometry3d& tf, double tolerance = 1e-10);
+VN_ROBOTICS_CORE_API bool isMdhRepresentable(const math::Isometry3d& tf, double tolerance = 1e-10);
 
 /*
- * Check whether the rotation matrix satisfies the SDH structural constraint:
+ * Check whether the transform satisfies the SDH structural constraint:
  *
- *   R = Rot_z(θ) · Rot_x(α)  ⇔  R(2,0) = 0
+ *   R = Rot_z(θ) · Rot_x(α),  t = [a·cosθ, a·sinθ, d]ᵀ
  *
- * (element at row 2, column 0 of the 3×3 rotation matrix).
+ * That is R(2,0) = 0 (element at row 2, column 0 of the 3×3 rotation matrix) and the xy part of the translation
+ * lies along (cosθ, sinθ) — the direction the a term can move along.
  */
-V_ROBOTICS_CORE_API bool isSdhRepresentable(const math::Isometry3d& tf, double tolerance = 1e-10);
+VN_ROBOTICS_CORE_API bool isSdhRepresentable(const math::Isometry3d& tf, double tolerance = 1e-10);
 
 /* ========================================================================= */
 /*  Inverse extraction (may fail → std::optional)                            */
@@ -70,8 +70,7 @@ V_ROBOTICS_CORE_API bool isSdhRepresentable(const math::Isometry3d& tf, double t
  *
  * MDH:  T = Rot_x(α) · Trans_x(a) · Rot_z(θ) · Trans_z(d)
  */
-V_ROBOTICS_CORE_API std::optional<DHParameter> tryMdhFromTransform(const math::Isometry3d& tf,
-                                                double tolerance = 1e-10);
+VN_ROBOTICS_CORE_API std::optional<DHParameter> tryMdhFromTransform(const math::Isometry3d& tf, double tolerance = 1e-10);
 
 /*
  * Try to extract SDH parameters from a transform.
@@ -84,7 +83,6 @@ V_ROBOTICS_CORE_API std::optional<DHParameter> tryMdhFromTransform(const math::I
  *
  * SDH:  T = Rot_z(θ) · Trans_z(d) · Rot_x(α) · Trans_x(a)
  */
-V_ROBOTICS_CORE_API std::optional<DHParameter> trySdhFromTransform(const math::Isometry3d& tf,
-                                                double tolerance = 1e-10);
+VN_ROBOTICS_CORE_API std::optional<DHParameter> trySdhFromTransform(const math::Isometry3d& tf, double tolerance = 1e-10);
 
-V_ROBOTICS_KINEMATICS_NS_END
+VN_ROBOTICS_KINEMATICS_NS_END

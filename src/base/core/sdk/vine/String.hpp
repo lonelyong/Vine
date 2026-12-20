@@ -1,15 +1,25 @@
 ﻿#pragma once
 #include "core_global.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <charconv>
+#include <climits>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <functional>
 #include <initializer_list>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <type_traits>
 #include <vector>
 
-V_CORE_NS_BEGIN
+VN_CORE_NS_BEGIN
 
 /** Optimized C-style string length function
  *  Supports char, char16_t, and char32_t with platform-specific optimizations.
@@ -24,25 +34,28 @@ size_t cstrlen(const T* data);
  *  Uses optimized std::strlen for maximum performance.
  */
 template <>
-V_CORE_API size_t cstrlen<char>(const char* data);
+VN_CORE_API size_t cstrlen<char>(const char* data);
 
 /** Specialization for char16_t
  *  Platform-optimized: uses wcslen on Windows, pointer traversal on Unix/Linux.
  */
 template <>
-V_CORE_API size_t cstrlen<char16_t>(const char16_t* data);
+VN_CORE_API size_t cstrlen<char16_t>(const char16_t* data);
 
 /** Specialization for char32_t
  *  Platform-optimized: uses wcslen on Unix/Linux, pointer traversal on Windows.
  */
 template <>
-V_CORE_API size_t cstrlen<char32_t>(const char32_t* data);
+VN_CORE_API size_t cstrlen<char32_t>(const char32_t* data);
 
-/** String class that wraps std::string and provides additional functionality
+/** String class that wraps std::u8string and provides additional functionality
  *  such as encoding conversions, formatting, and splitting.
- *  its a utf-8 string, but the internal storage is std::string for simplicity and performance.
+ *  The storage is UTF-8 code units: as_std_str() and std_str_view() hand the same bytes out
+ *  without converting, and the fromXXX()/toXXX() helpers are the only places where the encoding changes.
+ *  Naming: the container accessors carry the as_ prefix because "std::string" does not say that nothing is copied,
+ *  while the view accessors do not need it - "_view" already means "aliases the storage, no copy".
  */
-class V_CORE_API String final {
+class VN_CORE_API String final {
 
   public:
     using impl_type              = std::u8string;
@@ -133,8 +146,12 @@ class V_CORE_API String final {
       : stdstr_(ilist)
     {}
 
-    /** Copy constructor */
-    constexpr String(const String& other) noexcept
+    /** Copy constructor
+     *  @param other Source string
+     *  @note Not noexcept: deep copy can allocate, and a failed allocation must throw
+     *        std::bad_alloc instead of terminating.
+     */
+    constexpr String(const String& other)
       : stdstr_(other.stdstr_)
     {}
 
@@ -144,36 +161,45 @@ class V_CORE_API String final {
     {}
 
   public:
-    /** reinterpret_cast the internal std::u8string as a std::string
-     *  the encoding of the string is UTF-8
-     *  @return Reference to the internal std::u8string
+    /** The same UTF-8 bytes seen as a std::string, without converting or copying: std::u8string
+     *  and std::string are the same template over one-byte character types, and they lay out
+     *  identically on every standard library we support.
+     *  This is a deliberate reliance on that implementation detail, not something the C++
+     *  standard defines: a program may only access an object through its own type - or through
+     *  char / unsigned char / std::byte. The static_asserts next to the storage catch a layout
+     *  change at compile time, and StringTest compares the small-string object bytes of the two
+     *  instantiations at run time. If the storage type ever changes, this accessor is the first
+     *  thing to revisit.
+     *  @return Reference to the same bytes, typed as std::string
      */
-    std::string& stdstr()
-    {
-        return reinterpret_cast<std::string&>(stdstr_);
-    }
-
-    /** reinterpret_cast the internal std::u8string as a std::string
-     *  the encoding of the string is UTF-8
-     *  @return Const reference to the internal std::u8string
-     */
-    const std::string& stdstr() const
+    const std::string& as_std_str() const noexcept
     {
         return reinterpret_cast<const std::string&>(stdstr_);
     }
 
-    /** Get a reference to the internal std::u8string
-     *  @return Reference to the internal std::u8string
+    /** A view of the same UTF-8 bytes as char: what the std::string-shaped world (ostreams,
+     *  printf("%s"), Qt) wants. Fully defined - char may alias any object - and zero copy.
+     *  @return View over the internal buffer; NUL-terminated, because it points into std::u8string
+     *          storage, and valid until the string is modified
      */
-    constexpr std::u8string& stdu8str()
+    std::string_view std_str_view() const noexcept
+    {
+        return { reinterpret_cast<const char*>(stdstr_.data()), stdstr_.size() };
+    }
+
+    /** The internal UTF-8 storage itself, read-only - what encoding converters and
+     *  std::u8string-shaped APIs need. Prefer std_u8str_view() when a view is enough.
+     *  @return Const reference to the internal std::u8string
+     */
+    constexpr const std::u8string& as_std_u8str() const
     {
         return stdstr_;
     }
 
-    /** Get a const reference to the internal std::u8string
-     *  @return Const reference to the internal std::u8string
+    /** A view of the internal UTF-8 buffer as char8_t: the same type, no conversion at all.
+     *  @return View over the internal buffer, valid until the string is modified
      */
-    constexpr const std::u8string& stdu8str() const
+    constexpr std::u8string_view std_u8str_view() const noexcept
     {
         return stdstr_;
     }
@@ -558,6 +584,7 @@ class V_CORE_API String final {
 
     /** Insert a single character at the specified position
      *  @param pos The position to insert at
+     *  @param count
      *  @param ch The character to insert
      *  @return Reference to this string
      *  @note Shifts all characters from pos onwards to the right
@@ -802,26 +829,26 @@ class V_CORE_API String final {
         return stdstr_.erase(first, last);
     }
 
-    /** Get mutable reference to character at specified index
+    /** Get mutable reference to character at the specified index
      *  @param idx The index of the character
      *  @return Reference to the character
+     *  @throws std::out_of_range if idx >= size()
      *  @warning The returned reference becomes invalid if the string is modified through methods like
      *           assign(), insert(), replace(), clear(), resize(), or any operation that changes capacity.
      *           Do not use the reference after any such modification.
-     *  @note Does not perform bounds checking
      */
     constexpr value_type& at(size_type idx)
     {
         return stdstr_.at(idx);
     }
 
-    /** Get const reference to character at specified index
+    /** Get const reference to character at the specified index
      *  @param idx The index of the character
      *  @return Const reference to the character
+     *  @throws std::out_of_range if idx >= size()
      *  @warning The returned reference becomes invalid if the string is modified through methods like
      *           assign(), insert(), replace(), clear(), resize(), or any operation that changes capacity.
      *           Do not use the reference after any such modification.
-     *  @note Does not perform bounds checking
      */
     constexpr const value_type& at(size_type idx) const
     {
@@ -1117,8 +1144,9 @@ class V_CORE_API String final {
     /** Compare this string with another String lexicographically
      *  @param str String to compare with
      *  @return Negative if *this < str, zero if equal, positive if *this > str
+     *  @note Not noexcept: std::basic_string::compare(const basic_string&) is not.
      */
-    constexpr int compare(const String& str) const noexcept
+    constexpr int compare(const String& str) const
     {
         return stdstr_.compare(str.stdstr_);
     }
@@ -1246,6 +1274,8 @@ class V_CORE_API String final {
      *  @param other The string to compare with
      *  @param ignore_case If true, performs case-insensitive comparison (default: false)
      *  @return true if the strings are equal, false otherwise
+     *  @note ignore_case folds ASCII letters only, byte by byte: it is not a Unicode case
+     *        mapping, and non-ASCII bytes are compared as-is.
      */
     bool isEqual(const String& other, bool ignore_case = false) const
     {
@@ -1254,7 +1284,9 @@ class V_CORE_API String final {
 
         if (ignore_case) {
             return std::equal(stdstr_.begin(), stdstr_.end(), other.stdstr_.begin(), other.stdstr_.end(), [](char a, char b) {
-                return std::tolower(a) == std::tolower(b);
+                // tolower takes an int that must be representable as unsigned char or EOF:
+                // UTF-8 bytes above 0x7F are negative chars, which would be undefined.
+                return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
             });
         }
         else {
@@ -1266,6 +1298,7 @@ class V_CORE_API String final {
      *  @param c The character to search for
      *  @param ignore_case If true, performs case-insensitive comparison (default: false)
      *  @return true if the string starts with the character, false otherwise
+     *  @note ignore_case folds ASCII letters only.
      */
     bool startsWith(value_type c, bool ignore_case = false) const
     {
@@ -1273,7 +1306,7 @@ class V_CORE_API String final {
             return false;
 
         if (ignore_case) {
-            return std::tolower(stdstr_[0]) == std::tolower(c);
+            return std::tolower(static_cast<unsigned char>(stdstr_[0])) == std::tolower(static_cast<unsigned char>(c));
         }
         else {
             return stdstr_[0] == c;
@@ -1284,6 +1317,7 @@ class V_CORE_API String final {
      *  @param str The prefix to check for
      *  @param ignore_case If true, performs case-insensitive comparison (default: false)
      *  @return true if the string starts with str, false otherwise
+     *  @note ignore_case folds ASCII letters only.
      */
     bool startsWith(const String& str, bool ignore_case = false) const
     {
@@ -1291,7 +1325,9 @@ class V_CORE_API String final {
             return false;
 
         if (ignore_case) {
-            return std::equal(str.stdstr_.begin(), str.stdstr_.end(), stdstr_.begin(), [](char a, char b) { return std::tolower(a) == std::tolower(b); });
+            return std::equal(str.stdstr_.begin(), str.stdstr_.end(), stdstr_.begin(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+            });
         }
         else {
             return stdstr_.compare(0, str.size(), str.stdstr_) == 0;
@@ -1302,6 +1338,7 @@ class V_CORE_API String final {
      *  @param c The character to search for
      *  @param ignore_case If true, performs case-insensitive comparison (default: false)
      *  @return true if the string ends with the character, false otherwise
+     *  @note ignore_case folds ASCII letters only.
      */
     bool endsWith(value_type c, bool ignore_case = false) const
     {
@@ -1309,7 +1346,7 @@ class V_CORE_API String final {
             return false;
 
         if (ignore_case) {
-            return std::tolower(stdstr_.back()) == std::tolower(c);
+            return std::tolower(static_cast<unsigned char>(stdstr_.back())) == std::tolower(static_cast<unsigned char>(c));
         }
         else {
             return stdstr_.back() == c;
@@ -1320,6 +1357,7 @@ class V_CORE_API String final {
      *  @param str The suffix to check for
      *  @param ignore_case If true, performs case-insensitive comparison (default: false)
      *  @return true if the string ends with str, false otherwise
+     *  @note ignore_case folds ASCII letters only.
      */
     bool endsWith(const String& str, bool ignore_case = false) const
     {
@@ -1327,7 +1365,9 @@ class V_CORE_API String final {
             return false;
 
         if (ignore_case) {
-            return std::equal(str.stdstr_.rbegin(), str.stdstr_.rend(), stdstr_.rbegin(), [](char a, char b) { return std::tolower(a) == std::tolower(b); });
+            return std::equal(str.stdstr_.rbegin(), str.stdstr_.rend(), stdstr_.rbegin(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+            });
         }
         else {
             return stdstr_.compare(stdstr_.size() - str.size(), str.size(), str.stdstr_) == 0;
@@ -1437,21 +1477,29 @@ class V_CORE_API String final {
     /** Convert string to integer
      *  @return The integer value
      *  @param ok Optional pointer to bool, set to true if conversion succeeded, false otherwise
+     *  @param base Numeric base of the text, 10 by default
      *  @note If the string cannot be converted to a valid integer, returns 0 and sets ok to false.
      *        The conversion stops at the first non-digit character (after optional leading whitespace).
+     *        A value outside the range of int is a failure too: the result is not wrapped.
      *  @example String("123").toInt() returns 123
      *           String("45ab").toInt() returns 45 (stops at 'a')
      *           String("abc").toInt(&ok) returns 0, ok = false
+     *           String("99999999999").toInt(&ok) returns 0, ok = false
      */
     int toInt(bool* ok = nullptr, int base = 10) const
     {
         auto  str    = reinterpret_cast<const char*>(stdstr_.c_str());
         char* endptr = nullptr;
-        auto  result = std::strtol(str, &endptr, base);
+
+        // strtol saturates at LONG_MIN/LONG_MAX and reports that through errno, so the
+        // range check has to be explicit: casting the saturated value would wrap it.
+        errno             = 0;
+        const long value  = std::strtol(str, &endptr, base);
+        const bool parsed = endptr != str && errno != ERANGE && value >= static_cast<long>(INT_MIN) && value <= static_cast<long>(INT_MAX);
         if (ok) {
-            *ok = (endptr != str); // Conversion succeeded if endptr moved past the start
+            *ok = parsed;
         }
-        return static_cast<int>(result);
+        return parsed ? static_cast<int>(value) : 0;
     }
 
     /** Convert string to double
@@ -1497,6 +1545,7 @@ class V_CORE_API String final {
   public:
     /** Create a string from local 8-bit encoded data
      *  @param data Pointer to local 8-bit encoded character array
+     *  @param count The number of code units to read (default: npos = until null terminator)
      *  @return A new String with the decoded data
      *  @note The encoding depends on the platform's locale settings
      *  @throws e.g., invalid encoding or unsupported locale
@@ -1520,6 +1569,129 @@ class V_CORE_API String final {
      *        If count is npos, processing continues until a null terminator is found
      */
     static String fromUtf32(const char32_t* data, size_type count = std::string::npos);
+
+    /** Create a string from UTF-8 encoded bytes handed over as a narrow string - the mirror of
+     *  as_std_str(), and the one place where bytes from a std::string-shaped API (std::filesystem,
+     *  a third-party library, a plugin's own text) become a String.
+     *  UTF-8 is what a String holds, so there is nothing to transcode and nothing to validate:
+     *  the bytes are copied as they are, and the caller is saying "these are UTF-8" - which is
+     *  what the project is throughout. The reverse direction is as_std_str().
+     *  @param text UTF-8 bytes to copy; may be empty, and may contain embedded NULs
+     *  @return A new String holding those bytes
+     */
+    static String fromUtf8(std::string_view text)
+    {
+        if (text.empty()) {
+            return {};
+        }
+        return String(reinterpret_cast<const char8_t*>(text.data()), text.size());
+    }
+
+    /**
+     * @brief Spells an `int` as text in @p base; the same digits number(long long, int) writes.
+     *
+     * @param value The number to spell.
+     * @param base  Radix 2..36, 10 by default; outside that range the result is empty.
+     * @return The number as text, with a minus sign for a negative value.
+     */
+    static String number(int value, int base = 10)
+    {
+        return number(static_cast<long long>(value), base);
+    }
+
+    /**
+     * @brief Spells an `unsigned int` as text in @p base; the same digits number(unsigned long long, int) writes.
+     *
+     * @param value The number to spell; no sign can appear in the result.
+     * @param base  Radix 2..36, 10 by default; outside that range the result is empty.
+     * @return The number as text.
+     */
+    static String number(unsigned int value, int base = 10)
+    {
+        return number(static_cast<unsigned long long>(value), base);
+    }
+
+    /**
+     * @brief Spells a `long` as text in @p base; the same digits number(long long, int) writes.
+     *
+     * @param value The number to spell.
+     * @param base  Radix 2..36, 10 by default; outside that range the result is empty.
+     * @return The number as text, with a minus sign for a negative value.
+     */
+    static String number(long value, int base = 10)
+    {
+        return number(static_cast<long long>(value), base);
+    }
+
+    /**
+     * @brief Spells an `unsigned long` as text in @p base; the same digits number(unsigned long long, int) writes.
+     *
+     * @param value The number to spell; no sign can appear in the result.
+     * @param base  Radix 2..36, 10 by default; outside that range the result is empty.
+     * @return The number as text.
+     */
+    static String number(unsigned long value, int base = 10)
+    {
+        return number(static_cast<unsigned long long>(value), base);
+    }
+
+    /**
+     * @brief Spells a signed 64-bit integer as text in @p base - the one place a String is built from a number.
+     *
+     * @details
+     * - THE COUNTERPART OF `QString::number`. A sentence that names the numbers a host can act on ("asks for 8, this device
+     *   offers 4") needs them as text, and a caller used to pair `std::to_string` with `fromUtf8` to get one.
+     * - `std::to_chars` writes the digits (no locale, no iostreams) into a stack buffer, and the String copies them once;
+     *   there is no template to parse, so spelling one value costs no formatting machinery.
+     * - A whole sentence with placeholders is `vn::format()`'s job - that one parses a template, which one value does not
+     *   need.
+     * - THE OVERLOADS DIFFER ONLY IN PARAMETER TYPE: an int, a long and a long long holding the same value spell the same
+     *   digits; the parameter's width decides what it can hold, nothing else.
+     *
+     * @param value The number to spell.
+     * @param base  Radix of the digits, 2 to 36, 10 by default; outside that range no digit alphabet exists, and the
+     *              result is empty rather than a guess.
+     * @return The number as text; a negative value keeps its minus sign in every base ("-ff" in base 16, "-11111111" in
+     *         base 2).
+     * @note A floating-point overload is deliberately absent: no caller needs a rounded spelling today, and `vn::format()`
+     *       covers the cases that exist.
+     */
+    static String number(long long value, int base = 10)
+    {
+        if (base < 2 || base > 36) {
+            return {};
+        }
+        char       buffer[72]; // 64 binary digits of the widest value plus a sign: no base 2..36 spelling is longer
+        const auto result = std::to_chars(buffer, buffer + sizeof buffer, value, base);
+        if (result.ec != std::errc{}) {
+            return {}; // unreachable with this buffer; a shrunken one fails closed instead of truncating
+        }
+        return fromUtf8(std::string_view(buffer, static_cast<std::size_t>(result.ptr - buffer)));
+    }
+
+    /**
+     * @brief Spells an unsigned 64-bit integer as text in @p base - the unsigned twin of number(long long, int).
+     *
+     * @details
+     * - THE BODY REPEATS ON PURPOSE: a value above `LLONG_MAX` has no signed spelling, so it cannot pass through the
+     *   signed overload; the digits, the buffer and the checks are the same ones.
+     *
+     * @param value The number to spell; no sign can appear in the result.
+     * @param base  Radix of the digits, 2 to 36, 10 by default; outside that range the result is empty.
+     * @return The number as text.
+     */
+    static String number(unsigned long long value, int base = 10)
+    {
+        if (base < 2 || base > 36) {
+            return {};
+        }
+        char       buffer[72]; // 64 binary digits of the widest value: no base 2..36 spelling is longer
+        const auto result = std::to_chars(buffer, buffer + sizeof buffer, value, base);
+        if (result.ec != std::errc{}) {
+            return {}; // unreachable with this buffer; a shrunken one fails closed instead of truncating
+        }
+        return fromUtf8(std::string_view(buffer, static_cast<std::size_t>(result.ptr - buffer)));
+    }
 
     /** Create a lowercase hex string from a byte sequence
      *  @param bytes The byte sequence to encode
@@ -1545,7 +1717,7 @@ class V_CORE_API String final {
      *  @return Reference to this string
      *  @note Transfers ownership of the buffer from right to this string
      */
-    constexpr String& operator=(String&& right)
+    constexpr String& operator=(String&& right) noexcept
     {
         stdstr_ = std::move(right.stdstr_);
         return *this;
@@ -1607,6 +1779,17 @@ class V_CORE_API String final {
         return stdstr_ > right.stdstr_;
     }
 
+    /** Three-way comparison operator
+     *  @param right The string to compare with
+     *  @return The ordering of this string against right
+     *  @note Comparing the UTF-8 bytes orders by code point, because UTF-8 preserves that order.
+     *        This operator also supplies <= and >=, which are not declared separately.
+     */
+    constexpr std::strong_ordering operator<=>(const String& right) const noexcept
+    {
+        return stdstr_ <=> right.stdstr_;
+    }
+
     /** String concatenation operator
      *  @param right The string to concatenate
      *  @return A new string containing this string followed by right
@@ -1630,39 +1813,128 @@ class V_CORE_API String final {
         return *this;
     }
 
-    /* Conversion operator to std::u8string
-     *  @return Reference to the internal std::u8string
-     *  @warning Modifying the returned reference will affect this String's content.
-     *           Any modification to the string through methods like assign(), insert(), replace(),
-     *           clear(), resize(), or any operation that changes capacity invalidates all references.
-     *           Do not use the reference after any such modification.
-     */
-    constexpr operator std::u8string&() noexcept
-    {
-        return stdstr_;
-    }
-
-    /* Conversion operator to const std::u8string
+    /** Implicit conversion to a read-only reference to the internal std::u8string
      *  @return Const reference to the internal std::u8string
+     *  @note The interpretation of a String as another type is read-only by design: handing out a
+     *        mutable std::u8string& would let any std::u8string& parameter change the size, the
+     *        capacity and the SSO/heap state of this String without going through its API.
+     *        Mutation stays possible, but element-wise and bounded, via data() plus resize().
      *  @warning Any modification to the string through methods like assign(), insert(), replace(),
      *           clear(), resize(), or any operation that changes capacity invalidates all references.
      *           Do not use the reference after any such modification.
      */
-    constexpr /*explicit*/ operator const std::u8string&() const noexcept
+    constexpr operator const std::u8string&() const noexcept
     {
         return stdstr_;
     }
 
   private:
+    /**
+     * @brief Storage, and the layout assumption behind as_std_str().
+     *
+     * The two instantiations are the same template over one-byte character types; the asserts
+     * below make a future divergence a compile error instead of silent memory corruption.
+     * They are a tripwire, not a proof: the reinterpretation in as_std_str() stays a reliance
+     * on the implementation, verified by the layout-fingerprint test in StringTest.
+     */
+    static_assert(sizeof(char) == sizeof(char8_t), "as_std_str() requires char and char8_t to have the same size");
+    static_assert(sizeof(std::u8string) == sizeof(std::string), "as_std_str() requires equal string object sizes");
+    static_assert(alignof(std::u8string) == alignof(std::string), "as_std_str() requires equal string object alignments");
+    static_assert(std::is_same_v<std::u8string::traits_type::char_type, char8_t>);
+    static_assert(std::is_same_v<std::string::traits_type::char_type, char>);
+
     std::u8string stdstr_; // Internal storage for string data
 };
 
+/** Check whether a byte sequence is well-formed UTF-8
+ *  This is the question every boundary asks before bytes are trusted as text: text that arrives from outside - a stored
+ *  name, a file's contents, a foreign library's property - is only CANDIDATE UTF-8, and this decides whether it is.
+ *  String::fromUtf8() is the hand-over for the bytes that are: it asserts that claim, copies them and does not check -
+ *  so a caller that cannot assert first asks here.
+ *  Refused, because no UTF-8 encoder produces such bytes and accepting one would make two byte sequences mean one text:
+ *  - a lead byte that begins no sequence (0x80..0xBF, a continuation with nothing to continue; 0xF8..0xFF);
+ *  - a sequence cut short at the end of the bytes, or interrupted by a byte that is not 10xxxxxx;
+ *  - an overlong spelling, i.e. more code units than the code point needs;
+ *  - a surrogate (U+D800..U+DFFF);
+ *  - a code point beyond U+10FFFF.
+ *  Accepted, and carried unchanged by every operation of this class:
+ *  - an embedded NUL, which is an ordinary byte rather than the end of the text;
+ *  - the empty sequence.
+ *  @param text The bytes to inspect
+ *  @return true when the whole sequence is well-formed UTF-8, false otherwise
+ *  @note constexpr: a literal is checked where it is written, by a static_assert
+ */
+inline constexpr bool isValidUtf8(std::string_view text) noexcept
+{
+    size_t at = 0;
+    while (at < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[at]);
+        if (lead < 0x80) {
+            ++at; // 0xxxxxxx: the ASCII range, one code unit
+            continue;
+        }
+
+        // The lead byte states the length: 110xxxxx -> 2 code units, 1110xxxx -> 3, 11110xxx -> 4.
+        size_t   length = 0;
+        char32_t lowest = 0; // the smallest code point this length may spell, which is what refuses an overlong form
+        if ((lead & 0xE0) == 0xC0) {
+            length = 2;
+            lowest = 0x80;
+        }
+        else if ((lead & 0xF0) == 0xE0) {
+            length = 3;
+            lowest = 0x800;
+        }
+        else if ((lead & 0xF8) == 0xF0) {
+            length = 4;
+            lowest = 0x10000;
+        }
+        else {
+            return false; // a continuation byte with nothing to continue, or a five-byte lead
+        }
+
+        if (at + length > text.size()) {
+            return false; // cut short at the end of the bytes
+        }
+
+        char32_t code = lead & (0x7F >> length);
+        for (size_t k = 1; k < length; ++k) {
+            const auto next = static_cast<unsigned char>(text[at + k]);
+            if ((next & 0xC0) != 0x80) {
+                return false; // interrupted, so the bytes are text in no encoding after all
+            }
+            code = (code << 6) | (next & 0x3F);
+        }
+        if (code < lowest || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+            return false; // overlong, beyond the last code point, or a surrogate
+        }
+        at += length;
+    }
+    return true;
+}
+
 template <typename T>
-size_t cstrlen(const T* data)
+inline size_t cstrlen(const T* data)
 {
     const T* p = data;
     while (*p != T(0)) ++p;
     return p - data;
 }
 
-V_CORE_NS_END
+VN_CORE_NS_END
+
+/** Hash support, so String can be a key of std::unordered_map / std::unordered_set.
+ *  Declared next to the type, like the standard library does for std::string and std::string_view.
+ */
+template <>
+struct std::hash<VN_ROOT_NS::String> {
+    /** @brief Hashes the UTF-8 bytes of a String.
+     *
+     * @param str The string to hash.
+     * @return A hash value computed from the same bytes that operator== compares.
+     */
+    std::size_t operator()(const VN_ROOT_NS::String& str) const noexcept
+    {
+        return std::hash<std::string_view>{}(str.std_str_view());
+    }
+};

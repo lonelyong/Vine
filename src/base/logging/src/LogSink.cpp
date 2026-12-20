@@ -1,4 +1,4 @@
-#include <vine/logging/LogSink.hpp>
+﻿#include <vine/logging/LogSink.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -14,7 +14,7 @@
 
 #include "SpdlogInternal.hpp"
 
-V_LOGGING_NS_BEGIN
+VN_LOGGING_NS_BEGIN
 
 namespace
 {
@@ -22,8 +22,7 @@ namespace
 /**
  * @brief Adapts a user callback to the spdlog sink interface.
  */
-class FunctionSink final : public spdlog::sinks::base_sink<std::mutex>
-{
+class FunctionSink final : public spdlog::sinks::base_sink<std::mutex> {
   public:
     explicit FunctionSink(std::function<void(LogLevel, const std::string&)> fn)
       : fn_(std::move(fn))
@@ -46,7 +45,8 @@ class FunctionSink final : public spdlog::sinks::base_sink<std::mutex>
         fn_(toLogLevel(msg.level), line);
     }
 
-    void flush_() override {}
+    void flush_() override
+    {}
 
   private:
     std::function<void(LogLevel, const std::string&)> fn_;
@@ -90,8 +90,7 @@ LogSink LogSink::dailyFile(const std::filesystem::path& base_path, std::size_t m
 {
     LogSink result;
     result.d       = std::make_shared<Impl>();
-    result.d->sink = std::make_shared<spdlog::sinks::daily_file_sink_mt>(
-        base_path.string(), 0, 0, false, static_cast<std::uint16_t>(max_files));
+    result.d->sink = std::make_shared<spdlog::sinks::daily_file_sink_mt>(base_path.string(), 0, 0, false, static_cast<std::uint16_t>(max_files));
     return result;
 }
 
@@ -103,4 +102,4 @@ LogSink LogSink::function(std::function<void(LogLevel, const std::string&)> fn)
     return result;
 }
 
-V_LOGGING_NS_END
+VN_LOGGING_NS_END

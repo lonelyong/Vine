@@ -1,22 +1,36 @@
-#pragma once
+﻿#pragma once
 
 #include <vine/appfw/Command.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
 
-V_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 /**
  * @brief Clears the application console (visual console panel or terminal).
  */
-class ClearCommand : public Command {
-    V_OBJECT_META_DECL;
-    V_DECLARE_COMMAND(ClearCommand, u8"clear")
+class ClearCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+    VN_DECLARE_COMMAND(ClearCommand, u8"clear")
 
   public:
-    String group() const override { return u8"控制台"; }
-    String description() const override { return u8"清空控制台"; }
-    CommandFlags flags() const override { return CommandFlags::None; }
-    vine::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    String group() const override
+    {
+        return vn::appfw::translate("app_shell", "Console");
+    }
+
+    String description() const override
+    {
+        return vn::appfw::translate("app_shell", "Clear the console");
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-V_APPFW_NS_END
+} // namespace vn::app_shell

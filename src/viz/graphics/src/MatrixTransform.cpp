@@ -1,8 +1,8 @@
-#include <vine/graphics/MatrixTransform.hpp>
+﻿#include <vine/graphics/MatrixTransform.hpp>
 
-V_GRAPHICS_NS_BEGIN
+VN_GRAPHICS_NS_BEGIN
 
-V_OBJECT_META_IMPL(MatrixTransform, Group);
+VN_OBJECT_META_IMPL(MatrixTransform, Group);
 
 MatrixTransform::MatrixTransform() = default;
 
@@ -16,6 +16,8 @@ Mat4d MatrixTransform::matrix() const
 void MatrixTransform::setMatrix(const Mat4d& matrix)
 {
     matrix_ = matrix;
+    // The placement changed: every box above is stale (see Node::invalidateBounds).
+    invalidateBounds();
 }
 
 Mat4d MatrixTransform::localTransformMatrix() const
@@ -23,5 +25,4 @@ Mat4d MatrixTransform::localTransformMatrix() const
     return matrix_;
 }
 
-V_GRAPHICS_NS_END
-
+VN_GRAPHICS_NS_END

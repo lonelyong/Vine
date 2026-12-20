@@ -1,10 +1,18 @@
 ﻿#pragma once
 #include "core_global.hpp"
 
+#include <span>
+#include <typeinfo>
 #include <vector>
 
 #include "String.hpp"
 
+// VN_DECLARE_INTERFACE evaluates typeid() in the interface body, so std::type_info
+// must already be complete: gcc 15/16 crashes with "internal compiler error: in
+// typeid_ok_p" on the next typeid() it parses (e.g. the one inside libstdc++'s
+// make_exception_ptr) when a typeid() was evaluated against the incomplete
+// type_info declared below. Always include <typeinfo> first - the declaration
+// below only exists for toolchains whose std::type_info needs an alias.
 #if defined(_MSC_VER)
 class type_info;
 
@@ -23,12 +31,13 @@ class type_info;
 }
 #endif
 
-V_CORE_NS_BEGIN
+VN_CORE_NS_BEGIN
 
 /**
  * @brief Kind of a runtime type descriptor.
  */
-enum class TypeKind {
+enum class TypeKind
+{
     /**
      * @brief A class (concrete or abstract).
      */
@@ -39,20 +48,30 @@ enum class TypeKind {
     Interface,
 };
 
-class V_CORE_API Type final {
-  public:
+class VN_CORE_API Type final {
+  private:
+    /**
+     * @brief Distinguishes the constructor only the registry may call (see obtain()); it skips the lookup by design.
+     */
+    struct RegisteredTag
+    {};
+
     /**
      * @brief Creates a runtime type descriptor.
+     *
+     * @details
+     * - Private, and reachable only through obtain(): that is what makes a C++ type have ONE descriptor per process no
+     *   matter how many images ask for it.
      *
      * @param ti The C++ runtime type_info of the declared type.
      * @param parent The single class parent descriptor, or nullptr for root types.
      * @param kind Whether the descriptor is a class or an interface.
-     * @param interfaces Descriptors of the interfaces a class implements or an
-     *                   interface extends.
-     * @throws vine::Exception with ITEM_ALREADY_EXISTS when the type is already
-     *         registered.
+     * @param interfaces Descriptors of the interfaces a class implements or an interface extends.
+     * @param tag Marks this as a build the caller has already found absent in the registry.
      */
-    Type(const std::type_info& ti, const Type* parent, TypeKind kind = TypeKind::Class, std::vector<const Type*> interfaces = {});
+    Type(const std::type_info& ti, const Type* parent, TypeKind kind, std::vector<const Type*> interfaces, RegisteredTag tag);
+
+  public:
     Type(const Type&)            = delete;
     Type(Type&&)                 = delete;
     Type& operator=(const Type&) = delete;
@@ -139,6 +158,17 @@ class V_CORE_API Type final {
     }
 
     /**
+     * @brief Returns the interfaces declared directly by this type.
+     *
+     * @return The directly declared interfaces in declaration order; interfaces
+     *         extended by one of them are not included.
+     */
+    std::span<const Type* const> interfaces() const noexcept
+    {
+        return interfaces_;
+    }
+
+    /**
      * @brief Checks whether this type is a class descendant of cls.
      *
      * Walks the single class parent chain only; interface relationships are
@@ -153,10 +183,13 @@ class V_CORE_API Type final {
      * @brief Checks whether this type implements (or an interface extends) itf.
      *
      * Walks the interface list transitively, including interfaces extended by
-     * other interfaces. Class inheritance is ignored.
+     * other interfaces, and includes the interfaces declared by the class
+     * parent chain: a derived class implements every interface its class
+     * parents implement.
      *
      * @param itf The candidate interface descriptor.
-     * @return true if itf is reachable from this type's interface list.
+     * @return true if itf is reachable from this type's or a class parent's
+     *         interface list.
      */
     bool implements(const Type* itf) const noexcept;
 
@@ -183,6 +216,25 @@ class V_CORE_API Type final {
 
   public:
     /**
+     * @brief Returns the descriptor of a C++ type, registering this one when the process has none yet.
+     *
+     * @details
+     * - This is the ONE door every desc() goes through, and it is what makes the metatype survive duplication: a class
+     *   whose code is copied into several images (an inline definition, or a static library linked into two of them)
+     *   asks several times, and every ask after the first answers with THAT SAME descriptor instead of throwing.
+     * - Because the answer is one pointer for the whole process, TypeId stays a usable key: isKindOf(), obj_cast(),
+     *   EventBus and the DI container all compare descriptors by address.
+     * - A descriptor is never destroyed, so the pointer stays valid for the process' lifetime.
+     *
+     * @param ti The C++ runtime type_info of the declared type.
+     * @param parent The single class parent descriptor, or nullptr for root types.
+     * @param kind Whether the descriptor is a class or an interface.
+     * @param interfaces Descriptors of the interfaces a class implements or an interface extends.
+     * @return The process-wide descriptor of @p ti (never null).
+     */
+    static const Type* obtain(const std::type_info& ti, const Type* parent, TypeKind kind = TypeKind::Class, std::vector<const Type*> interfaces = {});
+
+    /**
      * @brief Looks up a registered descriptor by its C++ type_info.
      *
      * @param ti The type_info to look up.
@@ -199,12 +251,21 @@ class V_CORE_API Type final {
     static Type* get(const String& full_name);
 
   private:
-    const std::type_info&  c_type_;
-    String                 name_;
-    String                 ns_;
-    String                 full_name_;
-    const Type*            parent_ = nullptr;
-    TypeKind               kind_ = TypeKind::Class;
+    /**
+     * @brief Returns the registered descriptor of @p ti.
+     *
+     * @param ti The C++ runtime type_info to look for.
+     * @return The descriptor, or nullptr when not registered. The caller holds the registry lock.
+     */
+    static Type* findRegistered(const std::type_info& ti) noexcept;
+
+  private:
+    const std::type_info&    c_type_;
+    String                   name_;
+    String                   ns_;
+    String                   full_name_;
+    const Type*              parent_ = nullptr;
+    TypeKind                 kind_   = TypeKind::Class;
     std::vector<const Type*> interfaces_;
 };
 
@@ -230,21 +291,34 @@ std::vector<const Type*> interfacesOf()
 
 } // namespace detail
 
-V_CORE_NS_END
+VN_CORE_NS_END
 
 /**
- * @brief Declares a runtime interface type.
+ * @brief Declares the descriptor a runtime interface type is registered by.
  *
- * Place inside the interface body. The interface must be polymorphic so that
- * obj_cast can cross-cast to it.
+ * @details
+ * - Place inside the interface body; the interface must be polymorphic so that obj_cast can cross-cast to it.
+ * - The descriptor itself is DEFINED once, by VN_DEFINE_INTERFACE, in the module that owns the interface (for the core
+ *   interfaces: `src/base/core/src/Interfaces.cpp`). One out-of-line definition is what keeps every module calling the
+ *   same function instead of each compiling its own copy, and it is why the interface class carries the module's export
+ *   macro.
  *
  * @param Itf The interface type being declared.
+ */
+#define VN_DECLARE_INTERFACE(Itf)                                                                                                                              \
+  public:                                                                                                                                                      \
+    static const vn::Type* desc();
+
+/**
+ * @brief Defines the descriptor declared by VN_DECLARE_INTERFACE.
+ *
+ * @param Itf The interface type being defined.
  * @param ... Interfaces extended by Itf (optional).
  */
-#define V_DECLARE_INTERFACE(Itf, ...) \
-  public: \
-    static const vine::Type* desc() \
-    { \
-        static const vine::Type* t = new vine::Type(typeid(Itf), nullptr, vine::TypeKind::Interface __VA_OPT__(, vine::detail::interfacesOf<__VA_ARGS__>())); \
-        return t; \
+#define VN_DEFINE_INTERFACE(Itf, ...)                                                                                                                          \
+    const vn::Type* Itf::desc()                                                                                                                                \
+    {                                                                                                                                                          \
+        static const vn::Type* t =                                                                                                                             \
+            vn::Type::obtain(typeid(Itf), nullptr, vn::TypeKind::Interface __VA_OPT__(, vn::detail::interfacesOf<__VA_ARGS__>()));                                \
+        return t;                                                                                                                                              \
     }

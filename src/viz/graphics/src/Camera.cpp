@@ -1,16 +1,26 @@
-#include <vine/graphics/Camera.hpp>
+﻿#include <vine/graphics/Camera.hpp>
+
+#include <cmath>
+#include <stdexcept>
+
+#include <vine/graphics/CameraSnapshot.hpp>
 
 #include <vine/math/Transform3.hpp>
 
-V_GRAPHICS_NS_BEGIN
+VN_GRAPHICS_NS_BEGIN
 
-V_OBJECT_META_IMPL(Camera, vine::Object);
-
-Camera::Camera()
+namespace
 {
-    setViewMatrixAsLookAt(eye_, center_, up_);
-    setProjectionMatrixAsPerspective(fov_, aspect_ratio_, near_plane_, far_plane_);
+
+/// A vector the projection math can read: one NaN or infinity anywhere makes every row it touches NaN.
+bool isFinite(const Vec3d& value) noexcept
+{
+    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 }
+
+} // namespace
+
+Camera::Camera() = default;
 
 Camera::~Camera() = default;
 
@@ -26,38 +36,89 @@ void Camera::setName(const String& name)
 
 Camera::ProjectionType Camera::projectionType() const
 {
-    return projection_type_;
+    return std::holds_alternative<PerspectiveState>(projection_) ? ProjectionType::Perspective
+                                                                 : ProjectionType::Orthographic;
 }
 
-void Camera::setViewMatrixAsLookAt(const Vec3d& eye, const Vec3d& center, const Vec3d& up)
+void Camera::lookAt(const Vec3d& eye, const Vec3d& target, const Vec3d& up)
 {
-    eye_ = eye;
-    center_ = center;
-    up_ = up.normalized();
-    view_ = vine::math::lookAt(vine::math::Point3d(eye.x, eye.y, eye.z),
-                               vine::math::Point3d(center.x, center.y, center.z),
-                               up_);
+    // A VIEW THAT CANNOT EXIST IS REFUSED, NOT STORED (`G4`, the rule setPerspective states): `vn::math::lookAt`
+    // normalises `eye - target`, and a zero vector normalises to zero - so a camera whose eye IS its target used to get
+    // a ZERO view matrix, which collapses every draw into nothing with no report. An up vector of zero length is the
+    // same kind of lie: the accessors promise the view that was stated, and zero cannot be stated back. A PARALLEL up
+    // stays LEGAL - the view basis resolves it by picking the axis least parallel to the direction, which is what a
+    // camera looking straight up needs (OrbitCameraManipulator does exactly that at the poles). NOTHING IS STORED
+    // before every input is known to be usable.
+    //
+    // WHY `> 0` AND NOT A TOLERANCE (evaluated 2026-12-03): these two comparisons are the EXACT boundary of the
+    // operation that fails, not sloppy approximations. `Vector3::normalize()` answers a zero vector iff `length()` is
+    // zero, and `length()` is zero iff the squared length rounds to zero in double - so `length2() > 0` refuses exactly
+    // the vectors that cannot be turned into a direction, and nothing else. A magnitude threshold (1e-9, 1e-6) would
+    // be a different rule: a DIRECTION is scale-invariant, so a host that states (0, 1e-12, 0) states (0, 1, 0) and
+    // gets a perfectly good view - refusing it would be a false refusal, and `G4` says the stated rule has to be the
+    // real one. Where a tolerance IS right is a COMPUTED length (two world points that should coincide, a cross
+    // product): that is what `CameraMirror` / `lightBasis` mean by 1e-9, and it is not this call.
+    if (!isFinite(eye) || !isFinite(target) || !isFinite(up)) {
+        throw std::invalid_argument("Camera: lookAt takes finite vectors");
+    }
+    if (!((target - eye).length2() > 0.0)) {
+        throw std::invalid_argument("Camera: the eye and the target must differ (a zero direction has no view)");
+    }
+    if (!(up.length2() > 0.0)) {
+        throw std::invalid_argument("Camera: the up vector must have a length (a zero one cannot be stated back)");
+    }
+    eye_    = eye;
+    target_ = target;
+    up_     = up.normalized();
+    // THE MATHS IS HANDED THE NORMALISED UP, NOT THE STATED ONE (`G4` / `G10`): viewMatrix() passes `up_` to
+    // `vn::math::lookAt`, whose "up is parallel to the view" test asks `isZero((up x f).length2(), 1e-8)` - a SCALED
+    // quantity - so with the raw vector a host's short up would be classified as parallel while `up()` reported the
+    // direction it really has, and the picture came out rolled. With a unit up the test is the ANGLE between the two
+    // (sin^2 <= 1e-8, about 0.006 degrees), which is what "parallel" means here, and the basis follows the direction
+    // the host stated at any scale.
 }
 
-void Camera::setProjectionMatrixAsPerspective(double fovy, double aspect, double zNear, double zFar)
+void Camera::setPerspective(double fovy, double zNear, double zFar)
 {
-    projection_type_ = ProjectionType::Perspective;
-    fov_ = fovy;
-    aspect_ratio_ = aspect;
+    // A PROJECTION THAT CANNOT EXIST IS REFUSED HERE, NOT COMPILED INTO A BLACK FRAME (`G4`, review 42 `F6`): the
+    // matrix takes `1 / tan(fovy / 2)`, which is zero or infinite at 0 and 180 degrees, and divides by
+    // `(z_near - z_far)`, which is zero when the planes meet - so each of those states produced a matrix of NaNs, and a
+    // frame drew nothing at all without a report (a camera is a value; the throw is the `Texture` precedent).
+    // NOTHING IS STORED BEFORE ALL THREE ARE KNOWN: a refused call leaves the camera it had, so a host correcting one
+    // field never holds a half-stated projection.
+    if (!(fovy > 0.0 && fovy < 180.0)) {
+        throw std::invalid_argument("Camera: the vertical field of view must lie strictly inside (0, 180) degrees");
+    }
+    if (!(zNear > 0.0) || !std::isfinite(zNear)) {
+        throw std::invalid_argument("Camera: the near plane must be finite and positive");
+    }
+    if (!(zFar > zNear) || !std::isfinite(zFar)) {
+        throw std::invalid_argument("Camera: the far plane must be finite and beyond the near plane");
+    }
+    projection_ = PerspectiveState{ fovy };
     near_plane_ = zNear;
-    far_plane_ = zFar;
-    const double fov_rad = fovy * vine::math::DEG_TO_RAD;
-    projection_ = vine::math::perspective<double>(fov_rad, aspect, zNear, zFar);
+    far_plane_  = zFar;
 }
 
-void Camera::setProjectionMatrixAsOrtho(double left, double right, double bottom, double top,
-                                        double zNear, double zFar)
+void Camera::setOrthographic(double left, double right, double bottom, double top, double zNear, double zFar)
 {
-    projection_type_ = ProjectionType::Orthographic;
-    ortho_height_ = top - bottom;
+    // THE SAME RULE AS setPerspective (`G4`, review 42 `F6`): `vn::math::ortho` divides by `(right - left)`,
+    // `(top - bottom)` and `(z_far - z_near)`, so a window with no width or height, or two planes that meet, builds an
+    // infinite matrix that draws nothing with no report. A MIRRORED window (left > right, bottom > top) is LEGAL - it
+    // flips that axis, which is how a flipped picture is stated - so the test is "not degenerate", not a range, and
+    // zNear has no sign rule here (a parallel picture has no eye, and ChainPresets states a shadow frustum at 0).
+    if (!std::isfinite(left) || !std::isfinite(right) || !std::isfinite(bottom) || !std::isfinite(top) || !std::isfinite(zNear) || !std::isfinite(zFar)) {
+        throw std::invalid_argument("Camera: setOrthographic takes finite bounds");
+    }
+    if (right == left || top == bottom || zFar == zNear) {
+        throw std::invalid_argument("Camera: the orthographic window and its depth range must not be degenerate");
+    }
+    // The window is kept whole (see the header): the height alone is enough for a query but not for a
+    // consumer that rebuilds the projection, which would then render a centred frustum while the engine
+    // culls with an off-centre one.
+    projection_ = OrthographicWindow{ left, right, bottom, top };
     near_plane_ = zNear;
-    far_plane_ = zFar;
-    projection_ = vine::math::ortho<double>(left, right, bottom, top, zNear, zFar);
+    far_plane_  = zFar;
 }
 
 Vec3d Camera::eye() const
@@ -67,7 +128,7 @@ Vec3d Camera::eye() const
 
 Vec3d Camera::target() const
 {
-    return center_;
+    return target_;
 }
 
 Vec3d Camera::up() const
@@ -85,55 +146,142 @@ double Camera::farPlane() const
     return far_plane_;
 }
 
-double Camera::fieldOfView() const
+std::optional<double> Camera::fieldOfView() const
 {
-    return fov_;
+    if (const auto* perspective = std::get_if<PerspectiveState>(&projection_)) {
+        return perspective->fov;
+    }
+    return std::nullopt;
 }
 
-double Camera::aspectRatio() const
+std::optional<Camera::OrthographicWindow> Camera::orthographicWindow() const
 {
-    return aspect_ratio_;
-}
-
-double Camera::orthographicHeight() const
-{
-    return ortho_height_;
+    if (const auto* orthographic = std::get_if<OrthographicWindow>(&projection_)) {
+        return *orthographic;
+    }
+    return std::nullopt;
 }
 
 Mat4d Camera::viewMatrix() const
 {
-    return view_;
+    return vn::math::lookAt(vn::math::Point3d(eye_.x, eye_.y, eye_.z),
+                            vn::math::Point3d(target_.x, target_.y, target_.z), up_);
+}
+
+double Camera::aspect() const
+{
+    return aspect_;
+}
+
+void Camera::setAspect(double aspect)
+{
+    // THE SAME RULE AS setPerspective (`G4`): a shape the projection cannot be built with is refused, not stored.
+    // Zero divides the horizontal scale, a negative value flips the picture, NaN poisons every projection built
+    // from it, and +infinity collapses the x scale to zero; the shape in force stays when a call is refused.
+    if (!(aspect > 0.0) || !std::isfinite(aspect)) {
+        throw std::invalid_argument("Camera: the aspect ratio must be finite and positive");
+    }
+    aspect_ = aspect;
 }
 
 Mat4d Camera::projectionMatrix() const
 {
-    return projection_;
-}
-
-Ray Camera::screenToWorldRay(const Vec2d& screenPos) const
-{
-    const double ndc_x = (2.0 * screenPos.x) - 1.0;
-    const double ndc_y = 1.0 - (2.0 * screenPos.y);
-
-    const Vec3d forward = (center_ - eye_).normalized();
-    const Vec3d right = forward.cross(up_).normalized();
-    const Vec3d up = right.cross(forward).normalized();
-
-    if (projection_type_ == ProjectionType::Orthographic) {
-        // Orthographic: direction is camera forward, origin is offset in the
-        // near plane.
-        const double half_h = ortho_height_ * 0.5;
-        const double half_w = half_h * aspect_ratio_;
-        const Vec3d origin = eye_ + right * (ndc_x * half_w) + up * (ndc_y * half_h);
-        return Ray(origin, forward);
+    // Rebuilt per call from the live projection. For an orthographic camera the window already carries the shape,
+    // so the aspect is not read at all.
+    if (const auto* orthographic = std::get_if<OrthographicWindow>(&projection_)) {
+        return vn::math::ortho<double>(orthographic->left, orthographic->right, orthographic->bottom, orthographic->top,
+                                       near_plane_, far_plane_);
     }
-    // Perspective: unproject through the near plane.
-    const double fov_rad = fov_ * vine::math::DEG_TO_RAD;
-    const double tan_half = std::tan(fov_rad * 0.5);
-    const double x = ndc_x * tan_half * aspect_ratio_;
-    const double y = ndc_y * tan_half;
-    const Vec3d dir = (forward + right * x + up * y).normalized();
-    return Ray(eye_, dir);
+    return vn::math::perspective<double>(std::get<PerspectiveState>(projection_).fov * vn::math::DEG_TO_RAD, aspect_,
+                                         near_plane_, far_plane_);
 }
 
-V_GRAPHICS_NS_END
+vn::geom::spatial::Rayd Camera::screenToWorldRay(const Vec2d& screenPos) const
+{
+    // ONE DEFINITION, ONE ANSWER: the snapshot's pixel ray is the single implementation; a camera's view and
+    // projection are validated at their setters, so the snapshot is present and its projection cannot collapse.
+    return CameraSnapshot::of(*this).screenRay(screenPos).value();
+}
+
+CameraSnapshot CameraSnapshot::of(const Camera& camera)
+{
+    // The ONE conversion from an authored camera to the value a frame carries: the same four numbers the pushed
+    // projection, the culling and the picking ray read, taken together so one frame cannot see a camera that moved in between.
+    CameraSnapshot snapshot;
+    snapshot.present    = true;
+    snapshot.view       = camera.viewMatrix();
+    // The CAMERA's own shape is what the projection is built with (see Camera): the engine culls with the same
+    // number, so the frustum culled against and the projection rendered with cannot drift.
+    snapshot.projection = camera.projectionMatrix();
+    snapshot.eye        = camera.eye();
+    snapshot.target     = camera.target();
+    snapshot.up         = camera.up();
+    return snapshot;
+}
+
+std::optional<vn::geom::spatial::Rayd> CameraSnapshot::screenRay(const vn::math::Vec2d& screen01) const
+{
+    if (!present) {
+        return std::nullopt;
+    }
+    // NDC first: a window pointer is x-right / y-DOWN over the picture, clip space is y-UP.
+    const double ndc_x = (2.0 * screen01.x) - 1.0;
+    const double ndc_y = 1.0 - (2.0 * screen01.y);
+
+    // BOTH ENDS OF THE PIXEL, unprojected at THE PROJECTION'S OWN TWO ENDS. A snapshot carries the SDK's clip-space
+    // projection (see Camera): its near plane is clip z = -1 and its far plane is clip z = +1. Unprojecting there - and
+    // nowhere else - is what makes the segment between the two points the pixel's whole ray for a PERSPECTIVE and an
+    // ORTHOGRAPHIC camera alike. A clip depth of 0 is not an end: for an orthographic projection it is the MIDDLE of
+    // the range, so a ray starting there puts everything nearer than half the frustum behind its own origin, and
+    // `Ray::intersectTriangle` rejects `t < 0` (review 17 W1).
+    //
+    // Nothing here reads the DEVICE convention (reverse-Z, near at 1): a snapshot never carries one - the backend
+    // folds into it at the one boundary (see Camera::projectionMatrix's note). Which of the two points is NEAR is
+    // still read from the eye below, so the answer stays the same if a snapshot ever carries another range.
+    const Mat4d inverse = (projection * view).inverted();
+    const auto  worldAt = [&inverse](double x, double y, double clip_z) {
+        const double point[4]{ x, y, clip_z, 1.0 };
+        double       mapped[4]{ 0.0, 0.0, 0.0, 0.0 };
+        for (int row = 0; row < 4; ++row) {
+            for (int index = 0; index < 4; ++index) {
+                mapped[row] += inverse.element(row, index) * point[index];
+            }
+        }
+        const double w = mapped[3] != 0.0 ? mapped[3] : 1.0;
+        return Vec3d(mapped[0] / w, mapped[1] / w, mapped[2] / w);
+    };
+
+    const Vec3d end_a = worldAt(ndc_x, ndc_y, 1.0);
+    const Vec3d end_b = worldAt(ndc_x, ndc_y, -1.0);
+    const auto  offset = [](const Vec3d& from, const Vec3d& to) { return Vec3d(to.x - from.x, to.y - from.y, to.z - from.z); };
+    const auto  squared_length = [](const Vec3d& v) { return (v.x * v.x) + (v.y * v.y) + (v.z * v.z); };
+    const auto  dot = [](const Vec3d& lhs, const Vec3d& rhs) { return (lhs.x * rhs.x) + (lhs.y * rhs.y) + (lhs.z * rhs.z); };
+
+    const Vec3d to_a = offset(eye, end_a);
+    const Vec3d to_b = offset(eye, end_b);
+    const bool  a_is_nearer = squared_length(to_a) <= squared_length(to_b);
+    const Vec3d near_point = a_is_nearer ? end_a : end_b;
+    const Vec3d far_point  = a_is_nearer ? end_b : end_a;
+
+    const Vec3d  along          = offset(near_point, far_point);
+    const double squared_length_of_segment = squared_length(along);
+    if (squared_length_of_segment < 1e-24) {
+        return std::nullopt; // the projection collapsed the picture to a point: there is no ray to give
+    }
+    const double length = std::sqrt(squared_length_of_segment);
+    const Vec3d  unit(along.x / length, along.y / length, along.z / length);
+
+    // PERSPECTIVE OR ORTHOGRAPHIC, answered by geometry rather than by a flag: a perspective's ray passes through the
+    // eye (so it starts there), an orthographic one does not (so it starts where the pixel crosses the near plane).
+    const Vec3d  to_near       = offset(eye, near_point);
+    const double along_to_near = dot(to_near, unit);
+    const Vec3d  perpendicular =
+        Vec3d(to_near.x - (unit.x * along_to_near), to_near.y - (unit.y * along_to_near), to_near.z - (unit.z * along_to_near));
+    const double scale        = std::max(1.0, std::sqrt(squared_length(to_near)));
+    const bool   eye_on_the_ray = squared_length(perpendicular) <= (1e-18 * scale * scale);
+
+    const Vec3d origin = eye_on_the_ray ? eye : near_point;
+    return vn::geom::spatial::Rayd(vn::math::Point3d(origin.x, origin.y, origin.z), unit);
+}
+
+VN_GRAPHICS_NS_END

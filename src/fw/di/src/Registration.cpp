@@ -1,25 +1,50 @@
-﻿#include <vine/di/Registration.hpp>
+#include <vine/di/Registration.hpp>
+
+#include <utility>
 
 #include <vine/Exception.hpp>
-#include <vine/intrusive_ptr.hpp>
 
-V_DI_NS_BEGIN
+VN_DI_NS_BEGIN
 
 Registration::Registration(TypeId type)
 {
-    V_CHECK_NULL_THROW(type);
+    VN_CHECK_NULL_THROW(type);
     service_type_ = type;
 }
 
-Registration& Registration::instance(ServiceBase* inst)
+Registration& Registration::instance(sptr<ServiceBase> inst)
 {
-    // Reject an instance that is not derived from the service type.
-    if (inst && !inst->isKindOf(service_type_)) {
-        throw vine::Exception(vine::Exception::INVALID_ARGUMENTS, u8"The 'inst' is not kind of the service type.");
+    // The instance must be kind of the service type it will answer for.
+    if (inst != nullptr && !inst->isKindOf(service_type_)) {
+        throw vn::Exception(vn::Exception::INVALID_ARGUMENTS, u8"The instance is not kind of the service type.");
     }
-    inst_     = inst;                        // The container takes ownership through intrusive_ptr.
-    lifetime_ = Lifetime::Singleton; // A pre-set instance is inherently shared.
+    inst_ = std::move(inst);
+    if (inst_ != nullptr) {
+        lifetime_ = Lifetime::Singleton; // A pre-set instance is shared unchanged, so it is always a singleton.
+    }
     return *this;
 }
 
-V_DI_NS_END
+Registration& Registration::impl(TypeId type)
+{
+    VN_CHECK_NULL_THROW(type);
+    // A self mapping is redundant with a factory and a cycle without one; any non-subtype would break the
+    // service-type guarantee.
+    if (type == service_type_ || !type->isKindOf(service_type_)) {
+        throw vn::Exception(vn::Exception::INVALID_ARGUMENTS, u8"The impl type must be a strict subtype of the service type.");
+    }
+    service_impl_type_ = type;
+    return *this;
+}
+
+Registration& Registration::lifetime(Lifetime lt)
+{
+    // A pre-set instance is served unchanged, so a Transient lifetime contradicts it instead of hinting a cache.
+    if (inst_ != nullptr && lt != Lifetime::Singleton) {
+        throw vn::Exception(vn::Exception::INVALID_ARGUMENTS, u8"A pre-set instance cannot have a Transient lifetime.");
+    }
+    lifetime_ = lt;
+    return *this;
+}
+
+VN_DI_NS_END

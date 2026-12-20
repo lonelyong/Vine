@@ -1,15 +1,16 @@
-#pragma once
+﻿#pragma once
 
-#include "Types.hpp"
 #include "math_global.hpp"
 
 #include <cstring>
+#include <utility>
 
 #include "Math.hpp"
+#include "Types.hpp"
 #include "Vector2.hpp"
 #include "Vector3.hpp"
 
-V_MATH_NS_BEGIN
+VN_MATH_NS_BEGIN
 
 /**
  * @brief 3x3 matrix.
@@ -280,7 +281,6 @@ class Matrix3x3 {
     /**
      * @brief Read matrix element by row and column.
      */
-    [[nodiscard]]
     T operator()(int row, int col) const
     {
         assert(row < 3);
@@ -291,7 +291,6 @@ class Matrix3x3 {
     /**
      * @brief Access matrix element by row and column.
      */
-    [[nodiscard]]
     T& operator()(int row, int col)
     {
         assert(row < 3);
@@ -341,4 +340,4 @@ class Matrix3x3 {
 using Mat3f = Matrix3x3<float>;
 using Mat3d = Matrix3x3<double>;
 
-V_MATH_NS_END
+VN_MATH_NS_END

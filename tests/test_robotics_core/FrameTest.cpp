@@ -3,8 +3,9 @@
 #include <stdexcept>
 
 #include <vine/robotics/kinematics/Frame.hpp>
+#include <vine/robotics/kinematics/State.hpp>
 
-using namespace vine::robotics::kinematics;
+using namespace vn::robotics::kinematics;
 
 namespace
 {
@@ -12,8 +13,7 @@ namespace
 /**
  * @brief Exposes the protected Frame(FrameType) constructor for tests.
  */
-class TestFrame : public Frame
-{
+class TestFrame : public Frame {
   public:
     explicit TestFrame(FrameType type)
       : Frame(type)
@@ -31,7 +31,7 @@ TEST(FrameTest, DefaultFrameIsFixed)
 
 TEST(FrameTest, DofFromType)
 {
-    Frame fixed;
+    Frame     fixed;
     TestFrame revolute(FrameType::RevoluteJoint);
     TestFrame prismatic(FrameType::PrismaticJoint);
     TestFrame planar(FrameType::PlanarJoint);
@@ -138,4 +138,25 @@ TEST(FrameTest, RemoveChild)
     EXPECT_EQ(root.childCount(), 0u);
     EXPECT_EQ(child.parent(), nullptr);
     EXPECT_TRUE(child.isRoot());
+}
+
+TEST(FrameTest, AddChildRejectsAnAncestor)
+{
+    Frame root;
+    Frame child;
+    Frame grandchild;
+    root.addChild(&child);
+    child.addChild(&grandchild);
+
+    // Adding an ancestor would close a parent cycle; the direct and the transitive case are both refused, and the
+    // rejected call leaves every link as it was.
+    EXPECT_THROW(child.addChild(&root), std::invalid_argument);
+    EXPECT_THROW(grandchild.addChild(&root), std::invalid_argument);
+    EXPECT_EQ(root.parent(), nullptr);
+    EXPECT_EQ(grandchild.childCount(), 0u);
+    EXPECT_EQ(grandchild.parent(), &child);
+
+    // The tree still walks to its root instead of looping forever.
+    State state;
+    EXPECT_NO_THROW((void)Frame::frameInFrame(&grandchild, &root, state));
 }

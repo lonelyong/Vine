@@ -1,151 +1,222 @@
 #pragma once
 #include "graphics_global.hpp"
 
-#include <vine/RefCounted.hpp>
-#include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
-#include <vine/window/window_global.hpp>
-
+#include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
-V_WINDOW_NS_BEGIN
+#include <vine/Ptr.hpp>
+#include <vine/windowing/windowing_global.hpp>
+
+#include "CameraSnapshot.hpp"
+#include "FrameContext.hpp"
+#include "InputRouter.hpp"
+#include "ResizeParticipant.hpp"
+#include "PassChain.hpp"
+#include "ReportOnce.hpp"
+#include "Tool.hpp"
+
+VN_WINDOWING_NS_BEGIN
 struct KeyEvent;
 struct MouseEvent;
 struct ScrollEvent;
-V_WINDOW_NS_END
+VN_WINDOWING_NS_END
 
-V_GRAPHICS_NS_BEGIN
+VN_GRAPHICS_NS_BEGIN
 
 class Camera;
 class CameraManipulator;
-class Pipeline;
 class RenderEngine;
 class RenderPass;
+class RenderArea;
 class Scene;
+
+/**
+ * @brief What one SceneView::setScene answered: the view names the requested scene, or it kept the previous one
+ *        because its chain could not be re-bound.
+ *
+ * @details
+ * - TWO MUTUALLY EXCLUSIVE ANSWERS (`G4`): #Status::Bound means the view and its chain name the same scene;
+ *   #Status::NotBound means the chain refused the re-bind, so the view did NOT change - calling setScene again with
+ *   the same scene retries it.
+ * - THE NEGATIVE CARRIES THE CHAIN'S OWN ANSWER: `chain` is the rebind's `ChainOutcome`, so a caller tells a
+ *   #PlanRefusal::Busy (retry between frames) from an invalid chain shape (repair it) instead of parsing a
+ *   diagnostic - the two ask for different moves (`G4`).
+ * - THE VIEW NEVER NAMES A SCENE ITS CHAIN DOES NOT DRAW (`G1`): the scene is committed only after the chain took
+ *   it, so `scene()` and `PassChain::draws(scene())` cannot disagree after a refused call.
+ */
+struct VN_GRAPHICS_API SceneBindOutcome {
+    /**
+     * @brief The answer (see the struct's own note for what each one means).
+     */
+    enum class Status : std::uint8_t
+    {
+        Bound,    // The view and its chain now name the requested scene.
+        NotBound, // The chain kept the view on its previous scene; see `chain` for why.
+    };
+
+    Status status{ Status::Bound }; ///< Which answer this is.
+    /// The rebind's answer when #status is #Status::NotBound (Busy = retry, Invalid = repair the chain); Applied otherwise.
+    ChainOutcome chain{ ChainOutcome::Status::Applied };
+
+    /**
+     * @brief Gets whether the view now names the requested scene.
+     *
+     * @return true when @ref status is #Status::Bound.
+     */
+    bool bound() const noexcept
+    {
+        return status == Status::Bound;
+    }
+};
 
 /**
  * @brief Host-agnostic interactive primary view: camera + content + navigation.
  *
- * SceneView bundles everything that makes up one interactive 3D view into a
- * single host-independent object:
+ * @details
+ * - The view owns WHAT is drawn (a Camera and a content Scene) and WHERE (the whole area it presents - see
+ *   RenderArea); WHICH passes draw it is a PassChain it ADOPTS (setChain), built by BuiltinPipeline::build -
+ *   so a shading mode or overlay change is a call on the chain (PassChain::setShadingMode /
+ *   PassChain::setPassEnabled), never a view rebuild, and a view with no chain draws nothing.
+ * - It borrows an engine (setEngine) rather than being one: the engine stays content- and camera-agnostic, while
+ *   the view owns the primary view state - camera, content, manipulator, and the projection aspect kept in step
+ *   with the surface.
+ * - Navigation: a CameraManipulator (default: an orbit one bound to this view's camera and scene, created lazily)
+ *   receives the window input the host pushes (pushEvent) - after the view's active interaction tool (`Tool`, see
+ *   activateTool) has been offered it first; with no tool every event is the manipulator's, as it always was.
+ * - The public surface is grouped by role, in this order: CAMERA AND CONTENT, NAVIGATION, GEOMETRY, INPUT, then
+ *   PRESENTATION.
+ * - Several views may share one engine, but each area draws ONE of them (one area, one picture). A host wanting
+ *   several pictures at once owns the layout that produces them - its own passes with their own sub-viewports
+ *   (PassDesc::viewport) and clear policy; the engine never manages layout.
  *
- *   - a Camera (the view / projection of this view),
- *   - a content Scene (the root drawn by this view),
- *   - a CameraManipulator (default: an orbit manipulator bound to the camera
- *     and scene) that receives window input, and
- *   - viewport bookkeeping: it keeps the camera projection aspect in step with
- *     the rendering surface as the host reports resizes.
- *
- * A SceneView is not a RenderEngine. It borrows one (setEngine): the engine
- * remains the pure pass scheduler / backend owner, while the view owns the
- * "primary view state" a camera used to be given by the engine. The engine
- * holds no content scene: the view keeps its content and binds it explicitly
- * to the passes that draw it (its default window pass binds it on
- * ensureWindowPass()). When attached, ensureWindowPass() registers an
- * order-0 window pass that presents this view's camera to the backbuffer -
- * unless the application already registered such a pass (e.g. a
- * deferred-lighting main pass that carries this view's camera). Several
- * views may share one engine by each binding its own content to its own
- * passes.
- *
- * The engine stays camera- and content-agnostic: it forwards no mouse /
- * scroll / key input, holds no camera and no content scene. The host pushes
- * window input and surface resizes to the view (pushEvent /
- * onSurfaceResized), which forwards them to the manipulator and keeps the
- * camera projection correct.
+ * @note
+ * - Whether a pass presents the surface is the SURFACE's declaration (RenderArea::present), never a guess: a
+ *   view is not suppressed because some pass elsewhere happens to carry its camera.
+ * - setSurface and applySurfaceGeometry are NOT host API - a presentation drives them, and a host calling one by
+ *   hand would make the surface believe in a view nobody declared.
  */
-class V_GRAPHICS_API SceneView : public RefCounted<SceneView> {
+class VN_GRAPHICS_API SceneView {
+    friend class RenderArea; // binds this view to the area it presents, and hands its size back on unbind
+
   public:
-    /** @brief Constructs a view with a default camera and an empty content
-     * scene.
+    /** @brief Constructs a view with a default camera and an empty content scene.
      *
-     * The view is not attached to an engine until setEngine() is called.
+     * The view borrows no engine until setEngine(), and draws nothing until a chain is adopted (setChain).
      */
     SceneView();
 
-    /** @brief Destroys the view, removing its default window pass from the
-     * bound engine (when this view registered one).
-     *
-     * The bound engine must outlive the view.
+    /** @brief Destroys the view: the adopted pipeline is dropped (its destructor unregisters its passes) and the
+     * surface stops naming it. The bound engine must outlive the view.
      */
     ~SceneView();
 
   public:
-    // ---- Engine binding ----
-
-    /** @brief Binds the engine this view renders through (borrowed).
+    /** @brief Gets the view camera.
      *
-     * Re-binding replaces any previous engine. The engine stays content-free;
-     * this view binds its content to the passes it registers.
+     * @details
+     * - The reference shares ownership with the view, so it can be bound explicitly to engine passes
+     *   (a plan states it as `PassDesc::camera`).
      *
-     * @param engine Engine to borrow; must outlive the view. Null detaches.
+     * @return The camera (never null).
      */
-    void setEngine(raw_ptr<RenderEngine> engine);
-
-    /** @brief Gets the bound engine, or nullptr when unset. */
-    raw_ptr<RenderEngine> engine() const;
-
-    /** @brief Registers an order-0 window pass presenting this view's camera
-     * to the backbuffer, drawing this view's content scene.
-     *
-     * The default viewer is the shared Forward preset (RenderPipelineBuilder):
-     * the view assembles it through the same recipe an application would use
-     * for an explicit forward pipeline. The pass is only added when the
-     * engine does not already present this view's camera to the window (see
-     * RenderEngine::hasWindowPass), so an application that built its own main
-     * pass with this view's camera (e.g. a Deferred lighting pass) keeps full
-     * control. Calling this twice is a no-op while the pipeline is
-     * registered. A host convenience layer calls this once after the
-     * application has registered its pipeline.
-     */
-    void ensureWindowPass();
-
-  public:
-    // ---- Camera / content ----
-
-    /** @brief Gets the view camera (non-owning). */
-    raw_ptr<Camera> camera() const;
+    sptr<Camera> camera() const;
 
     /** @brief Gets the content scene drawn by this view.
      *
-     * The returned reference shares ownership with the view, so it can be
-     * bound explicitly to engine passes (addPass(pass, content, order)) that
-     * render this view's content.
+     * @details
+     * - The reference shares ownership with the view, so it can be bound explicitly to engine passes
+     *   (a plan states it as `PassDesc::content`).
      *
      * @return The content scene (never null; an empty scene draws nothing).
      */
-    intrusive_ptr<Scene> scene() const;
+    sptr<Scene> scene() const;
 
-    /** @brief Sets the content scene drawn by this view.
+    /** @brief Sets the content scene drawn by this view (the view keeps a reference).
      *
-     * The view keeps a reference.
+     * @details
+     * - THE VIEW AND ITS CHAIN CHANGE TOGETHER: when an adopted chain draws the previous scene, it is re-bound
+     *   FIRST, and the view commits the new scene only when the chain took it - a refused re-bind leaves the view
+     *   naming the previous scene (see SceneBindOutcome::chain for why), so a retry with the same scene reaches the
+     *   chain instead of being a no-op.
      *
      * @param scene Content scene, or null to clear (draws nothing).
+     * @return What the call did (see SceneBindOutcome); `NotBound` means nothing changed and the call may be
+     *         retried between frames.
      */
-    void setScene(intrusive_ptr<Scene> scene);
+    [[nodiscard]] SceneBindOutcome setScene(sptr<Scene> scene);
+
+    /**
+     * @brief Does the per-frame work of what this view adopted: its chain's overlays (see FrameUpdate).
+     *
+     * @details
+     * - THE PER-FRAME VERB BEFORE THE FRAME: an overlay (the axis gizmo, the FPS readout) updates its own content
+     *   here, and the publication it posts is what the next frame draws. Call it before `publishContent()` and
+     *   before the frame that should show the result.
+     * - `SurfaceWindow::renderFrame` already does this once per frame; a host driving the engine from its own loop
+     *   calls this (or `PassChain::update()` for a chain it drives directly) itself, handing it
+     *   `RenderEngine::frameContext()`. Skipping it means the overlays do not update that frame (BC-08) - nothing
+     *   updates them behind the host's back.
+     *
+     * @param context This frame's context (see FrameContext); forwarded unchanged to every overlay.
+     */
+    void update(const FrameContext& context);
+
+    /**
+     * @brief Publishes the content this view draws: its scene, and the extra scene its chain owns.
+     *
+     * @details
+     * - THE HOST'S PER-FRAME VERB (see Scene::publish): publishing is the content writer's act, and a frame draws the
+     *   publication that stood when it was built - so a host that publishes before driving a frame always draws its
+     *   own content, and an edit landing while a frame is answered never changes that frame's picture.
+     * - It is cheap when nothing moved (`Unchanged`) and posts nothing inside an edit batch, so calling it every frame
+     *   is the ordinary shape. A host that owns OTHER scenes (a custom chain's content, an overlay of its own)
+     *   publishes those itself: this call covers exactly what the view owns.
+     * - A host that anchors frames otherwise - `SurfaceWindow::renderFrame` - already does this once per frame; call
+     *   it yourself only when you drive the engine from your own loop.
+     */
+    void publishContent();
 
   public:
-    // ---- Navigation ----
-
     /** @brief Gets the camera manipulator driving this view's camera.
      *
-     * A default orbit manipulator is created on first access when none was
-     * set with setManipulator(). Creation is lazy so the manipulator snapshots
-     * its home view from the camera's final placement.
+     * @details
+     * - A default orbit manipulator is created on first access when none was set (setManipulator); creation is
+     *   lazy so it snapshots its home view from the camera's final placement.
      *
      * @return The manipulator (never null).
      */
-    raw_ptr<CameraManipulator> manipulator();
+    rptr<CameraManipulator> manipulator();
 
     /** @brief Sets the camera manipulator driving this view's camera.
      *
-     * @param manipulator Manipulator bound to this view's camera; the view
-     *                    keeps a reference.
+     * @param manipulator Manipulator bound to this view's camera; the view keeps a reference.
      */
-    void setManipulator(intrusive_ptr<CameraManipulator> manipulator);
+    void setManipulator(sptr<CameraManipulator> manipulator);
 
-    /** @brief Fits the content scene into the view.
+    /** @brief Tells this view which picture the user is LOOKING AT, so pointer queries aim with that camera.
+     *
+     * @details
+     * - The view is where input becomes a question about content, and the camera may have moved since the frame on
+     *   screen was answered (design graphics-threading.md N17). The host feeds the frame's own value here
+     *   (`RenderEngine::presentedCamera()`), and it reaches the manipulator this view drives - including one set
+     *   later, and including the lazy default.
+     * - An empty snapshot (`present == false`) means "no picture": the manipulator goes back to the live camera, which
+     *   is right for a still picture, for inline mode, and for a view nothing presents.
+     *
+     * @param picture The camera snapshot of the answered frame the user can see, or an empty one to clear it.
+     */
+    void setPresentedCamera(const CameraSnapshot& picture);
+
+    /**
+     * @brief Gets the picture this view's pointer queries aim with (empty when they use the live camera).
+     *
+     * @return The picture this view's pointer queries aim with (empty when they use the live camera).
+     */
+    const CameraSnapshot& presentedCamera() const noexcept;
+
+    /** @brief Fits the content scene into the view, leaving the camera's orientation untouched.
      *
      * @return true when a scene with valid bounds was fitted.
      */
@@ -155,80 +226,321 @@ class V_GRAPHICS_API SceneView : public RefCounted<SceneView> {
     void home();
 
   public:
-    // ---- Window input / surface (forwarded to the manipulator) ----
+    /** @brief Refreshes this view's geometry for a new surface size and device pixel ratio.
+     *
+     * @details
+     * - The size is the whole surface the host renders into: this view's area IS that surface (one area draws one
+     *   picture - see RenderArea), so there is no second rectangle to state.
+     * - What the one size becomes, in order: the camera aspect and the manipulator's resize, the adopted
+     *   pipeline's own resize (its off-screen targets and HUD boxes - a view drawing through a built pipeline
+     *   needs no resize step at all), then every callback registered with addSurfaceResizeHandler().
+     * - A view that PRESENTS a surface forwards this to RenderArea::resize (the size of the thing the picture
+     *   ends up in is the SURFACE's fact - recorded there and fanned out), so this entry is the one for a view
+     *   that presents nothing; a view that presents later is sized at once from what the surface remembers.
+     * - The verb and the default match RenderArea::resize on purpose: the SAME announcement, addressed to
+     *   whichever of the two a host holds, and a call that omits the ratio keeps the one already in force.
+     *
+     * @param width        New surface width in logical pixels (<= 0 is ignored).
+     * @param height       New surface height in logical pixels (<= 0 is ignored).
+     * @param pixel_ratio  Device pixels per logical pixel (devicePixelRatio); <= 0 keeps the current one.
+     */
+    void resize(int width, int height, double pixel_ratio = 0.0);
 
-    /** @brief Pushes a mouse event to the manipulator.
+    /** @brief Registers a creator-managed surface-resize step.
+     *
+     * @details
+     * - The callback receives the new surface size on every surface change and updates whatever its creator owns
+     *   (an off-screen target's size, a pass's viewport - restate the declaration with `viewport` set); this keeps each
+     *   pipeline's resize policy with its creator (deferred chains at native / fractional resolution, fixed
+     *   shadow maps doing nothing, corner-anchored previews re-anchoring) while the engine stays a pure
+     *   scheduler.
+     * - A step runs only while the view is ALIVE, and only from a geometry event (a resize, the adoption of a chain,
+     *   presentation on a sized area). Destroying the view runs none: a view is destroyed inside its creator's own
+     *   teardown, so a step that named that creator would be called against a half-destroyed object.
+     * - The size is in the space the HOST reports (for the Qt host, the logical widget size - see RenderControl),
+     *   but a pass viewport wants DEVICE pixels: scale by the ratio in the callback (see the ratio overload and
+     *   PassChain::resize, which takes the ratio for exactly that reason; AxisGizmo / FpsOverlay lay out
+     *   logically and apply the ratio themselves).
+     *
+     * @param handler Callback taking the new surface width and height the host reported.
+     */
+    void addSurfaceResizeHandler(std::function<void(int width, int height)> handler);
+
+    /** @brief Registers a creator-managed surface-resize step that also wants the device pixel ratio.
+     *
+     * @details
+     * - Same as the two-argument overload plus the ratio: the consumer that needs it lays out in DEVICE pixels
+     *   (`desc.viewport = Viewport{...}`, an off-screen target at native resolution), and multiplying here
+     *   is what keeps a layer-1 host from reaching back into appfw for RenderControl::devicePixelRatio().
+     * - The size is again the AREA's size (one area draws one picture), in the host's logical space.
+     *
+     * @param handler Callback taking the view's width, height and the host's pixel ratio.
+     */
+    void addSurfaceResizeHandler(std::function<void(int width, int height, double pixel_ratio)> handler);
+
+    /** @brief Removes all registered surface-resize steps. */
+    void clearSurfaceResizeHandlers();
+
+    /** @brief The surface width (logical px) this view derives its picture from.
+     *
+     * @details
+     * - The SURFACE's while this view presents one, this view's own announcement otherwise (see resize): the
+     *   size has one owner, and a presenting view asks it rather than holding a second copy that could drift.
+     *
+     * @return Surface width in logical pixels, 0 when nobody has sized anything yet.
+     */
+    int areaWidth() const noexcept;
+
+    /**
+     * @brief The surface height (logical px) this view derives its picture from (see areaWidth).
+     *
+     * @return The surface height (logical px) this view derives its picture from (see areaWidth).
+     */
+    int areaHeight() const noexcept;
+
+    /**
+     * @brief The device pixel ratio this view derives its picture from (see areaWidth).
+     *
+     * @return The device pixel ratio this view derives its picture from (see areaWidth).
+     */
+    double surfacePixelRatio() const noexcept;
+
+  public:
+    /** @brief Pushes a mouse event to this view's input router (the active tool first, then the manipulator).
      *
      * @param event Mouse event to forward.
      */
-    void pushEvent(const vine::window::MouseEvent& event);
+    void pushEvent(const vn::windowing::MouseEvent& event);
 
-    /** @brief Pushes a scroll (wheel) event to the manipulator.
+    /** @brief Pushes a scroll (wheel) event to this view's input router (the active tool first, then the manipulator).
      *
      * @param event Scroll event to forward.
      */
-    void pushEvent(const vine::window::ScrollEvent& event);
+    void pushEvent(const vn::windowing::ScrollEvent& event);
 
-    /** @brief Pushes a keyboard event to the manipulator.
+    /** @brief Pushes a keyboard event to this view's input router (the active tool first, then the manipulator).
      *
      * @param event Key event to forward.
      */
-    void pushEvent(const vine::window::KeyEvent& event);
+    void pushEvent(const vn::windowing::KeyEvent& event);
 
-    /** @brief Refreshes the camera projection aspect for a new surface size.
+    /** @brief Gets the router that turns window input into the active tool's and the manipulator's calls.
      *
-     * Runs this view's surface-layout steps: the manipulator / camera aspect
-     * first, then every layout callback registered with addSurfaceLayout().
-     * The view does not manage off-screen target sizes or pass viewports
-     * itself - the code that created them registers a callback that updates
-     * them with its own policy (see addSurfaceLayout).
+     * @details
+     * - The view keeps the router fed with its manipulator (including the default orbit one it creates lazily) and
+     *   with the tool it activated; a host that routes input itself may drive it directly.
      *
-     * @param width  New surface width in pixels.
-     * @param height New surface height in pixels.
+     * @return The router (borrowed: the view owns it).
      */
-    void onSurfaceResized(int width, int height);
+    InputRouter& inputRouter() noexcept;
 
-    /** @brief Registers a creator-managed surface-layout step.
+    /**
+     * @brief Gets the router that turns window input into the active tool's and the manipulator's calls (const).
      *
-     * The callback receives the new surface size (device pixels) every time
-     * the view's surface changes and updates whatever that code owns - an
-     * off-screen target's size (target->setSize), a pass's viewport
-     * (pass->setViewport(Viewport{...})), etc. This keeps each pipeline's
-     * resize policy with its creator (deferred chains at native / fractional
-     * resolution, fixed shadow maps doing nothing, corner-anchored previews /
-     * gizmos re-anchoring) while the engine stays a pure scheduler.
-     *
-     * @param layout Callback taking the new surface width and height in
-     *               device pixels.
+     * @return The router that turns window input into the active tool's and the manipulator's calls.
      */
-    void addSurfaceLayout(std::function<void(int width, int height)> layout);
+    const InputRouter& inputRouter() const noexcept;
 
-    /** @brief Removes all registered surface-layout steps. */
-    void clearSurfaceLayouts();
+    /** @brief Activates @p tool on this view's router, so a press it claims is its gesture (see Tool).
+     *
+     * @details
+     * - ONE ACTIVATION PATH (`2.4`): the router holds the slot and calls the lifecycle; this view supplies the LIVE
+     *   `ToolContext` the tool reads (its camera, scene, pixel extent and picker), so the tool, the router and the
+     *   view cannot disagree about which picture is being addressed.
+     * - Activating another tool ends the previous one first (`Replaced`, then `onDeactivate`), and activating the tool
+     *   that is already active is a no-op - so an owner may call this on every content rebuild.
+     * - A null @p tool deactivates whatever is active. The tool is BORROWED: it must outlive the activation, and the
+     *   owner deactivates it before either dies (`N2`).
+     *
+     * @param tool Tool to activate (borrowed), or null to deactivate.
+     * @return true when this view now holds the activation; false when @p tool is null (nothing is active afterwards).
+     */
+    bool activateTool(rptr<Tool> tool);
+
+    /** @brief Deactivates the active tool, cancelling its running gesture first (`Deactivated`). */
+    void deactivateTool();
+
+    /**
+     * @brief Gets the tool this view activated, or null (see 2.9: a view that only navigates has none).
+     *
+     * @return The tool this view activated, or null (see 2.9: a view that only navigates has none).
+     */
+    rptr<Tool> tool() const noexcept;
+
+    /** @brief Ends a running gesture for a cause the event vocabulary cannot state (`C12`).
+     *
+     * @details
+     * - The host states focus loss here, because there is no focus event in `vn::windowing`: a surface that lost the
+     *   pointer would otherwise leave the tool waiting for a release that never arrives.
+     * - It ends BOTH kinds of drag: the tool's gesture (with @p reason) and any navigation drag (a synthetic release
+     *   at the last pointer position), because a host that lost the pointer knows neither.
+     *
+     * @param reason Why the gesture ended; `FocusLost` is the host's default.
+     */
+    void cancelGesture(Tool::CancelReason reason = Tool::CancelReason::FocusLost);
 
   public:
-    /** @brief Renders one frame through the bound engine.
+    /** @brief Binds the engine this view renders through (borrowed through a weak handle; null detaches).
      *
-     * @param dt Seconds elapsed since the previous frame.
+     * @details
+     * - BORROWED, AND THE BORROW KNOWS WHEN IT ENDS (see wptr): the engine is the owner's to keep alive,
+     *   so this view never pins it. When the owner drops the engine the weak handle empties, engine() answers an empty
+     *   handle, and every use here sees "no engine" instead of a pointer into freed memory.
+     * - Re-binding replaces any previous engine, and the adopted pipeline is dropped with the old one (its
+     *   passes live in the old engine's frame): adopt a pipeline built on the new engine to keep drawing.
+     * - The engine stays content-free; this view binds its content to the passes it registers.
+     *
+     * @param engine Engine to borrow, or null to detach.
      */
-    void frame(double dt = 0.0);
+    void setEngine(sptr<RenderEngine> engine);
+
+    /** @brief Gets the bound engine, or an empty handle when unset (including when its owner has destroyed it). */
+    sptr<RenderEngine> engine() const;
+
+    /** @brief Gets the chain this view adopted (setChain), or nullptr - which means this view draws
+     * nothing.
+     *
+     * @details
+     * - The handle for inspection and micro-tuning: `presentingPass()` (what presents this view), `picturePass()`
+     *   (the pass a shading mode overrides), `pass(role)` / `overlayContent(role)` (the recipe's roles are
+     *   `BuiltinPipeline::kGizmoRole` / `kStatsRole`; an overlay's pass state IS its visibility), `target(name)`
+     *   (the recipe's targets are `BuiltinPipeline::kGBufferTarget` / `kCompositeTarget`), `setShadingMode()`.
+     * - The view shares ownership of it, so it stays alive while the view draws through it; letting it go is
+     *   what removes its passes from the frame.
+     *
+     * @return The adopted chain (shared with this view), or an empty handle when this view has none.
+     */
+    sptr<PassChain> chain() const;
+
+    /** @brief Adopts @p pipeline as what draws this view (build one with BuiltinPipeline::build).
+     *
+     * @details
+     * - THE one step connecting a view to a drawing: the view brings what a chain cannot know (its camera and
+     *   content are the builder's inputs; the area's size and this view's layout steps are applied here), and
+     *   the chain brings what a view must not own (which passes exist, the shading mode, the overlays).
+     * - Adopting replaces any previous chain; null drops the current one, which takes the view out of the
+     *   frame (the chain unregisters its passes when its last handle goes away). A presenting view keeps
+     *   being one across a change: the area resolves the view's pass afresh, so a REBUILT chain (a recipe
+     *   change) is followed without re-declaring anything.
+     * - The view is drawn where its area is - the whole of it. It is the CALLER's business to have built a
+     *   chain for this view: one built for another camera draws that camera's picture into this view's area
+     *   (the engine reports the shape mismatch when the two disagree).
+     *
+     * @param pipeline Pipeline that draws this view; null drops the current one.
+     */
+    void setChain(sptr<PassChain> pipeline);
+
+    /** @brief Gets whether this view presents a surface (RenderArea::present bound it to one).
+     *
+     * @details
+     * - The question a host with its own surface and view asks: the surface feeds every view that presents it
+     *   (RenderArea::resize), so a presenting view needs nothing else - a view that is not one of its
+     *   presentations is the only one left to feed by hand.
+     *
+     * @return true when this view presents a surface.
+     */
+    bool hasSurface() const noexcept;
 
   private:
-    /** @brief Removes the default window pass this view registered, if any. */
-    void removeWindowPass();
+    /** @brief Binds this view to the surface it presents, or unbinds it (RenderArea::present / dismiss).
+     *
+     * @details
+     * - Not host API: the door is RenderArea::present, and this pointer is what that table uses to find this
+     *   view's window pass again - a host setting it by hand would make the surface believe in a presentation
+     *   nobody declared.
+     * - The pair is bound both ways (the surface names the view, the view names the surface) and both borrowed:
+     *   either one going away unbinds both.
+     *
+     * @param surface Surface this view presents (borrowed), or null when it presents none.
+     */
+    void setSurface(rptr<RenderArea> surface) noexcept;
+
+    /** @brief Records the surface size (and ratio) a view with NO surface derives from.
+     *
+     * @details
+     * - The step resize() takes when this view presents nothing; a presenting view reads the surface's numbers
+     *   instead (see areaWidth - the size has ONE owner and that is the surface, RenderArea::resize).
+     *
+     * @param width        Surface width in logical pixels.
+     * @param height       Surface height in logical pixels.
+     * @param pixel_ratio  Device pixels per logical pixel; <= 0 keeps the current one.
+     */
+    void setOwnSurfaceSize(int width, int height, double pixel_ratio);
+
+    /** @brief Turns {surface size, pixel ratio} into this view's picture, in one place.
+     *
+     * @details
+     * - The step RenderArea::resize fans out to the presenting view (the view is what a size is FOR), and the
+     *   step this view runs on its own when it presents nothing; not host API either way - the announcement
+     *   that leads here is resize() / RenderArea::resize.
+     */
+    void applySurfaceGeometry();
+
+    /** @brief Reports once per episode when the adopted chain draws none of this view's content.
+     *
+     * @details
+     * - "The view has content but the surface stays empty" is a WIRING mistake nothing downstream can see: every
+     *   pass of the chain is individually valid, and the engine compiles what it was handed (see
+     *   PassChain::draws). A chain may draw several scenes on purpose, so this only speaks when NONE of its
+     *   passes draws this view's scene.
+     * - Run whenever the pair can change (setChain / setScene); the answer being right re-arms the report, so a
+     *   later break is a new episode.
+     */
+    void checkChainContent();
 
     // The bound engine is borrowed (the host owns it and keeps it alive).
-    raw_ptr<RenderEngine> engine_ = nullptr;
+    wptr<RenderEngine> engine_;
 
-    intrusive_ptr<Camera>  camera_;
-    intrusive_ptr<Scene>   scene_;
-    intrusive_ptr<CameraManipulator> manipulator_;
+    // The surface this view presents, while one says so (RenderArea::present). Borrowed, and unbound from
+    // either side: the surface must not be reached once it is gone, and it must stop naming this view when the
+    // view goes (see ~SceneView and ~RenderArea).
+    rptr<RenderArea> surface_ = nullptr;
 
-    // The default (Forward) window pipeline this view registered, if any.
-    intrusive_ptr<Pipeline> default_pipeline_;
+    // The size this view lays its picture out with while it presents NO surface (the host's announcement). A view
+    // that presents one reads the SURFACE's numbers instead (see areaWidth / RenderArea::resize): the size of
+    // the thing the picture ends up in has one owner, and it is not the view. The steps registered against it live
+    // there too (see ResizeParticipant).
+    ResizeParticipant resize_;
 
-    // Creator-managed surface-layout steps run on every surface resize.
-    std::vector<std::function<void(int width, int height)>> surface_layouts_;
+    /**
+     * @brief Pushes `presented_camera_` into the manipulator this view drives, if it has one (never creates one).
+     */
+    void applyPresentedCamera();
+
+    /// The camera of the last answered frame the user can see (see setPresentedCamera): what pointer queries aim with
+    /// when it is not the live camera. Empty when it is.
+    CameraSnapshot presented_camera_{};
+    // Window input routed to the manipulator and the active tool (see InputRouter). Kept fed with manipulator_
+    // wherever that changes.
+    InputRouter input_router_;
+
+    /**
+     * @brief The live ToolContext this view hands an activated tool (its four queries, answered from this view).
+     *
+     * @details
+     * - Defined in the .cpp so no public header learns how a view answers a tool; created on the first activation and
+     *   owned by this view, which is what makes it live for the whole activation (`N7`).
+     */
+    class ToolAdapter;
+    /// The adapter an activated tool reads (see activateTool); null until a tool is activated.
+    std::unique_ptr<ToolAdapter> tool_adapter_;
+
+    sptr<Camera>            camera_;
+    sptr<Scene>             scene_;
+    sptr<CameraManipulator> manipulator_;
+
+    // The chain this view adopted, if any (setChain): what draws this view's camera and content into the
+    // area. The handles in it are the chain's own - this one only keeps it alive, and dropping it is what
+    // takes the passes out of the frame.
+    sptr<PassChain> pipeline_;
+
+    // "The adopted chain draws none of this view's content" is one condition, not a per-call event (see
+    // checkChainContent).
+    ReportOnce content_mismatch_;
+
+    // "The presenting pass could not be rebound to this view's scene because a frame kept the interval" is one
+    // condition too: reported once per episode, after the remedy (a bounded wait) has been tried (see setScene).
+    ReportOnce content_bind_;
 };
 
-V_GRAPHICS_NS_END
+VN_GRAPHICS_NS_END

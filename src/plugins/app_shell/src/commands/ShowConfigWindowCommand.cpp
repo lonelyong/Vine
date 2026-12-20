@@ -1,25 +1,27 @@
-#include "ShowConfigWindowCommand.hpp"
+﻿#include "ShowConfigWindowCommand.hpp"
 
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/ConfigWindow.hpp>
 
 #include <vine/appfw/Application.hpp>
 
-V_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-V_OBJECT_META_IMPL(ShowConfigWindowCommand, Command)
+VN_OBJECT_META_IMPL(ShowConfigWindowCommand, vn::appfw::Command)
 
-vine::async::Task<CommandResult> ShowConfigWindowCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> ShowConfigWindowCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     if (!app) {
-        co_return CommandResult(CommandStatus::Failed, String(u8"应用未就绪"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "The application is not ready"));
     }
-    auto* win = new gui::ConfigWindow(app->configRegistry(), app->configManager());
-    win->setWindowTitle(u8"设置");
+    auto* win = new vn::appfw::gui::ConfigWindow(app->configRegistry(), app->configManager());
+    win->setWindowTitle(vn::appfw::translate("app_shell", "Settings"));
     win->resize(480, 360);
     win->exec();
     delete win;
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-V_APPFW_NS_END
+} // namespace vn::app_shell

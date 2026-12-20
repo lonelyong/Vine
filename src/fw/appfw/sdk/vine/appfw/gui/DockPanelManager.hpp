@@ -1,15 +1,16 @@
-﻿#pragma once
+#pragma once
 
-#include <vine/raw_ptr.hpp>
-#include <vine/String.hpp>
 #include <vine/appfw/appfw_global.hpp>
 
 #include <memory>
 #include <vector>
 
+#include <vine/String.hpp>
+#include <vine/Ptr.hpp>
+
 #include "Gui.hpp"
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
 class DockPanel;
 class MainWindow;
@@ -18,47 +19,122 @@ class UIElement;
 /**
  * @brief Manages the lifecycle and organization of DockPanel instances.
  *
- * Owns an internal DockingPaneManager and provides factory methods to create
- * dock panels, tracks all managed panels, and supports lookup by id or title.
+ * Owns an internal DockingPaneManager and provides a factory to create dock panels; every panel it accepts is
+ * managed (and owned) until removePanel(), or until the window dies.
  */
-class V_APPFW_API DockPanelManager final {
+class VN_APPFW_API DockPanelManager final {
 
   public:
     DockPanelManager();
     ~DockPanelManager();
 
-    /** Set the target window and initialize the docking manager.
-     *  Must be called once before any docking operation. */
-    void setWindow(UIElement* wnd);
+    /**
+     * @brief Sets the window the panes dock into; every add and remove needs it.
+     *
+     * @details
+     * - `MainWindow` calls it once in its constructor. Without it, `addPanel()` refuses: a pane created on a
+     *   manager with no window would never be shown.
+     * - A window element whose `impl()` is not a `QWidget` is refused with a warning.
+     *
+     * @param wnd Window element; nullptr or a non-widget is refused.
+     */
+    void setWindow(MainWindow* wnd);
+
+    /**
+     * @brief Returns the window the panes dock into.
+     *
+     * @details
+     * - Set once by MainWindow's constructor through setWindow(); the document host asks for it to adopt the window
+     *   (`MainWindow::centralDocumentHost()`), instead of casting the central slot of the docking layout.
+     *
+     * @return The window, borrowed; nullptr while setWindow() has not succeeded.
+     */
+    rptr<MainWindow> window() const;
 
     /** Set the central working-area widget (replaces the default placeholder) */
     void setCentralWidget(UIElement* widget);
 
+    /** Get the element currently installed as the central widget, or nullptr when none was set. */
+    rptr<UIElement> centralWidget() const;
+
     /** Get the root widget to embed in a window's central area */
-    raw_ptr<UIElement> root() const;
+    rptr<UIElement> root() const;
 
-    /** Create and dock a DockPanel with title and content at the given area. */
-    DockPanel* createDockPanel(const String& title, DockAreas area);
+    /**
+     * @brief Creates and docks a panel: the one factory.
+     *
+     * @details
+     * - The id is claimed here: a duplicate among the managed panels, or a malformed area, is refused and the new
+     *   wrapper is deleted before returning nullptr. An empty id receives a generated one, so every managed panel has
+     *   an identity even when its caller does not address it later.
+     * - Ownership: the manager owns the returned panel until `removePanel()`; the caller never deletes it.
+     *
+     * @param id      Panel identity, unique among the managed panels; empty asks for a generated one.
+     * @param title   Pane title.
+     * @param content Content element, or nullptr for an empty panel.
+     * @param area    Exactly one side; `None` and a multi-side value are refused.
+     * @return The managed panel, or nullptr when the id, the area or the window precondition is refused.
+     */
+    DockPanel* createPanel(const String& id, const String& title, UIElement* content, DockAreas area);
 
-    /** Create and dock a DockPanel with title, content widget, and area. */
-    DockPanel* createDockPanel(const String& title, UIElement* content, DockAreas area);
+    /**
+     * @brief Registers a panel the caller built, and docks it.
+     *
+     * @details
+     * - Ownership moves to the manager on success: it deletes the wrapper on `removePanel()` and keeps it for the
+     *   window's lifetime otherwise. A caller must not delete it afterwards.
+     * - Refused (false, the panel stays the caller's) when no window was set, the area is not exactly one side, or
+     *   another managed panel already carries that id.
+     * - An empty id receives a generated one here, so every managed panel has an identity from this call on.
+     *
+     * @param panel Panel to register; nullptr is refused.
+     * @param area  Exactly one side.
+     * @return true when this call took the panel into the managed set.
+     */
+    bool addPanel(DockPanel* panel, DockAreas area);
 
-    /** Add and dock a DockPanel at the given area (area is always required). */
-    void addDockPanel(DockPanel* panel, DockAreas area);
+    /**
+     * @brief Removes a dock panel and deletes its wrapper.
+     *
+     * @details
+     * - THIS IS THE ONE PATH THAT DESTROYS A PANEL: closing one hides it (`DockPanel::collapse()`), removing one
+     *   destroys it.
+     * - `DockPanel::onClosing()` is asked first, once, whatever the panel's state; a veto leaves the panel and its pane
+     *   exactly as they were. The manager asks rather than relying on the library's close, which asks that hook only for
+     *   a tab member.
+     * - Otherwise the pane is closed, the library takes over the container (and the content inside it), the wrapper is
+     *   deleted, and every pointer returned earlier by panels()/findById()/findByTitle() is invalid.
+     *
+     * @param panel Panel to remove; nullptr is ignored.
+     */
+    void removePanel(DockPanel* panel);
 
-    /** Remove and delete a DockPanel from the managed list */
-    void removeDockPanel(DockPanel* panel);
-
-    /** Find a DockPanel by its unique id */
+    /** Find a DockPanel by its unique id; nullptr when no managed panel carries it. */
     DockPanel* findById(const String& id) const;
 
-    /** Find a DockPanel by its display title */
+    /**
+     * @brief Finds the first managed panel whose title equals the text.
+     *
+     * @note The title is display text, not an identity: it is localized and two panels may share it. Prefer
+     *       `findById()` to address a panel.
+     *
+     * @param title Text to match.
+     * @return The first match, or nullptr.
+     */
     DockPanel* findByTitle(const String& title) const;
 
-    /** Get the number of managed dock panels */
+    /** Number of managed panels, including a collapsed or closed one; not a visibility count. */
     int count() const;
 
-    /** Get all managed dock panels */
+    /**
+     * @brief Managed panels in creation order; a collapsed or closed pane stays registered. Borrowed pointers.
+     *
+     * @note The set is derived, not kept: it is the docking library's live panes associated with their wrappers. A pane
+     *       destroyed with its window takes its entry with it - the wrapper destroys itself in that same moment - so
+     *       that path has no unregister call to make. removePanel() is the path for a pane that stays alive: it
+     *       clears the association before deleting the wrapper. Deleting a managed wrapper directly is not an
+     *       alternative - the wrapper owns its container, so its destructor takes the pane with it.
+     */
     std::vector<DockPanel*> panels() const;
 
   private:
@@ -66,4 +142,4 @@ class V_APPFW_API DockPanelManager final {
     std::unique_ptr<Impl> d;
 };
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

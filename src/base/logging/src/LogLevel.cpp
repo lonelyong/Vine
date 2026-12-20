@@ -1,19 +1,19 @@
-#include <vine/logging/LogLevel.hpp>
+﻿#include <vine/logging/LogLevel.hpp>
 
 #include <cstddef>
 
-V_LOGGING_NS_BEGIN
+VN_LOGGING_NS_BEGIN
 
 std::string_view levelName(LogLevel level) noexcept
 {
     switch (level) {
-    case LogLevel::Trace:    return "trace";
-    case LogLevel::Debug:    return "debug";
-    case LogLevel::Info:     return "info";
-    case LogLevel::Warn:     return "warn";
-    case LogLevel::Error:    return "error";
+    case LogLevel::Trace: return "trace";
+    case LogLevel::Debug: return "debug";
+    case LogLevel::Info: return "info";
+    case LogLevel::Warn: return "warn";
+    case LogLevel::Error: return "error";
     case LogLevel::Critical: return "critical";
-    case LogLevel::Off:      return "off";
+    case LogLevel::Off: return "off";
     }
     return "info";
 }
@@ -56,4 +56,4 @@ LogLevel parseLevel(std::string_view name) noexcept
     return LogLevel::Info;
 }
 
-V_LOGGING_NS_END
+VN_LOGGING_NS_END

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <vine/robotics/robot_core_global.hpp>
 
@@ -11,7 +11,7 @@
 
 #include <vine/SmallVector.hpp>
 
-V_ROBOTICS_KINEMATICS_NS_BEGIN
+VN_ROBOTICS_KINEMATICS_NS_BEGIN
 
 /**
  * @brief Joint-space configuration vector.
@@ -20,9 +20,9 @@ V_ROBOTICS_KINEMATICS_NS_BEGIN
  * vector arithmetic used by kinematics solvers: dot product, element-wise
  * operations, concatenation, sub-vectors, norms and scalar scaling.
  */
-class V_ROBOTICS_CORE_API Q : public vine::SmallVector<double, 8> {
+class VN_ROBOTICS_CORE_API Q : public vn::SmallVector<double, 8> {
   public:
-    using MyBase = vine::SmallVector<double, 8>;
+    using MyBase = vn::SmallVector<double, 8>;
 
   public:
     /** @brief Constructs an empty joint vector. */
@@ -111,10 +111,13 @@ class V_ROBOTICS_CORE_API Q : public vine::SmallVector<double, 8> {
     /**
      * @brief Concatenates another joint vector after this one.
      *
+     * Growing past the inline capacity allocates, so this is not noexcept: an exhausted allocator reports
+     * std::bad_alloc to the caller instead of terminating the process.
+     *
      * @param right The vector to append.
      * @return The concatenated vector; its length is the sum of both.
      */
-    Q concat(const Q& right) const noexcept
+    Q concat(const Q& right) const
     {
         Q result(*this);
         result.append(right);
@@ -124,10 +127,12 @@ class V_ROBOTICS_CORE_API Q : public vine::SmallVector<double, 8> {
     /**
      * @brief Appends a single joint value.
      *
+     * Growing past the inline capacity allocates; see concat().
+     *
      * @param value The value to append.
      * @return *this, for chaining.
      */
-    Q& append(double value) noexcept
+    Q& append(double value)
     {
         push_back(value);
         return *this;
@@ -136,10 +141,12 @@ class V_ROBOTICS_CORE_API Q : public vine::SmallVector<double, 8> {
     /**
      * @brief Appends all values of another joint vector.
      *
+     * Reserve() grows the storage, so this is not noexcept; see concat().
+     *
      * @param other The vector to append.
      * @return *this, for chaining.
      */
-    Q& append(const Q& other) noexcept
+    Q& append(const Q& other)
     {
         reserve(size() + other.size());
         for (double value : other) {
@@ -319,10 +326,12 @@ class V_ROBOTICS_CORE_API Q : public vine::SmallVector<double, 8> {
     /**
      * @brief Multiplies every value by a scalar.
      *
+     * Constructing the result allocates when the vector exceeds the inline capacity, so this is not noexcept.
+     *
      * @param scale The scale factor.
      * @return The scaled vector.
      */
-    Q operator*(double scale) const noexcept
+    Q operator*(double scale) const
     {
         Q result(size());
         for (std::size_t i = 0; i < size(); ++i) {
@@ -348,10 +357,12 @@ class V_ROBOTICS_CORE_API Q : public vine::SmallVector<double, 8> {
     /**
      * @brief Divides every value by a scalar.
      *
+     * Constructing the result allocates when the vector exceeds the inline capacity, so this is not noexcept.
+     *
      * @param scale The divisor.
      * @return The scaled vector.
      */
-    Q operator/(double scale) const noexcept
+    Q operator/(double scale) const
     {
         Q result(size());
         for (std::size_t i = 0; i < size(); ++i) {
@@ -391,4 +402,4 @@ class V_ROBOTICS_CORE_API Q : public vine::SmallVector<double, 8> {
     }
 };
 
-V_ROBOTICS_KINEMATICS_NS_END
+VN_ROBOTICS_KINEMATICS_NS_END

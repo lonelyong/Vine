@@ -8,11 +8,10 @@
 #include <string>
 #include <vector>
 
-#include <vine/intrusive_ptr.hpp>
-#include <vine/raw_ptr.hpp>
-#include <vine/math/Isometry3.hpp>
-#include <vine/robotics/io/robot_io_global.hpp>
 #include <vine/String.hpp>
+#include <vine/math/Isometry3.hpp>
+#include <vine/Ptr.hpp>
+#include <vine/robotics/io/robot_io_global.hpp>
 #include <vine/robotics/workcell/Collision.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <vine/robotics/workcell/Joint.hpp>
@@ -21,16 +20,20 @@
 
 namespace tinyxml2
 {
+
 class XMLDocument;
 class XMLElement;
+
 } // namespace tinyxml2
 
-namespace vine::io
+namespace vn::io
 {
-class IMemoryVfs;
-} // namespace vine::io
 
-V_ROBOTICS_IO_NS_BEGIN
+class Vfs;
+
+} // namespace vn::io
+
+VN_ROBOTICS_IO_NS_BEGIN
 
 /**
  * @brief Shared parse/export helpers for the XML device and workcell formats.
@@ -43,14 +46,12 @@ V_ROBOTICS_IO_NS_BEGIN
  * The base class is stateless: every per-operation value lives in the
  * parse/export context, so IO instances are reentrant and safe to reuse.
  */
-class V_ROBOTICS_IO_API XmlIOBase
-{
+class VN_ROBOTICS_IO_API XmlIOBase {
   protected:
     /**
      * @brief Export options.
      */
-    struct ExportOptions
-    {
+    struct ExportOptions {
         /// Length-unit scale applied to exported lengths.
         double len_unit_scaling = 1.0;
     };
@@ -58,21 +59,24 @@ class V_ROBOTICS_IO_API XmlIOBase
     /**
      * @brief Export context carried through an export pass.
      */
-    struct ExportContext
-    {
+    struct ExportContext {
         ExportOptions& options;
+        /// Unit the exported numbers are written in; the metadata states it.
+        workcell::LengthUnit length_unit{ workcell::LengthUnit::Millimeter };
         /// Workcell being exported (read-only frame lookups); null otherwise.
         const workcell::Workcell* cell{ nullptr };
         /// Active VFS for package resources (mesh bins); null for bare XML export.
-        vine::io::IMemoryVfs* vfs{ nullptr };
+        vn::io::Vfs* vfs{ nullptr };
         /// Directory of the exported document inside the VFS ("" = root).
-        String vfs_dir;
-        /// Collected non-fatal warnings.
+        std::filesystem::path vfs_dir;
+        /// Collected non-fatal warnings; the public operation flushes them to the framework log before returning.
         std::string msgs;
         /// Sequence number used to generate unique geoms bin names.
         std::size_t geom_seq{ 0 };
         /// Shape -> geoms prefix, so a shared mesh is stored only once.
-        std::map<const vine::geometry::Shape*, String> mesh_paths;
+        std::map<const vn::models::Shape*, String> mesh_paths;
+        /// Definition bytes -> package path, so a definition several objects instantiate is written once.
+        std::map<std::string, String> device_packages;
 
         explicit ExportContext(ExportOptions& opts)
           : options(opts)
@@ -82,8 +86,7 @@ class V_ROBOTICS_IO_API XmlIOBase
     /**
      * @brief Parse options.
      */
-    struct ParseOptions
-    {
+    struct ParseOptions {
         /// Length-unit scale applied to parsed lengths.
         double len_unit_scaling = 1.0;
     };
@@ -91,19 +94,18 @@ class V_ROBOTICS_IO_API XmlIOBase
     /**
      * @brief Parse context carried through a parse pass.
      */
-    struct ParseContext
-    {
+    struct ParseContext {
         ParseOptions& options;
         /// Workcell being filled; null outside a workcell parse.
         workcell::Workcell* cell{ nullptr };
         /// Active VFS for package resources (mesh bins); null for bare XML parse.
-        vine::io::IMemoryVfs* vfs{ nullptr };
+        vn::io::Vfs* vfs{ nullptr };
         /// Directory of the parsed document inside the VFS ("" = root).
-        String vfs_dir;
-        /// Collected non-fatal warnings.
+        std::filesystem::path vfs_dir;
+        /// Collected non-fatal warnings; the public operation flushes them to the framework log before returning.
         std::string msgs;
         /// Device material library by name, for resolving visual references.
-        std::map<String, vine::intrusive_ptr<vine::geometry::Material>> materials_by_name;
+        std::map<String, vn::sptr<vn::models::Material>> materials_by_name;
 
         explicit ParseContext(ParseOptions& opts)
           : options(opts)
@@ -165,7 +167,7 @@ class V_ROBOTICS_IO_API XmlIOBase
      * @param xe The material element.
      * @return The material, or null when unset.
      */
-    vine::intrusive_ptr<vine::geometry::Material> parseMaterial(ParseContext& ctx, const tinyxml2::XMLElement* xe);
+    vn::sptr<vn::models::Material> parseMaterial(ParseContext& ctx, const tinyxml2::XMLElement* xe);
 
     /**
      * @brief Parses a <geometry> element.
@@ -174,16 +176,16 @@ class V_ROBOTICS_IO_API XmlIOBase
      * @param xe The geometry element.
      * @return The shape, or null when empty or unsupported.
      */
-    vine::intrusive_ptr<vine::geometry::Shape> parseGeometry(ParseContext& ctx, const tinyxml2::XMLElement* xe);
+    vn::sptr<vn::models::Shape> parseGeometry(ParseContext& ctx, const tinyxml2::XMLElement* xe);
 
     /**
      * @brief Writes a <geometry> element.
      *
      * @param ctx Export context.
-     * @param shape The shape.
+     * @param shape The shape (shared handle).
      * @param xe The element to append the geometry to.
      */
-    void exportGeometry(ExportContext& ctx, const vine::geometry::Shape& shape, tinyxml2::XMLElement* xe);
+    void exportGeometry(ExportContext& ctx, const vn::sptr<vn::models::Shape>& shape, tinyxml2::XMLElement* xe);
 
     // ---- visual / collision ----
     /**
@@ -251,9 +253,7 @@ class V_ROBOTICS_IO_API XmlIOBase
      * @param link_by_name Name to link lookup.
      * @return The joint, or null when the element is invalid.
      */
-    std::unique_ptr<workcell::Joint> parseJoint(ParseContext& ctx,
-                                                tinyxml2::XMLElement*      xe,
-                                                const std::map<String, raw_ptr<workcell::Link>>& link_by_name);
+    std::unique_ptr<workcell::Joint> parseJoint(ParseContext& ctx, tinyxml2::XMLElement* xe, const std::map<String, rptr<workcell::Link>>& link_by_name);
 
     /**
      * @brief Writes a joint as a <joint> element.
@@ -284,4 +284,4 @@ class V_ROBOTICS_IO_API XmlIOBase
     void exportDeviceMetadata(ExportContext& ctx, const workcell::DeviceMetadata& metadata, tinyxml2::XMLElement* xe);
 };
 
-V_ROBOTICS_IO_NS_END
+VN_ROBOTICS_IO_NS_END

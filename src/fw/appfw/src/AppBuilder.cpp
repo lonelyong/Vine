@@ -1,26 +1,18 @@
-#include <vine/appfw/AppBuilder.hpp>
-
-#include <QCoreApplication>
+﻿#include <vine/appfw/AppBuilder.hpp>
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/PluginManager.hpp>
 
-V_APPFW_NS_BEGIN
+VN_APPFW_NS_BEGIN
 
 std::unique_ptr<Application> createApplication(const AppConfig& config, int argc, char** argv)
 {
-    if (!config.plugin_dir.empty()) {
-        PluginManager::setPluginDirectory(config.plugin_dir);
+    if (!config.built_in_plugin_dir.empty()) {
+        PluginManager::setBuiltInPluginDirectory(config.built_in_plugin_dir);
     }
 
-    auto app = std::make_unique<Application>(argc, argv);
-    app->init();
-
-    if (!config.name.empty()) {
-        QCoreApplication::setApplicationName(QString::fromStdString(config.name));
-    }
-
-    return app;
+    // The constructor does the rest: the identity, the Qt application object, the user IO and the configuration file.
+    return std::make_unique<Application>(config, argc, argv);
 }
 
-V_APPFW_NS_END
+VN_APPFW_NS_END

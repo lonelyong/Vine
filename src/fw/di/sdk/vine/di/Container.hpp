@@ -1,33 +1,35 @@
-﻿#pragma once
+#pragma once
 #include "di_global.hpp"
 
 #include <memory>
 
-#include <vine/raw_ptr.hpp>
 #include <vine/di/ServiceBase.hpp>
+#include <vine/Ptr.hpp>
 
-V_DI_NS_BEGIN
+VN_DI_NS_BEGIN
 
 class Registration;
-
-V_DECLARE_PIMPL(Container)
 
 /**
  * @brief Dependency injection container.
  *
- * Holds service registrations keyed by their runtime Type and resolves them
- * on demand. Instances come from a pre-set instance, an instance factory, or
- * a chained impl-type registration. A singleton is cached after its first
- * creation; a transient instance is re-created on every resolve call.
+ * @details
+ * - Holds one Registration per service type and resolves a service on demand.
+ * - A registration is served through one provider, tried in this order: a pre-set instance; an instance factory,
+ *   which receives the resolution target (the impl type when set, otherwise the service type); a chained resolution
+ *   of the impl type's own registration. A provider that answers nothing (a factory returning an empty handle, or an
+ *   impl chain that reaches no registration) gives an empty handle.
+ * - The resolved instance must be kind of the resolution target: a factory that returns anything else and a
+ *   dependency cycle throw vn::Exception instead of returning an empty handle.
+ * - A singleton is cached after its first creation; a transient instance is re-created on every resolve call.
+ * - The container is Qt-free and depends only on the core runtime type system (Type / ServiceBase / sptr). resolve()
+ *   returns a shared handle: the container keeps pre-set and singleton instances alive through its registrations and
+ *   cache, and a transient instance is returned as the caller's own handle.
  *
- * The container is Qt-free and depends only on the core runtime type system
- * (Type / ServiceBase / intrusive_ptr). resolve() returns a non-owning raw
- * pointer: the container keeps ownership of pre-set and singleton instances,
- * while a transient instance must be adopted by the caller through
- * intrusive_ptr.
+ * @note Not synchronized: register during startup, resolve on the thread that owns the container, and share
+ *       resolved handles otherwise. resolve() mutates the singleton cache and the cycle guard, so it is not const.
  */
-class V_DI_API Container : public ServiceBase {
-    V_OBJECT_META_DECL
+class VN_DI_API Container {
 
   public:
     /**
@@ -40,43 +42,69 @@ class V_DI_API Container : public ServiceBase {
      */
     ~Container();
 
+    /**
+     * @brief A container is one set of registrations and one cache: a copy would duplicate that state and a move
+     *        is not offered, so both are deleted.
+     */
+    Container(const Container&)            = delete;
+    Container& operator=(const Container&) = delete;
+    Container(Container&&)                 = delete;
+    Container& operator=(Container&&)      = delete;
+
   public:
     /**
      * @brief Registers a service descriptor.
      *
-     * @param reg Registration to add; it must provide an instance, a factory or an impl type.
-     * @throws vine::Exception with INVALID_ARGUMENTS when the registration cannot create a service.
-     * @throws vine::Exception with ITEM_ALREADY_EXISTS when the service type is already registered.
+     * @param reg Registration to add; hasProvider() must be true.
+     * @throws vn::Exception with INVALID_ARGUMENTS when the registration has no provider.
+     * @throws vn::Exception with ITEM_ALREADY_EXISTS when the service type is already registered.
      */
     void add(const Registration& reg);
 
     /**
      * @brief Resolves the service registered for the given type.
      *
-     * @param type Runtime type of the requested service.
-     * @return The resolved service instance, or nullptr when the type is not
-     *         registered or cannot be created.
+     * @details
+     * - A pre-set instance or a cached singleton is returned as is; otherwise the instance is created through the
+     *   factory or by chaining to the impl type's registration.
+     * - The result is checked once, at this exit, against the resolution target (the impl type when set, otherwise
+     *   @p type), so a factory must return an instance kind of the target type and a chained resolution needs no
+     *   check of its own.
+     *
+     * @param type Service type; must be non-null.
+     * @return The resolved service instance, or an empty handle when @p type is not registered or its provider
+     *         answers nothing.
+     * @throws vn::Exception with ARGUMENT_NULL when @p type is null.
+     * @throws vn::Exception with INVALID_OPERATION when a dependency cycle is detected or the resolved instance is
+     *         not kind of the resolution target.
      */
-    raw_ptr<ServiceBase> resolve(TypeId type) const;
+    sptr<ServiceBase> resolve(TypeId type);
 
     /**
      * @brief Resolves the service registered for T.
      *
-     * @tparam T Service type; must derive from Object.
-     * @return The resolved service instance cast to T*, or nullptr.
+     * @details
+     * - The lookup is keyed by T::desc(); the kind test already done by resolve(TypeId) covers T, so no second
+     *   type test is made here.
+     *
+     * @tparam T Service type; must derive from ServiceBase and carry its own runtime type metadata.
+     * @return The resolved service instance cast to T, or an empty handle.
+     * @throws vn::Exception with INVALID_OPERATION when resolve(TypeId) reports a dependency cycle or an instance
+     *         not kind of T.
      */
-    template <ObjectBased T>
-    raw_ptr<T> resolve() const;
+    template <ServiceBased T>
+    sptr<T> resolve();
 
   private:
     struct Impl;
     std::unique_ptr<Impl> d;
 };
 
-template <ObjectBased T>
-raw_ptr<T> Container::resolve() const
+template <ServiceBased T>
+sptr<T> Container::resolve()
 {
-    return resolve(T::desc());
+    // resolve(TypeId) checked the instance is kind of T::desc(); a static cast shares the handle with no second test.
+    return vn::static_pointer_cast<T>(resolve(T::desc()));
 }
 
-V_DI_NS_END
+VN_DI_NS_END

@@ -1,12 +1,122 @@
-#include <vine/graphics/Node.hpp>
+﻿#include <vine/graphics/Node.hpp>
 
-V_GRAPHICS_NS_BEGIN
+#include <algorithm>
+#include <typeinfo>
 
-V_OBJECT_META_IMPL(Node, vine::Object);
+#include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/Group.hpp>
 
-Node::Node() = default;
+#include "LayerEpoch.hpp"
 
-Node::~Node() = default;
+VN_GRAPHICS_NS_BEGIN
+
+VN_OBJECT_META_IMPL(Node, vn::Object);
+
+void Node::invalidateBounds() noexcept
+{
+    // A moved subtree changes BOTH what the cached boxes answer and what a collected command would say. This node's
+    // box and every ancestor's union may now be stale, and the content announcement must reach the root as well, so
+    // ONE walk up the chain does both. Only UP: a subtree box lives in the node's own frame (see subtreeBounds), so
+    // nothing below this node depended on what changed here.
+    for (Node* node = this; node != nullptr; node = node->parent_) {
+        ++node->content_epoch_;
+        ++node->bounds_stamp_;
+    }
+}
+
+void Node::announceContentChange() noexcept
+{
+    // Scoped to the ROOT SUBTREE, not the process: every ancestor carries a count of the edits below it, so a Scene
+    // reading its root's value learns about its own content only. A node still cannot reach its Scene (there is no
+    // back-pointer, deliberately); the root is the value both ends can see.
+    for (Node* node = this; node != nullptr; node = node->parent_) {
+        ++node->content_epoch_;
+    }
+}
+
+std::uint64_t Node::contentEpoch() const noexcept
+{
+    return content_epoch_;
+}
+
+std::optional<Aabbd> Node::subtreeBounds() const
+{
+    // The leaf types (Geometry) override this with their own frame's box. What is left here
+    // is the container's union and the plain node's empty answer; any other class is unknown and the walk
+    // falls back to its world-space boundingBox().
+    if (const auto* group = obj_cast<Group>(this)) {
+        if (cached_known_ && cached_stamp_ == bounds_stamp_) {
+            return cached_bounds_;
+        }
+        ++cache_stats_.bounds_recomputes;
+        Aabbd subtree = Aabbd::empty();
+        for (const auto& child : group->children()) {
+            const std::optional<Aabbd> child_box = child->subtreeBounds();
+            if (!child_box.has_value()) {
+                // Some node below answers only in world space (a custom leaf): this frame's box is UNKNOWN.
+                // The cache stays invalid (no stamp is stored) so every collect takes the from-scratch path -
+                // correct, and the documented price of a node the engine cannot see inside.
+                cached_known_ = false;
+                return std::nullopt;
+            }
+            subtree.expandBy(child_box->transformed(child->localTransformMatrix()));
+        }
+        cached_bounds_ = subtree;
+        cached_stamp_  = bounds_stamp_;
+        cached_known_  = true;
+        return cached_bounds_;
+    }
+    // An exact plain Node has no content and no children: it answers empty. Any OTHER class answers
+    // through its own boundingBox() only, which lives in world space and cannot be expressed in this
+    // frame - unknown, so the walk falls back (and stays sound for any subclass).
+    if (typeid(*this) == typeid(Node)) {
+        return Aabbd::empty();
+    }
+    return std::nullopt;
+}
+
+std::uint32_t Node::subtreeLayerUnion(std::uint32_t inherited_layers) const
+{
+    const std::uint64_t epoch = detail::layerEpoch();
+    if (cached_layer_known_ && cached_layer_epoch_ == epoch && cached_inherited_layers_ == inherited_layers) {
+        return cached_subtree_layers_;
+    }
+
+    ++cache_stats_.layer_union_recomputes;
+    const std::uint32_t layers       = layers_.value_or(inherited_layers);
+    std::uint32_t       union_layers = layers;
+    if (const auto* group = obj_cast<Group>(this)) {
+        for (const auto& child : group->children()) {
+            union_layers |= child->subtreeLayerUnion(layers);
+        }
+    }
+    cached_subtree_layers_   = union_layers;
+    cached_inherited_layers_ = inherited_layers;
+    cached_layer_epoch_      = epoch;
+    cached_layer_known_      = true;
+    return union_layers;
+}
+
+NodeCacheStats Node::cacheStats() const noexcept
+{
+    return cache_stats_;
+}
+
+Node::Node()
+  : id_(ContentRegistry::instance().allocate<NodeTag>())
+{}
+
+Node::~Node()
+{
+    // The id leaves with the object: a row, a mirror or a backend table that still names it afterwards reads
+    // "gone" instead of resolving to whatever the slot holds next (see ContentId.hpp).
+    ContentRegistry::instance().release(id_.handle());
+}
+
+NodeId Node::id() const noexcept
+{
+    return id_;
+}
 
 String Node::name() const
 {
@@ -25,7 +135,50 @@ bool Node::isVisible() const
 
 void Node::setVisible(bool visible)
 {
+    announceContentChange();
     visible_ = visible;
+}
+
+std::optional<std::uint32_t> Node::layers() const
+{
+    return layers_;
+}
+
+void Node::setLayers(std::uint32_t layers)
+{
+    if (layers_.has_value() && *layers_ == layers) {
+        return; // same declaration: resolved layers below are unchanged
+    }
+    announceContentChange();
+    detail::announceLayerChange();
+    layers_ = layers;
+}
+
+void Node::clearLayers()
+{
+    if (!layers_.has_value()) {
+        return; // already inheriting: nothing to withdraw
+    }
+    announceContentChange();
+    detail::announceLayerChange();
+    layers_.reset();
+}
+
+std::optional<int> Node::drawOrder() const
+{
+    return draw_order_;
+}
+
+void Node::setDrawOrder(int order)
+{
+    announceContentChange();
+    draw_order_ = order;
+}
+
+void Node::clearDrawOrder()
+{
+    announceContentChange();
+    draw_order_.reset();
 }
 
 float Node::opacity() const
@@ -35,10 +188,15 @@ float Node::opacity() const
 
 void Node::setOpacity(float opacity)
 {
-    opacity_ = opacity;
+    // CLAMPED WHERE IT IS AUTHORED: opacity is a fraction of a surface, so a value outside [0, 1] is not a stronger
+    // statement - and two NEGATIVE multipliers down one fold used to come back out positive, which made the picture
+    // depend on how many nodes somebody happened to fade (review 17 W9). Clamping here also makes the fold's clamp
+    // a no-op instead of the only guard.
+    opacity_ = std::clamp(opacity, 0.0f, 1.0f);
+    announceContentChange();
 }
 
-raw_ptr<Node> Node::parent() const
+rptr<Node> Node::parent() const
 {
     return parent_;
 }
@@ -54,14 +212,20 @@ Mat4d Node::worldMatrix() const
 {
     // Fold the local matrices from the top of the chain down to this node.
     // Non-transform nodes contribute the identity, so only enclosing
-    // MatrixTransforms (and this node itself when it is one) affect the
+    // transform nodes (and this node itself when it is one) affect the
     // result.
-    const Mat4d local = localTransformMatrix();
-    const Node* p = parent_;
-    if (p == nullptr) {
-        return local;
+    //
+    // Walked bottom-up with a left-multiply per level: the previous recursive
+    // form recomputed the whole ancestor chain at every level, i.e. O(depth^2)
+    // matrix products for a chain of depth d, on a call every leaf makes once
+    // per pass. This is O(depth) and produces the identical matrix.
+    Mat4d       world = localTransformMatrix();
+    const Node* p     = parent_;
+    while (p != nullptr) {
+        world = p->localTransformMatrix() * world;
+        p     = p->parent_;
     }
-    return p->worldMatrix() * local;
+    return world;
 }
 
 Mat4d Node::localTransformMatrix() const
@@ -69,4 +233,9 @@ Mat4d Node::localTransformMatrix() const
     return Mat4d();
 }
 
-V_GRAPHICS_NS_END
+sptr<const ViewPlacement> Node::viewPlacement() const
+{
+    return {}; // placed by localTransformMatrix(): the common case (see the declaration)
+}
+
+VN_GRAPHICS_NS_END

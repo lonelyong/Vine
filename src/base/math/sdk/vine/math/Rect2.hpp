@@ -8,7 +8,7 @@
 #include "Point2.hpp"
 #include "Vector2.hpp"
 
-V_MATH_NS_BEGIN
+VN_MATH_NS_BEGIN
 
 /**
  * @brief Axis-aligned 2D rectangle, defined by its minimum and maximum corners.
@@ -80,27 +80,36 @@ class Rect2 {
     /* ---- accessors ---- */
 
     /** @brief Minimum corner (left, bottom in math Y-up). */
-    [[nodiscard]]
-    constexpr Point2<T> min() const { return Point2<T>(xmin, ymin); }
+    constexpr Point2<T> min() const
+    {
+        return Point2<T>(xmin, ymin);
+    }
 
     /** @brief Maximum corner (right, top in math Y-up). */
-    [[nodiscard]]
-    constexpr Point2<T> max() const { return Point2<T>(xmax, ymax); }
+    constexpr Point2<T> max() const
+    {
+        return Point2<T>(xmax, ymax);
+    }
 
     /** @brief Width (xmax - xmin), negative if inverted. */
-    [[nodiscard]]
-    constexpr T width() const { return xmax - xmin; }
+    constexpr T width() const
+    {
+        return xmax - xmin;
+    }
 
     /** @brief Height (ymax - ymin), negative if inverted. */
-    [[nodiscard]]
-    constexpr T height() const { return ymax - ymin; }
+    constexpr T height() const
+    {
+        return ymax - ymin;
+    }
 
     /** @brief Size vector, components may be negative if inverted. */
-    [[nodiscard]]
-    constexpr Vector2<T> size() const { return Vector2<T>(width(), height()); }
+    constexpr Vector2<T> size() const
+    {
+        return Vector2<T>(width(), height());
+    }
 
     /** @brief Center point. */
-    [[nodiscard]]
     constexpr Point2<T> center() const
     {
         return Point2<T>((xmin + xmax) / T(2), (ymin + ymax) / T(2));
@@ -111,38 +120,47 @@ class Rect2 {
     /**
      * @brief Check whether the rectangle has negative extent (max < min in any axis).
      */
-    [[nodiscard]]
-    constexpr bool isNeg() const { return xmax < xmin || ymax < ymin; }
+    constexpr bool isNeg() const
+    {
+        return xmax < xmin || ymax < ymin;
+    }
 
     /**
      * @brief Fix inverted axes in-place so that min ≤ max on every axis.
      */
     constexpr void normalize()
     {
-        if (xmax < xmin) { auto t = xmin; xmin = xmax; xmax = t; }
-        if (ymax < ymin) { auto t = ymin; ymin = ymax; ymax = t; }
+        if (xmax < xmin) {
+            auto t = xmin;
+            xmin   = xmax;
+            xmax   = t;
+        }
+        if (ymax < ymin) {
+            auto t = ymin;
+            ymin   = ymax;
+            ymax   = t;
+        }
     }
 
     /**
      * @brief Return a normalized copy (min ≤ max on every axis).
      */
-    [[nodiscard]]
     constexpr Rect2<T> normalized() const
     {
-        return Rect2<T>(std::min(xmin, xmax), std::min(ymin, ymax),
-                        std::max(xmin, xmax), std::max(ymin, ymax));
+        return Rect2<T>(std::min(xmin, xmax), std::min(ymin, ymax), std::max(xmin, xmax), std::max(ymin, ymax));
     }
 
     /**
      * @brief Check whether the rectangle has exactly zero area.
      */
-    [[nodiscard]]
-    constexpr bool isZero() const { return xmax == xmin && ymax == ymin; }
+    constexpr bool isZero() const
+    {
+        return xmax == xmin && ymax == ymin;
+    }
 
     /**
      * @brief Check whether the rectangle has near-zero area.
      */
-    [[nodiscard]]
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         return math::isZero<T>(width(), eps) && math::isZero<T>(height(), eps);
@@ -151,13 +169,11 @@ class Rect2 {
     /**
      * @brief Check whether a point lies inside the rectangle (inclusive).
      */
-    [[nodiscard]]
     bool contains(T x, T y) const;
 
     /**
      * @brief Check whether a point lies inside the rectangle (inclusive).
      */
-    [[nodiscard]]
     bool contains(const Point2<T>& pt) const;
 
     /* ---- modifiers ---- */
@@ -190,20 +206,23 @@ class Rect2 {
 
     /* ---- operators ---- */
 
-    [[nodiscard]]
     constexpr bool operator==(const Rect2<T>& r) const
     {
         return xmin == r.xmin && ymin == r.ymin && xmax == r.xmax && ymax == r.ymax;
     }
 
-    [[nodiscard]]
-    constexpr bool operator!=(const Rect2<T>& r) const { return !(*this == r); }
+    constexpr bool operator!=(const Rect2<T>& r) const
+    {
+        return !(*this == r);
+    }
 
   public:
-    union {
+    union
+    {
         struct {
             T xmin, ymin, xmax, ymax;
         };
+
         T data[4];
     };
 };
@@ -212,4 +231,4 @@ using Rect2i = Rect2<int32_t>;
 using Rect2f = Rect2<float>;
 using Rect2d = Rect2<double>;
 
-V_MATH_NS_END
+VN_MATH_NS_END

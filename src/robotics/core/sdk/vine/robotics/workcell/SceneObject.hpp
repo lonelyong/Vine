@@ -9,20 +9,30 @@
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/math/Isometry3.hpp>
-#include <vine/raw_ptr.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 
-V_ROBOTICS_WORKCELL_NS_BEGIN
+#include "FramedObject.hpp"
+
+VN_ROBOTICS_WORKCELL_NS_BEGIN
 
 class Workcell;
 
 /**
  * @brief Kind of a scene object.
+ *
+ * @details
+ * - The kind is the ONE discriminator a reader branches on (a tree's kind column, a properties row, the writer that
+ *   has to name the object's XML type); the concrete class is what a caller that needs its behaviour casts to.
+ * - `Coordinate` is a scene object that carries no body and no attributes: it exists so a cell can state a pose that
+ *   matters (a pedestal, a tool position, a measurement point) without inventing geometry for it, which is why it is
+ *   not a `RigidObject` with an empty body (`G1`, `G8`).
  */
 enum class SceneObjectKind
 {
     Device,
     RigidObject,
+    Coordinate,
 };
 
 /**
@@ -31,19 +41,17 @@ enum class SceneObjectKind
  * A SceneObject is something the user adds/removes/finds in the workcell
  * (a robot, a scanner, a part, a table, ...). The Workcell owns every
  * SceneObject (unique ownership); this base exposes identity (via INameable)
- * plus each object's own coordinate frames. Deriving from vine::Object makes
+ * plus each object's own coordinate frames. Deriving from vn::Object makes
  * every scene object part of the Object type system (isKindOf / obj_cast).
  *
  * Parent/child relationships are NOT stored explicitly. They are derived from
  * the coordinate-frame tree: every object owns a base frame, and an object is
  * a child of another when its base frame hangs (directly or transitively)
- * from a frame owned by that other object. The owning Workcell resolves these
- * relationships through the frame tree (see parentObject(), childObjects(),
- * Workcell::parentOf(), ...).
+ * from a frame owned by that other object. The queries live on the object
+ * (parentObject(), childObjects(), isDescendantOf()) and Workcell::descendantsOf().
  */
-class V_ROBOTICS_CORE_API SceneObject : public vine::Object, public vine::INameable
-{
-    V_OBJECT_META(SceneObject, vine::Object, vine::INameable);
+class VN_ROBOTICS_CORE_API SceneObject : public FramedObject {
+    VN_OBJECT_META_DECL;
 
   public:
     /**
@@ -59,52 +67,6 @@ class V_ROBOTICS_CORE_API SceneObject : public vine::Object, public vine::INamea
     virtual SceneObjectKind kind() const = 0;
 
     /**
-     * @brief Returns the object name (unique within a Workcell).
-     *
-     * @return The name.
-     */
-    const String& name() const noexcept override
-    {
-        return name_;
-    }
-
-    /**
-     * @brief Sets the object name.
-     *
-     * Uniqueness within a Workcell is validated by the Workcell; this setter
-     * does not perform that check.
-     *
-     * @param name The new name.
-     */
-    void setName(const String& name) override
-    {
-        name_ = name;
-    }
-
-    /**
-     * @brief Returns the object's base coordinate frame.
-     *
-     * This frame is the root of the object's own coordinate system; its fixed
-     * transform is the object pose relative to its parent frame.
-     *
-     * @return The base frame.
-     */
-    raw_ptr<kinematics::Frame> baseFrame()
-    {
-        return base_frame_.get();
-    }
-
-    /**
-     * @brief Returns the object's base coordinate frame.
-     *
-     * @return The base frame.
-     */
-    raw_ptr<const kinematics::Frame> baseFrame() const
-    {
-        return base_frame_.get();
-    }
-
-    /**
      * @brief Returns every frame of this object: base + joints + ends.
      *
      * The pointers are non-owning; the frames are owned by this object and
@@ -112,7 +74,7 @@ class V_ROBOTICS_CORE_API SceneObject : public vine::Object, public vine::INamea
      *
      * @return The frames.
      */
-    const std::vector<raw_ptr<kinematics::Frame>>& frames() const
+    const std::vector<rptr<kinematics::Frame>>& frames() const
     {
         return frames_;
     }
@@ -122,7 +84,7 @@ class V_ROBOTICS_CORE_API SceneObject : public vine::Object, public vine::INamea
      *
      * @return The owning workcell, or null when the object is not in one.
      */
-    raw_ptr<Workcell> workcell() const
+    rptr<Workcell> workcell() const
     {
         return workcell_;
     }
@@ -137,14 +99,14 @@ class V_ROBOTICS_CORE_API SceneObject : public vine::Object, public vine::INamea
      *
      * @return The parent object, or null.
      */
-    raw_ptr<SceneObject> parentObject() const;
+    rptr<SceneObject> parentObject() const;
 
     /**
      * @brief Returns the objects directly mounted on this object.
      *
      * @return The child objects.
      */
-    std::vector<raw_ptr<SceneObject>> childObjects() const;
+    std::vector<rptr<SceneObject>> childObjects() const;
 
     /**
      * @brief Checks whether this object is a direct child of the given object.
@@ -152,7 +114,7 @@ class V_ROBOTICS_CORE_API SceneObject : public vine::Object, public vine::INamea
      * @param parent The candidate parent object.
      * @return true when the given object is the direct parent.
      */
-    bool isChildOf(raw_ptr<const SceneObject> parent) const;
+    bool isChildOf(rptr<const SceneObject> parent) const;
 
     /**
      * @brief Checks whether this object is a descendant of the given object.
@@ -164,7 +126,7 @@ class V_ROBOTICS_CORE_API SceneObject : public vine::Object, public vine::INamea
      * @param ancestor The candidate ancestor object.
      * @return true when the given object is an ancestor.
      */
-    bool isDescendantOf(raw_ptr<const SceneObject> ancestor) const;
+    bool isDescendantOf(rptr<const SceneObject> ancestor) const;
 
     /**
      * @brief Sets the fixed transform of the base frame.
@@ -173,15 +135,18 @@ class V_ROBOTICS_CORE_API SceneObject : public vine::Object, public vine::INamea
      */
     void setBaseTransform(const math::Isometry3d& tf)
     {
-        base_frame_->setFixedTransform(tf);
+        owned_base_frame_->setFixedTransform(tf);
     }
 
   protected:
-    /// Creates the base frame and registers it in the frame registry.
+    /**
+     * @brief Creates the base frame and registers it in the frame registry.
+     */
     SceneObject()
-      : base_frame_(std::make_unique<kinematics::Frame>())
+      : owned_base_frame_(std::make_unique<kinematics::Frame>())
     {
-        frames_.push_back(base_frame_.get());
+        setBaseFrame(owned_base_frame_.get());
+        frames_.push_back(owned_base_frame_.get());
     }
 
     /**
@@ -190,19 +155,20 @@ class V_ROBOTICS_CORE_API SceneObject : public vine::Object, public vine::INamea
      * @param name The object name.
      */
     explicit SceneObject(const String& name)
-      : name_(name)
-      , base_frame_(std::make_unique<kinematics::Frame>())
+      : FramedObject(name)
+      , owned_base_frame_(std::make_unique<kinematics::Frame>())
     {
-        frames_.push_back(base_frame_.get());
+        setBaseFrame(owned_base_frame_.get());
+        frames_.push_back(owned_base_frame_.get());
     }
 
   protected:
-    String                              name_;
-    std::unique_ptr<kinematics::Frame>  base_frame_;
-    std::vector<raw_ptr<kinematics::Frame>> frames_;
-    raw_ptr<Workcell>                   workcell_{ nullptr };
+    /// The base frame this object OWNS; the inherited `baseFrame()` borrows it.
+    std::unique_ptr<kinematics::Frame>      owned_base_frame_;
+    std::vector<rptr<kinematics::Frame>> frames_;
+    rptr<Workcell>                       workcell_{ nullptr };
 
     friend class Workcell;
 };
 
-V_ROBOTICS_WORKCELL_NS_END
+VN_ROBOTICS_WORKCELL_NS_END

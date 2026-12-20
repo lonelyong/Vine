@@ -1,12 +1,15 @@
-#pragma once
+﻿#pragma once
+
+#include <functional>
+#include <vector>
+
+#include <vine/appfw/CommandAvailability.hpp>
 
 #include "Control.hpp"
 #include "Gui.hpp"
 #include "Icon.hpp"
 
-#include <vector>
-
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
 class RibbonAction;
 
@@ -25,30 +28,55 @@ class RibbonAction;
  * to remove items or separators by position, use
  * dropDownEntryCount()/removeDropDownEntryAt() (unified counting).
  */
-class V_APPFW_API RibbonButton : public Control {
-    V_OBJECT_META_DECL
+class VN_APPFW_API RibbonButton : public Control {
+    VN_OBJECT_META_DECL
 
   public:
     RibbonButton();
     ~RibbonButton() override;
 
   public:
-    /// Sets the button text.
+    /**
+     * @brief Sets the button text.
+     */
     void setText(const String& t);
-    /// Gets the button text.
+    /**
+     * @brief Gets the button text.
+     */
     String text() const;
 
-    /// Sets the button icon (bridged via Icon, no Qt exposed).
+    /**
+     * @brief Sets the button icon (bridged via Icon, no Qt exposed).
+     */
     void setIcon(const Icon& ic);
-    /// Gets the button icon.
+    /**
+     * @brief Gets the button icon.
+     */
     Icon icon() const;
 
-    /// Sets whether the button is checkable (toggle state).
+    /**
+     * @brief Sets whether the button is checkable (toggle state).
+     */
     void setCheckable(bool on);
-    bool checkable() const;
-    /// Sets whether the button is checked (requires setCheckable(true) first).
+
+    /**
+     * @brief Gets whether the button has a toggle state.
+     *
+     * @return true when the button is checkable.
+     */
+    bool isCheckable() const;
+
+    /**
+     * @brief Sets whether the button is checked (requires setCheckable(true) first).
+     */
     void setChecked(bool on);
-    bool checked() const;
+
+    /**
+     * @brief Gets whether the button is currently checked.
+     *
+     * @return true when the checkable button is checked.
+     */
+    bool isChecked() const;
     /**
      * @brief Sets the button size: large / medium / small.
      *
@@ -66,10 +94,14 @@ class V_APPFW_API RibbonButton : public Control {
      */
     void              setStyle(RibbonButtonStyle s);
     RibbonButtonStyle style() const;
-    /// Sets the large-button icon size (used with setButtonSize(Large)).
+    /**
+     * @brief Sets the large-button icon size (used with setButtonSize(Large)).
+     */
     void setLargeIconSize(const Size& s);
     Size largeIconSize() const;
-    /// Sets the small-button icon size.
+    /**
+     * @brief Sets the small-button icon size.
+     */
     void setSmallIconSize(const Size& s);
     Size smallIconSize() const;
     /**
@@ -89,40 +121,107 @@ class V_APPFW_API RibbonButton : public Control {
     void setIconRightText(bool on);
     bool iconRightText() const;
 
-    /// Appends a drop-down item (builds a QMenu and attaches it to the button,
-    /// InstantPopup).
+    /**
+     * @brief Appends a drop-down item (builds a QMenu and attaches it to the button, InstantPopup).
+     */
     void addDropDownItem(RibbonAction* item);
-    /// Removes a drop-down item (returns its QAction ownership).
+    /**
+     * @brief Removes a drop-down item (returns its QAction ownership).
+     */
     void removeDropDownItem(RibbonAction* item);
-    /// Clears all drop-down items (including separators).
+    /**
+     * @brief Clears all drop-down items (including separators).
+     */
     void clearDropDownItems();
-    /// Inserts a separator at the end of the drop-down menu (not counted as an item).
+    /**
+     * @brief Inserts a separator at the end of the drop-down menu (not counted as an item).
+     */
     void addSeparator();
-    /// Number of drop-down items (excluding separators).
+    /**
+     * @brief Number of drop-down items (excluding separators).
+     */
     size_t dropDownItemCount() const;
-    /// Gets the item by drop-down index (excludes separators; out of range
-    /// returns nullptr).
+    /**
+     * @brief Gets the item by drop-down index (excludes separators; out of range returns nullptr).
+     */
     RibbonAction* dropDownItemAt(size_t i) const;
-    /// Total entry count (including separators), used with removeDropDownEntryAt.
+    /**
+     * @brief Total entry count (including separators), used with removeDropDownEntryAt.
+     */
     size_t dropDownEntryCount() const;
-    /// Removes by total entry index (items/separators counted uniformly,
-    /// 0-based; out of range is ignored).
+    /**
+     * @brief Removes by total entry index (items/separators counted uniformly, 0-based; out of range is ignored).
+     */
     void removeDropDownEntryAt(size_t i);
 
-    /// Binds a user custom data pointer (the framework does not manage its lifetime).
+    /**
+     * @brief Binds a user custom data pointer (the framework does not manage its lifetime).
+     */
     void  setData(void* dptr);
     void* data() const;
 
-    /// Sets the command name executed when the button is clicked (empty = none).
+    /**
+     * @brief Sets the command name executed when the button is clicked (empty = unbinds the button).
+     *
+     * @details
+     * - A bound button is a view of the command: its enabled state follows the command manager (registration, the
+     *   user's enabled flag, and whether the command's declared target requirements are met right now), and
+     *   its tooltip follows the command description.
+     * - The enabled state is DERIVED, so setEnabled() on a bound button lasts only until the next refresh. Disabling
+     *   a command for good is CommandManager::setCommandEnabled().
+     *
+     * @param command Registered command (or alias) name, or empty for "not a command button".
+     */
     void setCommand(const String& command);
-    /// Gets the configured command name.
+    /**
+     * @brief Gets the configured command name.
+     */
     String command() const;
+
+    /**
+     * @brief Lets the caller answer the toggle state of a command button.
+     *
+     * @details
+     * - Once a provider is set the button becomes checkable, and the provider is asked again whenever the button
+     *   refreshes (the command state changed, a command finished, the current document changed).
+     * - The provider belongs to the bound command: with no command set there is nothing to refresh, so it takes
+     *   effect once setCommand() names one. Without a provider the binding leaves the toggle to the caller.
+     *
+     * @param provider "is this mode on now"; an empty function gives the toggle back to the caller.
+     */
+    void setCheckedProvider(std::function<bool()> provider);
+
+    /**
+     * @brief States how this button presents a refusal of the bound command: greyed, hidden, or left to its owner.
+     *
+     * @details
+     * - The refusal itself is the command's own declaration (`CommandRequirements::document_types` and the rest); this
+     *   button only says how much room the answer deserves, so a command that learns to accept another document type
+     *   needs no edit here.
+     * - `Disable` (the default) keeps the button greyed with the refusal appended to its tooltip.
+     * - `Hide` takes the button off its surface for a refusal about which document is open (none, or another type), and
+     *   keeps it greyed for every refusal the current moment can remove - see `CommandRefusalPolicy`.
+     * - `Ignore` leaves the button as its owner set it; the owner then owns the divergence from dispatch.
+     * - A button that is not bound to a command is untouched either way: with no command there is nothing to refuse.
+     *
+     * @param policy How a refusal is presented; `CommandRefusalPolicy::Disable` by default.
+     */
+    void setRefusalPolicy(CommandRefusalPolicy policy);
 
   public:
     /// Triggered when the button is clicked.
     Event<RibbonButton, EventArgs> clicked;
 
   private:
+    /// A group follows whether this button is on its surface, so an empty group can hide itself (`RibbonGroup`).
+    friend class RibbonGroup;
+
+    /// Whether the binding's last answer leaves the button shown.
+    bool shownByBinding() const;
+
+    /// Called after every refresh that changed the shown state; `RibbonGroup` installs it.
+    void setShownHook(std::function<void()> hook);
+
     void rebuildMenu();
 
     struct Impl;
@@ -130,4 +229,4 @@ class V_APPFW_API RibbonButton : public Control {
     const Impl* dptr() const;
 };
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

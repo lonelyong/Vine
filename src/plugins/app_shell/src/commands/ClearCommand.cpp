@@ -1,22 +1,24 @@
-#include "ClearCommand.hpp"
+﻿#include "ClearCommand.hpp"
 
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 
-V_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
-V_OBJECT_META_IMPL(ClearCommand, Command)
+VN_OBJECT_META_IMPL(ClearCommand, vn::appfw::Command)
 
-vine::async::Task<CommandResult> ClearCommand::execute(CommandExecutionContext* context)
+vn::async::Task<vn::appfw::CommandResult> ClearCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app = context ? context->application() : nullptr;
     auto* io  = app ? app->userIO() : nullptr;
     if (!io) {
-        co_return CommandResult(CommandStatus::Failed, String(u8"用户 I/O 未就绪"));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::appfw::translate("app_shell", "User I/O is not ready"));
     }
 
     io->clear();
-    co_return CommandResult(CommandStatus::Success);
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
-V_APPFW_NS_END
+} // namespace vn::app_shell

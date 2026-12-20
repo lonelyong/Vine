@@ -1,4 +1,4 @@
-#include <vine/ThreadPool.hpp>
+﻿#include <vine/ThreadPool.hpp>
 
 #include <condition_variable>
 #include <functional>
@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-V_CORE_NS_BEGIN
+VN_CORE_NS_BEGIN
 
 struct ThreadPool::Impl {
     std::vector<std::thread>          workers;
@@ -87,16 +87,17 @@ void ThreadPool::stop()
     d->workers.clear();
 }
 
-void ThreadPool::enqueueTask(std::function<void()> task)
+bool ThreadPool::pushTask(std::function<void()> task)
 {
     {
         std::lock_guard<std::mutex> lock(d->mutex);
         if (d->stop) {
-            return;
+            return false; // Stopped: the caller is told, rather than the task disappearing.
         }
         d->tasks.push(std::move(task));
     }
     d->cv.notify_one();
+    return true;
 }
 
 std::size_t ThreadPool::threadCount() const
@@ -104,4 +105,4 @@ std::size_t ThreadPool::threadCount() const
     return d->count;
 }
 
-V_CORE_NS_END
+VN_CORE_NS_END

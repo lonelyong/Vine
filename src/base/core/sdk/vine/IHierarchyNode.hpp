@@ -1,11 +1,11 @@
-#pragma once
+﻿#pragma once
 
 #include "core_global.hpp"
 
-#include <cstddef>
 #include <concepts>
+#include <cstddef>
 
-V_CORE_NS_BEGIN
+VN_CORE_NS_BEGIN
 
 /**
  * @brief Interface for a node in a tree.
@@ -15,8 +15,7 @@ V_CORE_NS_BEGIN
  * base-class pointer and callers never need to downcast.
  */
 template <typename T>
-class IHierarchyNode
-{
+class IHierarchyNode {
   public:
     /** @brief Default virtual destructor. */
     virtual ~IHierarchyNode() = default;
@@ -104,4 +103,4 @@ concept Hierarchical = requires(const T& t, std::size_t index) {
     { t.childAt(index) } -> std::same_as<T*>;
 };
 
-V_CORE_NS_END
+VN_CORE_NS_END

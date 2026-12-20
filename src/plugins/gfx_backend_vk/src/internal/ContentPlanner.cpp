@@ -1,0 +1,477 @@
+#include <vine/backend_vk/internal/ContentPlanner.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <utility>
+
+#include <volk.h>
+
+#include <vine/backend_vk/internal/ContentAbi.hpp>
+#include <vine/backend_vk/internal/ContentCaches.hpp>
+#include <vine/backend_vk/internal/FrameBuilds.hpp>
+#include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/PassSelection.hpp>
+#include <vine/graphics/Primitive.hpp>
+#include <vine/graphics/Texture.hpp>
+#include <vine/imaging/PixelFormat.hpp>
+
+VN_BACKEND_VK_NS_BEGIN
+
+namespace
+{
+
+using detail::kBaseColorSlot;
+using detail::kShadowSampler;
+using detail::kTextureSlots;
+using vn::graphics::ProgramVariant;
+
+/**
+ * @brief What a material texture slot requires at the frame head: its report name, transfer function and sampler kind.
+ *
+ * @details
+ * - THE SLOT CONTRACT lives here because the frame head is where a mismatched descriptor would otherwise reach the
+ *   driver: only BaseColor may carry a cube map (`allows_cube`), colour slots want sRGB formats and the three data
+ *   slots linear. The head reports a violation through `vk.content.material_texture_skipped` and leaves the slot
+ *   absent.
+ */
+struct SlotContract {
+    const char* name{ "" };
+    bool        wants_srgb{ false };
+    bool        allows_cube{ false };
+};
+
+/**
+ * @brief Gets the contract of one texture slot.
+ *
+ * @param slot The slot to judge.
+ * @return Its report name, colour-space requirement and whether it may carry a cube map.
+ */
+constexpr SlotContract slotContractOf(const vn::graphics::TextureSlot slot) noexcept
+{
+    using vn::graphics::TextureSlot;
+    switch (slot) {
+    case TextureSlot::BaseColor: return { "BaseColor", true, true };
+    case TextureSlot::MetallicRoughness: return { "MetallicRoughness", false, false };
+    case TextureSlot::Normal: return { "Normal", false, false };
+    case TextureSlot::Occlusion: return { "Occlusion", false, false };
+    case TextureSlot::Emissive: return { "Emissive", true, false };
+    }
+    return {};
+}
+
+/**
+ * @brief Uploads @p texture and publishes its view into @p binding, borrowing the entry for the frame.
+ *
+ * @details
+ * - THE ONE UPLOAD-TO-SLOT STEP both a material slot and an imported full-screen input take: a served view becomes
+ *   the binding's `view` and sets its presence bit, and the entry is borrowed for the frame's life so a release that
+ *   lands while the frame records parks the image instead of destroying what the command buffer samples.
+ *
+ * @param images   The image cache that serves the view.
+ * @param texture  The texture to upload or find resident.
+ * @param commands The frame's command buffer.
+ * @param batch    The driver recording the upload (see ContentImages::BatchId).
+ * @param held     The content lock proof (the caller holds the caches' lock).
+ * @param binding  Receives the view and presence bit on success (untouched on failure).
+ * @param builds   This frame's book (the entry is borrowed for its life).
+ * @param tally    Receives the barriers the upload recorded, or null.
+ * @param why      Receives the reason when no view is served, or null to ignore.
+ * @return true when the view was assigned.
+ */
+[[nodiscard]] bool bindUploadedTexture(ContentImages&                               images,
+                                       const vn::sptr<const vn::graphics::Texture>& texture,
+                                       const VkCommandBuffer                        commands,
+                                       const ContentImages::BatchId                 batch,
+                                       const ContentLock::Lock&                     held,
+                                       FrameHead::SlotBinding&                      binding,
+                                       FrameBuilds&                                 builds,
+                                       RecordingTally*                              tally,
+                                       vn::String*                                  why)
+{
+    const ContentImages::TextureView image = images.viewFor(texture, commands, batch, held, why, tally);
+    if (image.view == VK_NULL_HANDLE) {
+        return false;
+    }
+    binding.view    = image.view;
+    binding.present = true;
+    builds.borrow(image.owner);
+    return true;
+}
+
+/**
+ * @brief Resolves an authored @p sampler into @p binding, keeping the default sampler and reporting when it is refused.
+ *
+ * @details
+ * - A REFUSED SAMPLER REPLACES ONLY THE READ STATE: the slot keeps its view and presence bit, and the refusal carries
+ *   its own code (the slot is not skipped).
+ *
+ * @param images  The image cache that builds the sampler.
+ * @param sampler The authored read state.
+ * @param held    The content lock proof (the caller holds the caches' lock).
+ * @param binding Receives the resolved sampler on success; otherwise keeps the default.
+ * @param refusal Receives the refusal when the sampler cannot be built.
+ */
+void applySlotSampler(ContentImages&               images,
+                      const vn::graphics::Sampler& sampler,
+                      const ContentLock::Lock&     held,
+                      FrameHead::SlotBinding&      binding,
+                      ContentRefusal&              refusal)
+{
+    vn::String      sampler_why;
+    const VkSampler authored = images.samplerFor(sampler, held, &sampler_why);
+    if (authored != VK_NULL_HANDLE) {
+        binding.sampler = authored;
+    }
+    else if (!sampler_why.empty()) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped, contentRefusalCode(ContentRefusalCause::SamplerSkipped), std::move(sampler_why));
+    }
+}
+
+} // namespace
+
+ContentPlanner::ContentPlanner(ContentCaches& caches) noexcept
+  : programs_(caches.programs())
+  , geometry_(caches.geometry())
+  , images_(caches.images())
+{}
+
+bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                                 command,
+                                 const vn::graphics::PassDraw&                                 pass,
+                                 const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
+                                 const RenderPassCompatibility&                  compatibility,
+                                 FrameHead::DrawPlan&                                          plan,
+                                 ContentRefusal&                                               refusal,
+                                 const ContentLock::Lock&                                      held,
+                                 FrameBuilds&                                                  builds)
+{
+    // A FAILURE LEAVES AN EMPTY PLAN (`pipeline == VK_NULL_HANDLE` is what the recorder skips) - via `clear()`, NOT
+    // a fresh DrawPlan: the plan's stream vector lives in the frame head's reused storage, and assigning over it
+    // freed and reallocated that storage on every command of every frame (the exact defect the head's file note
+    // promises cannot happen).
+    plan.clear();
+    // THE PASS' SELECTION, BEFORE ANYTHING IS RESOLVED (see PassSelection): a pass that records only occluders - a
+    // depth map somebody samples - has nothing to draw for a command the sort calls transparent, and that is not a
+    // refusal: the pass asked for the content's opaque set and this command is not in it. So the plan stays empty
+    // (the recorder skips exactly this command) while the pass' other commands keep theirs.
+    if (pass.selection == vn::graphics::PassSelection::Opaque && command.isTransparent()) {
+        return false;
+    }
+    const vn::sptr<const vn::graphics::ShaderProgramDescription> stated_program =
+        pass.program_override_description != nullptr ? pass.program_override_description : command.programDescription();
+    const vn::sptr<const vn::graphics::ShaderProgramDescription> program_description = stated_program != nullptr ? stated_program : default_program;
+    if (program_description == nullptr) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::NoProgram),
+                       vn::String(u8"vk: a content draw named no program and the device has no default content program"));
+        return false;
+    }
+
+    const vn::sptr<const vn::graphics::GeometryDescription> geometry = command.geometryDescription();
+    if (geometry == nullptr) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::NoGeometry),
+                       vn::String(u8"vk: a content draw carried no geometry description"));
+        return false;
+    }
+    const std::span<const vn::graphics::Primitive> primitives = geometry->primitives();
+    if (command.primitive_index >= primitives.size()) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::PrimitiveAbsent),
+                       vn::String(u8"vk: a content draw named a primitive its geometry does not have"));
+        return false;
+    }
+
+    // THE MATERIAL AND THE VARIANT, before anything is compiled: the texture slots select `VN_TEXTURED` and the
+    // geometry's channels select the colour and texcoord names (see variantOf). Resolved HERE so
+    // a warm-up and the frame that follows it cannot compile different programs for one drawable (G1).
+    vn::sptr<const vn::graphics::MaterialDescription> material = command.material_description;
+    if (material == nullptr && !command.material.empty()) {
+        material = command.material.description();
+    }
+    const bool           instanced = command.instance_transforms.values != nullptr && command.instance_count != 0U;
+    const ProgramVariant variant   = variantOf(*geometry, material.get(), instanced);
+
+    vn::String                           build_why;
+    const vn::graphics::ContentRef       program_identity = program_description->ref();
+    ContentPrograms::ProgramEntry* const compiled         = programs_.ensureProgram(program_description, variant, build_why, held);
+    if (compiled == nullptr) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
+                       contentRefusalCode(ContentRefusalCause::ProgramRefused),
+                       build_why.empty() ? vn::String(u8"vk: the content program could not be compiled") : std::move(build_why));
+        return false;
+    }
+    ContentGeometry::GeometryEntry* const streams = geometry_.ensureGeometry(geometry, builds, build_why, held);
+    if (streams == nullptr) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::GeometryRefused),
+                       build_why.empty() ? vn::String(u8"vk: the geometry's streams could not be uploaded") : std::move(build_why));
+        return false;
+    }
+    std::shared_ptr<const ContentGeometry::StreamEntry> instances;
+    if (instanced) {
+        instances = geometry_.resolveInstanceStream(command.instance_transforms, build_why, held);
+        if (instances == nullptr) {
+            refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                           contentRefusalCode(ContentRefusalCause::InstanceStreamRefused),
+                           build_why.empty() ? vn::String(u8"vk: the instance stream could not be uploaded") : std::move(build_why));
+            return false;
+        }
+    }
+
+    // THE STATE, RESOLVED ONCE PER COMMAND (pass override > content > defaults; see StateResolution.hpp). No item
+    // of it selects a pipeline any more: the recorder issues every one as a command (see ContentDraw). The
+    // transparency class travels WITH the state, so the blend this resolves is the one the sort's answer implies
+    // (review 17 W2: the order and the rasteriser ask one question, not two).
+    plan.resolved = vn::graphics::resolveRenderState(command.authored_state, pass.state, primitives[command.primitive_index].topology, command.isTransparent());
+    // THE COUNT IS THE COMPATIBILITY'S (see ContentPrograms::buildPipeline): the blend commands the recorder issues
+    // and the colour count the rendering instance states are the same number, because both are derived from this one
+    // value.
+    plan.color_attachments = static_cast<std::uint32_t>(compatibility.device_color_formats.size());
+    vn::String                                             pipeline_why;
+    ContentPrograms::PipelineFailure                       pipeline_failure{ ContentPrograms::PipelineFailure::DriverRefused }; // written on every failure
+    const std::shared_ptr<ContentPrograms::PipelineHandle> pipeline_handle = programs_.ensureContentPipeline(*compiled,
+                                                                                                             program_identity,
+                                                                                                             geometry,
+                                                                                                             variant,
+                                                                                                             instanced,
+                                                                                                             compatibility,
+                                                                                                             plan.resolved.topology,
+                                                                                                             pipeline_why,
+                                                                                                             pipeline_failure,
+                                                                                                             held);
+    if (pipeline_handle == nullptr) {
+        // A PROGRAM THAT RESOLVED NO MODULE FOR A STAGE IS NOT A PIPELINE THE DRIVER REFUSED (review 19 Z16): the two
+        // codes send a host to different places - the program's stage list, or the state the draw resolves to - so the
+        // level that failed names itself instead of every caller reporting "pipeline".
+        refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
+                       contentRefusalCode(pipeline_failure == ContentPrograms::PipelineFailure::StageMissing ? ContentRefusalCause::ProgramStageMissing
+                                                                                                             : ContentRefusalCause::PipelineRefused),
+                       pipeline_why.empty() ? vn::String(u8"vk: the content pipeline could not be built") : std::move(pipeline_why));
+        return false;
+    }
+    plan.pipeline = pipeline_handle->pipeline;
+    // THE HANDLES ABOVE ARE COPIES, SO THE FRAME MUST KEEP WHAT THEY NAME (see `borrow`): a host release or a
+    // revision replacement that lands while this frame records destroys nothing this plan already holds.
+    builds.borrow(pipeline_handle);
+    if (instances != nullptr) {
+        builds.borrow(instances);
+    }
+    plan.material     = std::move(material);
+    plan.variant      = variant;
+    plan.vertex_count = streams->vertex_count;
+    plan.vertex_streams.reserve(streams->streams.size());
+    for (const ContentGeometry::ChannelBinding& binding : streams->streams) {
+        // ONE BINDING PER CHANNEL SLOT, IN CHANNEL ORDER, because the pipeline states binding N as the N-th non-empty
+        // channel (see `ContentPrograms::ensureContentPipeline`). The bytes are shared, so what distinguishes two
+        // readers of one upload is the OFFSET the binding carries - a hole stays a null handle with offset 0, exactly
+        // as before.
+        plan.vertex_streams.push_back(FrameHead::DrawPlan::VertexBinding{
+          binding.upload != nullptr ? binding.upload->buffer : VK_NULL_HANDLE,
+          static_cast<VkDeviceSize>(binding.offset),
+        });
+    }
+    plan.instance_buffer = instances != nullptr ? instances->buffer : VK_NULL_HANDLE;
+    if (command.primitive_index < streams->indices.size()) {
+        const ContentGeometry::IndexBinding& index = streams->indices[command.primitive_index];
+        plan.index_buffer                          = index.upload != nullptr ? index.upload->buffer : VK_NULL_HANDLE;
+        plan.index_count                           = index.count;
+        plan.first_index                           = index.first_index;
+    }
+    return true;
+}
+
+bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&              draw,
+                                    const vn::graphics::PassDraw&                pass,
+                                    const RenderPassCompatibility& compatibility,
+                                    FrameHead::DrawPlan&                         plan,
+                                    ContentRefusal&                              refusal,
+                                    const ContentLock::Lock&                     held,
+                                    FrameBuilds&                                 builds)
+{
+    // AN EMPTY PLAN IS "THIS DRAW RECORDS NOTHING" - via clear(), not a fresh DrawPlan (see planCommand).
+    plan.clear();
+    // THE PROGRAM'S TEXT: the ONE value the frame carries (there is no live program field).
+    vn::sptr<const vn::graphics::ShaderProgramDescription> fragment_description = draw.program_description;
+    if (fragment_description == nullptr) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::FullscreenNoProgram),
+                       vn::String(u8"vk: a full-screen draw named no fragment program"));
+        return false;
+    }
+
+    vn::String                           build_why;
+    ContentPrograms::ProgramEntry* const fragment = programs_.ensureProgram(fragment_description, ProgramVariant{}, build_why, held);
+    if (fragment == nullptr) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
+                       contentRefusalCode(ContentRefusalCause::FullscreenProgramRefused),
+                       build_why.empty() ? vn::String(u8"vk: the full-screen fragment program could not be compiled") : std::move(build_why));
+        return false;
+    }
+    ContentPrograms::ProgramEntry* const vertex = programs_.ensureProgram(programs_.fullscreenVertex(), ProgramVariant{}, build_why, held);
+    if (vertex == nullptr) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
+                       contentRefusalCode(ContentRefusalCause::FullscreenProgramRefused),
+                       build_why.empty() ? vn::String(u8"vk: the full-screen vertex program could not be compiled") : std::move(build_why));
+        return false;
+    }
+
+    // THE STATE, resolved from the pass (a full-screen packet has no per-command state of its own) - WITH THE DEPTH
+    // POLICY FORCED OFF. A full-screen packet is the canonical triangle at z = 0.0, which under this engine's
+    // reverse-Z convention is the FAR plane: any depth test against what the destination carries discards every
+    // fragment. The destinations that expose this are exactly the ones the reference backend's M4b rule names: a
+    // window pass' depth attachment clears D24 to 0 (far), and the deferred chain's composite BORROWS the G-buffer's
+    // depth. The pass' depth policy is about the CONTENT it draws into that target, not about this call.
+    vn::graphics::PassRenderState fullscreen_state = pass.state;
+    fullscreen_state.depth                         = vn::graphics::DepthPolicy::Disabled;
+    plan.resolved          = vn::graphics::resolveRenderState(vn::graphics::RenderState{}, fullscreen_state, vn::graphics::Topology::Triangles);
+    plan.color_attachments = static_cast<std::uint32_t>(compatibility.device_color_formats.size());
+    vn::String                                             pipeline_why;
+    ContentPrograms::PipelineFailure                       pipeline_failure{ ContentPrograms::PipelineFailure::DriverRefused }; // written on every failure
+    const std::shared_ptr<ContentPrograms::PipelineHandle> pipeline_handle =
+        programs_.ensureFullscreenPipeline(*fragment, fragment_description->ref(), *vertex, compatibility, pipeline_why, pipeline_failure, held);
+    if (pipeline_handle == nullptr) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
+                       contentRefusalCode(pipeline_failure == ContentPrograms::PipelineFailure::StageMissing ? ContentRefusalCause::ProgramStageMissing
+                                                                                                             : ContentRefusalCause::FullscreenPipelineRefused),
+                       pipeline_why.empty() ? vn::String(u8"vk: the full-screen pipeline could not be built") : std::move(pipeline_why));
+        return false;
+    }
+    plan.pipeline = pipeline_handle->pipeline;
+    builds.borrow(pipeline_handle); // see planCommand: the handle is a copy of what the frame must keep alive
+    return true;
+}
+
+void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::MaterialDescription>& material,
+                                     const VkCommandBuffer                                    commands,
+                                     FrameHead&                                               head,
+                                     FrameHead::DrawPlan&                                     plan,
+                                     ContentRefusal&                                          refusal,
+                                     const ContentLock::Lock&                                 held,
+                                     const ContentImages::BatchId                             batch,
+                                     FrameBuilds&                                             builds,
+                                     RecordingTally*                                          tally)
+{
+    plan.slots = {};
+    // THE STAND-IN FIRST: it is what an absent slot binds, and its own copy has to be recorded before any rendering
+    // begins - which is where this runs (the frame head, or a warm-up's transfer batch). The stand-in
+    // and the two samplers are the same for every call of one frame, so they land on the HEAD, not on the plan.
+    vn::String why;
+    if (commands != VK_NULL_HANDLE) {
+        const ContentImages::FallbackViews fallbacks = images_.ensureFallback(commands, batch, held, &why, tally);
+        // THE STAND-INS ARE SHARED CONSTANTS, BUT THE FRAME THAT CAN BIND THEM STILL KEEPS EACH ONE: a batch that
+        // failed on another driver drops and rebuilds one (see batchAbandoned), and this frame's plan names either the
+        // 2D or the cube view (`plan.variant.cube_texcoord` selects the latter).
+        builds.borrow(fallbacks.two_d.owner);
+        builds.borrow(fallbacks.cube.owner);
+    }
+    head.fallback_view              = images_.fallbackView(held);
+    head.fallback_cube_view         = images_.fallbackCubeView(held);
+    head.fallback_sampler           = images_.fallbackSampler(held);
+    const VkImageView base_fallback = plan.variant.cube_texcoord ? head.fallback_cube_view : head.fallback_view;
+    for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
+        plan.slots[slot].view    = slot == kBaseColorSlot ? base_fallback : head.fallback_view;
+        plan.slots[slot].sampler = head.fallback_sampler;
+    }
+    vn::String shadow_why;
+    head.shadow_sampler = images_.samplerFor(kShadowSampler, held, &shadow_why);
+    if (head.shadow_sampler == VK_NULL_HANDLE && !shadow_why.empty()) {
+        // THE SHADOW SAMPLER IS THE ONE INTERNAL STATE THIS CACHE CREATES, so a refusal (the device's ceiling, reached
+        // before a host state was) is named here: the recorder falls back to the default sampler, which is a stated
+        // state but not the one the shadow map is meant to be read with.
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped, contentRefusalCode(ContentRefusalCause::SamplerSkipped), std::move(shadow_why));
+    }
+    if (material == nullptr) {
+        return;
+    }
+    const vn::graphics::MaterialParameters& values      = material->values();
+    const auto                              refuse_slot = [&refusal](vn::String text) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped, contentRefusalCode(ContentRefusalCause::MaterialTextureSkipped), std::move(text));
+    };
+    for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
+        FrameHead::SlotBinding&                 binding = plan.slots[slot];
+        const vn::graphics::TextureSlotBinding& named   = values.textures[slot];
+        if (named.texture == nullptr) {
+            continue;
+        }
+        // THE SLOT CONTRACT (graphics-material.md §2.9): the slot's identity owns the sampler kind and the transfer
+        // function. Only BaseColor may carry a cube map; the other four slots are 2D. BaseColor and Emissive are
+        // colour slots (sRGB formats, hardware-decoded); the three data slots are linear. A violation clears the
+        // presence bit (the shader's constant fallback) and reports once per episode through the existing
+        // MaterialTextureSkipped code, never binding a mismatched descriptor. The kind and format are fixed at
+        // texture construction, so they are checked before completeness: a texture still being filled already obeys
+        // or violates the slot contract.
+        const SlotContract contract = slotContractOf(static_cast<vn::graphics::TextureSlot>(slot));
+        if (!contract.allows_cube && named.texture->kind() != vn::graphics::Texture::Kind::D2) {
+            refuse_slot(vn::String::fromUtf8("vk: material slot " + std::string(contract.name) + " must be a 2D texture but names a " +
+                                             vn::graphics::Texture::kindName(named.texture->kind()) + " texture; the slot samples its constant fallback"));
+            continue;
+        }
+        if (vn::imaging::isSrgbFormat(named.texture->format()) != contract.wants_srgb) {
+            refuse_slot(vn::String::fromUtf8("vk: material slot " + std::string(contract.name) + " expects a " + (contract.wants_srgb ? "sRGB" : "linear") +
+                                             " pixel format but names " + vn::imaging::formatName(named.texture->format()) +
+                                             "; the slot samples its constant fallback"));
+            continue;
+        }
+        if (!named.texture->isComplete()) {
+            continue; // absent until its faces are filled
+        }
+        vn::String upload_why;
+        if (!bindUploadedTexture(images_, named.texture, commands, batch, held, binding, builds, tally, &upload_why)) {
+            refuse_slot(upload_why.empty() ? vn::String(u8"vk: a material texture could not be uploaded") : std::move(upload_why));
+            continue;
+        }
+        applySlotSampler(images_, named.sampler, held, binding, refusal);
+    }
+}
+
+void ContentPlanner::resolveImports(const std::span<const vn::graphics::ImageSource> inputs,
+                                    const VkCommandBuffer                            commands,
+                                    FrameHead&                                       head,
+                                    FrameHead::DrawPlan&                             plan,
+                                    ContentRefusal&                                  refusal,
+                                    const ContentLock::Lock&                         held,
+                                    const ContentImages::BatchId                     batch,
+                                    FrameBuilds&                                     builds,
+                                    RecordingTally*                                  tally)
+{
+    plan.import_count = 0;
+    for (const vn::graphics::ImageSource& input : inputs) {
+        if (!input.isImported() || input.texture == nullptr) {
+            continue; // a produced input's binding is the source's picture set, which the recorder assembles
+        }
+        // THE SPAN IS THE CAP (see the header): a full-screen set offers kFullscreenSamplerBindings sampler
+        // bindings in total, so more declarations than that have no binding whatever the source's picture set is.
+        if (plan.import_count == plan.imports.size()) {
+            refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                           contentRefusalCode(ContentRefusalCause::FullscreenImportSkipped),
+                           vn::String(u8"vk: a full-screen pass declares more imported textures than the full-screen ABI's "
+                                      u8"sampler span holds; the extra bindings sample the 1x1 stand-in"));
+            break;
+        }
+        FrameHead::SlotBinding& binding = plan.imports[plan.import_count];
+        binding                         = FrameHead::SlotBinding{};
+        binding.view                    = head.fallback_view;
+        binding.sampler                 = head.fallback_sampler;
+        // AN INCOMPLETE TEXTURE IS AN ABSENT SLOT (the material path's rule): not ready yet is not an error, and a
+        // texture with no pixels has nothing to upload.
+        if (input.texture->isComplete() && commands != VK_NULL_HANDLE) {
+            vn::String upload_why;
+            if (bindUploadedTexture(images_, input.texture, commands, batch, held, binding, builds, tally, &upload_why)) {
+                if (input.sampler.has_value()) {
+                    applySlotSampler(images_, *input.sampler, held, binding, refusal);
+                }
+            }
+            else {
+                refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                               contentRefusalCode(ContentRefusalCause::FullscreenImportSkipped),
+                               upload_why.empty() ? vn::String(u8"vk: an imported texture of a full-screen pass could not be uploaded")
+                                                  : std::move(upload_why));
+            }
+        }
+        ++plan.import_count;
+    }
+}
+
+VN_BACKEND_VK_NS_END

@@ -2,12 +2,11 @@
 
 #include <QAction>
 
-#include <vine/appfw/gui/UIElementData.hpp>
+#include "UIElementData.hpp"
 
+VN_APPFWGUI_NS_BEGIN
 
-V_APPFWGUI_NS_BEGIN
-
-V_OBJECT_META_IMPL(UIElement, Object)
+VN_OBJECT_META_IMPL(UIElement, Object)
 
 namespace
 {} // namespace
@@ -15,35 +14,38 @@ namespace
 UIElement::UIElement(UIElementData* data, QObject* impl)
   : d(data)
 {
-    d->impl = impl;
-
-    // A null impl is valid for detached elements (e.g. DockPanel) whose native
-    // widget is attached later; skip the destroyed hook in that case.
-    if (impl) {
-        d->impl_destroyed_connection = QObject::connect(impl, &QObject::destroyed, [this, data](QObject* obj) {
-            data->impl         = nullptr; // prevent dtor from double-deleting
-            data->impl_deleted = true;
-            if (data->owns_impl) {
-                delete this; // self-destruct when impl goes away
-            }
-        });
-    }
+    attachImpl(impl);
 }
 
 UIElement::UIElement(UIObject* impl)
   : d(new UIElementData())
 {
-    d->impl             = impl;
-    UIElementData* dptr = d;
-    if (impl) {
-        d->impl_destroyed_connection = QObject::connect(impl, &QObject::destroyed, [this, dptr](QObject* obj) {
-            dptr->impl         = nullptr; // prevent dtor from double-deleting
-            dptr->impl_deleted = true;
-            if (dptr->owns_impl) {
-                delete this; // self-destruct when impl goes away
-            }
-        });
+    attachImpl(impl);
+}
+
+void UIElement::attachImpl(UIObject* impl, bool owns_impl)
+{
+    if (d->impl_destroyed_connection) {
+        QObject::disconnect(d->impl_destroyed_connection);
+        d->impl_destroyed_connection = QMetaObject::Connection{};
     }
+
+    d->impl         = impl;
+    d->impl_deleted = false;
+    d->owns_impl    = owns_impl;
+
+    // A null impl is valid for detached elements (e.g. DockPanel) whose native widget is attached later.
+    if (impl == nullptr) {
+        return;
+    }
+
+    d->impl_destroyed_connection = QObject::connect(impl, &QObject::destroyed, [this](QObject*) {
+        d->impl         = nullptr; // prevent dtor from double-deleting
+        d->impl_deleted = true;
+        if (d->owns_impl) {
+            delete this; // self-destruct when impl goes away
+        }
+    });
 }
 
 UIElement::~UIElement()
@@ -77,4 +79,4 @@ void UIElement::setOwnsImpl(bool owns)
     d->owns_impl = owns;
 }
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

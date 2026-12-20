@@ -1,55 +1,129 @@
-#pragma once
+﻿#pragma once
 
 #include "async_global.hpp"
 
+#include <coroutine>
+#include <exception>
 #include <functional>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 
 #include <vine/ThreadPool.hpp>
 
 #include "Concepts.hpp"
 #include "Task.hpp"
+#include "TaskCompletionSource.hpp"
+#include "detail/ResumeClaim.hpp"
 
-V_ASYNC_NS_BEGIN
+VN_ASYNC_NS_BEGIN
 
 /**
- * @brief Scheduler that resumes coroutines on a vine::ThreadPool.
+ * @brief Scheduler that resumes coroutines on a vn::ThreadPool.
  *
  * co_await scheduler.schedule() (or resumeOn(scheduler)) hops the coroutine
  * onto a worker thread of the bound pool. The pool must outlive every
  * coroutine scheduled on it.
+ *
+ * A stopped pool cannot honour a hop, and the pool's std::logic_error reaches the awaiting coroutine
+ * instead of a silent choice: resuming inline would move the coroutine onto a thread the caller did not
+ * ask for, and returning without scheduling would park it forever.
  */
-class ThreadPoolScheduler
-{
+class ThreadPoolScheduler {
   public:
-    explicit ThreadPoolScheduler(vine::ThreadPool& pool) noexcept : pool_(&pool) {}
+    explicit ThreadPoolScheduler(vn::ThreadPool& pool) noexcept
+      : pool_(&pool)
+    {}
 
-    ThreadPoolScheduler(const ThreadPoolScheduler&) = delete;
+    ThreadPoolScheduler(const ThreadPoolScheduler&)            = delete;
     ThreadPoolScheduler& operator=(const ThreadPoolScheduler&) = delete;
 
     /**
      * @brief Awaiter that schedules the continuation onto a pool worker.
+     *
+     * @details
+     * - The queued resume is a **claim**, not a bare handle: a worker takes the handle out of the
+     *   claim under its lock, so a hop abandoned while it was still queued resumes nothing.
+     *   `~ScheduleAwaiter` withdraws it, which is what keeps a `Destroy` composition that lost its
+     *   race from leaving a resume of a freed frame in the pool's queue.
+     * - One window is left, and it is the framework contract of `async_global.hpp`: a frame is not
+     *   destroyed while the thread that took its handle is resuming it.
      */
-    class ScheduleAwaiter
-    {
+    class ScheduleAwaiter {
       public:
-        explicit ScheduleAwaiter(vine::ThreadPool& pool) noexcept : pool_(pool) {}
+        explicit ScheduleAwaiter(vn::ThreadPool& pool) noexcept
+          : pool_(pool)
+        {}
 
-        [[nodiscard]]
+        ScheduleAwaiter(const ScheduleAwaiter&)            = delete;
+        ScheduleAwaiter& operator=(const ScheduleAwaiter&) = delete;
+
+        /**
+         * @brief Withdraws a hop no worker has taken yet, so it never resumes a destroyed frame.
+         *
+         * @details
+         * - Runs when the awaiting coroutine is destroyed before its queued resume ran: a `Destroy`
+         *   composition that lost the race, a cancelled scope, a shutting-down caller.
+         * - The handle is cleared under the claim's lock, so a worker that arrives later finds
+         *   nothing and resumes nothing. A worker that already took the handle is inside the
+         *   resume, which is the one case `async_global.hpp` keeps out of this destructor's reach.
+         */
+        ~ScheduleAwaiter()
+        {
+            if (claim_) {
+                claim_->withdraw();
+            }
+        }
+
         bool await_ready() const noexcept
         {
             return false;
         }
 
+        /**
+         * @brief Queues the continuation on the pool; the pool's refusal propagates.
+         *
+         * @param h Coroutine to resume on a worker thread.
+         * @throws std::logic_error when the pool is stopped; the coroutine is not suspended.
+         */
         void await_suspend(std::coroutine_handle<> h)
         {
-            pool_.enqueue([h]() mutable { h.resume(); });
+            auto claim = std::make_shared<detail::ResumeClaim>();
+            claim->arm(h);
+            // Publish the claim before enqueue: a worker may take the claim and resume this
+            // coroutine before await_suspend returns, and the resume path clears the member.
+            claim_ = claim;
+            try {
+                // The refusal is the pool's to report (ThreadPool::enqueue throws std::logic_error) and it propagates here:
+                // the awaiter's promise is the thread it lands on, so resuming elsewhere or never resuming are both worse.
+                (void)pool_.enqueue([claim]() {
+                    if (auto resume = claim->take()) {
+                        resume.resume(); // Never hold the claim's lock across the resume.
+                    }
+                });
+            }
+            catch (...) {
+                claim_.reset();
+                throw;
+            }
         }
 
-        void await_resume() const noexcept {}
+        /**
+         * @brief Drops the claim: the hop landed, so nothing is left to withdraw.
+         */
+        void await_resume() noexcept
+        {
+            claim_.reset();
+        }
 
       private:
-        vine::ThreadPool& pool_;
+        vn::ThreadPool& pool_;
+
+        /// The claim of the hop in flight; empty before `await_suspend` and after the resume.
+        std::shared_ptr<detail::ResumeClaim> claim_;
     };
 
     /**
@@ -64,16 +138,24 @@ class ThreadPoolScheduler
     }
 
   private:
-    vine::ThreadPool* pool_{ nullptr };
+    vn::ThreadPool* pool_{ nullptr };
 };
 
 /**
  * @brief Runs a callable on a thread pool; the C# Task.Run equivalent.
  *
- * The returned task, when awaited, hops to a pool worker thread, invokes the
- * callable there, and yields its result (or void). Arguments are captured by
- * value into the task frame. Exceptions thrown by the callable propagate out
- * of the returned task.
+ * @details
+ * - The callable runs on a worker and the returned task completes from it: the awaiting coroutine is
+ *   parked on the pool's completion for the whole call, so a composition that owns this task owns a
+ *   **suspended** frame even while the callable runs. That is what makes `CancelPolicy::Destroy`
+ *   bounded here: abandoning the task frees the frame and drops the value, and the callable finishes
+ *   on its own thread (see `async-design.md` 2.10).
+ * - The work is queued when the task first runs, so a lazy task that is never awaited enqueues
+ *   nothing.
+ * - Arguments are moved into the queued work, so a move-only argument (std::unique_ptr, for
+ *   example) works as long as the callable takes it by value.
+ * - Exceptions thrown by the callable, and the pool's refusal to take the work, both surface as this
+ *   task's error.
  *
  * @tparam F Callable type.
  * @tparam Args Argument types.
@@ -82,21 +164,38 @@ class ThreadPoolScheduler
  * @param args Arguments passed to f (by value).
  * @return A task that completes with the callable's result.
  */
-template<typename F, typename... Args>
-Task<std::invoke_result_t<F, Args...>> runOn(vine::ThreadPool& pool, F f, Args... args)
+template <typename F, typename... Args>
+[[nodiscard]]
+Task<std::invoke_result_t<F, Args...>> runOn(vn::ThreadPool& pool, F f, Args... args)
 {
-    // Hop to a pool worker before invoking the callable.
-    co_await ThreadPoolScheduler{ pool }.schedule();
+    using Result = std::invoke_result_t<F, Args...>;
 
-    if constexpr (std::is_void_v<std::invoke_result_t<F, Args...>>)
-    {
-        std::invoke(f, args...);
-        co_return;
-    }
-    else
-    {
-        co_return std::invoke(f, args...);
-    }
+    auto source = std::make_shared<TaskCompletionSource<Result>>();
+    // The callable and its arguments travel as one heap block so the queued closure is a copyable,
+    // const-callable lambda: ThreadPool::enqueue wraps what it is given in std::bind, whose call
+    // operator may be const, and a mutable capture would not survive that wrapper.
+    auto work = std::make_shared<std::tuple<F, Args...>>(std::move(f), std::move(args)...);
+
+    // A refusal (a stopped pool) is thrown on the coroutine's own stack, so it becomes this task's
+    // error exactly as it did when the hop reported it (design 2.7).
+    (void)pool.enqueue([source, work]() {
+        try {
+            if constexpr (std::is_void_v<Result>) {
+                std::apply([](F& callable, Args&... arguments) { std::invoke(std::move(callable), std::move(arguments)...); }, *work);
+                source->setResult();
+            }
+            else {
+                Result value = std::apply([](F& callable, Args&... arguments) -> Result { return std::invoke(std::move(callable), std::move(arguments)...); },
+                                          *work);
+                source->setResult(std::move(value));
+            }
+        }
+        catch (...) {
+            source->setException(std::current_exception());
+        }
+    });
+
+    co_return co_await source->task();
 }
 
 /**
@@ -113,10 +212,11 @@ Task<std::invoke_result_t<F, Args...>> runOn(vine::ThreadPool& pool, F f, Args..
  * @param args Arguments passed to f (by value).
  * @return A task that completes with the callable's result.
  */
-template<typename F, typename... Args>
+template <typename F, typename... Args>
+[[nodiscard]]
 Task<std::invoke_result_t<F, Args...>> run(F f, Args... args)
 {
-    co_return co_await runOn(vine::ThreadPool::defaultPool(), std::move(f), std::move(args)...);
+    return runOn(vn::ThreadPool::defaultPool(), std::move(f), std::move(args)...);
 }
 
-V_ASYNC_NS_END
+VN_ASYNC_NS_END

@@ -1,0 +1,355 @@
+#pragma once
+
+#include <vine/backend_vk/backend_vk_global.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include <volk.h>
+
+#include <vine/backend_vk/internal/ContentAbi.hpp>
+#include <vine/backend_vk/internal/ContentRefusal.hpp>
+#include <vine/backend_vk/internal/PassTarget.hpp>
+#include <vine/graphics/FrameDescription.hpp>
+#include <vine/graphics/MaterialDescription.hpp>
+#include <vine/graphics/ProgramVariant.hpp>
+#include <vine/graphics/StateResolution.hpp>
+#include <vine/math/Matrix4x4.hpp>
+
+VN_BACKEND_VK_NS_BEGIN
+
+/**
+ * @brief The SHADOW MAP a content pass samples: whose map it is and how a fragment maps into it.
+ *
+ * @details
+ * - THE MAP ARRIVES AS A PASS INPUT, and this is the device's reading of what the TARGET said about it
+ *   (`RenderTarget::shadowOf` + `producerViewProjection`): a target is a map because it states whose shadow it is,
+ *   never because it happens to have a sampleable depth (a G-buffer does too).
+ * - THREE FACTS, each from its owner: the VIEW is the image the producing pass wrote (already in
+ *   `SHADER_READ_ONLY_OPTIMAL`, the device transitions it before the pass begins), the MATRIX is the producer's own
+ *   (light clip <- world, in the SDK's clip convention), and the LIGHT is the identity the map belongs to - what
+ *   the draw packet's announced lights are matched against, because the switch lives on the light.
+ * - AN EMPTY ONE MEANS "NO MAP": the content set binds the 1x1 white stand-in and the block's switch stays off, so
+ *   the engine's forward text takes its unshadowed path with the same pipeline.
+ * - IT IS RESOLVED AT THE CLAIM (`FrameDriver::claimPasses`) WITH THE REST OF THE FRAME'S READ SET, and the
+ *   record loop only states the transition the picture needs - so the resolution (which input is a map, is it readable,
+ *   does this frame lend it) happens once, under the target map's lock, and never on the recording path.
+ *
+ * @see ShadowBlock: the packing rules, the clip conversion and the reverse-Z comparison.
+ */
+struct ShadowSource {
+    VkImageView     view{ VK_NULL_HANDLE };       ///< The map's depth view, bound at set 0 binding 7.
+    bool            has_view_projection{ false }; ///< Whether the producer published how to read the map.
+    vn::math::Mat4d view_projection{};            ///< Light clip <- world, in the SDK's clip convention.
+    vn::graphics::LightId light{};                 ///< Whose map it is (a `LightId`; null = not a map).
+};
+
+/**
+ * @brief WHAT ONE FRAME RESOLVED: one `DrawPlan` per draw packet, and the frame-level texture facts every call binds.
+ *
+ * @details
+ * - WHY THIS NAME, AND WHY IT IS NOT BORROWED (`G12`). Every peer names the value a frame resolves for itself, and no
+ *   two agree: Filament calls it a `CommandStream` (its frame graph's front end writes it, the back end only reads),
+ *   Unreal caches `FMeshDrawCommand`s per view, Frostbite's frame graph is "compiled" into a render list. A borrowed
+ *   noun would therefore be one peer's word with this shape behind it; this one is named after the MOMENT that
+ *   produces it - the frame's HEAD, where every cache is asked exactly once - which is what makes the contract
+ *   sentence true: "the head resolves, the recording reads". The representation behind that phrase is this
+ *   backend's own: the SDK has no `DrawPlan` and must not grow one (`G7`).
+ * - IT IS NOT SEAM VOCABULARY (`G2`). `FrameHead` lives in `backend_vk/internal/`; the ADR that coined the word did so
+ *   while two backends shared the SPELLING (ADR-2026-11-16-redesign-seam-and-vocabulary), and the reference backend has
+ *   since retired. A second backend would spell its own resolved-frame value, not include this declaration.
+ * - A HEAD IS A VALUE, AND IT OWNS WHAT IT NAMES (`G4` / `G10`). Everything here was true when the caches were asked
+ *   (the buffers, the pipeline, the state, the slots); a release or a replacement that lands while the frame records
+ *   cannot change what this frame already resolved, and the objects the values name are parked until the device's
+ *   watermark (see `ContentParkFn`), so they stay valid for the frame that copied them.
+ * - WHAT IS FRAME-LEVEL AND WHAT IS PER PACKET. The 1x1 white stand-ins (2D and cube) and the two samplers are the
+ *   same for every packet of one frame, so they live HERE (resolved once at the head); the slots a packet binds are
+ *   its own, so they live in its `DrawPlan`. Recording reads the head and the plan, and asks no cache (`C3`).
+ * - THE CONTAINERS ARE REUSED ACROSS FRAMES. `beginFrame` / `beginPass` clear the slots and keep their capacity, so a
+ *   steady frame resolves without growing the vectors.
+ * - WHAT IT IS NOT. It is not a cache (see `ContentCaches`), and it is not the frame's scratch (see `FrameScratch`):
+ *   a head lives for one frame, belongs to one frame driver, and is discarded with it.
+ *
+ * @see `ContentPlanner::planCommand` / `planFullscreen` (what fills a plan), `ContentDraw` (the recorder that reads it).
+ */
+class FrameHead final {
+  public:
+    /**
+     * @brief One texture slot as the head resolved it: the view and the sampler it is read with.
+     */
+    struct SlotBinding {
+        VkImageView view{ VK_NULL_HANDLE }; ///< The uploaded image's view, or the 1x1 stand-in.
+        VkSampler   sampler{ VK_NULL_HANDLE };
+        bool        present{ false }; ///< Whether the material really names this slot (the shading's bit).
+    };
+
+    /**
+     * @brief ONE DRAW PACKET'S RESOLVED VALUE: everything recording it reads, and nothing recording it would ask.
+     *
+     * @details
+     * - `pipeline == VK_NULL_HANDLE` means "this call cannot be recorded": the head already stated why in the drawing
+     *   call's `ContentRefusal`, and the recorder skips exactly this plan.
+     * - THE ONE PAYLOAD THAT IS NOT SHARED is the content call's: material, variant and streams describe a
+     *   `DrawItem`, and a full-screen packet has none of them. The pipeline and the resolved state are what a screen
+     *   call uses beside its slots, which is why they are the common half of this value.
+     * - THE SLOTS ARE RESOLVED BEFORE THE RENDERING INSTANCE BEGINS, because a texture upload records a
+     *   buffer-to-image copy and an image barrier, neither of which is legal inside a rendering instance (the same rule
+     *   `ContentPlanner::resolveTextures` states for both frame verbs). The copies land on the frame's own command buffer,
+     *   ahead of every pass.
+     * - A VERTEX STREAM IS A HANDLE AND AN OFFSET (see `VertexBinding`): two channels of one arena share ONE uploaded
+     *   buffer and differ only where they start, so a `VkBuffer` alone cannot say what this draw reads.
+     */
+    struct DrawPlan {
+        /**
+         * @brief Where one vertex-input binding reads: the shared upload and the byte offset this channel starts at.
+         */
+        struct VertexBinding {
+            VkBuffer     buffer{ VK_NULL_HANDLE }; ///< The uploaded buffer this channel reads (shared with other readers).
+            VkDeviceSize offset{ 0 };              ///< Bytes from the buffer's start where this channel's first vertex is.
+        };
+
+        VkPipeline                         pipeline{ VK_NULL_HANDLE };
+        vn::graphics::ResolvedCommandState resolved{};
+        /// The colour attachment count this plan was resolved against: the length of the blend commands the recorder
+        /// issues, and the rule that a multi-attachment target never blends (see ContentDraw).
+        std::uint32_t color_attachments{ 0 };
+
+        /// The content call's payload (empty for a full-screen packet).
+        vn::sptr<const vn::graphics::MaterialDescription> material{}; ///< The material it is shaded with, or null (defaults).
+        vn::graphics::ProgramVariant         variant{};  ///< What the program was compiled under.
+        std::vector<VertexBinding>           vertex_streams{}; ///< The geometry's non-empty channels, in binding order.
+        std::uint32_t                        vertex_count{ 0 };
+        VkBuffer                             instance_buffer{ VK_NULL_HANDLE }; ///< The LAST binding, or null.
+        VkBuffer                             index_buffer{ VK_NULL_HANDLE };    ///< This command's primitive, or null.
+        std::uint32_t                        index_count{ 0 };
+        std::uint32_t                        first_index{ 0 }; ///< Where this primitive starts in the shared index upload.
+
+        /// The texture slots a CONTENT call binds (all of them absent for a full-screen packet, whose source and
+        /// imported textures are the two fields below).
+        std::array<SlotBinding, detail::kTextureSlots> slots{};
+
+        /// A full-screen packet's imported textures, in declaration order (see ContentPlanner::resolveImports): an
+        /// absent entry is one the cache could not serve, and its binding samples the stand-in. The capacity is the
+        /// full-screen ABI's sampler span; the recorder places them after the source's picture set - not at a constant
+        /// binding (see ContentDraw::recordFullscreen).
+        std::array<SlotBinding, detail::kFullscreenSamplerBindings> imports{};
+        /// How many entries of @ref imports the pass declared (the rest are untouched).
+        std::uint32_t import_count{ 0 };
+
+        /** @brief Releases what this plan names; the stream vector keeps its capacity. */
+        void clear() noexcept
+        {
+            pipeline          = VK_NULL_HANDLE;
+            resolved          = {};
+            color_attachments = 0;
+            material          = {};
+            variant           = {};
+            vertex_count      = 0;
+            instance_buffer   = VK_NULL_HANDLE;
+            index_buffer      = VK_NULL_HANDLE;
+            index_count       = 0;
+            first_index       = 0;
+            slots             = {};
+            imports           = {};
+            import_count      = 0U;
+            vertex_streams.clear();
+        }
+    };
+
+    /**
+     * @brief ONE DRAW PACKET of the frame: its plans (one per command; a full-screen packet has exactly one).
+     *
+     * @details
+     * - WHY IT IS A PACKET AND NOT A CALL (`G1` / `G6`). A "draw call" is ONE submitted draw - the number
+     *   `FrameCounters::draws` and every profiler count - while a packet is one pass' whole request for one view,
+     *   which records as N draws. The SDK spells that same fact `PassDraw::packets` and retired `DrawCall` for exactly
+     *   this reason, so the head uses the same word at the same level: one packet, one `plans` entry per command, and
+     *   the frame's count of them is `draw_packets`.
+     */
+    struct Packet {
+        std::vector<DrawPlan> plans{};
+        /// The head's first reason this packet could not be resolved (reported where the draw is recorded).
+        ContentRefusal refusal{};
+
+        /** @brief Releases the plans and the refusal; the plans vector keeps its capacity. */
+        void clear() noexcept
+        {
+            for (DrawPlan& plan : plans) {
+                plan.clear();
+            }
+            plans.clear();
+            refusal.clear();
+        }
+    };
+
+    /**
+     * @brief ONE PASS of the frame, in the order the frame states them.
+     */
+    struct Pass {
+        /// The pass' facts, filled where the frame CLAIMS what it will run (see FrameDriver::claimPasses): the
+        /// frame entry (its name and declared inputs), the draw it carries, and WHERE IT DRAWS as one value. ONE PASS,
+        /// ONE SLOT - the plan half below is what the head resolves INTO it, so the pass is one value here and not a
+        /// second list beside it (`G1`).
+        const vn::graphics::FrameDescription::Pass* entry{ nullptr };
+        const vn::graphics::PassDraw*               draw{ nullptr };
+        /// The attachment set this pass opens (an off-screen target, or the window's acquired image) and the facts a
+        /// pass needs from it - extent, compatibility, whether it already holds a picture, and the verbs (see
+        /// PassTarget). Read once per pass; a resize after the claim belongs to the next frame.
+        PassTarget target{};
+
+        /// The record each draw packet SAMPLES - a full-screen packet's source - one entry per packet, or null. It is
+        /// resolved where the frame CLAIMS the pass (see `FrameDriver::resolveReadSet`), so a release announced
+        /// after the claim parks the record instead of taking the picture away, and the record loop reads this value
+        /// rather than asking the target map again (which took its lock on the recording path).
+        std::vector<std::shared_ptr<TargetObjects>> sources{};
+        /// The record the pass' shadow map is read from (see `ShadowSource`), or null when it samples none. Kept alive
+        /// for the whole pass for the same reason `sources` is.
+        std::shared_ptr<TargetObjects> shadow_map{};
+        /// The shadow map this pass samples, as the claim resolved it - an empty one means "no map".
+        ShadowSource shadow{};
+
+        /// The draw packets, in the order the pass states them: one plan per command inside each (see Packet).
+        /// Index-parallel to `draw->packets`, so slot `i` is the same packet described there and resolved here.
+        std::vector<Packet> packets{};
+
+        /** @brief Releases every draw packet and the pass' facts; the vectors keep their capacity. */
+        void clear() noexcept
+        {
+            for (Packet& packet : packets) {
+                packet.clear();
+            }
+            packets.clear();
+            entry  = nullptr;
+            draw   = nullptr;
+            target = PassTarget{};
+            sources.clear();
+            shadow_map.reset();
+            shadow = ShadowSource{};
+        }
+    };
+
+  public:
+    FrameHead() = default;
+    FrameHead(const FrameHead&)            = delete;
+    FrameHead& operator=(const FrameHead&) = delete;
+
+  public:
+    /**
+     * @brief Opens a frame: forgets every pass and the frame-level texture facts; the storage is kept.
+     *
+     * @param reserve_passes How many passes the frame may have (a hint; the storage only ever grows).
+     */
+    void beginFrame(const std::size_t reserve_passes)
+    {
+        if (passes_.capacity() < reserve_passes) {
+            passes_.reserve(reserve_passes);
+            ++storage_grows_;
+        }
+        clear();
+    }
+
+    /**
+     * @brief Gets the slot for the frame's next pass, sized to @p packet_count draw packets.
+     *
+     * @param packet_count How many draw packets the pass states (a hint; the storage only ever grows).
+     * @return The slot to resolve into; valid until the next beginPass or beginFrame.
+     */
+    Pass& beginPass(const std::size_t packet_count)
+    {
+        if (used_ == passes_.size()) {
+            passes_.emplace_back();
+            ++storage_grows_;
+        }
+        Pass& slot = passes_[used_];
+        for (Packet& packet : slot.packets) {
+            packet.clear();
+        }
+        if (packet_count > slot.packets.capacity()) {
+            ++storage_grows_;
+        }
+        slot.packets.resize(packet_count);
+        // ONE READ SLOT PER PACKET, all null until `resolveReadSet` fills the ones that sample a target: sized HERE so
+        // the recording path indexes it without a check, and re-sized over reused storage like every other slot.
+        slot.sources.clear();
+        slot.sources.resize(packet_count);
+        ++used_;
+        return slot;
+    }
+
+    /**
+     * @brief Gets how many times the reusable storage had to GROW (a warm-up count, not a per-frame one).
+     *
+     * @details
+     * - THE WITNESS FOR THE FILE NOTE'S REUSE PROMISE (`G11`): "a steady frame resolves without growing the
+     *   vectors" is a claim about capacity, and this is the number that moves when a vector is rebuilt instead of
+     *   cleared. A steady frame must leave it unchanged; the first frames may grow it freely.
+     * - WHAT IT DOES NOT COUNT: the plan storage's other growth (`DrawPlan::vertex_streams`, the pipeline key's
+     *   channel list) happens outside this class and is not counted here - the counter proves the PASS/CALL storage,
+     *   which is the part this class owns.
+     *
+     * @return The cumulative growth count (0 before the first frame).
+     */
+    std::uint64_t storageGrows() const noexcept
+    {
+        return storage_grows_;
+    }
+
+    /** @brief Gets the passes resolved since beginFrame, in the frame's order. */
+    std::span<const Pass> passes() const noexcept
+    {
+        return std::span<const Pass>(passes_.data(), used_);
+    }
+
+    /**
+     * @brief Gets the passes this frame claimed, for the HEAD to resolve the plans into.
+     *
+     * @details
+     * - THE TWO PHASES OF ONE CONTAINER: the frame body CLAIMS a pass (facts, draw packets) before it touches the
+     *   caches, and then resolves every draw packet's plan into the same slot while it holds the cache lock. The
+     *   recorder afterwards reads the const view. A second list would let the two disagree about which pass is which,
+     *   which is why there is only this one.
+     *
+     * @return The claimed slots, in the frame's order (empty before the first beginPass).
+     */
+    std::span<Pass> passes() noexcept
+    {
+        return std::span<Pass>(passes_.data(), used_);
+    }
+
+    /** @brief Forgets every pass and every frame-level fact (a teardown, or a frame that will not record). */
+    void clear() noexcept
+    {
+        for (Pass& slot : passes_) {
+            slot.clear();
+        }
+        used_               = 0;
+        fallback_view       = VK_NULL_HANDLE;
+        fallback_cube_view  = VK_NULL_HANDLE;
+        fallback_sampler    = VK_NULL_HANDLE;
+        shadow_sampler      = VK_NULL_HANDLE;
+    }
+
+  public:
+    /// The 1x1 white stand-in an absent 2D texture slot binds (see ContentPlanner::resolveTextures); null when it
+    /// could not be made, which is the one condition under which a call must not record.
+    VkImageView fallback_view{ VK_NULL_HANDLE };
+    /// The 1x1x6 white cube stand-in a cube-sampled BaseColor slot binds when its map is absent; paired with
+    /// fallback_view (both are built together).
+    VkImageView fallback_cube_view{ VK_NULL_HANDLE };
+    /// The sampler the stand-in is read with (it also serves a full-screen packet's source attachments).
+    VkSampler fallback_sampler{ VK_NULL_HANDLE };
+    /// The sampler a shadow map is read with; null when the image cache has none (the recorder falls back to the
+    /// pair above).
+    VkSampler shadow_sampler{ VK_NULL_HANDLE };
+
+  private:
+    std::vector<Pass> passes_{};             ///< Slots, reused across frames (see beginPass).
+    std::size_t       used_{ 0 };            ///< Passes resolved since beginFrame.
+    std::uint64_t     storage_grows_{ 0 };   ///< How many times the reusable storage had to grow (see storageGrows).
+};
+
+VN_BACKEND_VK_NS_END

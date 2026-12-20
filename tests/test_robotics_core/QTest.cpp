@@ -2,11 +2,12 @@
 
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <vine/robotics/kinematics/Q.hpp>
 
-using namespace vine::robotics::kinematics;
+using namespace vn::robotics::kinematics;
 
 namespace
 {
@@ -69,8 +70,8 @@ TEST(QTest, ElemMul)
 
 TEST(QTest, ConcatAndAppend)
 {
-    Q a{ 1.0, 2.0 };
-    Q b{ 3.0 };
+    Q       a{ 1.0, 2.0 };
+    Q       b{ 3.0 };
     const Q c = a.concat(b);
     EXPECT_EQ(c, (Q{ 1.0, 2.0, 3.0 }));
 
@@ -92,7 +93,7 @@ TEST(QTest, SubQ)
 
 TEST(QTest, Set)
 {
-    Q           a(5);
+    Q            a(5);
     const double vals[] = { 9.0, 8.0 };
     a.set(2, vals, 2);
     EXPECT_EQ(a[2], 9.0);
@@ -113,7 +114,7 @@ TEST(QTest, Norm)
 
 TEST(QTest, ToStdVector)
 {
-    Q                          a{ 1.0, 2.0, 3.0 };
+    Q                         a{ 1.0, 2.0, 3.0 };
     const std::vector<double> v = a.toStdVector();
     ASSERT_EQ(v.size(), 3u);
     EXPECT_EQ(v[0], 1.0);
@@ -168,3 +169,15 @@ TEST(QTest, ArithmeticOperators)
 
 // Silence unused-constant warning when kTol is not referenced by some builds.
 static_assert(kTol > 0.0, "kTol must be positive");
+
+// An operation that grows the vector past its inline capacity allocates; the exception specification has to say so, or
+// an exhausted allocator calls std::terminate instead of reporting std::bad_alloc to the caller.
+static_assert(!noexcept(std::declval<Q&>().append(0.0)), "append() can allocate");
+static_assert(!noexcept(std::declval<Q&>().append(std::declval<const Q&>())), "append() can allocate");
+static_assert(!noexcept(std::declval<const Q&>().concat(std::declval<const Q&>())), "concat() constructs a copy");
+static_assert(!noexcept(std::declval<const Q&>() * 2.0), "operator* constructs a result");
+static_assert(!noexcept(std::declval<const Q&>() / 2.0), "operator/ constructs a result");
+
+// The in-place forms only write storage that already exists.
+static_assert(noexcept(std::declval<Q&>() *= 2.0), "operator*= does not allocate");
+static_assert(noexcept(std::declval<Q&>() /= 2.0), "operator/= does not allocate");

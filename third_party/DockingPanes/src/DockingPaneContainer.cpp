@@ -29,6 +29,7 @@
 
 #include "DockingPaneContainer.h"
 #include "DockingPaneFlyoutWidget.h"
+#include "DockingPaneGeometry.h"
 #include "DockingPaneGlow.h"
 #include "DockingPaneManager.h"
 #include "DockingPaneTheme.h"
@@ -127,25 +128,35 @@ void DockingPaneContainer::floatPane(QRect)
 
     setState(DockingPaneBase::Floating);
 
+    // A floating pane is resized by the user, so it needs a floor: without one it can
+    // be dragged down to a few pixels and cannot be grabbed again. Dropped again when
+    // the pane docks back (DockingPaneManager::dockPane), so docked layouts are not
+    // constrained by it.
+    DockingPaneGeometry::applyFloatingMinimum(this);
+
     if (m_floatingGlow) {
         delete m_floatingGlow;
     }
 
     m_floatingGlow = new DockingPaneGlow(this, dockingManager()->mainWindow());
+
+    DockingPaneGeometry::keepTitleBarReachable(this, titleHeight());
 }
 
-void DockingPaneContainer::floatPane(QPoint pos)
+void DockingPaneContainer::floatPane(QPoint offset)
 {
     QRect paneRect;
 
     paneRect.setTopLeft(mapToGlobal(QPoint(0, 0)));
-    paneRect.setBottomRight(mapToGlobal(QPoint(width(), height())));
+    paneRect.setBottomRight(mapToGlobal(QPoint(width() - 1, height() - 1)));
 
     m_dockingManager->closePane(this);
 
     setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint);
 
-    paneRect.translate(pos);
+    // The argument is an offset from the position the pane had while docked, not a
+    // target position: the pane keeps following the drag that detached it.
+    paneRect.translate(offset);
 
     this->move(paneRect.topLeft());
 
@@ -155,6 +166,11 @@ void DockingPaneContainer::floatPane(QPoint pos)
 
     this->show();
     this->activateWindow();
+}
+
+int DockingPaneContainer::titleHeight() const
+{
+    return m_titleWidget != nullptr ? m_titleWidget->height() : 0;
 }
 
 DockingPaneFlyoutWidget* DockingPaneContainer::openFlyout(bool hasFocus, QWidget* parent, FlyoutPosition pos, DockingPaneContainer* pane)
@@ -204,15 +220,12 @@ DockingPaneContainer* DockingPaneContainer::getPane(int)
     return (this);
 }
 
-QWidget* DockingPaneContainer::clientWidget()
-{
-    return (m_clientWidget);
-}
-
 void DockingPaneContainer::setClientWidget(QWidget* widget)
 {
-    while (m_clientLayout->count()) {
-        m_clientLayout->takeAt(0);
+    // Take and delete: QLayout::takeAt() hands ownership of the item to the caller, so
+    // dropping it would leak one item per content move.
+    while (QLayoutItem* item = m_clientLayout->takeAt(0)) {
+        delete item;
     }
 
     // Keep the member in sync: m_clientWidget must always be the widget that is
@@ -220,14 +233,7 @@ void DockingPaneContainer::setClientWidget(QWidget* widget)
     // (a host may swap the content after creation, e.g. replace the temporary
     // placeholder; leaving the stale pointer behind made clientWidget() return
     // a dangling widget once the old one was deleted).
-    m_clientWidget = widget;
-
-    // The title bar forwards focus to the client; keep the proxy in sync with
-    // the current client for the same reason as m_clientWidget above (a stale
-    // proxy pointing at a replaced/deleted content widget crashes on focus).
-    if (m_titleWidget) {
-        m_titleWidget->setFocusProxy(widget);
-    }
+    setPageWidget(widget);
 
     // A layout cannot hold a null widget (QGridLayout::addWidget(nullptr)
     // asserts in debug and crashes in release). A null client means "clear",
@@ -239,6 +245,18 @@ void DockingPaneContainer::setClientWidget(QWidget* widget)
     m_clientLayout->addWidget(widget);
 
     widget->setVisible(true);
+}
+
+void DockingPaneContainer::setPageWidget(QWidget* widget)
+{
+    m_clientWidget = widget;
+
+    // The title bar forwards focus to the client; keep the proxy in sync with
+    // the current client for the same reason as m_clientWidget above (a stale
+    // proxy pointing at a replaced/deleted content widget crashes on focus).
+    if (m_titleWidget) {
+        m_titleWidget->setFocusProxy(widget);
+    }
 }
 
 void DockingPaneContainer::saveLayout(QDomNode* parentNode, bool includeGeometry)
@@ -279,11 +297,6 @@ void DockingPaneContainer::setClosable(bool closable)
 {
     m_closable = closable;
     m_closeButton->setVisible(closable);
-}
-
-bool DockingPaneContainer::isClosable() const
-{
-    return m_closable;
 }
 
 void DockingPaneContainer::continueDrag(QPoint pos)

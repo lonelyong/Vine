@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "logging_global.hpp"
 
@@ -13,17 +13,19 @@
 #include "LogLevel.hpp"
 #include "LogSink.hpp"
 
-V_LOGGING_NS_BEGIN
+VN_LOGGING_NS_BEGIN
 
 /**
  * @brief A named logger dispatching records to a set of sinks.
  *
- * Logger wraps an spdlog logger behind a private implementation, so no spdlog
- * header leaks into this interface. A logger is a cheap shared value: copies
- * refer to the same underlying spdlog logger.
+ * @details
+ * - Logger wraps an spdlog logger behind a private implementation, so no spdlog header leaks into this interface.
+ * - A logger is a cheap shared value: copies refer to the same underlying spdlog logger.
+ * - The formatted level methods take the source location as a parameter because a member function cannot see its
+ *   caller: a std::source_location::current() evaluated inside Logger would name this header. The macros in Log.hpp
+ *   expand VN_HERE at the call site; a direct call passes the location it means to report.
  */
-class V_LOGGING_API Logger
-{
+class VN_LOGGING_API Logger {
   public:
     /**
      * @brief Creates an empty logger that produces no output.
@@ -48,8 +50,18 @@ class V_LOGGING_API Logger
      */
     Logger(std::string name, LogLevel level, std::vector<LogSink> sinks, std::string pattern = {});
 
+    /**
+     * @brief Returns the logger name.
+     *
+     * @return The name given at construction; empty for the silent logger.
+     */
     const std::string& name() const;
 
+    /**
+     * @brief Returns the minimum level of records passed to sinks.
+     *
+     * @return The current level; LogLevel::Off for the silent logger.
+     */
     LogLevel level() const;
 
     /**
@@ -111,143 +123,165 @@ class V_LOGGING_API Logger
     /**
      * @brief Logs a pre-formatted message at the given level.
      *
+     * Never throws: a sink that fails to write is reported once on stderr and the
+     * record is dropped, so logging can never decide what the caller does next.
+     *
      * @param level Log level.
      * @param message Message text; no formatting is applied.
      * @param loc Source location, defaulting to the call site.
      */
-    void log(LogLevel level, std::string message, const std::source_location& loc = std::source_location::current());
+    void log(LogLevel level, std::string message, const std::source_location& loc = std::source_location::current()) noexcept;
 
+    /**
+     * @brief Logs a formatted record at trace level.
+     *
+     * @param loc Call site to record; VN_HERE means "here".
+     * @param fmt std::format pattern; an argument mismatch writes the pattern itself.
+     * @param args Arguments substituted into fmt.
+     */
     template <typename... Args>
-    void trace(std::string_view fmt, Args&&... args);
+    void trace(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept;
 
+    /**
+     * @brief Logs a formatted record at debug level.
+     *
+     * @param loc Call site to record; VN_HERE means "here".
+     * @param fmt std::format pattern; an argument mismatch writes the pattern itself.
+     * @param args Arguments substituted into fmt.
+     */
     template <typename... Args>
-    void debug(std::string_view fmt, Args&&... args);
+    void debug(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept;
 
+    /**
+     * @brief Logs a formatted record at info level.
+     *
+     * @param loc Call site to record; VN_HERE means "here".
+     * @param fmt std::format pattern; an argument mismatch writes the pattern itself.
+     * @param args Arguments substituted into fmt.
+     */
     template <typename... Args>
-    void info(std::string_view fmt, Args&&... args);
+    void info(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept;
 
+    /**
+     * @brief Logs a formatted record at warning level.
+     *
+     * @param loc Call site to record; VN_HERE means "here".
+     * @param fmt std::format pattern; an argument mismatch writes the pattern itself.
+     * @param args Arguments substituted into fmt.
+     */
     template <typename... Args>
-    void warn(std::string_view fmt, Args&&... args);
+    void warn(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept;
 
+    /**
+     * @brief Logs a formatted record at error level.
+     *
+     * @param loc Call site to record; VN_HERE means "here".
+     * @param fmt std::format pattern; an argument mismatch writes the pattern itself.
+     * @param args Arguments substituted into fmt.
+     */
     template <typename... Args>
-    void error(std::string_view fmt, Args&&... args);
+    void error(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept;
 
+    /**
+     * @brief Logs a formatted record at critical level.
+     *
+     * @param loc Call site to record; VN_HERE means "here".
+     * @param fmt std::format pattern; an argument mismatch writes the pattern itself.
+     * @param args Arguments substituted into fmt.
+     */
     template <typename... Args>
-    void critical(std::string_view fmt, Args&&... args);
-
-    template <typename... Args>
-    void trace(const std::source_location& loc, std::string_view fmt, Args&&... args);
-
-    template <typename... Args>
-    void debug(const std::source_location& loc, std::string_view fmt, Args&&... args);
-
-    template <typename... Args>
-    void info(const std::source_location& loc, std::string_view fmt, Args&&... args);
-
-    template <typename... Args>
-    void warn(const std::source_location& loc, std::string_view fmt, Args&&... args);
-
-    template <typename... Args>
-    void error(const std::source_location& loc, std::string_view fmt, Args&&... args);
-
-    template <typename... Args>
-    void critical(const std::source_location& loc, std::string_view fmt, Args&&... args);
+    void critical(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept;
 
   private:
+    /**
+     * @brief Formats and writes one record; every failure is swallowed and reported once.
+     */
     template <typename... Args>
-    void writeFormatted(LogLevel level, const std::source_location& loc, std::string_view fmt, Args&&... args);
+    void writeFormatted(LogLevel level, const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept;
 
     struct Impl;
     std::shared_ptr<Impl> d;
 };
 
-template <typename... Args>
-void Logger::trace(std::string_view fmt, Args&&... args)
-{
-    trace(std::source_location::current(), fmt, std::forward<Args>(args)...);
-}
+/**
+ * @brief Reports that logging itself failed, once per process.
+ *
+ * Called from the noexcept logging path when formatting or a sink threw. The
+ * notice goes to stderr because the logger is what broke; it is emitted only the
+ * first time, so a broken sink cannot flood the console.
+ */
+VN_LOGGING_API void reportLoggingFailure() noexcept;
 
 template <typename... Args>
-void Logger::debug(std::string_view fmt, Args&&... args)
-{
-    debug(std::source_location::current(), fmt, std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-void Logger::info(std::string_view fmt, Args&&... args)
-{
-    info(std::source_location::current(), fmt, std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-void Logger::warn(std::string_view fmt, Args&&... args)
-{
-    warn(std::source_location::current(), fmt, std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-void Logger::error(std::string_view fmt, Args&&... args)
-{
-    error(std::source_location::current(), fmt, std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-void Logger::critical(std::string_view fmt, Args&&... args)
-{
-    critical(std::source_location::current(), fmt, std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-void Logger::trace(const std::source_location& loc, std::string_view fmt, Args&&... args)
+void Logger::trace(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept
 {
     writeFormatted(LogLevel::Trace, loc, fmt, std::forward<Args>(args)...);
 }
 
 template <typename... Args>
-void Logger::debug(const std::source_location& loc, std::string_view fmt, Args&&... args)
+void Logger::debug(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept
 {
     writeFormatted(LogLevel::Debug, loc, fmt, std::forward<Args>(args)...);
 }
 
 template <typename... Args>
-void Logger::info(const std::source_location& loc, std::string_view fmt, Args&&... args)
+void Logger::info(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept
 {
     writeFormatted(LogLevel::Info, loc, fmt, std::forward<Args>(args)...);
 }
 
 template <typename... Args>
-void Logger::warn(const std::source_location& loc, std::string_view fmt, Args&&... args)
+void Logger::warn(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept
 {
     writeFormatted(LogLevel::Warn, loc, fmt, std::forward<Args>(args)...);
 }
 
 template <typename... Args>
-void Logger::error(const std::source_location& loc, std::string_view fmt, Args&&... args)
+void Logger::error(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept
 {
     writeFormatted(LogLevel::Error, loc, fmt, std::forward<Args>(args)...);
 }
 
 template <typename... Args>
-void Logger::critical(const std::source_location& loc, std::string_view fmt, Args&&... args)
+void Logger::critical(const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept
 {
     writeFormatted(LogLevel::Critical, loc, fmt, std::forward<Args>(args)...);
 }
 
 template <typename... Args>
-void Logger::writeFormatted(LogLevel level, const std::source_location& loc, std::string_view fmt, Args&&... args)
+void Logger::writeFormatted(LogLevel level, const std::source_location& loc, std::string_view fmt, Args&&... args) noexcept
 {
-    if (!isEnabled(level)) {
-        return;
-    }
-
-    std::string message;
+    // Everything is guarded: formatting allocates (std::bad_alloc) and reports
+    // mismatches as std::format_error, and the sink call can throw as well. A
+    // logging failure is reported once and dropped, never propagated.
     try {
-        message = std::vformat(fmt, std::make_format_args(args...));
+        if (!isEnabled(level)) {
+            return;
+        }
+
+        std::string message;
+        try {
+            message = std::vformat(fmt, std::make_format_args(args...));
+        }
+        catch (const std::format_error&) {
+            message = std::string(fmt);
+        }
+        log(level, std::move(message), loc);
     }
-    catch (const std::format_error&) {
-        message = std::string(fmt);
+    catch (...) {
+        reportLoggingFailure();
     }
-    log(level, std::move(message), loc);
 }
 
-V_LOGGING_NS_END
+VN_LOGGING_NS_END
+
+/**
+ * @brief The current call site, for the level methods' explicit location parameter.
+ *
+ * @details
+ * - A macro rather than a function: std::source_location::current() reports where it is evaluated, so it has to be
+ *   evaluated at the call site; a function wrapping it would report its own body.
+ * - The VN_LOGx macros use it, and a caller that logs through a Logger it holds writes the same thing:
+ *   `logger.info(VN_HERE, "mesh loaded, {} triangles", count)`.
+ */
+#define VN_HERE ::std::source_location::current()

@@ -1,9 +1,9 @@
-#include <vine/math/Isometry3.hpp>
+﻿#include <vine/math/Isometry3.hpp>
 
 #include <vine/math/Point3.hpp>
 #include <vine/math/Vector3.hpp>
 
-V_MATH_NS_BEGIN
+VN_MATH_NS_BEGIN
 
 template <typename T>
 void Isometry3<T>::invert()
@@ -47,7 +47,7 @@ Isometry3<T>& Isometry3<T>::preRotate(const Quaternion<T>& quat)
 {
     // T := T_rot * T = (quat * q, quat * t)
     translation = quat * translation;
-    rotation = quat * rotation;
+    rotation    = quat * rotation;
     return *this;
 }
 
@@ -78,9 +78,7 @@ Isometry3<T> Isometry3<T>::operator*(const Isometry3<T>& right) const
     Isometry3<T> result;
     result.rotation    = rotation * right.rotation;
     const auto rotated = rotation * right.translation;
-    result.translation = Point3<T>(translation.x + rotated.x,
-                                   translation.y + rotated.y,
-                                   translation.z + rotated.z);
+    result.translation = Point3<T>(translation.x + rotated.x, translation.y + rotated.y, translation.z + rotated.z);
     return result;
 }
 
@@ -96,9 +94,7 @@ Point3<T> operator*(const Isometry3<T>& t, const Point3<T>& p)
 {
     // p' = q * p + t
     const auto rotated = t.rotation * p;
-    return Point3<T>(rotated.x + t.translation.x,
-                     rotated.y + t.translation.y,
-                     rotated.z + t.translation.z);
+    return Point3<T>(rotated.x + t.translation.x, rotated.y + t.translation.y, rotated.z + t.translation.z);
 }
 
 template <typename T>
@@ -108,11 +104,11 @@ Vector3<T> operator*(const Isometry3<T>& t, const Vector3<T>& v)
     return t.rotation * v;
 }
 
-template class V_MATH_API Isometry3<float>;
-template class V_MATH_API Isometry3<double>;
-template V_MATH_API Point3<float> operator*(const Isometry3<float>&, const Point3<float>&);
-template V_MATH_API Point3<double> operator*(const Isometry3<double>&, const Point3<double>&);
-template V_MATH_API Vector3<float> operator*(const Isometry3<float>&, const Vector3<float>&);
-template V_MATH_API Vector3<double> operator*(const Isometry3<double>&, const Vector3<double>&);
+template class VN_MATH_API Isometry3<float>;
+template class VN_MATH_API Isometry3<double>;
+template VN_MATH_API Point3<float> operator*(const Isometry3<float>&, const Point3<float>&);
+template VN_MATH_API Point3<double> operator*(const Isometry3<double>&, const Point3<double>&);
+template VN_MATH_API Vector3<float> operator*(const Isometry3<float>&, const Vector3<float>&);
+template VN_MATH_API Vector3<double> operator*(const Isometry3<double>&, const Vector3<double>&);
 
-V_MATH_NS_END
+VN_MATH_NS_END

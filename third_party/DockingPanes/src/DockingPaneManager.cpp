@@ -5,6 +5,7 @@
 #include "DockingPaneClient.h"
 #include "DockingPaneContainer.h"
 #include "DockingPaneFlyoutWidget.h"
+#include "DockingPaneGeometry.h"
 #include "DockingPaneSplitterContainer.h"
 #include "DockingPaneTabbedContainer.h"
 #include "DockingTargetWidget.h"
@@ -328,6 +329,12 @@ void DockingPaneManager::closePane(DockingPaneBase* dockingPane)
     }
 
     if (parentSplitter) {
+        // A PANE LEAVING THE DOCK TREE IS NOT A WINDOW. `setParent(nullptr)` makes a widget a top-level one, and Qt
+        // keeps a widget that is on screen visible when it becomes one - so a pane closed while it was docked flashed
+        // as a black top-level window for one turn (the frame is destroyed right after by replacePane()/deletePane()).
+        // "Closed" already means invisible, so it is hidden before the detach; an expand()/addPane() path that re-adds
+        // it shows it again.
+        dockingPane->hide();
         dockingPane->setParent(nullptr);
 
         if (parentSplitter->m_splitterWidget->count() == 1) {
@@ -620,7 +627,12 @@ void DockingPaneManager::openFlyout(DockAutoHideButton* button)
     Q_D(DockingPaneManager);
 
     if (d->m_flyoutWidget) {
-        if (button->pane() == d->m_flyoutWidget->pane()) {
+        // Same pane: a *hidden* flyout (focus loss, finished drag) must not short-circuit
+        // here, otherwise the pane can never be popped out again -- treat it as gone and
+        // rebuild below. A visible one is only brought to the front.
+        if (button->pane() == d->m_flyoutWidget->pane() && d->m_flyoutWidget->isVisible()) {
+            d->m_flyoutWidget->raise();
+
             return;
         }
 
@@ -701,6 +713,12 @@ DockingPaneBase* DockingPaneManager::dockPane(DockingPaneBase* paneToDock, DockP
 {
     Q_D(DockingPaneManager);
 
+    // The pane is docked again, so the floating size floor no longer applies: a docked
+    // pane has to be able to follow its splitter.
+    if (auto* dockedContainer = qobject_cast<DockingPaneContainer*>(paneToDock)) {
+        DockingPaneGeometry::clearFloatingMinimum(dockedContainer);
+    }
+
     DockingPaneSplitterContainer*                   parentSplitter;
     DockingPaneSplitterContainer::SplitterDirection direction;
 
@@ -734,6 +752,16 @@ DockingPaneBase* DockingPaneManager::dockPane(DockingPaneBase* paneToDock, DockP
             closePane(paneToDock);
 
             paneToDock->setState(DockingPaneBase::Tabbed);
+        }
+        else if (parentContainer == nullptr || parentContainer->state() == DockingPaneBase::Floating || parentContainer->state() == DockingPaneBase::Pinned) {
+            // A tab needs a pane container that lives in the dock tree: the client area, a
+            // splitter, a floating window and an auto-hidden flyout cannot host tabs. Such a
+            // neighbour would reach replacePane() below, which cannot insert a pane outside the
+            // dock tree, so the new tab group would be left as a hidden top level window and
+            // both panes would disappear. Ignore the request so the pane stays untouched.
+            qWarning() << "DockingPaneManager::dockPane: dockTab needs a docked pane or tab group as neighbour, ignoring";
+
+            return (paneToDock);
         }
         else {
             auto* newContainer = new DockingPaneTabbedContainer(nullptr);
@@ -780,6 +808,22 @@ DockingPaneBase* DockingPaneManager::dockPane(DockingPaneBase* paneToDock, DockP
     }
     else {
         parentSplitter = qobject_cast<DockingPaneSplitterContainer*>(getDockingParent(neighbourPane->parentWidget()));
+
+        // A neighbour outside the dock tree (a floating pane, or a pane currently living in
+        // a tab group) cannot say where the new splitter belongs: the splitter below would
+        // be built and never inserted, silently hiding both panes. Fall back to the client
+        // pane (dock against the dock area) and, when even that has no splitter, to the root
+        // so the tree is rebuilt around it.
+        if (parentSplitter == nullptr) {
+            qWarning() << "DockingPaneManager::dockPane: neighbour is not docked, docking against the dock area";
+
+            neighbourPane  = d->m_clientPane;
+            parentSplitter = qobject_cast<DockingPaneSplitterContainer*>(getDockingParent(neighbourPane->parentWidget()));
+
+            if (parentSplitter == nullptr) {
+                neighbourPane = d->m_rootPane;
+            }
+        }
     }
 
     if ((dockPosition == dockLeft) || (dockPosition == dockRight)) {
@@ -814,7 +858,12 @@ DockingPaneBase* DockingPaneManager::dockPane(DockingPaneBase* paneToDock, DockP
         sizes = parentSplitter->m_splitterWidget->sizes();
     }
 
-    neighbourPane->setParent(nullptr);
+    // MOVE THE PANE INTO ITS NEXT PARENT; DO NOT DETACH IT. `setParent(nullptr)` turns the neighbour into a top-level
+    // window, and Qt keeps a widget that is on screen visible when it becomes one - at startup that neighbour is the
+    // docking widget's client area (an untitled QWidget still at Qt's default 640x480), which flashed as a black
+    // window until the next statement put it back into this splitter. Handing it to the splitter that will hold it
+    // takes it out of the old parent without ever being a window of its own.
+    neighbourPane->setParent(newSplitter->m_splitterWidget);
 
     if ((dockPosition == dockLeft) || (dockPosition == dockTop)) {
         if (direction == DockingPaneSplitterContainer::splitHorizontal) {
@@ -1177,6 +1226,11 @@ void DockingPaneManager::floatingPaneMoved(DockingPaneBase* pane, QPoint cursorP
     }
 
     if (!overPane) {
+        // The docking-area edge stickers sit on the border, where no pane covers the cursor.
+        if (handleFrameEdgeHit(cursorPos)) {
+            return;
+        }
+
         // Cursor is not over any pane: clear everything left from a previous
         // position.
         if (d->m_targetWidget) {
@@ -1216,6 +1270,11 @@ void DockingPaneManager::floatingPaneEndMove(DockingPaneBase* pane, QPoint curso
         }
     }
 
+    if (d->m_targetPosition < 0) {
+        handleFrameEdgeHit(cursorPos);
+    }
+
+
     if (d->m_targetWidget) {
         d->m_targetWidget->hide();
     }
@@ -1224,7 +1283,9 @@ void DockingPaneManager::floatingPaneEndMove(DockingPaneBase* pane, QPoint curso
         d->m_dockingStickers->hide();
     }
 
-    if (d->m_targetPane) {
+    // Both anchors dock here: a pane hit (m_targetPane set) and an edge hit (m_targetPane
+    // stays null and the frame cases below remap to the docking-area edge).
+    if (d->m_targetPosition >= 0) {
         switch (d->m_targetPosition) {
         case DockingFrameStickers::paneLeft:
         {
@@ -1292,13 +1353,32 @@ void DockingPaneManager::floatingPaneEndMove(DockingPaneBase* pane, QPoint curso
 
             break;
         }
-        default: throw std::runtime_error("Unknown docking positin.");
+        default:
+        {
+            // Defensive: an unknown sticker must not take the application down - a
+            // throw here would leave the mouse release handler through the Qt event
+            // loop and call std::terminate.
+            qWarning() << "DockingPaneManager: unknown docking target, dropping the pane in place";
+            break;
+        }
         }
 
-        DockingPaneBase* dockedPane = dockPane(pane, static_cast<DockPosition>(d->m_targetPosition), d->m_targetPane);
+        if (d->m_targetPosition >= 0) {
+            DockingPaneBase* dockedPane = dockPane(pane, static_cast<DockPosition>(d->m_targetPosition), d->m_targetPane);
 
-        dockedPane->activateWindow();
-        dockedPane->setFocus();
+            // activateWindow() is pointless on a child widget (a docked pane is one);
+            // the focus is what matters after docking.
+            dockedPane->setFocus();
+        }
+    }
+    else if (auto* floatingContainer = qobject_cast<DockingPaneContainer*>(pane)) {
+        // Released over free desktop while floating: keep the title bar reachable, otherwise a
+        // fast drag can park the pane outside the screen where it cannot be grabbed again. A
+        // docked pane is not floating (the release was a click or a below-threshold drag) and
+        // must not be moved at all: it is a child widget in a splitter cell.
+        if (floatingContainer->state() == DockingPaneBase::Floating) {
+            DockingPaneGeometry::keepTitleBarReachable(floatingContainer, floatingContainer->titleHeight());
+        }
     }
 
     d->m_targetPosition = -1;
@@ -1755,6 +1835,49 @@ void DockingPaneManager::updateAllSplitters(DockingPaneSplitterContainer* parent
             }
         }
     }
+}
+
+bool DockingPaneManager::handleFrameEdgeHit(QPoint cursorPos)
+{
+    Q_D(DockingPaneManager);
+
+    if (!d->m_dockingStickers) {
+        return (false);
+    }
+
+    DockingFrameStickers::DockingPosition framePosition;
+
+    if (!d->m_dockingStickers->getFrameHit(cursorPos, &framePosition)) {
+        return (false);
+    }
+
+    d->m_targetPosition = framePosition;
+    d->m_targetPane     = nullptr;
+
+    d->m_dockingStickers->show();
+    d->m_dockingStickers->raise();
+
+    if (d->m_targetWidget) {
+        const QRect frameRect(d->m_thisWidget->mapToGlobal(d->m_thisWidget->rect().topLeft()),
+                              d->m_thisWidget->mapToGlobal(d->m_thisWidget->rect().bottomRight()));
+
+        QRect preview(frameRect);
+
+        switch (framePosition) {
+        case DockingFrameStickers::frameLeft: preview.setRight(preview.left() + (frameRect.width() * 0.25)); break;
+        case DockingFrameStickers::frameRight: preview.setLeft(preview.right() - (frameRect.width() * 0.25)); break;
+        case DockingFrameStickers::frameTop: preview.setBottom(preview.top() + (frameRect.height() * 0.25)); break;
+        case DockingFrameStickers::frameBottom: preview.setTop(preview.bottom() - (frameRect.height() * 0.25)); break;
+        default: break;
+        }
+
+        d->m_targetWidget->move(preview.topLeft());
+        d->m_targetWidget->resize(preview.size());
+        d->m_targetWidget->show();
+        d->m_targetWidget->raise();
+    }
+
+    return (true);
 }
 
 bool DockingPaneManager::updateFloatingPane(DockingPaneBase* currentPane, QPoint cursorPos)

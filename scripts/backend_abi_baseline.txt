@@ -1,0 +1,134 @@
+# Backend ABI surface baseline - scripts/check_backend_abi.py.
+#
+# One line per frozen revision: <VN_RENDER_BACKEND_ABI_VERSION> <sha256 of the contract surface>.
+# The surface is the quoted-include closure of the headers a backend module implements or reads by value
+# (see the script's SEEDS and its doc for what counts inside a header).
+#
+# APPEND-ONLY. The batch that moves the surface appends a line with the NEW revision and changes the #define in
+# BackendAbi.hpp in the same commit. An existing line is never edited: that is what makes "the surface moved and the
+# number moved with it" visible in the diff, and what catches the case where it did not (review 34: a field was added
+# to Capabilities::Limits at an unchanged revision).
+#
+# 4 - the revision that added `Capabilities::Limits::max_target_extent` (review 28). Revisions 1-3 predate this gate;
+#     their surfaces are in git (the header's revision list says what each one moved).
+4 c4f354a4732181898b922b37144231ec605c53148492a3b42a7ba35660b358a7
+# 5 - the revision that added `Capabilities::Limits::max_texture_extent` (review 40).
+5 d22d6e00801260eee7aabf3859410d9955a9a5873a1422e5733d612d9ea11f41
+# 6 - `PresentOutcome` gained `Outdated`, between `Skipped` and `Lost`: an enum's body is the set of values a module
+#     returns and a host switches on, so a 5u module's `Lost` (2u) would read as `Outdated` here. The value splits one
+#     answer into the two facts it carried - "the chain stopped matching the surface, rebuild it and draw into it on
+#     the next frame" (no host move) versus "the surface is gone" (re-attach).
+6 e343254f5dabc5ae84b7d37d9d3a36f202f3964e3a6b1d45fb000e4bc4222209
+# 7 - the depth a target's plan states may be READ, and the declaration decides which images exist (`TargetDesc::sampled_depth`;
+#     a 6u module would resolve into a picture nobody created); and `LightValue::shadow_strength` is appended (the shadow
+#     block's strength stopped being a constant). Both are values a module reads by value, so the layouts are the surface.
+7 4fdd3551d338422a7a6c8994a28b09c561f3e6873547eeb5488052b9c56d7e12
+# 8 - `Capabilities::Limits` gained `max_sampler_lod_bias` and `max_sampler_count` (review 42 `R42-2`): the same
+#     by-value hazard as 4u/5u - a 7u module writes the shorter layout into an 8u host's return slot. The two numbers
+#     are what a host keeps its own sampler states in range with: the bias is CLAMPED, the count REFUSED
+#     (`vk-backend.md` 2.27).
+8 2183f14496592bef371123c8792b782750ca2901f033a96eee64599b2abd0e10
+# 9 - the tagged native window handle replaced a bare `void*` in `DeviceDesc::native_handle`,
+#     `RenderDevice::createSurfaceTarget` and `WindowPresentTarget::setWindowHandle` / `nativeHandle`
+#     (`windowing-design.md` 2.7; the bump the batch that landed the handle had missed).
+9 faf9a717ea8ab7cba590503fe95687c8ccd0349949e93e55294d02b3d0b8f0d7
+# 10 - `GeometryDescription`, `ShaderProgramDescription` and `Texture` gained their lease cell (`Lease.hpp`), a data
+#      member each: the three layouts a backend reads by value grew. The extractor was widened in the same commit - a
+#      field whose braced initialiser calls something (`T x_{ make() };`) used to read as a method, so the surface had
+#      been moving at an unchanged revision since `Buffer`'s cell landed.
+10 5dd569daf98bb91e9173645f4f680f38c7385603eac5bb77bf324d5b966c3657
+# 11 - `GeometryDescription` gained its identity (`ContentRef`, `ref()`) and `Texture` gained its id (`TextureId`): a
+#      residency table keys by the value's own identity instead of its address, which deletes the address-vs-identity
+#      guard every lookup carried. Both are data members, so both layouts grew - the hazard 10u records, one revision on.
+11 0d15444cf420978c5f19698479a33fbfbc50cb4a316387293226aa43b67ba2d6
+# 12 - `AttachmentPolicy` left `FrameDescription.hpp` for its own header (a host writes one now: `PassDesc::attachments`)
+#      and its attachment-0 default became the module's grey instead of a zero-initialised colour. NO LAYOUT MOVED - the
+#      type, its fields and every seed header's declarations are the same ones a module compiled at 11 reads, because
+#      `FrameDescription.hpp` still includes the new header. The bump is the gate's textual freeze asking, and the honest
+#      answer to "did a human check" is that one did: this is a source move plus one initialiser, not a break.
+12 2f2ee5ec97a6971013b5d72e73ac924f25e477464feafd6cb2716579d067aaae
+# 13 - `Target` closed its five form fields (private `kind_` / `target_` / `name_` / `extent_` / `shape_`, the three
+#      factories `window()` / `explicitTarget()` / `transient()` and read-only accessors). The frozen set reaches it
+#      through `RenderDevice.hpp` -> `RenderPass.hpp` -> `PassDesc.hpp` -> `Target.hpp`, so the hash moved although NO
+#      LAYOUT DID: the offsets and the size are the ones revision 12 read, and no backend reads a `Target` at all (a
+#      backend is handed `PassDraw::target`, a `rptr<RenderTarget>`). The gate freezes declarations, not byte
+#      offsets - a module that named `target.kind` would no longer compile - so the number moves with it.
+13 21b1fa234e613655f47ad673daf5626febd1c140b870b6916021adc5bf11c428
+# 14 - `PassDesc` states the state it imposes on its content as ONE value (`PassRenderState state`, the type the frame
+#      already carried as `PassDraw::state`) instead of four loose fields (`depth_policy` plus a polygon-mode, point-size
+#      and line-width override). Unlike 12 and 13, THIS ONE MOVES THE LAYOUT: the four members collapse into one, so
+#      `selection`, `layer_mask` and `enabled` sit at new offsets - a module compiled at 13 reads them from where the old
+#      fields were. The item the old spelling could not state (`topology`) is statable now and refused on a Fullscreen
+#      pass, whose one triangle assembles nothing.
+14 5457065581c75837aa69b13d848b0e183f16f5725f765a15158547d3406db70c
+# 15 - `PassDesc` states the program it draws through as ONE field (`program`), whose reading the pass' kind
+#      decides (a Scene pass' per-command override, a Fullscreen pass' draw program), replacing the
+#      `program` / `program_override` pair. THIS MOVES THE LAYOUT: two `intrusive_ptr` members collapse into one,
+#      so `state`, `selection`, `layer_mask` and `enabled` sit at new offsets - a module compiled against 14 reads
+#      them from where the second pointer was. `RenderPass::programOverride()` became `program()`, and the
+#      `FieldUnusedByKind` refusal for `program` on a Scene pass is deleted because the field is now the Scene
+#      kind's override as well.
+15 577c1b3fc9844382950bf184711caa1e51b00d66ce21887d52a71fcad2ff401a
+# 16 - `RenderDevice::createSurfaceTarget` answers with ONE value (`SurfaceTargetResult`, carrying
+#      `SurfaceTargetStatus status` and a borrowed target) instead of returning the target and
+#      writing the reason through an optional `SurfaceTargetResult* why`. THE VIRTUAL'S SIGNATURE
+#      CHANGED and the old `SurfaceTargetResult` enum became `SurfaceTargetStatus` inside the new
+#      by-value answer, so a module compiled against 15 has a different vtable slot and reads a
+#      different return layout.
+16 b0b555362875e6cde4c41c4d8e3cbf6d84d86ffa7e800b249f53d631b34218dd
+#      RenderPass is one final kind-driven node: the virtuals became non-virtual and FullscreenPass is deleted.
+17 161fd42a011182b8d2a1fdae3553a8f4868acd1af2d0841e46efed471f5be294
+#      DrawPacket/PassDraw carry program values only: the live ShaderProgram pointers left the frame layout.
+18 7e63207b27737456539c05016da18087296e6af536e853749e4ebe5882be68ea
+#      LightValue carries a LightId handle and its type says which payload fields are live.
+19 0ac0f9f8d97b3b347d0e207b9f73671ad04729d2cbd9ec27a2eeb12743aa5de1
+#      Texture::kind is non-virtual and RenderTarget's projection is one optional value.
+20 a4e3346ae40aff4e3d081ff4a7bcbf999efb4a34836a3650c5277a163850defb
+#      Every public graphics enum states std::uint8_t, so the value layouts that store one shrink.
+21 cead61866b0f87dd0d4fd0f2b7304b012fa7b1b963d435444efe05ba3dd73c9d
+#      Borrowed graphics object references are spelled rptr<T> in the public signatures; no layout moved.
+22 0eb6e26e22eb0f5a5df9360cd941a3ecb6319614752ce233319be7428b22c95e
+#      screenRay, pickAt and the virtual subtreeBounds answer one optional value; the subtreeBounds slot moved.
+23 07dd4c67e0fbc6fd6a1ab6379aaa612789dcfde16c47d3656fd1961cf56763a3
+#      Output's fields are private behind kind()/name()/image(); no layout moved.
+24 6150ca9a0e5b430479587ff4e2a90b197742927e9a97d2c67cced522504b599a
+#      RenderTarget attachments answer optional formats and store depth as one optional.
+25 846802d0ad1de4a6e1efe55ce3569d73b2348f7ced4fbc740938f89609940290
+#      Camera stores one live projection and off-form getters answer optional.
+26 78c3511868be65e52755010df89b1f0a355adb9041de2cc44ca6c547605ab82e
+#      Camera derives its view matrix from stated eye/target/up; screenToWorldRay uses CameraSnapshot::screenRay.
+27 40b8d38e7fad6fb56688ccfbc417203c42b4614bc0e8028e33ef3eedd53fc1af
+#      Camera orthographic window is one OrthographicWindow value returned by orthographicWindow().
+28 3cc52ff56505dd90fd1c9e7a811dedd575730578e963cefa674ea6b98eebd3bc
+#      Material block gained params2 (normal scale, occlusion strength); MaterialParameters gained double-sided and Material grew its API.
+29 a24058a3e4e6fe37decec2c6cdc56e7aca09d8b7686ded2be32511c561391b45
+# 30 - the weak-reference monitor: Buffer, GeometryDescription, ShaderProgramDescription, Texture and
+#      RenderEngine derive WeakRefCounted and expose weakRef() instead of Lease; their layouts moved.
+30 205b2c907a2acfc9704f6eee32fe7a225ac8862f905f511ca76a1719c1d42366
+# 31 - RefCounted is the single monitor-header mixin; every RefCounted-derived type moves layout and
+#      gains weakRef(), and the five watched types move from WeakRefCounted to RefCounted.
+31 3681e7055def47519b9fc287d62357024ffb72907740595455fe9d7aa529d970
+# 32 - the factory control-block handles (sptr/wptr) replace intrusive_ptr/weak_intrusive_ptr and the
+#      RefCounted base is deleted; self-keep takes the caller's handle; raw_ptr is renamed rptr.
+#      Layouts and signatures moved.
+32 74566acb40e4f55f06ea244fffac09d2fd27094d3898622eda6fa7ad9373dc8e
+# 33 - mechanical [[nodiscard]] markers are removed from the contract declarations; no layout or
+#      signature moved (the frozen declaration text changed).
+33 21528a16f684131fe3e6df3fa8ff5c7c811bd2f0f751e3e2156f6e9b46e5fdac
+# 34 - Light stores one LightValue (+ ShadowSettings) instead of a separate field per value member; MaterialDescription
+#      carries its own ContentRef (ref()) and DrawItem loses the redundant geometry_ref / material_ref (each description
+#      names its own ref()); LightSet is sptr<const LightSet> instead of std::shared_ptr<const LightSet>.
+#      Layouts and signatures moved.
+34 7639e7a90d15bc5bad456b22c2257670e3b6f1be61c36511f759460ed0af4dd7
+# 35 - vn::Object is removed from the closed graphics types whose runtime type is never queried (Camera, Light,
+#      RenderPass, RenderTarget, RenderEngine, PassChain, ImageRef, RenderBackend); their base lists and vtables moved.
+35 8ec009a38958540244e72399c397c0b9cf9f769eb19fa35f577c585ae54bc1e2
+# 36 - per-type pointer aliases removed; declarations spell sptr<T> / sptr<const T> / rptr<T> directly.
+#      No layout or signature moved (the frozen declaration text changed only).
+36 fde73b37dd9f9f37485503e9cbfb1bfd7a0367f66c9446273247bbcbd91c5064
+# 37 - material model split: MaterialValues/Object base removed, MaterialBinding added, material fields move to
+#      MaterialBinding, MaterialDescription::isTransparent removed, typed material releaseContent overloads added.
+37 2f70ea80bf099894e69b0c62521da835e2fec6f0fdef6da3292b14985b37fc10
+# 38 - backend-owned mechanism headers moved out of the SDK into gfx_backend_vk/internal; the contract closure lost
+#      them and attributes LoadOp/StoreOp/AttachmentOps to AttachmentPolicy.hpp. No crossing layout or vtable moved.
+38 81f79519aff4403f1f06a6af49e5d9325ae3e6a203b8a913ae61dff37cf94ae1

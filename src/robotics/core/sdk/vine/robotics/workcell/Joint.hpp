@@ -5,14 +5,15 @@
 #include <memory>
 #include <vector>
 
-#include <vine/raw_ptr.hpp>
+#include <vine/math/Vector3.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/DofInfo.hpp>
 #include <vine/robotics/kinematics/Frame.hpp>
 #include <vine/robotics/kinematics/Q.hpp>
 
 #include "Link.hpp"
 
-V_ROBOTICS_WORKCELL_NS_BEGIN
+VN_ROBOTICS_WORKCELL_NS_BEGIN
 
 /**
  * @brief A joint connecting two links of a Device.
@@ -30,8 +31,7 @@ V_ROBOTICS_WORKCELL_NS_BEGIN
  *
  * Owned by a Device through a smart pointer.
  */
-class V_ROBOTICS_CORE_API Joint : public kinematics::Frame
-{
+class VN_ROBOTICS_CORE_API Joint : public kinematics::Frame {
   public:
     /**
      * @brief Constructs a fixed joint.
@@ -49,7 +49,26 @@ class V_ROBOTICS_CORE_API Joint : public kinematics::Frame
     explicit Joint(kinematics::FrameType type)
       : Frame(type)
       , dof_infos_(dof())
-    {}
+    {
+        // Seed each dof with the motion type and axis its FrameType names (DofInfo's own default is a revolute dof, so
+        // a prismatic or planar joint built through this constructor would otherwise carry revolute degrees of freedom
+        // that disagree with its frame type): Prismatic = [x], Revolute = [theta], Planar = [x, y, theta].
+        if (!dof_infos_.empty() && type == kinematics::FrameType::PrismaticJoint) {
+            dof_infos_[0].type = kinematics::DofType::PrismaticJoint;
+            dof_infos_[0].axis = math::Vec3d(1.0, 0.0, 0.0);
+        }
+        else if (type == kinematics::FrameType::PlanarJoint) {
+            dof_infos_[0].type = kinematics::DofType::PrismaticJoint;
+            dof_infos_[0].axis = math::Vec3d(1.0, 0.0, 0.0);
+            dof_infos_[1].type = kinematics::DofType::PrismaticJoint;
+            dof_infos_[1].axis = math::Vec3d(0.0, 1.0, 0.0);
+            dof_infos_[2].type = kinematics::DofType::RevoluteJoint;
+            dof_infos_[2].axis = math::Vec3d(0.0, 0.0, 1.0);
+        }
+        else if (!dof_infos_.empty()) {
+            dof_infos_[0].axis = math::Vec3d(0.0, 0.0, 1.0);
+        }
+    }
 
     /**
      * @brief Destroys the joint.
@@ -105,7 +124,7 @@ class V_ROBOTICS_CORE_API Joint : public kinematics::Frame
      *
      * @return The parent link, or null.
      */
-    raw_ptr<Link> parentLink() const
+    rptr<Link> parentLink() const
     {
         return parent_link_;
     }
@@ -115,7 +134,7 @@ class V_ROBOTICS_CORE_API Joint : public kinematics::Frame
      *
      * @param link The parent link, or null.
      */
-    void setParentLink(raw_ptr<Link> link)
+    void setParentLink(rptr<Link> link)
     {
         parent_link_ = link;
     }
@@ -125,7 +144,7 @@ class V_ROBOTICS_CORE_API Joint : public kinematics::Frame
      *
      * @return The child link, or null.
      */
-    raw_ptr<Link> childLink() const
+    rptr<Link> childLink() const
     {
         return child_link_;
     }
@@ -135,7 +154,7 @@ class V_ROBOTICS_CORE_API Joint : public kinematics::Frame
      *
      * @param link The child link, or null.
      */
-    void setChildLink(raw_ptr<Link> link)
+    void setChildLink(rptr<Link> link)
     {
         child_link_ = link;
     }
@@ -153,8 +172,8 @@ class V_ROBOTICS_CORE_API Joint : public kinematics::Frame
 
   private:
     std::vector<kinematics::DofInfo> dof_infos_;
-    raw_ptr<Link>                    parent_link_{ nullptr };
-    raw_ptr<Link>                    child_link_{ nullptr };
+    rptr<Link>                    parent_link_{ nullptr };
+    rptr<Link>                    child_link_{ nullptr };
 };
 
-V_ROBOTICS_WORKCELL_NS_END
+VN_ROBOTICS_WORKCELL_NS_END

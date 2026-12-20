@@ -1,14 +1,16 @@
 #pragma once
 
-#include <vine/raw_ptr.hpp>
+#include <vine/appfw/CommandAvailability.hpp>
+#include <vine/Ptr.hpp>
 
 #include "Control.hpp"
 #include "Gui.hpp"
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
 class RibbonButton;
 class RibbonAction;
+class RibbonComboBox;
 class Control;
 
 /**
@@ -23,33 +25,104 @@ class Control;
  * properties such as title height and spacing are managed uniformly by
  * SARibbonBar and are not wrapped here.
  */
-class V_APPFW_API RibbonGroup : public Control {
-    V_OBJECT_META_DECL
+class VN_APPFW_API RibbonGroup : public Control {
+    VN_OBJECT_META_DECL
 
   public:
     RibbonGroup();
     virtual ~RibbonGroup();
 
   public:
-    /// Sets the group title.
+    /**
+     * @brief Sets the group title.
+     */
     void setTitle(const String& t);
-    /// Gets the group title.
+    /**
+     * @brief Gets the group title.
+     */
     String title() const;
 
+    /**
+     * @brief Sets the stable id used for lookups and placement anchors.
+     *
+     * @details
+     * - The id is unique within the owning tab; set it before adding the group to a tab.
+     * - An empty id means the group cannot be anchored to and is excluded from duplicate checks.
+     *
+     * @param id Group id, or empty for none.
+     */
+    void setId(const String& id);
+
+    /**
+     * @brief Returns the stable id of the group.
+     *
+     * @return The id, or an empty string when none was set.
+     */
+    String id() const;
+
   public:
-    /// Adds a button (row proportion chosen automatically by button size:
-    /// large occupies a full row / medium two rows / small one row).
+    /**
+     * @brief Adds a button (row proportion chosen automatically by button size: large occupies a full row / medium two rows / small one row).
+     */
     void addButton(RibbonButton* b);
-    /// Removes a button (detaches it from the panel; the underlying control
-    /// is released later).
+    /**
+     * @brief Removes a button (detaches it from the panel; the underlying control is released later).
+     */
     void removeButton(RibbonButton* b);
-    /// Adds a generic control container (any native control; row proportion
-    /// same as addButton).
+    /**
+     * @brief Adds a generic control container (any native control; row proportion same as addButton).
+     */
     void addControl(Control* w, RibbonItemSize size);
-    /// Removes a generic control container.
+    /**
+     * @brief Adds a ribbon combo box.
+     *
+     * @details
+     * - It is `addControl()` with the combo's own default row proportion (`Medium`): a value picker wants a readable
+     *   field, not the single row of a small button and not the whole panel height of a large one. A caller that wants
+     *   another proportion calls `addControl()` itself.
+     * - The group takes the widget over (the same ownership rule as `addControl()`).
+     *
+     * @param b    Combo box to add; must not be null.
+     * @param size Row proportion; `Medium` by default.
+     */
+    void addComboBox(RibbonComboBox* b, RibbonItemSize size = RibbonItemSize::Medium);
+    /**
+     * @brief Removes a generic control container.
+     */
     void removeControl(Control* w);
-    /// Adds a separator between buttons.
+    /**
+     * @brief Adds a separator between buttons.
+     */
     void addSeparator();
+
+    /**
+     * @brief States how this group's button entries present a refusal (see `CommandRefusalPolicy`).
+     *
+     * @details
+     * - The group-level spelling of `RibbonButton::setRefusalPolicy()`: a group states its subject once ("the link
+     *   chain", "the workcell's objects") instead of marking each entry, and a button added later inherits the rule.
+     * - `Disable` (the default) greys a refused entry with its reason; `Hide` takes away the entries of a refusal about
+     *   which document is open (none, or another type), and the group's title band leaves with the last of them
+     *   (`hasShownItems()`); `Ignore` leaves each button as its owner set it.
+     * - The refusal is still the command's own declaration; the group declares no document-type table, so a command
+     *   that learns to accept another type appears again with no edit.
+     *
+     * @param policy How a refusal is presented; `CommandRefusalPolicy::Disable` by default.
+     */
+    void setRefusalPolicy(CommandRefusalPolicy policy);
+
+    /**
+     * @brief Whether the group currently carries at least one shown item.
+     *
+     * @details
+     * - A group that carries nothing shown is hidden, title band included: the band names a subject whose entries are
+     *   not on the page, which is worse than not showing the subject.
+     * - A group with no items at all (no button added, no control) is never hidden by this rule: an empty group is its
+     *   builder's defect, not a document-type fact.
+     *
+     * @return true when at least one button or control of this group is on the page.
+     */
+    bool hasShownItems() const;
 
   public:
     /**
@@ -60,17 +133,24 @@ class V_APPFW_API RibbonGroup : public Control {
      */
     void                  setLayoutMode(RibbonPanelLayoutMode m);
     RibbonPanelLayoutMode layoutMode() const;
-    /// Sets whether the panel expands horizontally (for expandable controls
-    /// such as Gallery).
+    /**
+     * @brief Sets whether the panel expands horizontally (for expandable controls such as Gallery).
+     */
     void setExpanding(bool on);
     bool expanding() const;
-    /// Sets whether the user may right-click to customize the panel.
+    /**
+     * @brief Sets whether the user may right-click to customize the panel.
+     */
     void setCanCustomize(bool on);
     bool canCustomize() const;
-    /// Panel-level large-button icon size (batch setting).
+    /**
+     * @brief Panel-level large-button icon size (batch setting).
+     */
     void setLargeIconSize(const Size& s);
     Size largeIconSize() const;
-    /// Panel-level small-button icon size (batch setting).
+    /**
+     * @brief Panel-level small-button icon size (batch setting).
+     */
     void setSmallIconSize(const Size& s);
     Size smallIconSize() const;
     /**
@@ -110,13 +190,16 @@ class V_APPFW_API RibbonGroup : public Control {
      * @note The panel does not own the QAction; when the passed item is
      * destroyed the button is cleared automatically.
      */
-    void          setOptionAction(RibbonAction* item);
-    raw_ptr<RibbonAction> optionAction() const;
+    void                  setOptionAction(RibbonAction* item);
+    rptr<RibbonAction> optionAction() const;
 
   private:
+    /// Recomputes whether any item of this group is shown, and shows/hides the group to match.
+    void updateShownItems();
+
     struct Impl;
     Impl*       dptr();
     const Impl* dptr() const;
 };
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

@@ -1,13 +1,13 @@
 #include <vine/graphics/StateNode.hpp>
 
+#include <vector>
+
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
 
-#include <vector>
+VN_GRAPHICS_NS_BEGIN
 
-V_GRAPHICS_NS_BEGIN
-
-V_OBJECT_META_IMPL(StateNode, Group);
+VN_OBJECT_META_IMPL(StateNode, Group);
 
 StateNode::StateNode() = default;
 
@@ -15,11 +15,13 @@ StateNode::~StateNode() = default;
 
 void StateNode::setDepth(const DepthState& state)
 {
+    announceContentChange();
     state_.depth = state;
 }
 
 void StateNode::clearDepth()
 {
+    announceContentChange();
     state_.depth.reset();
 }
 
@@ -30,11 +32,13 @@ std::optional<DepthState> StateNode::depth() const
 
 void StateNode::setCullMode(CullMode mode)
 {
+    announceContentChange();
     state_.cullMode = mode;
 }
 
 void StateNode::clearCullMode()
 {
+    announceContentChange();
     state_.cullMode.reset();
 }
 
@@ -45,11 +49,13 @@ std::optional<CullMode> StateNode::cullMode() const
 
 void StateNode::setBlend(const BlendState& state)
 {
+    announceContentChange();
     state_.blend = state;
 }
 
 void StateNode::clearBlend()
 {
+    announceContentChange();
     state_.blend.reset();
 }
 
@@ -60,11 +66,13 @@ std::optional<BlendState> StateNode::blend() const
 
 void StateNode::setPolygonMode(PolygonMode mode)
 {
+    announceContentChange();
     state_.polygonMode = mode;
 }
 
 void StateNode::clearPolygonMode()
 {
+    announceContentChange();
     state_.polygonMode.reset();
 }
 
@@ -73,19 +81,55 @@ std::optional<PolygonMode> StateNode::polygonMode() const
     return state_.polygonMode;
 }
 
-void StateNode::setTopology(Topology topology)
+void StateNode::setPolygonOffset(const PolygonOffset& offset)
 {
-    state_.topology = topology;
+    announceContentChange();
+    state_.polygonOffset = offset;
 }
 
-void StateNode::clearTopology()
+void StateNode::clearPolygonOffset()
 {
-    state_.topology.reset();
+    announceContentChange();
+    state_.polygonOffset.reset();
 }
 
-std::optional<Topology> StateNode::topology() const
+std::optional<PolygonOffset> StateNode::polygonOffset() const
 {
-    return state_.topology;
+    return state_.polygonOffset;
+}
+
+void StateNode::setPointSize(float size)
+{
+    announceContentChange();
+    state_.pointSize = size;
+}
+
+void StateNode::clearPointSize()
+{
+    announceContentChange();
+    state_.pointSize.reset();
+}
+
+std::optional<float> StateNode::pointSize() const
+{
+    return state_.pointSize;
+}
+
+void StateNode::setLineWidth(float width)
+{
+    announceContentChange();
+    state_.lineWidth = width;
+}
+
+void StateNode::clearLineWidth()
+{
+    announceContentChange();
+    state_.lineWidth.reset();
+}
+
+std::optional<float> StateNode::lineWidth() const
+{
+    return state_.lineWidth;
 }
 
 const RenderState& StateNode::renderState() const
@@ -93,51 +137,52 @@ const RenderState& StateNode::renderState() const
     return state_;
 }
 
-bool StateNode::hasState() const
+bool StateNode::hasRenderState() const
 {
     return !state_.empty();
 }
 
-void StateNode::clearState()
+void StateNode::clearRenderState()
 {
+    announceContentChange();
     state_ = RenderState();
 }
 
-void StateNode::setProgram(intrusive_ptr<ShaderProgram> program)
+void StateNode::setProgram(sptr<ShaderProgram> program)
 {
+    announceContentChange();
     program_ = std::move(program);
 }
 
 void StateNode::clearProgram()
 {
+    announceContentChange();
     program_.reset();
 }
 
-raw_ptr<ShaderProgram> StateNode::program() const
+sptr<ShaderProgram> StateNode::program() const
 {
-    return program_.get();
+    return program_;
 }
 
-void RenderState::merge(const RenderState& other)
+void StateNode::setMaterial(MaterialBinding material)
 {
-    if (other.depth) {
-        depth = other.depth;
-    }
-    if (other.cullMode) {
-        cullMode = other.cullMode;
-    }
-    if (other.blend) {
-        blend = other.blend;
-    }
-    if (other.polygonMode) {
-        polygonMode = other.polygonMode;
-    }
-    if (other.topology) {
-        topology = other.topology;
-    }
+    announceContentChange();
+    material_ = std::move(material);
 }
 
-RenderState collectRenderState(raw_ptr<const Node> node)
+void StateNode::clearMaterial()
+{
+    announceContentChange();
+    material_ = {};
+}
+
+MaterialBinding StateNode::material() const
+{
+    return material_;
+}
+
+RenderState collectRenderState(rptr<const Node> node)
 {
     RenderState result;
 
@@ -148,61 +193,74 @@ RenderState collectRenderState(raw_ptr<const Node> node)
         chain.push_back(current);
     }
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-        if (const auto* state_node = dynamic_cast<const StateNode*>(*it)) {
+        if (const auto* state_node = obj_cast<StateNode>(*it)) {
             result.merge(state_node->renderState());
         }
     }
     return result;
 }
 
-ResolvedRenderState resolveRenderState(const RenderState& state)
+ResolvedRenderState effectiveRenderState(rptr<const Node> node)
 {
-    ResolvedRenderState resolved;
-    if (state.depth) {
-        resolved.depth = *state.depth;
-    }
-    if (state.cullMode) {
-        resolved.cullMode = *state.cullMode;
-    }
-    if (state.blend) {
-        resolved.blend = *state.blend;
-    }
-    if (state.polygonMode) {
-        resolved.polygonMode = *state.polygonMode;
-    }
-    if (state.topology) {
-        resolved.topology = *state.topology;
-    }
-    return resolved;
+    return applyStateDefaults(collectRenderState(node));
 }
 
-ResolvedRenderState effectiveRenderState(raw_ptr<const Node> node)
-{
-    return resolveRenderState(collectRenderState(node));
-}
-
-ShaderProgramPtr effectiveProgram(raw_ptr<const Node> node)
+sptr<ShaderProgram> effectiveProgram(rptr<const Node> node)
 {
     // A leaf Geometry's own program wins; otherwise the nearest ancestor
     // StateNode program applies (deeper beats shallower); otherwise the
     // engine default (null) is used.
     if (node == nullptr) {
-        return ShaderProgramPtr();
+        return sptr<ShaderProgram>();
     }
-    if (const auto* geometry = dynamic_cast<const Geometry*>(node)) {
-        if (raw_ptr<ShaderProgram> own = geometry->program()) {
-            return ShaderProgramPtr(own);
+    // The LEAF's own word is the first PRIMITIVE's, then the GEOMETRY's default (see Primitive.hpp): this
+    // helper answers "what would this node's single draw use", which is the question a host asks about a leaf
+    // it built itself. A geometry whose draws state different programs has no single answer - a caller that
+    // means a specific draw reads `DrawItem::program`, which the collection already resolved per primitive.
+    if (const auto* geometry = obj_cast<Geometry>(node)) {
+        if (const Primitive* draw = geometry->primitive(0); draw != nullptr && draw->program != nullptr) {
+            return draw->program;
+        }
+        if (sptr<ShaderProgram> own = geometry->program()) {
+            return own;
         }
     }
-    for (const Node* current = node->parent(); current != nullptr;
-         current = current->parent()) {
-        if (const auto* state_node = dynamic_cast<const StateNode*>(current)) {
-            if (raw_ptr<ShaderProgram> ancestor = state_node->program()) {
-                return ShaderProgramPtr(ancestor);
+    for (const Node* current = node->parent(); current != nullptr; current = current->parent()) {
+        if (const auto* state_node = obj_cast<StateNode>(current)) {
+            if (sptr<ShaderProgram> ancestor = state_node->program()) {
+                return ancestor;
             }
         }
     }
-    return ShaderProgramPtr();
+    return sptr<ShaderProgram>();
 }
 
-V_GRAPHICS_NS_END
+MaterialBinding effectiveMaterial(rptr<const Node> node)
+{
+    // A leaf Geometry's own material wins; otherwise the nearest ancestor StateNode material applies; otherwise
+    // the engine default (empty). Deliberately the SAME shape as effectiveProgram() above: both are
+    // single-valued overrides that replace the shading, as opposed to the render-state items, which fold
+    // item by item.
+    if (node == nullptr) {
+        return {};
+    }
+    // Same rule as effectiveProgram: the first primitive's own material, then the geometry's default.
+    if (const auto* geometry = obj_cast<Geometry>(node)) {
+        if (const Primitive* draw = geometry->primitive(0); draw != nullptr && !draw->material.empty()) {
+            return draw->material;
+        }
+        if (MaterialBinding own = geometry->material(); !own.empty()) {
+            return own;
+        }
+    }
+    for (const Node* current = node->parent(); current != nullptr; current = current->parent()) {
+        if (const auto* state_node = obj_cast<StateNode>(current)) {
+            if (MaterialBinding ancestor = state_node->material(); !ancestor.empty()) {
+                return ancestor;
+            }
+        }
+    }
+    return {};
+}
+
+VN_GRAPHICS_NS_END

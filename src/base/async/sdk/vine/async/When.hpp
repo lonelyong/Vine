@@ -1,739 +1,371 @@
-#pragma once
+﻿#pragma once
 
 #include "async_global.hpp"
 
-#include <atomic>
-#include <cassert>
-#include <coroutine>
-#include <exception>
-#include <memory>
 #include <optional>
-#include <stdexcept>
-#include <stop_token>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 #include <vine/CancellationToken.hpp>
 
-#include "AsyncEvent.hpp"
 #include "Cancellation.hpp"
 #include "Task.hpp"
+#include "detail/Composition.hpp"
 
-V_ASYNC_NS_BEGIN
-
-namespace detail {
+VN_ASYNC_NS_BEGIN
 
 /**
- * @brief Whether a composition waits for every child or the first child.
+ * @brief Options shared by whenAll(), whenAny() and withTimeout().
+ *
+ * @details
+ * - `policy` left unset selects the combinator's own default: StopAndWait for whenAll(),
+ *   Destroy for whenAny() and withTimeout(). Set it to choose explicitly.
+ * - `token` is the cancellation token checked before any child starts and observed while the
+ *   composition runs; an empty token means no cancellation.
  */
-enum class WhenMode
-{
-    All,  ///< Wait for every child (whenAll).
-    Any   ///< Wait for the first child (whenAny).
+struct CompositionOptions {
+    /// Cancellation token for the composition; empty means no cancellation.
+    CancellationToken token{};
+    /// What to do with children the composition is done with; nullopt keeps the combinator's default.
+    std::optional<CancelPolicy> policy{};
 };
 
 /**
- * @brief Shared completion state of a whenAll/whenAny composition.
+ * @brief Awaits all tasks concurrently with explicit options.
  *
- * Lives in the composition's coroutine frame; the children are owned by the
- * composition too, so the state can never be accessed after the frame dies
- * (structured concurrency).
+ * @details
+ * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - Every task is started immediately and handed the composition's environment token.
+ * - The driver is already lazy and owns the children, so this returns its task directly: no
+ *   forwarding coroutine frame is created.
  *
- * Synchronization: the non-atomic payloads (first_exception, and the typed
- * results) are published before the child ticks the seq_cst counters below.
- * The final decrement synchronizes-with every earlier one, and
- * AsyncEvent::set() resumes the composition inline on the completer's thread.
- * The cancellation path never reads those payloads (it throws first), so no
- * data race exists.
+ * @param options Cancellation token and policy overrides.
+ * @param tasks Tasks to await; each element must be non-empty.
+ * @return A task that completes when every input task completes.
  */
-struct WhenState
+[[nodiscard]]
+inline Task<void> whenAll(CompositionOptions options, std::vector<AnyTask> tasks)
 {
-    std::atomic<std::size_t> remaining{ 0 };
-    std::atomic<bool>        exception_recorded{ false };
-    std::atomic<bool>        any_finished{ false };
-    std::atomic<bool>        cancelled{ false };
-    WhenMode                 mode{ WhenMode::All };
-    std::exception_ptr       first_exception{};
-    AsyncEvent               done;
-};
-
-/**
- * @brief A child coroutine of a composition that drives one sub-task.
- *
- * The composition owns the child's frame (WhenChild), so destroying the
- * composition destroys every child first — children can never outlive the
- * composition. On completion the child ticks the shared state and stays
- * suspended at final_suspend until the composition destroys it.
- */
-class WhenChild
-{
-  public:
-    struct promise_type
-    {
-        std::shared_ptr<WhenState> state_;
-
-        [[nodiscard]]
-        WhenChild get_return_object() noexcept
-        {
-            return WhenChild{ std::coroutine_handle<promise_type>::from_promise(*this) };
-        }
-
-        std::suspend_always initial_suspend() noexcept { return {}; }
-
-        struct FinalAwaiter
-        {
-            [[nodiscard]]
-            bool await_ready() const noexcept
-            {
-                return false;
-            }
-
-            std::coroutine_handle<> await_suspend(std::coroutine_handle<promise_type> h) noexcept
-            {
-                // A thread-stack copy keeps the state alive through done.set(),
-                // which resumes the composition to completion and destroys the
-                // frames (children included) that also hold references.
-                auto  state = h.promise().state_;
-                bool  finish = false;
-
-                if (state->mode == WhenMode::All)
-                {
-                    // Record the first failure among all children, in any order.
-                    if (h.promise().exception_ && !state->exception_recorded.exchange(true))
-                    {
-                        state->first_exception = std::move(h.promise().exception_);
-                    }
-                    finish = (--state->remaining == 0);
-                }
-                else
-                {
-                    // Only the first child to finish publishes its failure.
-                    finish = !state->any_finished.exchange(true);
-                    if (finish && h.promise().exception_)
-                    {
-                        state->first_exception = std::move(h.promise().exception_);
-                    }
-                }
-
-                if (finish)
-                {
-                    state->done.set();
-                }
-
-                // Stay suspended: the composition destroys this frame.
-                return std::noop_coroutine();
-            }
-
-            void await_resume() const noexcept {}
-        };
-
-        FinalAwaiter final_suspend() noexcept { return {}; }
-
-        void return_void() noexcept {}
-
-        void unhandled_exception() noexcept { exception_ = std::current_exception(); }
-
-        std::exception_ptr exception_{};
-    };
-
-    using handle_type = std::coroutine_handle<promise_type>;
-
-    WhenChild() noexcept = default;
-
-    explicit WhenChild(handle_type h) noexcept : handle_(h) {}
-
-    WhenChild(WhenChild&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
-
-    WhenChild& operator=(WhenChild&& other) noexcept
-    {
-        if (this != &other)
-        {
-            if (handle_)
-            {
-                handle_.destroy();
-            }
-            handle_ = std::exchange(other.handle_, {});
-        }
-        return *this;
-    }
-
-    ~WhenChild()
-    {
-        if (handle_)
-        {
-            handle_.destroy();
-        }
-    }
-
-    WhenChild(const WhenChild&) = delete;
-    WhenChild& operator=(const WhenChild&) = delete;
-
-    /// Binds the shared state and starts driving the sub-task.
-    void start(std::shared_ptr<WhenState> state) noexcept
-    {
-        assert(handle_);
-        handle_.promise().state_ = std::move(state);
-        handle_.resume();
-    }
-
-  private:
-    handle_type handle_{};
-};
-
-inline WhenChild composeChild(AnyTask task)
-{
-    co_await std::move(task);
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
+    return detail::whenVoidDriver(detail::WhenMode::All, std::move(tasks), std::move(options.token), policy);
 }
-
-} // namespace detail
 
 /**
  * @brief Awaits all tasks concurrently; completes when every task finishes.
  *
- * Every task is started immediately. If any task throws, the first exception
- * observed by completion order is rethrown after all tasks finish. If the
- * token is already cancelled, TaskCancelledException is thrown without
- * starting any task; cancellation while waiting abandons (destroys) the
- * not-yet-finished children rather than cancelling them cooperatively.
- * Structured concurrency: the children are owned by the composition, so
- * destroying the returned task also destroys them. The container is consumed.
+ * Equivalent to `whenAll(CompositionOptions{}, tasks)`: the default StopAndWait policy and no
+ * cancellation token. Every task is started immediately and handed the composition's environment
+ * token; the first failure is rethrown after every task has finished, and the survivors are asked
+ * to stop first. The children are owned by the composition, and the container is consumed.
  *
  * @param tasks Tasks to await; each element must be non-empty.
- * @param token Optional cancellation token.
  * @return A task that completes when every input task completes.
  */
-Task<void> whenAll(std::vector<AnyTask> tasks, CancellationToken token = {})
+[[nodiscard]]
+inline Task<void> whenAll(std::vector<AnyTask> tasks)
 {
-    throwIfCancelled(token);
-
-    const std::size_t count = tasks.size();
-    if (count == 0)
-    {
-        co_return;
-    }
-
-    // Heap-allocated so the completion event outlives the composition frame:
-    // done.set() resumes this coroutine to completion, and destroying the frame
-    // (which owns the event) while set() runs would be a use-after-free. The
-    // shared state stays alive through set() via thread-stack copies held by
-    // the stop callback and by the completing child's FinalAwaiter.
-    auto state = std::make_shared<detail::WhenState>();
-    state->mode      = detail::WhenMode::All;
-    state->remaining = count;
-
-    // Wakes the composition on cancellation; flag-only, no coroutine resume race.
-    std::stop_callback cancellation{ token, [state]() noexcept {
-        auto s = state; // Thread-stack copy keeps the state alive through set().
-        s->cancelled = true;
-        s->done.set();
-    } };
-
-    std::vector<detail::WhenChild> children;
-    children.reserve(count);
-    for (auto& task : tasks)
-    {
-        children.push_back(detail::composeChild(std::move(task)));
-    }
-    for (auto& child : children)
-    {
-        child.start(state);
-    }
-
-    co_await state->done;
-
-    if (state->cancelled)
-    {
-        throw TaskCancelledException{};
-    }
-    if (state->first_exception)
-    {
-        std::rethrow_exception(state->first_exception);
-    }
+    return whenAll(CompositionOptions{}, std::move(tasks));
 }
 
 /**
- * @brief Awaits until the first task completes; the rest are destroyed.
+ * @brief Awaits until the first task completes, with explicit options.
  *
- * Every task is started immediately. The returned task completes as soon as
- * one task finishes; the remaining tasks are then destroyed together with the
- * composition (structured concurrency). If the first task to finish threw,
- * that exception is rethrown. If the token is already cancelled,
- * TaskCancelledException is thrown without starting any task; cancellation
- * while waiting abandons (destroys) the children. The container is consumed.
+ * @details
+ * - `options.policy` defaults to CancelPolicy::Destroy when unset.
+ * - Every task is started immediately and handed the composition's environment token.
+ * - The driver is already lazy and owns the children, so this returns its task directly: no
+ *   forwarding coroutine frame is created.
  *
+ * @param options Cancellation token and policy overrides.
  * @param tasks Tasks to await; each element must be non-empty.
- * @param token Optional cancellation token.
  * @return A task that completes when the first input task completes.
  */
-Task<void> whenAny(std::vector<AnyTask> tasks, CancellationToken token = {})
+[[nodiscard]]
+inline Task<void> whenAny(CompositionOptions options, std::vector<AnyTask> tasks)
 {
-    throwIfCancelled(token);
-
-    const std::size_t count = tasks.size();
-    if (count == 0)
-    {
-        co_return;
-    }
-
-    auto state = std::make_shared<detail::WhenState>();
-    state->mode      = detail::WhenMode::Any;
-    state->remaining = count;
-
-    // Wakes the composition on cancellation; flag-only, no coroutine resume race.
-    std::stop_callback cancellation{ token, [state]() noexcept {
-        auto s = state; // Thread-stack copy keeps the state alive through set().
-        s->cancelled = true;
-        s->done.set();
-    } };
-
-    std::vector<detail::WhenChild> children;
-    children.reserve(count);
-    for (auto& task : tasks)
-    {
-        children.push_back(detail::composeChild(std::move(task)));
-    }
-    for (auto& child : children)
-    {
-        child.start(state);
-    }
-
-    co_await state->done;
-
-    if (state->cancelled)
-    {
-        throw TaskCancelledException{};
-    }
-    if (state->first_exception)
-    {
-        std::rethrow_exception(state->first_exception);
-    }
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::Destroy);
+    return detail::whenVoidDriver(detail::WhenMode::Any, std::move(tasks), std::move(options.token), policy);
 }
 
-namespace detail {
-
 /**
- * @brief Child coroutine that drives one typed task and stores its result.
+ * @brief Awaits until the first task completes.
  *
- * The slot is owned by the composition frame, so it outlives the child
- * (structured concurrency). On success the result is stored before the child
- * ticks the shared state; on failure the exception propagates to the child's
- * unhandled_exception and the slot stays empty.
+ * Equivalent to `whenAny(CompositionOptions{}, tasks)`: the default Destroy policy and no
+ * cancellation token. Every task is started immediately and handed the composition's environment
+ * token; the returned task completes as soon as one task finishes, and the remaining tasks are
+ * then destroyed together with the composition. The container is consumed.
  *
- * @tparam T Result type of the task.
- * @param task Task to run.
- * @param slot Where to store the result on success.
+ * @param tasks Tasks to await; each element must be non-empty.
+ * @return A task that completes when the first input task completes.
  */
-template<typename T>
-WhenChild composeChildResult(Task<T> task, std::optional<T>* slot)
+[[nodiscard]]
+inline Task<void> whenAny(std::vector<AnyTask> tasks)
 {
-    if constexpr (std::is_void_v<T>)
-    {
-        co_await std::move(task);
-        co_return;
-    }
-    else
-    {
-        slot->emplace(co_await std::move(task));
-        co_return;
-    }
+    return whenAny(CompositionOptions{}, std::move(tasks));
 }
 
 /**
- * @brief Implements the variadic whenAll.
+ * @brief Awaits heterogeneous tasks concurrently and returns all results, with explicit options.
  *
- * @tparam Ts Result types of the tasks (non-void).
- * @param token Cancellation token.
- * @param tasks Tasks to await.
+ * @details
+ * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - `options.token` is checked before any task starts and observed while the composition runs.
+ * - The returned task produces a std::tuple holding every result in argument order.
+ *
+ * @tparam Ts Result types of the tasks.
+ * @param options Cancellation token and policy overrides.
+ * @param tasks Tasks to await; each must be non-empty.
  * @return A task producing the tuple of all results.
  */
-template<typename... Ts>
-Task<std::tuple<Ts...>> whenAllImpl(CancellationToken token, Task<Ts>... tasks)
+template <typename... Ts>
+requires(sizeof...(Ts) > 0) && (std::conjunction_v<std::negation<std::is_void<Ts>>...>)
+[[nodiscard]]
+Task<detail::TupleResults<Ts...>> whenAll(CompositionOptions options, Task<Ts>... tasks)
 {
-    throwIfCancelled(token);
-
-    auto state = std::make_shared<detail::WhenState>();
-    state->mode      = detail::WhenMode::All;
-    state->remaining = sizeof...(Ts);
-
-    std::stop_callback cancellation{ token, [state]() noexcept {
-        auto s = state; // Thread-stack copy keeps the state alive through set().
-        s->cancelled = true;
-        s->done.set();
-    } };
-
-    std::tuple<std::optional<Ts>...> results;
-    auto children = std::apply(
-        [&tasks...](auto&... slot) {
-            return std::make_tuple(detail::composeChildResult(std::move(tasks), &slot)...);
-        },
-        results);
-
-    std::apply([&state](auto&... child) { (child.start(state), ...); }, children);
-
-    co_await state->done;
-
-    if (state->cancelled)
-    {
-        throw TaskCancelledException{};
-    }
-    if (state->first_exception)
-    {
-        std::rethrow_exception(state->first_exception);
-    }
-
-    assert(std::apply([](const auto&... slot) { return (... && slot.has_value()); }, results));
-    co_return std::apply([](auto&... slot) { return std::tuple<Ts...>{ std::move(*slot)... }; }, results);
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
+    return detail::whenAllTupleDriver(std::move(options.token), policy, std::move(tasks)...);
 }
-
-/**
- * @brief Shared completion state of a result-returning whenAny.
- */
-template<typename T>
-struct WhenAnyState
-{
-    std::atomic<bool>  first_done{ false };
-    std::atomic<bool>  cancelled{ false };
-    std::exception_ptr exception{};
-    std::optional<T>   result{};
-    AsyncEvent         done;
-};
-
-/**
- * @brief A child of a result-returning whenAny; publishes its own outcome.
- *
- * Only the first child to finish publishes (its result or its exception) into
- * the shared state; later children stay suspended until the composition
- * destroys them. The result is stored in the child's promise by return_value.
- */
-template<typename T>
-class WhenAnyChild
-{
-  public:
-    struct promise_type
-    {
-        std::shared_ptr<WhenAnyState<T>> state_{};
-        std::exception_ptr exception_{};
-        std::optional<T> result_{};
-
-        [[nodiscard]]
-        WhenAnyChild get_return_object() noexcept
-        {
-            return WhenAnyChild{ std::coroutine_handle<promise_type>::from_promise(*this) };
-        }
-
-        std::suspend_always initial_suspend() noexcept { return {}; }
-
-        struct FinalAwaiter
-        {
-            [[nodiscard]]
-            bool await_ready() const noexcept
-            {
-                return false;
-            }
-
-            std::coroutine_handle<> await_suspend(std::coroutine_handle<promise_type> h) noexcept
-            {
-                auto& p = h.promise();
-                // Thread-stack copy keeps the state alive through done.set().
-                auto  state = p.state_;
-
-                // Only the first child to finish publishes its outcome.
-                if (!state->first_done.exchange(true))
-                {
-                    if (p.exception_)
-                    {
-                        state->exception = std::move(p.exception_);
-                    }
-                    else
-                    {
-                        assert(p.result_.has_value());
-                        state->result.emplace(std::move(p.result_).value());
-                    }
-                    state->done.set();
-                }
-
-                // Stay suspended; the composition destroys this frame.
-                return std::noop_coroutine();
-            }
-
-            void await_resume() const noexcept {}
-        };
-
-        FinalAwaiter final_suspend() noexcept { return {}; }
-
-        void return_value(T value)
-        {
-            result_.emplace(std::move(value));
-        }
-
-        void unhandled_exception() noexcept { exception_ = std::current_exception(); }
-    };
-
-    using handle_type = std::coroutine_handle<promise_type>;
-
-    WhenAnyChild() noexcept = default;
-
-    explicit WhenAnyChild(handle_type h) noexcept : handle_(h) {}
-
-    WhenAnyChild(WhenAnyChild&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
-
-    WhenAnyChild& operator=(WhenAnyChild&& other) noexcept
-    {
-        if (this != &other)
-        {
-            if (handle_)
-            {
-                handle_.destroy();
-            }
-            handle_ = std::exchange(other.handle_, {});
-        }
-        return *this;
-    }
-
-    ~WhenAnyChild()
-    {
-        if (handle_)
-        {
-            handle_.destroy();
-        }
-    }
-
-    WhenAnyChild(const WhenAnyChild&) = delete;
-    WhenAnyChild& operator=(const WhenAnyChild&) = delete;
-
-    /// Binds the shared state and starts driving the sub-task.
-    void start(std::shared_ptr<WhenAnyState<T>> state) noexcept
-    {
-        handle_.promise().state_ = std::move(state);
-        handle_.resume();
-    }
-
-  private:
-    handle_type handle_{};
-};
-
-/**
- * @brief Composes a typed task into a result-returning whenAny child.
- */
-template<typename T>
-WhenAnyChild<T> composeAnyChild(Task<T> task)
-{
-    if constexpr (std::is_void_v<T>)
-    {
-        co_await std::move(task);
-        co_return;
-    }
-    else
-    {
-        co_return co_await std::move(task);
-    }
-}
-
-} // namespace detail
 
 /**
  * @brief Awaits heterogeneous tasks concurrently and returns all results.
  *
- * Equivalent to whenAll(std::vector<AnyTask>) but preserves each result. The
- * returned task produces a std::tuple holding every result in argument order.
- * If any task throws, the first exception observed by completion order is
- * rethrown after all tasks finish; if the token is already cancelled,
- * TaskCancelledException is thrown without starting any task, and cancellation
- * while waiting abandons (destroys) the children. Structured concurrency:
- * children are owned by the composition. Tasks must be non-void; use
- * discard()/whenAll(std::vector<AnyTask>) for void tasks.
+ * Equivalent to `whenAll(CompositionOptions{}, tasks)`: the default StopAndWait policy and no
+ * cancellation token. The returned task produces a std::tuple holding every result in argument
+ * order; every task is handed the composition's environment token, the first failure is rethrown
+ * after every task has finished, and the children are owned by the composition. Tasks must be
+ * non-void; when every task is a Task<void> the void overload below is selected instead.
  *
  * @tparam Ts Result types of the tasks.
  * @param tasks Tasks to await; each must be non-empty.
- * @param token Optional cancellation token; when supplied it is the first
- *        argument.
  * @return A task producing the tuple of all results.
  */
-template<typename... Ts>
-    requires (sizeof...(Ts) > 0) && (std::conjunction_v<std::negation<std::is_void<Ts>>...>)
-Task<std::tuple<Ts...>> whenAll(Task<Ts>... tasks)
+template <typename... Ts>
+requires(sizeof...(Ts) > 0) && (std::conjunction_v<std::negation<std::is_void<Ts>>...>)
+[[nodiscard]]
+Task<detail::TupleResults<Ts...>> whenAll(Task<Ts>... tasks)
 {
-    co_return co_await detail::whenAllImpl(CancellationToken{}, std::move(tasks)...);
+    return whenAll(CompositionOptions{}, std::move(tasks)...);
 }
 
-template<typename... Ts>
-    requires (sizeof...(Ts) > 0) && (std::conjunction_v<std::negation<std::is_void<Ts>>...>)
-Task<std::tuple<Ts...>> whenAll(CancellationToken token, Task<Ts>... tasks)
+/**
+ * @brief Awaits void tasks concurrently with explicit options; variadic form.
+ *
+ * @details
+ * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - Every task is started and handed the composition's environment token; the container is not
+ *   built, so this is the direct form of whenAll(CompositionOptions, std::vector<AnyTask>).
+ *
+ * @tparam Ts Task types; every one of them must be void.
+ * @param options Cancellation token and policy overrides.
+ * @param tasks Tasks to await; each must be non-empty.
+ * @return A task completing when every input task completes.
+ */
+template <typename... Ts>
+requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
+[[nodiscard]]
+Task<void> whenAll(CompositionOptions options, Task<Ts>... tasks)
 {
-    co_return co_await detail::whenAllImpl(std::move(token), std::move(tasks)...);
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
+    return detail::whenVoidDriver(detail::WhenMode::All, detail::toAnyTasks(std::move(tasks)...), std::move(options.token), policy);
+}
+
+/**
+ * @brief Awaits void tasks concurrently; variadic form.
+ *
+ * Equivalent to `whenAll(CompositionOptions{}, tasks)`: the default StopAndWait policy and no
+ * cancellation token. The void counterpart of the tuple form above and the direct form of
+ * whenAll(std::vector<AnyTask>): pass Task<void> values without building a container. Semantics
+ * match the container form - every task is started and handed the composition's environment token,
+ * the first failure by completion order is rethrown after every task has finished (the survivors
+ * having been asked to stop), and the children are owned by the composition.
+ *
+ * @tparam Ts Task types; every one of them must be void.
+ * @param tasks Tasks to await; each must be non-empty.
+ * @return A task completing when every input task completes.
+ */
+template <typename... Ts>
+requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
+[[nodiscard]]
+Task<void> whenAll(Task<Ts>... tasks)
+{
+    return whenAll(CompositionOptions{}, std::move(tasks)...);
+}
+
+/**
+ * @brief Awaits same-typed tasks concurrently and returns all results, with explicit options.
+ *
+ * @details
+ * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - The returned task produces a std::vector with results in input order; every task is handed
+ *   the composition's environment token.
+ * - If a task throws, the first exception observed by completion order is rethrown after every
+ *   task has finished, and the survivors are asked to stop first. If the token is already
+ *   cancelled, TaskCancelledException is thrown without starting any task.
+ *
+ * @tparam T Result type of the tasks (non-void).
+ * @param options Cancellation token and policy overrides.
+ * @param tasks Tasks to await; each must be non-empty.
+ * @return A task producing the vector of all results.
+ */
+template <typename T>
+requires(!std::is_void_v<T>)
+[[nodiscard]]
+Task<typename detail::VectorResult<T>::type> whenAll(CompositionOptions options, std::vector<Task<T>> tasks)
+{
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
+    return detail::whenAllVectorDriver(std::move(options.token), policy, std::move(tasks));
 }
 
 /**
  * @brief Awaits same-typed tasks concurrently and returns all results.
  *
- * Equivalent to whenAll(std::vector<AnyTask>) but preserves each result. The
- * returned task produces a std::vector with results in input order. If any
- * task throws, the first exception observed by completion order is rethrown
- * after all tasks finish; if the token is already cancelled, TaskCancelledException
- * is thrown without starting any task, and cancellation while waiting abandons
- * (destroys) the not-yet-finished children. The container is consumed.
+ * Equivalent to whenAll(std::vector<AnyTask>) but preserves each result, with the default
+ * StopAndWait policy and no cancellation token. The container is consumed.
  *
  * @tparam T Result type of the tasks (non-void).
  * @param tasks Tasks to await; each must be non-empty.
- * @param token Optional cancellation token.
  * @return A task producing the vector of all results.
  */
-template<typename T>
-    requires (!std::is_void_v<T>)
-Task<std::vector<T>> whenAll(std::vector<Task<T>> tasks, CancellationToken token = {})
+template <typename T>
+requires(!std::is_void_v<T>)
+[[nodiscard]]
+Task<typename detail::VectorResult<T>::type> whenAll(std::vector<Task<T>> tasks)
 {
-    throwIfCancelled(token);
+    return whenAll(CompositionOptions{}, std::move(tasks));
+}
 
-    const std::size_t count = tasks.size();
-    if (count == 0)
-    {
-        co_return {};
-    }
-
-    auto state = std::make_shared<detail::WhenState>();
-    state->mode      = detail::WhenMode::All;
-    state->remaining = count;
-
-    std::stop_callback cancellation{ token, [state]() noexcept {
-        auto s = state; // Thread-stack copy keeps the state alive through set().
-        s->cancelled = true;
-        s->done.set();
-    } };
-
-    std::vector<std::optional<T>> results(count);
-    std::vector<detail::WhenChild> children;
-    children.reserve(count);
-    for (std::size_t i = 0; i < count; ++i)
-    {
-        children.push_back(detail::composeChildResult(std::move(tasks[i]), &results[i]));
-    }
-    for (auto& child : children)
-    {
-        child.start(state);
-    }
-
-    co_await state->done;
-
-    if (state->cancelled)
-    {
-        throw TaskCancelledException{};
-    }
-    if (state->first_exception)
-    {
-        std::rethrow_exception(state->first_exception);
-    }
-
-    std::vector<T> out;
-    out.reserve(count);
-    for (auto& slot : results)
-    {
-        out.push_back(std::move(*slot));
-    }
-    co_return out;
+/**
+ * @brief Awaits same-typed tasks and returns the first result, with explicit options.
+ *
+ * @details
+ * - `options.policy` defaults to CancelPolicy::Destroy when unset.
+ * - Every task is started immediately and handed the composition's environment token; the
+ *   returned task completes with the result of whichever task finishes first.
+ * - If the first task threw, its exception is rethrown; the losers are destroyed (or, under
+ *   StopAndWait, asked to stop and waited for). If the token is already cancelled,
+ *   TaskCancelledException is thrown without starting any task. The container is consumed.
+ *
+ * @tparam T Result type of the tasks (non-void).
+ * @param options Cancellation token and policy overrides.
+ * @param tasks Tasks to await; must not be empty.
+ * @return A task producing the first task's result.
+ */
+template <typename T>
+requires(!std::is_void_v<T>)
+[[nodiscard]]
+Task<T> whenAny(CompositionOptions options, std::vector<Task<T>> tasks)
+{
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::Destroy);
+    return detail::whenAnyVectorDriver(std::move(options.token), policy, std::move(tasks));
 }
 
 /**
  * @brief Awaits same-typed tasks and returns the first result.
  *
- * Every task is started immediately; the returned task completes with the
- * result of whichever task finishes first. If that first task threw, its
- * exception is rethrown; the remaining tasks are destroyed together with the
- * composition (structured concurrency). If the token is already cancelled,
- * TaskCancelledException is thrown without starting any task; cancellation
- * while waiting abandons (destroys) the children. The container is consumed.
+ * Equivalent to whenAny(std::vector<Task<T>>) with the default Destroy policy and no cancellation
+ * token. The container is consumed.
  *
  * @tparam T Result type of the tasks (non-void).
  * @param tasks Tasks to await; must not be empty.
- * @param token Optional cancellation token.
  * @return A task producing the first task's result.
  */
-template<typename T>
-    requires (!std::is_void_v<T>)
-Task<T> whenAny(std::vector<Task<T>> tasks, CancellationToken token = {})
+template <typename T>
+requires(!std::is_void_v<T>)
+[[nodiscard]]
+Task<T> whenAny(std::vector<Task<T>> tasks)
 {
-    throwIfCancelled(token);
+    return whenAny(CompositionOptions{}, std::move(tasks));
+}
 
-    const std::size_t count = tasks.size();
-    if (count == 0)
-    {
-        throw std::invalid_argument("async::whenAny: empty task list");
-    }
-
-    auto state = std::make_shared<detail::WhenAnyState<T>>();
-
-    std::stop_callback cancellation{ token, [state]() noexcept {
-        auto s = state; // Thread-stack copy keeps the state alive through set().
-        s->cancelled = true;
-        s->done.set();
-    } };
-
-    std::vector<detail::WhenAnyChild<T>> children;
-    children.reserve(count);
-    for (auto& task : tasks)
-    {
-        children.push_back(detail::composeAnyChild(std::move(task)));
-    }
-    for (auto& child : children)
-    {
-        child.start(state);
-    }
-
-    co_await state->done;
-
-    if (state->cancelled)
-    {
-        throw TaskCancelledException{};
-    }
-    if (state->exception)
-    {
-        std::rethrow_exception(state->exception);
-    }
-
-    co_return std::move(state->result).value();
+/**
+ * @brief Awaits same-typed tasks and returns the first result, with explicit options; variadic form.
+ *
+ * @details
+ * - `options.policy` defaults to CancelPolicy::Destroy when unset.
+ * - Shorthand for whenAny(std::vector<Task<T>>): pass tasks directly without building a container.
+ *   All tasks must share the same non-void result type.
+ *
+ * @tparam T Result type shared by every task.
+ * @tparam Ts Remaining task types (same as T).
+ * @param options Cancellation token and policy overrides.
+ * @param first First task.
+ * @param rest Remaining tasks.
+ * @return A task producing the first task's result.
+ */
+template <typename T, typename... Ts>
+requires(!std::is_void_v<T>) && (std::is_same_v<T, Ts> && ...)
+[[nodiscard]]
+Task<T> whenAny(CompositionOptions options, Task<T> first, Task<Ts>... rest)
+{
+    std::vector<Task<T>> tasks;
+    tasks.reserve(1 + sizeof...(Ts));
+    tasks.push_back(std::move(first));
+    (tasks.push_back(std::move(rest)), ...);
+    return whenAny(std::move(options), std::move(tasks));
 }
 
 /**
  * @brief Awaits same-typed tasks and returns the first result; variadic form.
  *
- * Shorthand for whenAny(std::vector<Task<T>>): pass tasks directly without
- * building a container. All tasks must share the same non-void result type.
- * Semantics match the vector form: the returned task completes with the first
- * finisher's result (or rethrows its exception); the remaining tasks are
- * destroyed with the composition. An already-cancelled token throws
- * TaskCancelledException without starting any task.
+ * Equivalent to `whenAny(CompositionOptions{}, first, rest...)`: the default Destroy policy and
+ * no cancellation token. Shorthand for whenAny(std::vector<Task<T>>): pass tasks directly
+ * without building a container; all tasks must share the same non-void result type.
  *
  * @tparam T Result type shared by every task.
  * @tparam Ts Remaining task types (same as T).
  * @param first First task.
  * @param rest Remaining tasks.
- * @param token Optional cancellation token; when supplied it is the first
- *        argument.
  * @return A task producing the first task's result.
  */
-template<typename T, typename... Ts>
-    requires (!std::is_void_v<T>) && (std::is_same_v<T, Ts> && ...)
+template <typename T, typename... Ts>
+requires(!std::is_void_v<T>) && (std::is_same_v<T, Ts> && ...)
+[[nodiscard]]
 Task<T> whenAny(Task<T> first, Task<Ts>... rest)
 {
-    std::vector<Task<T>> tasks;
-    tasks.reserve(1 + sizeof...(Ts));
-    tasks.push_back(std::move(first));
-    (tasks.push_back(std::move(rest)), ...);
-    co_return co_await whenAny(std::move(tasks));
+    return whenAny(CompositionOptions{}, std::move(first), std::move(rest)...);
 }
 
-template<typename T, typename... Ts>
-    requires (!std::is_void_v<T>) && (std::is_same_v<T, Ts> && ...)
-Task<T> whenAny(CancellationToken token, Task<T> first, Task<Ts>... rest)
+/**
+ * @brief Awaits void tasks and completes with the first of them, with explicit options; variadic form.
+ *
+ * @details
+ * - `options.policy` defaults to CancelPolicy::Destroy when unset.
+ * - The void counterpart of the same-typed form above and the direct form of
+ *   whenAny(CompositionOptions, std::vector<AnyTask>): pass Task<void> values without building a
+ *   container.
+ *
+ * @tparam Ts Task types; every one of them must be void.
+ * @param options Cancellation token and policy overrides.
+ * @param tasks Tasks to await; each must be non-empty.
+ * @return A task completing when the first input task completes.
+ */
+template <typename... Ts>
+requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
+[[nodiscard]]
+Task<void> whenAny(CompositionOptions options, Task<Ts>... tasks)
 {
-    throwIfCancelled(token);
-
-    std::vector<Task<T>> tasks;
-    tasks.reserve(1 + sizeof...(Ts));
-    tasks.push_back(std::move(first));
-    (tasks.push_back(std::move(rest)), ...);
-    co_return co_await whenAny(std::move(tasks), std::move(token));
+    const CancelPolicy policy = options.policy.value_or(CancelPolicy::Destroy);
+    return detail::whenVoidDriver(detail::WhenMode::Any, detail::toAnyTasks(std::move(tasks)...), std::move(options.token), policy);
 }
 
-V_ASYNC_NS_END
+/**
+ * @brief Awaits void tasks and completes with the first of them; variadic form.
+ *
+ * Equivalent to `whenAny(CompositionOptions{}, tasks)`: the default Destroy policy and no
+ * cancellation token. The void counterpart of the same-typed form above and the direct form of
+ * whenAny(std::vector<AnyTask>): pass Task<void> values without building a container.
+ *
+ * @tparam Ts Task types; every one of them must be void.
+ * @param tasks Tasks to await; each must be non-empty.
+ * @return A task completing when the first input task completes.
+ */
+template <typename... Ts>
+requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
+[[nodiscard]]
+Task<void> whenAny(Task<Ts>... tasks)
+{
+    return whenAny(CompositionOptions{}, std::move(tasks)...);
+}
+
+VN_ASYNC_NS_END

@@ -182,7 +182,11 @@ void DockingPaneTabbedContainer::saveLayout(QDomNode* parentNode, bool includeGe
     QDomElement domElement = doc.createElement(this->metaObject()->className());
 
     domElement.setAttribute("id", this->id());
-    domElement.setAttribute("selectedTab", this->m_paneList[this->m_stackedWidget->currentIndex()]->id());
+    // Clamp: the stack can be empty/-1 while a pane is being closed, and m_paneList[index]
+    // on an out-of-range index is undefined behaviour.
+    const int selectedIndex = m_stackedWidget->currentIndex();
+
+    domElement.setAttribute("selectedTab", (selectedIndex >= 0 && selectedIndex < m_paneList.count()) ? m_paneList.at(selectedIndex)->id() : QString());
 
     if (includeGeometry) {
         domElement.setAttribute("geometry", (QString)this->saveGeometry().toBase64());
@@ -205,11 +209,21 @@ void DockingPaneTabbedContainer::saveLayout(QDomNode* parentNode, bool includeGe
 
 DockingPaneFlyoutWidget* DockingPaneTabbedContainer::openFlyout(bool hasFocus, QWidget* parent, FlyoutPosition pos, DockingPaneContainer* pane)
 {
+    const int paneIndex = m_paneList.indexOf(pane);
+
+    // A pane that is not part of this group has no widget in the stack; building a flyout
+    // around widget(-1) (null) asserted/crashed while adding it to the flyout layout.
+    if (paneIndex < 0 || m_stackedWidget->widget(paneIndex) == nullptr) {
+        qWarning() << "DockingPaneTabbedContainer::openFlyout: pane is not part of this tab group";
+
+        return (nullptr);
+    }
+
     m_flyoutWidget = new DockingPaneFlyoutWidget(hasFocus,
                                                  this,
                                                  pane,
                                                  static_cast<DockingPaneFlyoutWidget::FlyoutPosition>(pos),
-                                                 m_stackedWidget->widget(m_paneList.indexOf(pane)),
+                                                 m_stackedWidget->widget(paneIndex),
                                                  parent);
 
     connect(m_flyoutWidget, &DockingPaneFlyoutWidget::unpinContainer, this, &DockingPaneTabbedContainer::onUnpinContainer);
@@ -225,6 +239,39 @@ DockingPaneFlyoutWidget* DockingPaneTabbedContainer::openFlyout(bool hasFocus, Q
     m_flyoutWidget->raise();
 
     return (m_flyoutWidget);
+}
+
+bool DockingPaneTabbedContainer::replaceClientWidget(DockingPaneContainer* pane, QWidget* widget)
+{
+    const int index = m_paneList.indexOf(pane);
+
+    if (index < 0) {
+        return (false);
+    }
+
+    if (widget == nullptr) {
+        return (true); // "keep": there is a page, and it is not being replaced
+    }
+
+    QWidget* page = m_stackedWidget->widget(index);
+
+    if (page == widget) {
+        return (true);
+    }
+
+    // The old page leaves the stack but is not deleted here: its owner (the host that swapped it out) decides. The new
+    // page takes the same index, so the tab order is untouched.
+    m_stackedWidget->removeWidget(page);
+
+    m_stackedWidget->insertWidget(index, widget);
+
+    // Record only: the stack owns the page's placement from here on, and restoreChildWidgets() expects one page per
+    // member in the same order.
+    pane->setPageWidget(widget);
+
+    m_stackedWidget->setCurrentIndex(index);
+
+    return (true);
 }
 
 void DockingPaneTabbedContainer::setClientWidget(QWidget* widget)
@@ -356,6 +403,12 @@ void DockingPaneTabbedContainer::paintEvent(QPaintEvent*)
 {
 
     QPainter p(this);
+
+    // Header background: this override owns the whole paint (border + tab strip), so the fill that
+    // DockingPaneContainer::paintEvent does for a single pane never runs here. Without it a tab group
+    // keeps the inactive header colour while it holds the focus - the one cue that says which pane is active.
+    p.fillRect(m_headerWidget->geometry(),
+               m_isActive ? DockingPaneTheme::activeHeaderColor() : DockingPaneTheme::inactiveHeaderColor());
 
     QPen pen(DockingPaneTheme::borderColor());
 
@@ -554,8 +607,6 @@ void DockingPaneTabbedContainer::mouseMoveEvent(QMouseEvent* e)
     if (!m_draggedPane) {
         if (!tabRect.contains(e->pos())) {
 
-            const QPoint deltaPos = mapFromGlobal(m_originalClickPos);
-
             const QPoint pos = mapToGlobal(this->rect().topLeft());
 
             const int currentIndex = m_stackedWidget->currentIndex();
@@ -574,25 +625,52 @@ void DockingPaneTabbedContainer::mouseMoveEvent(QMouseEvent* e)
 
             update();
 
-            setName(m_paneList.at(m_stackedWidget->currentIndex())->name());
+            // The dragged tab may have been the only one: there is then no remaining tab
+            // to take the name from, and the group disappears with this drag.
+            if (!m_paneList.isEmpty()) {
+                const int nextIndex = qBound(0, m_stackedWidget->currentIndex(), m_paneList.count() - 1);
+
+                setName(m_paneList.at(nextIndex)->name());
+            }
 
             m_draggedPane->resize(this->size());
 
             m_draggedPane->move(pos);
-            m_draggedPane->floatPane(QPoint(-deltaPos.x(), -10));
+            m_draggedPane->floatPane(QPoint(0, 0));
 
-            // Reposition the floating pane under the mouse cursor.
-            // floatPane(QPoint) internally calls mapToGlobal(0,0)→translate,
-            // which places the panel at 'pos' offset by -deltaPos.  For the
-            // second (and subsequent) tabs this offset is different because
-            // deltaPos contains the tab-label's local X.  We correct that
-            // here by moving the panel so its title bar sits at the cursor.
+            // Put the floating pane under the cursor: the point grabbed in the tab
+            // strip maps to the middle of the pane's title bar. The title height is
+            // font dependent, so it is measured instead of assumed.
             const QPoint grabGlobal = mapToGlobal(e->pos());
-            m_draggedPane->move(grabGlobal - QPoint(0, 10));
+            m_draggedPane->move(grabGlobal - QPoint(0, qMax(1, m_draggedPane->titleHeight() / 2)));
 
             m_initialPos = grabGlobal;
 
             dockingManager()->floatingPaneStartMove(m_draggedPane, m_initialPos);
+
+            // Hand the drag over to the pane's own title bar. Dragging the tab out
+            // collapses the group it came from, and that container - the object that
+            // grabbed the mouse for this drag - is deleted together with the group. The
+            // title grabs the mouse for the rest of the drag, so the release, and with
+            // it the drop onto a docking target, still arrives.
+            m_draggedPane->continueDrag(grabGlobal);
+
+            m_draggedPane         = nullptr;
+            m_fromMousePressEvent = false;
+
+            // Dragging the only tab out leaves the group empty: drop it, otherwise an
+            // empty tabbed container stays in the layout (and in the pane list) forever.
+            if (m_paneList.isEmpty()) {
+                hide();
+
+                dockingManager()->deletePane(this);
+            }
+
+            // The title now owns the grab; only give it up if the handover did not
+            // happen, so the drag is never left without a grabber.
+            if (QWidget::mouseGrabber() == this) {
+                releaseMouse();
+            }
         }
         else {
             QRect buttonRect;
@@ -865,6 +943,11 @@ void DockingPaneTabbedContainer::onCloseContainer()
 
     dockingManager()->removePinnedButton(this, pane);
 
+    // The pane left the group, so it must stop claiming Tabbed: showPane() (and the host's
+    // own restore path) treat Tabbed as visible and early-return, which left a pane that
+    // belongs to no group and could never be displayed again. Mirrors closePinnedPane().
+    pane->setState(DockingPaneBase::Hidden);
+
     if (m_paneList.isEmpty()) {
         // All panes closed — delete this tabbed container
         m_flyoutWidget->endDrag();
@@ -877,7 +960,7 @@ void DockingPaneTabbedContainer::onCloseContainer()
     updateMargins();
     update();
 
-    setName(m_paneList.at(m_stackedWidget->currentIndex())->name());
+    setName(m_paneList.at(qBound(0, m_stackedWidget->currentIndex(), m_paneList.count() - 1))->name());
 
     if (m_paneList.count() <= 1) {
         restoreChildWidgets();
@@ -885,6 +968,11 @@ void DockingPaneTabbedContainer::onCloseContainer()
         dockingManager()->updateAutohideButton(this, m_paneList.at(0), m_paneList.at(0), m_paneList.at(0));
 
         m_paneList.at(0)->setState(DockingPaneBase::Pinned);
+
+        // Detach the flyout before this group dies: otherwise the manager keeps a hidden
+        // flyout whose m_container points at the deleted group. Mirrors the empty branch.
+        m_flyoutWidget->endDrag();
+        m_flyoutWidget = nullptr;
 
         m_paneList.clear();
 

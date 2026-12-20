@@ -1,38 +1,44 @@
-#pragma once
+﻿#pragma once
 
 #include "async_global.hpp"
 
 #include <cassert>
 #include <coroutine>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <utility>
 
 #include "AsyncMutex.hpp"
 #include "Task.hpp"
+#include "detail/WaiterQueue.hpp"
 
-V_ASYNC_NS_BEGIN
+VN_ASYNC_NS_BEGIN
 
 class AsyncConditionVariable;
 
-namespace detail {
+namespace detail
+{
 
-class CvWaiter;
+class ConditionVariableAwaiter;
 
 /**
  * @brief Shared state of an AsyncConditionVariable.
  *
  * The waiter list is intrusive (nodes live in coroutine frames), so awaiting
  * never allocates and there is no bad_alloc in the noexcept await path.
- * notified_ is a sticky flag that preserves a notification issued while no
+ * notified is a sticky flag that preserves a notification issued while no
  * waiter was registered; see AsyncConditionVariable for the exact semantics.
+ * notify_epoch is the generation counter notify_all() bounds its release loop with: a waiter
+ * stamped with the value current when it queued is released by a later notify_all, never by the
+ * one that is running while it registers.
  */
-struct CvState
-{
-    std::mutex mutex_;
-    CvWaiter* head_{ nullptr };
-    CvWaiter* tail_{ nullptr };
-    bool notified_{ false };
+struct ConditionVariableState {
+    std::mutex                            mutex;
+    WaiterQueue<ConditionVariableAwaiter> waiters;
+    bool                                  notified{ false };
+    /// Incremented by every notify_all() that finds a waiter; see notify_all().
+    std::uint64_t                         notify_epoch{ 0 };
 };
 
 /**
@@ -45,25 +51,28 @@ struct CvState
  * resume outside the lock without racing a concurrent destructor
  * (list-structure safety). Coroutine frame lifetime follows the framework
  * contract in async_global.hpp.
+ * epoch_ records the generation this wait belongs to; notify_all() releases only the waiters
+ * stamped before its own, so a predicate loop that registers again while the call is still
+ * resuming waiters is left for the next notification.
  */
-class CvWaiter
-{
+class ConditionVariableAwaiter : public WaiterLink<ConditionVariableAwaiter> {
   public:
-    explicit CvWaiter(std::shared_ptr<CvState> state) noexcept : state_(std::move(state)) {}
+    explicit ConditionVariableAwaiter(std::shared_ptr<ConditionVariableState> state) noexcept
+      : state_(std::move(state))
+    {}
 
-    CvWaiter(const CvWaiter&) = delete;
-    CvWaiter& operator=(const CvWaiter&) = delete;
-    CvWaiter(CvWaiter&&) = delete;
-    CvWaiter& operator=(CvWaiter&&) = delete;
+    ConditionVariableAwaiter(const ConditionVariableAwaiter&)            = delete;
+    ConditionVariableAwaiter& operator=(const ConditionVariableAwaiter&) = delete;
+    ConditionVariableAwaiter(ConditionVariableAwaiter&&)                 = delete;
+    ConditionVariableAwaiter& operator=(ConditionVariableAwaiter&&)      = delete;
 
-    ~CvWaiter();
+    ~ConditionVariableAwaiter() noexcept;
 
     /**
      * @brief Always defers to await_suspend for a single locked decision.
      *
      * @return false.
      */
-    [[nodiscard]]
     bool await_ready() const noexcept
     {
         return false;
@@ -78,13 +87,13 @@ class CvWaiter
      */
     bool await_suspend(std::coroutine_handle<> h) noexcept;
 
-    void await_resume() const noexcept {}
+    void await_resume() const noexcept
+    {}
 
   private:
-    friend struct CvState;
-    friend class vine::async::AsyncConditionVariable;
+    friend class vn::async::AsyncConditionVariable;
 
-    std::shared_ptr<CvState> state_;
+    std::shared_ptr<ConditionVariableState> state_;
 
     /// The awaiting coroutine; non-null while waiting or being resumed.
     std::coroutine_handle<> handle_{};
@@ -92,63 +101,64 @@ class CvWaiter
     /// true while this node is linked into the waiter list.
     bool queued_{ false };
 
-    /// List links; non-null while queued.
-    CvWaiter* next_{ nullptr };
-    CvWaiter* prev_{ nullptr };
+    /// The notify generation this wait belongs to; see notify_all().
+    std::uint64_t epoch_{ 0 };
 };
 
-inline bool CvWaiter::await_suspend(std::coroutine_handle<> h) noexcept
+inline bool ConditionVariableAwaiter::await_suspend(std::coroutine_handle<> h) noexcept
 {
     assert(h);
     handle_ = h;
-    std::lock_guard<std::mutex> lock(state_->mutex_);
-    if (state_->notified_)
-    {
-        state_->notified_ = false;
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->notified) {
+        state_->notified = false;
         return false; // A pending notification was consumed; do not suspend.
     }
+    epoch_  = state_->notify_epoch;
     queued_ = true;
-    prev_ = state_->tail_;
-    next_ = nullptr;
-    if (state_->tail_)
-    {
-        state_->tail_->next_ = this;
-    }
-    else
-    {
-        state_->head_ = this;
-    }
-    state_->tail_ = this;
+    state_->waiters.pushBack(*this);
     return true;
 }
 
-inline CvWaiter::~CvWaiter()
+inline ConditionVariableAwaiter::~ConditionVariableAwaiter() noexcept
 {
-    std::lock_guard<std::mutex> lock(state_->mutex_);
-    if (queued_)
-    {
-        if (prev_)
-        {
-            prev_->next_ = next_;
-        }
-        else
-        {
-            assert(state_->head_ == this);
-            state_->head_ = next_;
-        }
-        if (next_)
-        {
-            next_->prev_ = prev_;
-        }
-        else
-        {
-            assert(state_->tail_ == this);
-            state_->tail_ = prev_;
-        }
+    // Only a queued waiter has a registration to withdraw; checking first keeps the inline
+    // (already notified) path from taking the state mutex.
+    if (queued_) {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        state_->waiters.unlink(*this);
         queued_ = false;
-        prev_ = nullptr;
-        next_ = nullptr;
     }
+}
+
+/**
+ * @brief Drives wait(mutex) with the condition's shared state already in the frame.
+ *
+ * @param state Shared condition state kept alive by the coroutine frame.
+ * @param mutex Mutex the caller holds; re-acquired before the task returns.
+ * @return A task completing when notified and the mutex is re-held.
+ */
+inline Task<void> waitOnCondition(std::shared_ptr<ConditionVariableState> state, AsyncMutex& mutex)
+{
+    mutex.unlock();
+    co_await ConditionVariableAwaiter{ std::move(state) };
+    co_await mutex.lock();
+}
+
+/**
+ * @brief Drives wait(guard) with the condition's shared state already in the frame.
+ *
+ * @param state Shared condition state kept alive by the coroutine frame.
+ * @param guard Guard holding the mutex this wait releases and re-acquires.
+ * @return A task completing when notified and the mutex is re-held by the guard.
+ */
+inline Task<void> waitOnCondition(std::shared_ptr<ConditionVariableState> state, AsyncLockGuard& guard)
+{
+    AsyncMutex* mutex = guard.mutex();
+    assert(mutex); // The caller must hold the lock through this guard.
+    guard.unlock();
+    co_await ConditionVariableAwaiter{ std::move(state) };
+    guard = co_await mutex->scopedLock();
 }
 
 } // namespace detail
@@ -159,6 +169,10 @@ inline CvWaiter::~CvWaiter()
  * wait(mutex) releases the mutex, suspends until notified, then re-acquires
  * the mutex before returning; the caller must hold the mutex and re-check its
  * predicate in a loop, as with std::condition_variable.
+ *
+ * A caller that holds the lock through an AsyncLockGuard must use the guard
+ * overload: the mutex overload releases the lock behind the guard's back, so a
+ * guard that outlives an abandoned wait would unlock a mutex it no longer owns.
  *
  * Notification semantics: unlike std::condition_variable, a notify issued
  * while no waiter is registered is NOT a no-op — it is preserved by a sticky
@@ -172,7 +186,10 @@ inline CvWaiter::~CvWaiter()
  * Lifecycle (framework contract, see async_global.hpp): the internal mutex
  * protects the notified flag and the intrusive waiter list. The list stores
  * raw waiter pointers living in coroutine frames, so:
- *   - the CV must outlive every coroutine awaiting it;
+ *   - a waiting coroutine may be destroyed while queued (it unregisters itself), but not concurrently with the notify
+ *     that is resuming it (async_global.hpp);
+ *   - the condition variable object may be destroyed by a waiter released inside notify_one/notify_all - both take a
+ *     reference to the shared state for the whole call;
  *   - a coroutine must not be destroyed concurrently with the notify that
  *     resumes it (no concurrent destroy during the resume window);
  *   - resuming a waiter can synchronously destroy sibling waiters (a whenAny
@@ -180,27 +197,61 @@ inline CvWaiter::~CvWaiter()
  *     never holds a waiter pointer across a resume;
  *   - abandoning a wait is safe: the waiter unregisters itself (queued_).
  * queued_ protects the LIST against concurrent destruction, not the frame.
+ *
+ * Threading: notify_one()/notify_all() may be called from any thread, and the waiters they wake
+ * are resumed on the notifying thread. A wait() task keeps the shared state alive, so the condition
+ * variable object may be destroyed before the task is awaited; the predicate and the mutex stay the
+ * caller's (see the loop rule above).
+ * notify_all() releases the waiters that were queued when it was called: a waiter that a resumed
+ * predicate loop registers again during that call belongs to the next generation and waits for the
+ * next notification.
  */
-class AsyncConditionVariable
-{
+class AsyncConditionVariable {
   public:
     AsyncConditionVariable() noexcept = default;
 
-    AsyncConditionVariable(const AsyncConditionVariable&) = delete;
+    AsyncConditionVariable(const AsyncConditionVariable&)            = delete;
     AsyncConditionVariable& operator=(const AsyncConditionVariable&) = delete;
 
     /**
      * @brief Releases the mutex and suspends until notified, then re-acquires.
      *
-     * @param mutex Mutex the caller holds; re-acquired before returning.
+     * @warning
+     * - A caller that holds the mutex through an AsyncLockGuard must call wait(AsyncLockGuard&)
+     *   instead. This overload unlocks the mutex without telling the guard, so a wait that is
+     *   abandoned (its coroutine destroyed by a whenAny loser, for example) leaves a guard that
+     *   still believes it owns the lock and unlocks it a second time.
+     *
+     * @param mutex Mutex the caller holds; re-acquired before returning; must outlive the wait.
      * @return A task completing when notified and the mutex is re-held.
      */
     [[nodiscard]]
     Task<void> wait(AsyncMutex& mutex)
     {
-        mutex.unlock();
-        co_await detail::CvWaiter{ state_ };
-        co_await mutex.lock();
+        return detail::waitOnCondition(state_, mutex);
+    }
+
+    /**
+     * @brief Releases the guard's mutex, suspends until notified, then re-acquires and re-arms it.
+     *
+     * @details
+     * - The guard is empty while the wait runs, so destroying an abandoned wait (a whenAny
+     *   sibling, for example) does not leave behind a guard that still claims the lock.
+     * - On return the guard owns the mutex again; use it as any guard obtained from
+     *   AsyncMutex::scopedLock().
+     * - Prefer this overload whenever the caller holds the lock through AsyncLockGuard.
+     *
+     * @warning
+     * - The guard must hold a mutex when the wait starts; an empty guard is a programming error.
+     *
+     * @param guard Guard holding the mutex this wait releases and re-acquires; guard and mutex must
+     *        outlive the wait.
+     * @return A task completing when notified and the mutex is re-held by the guard.
+     */
+    [[nodiscard]]
+    Task<void> wait(AsyncLockGuard& guard)
+    {
+        return detail::waitOnCondition(state_, guard);
     }
 
     /**
@@ -208,32 +259,22 @@ class AsyncConditionVariable
      */
     void notify_one() noexcept
     {
-        detail::CvWaiter* w = nullptr;
+        // One reference for the whole call: the waiter released here may be the object that destroys the condition
+        // variable, and the state has to outlive the wake-up it is doing.
+        auto state = state_;
+
+        detail::ConditionVariableAwaiter* w = nullptr;
         {
-            std::lock_guard<std::mutex> lock(state_->mutex_);
-            if (state_->head_)
-            {
-                w = state_->head_;
-                state_->head_ = w->next_;
-                if (!state_->head_)
-                {
-                    state_->tail_ = nullptr;
-                }
-                else
-                {
-                    state_->head_->prev_ = nullptr;
-                }
-                w->next_ = nullptr;
-                w->prev_ = nullptr;
-                w->queued_ = false;
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (!state->waiters.empty()) {
+                w           = state->waiters.popFront();
+                w->queued_  = false;
             }
-            else
-            {
-                state_->notified_ = true; // Preserve the notification.
+            else {
+                state->notified = true; // Preserve the notification.
             }
         }
-        if (w)
-        {
+        if (w) {
             assert(w->handle_);
             w->handle_.resume(); // Resume outside the lock.
         }
@@ -242,64 +283,64 @@ class AsyncConditionVariable
     /**
      * @brief Resumes every waiting coroutine, or records a pending notification.
      *
-     * Waiters are popped and resumed one at a time; this never holds a waiter
-     * pointer across a resume. That is essential because resuming a waiter
-     * can synchronously destroy another waiter: if the resumed waiter is the
-     * winner of a whenAny, its completion destroys the still-suspended
-     * siblings (structured concurrency). A batch loop that detached the whole
-     * list first would then resume a dangling handle for each destroyed
-     * sibling; popping one at a time lets a destroyed sibling's destructor
-     * unregister it under the lock, so the next iteration simply finds it
-     * gone.
+     * @details
+     * - Waiters are popped and resumed one at a time; this never holds a waiter
+     *   pointer across a resume. That is essential because resuming a waiter
+     *   can synchronously destroy another waiter: if the resumed waiter is the
+     *   winner of a whenAny, its completion destroys the still-suspended
+     *   siblings (structured concurrency). A batch loop that detached the whole
+     *   list first would then resume a dangling handle for each destroyed
+     *   sibling; popping one at a time lets a destroyed sibling's destructor
+     *   unregister it under the lock, so the next iteration simply finds it
+     *   gone.
+     * - The release loop is bounded by a generation number, not by "the list is empty": this call
+     *   releases exactly the waiters that were queued when it started. A resumed waiter whose
+     *   predicate is still false registers again inside this call, and it belongs to the next
+     *   generation - releasing it here would hand the same waiter back to this loop forever, so a
+     *   predicate loop would make notify_all() never return. AsyncManualResetEvent::set() bounds itself the
+     *   same way.
      *
      * The sticky flag is armed in the SAME critical section as the emptiness
-     * check. Arming it afterwards lets a waiter slip into the gap: it
-     * registers (sees no sticky), then the sticky is set, and it is never
-     * resumed — a lost wakeup. With the atomic check-and-arm, a waiter that
-     * registers during this notify either finds a non-empty list (and is
-     * popped) or consumes the sticky flag; it can never be lost.
+     * check: an empty list sets `notified` under the same lock, so a waiter
+     * registering afterwards consumes that flag in await_suspend instead of
+     * parking. A waiter that registers during the release loop gets the new
+     * epoch and is left for the next notification; it cannot slip between the
+     * emptiness check and the sticky arm.
      */
     void notify_all() noexcept
     {
-        bool woke_any = false;
-        for (;;)
+        // One reference for the whole loop: a waiter released here may be the object that destroys the condition
+        // variable, and the next iteration still needs the mutex and the list.
+        auto state = state_;
+
+        std::uint64_t boundary = 0;
         {
-            detail::CvWaiter* w = nullptr;
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (state->waiters.empty()) {
+                state->notified = true; // Preserve the notification.
+                return;
+            }
+            boundary = ++state->notify_epoch;
+        }
+        for (;;) {
+            detail::ConditionVariableAwaiter* w = nullptr;
             {
-                std::lock_guard<std::mutex> lock(state_->mutex_);
-                if (state_->head_)
-                {
-                    woke_any = true;
-                    w = state_->head_;
-                    state_->head_ = w->next_;
-                    if (!state_->head_)
-                    {
-                        state_->tail_ = nullptr;
-                    }
-                    else
-                    {
-                        state_->head_->prev_ = nullptr;
-                    }
-                    w->next_ = nullptr;
-                    w->prev_ = nullptr;
+                std::lock_guard<std::mutex> lock(state->mutex);
+                if (!state->waiters.empty() && state->waiters.front()->epoch_ < boundary) {
+                    w          = state->waiters.popFront();
                     w->queued_ = false;
                 }
-                else
-                {
-                    if (!woke_any)
-                    {
-                        state_->notified_ = true; // Preserve the notification.
-                    }
-                    break;
-                }
             }
-            assert(w && w->handle_);
+            if (!w) {
+                break;
+            }
+            assert(w->handle_);
             w->handle_.resume(); // Resume outside the lock.
         }
     }
 
   private:
-    std::shared_ptr<detail::CvState> state_{ std::make_shared<detail::CvState>() };
+    std::shared_ptr<detail::ConditionVariableState> state_{ std::make_shared<detail::ConditionVariableState>() };
 };
 
-V_ASYNC_NS_END
+VN_ASYNC_NS_END

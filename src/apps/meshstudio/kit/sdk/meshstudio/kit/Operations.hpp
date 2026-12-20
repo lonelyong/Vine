@@ -1,0 +1,487 @@
+#pragma once
+
+#include "kit_global.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include <vine/Ptr.hpp>
+#include <vine/String.hpp>
+#include <vine/io/IoError.hpp>
+#include <vine/math/Vector3.hpp>
+#include <vine/meshio/MeshFormat.hpp>
+#include <vine/meshio/MeshLoader.hpp>
+#include <vine/models/Mesh.hpp>
+#include <vine/models/Model.hpp>
+#include <vine/progress/ProgressRange.hpp>
+
+#include "Operation.hpp"
+
+/**
+ * @brief The mesh algorithms, as functions on an in-memory `models::Model`.
+ *
+ * @details
+ * - This is the kit, not the product: it knows a model and a file path and nothing else, so a program with no
+ *   document, no command layer and no view can still simplify a mesh (`G2` / `G5`). The content plugin's
+ *   commands, the openers and the front ends are consumers, never the other way round - nothing here includes
+ *   `vine/appfw` or `vine/graphics`, and that absence is the contract.
+ * - These headers are the product's SDK: they are installed, and a third-party plugin compiles against them and
+ *   links `meshstudio::Kit` (`find_package(MeshStudio)`). A change to a signature, a struct's layout or an
+ *   enum's width bumps `MESHSTUDIO_KIT_ABI_VERSION` and the plugin is rebuilt.
+ * - Every operation takes the model by reference and reports what it did in an `OperationResult`; an operation
+ *   that finds nothing to do answers `ok` with `changed == false` instead of pretending to have worked.
+ * - The free functions are the algorithms. An `Operation` is the same algorithm with its options bound to an
+ *   object, so a caller can configure a step once and apply it to several models; `runOperations()` applies a list
+ *   of them in order. An operation calls its function and does not reimplement it (`G1`).
+ * - The functions do not broadcast: a caller that owns a document decides when to announce the change
+ *   (`ModelDocument::commitChange()` in the plugin). That split is what lets the kit be linked by a test or a
+ *   tool that has no document at all.
+ */
+namespace meshstudio::kit
+{
+
+/**
+ * @brief The open lower end of the triangle-ratio domain: a ratio must be GREATER than this.
+ *
+ * @details
+ * - The domain is ONE definition with two readers: the algorithms refuse a value outside it (`simplify()`, and
+ *   `convert()` through it), and a command declaration states the same interval so a call is refused before the
+ *   instance exists (`G1`, `G6`; `.ai/design/appfw-command-constraints.md` 2.10).
+ * - Removing every triangle is not a simplification, so the lower end is exclusive.
+ */
+inline constexpr double kMinimumTriangleRatio{ 0.0 };
+
+/// The closed upper end of the triangle-ratio domain: a ratio may BE this value, which keeps every triangle.
+inline constexpr double kMaximumTriangleRatio{ 1.0 };
+
+/**
+ * @brief Options for simplifying a model in memory.
+ *
+ * @details
+ * - `ratio` is the fraction of triangles to KEEP, in `(kMinimumTriangleRatio, kMaximumTriangleRatio]`. It is a target,
+ *   not a promise: the grid the operation reduces with can only hit the counts its own cells allow, so the result is
+ *   the resolution whose triangle count is closest to `ratio * triangleCount()`.
+ */
+struct SimplifyOptions {
+    double ratio{ 0.5 };
+};
+
+/**
+ * @brief Options for generating normals on a model in memory.
+ *
+ * @details
+ * - `smooth` asks for one normal per shared vertex (area-weighted across the faces that meet there); `false`
+ *   asks for a flat normal per face, which duplicates each corner because one vertex cannot carry two normals.
+ */
+struct NormalsOptions {
+    bool smooth{ true };
+};
+
+/**
+ * @brief Options for the headless one-shot conversion (the `convert` command).
+ *
+ * @details
+ * - This is the only operation that still names files: it is the batch composition "load -> (process) -> export"
+ *   used when no document is open (a shell script, CI). The document commands act on an in-memory `Model`.
+ * - `simplify` and `normals` name the processing steps of that composition; both are optional, and the fixed
+ *   order is simplify first, then normals - a decimated surface needs its normals authored against the
+ *   triangles that remain, not the ones that were removed.
+ */
+struct ConvertOptions {
+    std::filesystem::path         input;
+    std::filesystem::path         output;
+    vn::meshio::MeshFormat        format{ vn::meshio::MeshFormat::Unknown };
+    bool                          text{ false };
+    std::optional<double>         simplify;
+    std::optional<NormalsOptions> normals;
+};
+
+/**
+ * @brief The world-space extent of a model, in the units the file stated.
+ *
+ * @details
+ * - The walk applies every node's transform on the way down, so the answer is the box of what is DRAWN, not the
+ *   union of the meshes' local boxes: a node that scales its child changes the child's extent.
+ * - It is the viewer's read-only query (the structure panel shows the size and a part's figures). Where the box of
+ *   a built scene lives is `graphics::Scene::boundingBox()`; this one works without a scene, on the model alone.
+ *
+ * @note
+ * - The loader never rescales (`N1`), so the numbers are the source's own units - which is what makes showing them
+ *   worth anything.
+ */
+struct ModelBounds {
+    vn::math::Vec3d minimum{};
+    vn::math::Vec3d maximum{};
+    /// true when the model states no drawable vertex at all (an empty document, or one whose nodes are unreachable).
+    bool empty{ true };
+
+    /**
+     * @brief The box's extent along each axis.
+     *
+     * @return `maximum - minimum`; the zero vector when the box is empty.
+     */
+    vn::math::Vec3d size() const
+    {
+        return empty ? vn::math::Vec3d{} : maximum - minimum;
+    }
+};
+
+/**
+ * @brief The loader options every operation uses.
+ *
+ * @details
+ * - Scaling is DISABLED on purpose: an operation moves or transforms a model's geometry, so it must not
+ *   change the coordinates the source stated. `ScaleMode::Auto` (the loader's default, built for robot
+ *   packages) would rewrite a model's units as a side effect.
+ * - The content cache is OFF, and that is a correctness rule before it is a cost one: a cache hit answers the very
+ *   object an earlier read answered, and the document MUTATES the model it holds in place (`simplify`,
+ *   `generate_normals`), so a shared loader would hand a later open or reload the edited model under the original
+ *   file's key. Turning it off also skips the content fingerprint, which would otherwise read the whole file a
+ *   second time before the parser runs (`meshstudio.md` 2.18).
+ *
+ * @return Options with scaling disabled and no content cache.
+ */
+inline vn::meshio::MeshLoader::Options loadOptions()
+{
+    vn::meshio::MeshLoader::Options options;
+    options.scale_mode    = vn::meshio::MeshLoader::ScaleMode::Disabled;
+    options.content_cache = false;
+    return options;
+}
+
+/**
+ * @brief Renders a path as the diagnostic text the operation results carry.
+ *
+ * @param path Path to render.
+ * @return The path in the platform's local encoding, as a Vine string.
+ */
+MESHSTUDIO_KIT_API vn::String pathText(const std::filesystem::path& path);
+
+/**
+ * @brief The output formats a user may name, in the exporter's table order.
+ *
+ * @details
+ * - The list is `vn::meshio::allFormats()` and each spelling is `vn::meshio::formatName()`, so the `--format` choices
+ *   and the exporter's own vocabulary cannot drift (`G1`): a format added to meshio's table appears here without a
+ *   second list. Ranging the enum instead would name its last enumerator here, which is the second list this
+ *   function exists to avoid.
+ *
+ * @return One name per writable format.
+ */
+MESHSTUDIO_KIT_API std::vector<vn::String> formatNames();
+
+/**
+ * @brief Resolves a format name (the spelling `formatNames()` produces) to its enum value.
+ *
+ * @param name Name to resolve; matched case-sensitively against `vn::meshio::formatName()`.
+ * @return The format, or `MeshFormat::Unknown` when the name is not one.
+ */
+MESHSTUDIO_KIT_API vn::meshio::MeshFormat formatFromName(const vn::String& name);
+
+/**
+ * @brief Reads a mesh file into an in-memory model, keeping its structure.
+ *
+ * @details
+ * - The one loader the product uses: `MeshLoader::load()` with scaling disabled, so a read never rewrites
+ *   a coordinate. The opened document and the headless `convert` command both go through here.
+ * - The read's progress is the loader's OWN: `MeshLoader` reports byte-level progress and honours cancellation
+ *   through the same `ProgressRange`, so this function passes @p progress straight through and adds nothing - the
+ *   first real read progress appears here because the loader now has the seam.
+ *
+ * @param input    File to read; its extension selects the format.
+ * @param progress Where this read reports on the caller's scale, consumed; empty = unobserved.
+ * @return The model, owned by the caller, or the failure class (see `MeshLoader::load`; `Cancelled` when the caller
+ *         asked to stop).
+ */
+MESHSTUDIO_KIT_API vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress = {});
+
+/**
+ * @brief Writes an in-memory model to a file in the chosen format.
+ *
+ * @details
+ * - A `Model` carries no file name, so the format is stated here: the export REQUEST owns it, the document
+ *   does not. The exporter applies its own flattening rule for a format that cannot carry transforms.
+ *
+ * @param model  Model to write; borrowed for the call.
+ * @param output File to write; missing parent directories are created by the exporter.
+ * @param format Target format.
+ * @param text   Text variant for a format that offers both (STL, PLY, FBX).
+ * @return IoError::Ok on success, otherwise the exporter's failure class.
+ */
+MESHSTUDIO_KIT_API vn::io::IoError exportModel(const vn::models::Model& model, const std::filesystem::path& output, vn::meshio::MeshFormat format, bool text);
+
+/**
+ * @brief Measures a model's world-space extent (see `ModelBounds`).
+ *
+ * @details
+ * - Every node's transform is applied on the way down and every entry's vertices are boxed, so the result is the
+ *   extent of what the model draws. A cyclic node reference is cut at the second visit instead of recursing
+ *   forever, the same rule `graphics::sceneFromModel()` applies to a malformed file.
+ *
+ * @param model Model to measure; borrowed for the call.
+ * @return The box, `empty` when the model draws nothing.
+ */
+MESHSTUDIO_KIT_API ModelBounds modelBounds(const vn::models::Model& model);
+
+/**
+ * @brief Replaces a mesh's normal channel with area-weighted per-vertex normals.
+ *
+ * @details
+ * - The weight is the triangle's area vector (its cross product), so a large face steers a shared vertex more
+ *   than a sliver does, and the result is a smooth surface normal rather than an average of unit face normals.
+ * - The vertex set does not change: this is the smooth answer, and it is also why the panel's vertex and
+ *   triangle counts stay where they were.
+ * - It is the one implementation of "a smooth normal for this mesh": the `generate_normals` command, the
+ *   clustered result of `simplify`, and the opener's "a source without normals still needs some to be drawn"
+ *   all go through it.
+ *
+ * @param mesh Mesh to author; its faces are read through the mesh's own triangle topology, so a quad or mixed
+ *             mesh is accepted and keeps its vertices.
+ */
+MESHSTUDIO_KIT_API void smoothNormals(vn::models::Mesh& mesh);
+
+/**
+ * @brief Simplifies a model in memory by clustering its vertices into a grid of cells.
+ *
+ * @details
+ * - Every mesh with faces is reduced independently: its vertices are clustered into one cell of a grid that
+ *   spans its bounding box, each cell becomes one vertex (the average of the vertices in it), and triangles that
+ *   collapse onto a cell are dropped. The grid's resolution is the one whose triangle count lands closest to
+ *   `ratio * triangleCount()`, so the ratio is a target the geometry can actually reach.
+ * - The approach is deliberately the robust one: a vertex clustering cannot produce a non-manifold result or a
+ *   self-intersection that was not there before, which a greedy edge collapse can, and it is deterministic -
+ *   the same input and ratio always produce the same mesh.
+ * - A mesh the grid cannot reduce without destroying it is left untouched, and the model is not marked changed
+ *   when nothing at all was reduced: a caller then has nothing to announce.
+ * - Progress is reported per mesh, weighted by its triangle count, and per pass within a mesh (each resolution
+ *   measurement, the clustering and the rebuild); the run's cancellation is polled between those passes. A cancelled
+ *   run returns `ok` with `changed == false` and leaves the model EXACTLY as it was - the entries are only written
+ *   back when the whole run completed, so "stop" can never leave half a model simplified.
+ *
+ * @param model    Model to transform in place; borrowed for the call.
+ * @param options  Target triangle ratio, in (0, 1].
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return `ok` with `changed` telling whether any mesh was reduced; `ok == false` with a diagnostic otherwise. A
+ *         cancelled run reports `ok == true`, `changed == false` and a message saying so - cancellation is not a
+ *         failure of the operation.
+ */
+MESHSTUDIO_KIT_API OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options, vn::progress::ProgressRange progress);
+
+/**
+ * @brief Simplifies a model with no progress reporting and no cancellation.
+ *
+ * Same as the range-taking overload with an empty range.
+ *
+ * @param model   Model to transform; borrowed for the call.
+ * @param options Target triangle ratio, in (0, 1].
+ * @return `ok` with `changed` telling whether any mesh was reduced; `ok == false` with a diagnostic otherwise.
+ */
+MESHSTUDIO_KIT_API OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options);
+
+/**
+ * @brief Authors a normal channel on a model in memory.
+ *
+ * @details
+ * - Smooth mode replaces the normal channel of every mesh that states faces, with area-weighted per-vertex
+ *   normals; it adds no vertex, so the counts the panel shows do not move.
+ * - Flat mode rebuilds each such mesh as a triangle soup with one normal per corner, because one vertex cannot
+ *   carry two face normals. That is a geometry change (more vertices, no indices), and it is what makes the
+ *   faces visibly flat.
+ * - A model with no mesh stating faces is a genuine refusal, not an empty success: there is nothing to author.
+ * - Progress is reported per mesh (one item per mesh with faces); cancellation is polled between meshes. A run
+ *   cancelled part-way keeps the meshes it already authored - each is internally consistent, and the entries it did
+ *   not reach are untouched - so the model is always a valid mesh set, never a half-written one.
+ *
+ * @param model    Model to transform in place; borrowed for the call.
+ * @param options  Smoothing choice.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return `ok` on success; `ok == false` with a diagnostic when there was no face to author a normal for.
+ */
+MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options, vn::progress::ProgressRange progress);
+
+/**
+ * @brief Authors normals with no progress reporting and no cancellation.
+ *
+ * @param model   Model to transform; borrowed for the call.
+ * @param options Smoothing choice.
+ * @return `ok` on success; `ok == false` with a diagnostic when there was no face to author a normal for.
+ */
+MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options);
+
+/**
+ * @brief One triangle of a model, as an element edit addresses it.
+ *
+ * @details
+ * - `entry` is an index into `Model::meshes()` (a mesh plus the material it uses); `triangle` is the ordinal
+ *   `Mesh::triangleCorners()` reports for that mesh, which is also the primitive id a ray query reports.
+ * - The ordinal is a fact of the CURRENT mesh revision: a face edit renumbers the triangles after the removed
+ *   ones, so a set of references is only valid until the next content change.
+ */
+struct TriangleRef {
+    std::uint32_t entry{ 0 };    ///< Index into `Model::meshes()`.
+    std::uint32_t triangle{ 0 }; ///< Triangle ordinal inside that entry's mesh.
+};
+
+/**
+ * @brief Removes the named triangles from a model's mesh entries.
+ *
+ * @details
+ * - References are grouped by entry. Each affected entry keeps its surviving triangles in source order and
+ *   gets a new index stream; its vertex channels are ADOPTED rather than copied, so the edit costs what it
+ *   changes (indices), not what it keeps (vertices). A non-indexed mesh becomes indexed over the same
+ *   vertices; a quad or mixed mesh is normalized to the triangle mesh its own `toTriangleMesh()` produces.
+ * - The vertex count therefore does not fall on a delete (unreferenced vertices stay stored); the triangle
+ *   count does. An entry whose last triangle goes is removed and every node's `meshes` list is remapped, so
+ *   no empty entry reaches the exporter.
+ * - The authored normal channel is carried as it was: deleting triangles moves no vertex, so re-deriving
+ *   normals stays `generate_normals`'s job.
+ * - An out-of-range reference is ignored rather than trusted, so a stale view selection cannot remove an
+ *   unrelated triangle.
+ *
+ * @param model     Model to transform in place; borrowed for the call.
+ * @param triangles Triangles to remove; empty or entirely out of range is a no-op.
+ * @return `ok` with `changed` telling whether any triangle went; `ok == false` with a diagnostic otherwise.
+ */
+MESHSTUDIO_KIT_API OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles);
+
+/**
+ * @brief How much of a model a merge flattens.
+ *
+ * @note
+ * - The width is stated because the value travels in `MergeOptions`, which a plugin passes across the DLL boundary:
+ *   letting the implementation pick it would make a rebuild the only way to notice it changed.
+ */
+enum class MergeScope : std::uint8_t
+{
+    /// The roots the caller names (the view's selected subtree).
+    Selection,
+    /// The whole model (the root).
+    Model,
+};
+
+/**
+ * @brief Options for flattening a model's parts.
+ */
+struct MergeOptions {
+    /// Which scope the merge uses; `Selection` reads the roots the caller passes.
+    MergeScope scope{ MergeScope::Model };
+};
+
+/**
+ * @brief What a merge produced.
+ *
+ * @details
+ * - `node` is the merged node's index in the transformed model; a caller with a view selects it to show the
+ *   result. It is 0 when the merge did not change anything.
+ */
+struct MergeResult {
+    OperationResult result;    ///< Success, change and diagnostic facts.
+    std::uint32_t   node{ 0 }; ///< The merged node's index, or the unchanged node's index.
+};
+
+/**
+ * @brief Flattens the named parts (or the whole model) into one node, preserving materials and world geometry.
+ *
+ * @details
+ * - Every selected subtree is walked with its accumulated transform; a node referenced twice contributes two
+ *   placements. A root whose ancestor is also selected is dropped, so a subtree is never baked twice.
+ * - Positions are baked by the placement's transform, normals by its inverse-transpose, and the winding swaps
+ *   when the linear part's determinant is negative.
+ * - Triangles are grouped by `models::Material` identity (null is its own group). The result is ONE node with
+ *   an identity transform under the selected roots' nearest common ancestor, holding one entry per material,
+ *   each with its own compacted vertex arrays and index buffer. Entries no surviving node references are
+ *   pruned, so no orphan reaches the exporter.
+ * - A subtree that contains a node a surviving parent outside the selection also draws is REFUSED: removing
+ *   the node would silently remove that outside placement.
+ * - A single part with nothing to bake (no children, one entry, identity placement) reports `changed == false`.
+ *
+ * @param model   Model to transform in place; borrowed for the call.
+ * @param roots   Node indices to flatten; empty means the model root.
+ * @param options Scope choice; `Selection` flattens `roots`, `Model` flattens the root.
+ * @return The operation result and the merged node's index; `ok == false` with a diagnostic on refusal.
+ */
+MESHSTUDIO_KIT_API MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> roots, const MergeOptions& options = {});
+
+/**
+ * @brief Applies operations to a model in order, reporting the chain as one progress scale.
+ *
+ * @details
+ * - Each operation is applied to the same model, in the order given: a step sees what the steps before it left.
+ * - The run STOPS at the first operation that answers `ok == false` or `implemented == false`; the later steps do
+ *   not run, and the message names the step that stopped it (`"<name>: <reason>"`).
+ * - `changed` is the logical or of the steps that ran, so a chain whose later step fails still reports that an
+ *   earlier one modified the model.
+ * - An empty list is an unchanged success. A null pointer in @p operations is refused before it is called.
+ * - The range is SHARED out as one scale: step `i` of `n` reports into `[i/n, (i+1)/n]`, so the composite fraction
+ *   stays monotonic. Each step is handed its own sub-range carved from it, and the cancellation of the run is observed
+ *   before the next step; a cancelled step stops the chain with that step's result (its `changed == false`; earlier
+ *   steps' changes stay, because they already happened).
+ * - Like every function here it does not broadcast: the caller that owns a document decides when to announce the
+ *   summed change, once.
+ *
+ * @param model      Model to transform; borrowed for the call.
+ * @param operations Operations to apply, in order; borrowed, and each pointer stays valid for the call.
+ * @param progress   Portion of the caller's scale this chain reports into, consumed; empty = unobserved.
+ * @return The summed result; `ok == false` with the failing step's name in `message` when a step refused.
+ */
+MESHSTUDIO_KIT_API OperationResult
+runOperations(vn::models::Model& model, std::span<const Operation* const> operations, vn::progress::ProgressRange progress);
+
+/**
+ * @brief Applies operations to a model in order with no progress reporting and no cancellation.
+ *
+ * @param model      Model to transform; borrowed for the call.
+ * @param operations Operations to apply, in order.
+ * @return The summed result; `ok == false` with the failing step's name in `message` when a step refused.
+ */
+MESHSTUDIO_KIT_API OperationResult runOperations(vn::models::Model& model, std::span<const Operation* const> operations);
+
+/**
+ * @brief Resolves the format a conversion writes: `options.format`, else the output path's extension.
+ *
+ * @details
+ * - This is the ONE implementation of the rule; `convert()` and the command that reports the result call it, so the
+ *   format a run writes and the format it names cannot disagree (G1).
+ * - `MeshFormat::Unknown` means neither the option nor the extension names a format this build writes.
+ *
+ * @param options Input, output and format of a conversion; only `output` and `format` are read.
+ * @return The format to write, or `MeshFormat::Unknown`.
+ */
+MESHSTUDIO_KIT_API vn::meshio::MeshFormat resolveFormat(const ConvertOptions& options);
+
+/**
+ * @brief The headless one-shot conversion: load a file, optionally process it, and write it back in another
+ * format.
+ *
+ * @details
+ * - This is the `convert` command's body. It is the batch composition of `loadModel()`, the in-memory operations
+ *   and `exportModel()`; the document commands call the same functions on the current document instead, so the
+ *   conversion has one implementation and the batch path is not a second algorithm.
+ * - The processing steps run in a fixed order - simplify, then normals - because authoring normals against the
+ *   triangles that survive is the only order that describes the written file.
+ * - The run's progress is a three-band scale: the load owns `[0, 0.1]`, the processing chain owns `[0.1, 0.9]` and
+ *   the export owns the last `[0.9, 1.0]`, closed after the write returns. Cancellation is observed through the same
+ *   range, so a stopped chain stops before the export.
+ * - A run the caller stops writes nothing and answers `ok == false` with a message saying so. Unlike an in-place edit
+ *   - whose stopped run leaves the model exactly as it was, which is a vacuous success - the postcondition here IS the
+ *   written file, so a stopped run cannot claim one. The fact is read from the range's own cancellation and not from
+ *   the message, so a caller holding the stop source tells a stop from a broken input without comparing prose.
+ *
+ * @param options  Input, output, format, encoding and the optional processing steps.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return `ok` when the file was written; otherwise the diagnostic naming what failed, or that the run was stopped.
+ */
+MESHSTUDIO_KIT_API OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRange progress);
+
+/**
+ * @brief The headless conversion with no progress reporting and no cancellation.
+ *
+ * @param options Input, output, format, encoding and the optional processing steps.
+ * @return `ok` on success; otherwise the diagnostic naming what failed.
+ */
+MESHSTUDIO_KIT_API OperationResult convert(const ConvertOptions& options);
+
+} // namespace meshstudio::kit

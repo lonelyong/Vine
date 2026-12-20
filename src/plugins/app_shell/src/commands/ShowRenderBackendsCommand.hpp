@@ -1,9 +1,13 @@
-#pragma once
+﻿#pragma once
+
+#include <vector>
 
 #include <vine/appfw/Command.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
 
-V_APPFW_NS_BEGIN
+namespace vn::app_shell
+{
 
 /**
  * @brief Lists every registered render backend and its metadata.
@@ -13,15 +17,34 @@ V_APPFW_NS_BEGIN
  * UserIO (console in GUI, stdout headless). One plugin may register several
  * backends, so each entry is listed individually.
  */
-class ShowRenderBackendsCommand : public Command {
-    V_OBJECT_META_DECL;
-    V_DECLARE_COMMAND(ShowRenderBackendsCommand, u8"show_render_backends")
+class ShowRenderBackendsCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+    VN_DECLARE_COMMAND(ShowRenderBackendsCommand, u8"show_render_backends")
 
   public:
-    String group() const override { return u8"插件"; }
-    String description() const override { return u8"显示已注册渲染后端"; }
-    CommandFlags flags() const override { return CommandFlags::None; }
-    vine::async::Task<CommandResult> execute(CommandExecutionContext* context) override;
+    String group() const override
+    {
+        return vn::appfw::translate("app_shell", "Plugins");
+    }
+
+    String description() const override
+    {
+        return vn::appfw::translate("app_shell", "Show the registered render backends");
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    /**
+     * @brief Declares the listed backends as `rows`, one record per registered backend.
+     *
+     * @return The `rows` list-of-records output.
+     */
+    std::vector<vn::appfw::CommandOutput> outputs() const override;
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };
 
-V_APPFW_NS_END
+} // namespace vn::app_shell

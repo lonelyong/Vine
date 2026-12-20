@@ -1,19 +1,23 @@
-#include <vine/appfw/gui/RibbonButton.hpp>
+﻿#include <vine/appfw/gui/RibbonButton.hpp>
+
+#include <algorithm>
+#include <optional>
+#include <utility>
 
 #include <QAction>
 #include <QIcon>
 #include <QSize>
 #include <QToolButton>
 #include <SARibbon.h>
-#include <algorithm>
 
-#include <vine/appfw/Application.hpp>
-#include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
 
-#include <vine/appfw/gui/UIElementData.hpp>
+#include "CommandBinding.hpp"
+#include "ControlData.hpp"
+#include "TextConversion.hpp"
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
 namespace
 {
@@ -44,14 +48,23 @@ RibbonButtonStyle fromQtStyle(Qt::ToolButtonStyle s)
 
 } // namespace
 
-V_OBJECT_META_IMPL(RibbonButton, Control)
+VN_OBJECT_META_IMPL(RibbonButton, Control)
 
-struct RibbonButton::Impl : public UIElementData {
+struct RibbonButton::Impl : public ControlData {
     void*          user       = nullptr;
     RibbonItemSize buttonSize = RibbonItemSize::Small;
-    String         command;
 
-    /// Drop-down menu entry (ordered): item == nullptr means a separator.
+    /// Whether the binding's last answer leaves the button on its surface.
+    bool shown = true;
+    /// Called by the group that owns the button after its shown state changed.
+    std::function<void()> shown_hook;
+
+    /// Keeps the button in step with the command setCommand() names (enabled/tooltip/checked).
+    detail::CommandBinding binding;
+
+    /**
+     * @brief Drop-down menu entry (ordered): item == nullptr means a separator.
+     */
     struct Entry {
         RibbonAction* item = nullptr;
     };
@@ -73,20 +86,66 @@ RibbonButton::RibbonButton()
     }
 
     // When a command is configured, execute it on click so simple command
-    // buttons do not need a manually bound callback.
-    clicked.addHandler([](RibbonButton& self, EventArgs&) {
-        const String cmd = self.command();
-        if (!cmd.empty()) {
-            if (auto* app = Application::current()) {
-                app->commandManager()->executeDetached(cmd);
+    // buttons do not need a manually bound callback. detach() because this is the
+    // widget wiring its own signal: the subscription lasts as long as the widget.
+    clicked
+        .connect([](RibbonButton& self, EventArgs&) {
+            // Same rule as RibbonAction: the target is resolved at dispatch, and a command that declares parameters
+            // is asked for them through the form its declaration generates.
+            executeCommandFromUi(self.command());
+
+            // A checkable native button toggles ITSELF on the click, before anything asks whether the command ran. The
+            // item is a view of the command's state, so the answer is re-read here: a click the framework refuses (the
+            // gate, the interaction slot) then leaves the button where the command actually is, and an accepted one
+            // shows the state the command just applied.
+            self.dptr()->binding.refresh();
+        })
+        .detach();
+
+    // A command button is a view of its command: one place derives shown/enabled/tooltip/checked, shared with
+    // RibbonAction. `shown` is the binding's answer for this button's `CommandRefusalPolicy` (`appfw-command-binding.md`
+    // 2.12, `robotstudio.md` 2.41): a refusal the document cannot outlive may be hidden, every other one greys.
+    dptr()->binding.attach(
+        [this](bool shown, bool enabled, const String& tip, std::optional<bool> checked) {
+            auto* btn = impl<SARibbonToolButton>();
+            if (!btn) {
+                return;
             }
-        }
-    });
+
+            const bool shown_changed = dptr()->shown != shown;
+            dptr()->shown            = shown;
+
+            // Through the control, not the widget: a button whose command settles before its panel owns it must not be
+            // shown as a window (`Control::setVisible` keeps the request until the button is attached).
+            setVisible(shown);
+            btn->setEnabled(enabled);
+
+            const QString desired = vn::appfw::detail::toQString(tip);
+            if (btn->toolTip() != desired) {
+                btn->setToolTip(desired);
+            }
+
+            if (checked.has_value()) {
+                btn->setCheckable(true);
+                btn->setChecked(*checked);
+            }
+
+            // A group follows its items: hiding the last shown one takes the group's title band with it.
+            if (shown_changed && dptr()->shown_hook) {
+                dptr()->shown_hook();
+            }
+        },
+        [this] { return tooltip(); });
 }
 
 RibbonButton::~RibbonButton()
 {
-    // d is deleted by UIElement
+    // The button owns the drop-down items it was handed (clearDropDownItems() returns one to its caller by clearing
+    // the entry first). Each item owns its own Impl; the QAction belongs to the menu, which Qt destroys with the
+    // button, so deleting the wrapper here closes a lifetime the widget opened.
+    for (const Impl::Entry& entry : dptr()->entries) {
+        delete entry.item;
+    }
 }
 
 void RibbonButton::setText(const String& t)
@@ -94,8 +153,7 @@ void RibbonButton::setText(const String& t)
     auto* btn = impl<SARibbonToolButton>();
     if (!btn)
         return;
-    auto utf16 = t.toUtf16();
-    btn->setText(QString::fromStdU16String(utf16));
+    btn->setText(vn::appfw::detail::toQString(t));
 }
 
 String RibbonButton::text() const
@@ -103,8 +161,7 @@ String RibbonButton::text() const
     auto* btn = impl<SARibbonToolButton>();
     if (!btn)
         return {};
-    auto qs = btn->text();
-    return String::fromUtf16((const char16_t*)qs.utf16(), qs.size());
+    return vn::appfw::detail::fromQString(btn->text());
 }
 
 void RibbonButton::setIcon(const Icon& ic)
@@ -131,7 +188,7 @@ void RibbonButton::setCheckable(bool on)
     btn->setCheckable(on);
 }
 
-bool RibbonButton::checkable() const
+bool RibbonButton::isCheckable() const
 {
     auto* btn = impl<SARibbonToolButton>();
     return btn && btn->isCheckable();
@@ -145,7 +202,7 @@ void RibbonButton::setChecked(bool on)
     btn->setChecked(on);
 }
 
-bool RibbonButton::checked() const
+bool RibbonButton::isChecked() const
 {
     auto* btn = impl<SARibbonToolButton>();
     return btn && btn->isChecked();
@@ -383,12 +440,32 @@ void* RibbonButton::data() const
 
 void RibbonButton::setCommand(const String& command)
 {
-    dptr()->command = command;
+    dptr()->binding.setCommand(command);
 }
 
 String RibbonButton::command() const
 {
-    return dptr()->command;
+    return dptr()->binding.command();
+}
+
+void RibbonButton::setCheckedProvider(std::function<bool()> provider)
+{
+    dptr()->binding.setCheckedProvider(std::move(provider));
+}
+
+void RibbonButton::setRefusalPolicy(CommandRefusalPolicy policy)
+{
+    dptr()->binding.setRefusalPolicy(policy);
+}
+
+bool RibbonButton::shownByBinding() const
+{
+    return dptr()->shown;
+}
+
+void RibbonButton::setShownHook(std::function<void()> hook)
+{
+    dptr()->shown_hook = std::move(hook);
 }
 
 void RibbonButton::rebuildMenu()
@@ -419,6 +496,8 @@ void RibbonButton::rebuildMenu()
 
     if (!dptr()->menu) {
         dptr()->menu = new SARibbonMenu(btn);
+        // Drop-down items are command actions whose tooltip is the command description; menus hide it by default.
+        dptr()->menu->setToolTipsVisible(true);
     }
 
     // Detach all current actions, then rebuild in entry order. Never use
@@ -455,4 +534,4 @@ inline auto RibbonButton::dptr() const -> const Impl*
     return static_cast<const Impl*>(UIElement::d);
 }
 
-V_APPFWGUI_NS_END
+VN_APPFWGUI_NS_END

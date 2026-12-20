@@ -1,0 +1,203 @@
+#pragma once
+#include "graphics_global.hpp"
+
+#include <cstddef>
+#include <optional>
+
+#include <vine/Object.hpp>
+#include <vine/String.hpp>
+#include <vine/Ptr.hpp>
+
+#include "Plan.hpp"
+
+VN_GRAPHICS_NS_BEGIN
+
+class RenderEngine;
+class RenderPass;
+class Scene;
+struct PassDesc;
+struct Plan;
+
+/**
+ * @brief What one content bind answered: the declaration changed, the pass is not in this table, or a frame refused it.
+ *
+ * @details
+ * - THREE MUTUALLY EXCLUSIVE ANSWERS (`G4`), because the two negatives ask for DIFFERENT moves: a pass this table does
+ *   not know has to be registered (or the caller holds a stale handle), while `Refused` is the session-shape rule
+ *   (C20) - a frame is being built or answered, and the same call works between frames.
+ * - THE SAME RULE AS A PLAN, not a cheaper door: the bind rewrites `PassDesc::content`, the one storage a plan writes
+ *   and a compile reads, so it takes the same gate (`RenderEngine::beginShapeChange`) and reports the same episode
+ *   (`engine.pass.changed_during_frame`). It used to answer a plain bool without the gate, i.e. a silent no-op from a
+ *   host's point of view and a race with the compile from the engine's (review 19 `Z2`).
+ * - A refused bind still reports ONE PassProtocolViolation per episode; the return value is the programmatic half of
+ *   the same fact, so a caller does not have to read a diagnostic to learn that it must retry.
+ */
+struct VN_GRAPHICS_API ContentBindOutcome {
+    /**
+     * @brief What became of the call (see the struct's own note).
+     */
+    enum class Status : std::uint8_t
+    {
+        Bound,         // The pass is registered and its declaration now states the content.
+        NotRegistered, // No such pass in this table (or the handle's engine is gone): nothing changed.
+        Refused,       // A frame is being built or answered: nothing changed, retry between frames.
+    };
+
+    Status status{ Status::NotRegistered }; ///< Which answer this is.
+
+    /**
+     * @brief Gets whether the declaration changed.
+     *
+     * @return true when @ref status is #Status::Bound.
+     */
+    bool bound() const noexcept
+    {
+        return status == Status::Bound;
+    }
+
+    /**
+     * @brief Gets whether a frame holds the interval (the answer a caller retries, see C20).
+     *
+     * @return true when @ref status is #Status::Refused.
+     */
+    bool refused() const noexcept
+    {
+        return status == Status::Refused;
+    }
+
+    /**
+     * @brief Gets whether this table knows no such pass.
+     *
+     * @return true when @ref status is #Status::NotRegistered.
+     */
+    bool notRegistered() const noexcept
+    {
+        return status == Status::NotRegistered;
+    }
+};
+
+/**
+ * @brief The engine's pass registry - the ONE table a frame runs from - as a narrow handle.
+ *
+ * @details
+ * - ONE STORAGE, ONE CONTRACT: the engine owns the ordered slot table (order, owner, transient, timing), and this
+ *   handle is a view of it. Content is not in that table: it is a field of the pass' own declaration
+ *   (`PassDesc::content`), which is what `bindContent()` writes. There is no second list here - `count()` and
+ *   `orderOf()` walk the engine's table.
+ * - THE SHAPE IS A PLAN, HERE TOO: a pass is registered by applying a `Plan` scoped to its owner (`apply`), so the one
+ *   way a table row appears is the same value-shaped diff a host uses (see RenderEngine::applyPlan). A `PassChain`
+ *   builds its plan and hands it over through this handle, which is what lets a recipe depend on the registry instead
+ *   of the whole engine.
+ * - THE ENGINE MAY OUTLIVE OR PRECEDE THE HANDLE, and the handle knows it (a `wptr`): once the engine is
+ *   destroyed `isValid()` answers false and every call is a no-op (a lookup answers null) instead of reaching into
+ *   freed memory. That is what lets a chain outlive its engine safely.
+ */
+class VN_GRAPHICS_API PassRegistry {
+  public:
+    /** @brief Constructs an empty handle that refers to no engine (see isValid). */
+    PassRegistry() noexcept = default;
+
+  public:
+    /** @brief Gets whether the engine this handle reads is still alive.
+     *
+     * @return true when the engine is there and the calls below reach it.
+     */
+    bool isValid() const noexcept;
+
+    /**
+     * @brief Applies @p plan as @p owner's rows (see RenderEngine::applyPlan(plan, owner)).
+     *
+     * @param plan  The rows this contributor states.
+     * @param owner The contributor the rows belong to.
+     * @param scope What to do with this owner's rows the plan does not name (see PlanScope): a chain states its WHOLE
+     *              row set, so it passes #PlanScope::Replace - a row it no longer states leaves the frame.
+     * @return What the call did (see PlanResult); a handle whose engine is gone answers
+     *         `Refused` with `PlanRefusal::EngineGone`.
+     */
+    [[nodiscard]] PlanResult apply(const Plan& plan, const void* owner, PlanScope scope = PlanScope::Merge);
+
+    /**
+     * @brief Finds the registered pass whose name is @p name.
+     *
+     * @param name Pass name (a plan's identity).
+     * @return The registered node, or an empty handle when no row carries that name.
+     */
+    [[nodiscard]] sptr<RenderPass> find(const String& name) const;
+
+    /**
+     * @brief Finds the pass @p owner stated under @p name (see RenderEngine::passFor).
+     *
+     * @param name  Pass name.
+     * @param owner The scope that stated it.
+     * @return The node, or an empty handle.
+     */
+    [[nodiscard]] sptr<RenderPass> findFor(const String& name, const void* owner) const;
+
+    /** @brief Gets how many passes are registered.
+     *
+     * @return The number of rows in the engine's table.
+     */
+    std::size_t count() const;
+
+    /** @brief Gets the order a registered pass runs at.
+     *
+     * @param pass Pass to look up (an empty handle answers nothing).
+     * @return The pass' order, or nullopt when it is not registered (which is also its liveness answer).
+     */
+    std::optional<int> orderOf(const sptr<RenderPass>& pass) const;
+
+    /** @brief Rebinds which scene a registered pass renders.
+     *
+     * @details
+     * - The binding is written into the pass' declaration (`PassDesc::content`); the registry keeps no copy.
+     * - A SHAPE CHANGE, so it is refused while a frame is being built or answered (see ContentBindOutcome and C20): the
+     *   declaration is what a compile walks, and the same call is accepted between frames.
+     *
+     * @param pass    Pass registered through this handle (an empty handle answers NotRegistered).
+     * @param content New content scene; null clears the binding.
+     * @return Which of the three answers this call got: the declaration changed, no such pass here, or a frame
+     *         refused the change.
+     */
+    [[nodiscard]] ContentBindOutcome bindContent(const sptr<RenderPass>& pass, sptr<Scene> content);
+
+    /** @brief Gets the content scene a registered pass renders.
+     *
+     * @param pass Pass registered through this handle (an empty handle answers nullptr).
+     * @return The bound content, or nullptr when the pass has none or is not registered.
+     */
+    rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
+
+  private:
+    friend class RenderEngine;
+    friend class PassChain;
+
+    /** @brief Mints a handle over @p engine's table (only the engine does this).
+     *
+     * @param engine Engine whose table this handle reads.
+     */
+    explicit PassRegistry(wptr<RenderEngine> engine) noexcept;
+
+  public:
+    /**
+     * @brief Removes every pass filed under @p owner (the scope's teardown; null is a no-op).
+     *
+     * @details
+     * - A contributor's rows leave with the contributor (see RenderEngine::applyPlan(plan, owner)): a view drops its
+     *   chain, a chain that owns its own scope drops itself.
+     * - IT NEVER FAILS AND IT NEVER WAITS (see `graphics-threading.md` 2.19): a teardown runs from a destructor, which
+     *   can neither retry nor block, so a take-back that meets a frame is accepted and applied at the next frame head -
+     *   removing the rows the owner had when it asked, not the rows of a later object at the same address.
+     * - A frame that is already built keeps the passes it compiled; the release runs with the take-back, whenever that
+     *   lands (`RenderEngine::shutdown` lands it too, so it never outlives the engine).
+     *
+     * @param owner The scope whose rows are removed (an identity).
+     */
+    void clearOwnedBy(const void* owner) noexcept;
+
+  private:
+
+  private:
+    wptr<RenderEngine> engine_;
+};
+
+VN_GRAPHICS_NS_END

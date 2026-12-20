@@ -1,14 +1,29 @@
 ﻿#include <gtest/gtest.h>
 
-namespace {
+namespace
+{
+
 class Book {
 
   public:
-    Book() {}
-    Book(const Book& other) {}
-    Book(Book&& other) {}
-    Book& operator=(const Book& other) { return *this; }
-    Book& operator=(Book&& other) { return *this; }
+    Book()
+    {}
+
+    Book(const Book& other)
+    {}
+
+    Book(Book&& other)
+    {}
+
+    Book& operator=(const Book& other)
+    {
+        return *this;
+    }
+
+    Book& operator=(Book&& other)
+    {
+        return *this;
+    }
 
   public:
     std::string name = "Book1";
@@ -60,14 +75,17 @@ class A {
 class B : public A {
   public:
     B()
-      : A(1) {}
+      : A(1)
+    {}
 
   public:
     int x = 3;
 };
+
 } // namespace
 
-TEST(TestCppStd, DefaultConstructorsAndOperators) {
+TEST(TestCppStd, DefaultConstructorsAndOperators)
+{
     A a1(1), a2(2);
     a1.book.name = "A1.book";
     a2.book.name = "A2.book";
@@ -79,5 +97,9 @@ TEST(TestCppStd, DefaultConstructorsAndOperators) {
 
     // B b3(std::move(b2));
 
-    ASSERT_EQ(a1.book.name, "A2.book");
+    // A 的拷贝赋值是隐式生成的（成员逐一赋值），而 Book 的拷贝赋值是上面那个什么都不做的用户
+    // 实现 —— 于是 n1 被复制、book 成员原地不动。原先这里断言 book.name 变成 "A2.book"，
+    // 与标准语义相反（断言的是没有发生的事）。
+    ASSERT_EQ(a1.n1, a2.n1);
+    ASSERT_EQ(a1.book.name, "A1.book");
 }

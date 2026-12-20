@@ -1,14 +1,15 @@
-#pragma once
+﻿#pragma once
 #include "core_global.hpp"
 
 #include <cstddef>
 #include <functional>
 #include <future>
 #include <memory>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
-V_CORE_NS_BEGIN
+VN_CORE_NS_BEGIN
 
 /**
  * @brief A fixed-size thread pool that executes queued tasks concurrently.
@@ -18,9 +19,13 @@ V_CORE_NS_BEGIN
  * drains them in stop() or the destructor, and can be restarted with start().
  * The pool is not copyable or movable.
  *
+ * A stopped pool refuses work instead of dropping it silently, and the refusal surfaces WHERE the request is made: one
+ * entry point, one rule - enqueue() throws std::logic_error. A caller with no result to collect discards the returned
+ * future (the callable still runs); a caller that must survive a refusal catches it.
+ *
  * Qt-free; relies only on the C++ standard library.
  */
-class V_CORE_API ThreadPool {
+class VN_CORE_API ThreadPool {
 
   public:
     /**
@@ -47,7 +52,20 @@ class V_CORE_API ThreadPool {
 
   public:
     /**
-     * @brief Queues a callable for execution on a worker thread.
+     * @brief Queues a callable for execution on a worker thread, handing back a future for its result.
+     *
+     * @details
+     * - The pool's only entry point: a caller with no result to collect discards the returned future, and the callable
+     *   still runs.
+     * - The callable and its arguments are copied into a std::packaged_task, so a move-only argument is passed with
+     *   std::move at the call.
+     * - A refusal is an exception here, not something the future carries: a caller holding a future holds a task that
+     *   will run, so nothing has to be decoded from a broken_promise later.
+     *
+     * @throws std::logic_error when the pool is stopped (see stop()); the callable never runs, and no future is handed
+     * back to read a deferred answer from.
+     * @throws std::bad_alloc when the task cannot be allocated, and whatever copying the callable and its arguments
+     * throws.
      *
      * @tparam F Callable type.
      * @tparam Args Argument types.
@@ -83,14 +101,13 @@ class V_CORE_API ThreadPool {
     static ThreadPool& defaultPool();
 
   private:
-    /**
-     * @brief Pushes a packaged task onto the shared queue.
-     *
-     * @param task Callable to run on a worker thread.
-     */
-    void enqueueTask(std::function<void()> task);
-
     struct Impl;
+
+    /**
+     * @brief The queue push enqueue() reports a refusal from; true when the pool took the task.
+     */
+    bool pushTask(std::function<void()> task);
+
     std::unique_ptr<Impl> d;
 };
 
@@ -100,8 +117,11 @@ auto ThreadPool::enqueue(F&& f, Args&&... args) -> std::future<std::invoke_resul
     using ResultType = std::invoke_result_t<F, Args...>;
     auto task        = std::make_shared<std::packaged_task<ResultType()>>(std::bind(std::forward<F>(f), std::forward<Args>(args)...));
     auto result      = task->get_future();
-    enqueueTask([task]() { (*task)(); });
+    // Refused: the caller is handed no future at all, so the refusal cannot be left for get() to find.
+    if (!pushTask([task]() { (*task)(); })) {
+        throw std::logic_error("vn::ThreadPool: the pool is stopped");
+    }
     return result;
 }
 
-V_CORE_NS_END
+VN_CORE_NS_END

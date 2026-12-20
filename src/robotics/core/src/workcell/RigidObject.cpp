@@ -1,6 +1,8 @@
-#include <vine/robotics/workcell/RigidObject.hpp>
+﻿#include <vine/robotics/workcell/RigidObject.hpp>
 
-V_ROBOTICS_WORKCELL_NS_BEGIN
+VN_ROBOTICS_WORKCELL_NS_BEGIN
+
+VN_OBJECT_META_IMPL(RigidObject, SceneObject, IRigidBody)
 
 RigidObject::RigidObject(const String& name)
   : SceneObject(name)
@@ -13,4 +15,4 @@ SceneObjectKind RigidObject::kind() const
     return SceneObjectKind::RigidObject;
 }
 
-V_ROBOTICS_WORKCELL_NS_END
+VN_ROBOTICS_WORKCELL_NS_END

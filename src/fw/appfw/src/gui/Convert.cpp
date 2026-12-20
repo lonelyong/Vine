@@ -1,7 +1,8 @@
 ﻿#include "Convert.hpp"
 
+#include "TextConversion.hpp"
 
-V_APPFWGUI_NS_BEGIN
+VN_APPFWGUI_NS_BEGIN
 
 Point Convert::toPoint(const QPoint& pt)
 {
@@ -77,4 +78,14 @@ DockFeatures Convert::toDockFeatures(QDockWidget::DockWidgetFeatures qfeatures)
     return features;
 }
 
-V_APPFWGUI_NS_END
+QString Convert::toQString(const String& s)
+{
+    return vn::appfw::detail::toQString(s);
+}
+
+String Convert::fromQString(const QString& qs)
+{
+    return vn::appfw::detail::fromQString(qs);
+}
+
+VN_APPFWGUI_NS_END

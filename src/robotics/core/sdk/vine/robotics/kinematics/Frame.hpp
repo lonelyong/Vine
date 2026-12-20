@@ -10,11 +10,11 @@
 #include <vine/Object.hpp>
 #include <vine/SmallVector.hpp>
 #include <vine/String.hpp>
-#include <vine/raw_ptr.hpp>
 #include <vine/math/Isometry3.hpp>
+#include <vine/Ptr.hpp>
 #include <vine/robotics/kinematics/DofInfo.hpp>
 
-V_ROBOTICS_KINEMATICS_NS_BEGIN
+VN_ROBOTICS_KINEMATICS_NS_BEGIN
 
 enum class FrameType
 {
@@ -38,10 +38,8 @@ class State;
  * tree links are non-owning: frames are owned externally (e.g. by the robot
  * model) and must outlive the tree that references them.
  */
-class V_ROBOTICS_CORE_API Frame : public vine::Object,
-                                  public vine::INameable,
-                                  public vine::IHierarchyNode<Frame> {
-    V_OBJECT_META(Frame, vine::Object, vine::INameable);
+class VN_ROBOTICS_CORE_API Frame : public vn::Object, public vn::INameable, public vn::IHierarchyNode<Frame> {
+    VN_OBJECT_META_DECL;
 
   public:
     Frame();
@@ -123,7 +121,7 @@ class V_ROBOTICS_CORE_API Frame : public vine::Object,
      *
      * @return The parent frame, or null for a root frame.
      */
-    raw_ptr<Frame> parent() const noexcept override
+    rptr<Frame> parent() const noexcept override
     {
         return parent_;
     }
@@ -144,7 +142,7 @@ class V_ROBOTICS_CORE_API Frame : public vine::Object,
      * @param index The child index.
      * @return The child frame, or null when the index is out of range.
      */
-    raw_ptr<Frame> childAt(std::size_t index) const override
+    rptr<Frame> childAt(std::size_t index) const override
     {
         return index < children_.size() ? children_[index] : nullptr;
     }
@@ -152,13 +150,14 @@ class V_ROBOTICS_CORE_API Frame : public vine::Object,
     /**
      * @brief Appends a child frame.
      *
-     * The child must be non-null, must not be this frame and must not
-     * already have a parent.
+     * The tree stays acyclic: the child must be non-null, must not already have a parent, and must not be this frame
+     * or any of its ancestors - otherwise rootOf(), frameInWorld(), frameInFrame() and QState::setup() would walk
+     * forever.
      *
      * @param child The child frame to append.
      * @throws std::invalid_argument on invalid input.
      */
-    void addChild(raw_ptr<Frame> child);
+    void addChild(rptr<Frame> child);
 
     /**
      * @brief Removes a direct child frame.
@@ -166,14 +165,14 @@ class V_ROBOTICS_CORE_API Frame : public vine::Object,
      * @param child The direct child frame to remove.
      * @throws std::invalid_argument when child is not a direct child.
      */
-    void removeChild(raw_ptr<Frame> child);
+    void removeChild(rptr<Frame> child);
 
     /**
      * @brief Returns the direct child frames.
      *
      * @return Read-only reference to the children.
      */
-    const std::vector<raw_ptr<Frame>>& children() const noexcept
+    const std::vector<rptr<Frame>>& children() const noexcept
     {
         return children_;
     }
@@ -201,7 +200,7 @@ class V_ROBOTICS_CORE_API Frame : public vine::Object,
      * @return The world transform.
      * @throws std::invalid_argument when frame is null.
      */
-    static math::Isometry3d frameInWorld(raw_ptr<const Frame> frame, const State& state);
+    static math::Isometry3d frameInWorld(rptr<const Frame> frame, const State& state);
 
     /**
      * @brief Computes the transform that maps points from the from frame to
@@ -217,15 +216,15 @@ class V_ROBOTICS_CORE_API Frame : public vine::Object,
      * @throws std::invalid_argument when either frame is null or the frames
      *         do not share the same root.
      */
-    static math::Isometry3d frameInFrame(raw_ptr<const Frame> from, raw_ptr<const Frame> to, const State& state);
+    static math::Isometry3d frameInFrame(rptr<const Frame> from, rptr<const Frame> to, const State& state);
 
   private:
-    String              name_;
-    FrameType           type_{ FrameType::Fixed };
-    math::Isometry3d    fixed_tf_;
-    std::size_t         dof_{ 0 };
-    raw_ptr<Frame>      parent_{ nullptr };
-    std::vector<raw_ptr<Frame>> children_;
+    String                      name_;
+    FrameType                   type_{ FrameType::Fixed };
+    math::Isometry3d            fixed_tf_;
+    std::size_t                 dof_{ 0 };
+    rptr<Frame>              parent_{ nullptr };
+    std::vector<rptr<Frame>> children_;
 };
 
-V_ROBOTICS_KINEMATICS_NS_END
+VN_ROBOTICS_KINEMATICS_NS_END

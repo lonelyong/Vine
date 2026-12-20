@@ -1,4 +1,4 @@
-#include <vine/robotics/kinematics/SerialKinematics.hpp>
+﻿#include <vine/robotics/kinematics/SerialKinematics.hpp>
 
 #include <algorithm>
 #include <stdexcept>
@@ -6,16 +6,16 @@
 #include <vine/robotics/kinematics/JacobianIKSolver.hpp>
 #include <vine/robotics/kinematics/PieperIKSolver.hpp>
 
-V_ROBOTICS_KINEMATICS_NS_BEGIN
+VN_ROBOTICS_KINEMATICS_NS_BEGIN
 
-SerialKinematics::SerialKinematics(raw_ptr<Frame> base, raw_ptr<Frame> end)
+SerialKinematics::SerialKinematics(rptr<Frame> base, rptr<Frame> end)
 {
     init(base, end);
 }
 
 SerialKinematics::~SerialKinematics() = default;
 
-void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
+void SerialKinematics::init(rptr<Frame> base, rptr<Frame> end)
 {
     if (!base) {
         throw std::invalid_argument("SerialKinematics::init, the base is null.");
@@ -23,17 +23,25 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
     if (!end) {
         throw std::invalid_argument("SerialKinematics::init, the end is null.");
     }
+
+    common_base_ = base;
+    chain_end_   = end;
+    end_tf_      = math::Isometry3d{};
+
     if (end == base) {
+        // A one-frame chain has no joints; the solver instance still matches the selected type (and reports invalid).
+        ik_dofs_.clear();
+        setIKSolverType(default_ik_solver_type_);
         return;
     }
     if (!base->isAncestorOf(end)) {
         throw std::runtime_error("SerialKinematics::init, the end is not a descendant of the base.");
     }
 
-    // 遍历运动链收集所有坐标系(运动关节 + 固定坐标系), 按链序(base -> end)
-    std::vector<raw_ptr<Frame>> chain;
+    // Walk the kinematic chain and collect every frame (moving joints plus fixed frames), in chain order (base -> end).
+    std::vector<rptr<Frame>> chain;
     std::size_t                 total_dof = 0;
-    raw_ptr<Frame>              f = end;
+    rptr<Frame>              f         = end;
     while (f) {
         chain.push_back(f);
         total_dof += f->dofInfos().size();
@@ -44,19 +52,12 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
     }
     std::reverse(chain.begin(), chain.end());
 
-    common_base_ = base;
-
-    // 收集运动关节(自由度非空的坐标系)
+    // Collect the moving joints: the frames that carry degrees of freedom.
     joints_.clear();
     for (auto* const frame : chain) {
         if (!frame->dofInfos().empty()) {
             joints_.push_back(frame);
         }
-    }
-
-    // 链上没有任何运动关节(纯固定链): 自由度为 0
-    if (joints_.empty()) {
-        return;
     }
 
     dofs_.reserve(total_dof);
@@ -69,17 +70,28 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
     std::vector<DofInfo> ik_dofs;
     ik_dofs.reserve(total_dof);
 
-    // 从每个关节的 DofInfo 推导运动数据; 相邻运动关节之间穿插的固定坐标系
-    // 变换累积后乘到子关节的 origin 上(轴不变, 因旋转发生在 origin 的局部坐标系内)
-    math::Isometry3d fixed_accum; // 自 base/上一个运动关节到当前坐标系的固定变换
+    // Derive the motion data from each joint's DofInfo; the fixed transforms between two moving joints accumulate and
+    // multiply into the child joint's origin (the axis is unchanged, because the rotation happens in the origin's local frame).
+    math::Isometry3d fixed_accum; // Fixed transform from base / the previous moving joint to the current frame.
     for (const auto* const frame : chain) {
         if (frame->dofInfos().empty()) {
             fixed_accum = fixed_accum * frame->fixedTransform();
             continue;
         }
+        // A moving frame's own zero offset is part of its transform: `Joint::transform()` composes `fixedTransform()`
+        // before the dof origin, so the solver's origin must carry it too - otherwise the solver's chain is a different
+        // robot from the one the frames pose (`G1`; a fixture that stores its offsets in `<origin>` solved nothing).
+        // Within a multi-dof frame (a planar joint) the accumulated transform belongs to the FIRST dof's origin only:
+        // Joint::transform() composes fixed * (o0 m0) * (o1 m1) * ..., and the solver's per-dof chain composes the same
+        // way, so a second dof's origin is already relative to the first dof's output frame.
+        fixed_accum    = fixed_accum * frame->fixedTransform();
+        bool first_dof = true;
         for (const auto& dof : frame->dofInfos()) {
             DofInfo effective = dof;
-            effective.origin = fixed_accum * effective.origin;
+            if (first_dof) {
+                effective.origin = fixed_accum * effective.origin;
+                first_dof        = false;
+            }
             dofs_.push_back(effective.type);
             lower_bounds_.append(effective.lower);
             upper_bounds_.append(effective.upper);
@@ -88,32 +100,37 @@ void SerialKinematics::init(raw_ptr<Frame> base, raw_ptr<Frame> end)
             resolutions_.append(effective.type == DofType::RevoluteJoint ? 0.05 : 10.0);
             ik_dofs.push_back(effective);
         }
-        // 该运动关节之后的固定变换重新累积
+        // The fixed transforms after this moving joint start accumulating again.
         fixed_accum = math::Isometry3d{};
     }
     ik_dofs_ = std::move(ik_dofs);
 
-    end_joints_.push_back(joints_.back());
+    // Fixed transform from the last moving joint to `end`: solveIK() targets the pose of `end`, while the solver computes
+    // up to the last joint's output frame.
+    end_tf_ = fixed_accum;
 
-    // 按基类配置的默认求解器类型创建求解器
+    // A purely fixed chain (0 degrees of freedom) still gets a solver instance: the type and the instance always come as
+    // a pair, and the instance reports isValid() == false itself.
+    // Create the solver for the default solver type the base class holds.
     setIKSolverType(default_ik_solver_type_);
 }
 
 void SerialKinematics::setIKSolverType(IKSolverType type)
 {
-    // 先配置基类的默认求解器类型, 再据此重建底层求解器
+    // Set the base class's default solver type first, then rebuild the underlying solver from it.
     KinematicsBase::setIKSolverType(type);
+    // ik_dofs_ is the chain model the solver is built from; its bounds are the chain's bounds, which the base's bound
+    // setters may have changed while no solver existed (a type switch resets the solver), so bring the model in step
+    // once here. The solver then sees one range, not the build-time copy the chain has already replaced.
+    for (std::size_t i = 0; i < ik_dofs_.size() && i < lower_bounds_.size(); ++i) {
+        ik_dofs_[i].lower = lower_bounds_[i];
+        ik_dofs_[i].upper = upper_bounds_[i];
+    }
     switch (default_ik_solver_type_) {
-        case IKSolverType::None:
-            ik_solver_.reset();
-            break;
-        case IKSolverType::Pieper:
-            ik_solver_ = std::make_unique<PieperIKSolver>(ik_dofs_);
-            break;
-        case IKSolverType::Iterative:
-        default:
-            ik_solver_ = std::make_unique<JacobianIKSolver>(ik_dofs_);
-            break;
+    case IKSolverType::None: ik_solver_.reset(); break;
+    case IKSolverType::Pieper: ik_solver_ = std::make_unique<PieperIKSolver>(ik_dofs_); break;
+    case IKSolverType::Iterative:
+    default: ik_solver_ = std::make_unique<JacobianIKSolver>(ik_dofs_); break;
     }
 }
 
@@ -122,9 +139,12 @@ std::vector<Q> SerialKinematics::solveIK(const math::Isometry3d& pose, const Q& 
     if (default_ik_solver_type_ == IKSolverType::None || !ik_solver_) {
         return {};
     }
+    // `pose` is the END frame's pose; the solver works to the last joint's output frame, so the fixed frames after the
+    // last joint are removed from the target here. The guess reaches the solver as its first seed (or ordering
+    // reference for the analytic solver).
     std::vector<Q> solutions;
-    ik_solver_->solve(pose, solutions);
+    ik_solver_->solve(pose * end_tf_.inverted(), solutions, guess);
     return solutions;
 }
 
-V_ROBOTICS_KINEMATICS_NS_END
+VN_ROBOTICS_KINEMATICS_NS_END

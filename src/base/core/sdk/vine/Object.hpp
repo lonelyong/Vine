@@ -8,7 +8,7 @@
 #include "String.hpp"
 #include "Type.hpp"
 
-V_CORE_NS_BEGIN
+VN_CORE_NS_BEGIN
 
 class Object;
 
@@ -18,7 +18,7 @@ concept ObjectBased = std::is_base_of<Object, T>::value;
 template <typename T>
 concept TypeDescribed = requires { T::desc(); };
 
-class V_CORE_API Object {
+class VN_CORE_API Object {
   public:
     Object() noexcept {};
     virtual ~Object() noexcept {};
@@ -26,11 +26,9 @@ class V_CORE_API Object {
   public:
     virtual const Type* getType() const noexcept;
 
-    [[nodiscard]]
     bool isKindOf(const Type* type) const;
 
     template <TypeDescribed T>
-    [[nodiscard]]
     bool isKindOf()
     {
         return isKindOf(T::desc());
@@ -51,12 +49,10 @@ class V_CORE_API Object {
     virtual String toString() const;
 
   public:
-    [[nodiscard]]
     static const Type* desc();
 };
 
 template <TypeDescribed T>
-[[nodiscard]]
 T* obj_cast(Object* obj)
 {
     if (obj && obj->isKindOf(T::desc())) {
@@ -69,7 +65,6 @@ T* obj_cast(Object* obj)
 }
 
 template <TypeDescribed T>
-[[nodiscard]]
 const T* obj_cast(const Object* obj)
 {
     if (obj && obj->isKindOf(T::desc())) {
@@ -82,7 +77,6 @@ const T* obj_cast(const Object* obj)
 }
 
 template <TypeDescribed T>
-[[nodiscard]]
 T& obj_cast(Object& obj)
 {
     if (obj.isKindOf(T::desc())) {
@@ -97,7 +91,6 @@ T& obj_cast(Object& obj)
 }
 
 template <TypeDescribed T>
-[[nodiscard]]
 const T& obj_cast(const Object& obj)
 {
     if (obj.isKindOf(T::desc())) {
@@ -111,49 +104,83 @@ const T& obj_cast(const Object& obj)
     throw std::bad_cast();
 }
 
-V_CORE_NS_END
+VN_CORE_NS_END
 
-#define V_OBJECT_META(Sub, Parent, ...)                                                                                                                          \
+/**
+ * @brief Declares and defines the metatype descriptor of a class from its definition alone.
+ *
+ * @details
+ * - Use it for a class whose whole definition lives in a header (a value-like shape, a test double): no exported
+ *   definition and no extra translation unit are needed.
+ * - The definition is inline, so every image that includes the header gets its own copy - harmless because
+ *   Type::obtain() answers every copy after the first with the one descriptor already registered.
+ * - A class the module owns and exports (`class VN_X_API Name`) uses VN_OBJECT_META_DECL + VN_OBJECT_META_IMPL instead,
+ *   so the descriptor stays one definition in that module.
+ *
+ * @param Sub The class being defined.
+ * @param Parent Its single class parent.
+ * @param ... Interfaces it implements (optional).
+ */
+#define VN_OBJECT_META(Sub, Parent, ...)                                                                                                                       \
   public:                                                                                                                                                      \
-    virtual const vine::Type* getType() const noexcept override                                                                                                \
+    virtual const vn::Type* getType() const noexcept override                                                                                                  \
     {                                                                                                                                                          \
         return desc();                                                                                                                                         \
     }                                                                                                                                                          \
-    static const vine::Type* desc()                                                                                                                            \
+    static const vn::Type* desc()                                                                                                                              \
     {                                                                                                                                                          \
-        static const vine::Type* t = new vine::Type(typeid(Sub), Parent::desc(), vine::TypeKind::Class __VA_OPT__(, vine::detail::interfacesOf<__VA_ARGS__>()));                 \
+        static const vn::Type* t = vn::Type::obtain(                                                                                                           \
+            typeid(Sub), Parent::desc(), vn::TypeKind::Class __VA_OPT__(, vn::detail::interfacesOf<__VA_ARGS__>()));                                           \
         return t;                                                                                                                                              \
     }
 
-#define V_OBJECT_META_DECL                                                                                                                                     \
+/**
+ * @brief Declares the metatype descriptor of a class the module exports.
+ *
+ * @details
+ * - Declare here and define in the module's own translation unit with VN_OBJECT_META_IMPL, so the class has ONE
+ *   definition of getType()/desc() rather than one per image. The class must be exported (`class VN_X_API Name`),
+ *   because that single definition is what consumers link against.
+ * - A class that lives entirely in a header uses VN_OBJECT_META instead: nothing to export, nothing to define elsewhere.
+ */
+#define VN_OBJECT_META_DECL                                                                                                                                    \
   public:                                                                                                                                                      \
-    virtual const vine::Type* getType() const noexcept override;                                                                                               \
-    static const vine::Type*  desc();
+    virtual const vn::Type* getType() const noexcept override;                                                                                                 \
+    static const vn::Type*  desc();
 
-#define V_OBJECT_META_IMPL(Sub, Parent, ...)                                                                                                                 \
-    const vine::Type* Sub::getType() const noexcept                                                                                                           \
+/**
+ * @brief Defines the metatype descriptor declared by VN_OBJECT_META_DECL.
+ *
+ * @param Sub The class being defined.
+ * @param Parent Its single class parent.
+ * @param ... Interfaces it implements (optional).
+ */
+#define VN_OBJECT_META_IMPL(Sub, Parent, ...)                                                                                                                  \
+    const vn::Type* Sub::getType() const noexcept                                                                                                              \
     {                                                                                                                                                          \
         return desc();                                                                                                                                         \
     }                                                                                                                                                          \
                                                                                                                                                                \
-    const vine::Type* Sub::desc()                                                                                                                              \
+    const vn::Type* Sub::desc()                                                                                                                                \
     {                                                                                                                                                          \
-        static const vine::Type* t = new vine::Type(typeid(Sub), Parent::desc(), vine::TypeKind::Class __VA_OPT__(, vine::detail::interfacesOf<__VA_ARGS__>()));                \
+        static const vn::Type* t = vn::Type::obtain(                                                                                                           \
+            typeid(Sub), Parent::desc(), vn::TypeKind::Class __VA_OPT__(, vn::detail::interfacesOf<__VA_ARGS__>()));                                           \
         return t;                                                                                                                                              \
     }
 
-#define V_TMPL_OBJECT_META_IMPL(TmplPrefix, Sub, Parent, ...)                                                                                                 \
-    TmplPrefix const vine::Type* Sub::getType() const noexcept                                                                                                \
+#define VN_TMPL_OBJECT_META_IMPL(TmplPrefix, Sub, Parent, ...)                                                                                                 \
+    TmplPrefix const vn::Type* Sub::getType() const noexcept                                                                                                   \
     {                                                                                                                                                          \
         return desc();                                                                                                                                         \
     }                                                                                                                                                          \
                                                                                                                                                                \
-    TmplPrefix const vine::Type* Sub::desc()                                                                                                                   \
+    TmplPrefix const vn::Type* Sub::desc()                                                                                                                     \
     {                                                                                                                                                          \
-        static const vine::Type* t = new vine::Type(typeid(Sub), Parent::desc(), vine::TypeKind::Class __VA_OPT__(, vine::detail::interfacesOf<__VA_ARGS__>()));                \
+        static const vn::Type* t = vn::Type::obtain(                                                                                                           \
+            typeid(Sub), Parent::desc(), vn::TypeKind::Class __VA_OPT__(, vn::detail::interfacesOf<__VA_ARGS__>()));                                           \
         return t;                                                                                                                                              \
     }
 
-// #define V_OBJ(Parent) \
+// #define VN_OBJ(Parent) \
 // static const Class* desc(); \
 // virtual const Class* getType() const override;
