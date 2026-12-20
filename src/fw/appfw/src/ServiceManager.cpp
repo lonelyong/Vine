@@ -22,7 +22,7 @@ ServiceManager* ServiceManager::registerService(const di::Registration& reg)
     return this;
 }
 
-sptr<vn::di::ServiceBase> ServiceManager::service(TypeId type) const
+sptr<vn::di::ServiceBase> ServiceManager::service(TypeId type)
 {
     return d->container->resolve(type);
 }

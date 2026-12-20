@@ -293,6 +293,13 @@
  * type (`ADR-2026-12-19-what-derives-object.md`). The two exported classes lose the base and their metatype, so every
  * plugin is rebuilt with the header.
  *
+ * 44u: the DI service registry is a command, and the lifetime is a fixed-width value. `di::Container::resolve()` and
+ * `ServiceManager::service()` are non-const (resolving creates and caches a singleton) and reject a null type,
+ * `di::Registration::impl()` accepts only a strict subtype of the service type, `di::Registration::hasProvider()` is
+ * added, a factory result is checked against the resolution target (the impl type when set, otherwise the service
+ * type), `di::Lifetime` states `std::uint8_t`, and `di::Container` no longer derives `vn::Object`. The
+ * `di::Registration` layout and the `ServiceManager::service()` symbol changed, so every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -302,7 +309,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 43u
+#define VN_APPFW_PLUGIN_ABI_VERSION 44u
 
 VN_APPFW_NS_BEGIN
 

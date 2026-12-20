@@ -44,11 +44,17 @@ class VN_APPFW_API ServiceManager {
     /**
      * @brief Resolves a registered service by type.
      *
-     * @param type Service type to resolve.
+     * @details
+     * - Not const: resolving may create and cache a singleton in the container.
+     * - Same contract as di::Container::resolve().
+     *
+     * @param type Service type to resolve; must be non-null.
      * @return The service, sharing ownership with the container; an empty handle when no registration answers
-     *         @p type.
+     *         @p type or its provider answers nothing.
+     * @throws vn::Exception with ARGUMENT_NULL when @p type is null, or with INVALID_OPERATION when a dependency
+     *         cycle is detected or the resolved instance is not kind of the resolution target.
      */
-    sptr<vn::di::ServiceBase> service(TypeId type) const;
+    sptr<vn::di::ServiceBase> service(TypeId type);
 
   private:
     struct Impl;
