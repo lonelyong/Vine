@@ -195,6 +195,8 @@ struct ContentImages::Impl {
         std::vector<std::pair<VkBuffer, MemorySlice>> staging;
     };
     std::unordered_map<std::uint64_t, Batch> batches;
+    /// The next batch id (see openBatch): starts at 1 and is never reused, so no batch is 0 ("nobody").
+    std::uint64_t next_batch_{ 1 };
 
     /**
      * @brief What the PREPARE phase built for one upload: one host-visible buffer holding every layer and mip, the image
@@ -967,6 +969,22 @@ std::uint32_t ContentImages::sweepUnheldTextures(const ContentLock::Lock& held) 
         entry = next;
     }
     return withdrawn;
+}
+
+ContentImages::BatchId ContentImages::openBatch(const ContentLock::Lock& held) noexcept
+{
+    (void)held;
+    // IDS START AT 1 AND ARE NEVER REUSED (see BatchId): 0 is "nobody", and the driver holds the token from
+    // `createScratch()` to `destroyScratch()`.
+    return impl->next_batch_++;
+}
+
+void ContentImages::closeBatch(const BatchId batch, const ContentLock::Lock& held) noexcept
+{
+    (void)held;
+    // THE DRIVER GUARANTEES THE BOOK WAS CLOSED BY `endFrame` (see the header), so dropping it releases nothing - it
+    // only removes an empty entry a driver that never framed would leave behind.
+    impl->batches.erase(batch);
 }
 
 void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock& held) noexcept

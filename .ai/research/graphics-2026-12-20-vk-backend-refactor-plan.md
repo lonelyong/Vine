@@ -413,7 +413,7 @@ Each batch is one session. Every batch leaves `vn_plugin_gfx_backend_vk` and `te
 | B1 | One submit verb (`DeviceCore::submitAndWait` + `runStaging`) | — | [x] 2026-12-20 |
 | B2 | Frame phases (`Run`, `recordFrame`, `submitFrame`, `presentFrame`, claim helpers, warm-up submit) | B1 | [x] 2026-12-20 |
 | B3 | `FrameDriver` encapsulation, witness getters, `destroyScratch()` | B2 | [x] 2026-12-20 |
-| B4 | Upload batch identity owned by `ContentImages` | B3 | [ ] |
+| B4 | Upload batch identity owned by `ContentImages` | B3 | [x] 2026-12-20 |
 | B5 | `DeviceWindows` + presentation single source | B3 | [ ] |
 | B6 | Session lifecycle (`DeviceCore::open()` / `close()`, `SessionOpen`, `reportDriverMessage`, limits gate anchor) | B4, B5 | [ ] |
 | B7 | Documentation closure (design pages, T117 deleted, this page deleted) | B6 | [ ] |
@@ -554,6 +554,16 @@ B6 keeps the seam decision open (a `FrameDriver` verb vs a `DeviceCore` path). M
 **Acceptance.** Build + `ctest -R test_vk`; 22 gates; `git diff --check`. Mutation: make
 `openBatch` return a constant (1) → a multi-driver upload case (`MultiSessionTest`,
 `PrepareUploadTest` or `ResidenceWireTest`) must go red; if none does, record it.
+
+**Status (2026-12-20).** Landed. `ContentImages::openBatch` mints ids from 1 (`Impl::next_batch_{ 1 }`, never
+reused) under the content lock and `closeBatch` erases the book; `ContentCaches::openUploadBatch()` /
+`closeUploadBatch(BatchId)` take the lock and forward; `FrameDriver` holds `upload_batch_{ 0 }`, opens it after
+`scratch_.create` succeeds, closes it before `scratch_.destroy()` and returns it from `uploadBatch()` (0 before
+`createScratch()` / after `destroyScratch()`); the `clock_window_ + 1` arithmetic is gone and `clock_window_` is only
+the clock-window id. Docs: `graphics-sessions.md` §2.3 and `vk-backend.md` §2.16/§2.21 name `openBatch` as the minter.
+Mutation: making `openBatch` return the constant 1 turns `VkMultiSessionTest.TwoDriversOnTwoThreadsEachKeepTheirOwnPicture`
+red (crashed with SIGSEGV as the two drivers shared one batch book) (restored). Build, `ctest -R test_vk` (314 tests),
+all 22 gates and `git diff --check` green.
 
 ### 3.5 B5 — `DeviceWindows`
 

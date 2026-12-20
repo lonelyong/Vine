@@ -301,6 +301,25 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     std::size_t releaseStreams(const void* buffer);
 
+    /**
+     * @brief Mints a fresh texture-upload batch for one driver (see `ContentImages::openBatch`).
+     *
+     * @details
+     * - THE DRIVER HOLDS THE TOKEN from `openUploadBatch()` to `closeUploadBatch()`; `endFrame` and
+     *   `hasPendingUploads` are keyed by it, and its frames close it (see `ContentImages::batchCompleted` /
+     *   `batchAbandoned`).
+     *
+     * @return The batch id (never 0).
+     */
+    ContentImages::BatchId openUploadBatch();
+
+    /**
+     * @brief Drops @p batch's book when its driver goes away (see `ContentImages::closeBatch`).
+     *
+     * @param batch The batch id @ref openUploadBatch minted for that driver.
+     */
+    void closeUploadBatch(ContentImages::BatchId batch) noexcept;
+
     /** @brief Gets whether @p batch recorded a texture copy into a command buffer that has not been waited for yet. */
     bool hasPendingUploads(ContentImages::BatchId batch) const;
 

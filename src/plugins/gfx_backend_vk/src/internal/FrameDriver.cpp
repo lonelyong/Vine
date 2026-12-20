@@ -229,17 +229,29 @@ FrameDriver::CreateRefusal FrameDriver::create() noexcept
 
 bool FrameDriver::createScratch() noexcept
 {
-    return scratch_.create(owner.device_table,
-                          owner.device,
-                          owner.allocator,
-                          owner.caches.uniformAlignment(),
-                          owner.caches.contentSetLayout(),
-                          owner.caches.drawSetLayout(),
-                          owner.caches.fullscreenSetLayout());
+    if (!scratch_.create(owner.device_table,
+                         owner.device,
+                         owner.allocator,
+                         owner.caches.uniformAlignment(),
+                         owner.caches.contentSetLayout(),
+                         owner.caches.drawSetLayout(),
+                         owner.caches.fullscreenSetLayout())) {
+        return false;
+    }
+    // THE IMAGE CACHE MINTS THE BATCH ID (see ContentImages::openBatch): the driver holds the token while its scratch
+    // exists, and drops it in destroyScratch() before the scratch goes.
+    upload_batch_ = owner.caches.openUploadBatch();
+    return true;
 }
 
 void FrameDriver::destroyScratch() noexcept
 {
+    // THE BATCH CLOSES BEFORE THE SCRATCH IT BELONGS TO: no batch book survives a destroyed driver, and the id is
+    // never reused.
+    if (upload_batch_ != 0U) {
+        owner.caches.closeUploadBatch(upload_batch_);
+        upload_batch_ = 0U;
+    }
     scratch_.destroy();
 }
 

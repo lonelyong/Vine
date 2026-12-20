@@ -88,7 +88,7 @@ Everything not shareable is **one copy per session**, so it needs no lock: owner
   **by value** to the driver (`FrameHead`: one `FrameHead::DrawPlan` per draw packet, with the frame-level texture / sampler facts hanging off the head); texture uploads are
   recorded into the frame's command buffer at the frame head as well; `record` / `recordFullscreen` read only those values. A whole frame's acquisition count is a constant **4**
   (1 at the frame head + 1 each for the frame head's and the frame tail's bookkeeping + 1 in `endFrame`) and **does not grow with the draw count** (`VkFrameHeadTest`).
-- **Recording is owned per driver too**: texture-upload staging and replaced images are grouped by `ContentImages::BatchId` (= `clock_window + 1`), and the frame tail
+- **Recording is owned per driver too**: texture-upload staging and replaced images are grouped by `ContentImages::BatchId` (minted by `ContentImages::openBatch()` when the driver creates its scratch), and the frame tail
   releases **only its own** batch; a replaced image is parked to the watermark, because another driver's in-flight frame may still hold the old view.
 - **Pipelines are the exception, and they were always on a miss**: a pipeline key includes state (topology / blend / depth), state is resolved per command, and the frame head
   cannot compute it — but the pipeline table is written only on **creation**, which is an ms-scale miss anyway, so one exclusive lock there does not change the conclusion.

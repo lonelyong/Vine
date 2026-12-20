@@ -345,6 +345,8 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * - A SEPARATE STEP, because the scratch borrows the three descriptor-set layouts and those belong to
      *   `Device::initialize`'s content step: `create()` runs first (command pool, fence, clock window), the caches are
      *   built next, and this is called immediately after them.
+     * - IT ALSO OPENS THIS DRIVER'S UPLOAD BATCH (`ContentImages::openBatch`): once this returns true, `uploadBatch()`
+     *   holds the id the image cache keys this driver's staging by.
      *
      * @return true when the descriptor pool and the uniform ring exist.
      */
@@ -357,6 +359,8 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * - THE EXPLICIT FIRST TEARDOWN STAGE: the scratch's descriptor pool holds sets allocated against the caches'
      *   layouts, so the device calls this before it destroys the caches (see `Device::shutdown()`); `destroy()` calls
      *   it first as well.
+     * - IT ALSO CLOSES THIS DRIVER'S UPLOAD BATCH (`ContentImages::closeBatch`), so `uploadBatch()` answers 0 once
+     *   the scratch is gone.
      */
     void destroyScratch() noexcept;
 
@@ -369,12 +373,15 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @details
      * - ONE BATCH PER DRIVER (`C2`): a frame and its warm-up record their copies into the same book and wait on the
      *   same fence, so the batch whose completion publishes them is the driver's.
+     * - THE IMAGE CACHE MINTS THE ID (`ContentImages::openBatch`): `createScratch()` opens this driver's batch and
+     *   `destroyScratch()` closes it.
      *
-     * @return `clock_window_ + 1`, so a driver's batch is never 0 ("nobody") and two drivers never share one.
+     * @return The id `createScratch()` opened (never 0), or 0 when no scratch exists (before `createScratch()` or
+     *         after `destroyScratch()`).
      */
     ContentImages::BatchId uploadBatch() const noexcept
     {
-        return static_cast<ContentImages::BatchId>(clock_window_) + 1U;
+        return upload_batch_;
     }
 
     /**
@@ -583,6 +590,8 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// This driver's clock window: the id its completion evidence is reported under (see DeviceClock).
     vn::graphics::FrameDriverId clock_window_{ 0 };
     bool                        clock_window_live_{ false };
+    /// This driver's texture-upload batch (see `uploadBatch()`): minted by `createScratch()`, 0 when no scratch exists.
+    ContentImages::BatchId      upload_batch_{ 0 };
 
     /**
      * @brief THIS DRIVER'S frame scratch: the uniform ring its draws write constants into, and the descriptor pool

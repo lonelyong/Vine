@@ -273,6 +273,18 @@ std::size_t ContentCaches::releaseStreams(const void* buffer)
     return geometry_.releaseStreams(buffer, held);
 }
 
+ContentImages::BatchId ContentCaches::openUploadBatch()
+{
+    const ContentLock::Lock held = lock();
+    return images_.openBatch(held);
+}
+
+void ContentCaches::closeUploadBatch(const ContentImages::BatchId batch) noexcept
+{
+    const ContentLock::Lock held = lock();
+    images_.closeBatch(batch, held);
+}
+
 bool ContentCaches::hasPendingUploads(const ContentImages::BatchId batch) const
 {
     const ContentLock::Lock held = lock();

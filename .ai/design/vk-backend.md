@@ -448,8 +448,8 @@ and every cache has a witness a test can read.**
   `ContentGeometry` / `ContentImages`, the line-width limit and the uniform alignment) and `FrameScratch` (the driver), with `ContentPlanner` resolving the
   frame head over the units and `ContentDraw` degraded to a recorder over both. `ContentPrograms` owns the compiled programs, the pipelines, the three set
   layouts and two pipeline layouts, the pipeline cache and the full-screen vertex stage; `ContentGeometry` owns the geometry entries, the uploaded-stream table
-  and the `ResidencyClaims` table; `ContentImages` owns textures, samplers, the stand-ins and the driver batch; `ContentPlanner` owns nothing (it borrows the
-  three units). `FrameScratch` holds the constant ring (one host-visible buffer + a slice cursor), the descriptor pool, the set cache, `draw_set`,
+  and the `ResidencyClaims` table; `ContentImages` owns textures, samplers, the stand-ins and the driver batch (minting each driver's batch id in
+  `openBatch`, dropping it in `closeBatch`); `ContentPlanner` owns nothing (it borrows the three units). `FrameScratch` holds the constant ring (one host-visible buffer + a slice cursor), the descriptor pool, the set cache, `draw_set`,
   `frame_index`, `ring_builds` / `set_builds`.
 - **Why**: the caches are keyed by **host identity** (program revision / geometry revision / buffer address) and rebuilding them is expensive — a second driver wants to
   **find** them, not to copy them; while the ring and the set cache are written **per frame** (`beginFrame` hands out slices from zero and they grow inside a frame), so two
@@ -645,8 +645,9 @@ and every cache has a witness a test can read.**
   records, so between "recorded" and "the fence reported" it is in `UNDEFINED` and no descriptor may claim it.
   `ContentImages` therefore keeps a recorded copy PENDING in the batch that recorded it and promotes it into the table in
   `batchCompleted`, which runs exactly where the fence was waited; `batchAbandoned` parks it instead, so a frame that
-  never reached the queue leaves the LAST PROVEN revision in place. A batch is a DRIVER (`BatchId`), because a frame and
-  its warm-up share one command buffer and one fence. PROMOTION KEEPS ONE RESIDENT ROW PER TEXTURE (`TextureId`): a newer
+  never reached the queue leaves the LAST PROVEN revision in place. A batch is a DRIVER (`BatchId`, minted by
+  `ContentImages::openBatch()` when the driver creates its scratch), because a frame and its warm-up share one command
+  buffer and one fence. PROMOTION KEEPS ONE RESIDENT ROW PER TEXTURE (`TextureId`): a newer
   revision parks the row it supersedes, and an older copy completing after a newer one is parked instead of resurrecting
   it; `releaseTexture` drops every revision of the object.
 - **What that fixes**: `T66` - a failed submit used to leave a resident entry whose image nobody had filled, and the

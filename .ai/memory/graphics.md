@@ -5070,3 +5070,18 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   red (restored).
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (8.06 s, 314 tests); all 22
   static gates pass; `git diff --check` clean. Plan: `.ai/research/graphics-2026-12-20-vk-backend-refactor-plan.md` §3.3.
+
+## 2026-12-20 — vk backend refactor B4: upload batch identity owned by ContentImages
+
+- **Owner**: `ContentImages::openBatch(held)` mints ids from 1 (`Impl::next_batch_{ 1 }`, never reused) and
+  `closeBatch(batch, held)` erases the book; `ContentCaches::openUploadBatch()` / `closeUploadBatch(BatchId)` are the
+  locking forwarders.
+- **Driver**: `FrameDriver` holds `upload_batch_{ 0 }`; `createScratch()` opens it after `scratch_.create` succeeds,
+  `destroyScratch()` closes it before `scratch_.destroy()`; `uploadBatch()` returns it (0 when no scratch). The
+  `clock_window_ + 1` arithmetic is deleted; `clock_window_` stays purely the clock-window id.
+- **Docs**: `graphics-sessions.md` §2.3 and `vk-backend.md` §2.16/§2.21 name `ContentImages::openBatch()` as the id's
+  source.
+- **Mutation**: making `openBatch` return the constant 1 turns `VkMultiSessionTest.TwoDriversOnTwoThreadsEachKeepTheirOwnPicture`
+  red (SIGSEGV: two drivers share one batch book and free the other's staging) (restored).
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (8.23 s, 314 tests); all 22
+  static gates pass; `git diff --check` clean.
