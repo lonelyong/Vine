@@ -14,6 +14,25 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
+namespace detail {
+
+/// @brief How many descriptor sets the frame scratch's pool may hold before it is exhausted.
+///
+/// A set is a BINDING OF RESOURCES now, not a draw: the per-draw variation is a dynamic offset, so the cache holds
+/// one set per (texture set, shadow map) and a scene with hundreds of materials still fits comfortably.
+inline constexpr std::uint32_t kMaxCachedSets = 1024U;
+
+/// @brief The ring's first capacity: 256 KiB of constants is ~650 draws of one slice each (see FrameScratch).
+inline constexpr VkDeviceSize kInitialRingBytes = 256U * 1024U;
+
+/// @brief Frames a cached set survives unused before it is freed (the same spirit as the reference backend's window).
+inline constexpr std::uint64_t kSetRetentionFrames = 600U;
+
+/// @brief How often unused sets are swept (a frame count; sweeping every frame would be pointless work).
+inline constexpr std::uint64_t kSetSweepIntervalFrames = 120U;
+
+} // namespace detail
+
 /**
  * @brief The per-frame scratch ONE FRAME DRIVER owns: the uniform ring its draws write their constants into, and the
  *        descriptor pool (with the set cache) those draws bind.

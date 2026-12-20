@@ -10,7 +10,6 @@
 #include <volk.h>
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
-#include <vine/backend_vk/internal/ContentCaches.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>

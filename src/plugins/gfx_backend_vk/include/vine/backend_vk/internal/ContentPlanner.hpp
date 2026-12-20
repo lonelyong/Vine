@@ -10,10 +10,8 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/backend_vk/internal/ContentGeometry.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
-#include <vine/backend_vk/internal/ContentPrograms.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/graphics/FrameDescription.hpp>
@@ -24,6 +22,8 @@
 VN_BACKEND_VK_NS_BEGIN
 
 class ContentCaches;
+class ContentGeometry;
+class ContentPrograms;
 class FrameBuilds;
 
 /**

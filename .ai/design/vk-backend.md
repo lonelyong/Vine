@@ -74,7 +74,7 @@ and every cache has a witness a test can read.**
 - **Boundary**: `scripts/check_vk_exposure.py` is the gate (V2 the SDK's backend face, V4 the plugin shell, V5 the SDK's prose, V6 the
   plugin-internal unit names, E1 the frame path, E2 the seam-free low-level units) and it
   runs with ctest.
-- **The low-level half**: `MemoryAllocator`, `PipelineCacheFile`, `WindowSystem`, `ReadbackStaging` and `Handles` **do not include `vine/graphics` at all**
+- **The low-level half**: `MemoryAllocator`, `PipelineCacheFile`, `WindowSystem`, `ReadbackStaging`, `HostBuffer` and `Handles` **do not include `vine/graphics` at all**
   (~2.0k lines) — they are candidates for "a tool may use them without the seam", and E2 pins exactly that. No **external** consumer uses them today (`G8`), so they are
   **not pulled out into a library**: pulling them out would only move code, the boundary is already here; once a consumer that bypasses `graphics` exists, cutting them out
   is a move rather than an excavation. `BarrierPlan` / `ShaderCompiler` each include one seam header (`DrawState`
@@ -1341,7 +1341,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **C7 Capability = actual**: every bit of `capabilities()` comes from a feature / limit actually enabled, not from "the device may support it".
 - **C8 Two trees**: Debug and Release both build and both run `test_vk`; Release's device cases are the same set as Debug's.
 - **C9 The cache trusts the same device only**: the cache file's key must match the current device; a mismatch is refused, never "used as far as possible".
-- **C10 The low-level units do not depend on the seam**: `MemoryAllocator`, `PipelineCacheFile`, `WindowSystem`, `ReadbackStaging` and `Handles` must not
+- **C10 The low-level units do not depend on the seam**: `MemoryAllocator`, `PipelineCacheFile`, `WindowSystem`, `ReadbackStaging`, `HostBuffer` and `Handles` must not
   `#include <vine/graphics/...>`; `check_vk_exposure.py`'s E2 checks it (a new unit is added to the list explicitly, which is exactly the step that decides which half
   it belongs to).
 - **C11 Allocation failure is classified in one place**: `MemoryAllocator` reports facts only (`MemoryRefusal` + `VkResult` + numbers), `Device::noteMemoryRefusal` is the

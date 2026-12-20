@@ -8,6 +8,7 @@
 #include <utility>
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
+#include <vine/backend_vk/internal/HostBuffer.hpp>
 
 #include <vine/graphics/DrawAbi.hpp>
 #include <vine/graphics/LightAbi.hpp>
