@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <vine/backend_vk/internal/ContentGeometry.hpp>
+#include <vine/backend_vk/internal/DeviceClock.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -64,9 +65,9 @@ class VN_BACKEND_VK_API FrameBuilds final {
     /**
      * @brief Builds the admissions of one frame, asked in the name of @p session.
      *
-     * @param session The frame driver's id (see `ResidencyClaims::FrameDriverId`).
+     * @param session The frame driver's id (see `FrameDriverId`).
      */
-    explicit FrameBuilds(ResidencyClaims::FrameDriverId session) noexcept;
+    explicit FrameBuilds(FrameDriverId session) noexcept;
 
     /** @brief Withdraws every unresolved claim and drops every copy (see the class note). */
     ~FrameBuilds();
@@ -89,9 +90,9 @@ class VN_BACKEND_VK_API FrameBuilds final {
      *   copy and borrow lists keep their capacity: a steady frame allocates nothing here.
      * - Any unresolved admissions from an earlier call are withdrawn first (the same rule the destructor states).
      *
-     * @param session The frame driver's id (see `ResidencyClaims::FrameDriverId`).
+     * @param session The frame driver's id (see `FrameDriverId`).
      */
-    void begin(ResidencyClaims::FrameDriverId session) noexcept;
+    void begin(FrameDriverId session) noexcept;
 
     /**
      * @brief Settles this frame: withdraws unresolved claims, drops frame-owned copies and releases its borrows.
@@ -102,8 +103,8 @@ class VN_BACKEND_VK_API FrameBuilds final {
      */
     void clear() noexcept;
 
-    /** @brief Gets the id this frame asks the residence table in (see `ResidencyClaims::FrameDriverId`). */
-    ResidencyClaims::FrameDriverId session() const noexcept;
+    /** @brief Gets the id this frame asks the residence table in (see `FrameDriverId`). */
+    FrameDriverId session() const noexcept;
 
     /** @brief Gets what this frame already resolved for @p ref, or null (no second table ask). */
     ContentGeometry::GeometryEntry* entryOf(const vn::graphics::ContentRef& ref) const noexcept;
@@ -154,7 +155,7 @@ class VN_BACKEND_VK_API FrameBuilds final {
     void publishAll();
 
   private:
-    ResidencyClaims::FrameDriverId session_{ 0 };
+    FrameDriverId session_{ 0 };
     /// A flat memo, not a hash map: a frame resolves a handful of geometries, and the vector keeps its capacity
     /// across frames, so a steady frame allocates nothing here.
     std::vector<std::pair<vn::graphics::ContentRef, ContentGeometry::GeometryEntry*>> resolved_{};

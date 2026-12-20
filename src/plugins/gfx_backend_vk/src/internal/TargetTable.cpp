@@ -588,7 +588,7 @@ TargetTable::Claims TargetTable::claim(const FrameDriverId driver)
     return Claims{ *this, driver };
 }
 
-std::optional<TargetTable::FrameDriverId> TargetTable::holderOf(const Target target) const
+std::optional<FrameDriverId> TargetTable::holderOf(const Target target) const
 {
     const std::lock_guard<std::mutex> claims_held(claims_mutex_);
     const auto                        found = holders_.find(target);

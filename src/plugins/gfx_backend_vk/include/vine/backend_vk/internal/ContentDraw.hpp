@@ -92,16 +92,6 @@ class VN_BACKEND_VK_API ContentDraw final {
     };
 
     /**
-     * @brief The SHADOW MAP a content pass samples (defined in `FrameHead.hpp`, where its rules are documented).
-     *
-     * @details
-     * - IT IS ONE TYPE, NOT TWO (`G1`): the CLAIM resolves the map with the rest of the frame's read set, so the value
-     *   is a `FrameHead::Pass` member; the recorder names the same type instead of defining a second value that would
-     *   have to be copied field by field.
-     */
-    using ShadowSource = ::vn::backend_vk::ShadowSource;
-
-    /**
      * @brief How many lights a draw announced and how many of them the light block represents (see record's `lights`).
      *
      * @details

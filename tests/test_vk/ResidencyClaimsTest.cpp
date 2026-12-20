@@ -25,11 +25,12 @@
 namespace
 {
 
+using vn::backend_vk::FrameDriverId;
 using vn::backend_vk::ResidencyClaims;
 
 /// Two driver ids stand in for two sessions: the table only ever compares them.
-constexpr ResidencyClaims::FrameDriverId kFirst  = 11U;
-constexpr ResidencyClaims::FrameDriverId kSecond = 22U;
+constexpr FrameDriverId kFirst  = 11U;
+constexpr FrameDriverId kSecond = 22U;
 
 /**
  * @brief One key VALUE: slot 1, generation 1, at @p revision.
@@ -234,7 +235,7 @@ TEST(ResidencyClaimsTest, OnlyOneOfManyRacingDriversWinsTheKey)
     for (int index = 0; index < kDrivers; ++index) {
         drivers.emplace_back([&table, content, &decisions, &arrived, &published, index]() {
             decisions[static_cast<std::size_t>(index)].emplace(
-                table.admit(content, static_cast<ResidencyClaims::FrameDriverId>(index + 1U)));
+                table.admit(content, static_cast<FrameDriverId>(index + 1U)));
             arrived.fetch_add(1);
             while (!published.load()) {
                 std::this_thread::yield();

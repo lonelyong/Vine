@@ -22,10 +22,11 @@
 namespace
 {
 
+using vn::backend_vk::FrameDriverId;
 using vn::backend_vk::TargetTable;
 
-constexpr TargetTable::FrameDriverId kFirst  = 11U;
-constexpr TargetTable::FrameDriverId kSecond = 22U;
+constexpr FrameDriverId kFirst  = 11U;
+constexpr FrameDriverId kSecond = 22U;
 
 } // namespace
 

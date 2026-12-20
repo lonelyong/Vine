@@ -9,7 +9,7 @@ VN_BACKEND_VK_NS_BEGIN
 
 FrameBuilds::FrameBuilds() noexcept = default;
 
-FrameBuilds::FrameBuilds(const ResidencyClaims::FrameDriverId session) noexcept
+FrameBuilds::FrameBuilds(const FrameDriverId session) noexcept
   : session_(session)
 {}
 
@@ -39,7 +39,7 @@ FrameBuilds& FrameBuilds::operator=(FrameBuilds&& other) noexcept
     return *this;
 }
 
-void FrameBuilds::begin(const ResidencyClaims::FrameDriverId session) noexcept
+void FrameBuilds::begin(const FrameDriverId session) noexcept
 {
     clear();
     session_ = session;
@@ -57,7 +57,7 @@ void FrameBuilds::clear() noexcept
     borrowed_.clear();
 }
 
-ResidencyClaims::FrameDriverId FrameBuilds::session() const noexcept
+FrameDriverId FrameBuilds::session() const noexcept
 {
     return session_;
 }

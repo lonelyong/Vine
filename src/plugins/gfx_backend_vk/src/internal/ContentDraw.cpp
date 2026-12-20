@@ -174,11 +174,11 @@ ContentDraw::LightCounts packLights(const vn::graphics::DrawPacket& draw, vn::gr
  * - `params` is {enabled, the casting light's OWN bias, its strength, its slot}: the bias and the strength come from
  *   `ShadowSettings` (a private default would be the second answer this ABI exists to prevent).
  *
- * @param shadow The map this pass samples (see ContentDraw::ShadowSource), or an empty one for none.
+ * @param shadow The map this pass samples (see ShadowSource), or an empty one for none.
  * @param draw   The draw packet: its camera (the view space to map from) and the lights it announced.
  * @return The block; every field is written and the switch is off when the map cannot shade this call.
  */
-vn::graphics::VineShadowBlock buildShadowBlock(const ContentDraw::ShadowSource& shadow, const vn::graphics::DrawPacket& draw) noexcept
+vn::graphics::VineShadowBlock buildShadowBlock(const ShadowSource& shadow, const vn::graphics::DrawPacket& draw) noexcept
 {
     vn::graphics::VineShadowBlock block{};
     if (shadow.light.isNull() || !shadow.has_view_projection || shadow.view == VK_NULL_HANDLE || !draw.view.camera.present ||

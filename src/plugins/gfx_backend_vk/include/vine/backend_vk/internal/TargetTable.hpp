@@ -60,9 +60,6 @@ class VN_BACKEND_VK_API TargetTable final {
     /// @brief Identity of a target: the address of the host's `RenderTarget` (the identity a frame names).
     using Target = const void*;
 
-    /// @brief A frame driver's id, as the DEVICE's clock mints it (see `FrameDriverId`).
-    using FrameDriverId = vn::backend_vk::FrameDriverId;
-
     /**
      * @brief What the table builds through; null while no session is up.
      *

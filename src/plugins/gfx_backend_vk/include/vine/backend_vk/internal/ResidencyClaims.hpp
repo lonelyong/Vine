@@ -59,9 +59,6 @@ class VN_BACKEND_VK_API ResidencyClaims final {
     /// @brief Identity of one resident thing: the `ContentRef` its value carries (id + revision).
     using Key = vn::graphics::ContentRef;
 
-    /// @brief Who is building or using an entry: a frame driver's id, as the DEVICE's clock mints it.
-    using FrameDriverId = vn::backend_vk::FrameDriverId;
-
     /**
      * @brief What the table knows about a key.
      */
