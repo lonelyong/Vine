@@ -2,6 +2,7 @@
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -83,6 +84,12 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// `recorder` member can borrow the device's caches while this object is being constructed.
     DeviceCore& owner;
 
+    /// One frame call's open books (defined in FrameDriver.cpp): the token, the books, the builds, the head and the
+    /// claims, opened in order and released in reverse.
+    struct Run;
+    /// Closes a warm-up's frame token on every exit (defined in FrameDriver.cpp).
+    struct FrameTokenCloser;
+
   public:
     /**
      * @brief What `create()` refused, so the device can report which object never came up.
@@ -102,7 +109,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     FrameDriver(const FrameDriver&)            = delete;
     FrameDriver& operator=(const FrameDriver&) = delete;
 
-  public:
+  private:
     /**
      * @brief What one pass walk is FOR (see claimPasses): a recorded frame, or a warm-up's build.
      */
@@ -121,6 +128,202 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
         Nothing,    ///< No pass this device can run; an acquired image has already been given back.
         DeviceLost, ///< The device was lost while acquiring the window's image: the frame is over.
     };
+
+    /**
+     * @brief What claiming one pass answered (see claimWindowPass / claimTargetPass).
+     */
+    enum class PassClaim : std::uint8_t
+    {
+        Claimed,    ///< The pass' target is ready; the walker counts the pass and the slot is open.
+        Skipped,    ///< The pass was left out (its reason was reported where it was found).
+        DeviceLost, ///< The device was lost while acquiring the window's image: the walk ends.
+    };
+
+    /**
+     * @brief Reports a re-entrant frame or warm-up refusal once per episode (see frame_reentry_report).
+     *
+     * @param sentence The refusal sentence, verbatim.
+     */
+    void reportReentry(const char8_t* sentence);
+
+    /**
+     * @brief Records the whole frame into `commands` - the first half of `executeFrame` after its claims are taken.
+     *
+     * @details
+     * - Begins the command buffer, opens the frame label and the device clock, resolves the frame head, runs the pass
+     *   loop (`transitionSampleSources` + `recordPass` per pass), re-arms the content and light episodes, writes the
+     *   present transition and the frame-end timestamp, and ends the command buffer.
+     * - FALSE MEANS NOTHING WAS SUBMITTED: the begin or end failure has already reported itself and rewound the
+     *   records the frame moved (and closed the cache batch on the end failure); the caller answers
+     *   `recording.unrunOutcome()`.
+     *
+     * @param frame The frame being recorded (its pass count sized the frame head).
+     * @param run   The frame's open run (see Run).
+     * @return true when the command buffer closed and the frame may be submitted.
+     */
+    bool recordFrame(const vn::graphics::FrameDescription& frame, Run& run);
+
+    /**
+     * @brief Transitions the sources one pass samples into SHADER_READ_ONLY before the pass begins.
+     *
+     * @details
+     * - The sampled colour attachments, the source's depth picture and the shadow map, each moved once per pass and
+     *   each logged in `recording.moved_layouts` so a frame that never reaches the queue puts the records back
+     *   exactly (see rewindUnrunFrame).
+     *
+     * @param pass The pass whose sampled sources to transition.
+     */
+    void transitionSampleSources(const FrameHead::Pass& pass);
+
+    /**
+     * @brief Records one pass: its label, its attachments, its draws and its closing timestamp.
+     *
+     * @details
+     * - `resolveAttachmentOps`, the borrowed-depth lender log, `target.begin` / `window_written`, the draw scope, the
+     *   packet loop (refusals, fullscreen and content recording, light counts), `target.end`, the pass' timestamp
+     *   boundary and the label close.
+     *
+     * @param pass       The claimed pass to record.
+     * @param pass_index Its index in the frame head (the timestamp boundary's slot).
+     */
+    void recordPass(const FrameHead::Pass& pass, std::size_t pass_index);
+
+    /**
+     * @brief Submits the recorded frame on the device queue, waits for its fence and closes the frame's books.
+     *
+     * @details
+     * - The window semaphores are attached only when the frame acquired an image (`recording.window_acquired`); the
+     *   submit itself is `DeviceCore::submitAndWait`.
+     * - On `completed`: counts the completion, reads the frame's timing (`readPassTimings`) and publishes the frame's
+     *   builds. The cache batch is always closed with the outcome's `completed`; a frame that did not complete is
+     *   rewound and, unless the device was lost, reported as `vk.frame.did_not_complete`.
+     *
+     * @param run The frame's open run; its `submitted` is set from the outcome.
+     * @return true when the frame's command buffer ran to completion.
+     */
+    bool submitFrame(Run& run);
+
+    /**
+     * @brief Reads the frame's sampled timestamp pair and per-pass segments (see FrameTiming / PassTiming).
+     *
+     * @details
+     * - Engages only when the frame sampled the clock (`recording.per_pass_clock`); the query pool is read once, and
+     *   a failed read or a non-advancing pair answers nullopt rather than a made-up number.
+     *
+     * @param pass_count How many pass boundaries the frame recorded (2 + pass_count queries).
+     * @return The timing when the frame sampled and the read succeeded; nullopt otherwise.
+     */
+    std::optional<vn::graphics::FrameTiming> readPassTimings(std::uint32_t pass_count);
+
+    /**
+     * @brief Presents the frame's picture, or answers `recording.unrunOutcome()` when it did not run.
+     *
+     * @details
+     * - The answer is the frame's promise, not the image's hold (see FrameRecording::picture_owed). A present that
+     *   found the device gone is classified once through `noteDeviceLost`; a presented frame counts
+     *   `books.progress.presented`.
+     *
+     * @param run       The frame's open run.
+     * @param completed Whether the frame's submission completed (from `submitFrame`).
+     * @return The frame's present outcome.
+     */
+    vn::graphics::PresentOutcome presentFrame(Run& run, bool completed);
+
+    /**
+     * @brief Puts back every record the frame moved when the frame never reached the queue.
+     *
+     * @details
+     * - This frame's own attachment sets go back to `Undefined` (`target.rewind()` per pass); a sampled source's and
+     *   a shadow map's pictures go back to exactly their previous layout in reverse order; and the acquired window
+     *   image is given back (keeping the frame's promise).
+     */
+    void rewindUnrunFrame() noexcept;
+
+    /**
+     * @brief Runs the warm-up's transfer batch: closes its command buffer, submits it when it has work and classifies
+     *        the result.
+     *
+     * @details
+     * - An end-buffer failure reports `vk.prepare.batch_not_closed` and answers false; zero pending uploads submits
+     *   nothing and answers true; otherwise `DeviceCore::submitAndWait` runs, `close.submitted` takes the outcome's
+     *   answer and a batch that did not complete and did not lose the device reports `vk.prepare.batch_not_run`.
+     *
+     * @param close The warm-up's token guard, whose `submitted` the submit outcome sets.
+     * @return true when the warm-up's fill is provably complete (or no work had to be submitted).
+     */
+    bool submitWarmupBatch(FrameTokenCloser& close);
+
+    /**
+     * @brief Claims one window pass: the presenter rules, the acquire and the window report episodes.
+     *
+     * @details
+     * - Opens the pass slot on @p head when the pass is claimed.
+     *
+     * @param draw      The pass' draw.
+     * @param entry     The frame's pass entry (for the declared inputs).
+     * @param mode      Record acquires an image; Prepare only asks whether the chain is ready.
+     * @param claims    This frame's target claims (sampled targets are claimed here).
+     * @param head      Receives the claimed pass.
+     * @param recording The frame's state (window, refusals, acquired image).
+     * @return Claimed, Skipped, or DeviceLost when the acquire found the device gone.
+     */
+    PassClaim claimWindowPass(const vn::graphics::PassDraw& draw,
+                              const vn::graphics::FrameDescription::Pass& entry,
+                              PassMode mode,
+                              TargetTable::Claims& claims,
+                              FrameHead& head,
+                              FrameRecording& recording) noexcept;
+
+    /**
+     * @brief Claims one off-screen pass: the target claim, the sampled-target claims, the lender claim and the build.
+     *
+     * @param draw      The pass' draw.
+     * @param entry     The frame's pass entry (for the declared inputs).
+     * @param claims    This frame's target claims.
+     * @param head      Receives the claimed pass.
+     * @param recording The frame's state (refusals).
+     * @return Claimed or Skipped.
+     */
+    PassClaim claimTargetPass(const vn::graphics::PassDraw& draw,
+                              const vn::graphics::FrameDescription::Pass& entry,
+                              TargetTable::Claims& claims,
+                              FrameHead& head,
+                              FrameRecording& recording) noexcept;
+
+    /**
+     * @brief Claims @p sampled for this frame; reports a lost claim once per (target, episode) and marks the pass refused.
+     *
+     * @param claims    This frame's target claims.
+     * @param recording The frame's state (refusals).
+     * @param sampled   The target to claim, or null (answers true).
+     * @return true when the target is this frame's (or null); false when another driver holds it.
+     */
+    bool claimSampled(TargetTable::Claims& claims, FrameRecording& recording, const vn::graphics::RenderTarget* sampled);
+
+    /**
+     * @brief Claims every sampled target a pass names (full-screen sources and declared inputs).
+     *
+     * @param claims    This frame's target claims.
+     * @param recording The frame's state (refusals).
+     * @param draw      The pass' draw.
+     * @param entry     The frame's pass entry.
+     * @return true when every sampled target was claimed; false when one was not.
+     */
+    bool claimPassSamples(TargetTable::Claims& claims, FrameRecording& recording, const vn::graphics::PassDraw& draw, const vn::graphics::FrameDescription::Pass& entry);
+
+    /**
+     * @brief Reports why one of this device's window presenters cannot take a pass (see WindowTarget::presentationState).
+     *
+     * @param target The presenter whose state to report.
+     */
+    void reportWindowState(const WindowTarget& target);
+
+    /**
+     * @brief Marks the last pass that writes each off-screen target (see `resolvesSampleBuffers`).
+     *
+     * @param head The claimed passes; each non-final writer of a target gets `markLaterWriter()`.
+     */
+    void markLaterWriters(FrameHead& head) noexcept;
 
   public:
     vn::graphics::PresentOutcome executeFrame(const vn::graphics::FrameDescription& frame, vn::graphics::PresentTarget* present_to) override;
@@ -179,6 +382,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      */
     [[nodiscard]] bool ensureTimestampQueries(std::uint32_t needed) noexcept;
 
+  private:
     /**
      * @brief Closes one frame's books: what the frame built is the difference from @p before.
      *
@@ -187,7 +391,6 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      */
     void closeFrameBooks(const ContentTotals& before, const vn::graphics::FrameCounters& counters) noexcept;
 
-  public:
     /**
      * @brief Claims the passes this frame will run, and states WHAT EACH ONE DRAWS INTO.
      *

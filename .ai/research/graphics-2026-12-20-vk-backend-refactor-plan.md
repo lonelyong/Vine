@@ -411,7 +411,7 @@ Each batch is one session. Every batch leaves `vn_plugin_gfx_backend_vk` and `te
 | Batch | Name | Depends on | Status |
 |---|---|---|---|
 | B1 | One submit verb (`DeviceCore::submitAndWait` + `runStaging`) | — | [x] 2026-12-20 |
-| B2 | Frame phases (`Run`, `recordFrame`, `submitFrame`, `presentFrame`, claim helpers, warm-up submit) | B1 | [ ] |
+| B2 | Frame phases (`Run`, `recordFrame`, `submitFrame`, `presentFrame`, claim helpers, warm-up submit) | B1 | [x] 2026-12-20 |
 | B3 | `FrameDriver` encapsulation, witness getters, `destroyScratch()` | B2 | [ ] |
 | B4 | Upload batch identity owned by `ContentImages` | B3 | [ ] |
 | B5 | `DeviceWindows` + presentation single source | B3 | [ ] |
@@ -485,6 +485,8 @@ guards live in one `Run` value.
 `frame_head_.clear()` (or the claims member) from `Run`'s destructor → a claim / target case
 (`TargetClaimFrameTest` or `MultiSessionTest`) must go red; if none does, record it in this
 batch's status note.
+
+**Status (2026-12-20).** Landed. `executeFrame` is the ordered composition (`Run` → `claimPasses` → `recordFrame` → `submitFrame` → `presentFrame`); `Run` opens token → books → builds → head/recording → claims and releases them in reverse; the pass loop is `recordPass` (pass label → `transitionSampleSources` → attachments/draws/end), `claimPasses` is one walker dispatching to `claimWindowPass` / `claimTargetPass` with `claimSampled` / `claimPassSamples` / `reportWindowState` / `markLaterWriters`, and `prepareFrame`'s submit block is `submitWarmupBatch`. `FrameTokenCloser` moved to a private nested `FrameDriver::FrameTokenCloser` so the header can declare `submitWarmupBatch(FrameTokenCloser&)`. Mutation: dropping `frame_head.clear()` from `Run`'s destructor turns `VkMultiSessionTest.AFrameKeepsTheSourceItReadsUntilTheFrameEnds` red (restored). Finding: `ensureTimestampQueries` stays public in this batch — `Device::initialize()`'s timestamp probe (`Device.cpp:759`, outside this batch's files) calls `impl->session->ensureTimestampQueries(2U)` and writes `impl->session->timestamps`; making it private (as step 1 lists) breaks that caller, and §2.5's final public surface names no verb for it. B3 privatises `timestamps` too, so the seam needs a decision before B3 (B6's `SessionOpen` timestamp step needs a FrameDriver verb or a `DeviceCore` path as well). Nothing else of §3.2 is deferred. Build, `ctest -R test_vk` (314 tests), all 22 gates and `git diff --check` green.
 
 ### 3.3 B3 — `FrameDriver` encapsulation
 

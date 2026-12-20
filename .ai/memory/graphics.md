@@ -5030,3 +5030,24 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `VkResidencyTest.AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCouldNameIt` red.
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (8.33 s); all 22 static gates pass;
   `git diff --check` clean. Batch plan: `.ai/research/graphics-2026-12-20-vk-backend-refactor-plan.md` §3.1.
+
+## 2026-12-20 — vk backend refactor B2: FrameDriver frame phases
+
+- **Composition**: `executeFrame` is now gates (`reportReentry`) → device check → `Run run{ *this, frame }` → `claimPasses`
+  switch → `recordFrame` → `submitFrame` → `presentFrame`. `Run` (private nested, defined in FrameDriver.cpp) opens the
+  frame token, books + `books.timing.reset()`, builds, head/recording and target claims in order and closes them in
+  reverse (claims → head/recording → builds → books → token); `run.submitted` carries `SubmissionOutcome::submitted`.
+- **Phases**: `recordFrame` (begin buffer, label, clock, scratch/recorder, `resolveFrameHead`, pass loop, rearm, present
+  transition, end buffer), `transitionSampleSources` (sampled colour/depth/shadow moves with their `MovedLayout` log),
+  `recordPass` (label → `transitionSampleSources` → attachment ops, lender log, `target.begin`, draw scope, packet loop,
+  `target.end`, timestamp, label close), `submitFrame` (+ `readPassTimings`), `presentFrame`, `rewindUnrunFrame`.
+- **Claim split**: `claimPasses` is one walker; `claimWindowPass` (presenter/acquire/`reportWindowState`) and
+  `claimTargetPass` (target/sampled/lender claims, `ensure`) open the pass slot; helpers `claimSampled`,
+  `claimPassSamples`, `reportWindowState`, `markLaterWriters`. `prepareFrame`'s submit block is `submitWarmupBatch`.
+- **Finding**: `ensureTimestampQueries` stays public in B2 — `Device.cpp:759` (`Device::initialize` timestamp probe)
+  calls it and writes `session->timestamps`; step 1's move to private breaks that caller outside this batch's files
+  (recorded in the plan B2 status). B3 privatises `timestamps`, so the seam needs a decision before/at B3/B6.
+- **Mutation**: dropping `frame_head.clear()` from `Run`'s destructor turns
+  `VkMultiSessionTest.AFrameKeepsTheSourceItReadsUntilTheFrameEnds` red (restored).
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (8.08 s, 314 tests); all 22
+  static gates pass; `git diff --check` clean. Plan: `.ai/research/graphics-2026-12-20-vk-backend-refactor-plan.md` §3.2.
