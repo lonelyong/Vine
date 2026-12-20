@@ -415,7 +415,7 @@ and every cache has a witness a test can read.**
   overflow cannot travel in `ContentRefusal` (first reason wins, and the draw was not refused). `ContentDraw::record` / `recordFullscreen` answer the two counts
   instead (`ContentDraw::LightCounts`: enabled non-ambient lights announced, and how many the block represents - the synthesized ambient fill excluded on the
   block's side, and a typed light the block could not carry counted as dropped), and the device reports ONE `ChannelIgnored` per driver episode
-  (`FrameDriver::lights_report`) with `vk.content.lights_ignored`: the sentence names the carried / announced / capacity numbers, `content_refused` stays clear,
+  (`FrameDriver::lights_report_`) with `vk.content.lights_ignored`: the sentence names the carried / announced / capacity numbers, `content_refused` stays clear,
   and a frame whose draws all fit ends the episode. The promise is `LightAbi.hpp`'s `kMaxLights` note (and `graphics-scene.md` §2.7); the witness is `T26`.
 
 ### 2.15 Release is handed to the queue, not destroyed at once (`G4` / `G10`)
@@ -624,7 +624,7 @@ and every cache has a witness a test can read.**
   head/record split exists to keep off it. `FrameDriver::resolveReadSet` resolves the records AFTER the whole walk - so a
   record a LATER pass builds, or a depth a LATER pass lends, is still seen - and the pass slot keeps them, which is the
   same "a frame owns what it names" rule the pass handle already followed (`N10`).
-- **And so does the command buffer** (`FrameDriver::commands`): the command pool, the fence and the query pool were the
+- **And so does the command buffer** (`FrameDriver::commands_`): the command pool, the fence and the query pool were the
   driver's; the buffer was allocated and freed per frame, with a failure branch (`vk.frame.command_buffer_missing`) a
   host could do nothing about. It is created with the pool and reset by `vkBeginCommandBuffer`, and the warm-up records
   into it under the same exclusive gate - so both frame bodies spend no allocation on it.

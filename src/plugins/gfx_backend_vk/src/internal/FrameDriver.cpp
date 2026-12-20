@@ -58,7 +58,7 @@ namespace
 {
 
 /**
- * @brief How often the device clock is sampled: every Nth frame, starting with the first (see `timestamps`).
+ * @brief How often the device clock is sampled: every Nth frame, starting with the first (see `timestamps_`).
  *
  * @details
  * - MEASURED, NOT GUESSED: writing the timestamp pair and reading it back costs ~0.8 ms per frame on this machine's
@@ -129,20 +129,20 @@ struct FrameDriver::Run {
         // measured" instead of the previous frame's number. Stated at the START rather than on the failure path because
         // every exit has to answer the same way, and one statement true before all of them makes that true by
         // construction (review 19 `Z20`).
-        driver.books.timing.reset();
+        driver.books_.timing.reset();
         // THIS FRAME'S ADMISSIONS (F4): the geometries it resolves are asked of the DEVICE's residence table in this
         // driver's name, a build it wins is PUBLISHED below once the fence says the fill is provably complete, and a
         // competitor's temporary copy dies with this object (see FrameBuilds). The book is this driver's
         // and is reused: `begin()` keeps its memo and lists, and the guard clears them on every return.
-        driver.frame_builds.begin(driver.clock_window);
+        driver.frame_builds_.begin(driver.clock_window_);
         // THE PASSES THIS FRAME WILL RUN ARE CLAIMED BY ONE WALKER, SHARED WITH THE WARM-UP (see claimPasses): "which
         // passes can this device run, and which claims does each take" has ONE answer, so a warm-up cannot miss a
         // claim a frame must take - or build what a frame would not run (`G1` / `G5`).
-        driver.frame_head.beginFrame(frame.passes.size());
-        driver.recording.clear();
+        driver.frame_head_.beginFrame(frame.passes.size());
+        driver.recording_.clear();
         // THIS FRAME'S TARGET CLAIMS: one set, and its destructor is the ONE release point every early return below
         // passes through (`P3`).
-        target_claims = driver.owner.target_table.claim(driver.clock_window);
+        target_claims = driver.owner.target_table.claim(driver.clock_window_);
     }
 
     ~Run()
@@ -154,10 +154,10 @@ struct FrameDriver::Run {
         // keep the records this frame draws into AND the ones it reads (its full-screen sources, its shadow map), and
         // the park's turn runs at a frame end - dropping them here (on every return) is what lets that turn destroy a
         // released target instead of carrying it a whole frame longer.
-        driver.frame_head.clear();
-        driver.recording.clearMovedLayouts();
-        driver.frame_builds.clear();
-        driver.closeFrameBooks(before, driver.recording.counters);
+        driver.frame_head_.clear();
+        driver.recording_.clearMovedLayouts();
+        driver.frame_builds_.clear();
+        driver.closeFrameBooks(before, driver.recording_.counters);
         token_closer.submitted = submitted;
     }
 
@@ -169,16 +169,16 @@ struct FrameDriver::Run {
 
 FrameDriver::FrameDriver(DeviceCore& owner_device) noexcept
   : owner(owner_device)
-  , recorder(owner_device.caches, scratch)
-  , planner(owner_device.caches)
+  , recorder_(owner_device.caches, scratch_)
+  , planner_(owner_device.caches)
 {}
 
 void FrameDriver::setDefaultContentProgram(vn::sptr<const vn::graphics::ShaderProgram> program)
 {
     // THE VALUE, NOT THE OBJECT: what a frame records is the text that was current when the host announced it, so a
     // later edit of the program cannot change a frame that is already described.
-    const std::lock_guard<std::mutex> program_held(program_mutex);
-    default_program = program != nullptr ? program->description() : vn::sptr<const vn::graphics::ShaderProgramDescription>{};
+    const std::lock_guard<std::mutex> program_held(program_mutex_);
+    default_program_ = program != nullptr ? program->description() : vn::sptr<const vn::graphics::ShaderProgramDescription>{};
 }
 
 FrameDriver::CreateRefusal FrameDriver::create() noexcept
@@ -186,50 +186,50 @@ FrameDriver::CreateRefusal FrameDriver::create() noexcept
     if (owner.device == VK_NULL_HANDLE) {
         return CreateRefusal::NoDevice;
     }
-    if (command_pool == VK_NULL_HANDLE) {
+    if (command_pool_ == VK_NULL_HANDLE) {
         VkCommandPoolCreateInfo info{};
         info.sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         // A frame re-records ONE buffer, so the pool may reset it; the pool itself lives as long as this driver.
         info.flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         info.queueFamilyIndex = owner.queue_family;
-        if (owner.device_table.vkCreateCommandPool(owner.device, &info, nullptr, &command_pool) != VK_SUCCESS) {
-            command_pool = VK_NULL_HANDLE;
+        if (owner.device_table.vkCreateCommandPool(owner.device, &info, nullptr, &command_pool_) != VK_SUCCESS) {
+            command_pool_ = VK_NULL_HANDLE;
             return CreateRefusal::CommandPool;
         }
     }
-    if (completion == VK_NULL_HANDLE) {
+    if (completion_ == VK_NULL_HANDLE) {
         VkFenceCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        if (owner.device_table.vkCreateFence(owner.device, &info, nullptr, &completion) != VK_SUCCESS) {
-            completion = VK_NULL_HANDLE;
+        if (owner.device_table.vkCreateFence(owner.device, &info, nullptr, &completion_) != VK_SUCCESS) {
+            completion_ = VK_NULL_HANDLE;
             return CreateRefusal::Fence;
         }
     }
     // THE FRAME'S COMMAND BUFFER IS PART OF THIS MACHINERY, not of a frame: the pool carries
     // `VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT`, so beginning it per frame resets what the last one recorded.
-    if (commands == VK_NULL_HANDLE) {
+    if (commands_ == VK_NULL_HANDLE) {
         VkCommandBufferAllocateInfo info{};
         info.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        info.commandPool        = command_pool;
+        info.commandPool        = command_pool_;
         info.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         info.commandBufferCount = 1U;
-        if (owner.device_table.vkAllocateCommandBuffers(owner.device, &info, &commands) != VK_SUCCESS) {
-            commands = VK_NULL_HANDLE;
+        if (owner.device_table.vkAllocateCommandBuffers(owner.device, &info, &commands_) != VK_SUCCESS) {
+            commands_ = VK_NULL_HANDLE;
             return CreateRefusal::CommandBuffer;
         }
     }
     // THE CLOCK WINDOW: the identity this driver keys its own tables by (see DeviceClock). It is NOT completion
     // evidence - the device's watermark counts SUBMISSIONS, so a driver that stops framing stalls nothing.
-    if (!clock_window_live) {
-        clock_window      = owner.addFrameDriver();
-        clock_window_live = true;
+    if (!clock_window_live_) {
+        clock_window_      = owner.addFrameDriver();
+        clock_window_live_ = true;
     }
     return CreateRefusal::Ok;
 }
 
 bool FrameDriver::createScratch() noexcept
 {
-    return scratch.create(owner.device_table,
+    return scratch_.create(owner.device_table,
                           owner.device,
                           owner.allocator,
                           owner.caches.uniformAlignment(),
@@ -238,81 +238,107 @@ bool FrameDriver::createScratch() noexcept
                           owner.caches.fullscreenSetLayout());
 }
 
+void FrameDriver::destroyScratch() noexcept
+{
+    scratch_.destroy();
+}
+
 void FrameDriver::destroy() noexcept
 {
     // AN UNFINISHED FRAME'S CLAIMS MUST NOT OUTLIVE THE TABLES THEY NAME: clearing here is idempotent when every frame
     // path already ran its guard, and keeps a driver destroyed between frames from parking a stale ticket.
-    frame_builds.clear();
+    frame_builds_.clear();
     // THE SCRATCH GOES FIRST of this driver's objects: its descriptor pool holds the cached sets, and the device's
     // layouts (which the sets were allocated against) outlive it - `DeviceCore` destroys the scratch before the
     // caches, and this call is idempotent for the paths that reach a destroy without a shutdown.
-    scratch.destroy();
+    destroyScratch();
     // THE IDENTITY LEAVES FIRST: a device clock that still lists this driver lets it key a table nothing will read
     // again; the completion watermark never consulted it, so nothing about released objects changes here.
-    if (clock_window_live) {
-        owner.removeFrameDriver(clock_window);
-        clock_window_live = false;
+    if (clock_window_live_) {
+        owner.removeFrameDriver(clock_window_);
+        clock_window_live_ = false;
     }
     if (owner.device != VK_NULL_HANDLE) {
-        if (completion != VK_NULL_HANDLE) {
-            owner.device_table.vkDestroyFence(owner.device, completion, nullptr);
-            completion = VK_NULL_HANDLE;
+        if (completion_ != VK_NULL_HANDLE) {
+            owner.device_table.vkDestroyFence(owner.device, completion_, nullptr);
+            completion_ = VK_NULL_HANDLE;
         }
-        if (command_pool != VK_NULL_HANDLE) {
+        if (command_pool_ != VK_NULL_HANDLE) {
             // THE BUFFER GOES WITH ITS POOL: freeing it first keeps the two handles in step when only one of them
             // exists (a create that failed after the pool), and the pool's own destruction would free it anyway.
-            if (commands != VK_NULL_HANDLE) {
-                owner.device_table.vkFreeCommandBuffers(owner.device, command_pool, 1U, &commands);
-                commands = VK_NULL_HANDLE;
+            if (commands_ != VK_NULL_HANDLE) {
+                owner.device_table.vkFreeCommandBuffers(owner.device, command_pool_, 1U, &commands_);
+                commands_ = VK_NULL_HANDLE;
             }
-            owner.device_table.vkDestroyCommandPool(owner.device, command_pool, nullptr);
-            command_pool = VK_NULL_HANDLE;
+            owner.device_table.vkDestroyCommandPool(owner.device, command_pool_, nullptr);
+            command_pool_ = VK_NULL_HANDLE;
         }
-        if (timestamp_pool != VK_NULL_HANDLE) {
-            owner.device_table.vkDestroyQueryPool(owner.device, timestamp_pool, nullptr);
-            timestamp_pool = VK_NULL_HANDLE;
+        if (timestamp_pool_ != VK_NULL_HANDLE) {
+            owner.device_table.vkDestroyQueryPool(owner.device, timestamp_pool_, nullptr);
+            timestamp_pool_ = VK_NULL_HANDLE;
         }
     }
-    timestamps        = false;
-    timestamp_queries = 0U;
-    clock_frames      = 0U;
-    books             = FrameBooks{};
+    timestamps_        = false;
+    timestamp_queries_ = 0U;
+    clock_frames_      = 0U;
+    books_             = FrameBooks{};
     {
         // THE ANSWER GOES WITH THE SESSION: a report read after this driver is destroyed must not describe a frame
         // whose objects no longer exist.
-        const std::lock_guard<std::mutex> held(books_mutex);
-        answered_books = FrameBooks{};
+        const std::lock_guard<std::mutex> held(books_mutex_);
+        answered_books_ = FrameBooks{};
     }
-    default_program = nullptr;
+    default_program_ = nullptr;
 }
 
 bool FrameDriver::ensureTimestampQueries(const std::uint32_t needed) noexcept
 {
-    if (timestamp_pool != VK_NULL_HANDLE && timestamp_queries >= needed) {
+    if (timestamp_pool_ != VK_NULL_HANDLE && timestamp_queries_ >= needed) {
         return true;
     }
-    if (timestamp_pool != VK_NULL_HANDLE) {
-        owner.device_table.vkDestroyQueryPool(owner.device, timestamp_pool, nullptr);
-        timestamp_pool    = VK_NULL_HANDLE;
-        timestamp_queries = 0U;
+    if (timestamp_pool_ != VK_NULL_HANDLE) {
+        owner.device_table.vkDestroyQueryPool(owner.device, timestamp_pool_, nullptr);
+        timestamp_pool_    = VK_NULL_HANDLE;
+        timestamp_queries_ = 0U;
     }
     VkQueryPoolCreateInfo info{};
     info.sType      = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
     info.queryType  = VK_QUERY_TYPE_TIMESTAMP;
     info.queryCount = needed;
-    if (owner.device_table.vkCreateQueryPool(owner.device, &info, nullptr, &timestamp_pool) != VK_SUCCESS) {
-        timestamp_pool    = VK_NULL_HANDLE;
-        timestamp_queries = 0U;
+    if (owner.device_table.vkCreateQueryPool(owner.device, &info, nullptr, &timestamp_pool_) != VK_SUCCESS) {
+        timestamp_pool_    = VK_NULL_HANDLE;
+        timestamp_queries_ = 0U;
         return false;
     }
-    timestamp_queries = needed;
+    timestamp_queries_ = needed;
+    timestamps_        = true;
     return true;
+}
+
+std::uint64_t FrameDriver::frameHeadStorageGrows() const noexcept
+{
+    return frame_head_.storageGrows();
+}
+
+FrameDriver::RecordingNumbers FrameDriver::recordingNumbers() const noexcept
+{
+    RecordingNumbers numbers;
+    numbers.barrier_dependencies = barrier_tally_.dependencies;
+    numbers.barriers             = barrier_tally_.barriers;
+    numbers.state_commands       = recorder_.stateCommands();
+    numbers.debug_labels         = debug_labels_;
+    return numbers;
+}
+
+FrameDriver::ScratchNumbers FrameDriver::scratchNumbers() const noexcept
+{
+    return ScratchNumbers{ scratch_.ringBuilds(), scratch_.setBuilds(), scratch_.setsLive() };
 }
 
 void FrameDriver::closeFrameBooks(const ContentTotals& before, const vn::graphics::FrameCounters& counters) noexcept
 {
     const ContentTotals after = owner.contentNumbers();
-    books.counters            = counters;
+    books_.counters            = counters;
     // `stream_releases` / `texture_releases` stay 0 for a frame: this device only lets go when a host says so, which
     // happens BETWEEN frames - and an explicit release is an announcement, not a frame's own number (see
     // FrameUploads). A texture a new revision replaced is a BUILD (it never stopped being resident).
@@ -321,20 +347,20 @@ void FrameDriver::closeFrameBooks(const ContentTotals& before, const vn::graphic
     frame_uploads.stream_bytes    = after.stream_bytes - before.stream_bytes;
     frame_uploads.texture_uploads = after.texture_builds - before.texture_builds;
     frame_uploads.texture_bytes   = after.texture_bytes - before.texture_bytes;
-    books.uploads                 = frame_uploads;
+    books_.uploads                 = frame_uploads;
     // WHAT THE FRAME SPENT ON THE CACHE LOCK, as the same kind of delta (see FrameLocking): the head's one hold plus
     // anything a host verb slipped in while this frame ran - a steady frame is a CONSTANT here, whatever it draws.
     vn::graphics::FrameLocking locking;
     locking.acquisitions = after.cache_lock_acquisitions - before.cache_lock_acquisitions;
     locking.waits        = after.cache_lock_waits - before.cache_lock_waits;
-    books.locking        = locking;
+    books_.locking        = locking;
     // THE FRAME IS ANSWERED (see answered_books): everything it measured - the counters, this frame's uploads, the lock's
     // cost, and the device time its fence wait made readable - becomes the value a host reads, in ONE copy under the
-    // lock. After this point the frame thread touches `books` no more, which is what makes the answer a closed value
+    // lock. After this point the frame thread touches `books_` no more, which is what makes the answer a closed value
     // rather than a table someone may still be filling.
     {
-        const std::lock_guard<std::mutex> held(books_mutex);
-        answered_books = books;
+        const std::lock_guard<std::mutex> held(books_mutex_);
+        answered_books_ = books_;
     }
 }
 
@@ -361,7 +387,7 @@ bool FrameDriver::claimSampled(TargetTable::Claims& claims, FrameRecording& reco
     if (sampled == nullptr || claims.claim(sampled)) {
         return true;
     }
-    if (claim_conflicts.insert(sampled).second) {
+    if (claim_conflicts_.insert(sampled).second) {
         owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                       DiagnosticCategory::UnsupportedRequest,
                                       u8"vk.target.claim_conflict",
@@ -534,7 +560,7 @@ FrameDriver::PassClaim FrameDriver::claimTargetPass(const PassDraw& draw,
     // because rebuilding a target is the claim holder's verb (`R5`). A lost claim skips THIS pass - the rest of the
     // frame still runs (`G7`) - and says so once per (target, episode).
     if (!claims.claim(draw.target)) {
-        if (claim_conflicts.insert(draw.target).second) {
+        if (claim_conflicts_.insert(draw.target).second) {
             owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                           DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.target.claim_conflict",
@@ -556,7 +582,7 @@ FrameDriver::PassClaim FrameDriver::claimTargetPass(const PassDraw& draw,
     // build that reads a lender's view without holding the lender is exactly the drift this one walker exists to
     // prevent.
     if (const vn::rptr<RenderTarget> lender = draw.target->depthSource(); lender != nullptr && !claims.claim(lender)) {
-        if (claim_conflicts.insert(lender).second) {
+        if (claim_conflicts_.insert(lender).second) {
             owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                           DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.target.claim_conflict",
@@ -704,8 +730,8 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameBuilds& frame_builds) n
     // this runs, and a head that read the field twice could compile two variants of one answer.
     vn::sptr<const vn::graphics::ShaderProgramDescription> head_program;
     {
-        const std::lock_guard<std::mutex> program_held(program_mutex);
-        head_program = default_program;
+        const std::lock_guard<std::mutex> program_held(program_mutex_);
+        head_program = default_program_;
     }
     for (FrameHead::Pass& pass_head : head.passes()) {
         const PassDraw& pass_draw = *pass_head.draw;
@@ -715,16 +741,16 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameBuilds& frame_builds) n
             if (description.kind == vn::graphics::DrawKind::Fullscreen) {
                 packet.plans.resize(1U);
                 FrameHead::DrawPlan& plan = packet.plans.front();
-                (void)planner.planFullscreen(description, pass_draw, pass_head.target.compatibility(), plan, packet.refusal, cache_lock, frame_builds);
+                (void)planner_.planFullscreen(description, pass_draw, pass_head.target.compatibility(), plan, packet.refusal, cache_lock, frame_builds);
                 // The destination's stand-in and shadow sampler: a full-screen draw samples the target it names, so its
                 // slots are the source's views (assembled where the source is), not a material's.
-                planner.resolveTextures(nullptr, commands, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_builds, &barrier_tally);
+                planner_.resolveTextures(nullptr, commands_, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_builds, &barrier_tally_);
                 // AND THE PASS' DECLARED IMPORTS: the textures its input list names are uploaded here (a copy may not be
                 // recorded inside a rendering instance) and resolved into `plan.imports`; the recorder places them
                 // after the source's picture set, which is a fact only it holds (see ContentDraw::recordFullscreen).
                 if (pass_head.entry != nullptr) {
-                    planner
-                        .resolveImports(pass_head.entry->inputs, commands, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_builds, &barrier_tally);
+                    planner_
+                        .resolveImports(pass_head.entry->inputs, commands_, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_builds, &barrier_tally_);
                 }
                 continue;
             }
@@ -734,7 +760,7 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameBuilds& frame_builds) n
             packet.plans.resize(description.commands->size());
             for (std::size_t command_index = 0; command_index < description.commands->size(); ++command_index) {
                 FrameHead::DrawPlan& plan = packet.plans[command_index];
-                if (!planner.planCommand((*description.commands)[command_index],
+                if (!planner_.planCommand((*description.commands)[command_index],
                                          pass_draw,
                                          head_program,
                                          pass_head.target.compatibility(),
@@ -745,7 +771,7 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameBuilds& frame_builds) n
                 {
                     continue; // the plan stays empty and `record` skips exactly this command
                 }
-                planner.resolveTextures(plan.material, commands, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_builds, &barrier_tally);
+                planner_.resolveTextures(plan.material, commands_, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_builds, &barrier_tally_);
             }
         }
     }
@@ -757,7 +783,7 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
     // from the thread that is ALREADY driving one is refused - a re-entrant frame would corrupt this driver's command
     // buffer and fence silently. The gate is the DRIVER's, so a second driver is not serialised against this one for
     // free. The lease releases the gate on EVERY return below, which is why it is a lease and not a pair of calls.
-    const vn::graphics::FrameGate::Exclusive frame_lease = frames.enterExclusive();
+    const vn::graphics::FrameGate::Exclusive frame_lease = frames_.enterExclusive();
     if (!frame_lease) {
         reportReentry(u8"vk: a frame was started from the thread that is already driving one (a hook or a sink drove "
                       u8"another engine); this frame was refused - a device drives one frame at a time, so drive the "
@@ -812,12 +838,12 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
     // THE FRAME'S BOOKS OPEN HERE AND CLOSE ON EVERY EXIT (see Run above): the report always describes the frame that
     // just ended - an empty one included - and the upload numbers are this frame's own delta.
     Run run{ *this, frame };
-    switch (claimPasses(frame, resolvePresenter(present_to), PassMode::Record, run.claims(), frame_head, recording)) {
+    switch (claimPasses(frame, resolvePresenter(present_to), PassMode::Record, run.claims(), frame_head_, recording_)) {
     case PassWalk::DeviceLost:
         // The one loss report already said why (see noteDeviceLost): nothing can run on a lost device.
         return PresentOutcome::Lost;
     case PassWalk::Nothing:
-        if (!recording.refused_pass && no_targets_report.shouldReport()) {
+        if (!recording_.refused_pass && no_targets_report_.shouldReport()) {
             owner.report(deviceDiagnostic(DiagnosticSeverity::Info,
                                           DiagnosticCategory::UnsupportedRequest,
                                           contentRefusalCode(ContentRefusalCause::NoRunnablePass),
@@ -827,16 +853,16 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
         // THE WALK RETURNED THE WINDOW'S IMAGE AND WITHDREW THE PROMISE (see claimPasses): a frame that claims no pass
         // has nothing to present, so the answer is `Skipped` - and it is read from the promise like every other
         // frame-level answer after the acquire, so the two cannot disagree.
-        return recording.unrunOutcome();
+        return recording_.unrunOutcome();
     case PassWalk::Ready: break;
     }
-    no_targets_report.rearm(); // a pass ran: the "nothing I can run" episode is over
-    if (!recording.claim_refused) {
-        claim_conflicts.clear(); // no pass lost its target this frame: the conflict episode is over
+    no_targets_report_.rearm(); // a pass ran: the "nothing I can run" episode is over
+    if (!recording_.claim_refused) {
+        claim_conflicts_.clear(); // no pass lost its target this frame: the conflict episode is over
     }
 
     if (!recordFrame(frame, run)) {
-        return recording.unrunOutcome();
+        return recording_.unrunOutcome();
     }
     const bool completed = submitFrame(run);
     return presentFrame(run, completed);
@@ -856,10 +882,10 @@ bool FrameDriver::recordFrame(const FrameDescription&, Run&)
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (owner.device_table.vkBeginCommandBuffer(commands, &begin) != VK_SUCCESS) {
+    if (owner.device_table.vkBeginCommandBuffer(commands_, &begin) != VK_SUCCESS) {
         owner.report(
             deviceDiagnostic(DiagnosticSeverity::Error, DiagnosticCategory::SubmissionFailed, u8"vk.frame.begin_failed", u8"vk: vkBeginCommandBuffer failed"));
-        recording.giveBackWindowImage();
+        recording_.giveBackWindowImage();
         return false;
     }
 
@@ -867,72 +893,72 @@ bool FrameDriver::recordFrame(const FrameDescription&, Run&)
     // without labels a RenderDoc/NSight frame is one anonymous command stream, and every name needed is already here
     // (the frame's own pass names). The frame's region opens here, so the head's texture uploads are inside it too.
     constexpr float kFrameLabelColor[4]{ 0.28F, 0.47F, 0.86F, 1.0F };
-    recording.frame_labelled = owner.beginLabel(commands, u8"vk frame", kFrameLabelColor);
-    if (recording.frame_labelled) {
-        ++debug_labels;
+    recording_.frame_labelled = owner.beginLabel(commands_, u8"vk frame", kFrameLabelColor);
+    if (recording_.frame_labelled) {
+        ++debug_labels_;
     }
 
     // THE DEVICE CLOCK OPENS HERE (see FrameTiming): the reset is legal outside a rendering instance, which is where this
     // is, and the pair is closed before the buffer ends below. SAMPLED, not every frame (see kTimestampSampleFrames).
-    ++clock_frames;
-    const bool sample_clock        = timestamps && (clock_frames % kTimestampSampleFrames) == 1U;
+    ++clock_frames_;
+    const bool sample_clock        = timestamps_ && (clock_frames_ % kTimestampSampleFrames) == 1U;
     // ONE QUERY PER PASS BOUNDARY, beside the frame's own pair (see PassTiming): a boundary is the END of a pass and it
     // is written at `ALL_COMMANDS`, because a timestamp answers "when did everything before it finish" - a boundary that
     // does not wait (the 1.0 `TOP_OF_PIPE` habit) measures when the command processor ARRIVED, which is not what a pass
     // spent. A frame that needs more than the pool holds recreates it here, which is legal because no command buffer is
     // in flight; a device that cannot grow it keeps the frame's own clock and answers no attribution.
-    const std::uint32_t pass_count = static_cast<std::uint32_t>(frame_head.passes().size());
-    recording.query_count          = 2U + pass_count;
-    recording.per_pass_clock       = sample_clock && ensureTimestampQueries(recording.query_count);
-    if (recording.per_pass_clock) {
-        owner.device_table.vkCmdResetQueryPool(commands, timestamp_pool, 0U, recording.query_count);
+    const std::uint32_t pass_count = static_cast<std::uint32_t>(frame_head_.passes().size());
+    recording_.query_count          = 2U + pass_count;
+    recording_.per_pass_clock       = sample_clock && ensureTimestampQueries(recording_.query_count);
+    if (recording_.per_pass_clock) {
+        owner.device_table.vkCmdResetQueryPool(commands_, timestamp_pool_, 0U, recording_.query_count);
         // THE FRAME'S START takes no wait (every earlier command of this buffer is about to be recorded), which is what
         // `TOP_OF_PIPE` means for a timestamp - `NONE` would be the same statement spelled for a barrier.
-        owner.device_table.vkCmdWriteTimestamp2(commands, kFrameClockStartStage, timestamp_pool, 0U);
+        owner.device_table.vkCmdWriteTimestamp2(commands_, kFrameClockStartStage, timestamp_pool_, 0U);
     }
 
     // THE RING'S CURSOR RESTARTS HERE; THE SET CACHE DOES NOT (see FrameScratch::beginFrame): the previous frame's
     // submission is complete by now (the device submits synchronously), but a CACHED descriptor set has to outlive the
     // frame that built it - the pool is never reset, entries are freed one at a time and swept after many frames
     // (`N1`). What restarts is the uniform ring's write cursor, not the pool.
-    scratch.beginFrame();
+    scratch_.beginFrame();
     // AND A NEW COMMAND BUFFER HOLDS NO STATE (see ContentDraw::beginFrame): the recorder's shadow of what is already
     // stated starts empty, so the first draw of every frame states its own.
-    recorder.beginFrame();
+    recorder_.beginFrame();
     // The pass count was taken from the frame's shape above (a pass whose draws were all skipped is still a pass
     // that ran); what the loop below adds is the draw packets this backend actually recorded.
 
     // THE HEAD RESOLVES EVERY PLAN AND RECORDS EVERY UPLOAD (see resolveFrameHead): one hold of the cache lock, and the
     // recording below uses only the values it produced - so it takes no lock and names no cache entry.
-    resolveFrameHead(frame_head, frame_builds);
+    resolveFrameHead(frame_head_, frame_builds_);
 
-    const std::span<const FrameHead::Pass> passes = frame_head.passes();
+    const std::span<const FrameHead::Pass> passes = frame_head_.passes();
     for (std::size_t pass_index = 0; pass_index < passes.size(); ++pass_index) {
         recordPass(passes[pass_index], pass_index);
     }
-    if (!recording.content_refused) {
-        content_report.rearm(); // every draw the frame named was recorded: the episode is over
+    if (!recording_.content_refused) {
+        content_report_.rearm(); // every draw the frame named was recorded: the episode is over
     }
-    if (!recording.lights_dropped) {
-        lights_report.rearm(); // every draw's lights fit the block: the light-overflow episode is over
+    if (!recording_.lights_dropped) {
+        lights_report_.rearm(); // every draw's lights fit the block: the light-overflow episode is over
     }
 
     // THE PRESENT TRANSITION, after the window's last pass and before the command buffer ends: every window pass
     // stores into COLOR_ATTACHMENT_OPTIMAL, and vkQueuePresentKHR reads PRESENT_SRC_KHR.
-    if (recording.window_acquired && recording.window != nullptr) {
-        recording.window->recordPresentTransition(commands);
+    if (recording_.window_acquired && recording_.window != nullptr) {
+        recording_.window->recordPresentTransition(commands_);
     }
 
-    if (recording.per_pass_clock) {
+    if (recording_.per_pass_clock) {
         // THE FRAME'S END waits for everything, like every other boundary: what follows the last pass (the present
         // transition, the frame's own tail) belongs to no pass - the honest split, because no pass asked for it.
-        owner.device_table.vkCmdWriteTimestamp2(commands, kPassClockBoundaryStage, timestamp_pool, 1U);
+        owner.device_table.vkCmdWriteTimestamp2(commands_, kPassClockBoundaryStage, timestamp_pool_, 1U);
     }
-    if (recording.frame_labelled) {
-        owner.endLabel(commands);
+    if (recording_.frame_labelled) {
+        owner.endLabel(commands_);
     }
 
-    if (owner.device_table.vkEndCommandBuffer(commands) != VK_SUCCESS) {
+    if (owner.device_table.vkEndCommandBuffer(commands_) != VK_SUCCESS) {
         owner.report(
             deviceDiagnostic(DiagnosticSeverity::Error, DiagnosticCategory::SubmissionFailed, u8"vk.frame.end_failed", u8"vk: vkEndCommandBuffer failed"));
         // NOTHING WAS SUBMITTED, SO NOTHING MOVED: the records this pass walk advanced are put back (see
@@ -953,29 +979,29 @@ bool FrameDriver::submitFrame(Run& run)
     // THE WINDOW'S SEMAPHORES: the acquire signalled image_available, the submit waits on it and signals
     // render_finished, and the present waits on that. One frame at a time (the device waits on its fence below), so
     // one pair per window target is enough.
-    const VkSemaphore wait_semaphore   = recording.window_acquired ? recording.window->imageAvailableSemaphore() : VK_NULL_HANDLE;
-    const VkSemaphore signal_semaphore = recording.window_acquired ? recording.window->renderFinishedSemaphore() : VK_NULL_HANDLE;
+    const VkSemaphore wait_semaphore   = recording_.window_acquired ? recording_.window->imageAvailableSemaphore() : VK_NULL_HANDLE;
+    const VkSemaphore signal_semaphore = recording_.window_acquired ? recording_.window->renderFinishedSemaphore() : VK_NULL_HANDLE;
     const DeviceCore::SubmissionOutcome result =
-        owner.submitAndWait(commands, completion, wait_semaphore, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, signal_semaphore);
+        owner.submitAndWait(commands_, completion_, wait_semaphore, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, signal_semaphore);
     run.submitted = result.submitted;
     if (result.submitted) {
-        ++books.progress.submitted;
+        ++books_.progress.submitted;
     }
     if (result.completed) {
-        ++books.progress.completed;
+        ++books_.progress.completed;
         // THE PAIR IS READABLE NOW (the fence says the frame ran): one read, one value, and the report carries it as
         // the frame's device time (see FrameTiming). THE FIELD OPENED DISENGAGED (see where the books open), and this
         // read is the only thing that engages it - so a frame the clock did not sample, and a read the driver would
         // not answer, both stay absent rather than repeating a number this frame never measured.
-        if (std::optional<vn::graphics::FrameTiming> timing = readPassTimings(static_cast<std::uint32_t>(frame_head.passes().size()))) {
-            books.timing = std::move(*timing);
+        if (std::optional<vn::graphics::FrameTiming> timing = readPassTimings(static_cast<std::uint32_t>(frame_head_.passes().size()))) {
+            books_.timing = std::move(*timing);
         }
     }
     // THE FILL IS PROVABLY COMPLETE (ResidencyClaims rule 2): every geometry this frame uploaded becomes usable by
-    // every driver. A frame the fence did not complete publishes nothing - its claim is withdrawn when `frame_builds`
+    // every driver. A frame the fence did not complete publishes nothing - its claim is withdrawn when `frame_builds_`
     // dies at the end of this call, so no key is left Uploading (`P1`).
     if (result.completed) {
-        frame_builds.publishAll();
+        frame_builds_.publishAll();
     }
     // The per-draw uniform buffers were named by the command buffer that just finished (or failed to): the queue is
     // idle either way, so the bytes can go - and only THIS driver's texture staging, never a frame that is still
@@ -994,7 +1020,7 @@ bool FrameDriver::submitFrame(Run& run)
             owner.report(deviceDiagnostic(DiagnosticSeverity::Error,
                                           DiagnosticCategory::SubmissionFailed,
                                           u8"vk.frame.did_not_complete",
-                                          u8"vk: the frame's command buffer did not run to completion"));
+                                          u8"vk: the frame's command buffer did not run to completion_"));
         }
     }
     return result.completed;
@@ -1002,17 +1028,17 @@ bool FrameDriver::submitFrame(Run& run)
 
 std::optional<vn::graphics::FrameTiming> FrameDriver::readPassTimings(const std::uint32_t pass_count)
 {
-    if (!recording.per_pass_clock) {
+    if (!recording_.per_pass_clock) {
         return std::nullopt;
     }
-    recording.stamp_values.resize(recording.query_count, 0U);
-    const std::vector<std::uint64_t>& stamps = recording.stamp_values;
+    recording_.stamp_values.resize(recording_.query_count, 0U);
+    const std::vector<std::uint64_t>& stamps = recording_.stamp_values;
     if (owner.device_table.vkGetQueryPoolResults(owner.device,
-                                                 timestamp_pool,
+                                                 timestamp_pool_,
                                                  0U,
-                                                 recording.query_count,
-                                                 recording.stamp_values.size() * sizeof(std::uint64_t),
-                                                 recording.stamp_values.data(),
+                                                 recording_.query_count,
+                                                 recording_.stamp_values.size() * sizeof(std::uint64_t),
+                                                 recording_.stamp_values.data(),
                                                  sizeof(std::uint64_t),
                                                  VK_QUERY_RESULT_64_BIT) != VK_SUCCESS ||
         stamps[1] <= stamps[0]) {
@@ -1024,7 +1050,7 @@ std::optional<vn::graphics::FrameTiming> FrameDriver::readPassTimings(const std:
     // PER-PASS ATTRIBUTION, in EXECUTION order: pass i spans the boundary that ENDED the pass before it to its own (the
     // frame's start for the first), and the name is the frame's own - a report a host can match against the plan it
     // read (see PassTiming).
-    const std::span<const FrameHead::Pass> passes = frame_head.passes();
+    const std::span<const FrameHead::Pass> passes = frame_head_.passes();
     timing.passes.reserve(pass_count);
     for (std::uint32_t index = 0; index < pass_count; ++index) {
         const std::uint64_t      from = index == 0U ? stamps[0] : stamps[1U + index];
@@ -1048,15 +1074,15 @@ PresentOutcome FrameDriver::presentFrame(Run&, const bool completed)
     // on the paths it exists for - and a frame that never took an image answers `Skipped`, which is "there was nothing
     // to present" (see PresentOutcome).
     PresentOutcome outcome = PresentOutcome::Skipped;
-    if (recording.picture_owed && recording.window != nullptr) {
-        outcome = completed ? recording.window->present() : recording.unrunOutcome();
-        if (recording.window->deviceLost()) {
+    if (recording_.picture_owed && recording_.window != nullptr) {
+        outcome = completed ? recording_.window->present() : recording_.unrunOutcome();
+        if (recording_.window->deviceLost()) {
             // A present that found the device gone is the same session-level fact as a lost submit: one report, and
             // the frame's Lost outcome is what the host acts on (see PresentOutcome::Lost).
             (void)owner.noteDeviceLost(VK_ERROR_DEVICE_LOST, "vkQueuePresentKHR");
         }
         if (outcome == PresentOutcome::Presented) {
-            ++books.progress.presented;
+            ++books_.progress.presented;
         }
     }
     return outcome;
@@ -1064,7 +1090,7 @@ PresentOutcome FrameDriver::presentFrame(Run&, const bool completed)
 
 void FrameDriver::reportReentry(const char8_t* const sentence)
 {
-    if (!frame_reentry_report.shouldReport()) {
+    if (!frame_reentry_report_.shouldReport()) {
         return;
     }
     owner.report(deviceDiagnostic(DiagnosticSeverity::Error,
@@ -1076,7 +1102,7 @@ void FrameDriver::reportReentry(const char8_t* const sentence)
 void FrameDriver::transitionSampleSources(const FrameHead::Pass& pass_run)
 {
     const PassDraw&           draw          = *pass_run.draw;
-    std::vector<MovedLayout>& moved_layouts = recording.moved_layouts;
+    std::vector<MovedLayout>& moved_layouts = recording_.moved_layouts;
     // THE PASS' TEXTURE UPLOADS ALREADY RAN, at the frame head, on this same command buffer (see above): an upload
     // records image barriers and copies, neither legal inside a rendering instance - which is why the head runs
     // before the first pass begins. Nothing here consults the caches.
@@ -1101,7 +1127,7 @@ void FrameDriver::transitionSampleSources(const FrameHead::Pass& pass_run)
             continue; // the recorder refuses a source wider than the ABI's sampler bindings (ContentDraw::recordFullscreen)
         }
         std::array<VkImageMemoryBarrier2, kMaxColorAttachments> sampled_moves{};
-        BarrierBatch                                            sampled_batch(owner.device_table, commands, sampled_moves, &barrier_tally);
+        BarrierBatch                                            sampled_batch(owner.device_table, commands_, sampled_moves, &barrier_tally_);
         for (std::size_t index = 0; index < sampled.colors.size(); ++index) {
             const ImageLayout previous = sampled.color_layouts[index];
             if (!sampled_batch.move(sampled.colors[index], sampled.color_layouts[index], ImageLayout::ShaderReadOnly, VK_IMAGE_ASPECT_COLOR_BIT)) {
@@ -1126,7 +1152,7 @@ void FrameDriver::transitionSampleSources(const FrameHead::Pass& pass_run)
                 // THE REWIND LOG (see rewindUnrunFrame), the depth half: the record is reached through the accessors
                 // because a resolved or borrowed picture is not this target's field (see MovedLayout).
                 moved_layouts.push_back(MovedLayout{ &sampled, 0U, true, previous });
-                (void)sampled.transitionDepthPicture(owner.device_table, commands, ImageLayout::ShaderReadOnly, &barrier_tally);
+                (void)sampled.transitionDepthPicture(owner.device_table, commands_, ImageLayout::ShaderReadOnly, &barrier_tally_);
             }
         }
     }
@@ -1143,7 +1169,7 @@ void FrameDriver::transitionSampleSources(const FrameHead::Pass& pass_run)
             // reaches the queue has to put the record back exactly - not to `Undefined`, which would discard a
             // picture an earlier frame wrote.
             moved_layouts.push_back(MovedLayout{ &sampled, 0U, true, previous });
-            (void)sampled.transitionDepthPicture(owner.device_table, commands, ImageLayout::ShaderReadOnly, &barrier_tally);
+            (void)sampled.transitionDepthPicture(owner.device_table, commands_, ImageLayout::ShaderReadOnly, &barrier_tally_);
         }
     }
 }
@@ -1155,9 +1181,9 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
     // exactly what the pass caused, which is the same split the clock reports (see PassTiming).
     constexpr float kPassLabelColor[4]{ 0.62F, 0.62F, 0.62F, 1.0F };
     const bool pass_labelled =
-        pass_run.entry != nullptr && pass_run.entry->pass != nullptr && owner.beginLabel(commands, pass_run.entry->pass->name().c_str(), kPassLabelColor);
+        pass_run.entry != nullptr && pass_run.entry->pass != nullptr && owner.beginLabel(commands_, pass_run.entry->pass->name().c_str(), kPassLabelColor);
     if (pass_labelled) {
-        ++debug_labels;
+        ++debug_labels_;
     }
 
     transitionSampleSources(pass_run);
@@ -1168,7 +1194,7 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
     // content before that belongs to the presentation engine, not to the host).
     std::array<ResolvedAttachment, kMaxColorAttachments> color_ops{};
     const PassTarget&                                    target   = pass_run.target;
-    const bool                                           preserve = target.isWindow() ? recording.window_written : target.holdsPicture();
+    const bool                                           preserve = target.isWindow() ? recording_.window_written : target.holdsPicture();
     const PassAttachmentOps                              load =
         resolveAttachmentOps(preserve, draw.attachment_policy.has_value() ? &*draw.attachment_policy : nullptr, color_ops, target.colorCount());
 
@@ -1178,19 +1204,19 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
     if (TargetObjects* const lender = target.borrowedDepthLender(); lender != nullptr) {
         const ImageLayout previous = lender->depthPictureLayout();
         if (previous != ImageLayout::DepthAttachment) {
-            recording.moved_layouts.push_back(MovedLayout{ lender, 0U, true, previous });
+            recording_.moved_layouts.push_back(MovedLayout{ lender, 0U, true, previous });
         }
     }
     // THE SET OWNS THE TRANSITIONS AND THE INSTANCE (see PassTarget::begin): the layouts each attachment is in are the
     // owner's bookkeeping, so the recorder cannot disagree with them.
-    target.begin(owner.device_table, commands, load, &barrier_tally);
+    target.begin(owner.device_table, commands_, load, &barrier_tally_);
     if (target.isWindow()) {
-        recording.window_written = true; // from here on, a later window pass keeps what this one draws
+        recording_.window_written = true; // from here on, a later window pass keeps what this one draws
     }
     // WHAT THIS PASS RECORDS WITH (see DrawScope): the command buffer, its rectangle, the frame's head and the map it
     // samples - stated once per pass instead of once per draw.
     const ContentDraw::ShadowSource shadow = pass_run.shadow;
-    const ContentDraw::DrawScope    scope  = ContentDraw::DrawScope::forPass(commands, target.extent(), frame_head, shadow, draw);
+    const ContentDraw::DrawScope    scope  = ContentDraw::DrawScope::forPass(commands_, target.extent(), frame_head_, shadow, draw);
     // WHAT THIS PASS DRAWS: the frame head's plans and resolved bindings, in the draw packet's own order. Every
     // command inside a packet becomes one GPU draw (M3: the plan selected the pipeline, one `DrawItem` = one
     // indexed draw). The frame's DRAWING-CALL count was taken from the frame's shape above - a packet is the
@@ -1203,8 +1229,8 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
         if (!lights.dropsAny()) {
             return;
         }
-        recording.lights_dropped = true;
-        if (!lights_report.shouldReport()) {
+        recording_.lights_dropped = true;
+        if (!lights_report_.shouldReport()) {
             return;
         }
         owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
@@ -1220,8 +1246,8 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
         // THE HEAD'S REFUSAL IS REPORTED WHERE THE DRAW IS (see planCommand): the code travels with the sentence
         // instead of being guessed at the sink, and a packet whose later commands DID resolve still records them.
         if (packet.refusal.isRefused()) {
-            recording.content_refused = true;
-            if (content_report.shouldReport()) {
+            recording_.content_refused = true;
+            if (content_report_.shouldReport()) {
                 owner.report(deviceDiagnostic(DiagnosticSeverity::Warning, packet.refusal.category(), packet.refusal.code(), packet.refusal.message()));
             }
         }
@@ -1246,15 +1272,15 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
                     source.depth_view = source_entry->depthPictureView();
                 }
             }
-            recorder.recordFullscreen(scope, description, packet.plans.front(), source, &refusal, &lights);
+            recorder_.recordFullscreen(scope, description, packet.plans.front(), source, &refusal, &lights);
         }
         else {
-            recorder.record(scope, description, packet.plans, &refusal, &lights);
+            recorder_.record(scope, description, packet.plans, &refusal, &lights);
         }
         report_dropped_lights(lights);
         if (refusal.isRefused()) {
-            recording.content_refused = true;
-            if (content_report.shouldReport()) {
+            recording_.content_refused = true;
+            if (content_report_.shouldReport()) {
                 // THE CAUSE WAS NAMED WHERE IT WAS KNOWN (see ContentRefusal), so this report FORWARDS the value the
                 // recorder built - the code travels with the sentence instead of being guessed at the sink.
                 const vn::graphics::RenderDiagnostic diagnostic =
@@ -1264,15 +1290,15 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
         }
     }
     // THE PASS ENDS: the attachments stay in the rendering layout and the set's own record says so (see beginPass).
-    target.end(owner.device_table, commands);
+    target.end(owner.device_table, commands_);
     // THE PASS' BOUNDARY, written AFTER it: `ALL_COMMANDS` waits for the pass' own work, so segment i is
     // `boundary i - boundary i-1` (the frame's start for the first pass). The transitions and uploads a pass asks
     // for are recorded before this point, so they are billed to the pass that asked (see PassTiming and C13).
-    if (recording.per_pass_clock) {
-        owner.device_table.vkCmdWriteTimestamp2(commands, kPassClockBoundaryStage, timestamp_pool, 2U + static_cast<std::uint32_t>(pass_index));
+    if (recording_.per_pass_clock) {
+        owner.device_table.vkCmdWriteTimestamp2(commands_, kPassClockBoundaryStage, timestamp_pool_, 2U + static_cast<std::uint32_t>(pass_index));
     }
     if (pass_labelled) {
-        owner.endLabel(commands);
+        owner.endLabel(commands_);
     }
 }
 
@@ -1288,12 +1314,12 @@ void FrameDriver::rewindUnrunFrame() noexcept
     // - AND THE WINDOW'S ACQUIRED IMAGE IS GIVEN BACK, because it was taken from the presentation engine and may not be
     //   re-acquired with the semaphore its acquire signalled (FrameRecording::giveBackWindowImage, which returns the
     //   image and keeps the frame's promise - that promise is what the caller's answer reads).
-    for (const FrameHead::Pass& item : frame_head.passes()) {
+    for (const FrameHead::Pass& item : frame_head_.passes()) {
         // A WINDOW PASS OWES NOTHING HERE: its image is given back below, and the next acquire states its own
         // starting layout (see PassTarget::rewind).
         item.target.rewind();
     }
-    const std::vector<MovedLayout>& moved_layouts = recording.moved_layouts;
+    const std::vector<MovedLayout>& moved_layouts = recording_.moved_layouts;
     for (auto moved_entry = moved_layouts.rbegin(); moved_entry != moved_layouts.rend(); ++moved_entry) {
         const MovedLayout& moved = *moved_entry;
         if (moved.images == nullptr) {
@@ -1309,7 +1335,7 @@ void FrameDriver::rewindUnrunFrame() noexcept
             moved.images->color_layouts[moved.color_index] = moved.previous;
         }
     }
-    recording.giveBackWindowImage();
+    recording_.giveBackWindowImage();
 }
 
 vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& frame, PresentTarget* present_to)
@@ -1320,7 +1346,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // THE SAME GATE AS executeFrame, because a warm-up records and may submit a transfer batch of its own (see
     // ADR-2026-11-14): a warm-up racing a frame would share this driver's command pool. `Refused` carries no reason -
     // the report says which refusal it was (see executeFrame).
-    const vn::graphics::FrameGate::Exclusive frame_lease = frames.enterExclusive();
+    const vn::graphics::FrameGate::Exclusive frame_lease = frames_.enterExclusive();
     if (!frame_lease) {
         reportReentry(u8"vk: a warm-up was started from the thread that is already driving a frame (a hook or a sink drove "
                       u8"another engine); it was refused - a device drives one frame at a time");
@@ -1367,7 +1393,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // THE WARM-UP'S ADMISSIONS (F4): a warm-up may BUILD a geometry too, and it publishes on its own evidence - the
     // return of its transfer-only submit (see `ResidencyClaims` rule 2 and `FrameBuilds`). The driver's
     // reusable book serves both frame verbs, so a warm-up pays no per-frame allocations either.
-    frame_builds.begin(clock_window);
+    frame_builds_.begin(clock_window_);
 
     struct FrameBuildsCloser {
         FrameBuilds& builds;
@@ -1376,7 +1402,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
         {
             builds.clear();
         }
-    } builds_closer{ frame_builds };
+    } builds_closer{ frame_builds_ };
 
     const ContentTotals before = owner.contentNumbers();
     PrepareReport       report;
@@ -1385,7 +1411,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // ADR-2026-11-14): the builds that need a command buffer - the 1x1 stand-in and every material texture of a pass -
     // are recorded on one command buffer here, submitted on the device's own fence and waited for before this call
     // answers. It is NOT a frame: no swapchain image is acquired, no rendering instance opens, nothing is drawn or
-    // presented, and `books.progress` does not move. The buffer is the DRIVER's (see create) and is begun only when the
+    // presented, and `books_.progress` does not move. The buffer is the DRIVER's (see create) and is begun only when the
     // walk claimed a pass.
 
     // THE WORKLOAD THE FRAME ASKS FOR, computed by the SDK (see FrameCounts): one definition, so this backend and the
@@ -1400,34 +1426,34 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // and which claims does each take", so a preparation cannot build what a frame would not run - or skip a claim a
     // frame must take (the depth LENDER among them, which the old second walker had lost). @ref PassMode::Prepare is the
     // only difference: nothing is acquired, presented or counted.
-    frame_head.beginFrame(frame.passes.size());
-    recording.clear();
+    frame_head_.beginFrame(frame.passes.size());
+    recording_.clear();
 
     // A WARM-UP DROPS ITS STRONG REFERENCES TOO (see the recorded frame's closer): it is the same walk and the same
     // heads, so the same rule - the frame's hold ends with the frame.
     struct FrameHoldCloser {
         FrameHead&      head;
-        FrameRecording& recording;
+        FrameRecording& recording_;
 
         ~FrameHoldCloser()
         {
             head.clear();
-            recording.clearMovedLayouts();
+            recording_.clearMovedLayouts();
         }
-    } hold_closer{ frame_head, recording };
+    } hold_closer{ frame_head_, recording_ };
 
-    TargetTable::Claims target_claims = owner.target_table.claim(clock_window);
-    (void)claimPasses(frame, window, PassMode::Prepare, target_claims, frame_head, recording);
+    TargetTable::Claims target_claims = owner.target_table.claim(clock_window_);
+    (void)claimPasses(frame, window, PassMode::Prepare, target_claims, frame_head_, recording_);
 
     // THE BATCH IS OPENED BEFORE THE HEAD RESOLVES, because the head RECORDS the copies (see resolveFrameHead): a
     // buffer-to-image copy and its transition may not be recorded inside a rendering instance, and a warm-up's only
     // command buffer is this one. A frame nothing can be built for never begins it.
     bool batch_open{ false };
-    if (!frame_head.passes().empty()) {
+    if (!frame_head_.passes().empty()) {
         VkCommandBufferBeginInfo begin{};
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        if (owner.device_table.vkBeginCommandBuffer(commands, &begin) == VK_SUCCESS) {
+        if (owner.device_table.vkBeginCommandBuffer(commands_, &begin) == VK_SUCCESS) {
             batch_open = true;
         }
         else {
@@ -1440,15 +1466,15 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     if (batch_open) {
         // THE SAME RESOLUTION A RECORDED FRAME RUNS (see resolveFrameHead): programs, streams, pipelines and every
         // texture upload, so the frame that follows finds all of it resident and records nothing.
-        resolveFrameHead(frame_head, frame_builds);
+        resolveFrameHead(frame_head_, frame_builds_);
         // WHAT THE HEAD COULD NOT RESOLVE IS REPORTED HERE, the way the frame path reports it where the draw is.
-        for (const FrameHead::Pass& pass_head : frame_head.passes()) {
+        for (const FrameHead::Pass& pass_head : frame_head_.passes()) {
             for (const FrameHead::Packet& packet : pass_head.packets) {
                 if (!packet.refusal.isRefused()) {
                     continue;
                 }
-                recording.content_refused = true;
-                if (content_report.shouldReport()) {
+                recording_.content_refused = true;
+                if (content_report_.shouldReport()) {
                     owner.report(deviceDiagnostic(DiagnosticSeverity::Warning, packet.refusal.category(), packet.refusal.code(), packet.refusal.message()));
                 }
             }
@@ -1474,17 +1500,17 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // THE WARM-UP'S FILL IS PROVABLY COMPLETE (ResidencyClaims rule 2): publish every geometry it built. A batch with
     // zero work submits nothing, and nothing was pending - the fills were host copies - so that path publishes too.
     if (transfers_completed) {
-        frame_builds.publishAll();
+        frame_builds_.publishAll();
     }
 
     // WHAT THIS CALL BUILT, not what is resident: a second prepare of an unchanged frame answers zeros (see
     // PrepareReport). `uploads` counts BOTH kinds FrameUploads reports - the streams this call uploaded and the
     // textures it made resident (see ADR-2026-11-14). `sets` stays 0 because no descriptor set outlives a frame here.
-    if (!recording.content_refused) {
-        content_report.rearm(); // every draw the call named was prepared: the episode is over
+    if (!recording_.content_refused) {
+        content_report_.rearm(); // every draw the call named was prepared: the episode is over
     }
-    if (!recording.claim_refused) {
-        claim_conflicts.clear(); // no pass lost its target this preparation: the conflict episode is over
+    if (!recording_.claim_refused) {
+        claim_conflicts_.clear(); // no pass lost its target this preparation: the conflict episode is over
     }
     const ContentTotals after = owner.contentNumbers();
     report.halves             = after.program_builds - before.program_builds;
@@ -1495,7 +1521,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
 
 bool FrameDriver::submitWarmupBatch(FrameTokenCloser& close)
 {
-    if (owner.device_table.vkEndCommandBuffer(commands) != VK_SUCCESS) {
+    if (owner.device_table.vkEndCommandBuffer(commands_) != VK_SUCCESS) {
         // THE BUFFER NEVER CLOSED, so whatever it recorded never ran - and it cannot be recorded again: the copies were
         // already recorded against entries this call made resident. Said plainly, because "the next frame uploads it
         // again" would be a promise the revision check does not keep.
@@ -1512,7 +1538,7 @@ bool FrameDriver::submitWarmupBatch(FrameTokenCloser& close)
     }
     // THE SUBMISSION'S PROTOCOL IS THE DEVICE'S (see DeviceCore::submitAndWait): a warm-up's transfer batch is submitted
     // work, and work submitted here may name a released object just like a frame's may.
-    const DeviceCore::SubmissionOutcome result = owner.submitAndWait(commands, completion);
+    const DeviceCore::SubmissionOutcome result = owner.submitAndWait(commands_, completion_);
     close.submitted                            = result.submitted;
     if (!result.completed && !result.lost) {
         // The staging buffers stay: the next frame's releaseFrame lets go of them once its own queue is idle. They
@@ -1537,12 +1563,12 @@ vn::graphics::FrameReport FrameDriver::frameReport() const noexcept
     // frame's timings, and never a torn read of a field the frame thread is incrementing. What was closed is closed:
     // the copy below is the only thing a reader and a frame body share.
     {
-        const std::lock_guard<std::mutex> held(books_mutex);
-        report.counters = answered_books.counters;
-        report.progress = answered_books.progress;
-        report.uploads  = answered_books.uploads; // the closed frame's own delta; disengaged until a frame ran
-        report.timing   = answered_books.timing;  // the device's own clock; disengaged when it keeps none (see FrameTiming)
-        report.locking  = answered_books.locking; // what that frame spent on the cache lock
+        const std::lock_guard<std::mutex> held(books_mutex_);
+        report.counters = answered_books_.counters;
+        report.progress = answered_books_.progress;
+        report.uploads  = answered_books_.uploads; // the closed frame's own delta; disengaged until a frame ran
+        report.timing   = answered_books_.timing;  // the device's own clock; disengaged when it keeps none (see FrameTiming)
+        report.locking  = answered_books_.locking; // what that frame spent on the cache lock
     }
 
     vn::graphics::RetentionStats retention;

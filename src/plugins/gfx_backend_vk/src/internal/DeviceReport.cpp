@@ -62,20 +62,21 @@ std::uint64_t Device::contentPipelines() const noexcept
 
 std::uint64_t Device::frameHeadStorageGrows() const noexcept
 {
-    return impl->session != nullptr ? impl->session->frame_head.storageGrows() : 0U;
+    return impl->session != nullptr ? impl->session->frameHeadStorageGrows() : 0U;
 }
 
 Device::RecordingNumbers Device::recordingNumbers() const noexcept
 {
-    RecordingNumbers numbers;
     if (impl->session == nullptr) {
-        return numbers;
+        return RecordingNumbers{};
     }
-    numbers.barrier_dependencies = impl->session->barrier_tally.dependencies;
-    numbers.barriers             = impl->session->barrier_tally.barriers;
-    numbers.state_commands       = impl->session->recorder.stateCommands();
-    numbers.debug_labels         = impl->session->debug_labels;
-    return numbers;
+    const FrameDriver::RecordingNumbers numbers = impl->session->recordingNumbers();
+    RecordingNumbers out;
+    out.barrier_dependencies = numbers.barrier_dependencies;
+    out.barriers             = numbers.barriers;
+    out.state_commands       = numbers.state_commands;
+    out.debug_labels         = numbers.debug_labels;
+    return out;
 }
 
 bool Device::debugMarkers() const noexcept
@@ -95,9 +96,10 @@ Device::ContentCacheCounters Device::contentCacheCounters() const noexcept
     // TWO OWNERS, ONE ANSWER: the ring and the descriptor sets belong to the device's own driver (a second driver would
     // have its own), while the caches answer the rest. `Device` reports its own session's frame scratch, which is the
     // same answer a single-session tree has always given.
-    return ContentCacheCounters{ impl->session->scratch.ringBuilds(),
-                                 impl->session->scratch.setBuilds(),
-                                 impl->session->scratch.setsLive(),
+    const FrameDriver::ScratchNumbers scratch = impl->session->scratchNumbers();
+    return ContentCacheCounters{ scratch.ring_builds,
+                                 scratch.set_builds,
+                                 scratch.sets_live,
                                  impl->caches.lockAcquisitions(),
                                  impl->caches.lockWaits() };
 }

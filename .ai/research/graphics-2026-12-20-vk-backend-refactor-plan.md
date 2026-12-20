@@ -412,7 +412,7 @@ Each batch is one session. Every batch leaves `vn_plugin_gfx_backend_vk` and `te
 |---|---|---|---|
 | B1 | One submit verb (`DeviceCore::submitAndWait` + `runStaging`) | — | [x] 2026-12-20 |
 | B2 | Frame phases (`Run`, `recordFrame`, `submitFrame`, `presentFrame`, claim helpers, warm-up submit) | B1 | [x] 2026-12-20 |
-| B3 | `FrameDriver` encapsulation, witness getters, `destroyScratch()` | B2 | [ ] |
+| B3 | `FrameDriver` encapsulation, witness getters, `destroyScratch()` | B2 | [x] 2026-12-20 |
 | B4 | Upload batch identity owned by `ContentImages` | B3 | [ ] |
 | B5 | `DeviceWindows` + presentation single source | B3 | [ ] |
 | B6 | Session lifecycle (`DeviceCore::open()` / `close()`, `SessionOpen`, `reportDriverMessage`, limits gate anchor) | B4, B5 | [ ] |
@@ -512,6 +512,21 @@ batch's status note.
 
 **Acceptance.** Build + `ctest -R test_vk`; 22 gates (including `check_doc_symbols.py` and
 `check_ai_docs.py --strict`); `git diff --check`.
+
+**Status (2026-12-20).** Landed. Every `FrameDriver` state field is private with the trailing
+underscore; the public surface adds `destroyScratch()`, `frameHeadStorageGrows()`,
+`recordingNumbers()` (`RecordingNumbers`) and `scratchNumbers()` (`ScratchNumbers`);
+`DeviceReport.cpp` reads the getters; `Device::shutdown()` calls `destroyScratch()` before the
+caches die and `destroy()` calls it first; `vk-backend.md` names `FrameDriver::lights_report_` and
+`FrameDriver::commands_`. Decision on the B2 timestamp finding: `ensureTimestampQueries` stays
+public — §2.5's final surface names no replacement verb and B6's `SessionOpen::probeCapabilities`
+still needs the seam — and the method now sets `timestamps_` on a successful pool creation itself,
+so `Device::initialize()` calls it without writing the field (`(void)impl->session->ensureTimestampQueries(2U)`).
+B6 keeps the seam decision open (a `FrameDriver` verb vs a `DeviceCore` path). Mutation: zeroing
+`state_commands` in `recordingNumbers()` turns
+`VkContentDrawTest.ARepeatedStateIsNotARepeatedCommand` and
+`VkContentDrawTest.TwoAlternatingPipelinesRestateNoState` red (restored). Build, `ctest -R test_vk`
+(314 tests), all 22 gates and `git diff --check` green.
 
 ### 3.4 B4 — Upload batch identity
 

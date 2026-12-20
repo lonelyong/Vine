@@ -5051,3 +5051,22 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `VkMultiSessionTest.AFrameKeepsTheSourceItReadsUntilTheFrameEnds` red (restored).
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (8.08 s, 314 tests); all 22
   static gates pass; `git diff --check` clean. Plan: `.ai/research/graphics-2026-12-20-vk-backend-refactor-plan.md` §3.2.
+
+## 2026-12-20 — vk backend refactor B3: FrameDriver encapsulation
+
+- **Surface**: every `FrameDriver` state field is private with the trailing underscore (command pool / commands /
+  completion, timestamp pool / flags / counters, `books_`, `answered_books_`, `books_mutex_`, `default_program_`,
+  `program_mutex_`, the four report episodes, `frames_`, `claim_conflicts_`, `clock_window_` / `clock_window_live_`,
+  `scratch_`, `recorder_`, `planner_`, `frame_head_`, `recording_`, `barrier_tally_`, `frame_builds_`); the public
+  surface adds `destroyScratch()`, `frameHeadStorageGrows()`, `recordingNumbers()` (`RecordingNumbers`) and
+  `scratchNumbers()` (`ScratchNumbers`). `uploadBatch()` stays `clock_window_ + 1` until B4.
+- **Witnesses**: `DeviceReport.cpp` builds `frameHeadStorageGrows` / `recordingNumbers` / `contentCacheCounters` from
+  the getters; `Device::shutdown()` calls `session->destroyScratch()`; `destroy()` calls `destroyScratch()` first.
+- **Timestamp seam decision**: `ensureTimestampQueries` stays public (B2 finding; B6's `probeCapabilities` still needs
+  the seam). It now sets `timestamps_` itself on a successful pool creation, so `Device.cpp` calls it without touching
+  the field; B6 decides whether the verb stays or becomes a `DeviceCore` path.
+- **Mutation**: zeroing `state_commands` in `recordingNumbers()` turns
+  `VkContentDrawTest.ARepeatedStateIsNotARepeatedCommand` and `VkContentDrawTest.TwoAlternatingPipelinesRestateNoState`
+  red (restored).
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build; `ctest -R test_vk` green (8.06 s, 314 tests); all 22
+  static gates pass; `git diff --check` clean. Plan: `.ai/research/graphics-2026-12-20-vk-backend-refactor-plan.md` §3.3.

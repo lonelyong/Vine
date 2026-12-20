@@ -756,7 +756,8 @@ bool Device::initialize()
     // `timestampValidBits` beside the period - one rule, the same one `GpuTimings` below advertises.
     impl->timestamp_period = properties.limits.timestampPeriod;
     if (queueWritesTimestamps(impl->timestamp_valid_bits, impl->timestamp_period)) {
-        impl->session->timestamps = impl->session->ensureTimestampQueries(2U);
+        // A pool that came up engages the driver's frame clock (see FrameDriver::ensureTimestampQueries).
+        (void)impl->session->ensureTimestampQueries(2U);
     }
 
     impl->caps                = Capabilities{};
@@ -977,7 +978,7 @@ void Device::shutdown()
 
         // THE FRAME SCRATCH GOES BEFORE THE CACHES: its pool holds the cached sets and its ring is a slice of the
         // allocator, while the layouts it allocated against belong to the caches - so the borrowed half goes first.
-        impl->session->scratch.destroy();
+        impl->session->destroyScratch();
 
         // Pipelines are keyed by the attachment-set COMPATIBILITY, so they hold no render-pass handle; destroying the content
         // caches first is still the order that keeps teardown simple (the queue is idle, nothing names them).
