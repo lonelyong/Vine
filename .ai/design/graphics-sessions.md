@@ -5,7 +5,8 @@
 > **Scope**: the **implementation shape** of what is shared, who owns a frame, how frames run concurrently and how retirement works when one `RenderDevice` is borrowed by
 > several engines; the contract's **why** and its landing record are in the ADR, and the threading model's **present** is in `graphics-threading.md`.
 > **Sources**: `RenderDevice.hpp` / `RenderFrameExecutor.hpp` / `RenderBackend.hpp` (the contract),
-> `graphics/FrameGate.hpp` / `graphics/DeviceClock.hpp` / `graphics/RetirementQueue.hpp` (the mechanisms),
+> `src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/FrameGate.hpp` / `DeviceClock.hpp` /
+> `RetirementQueue.hpp` (this backend's mechanisms; ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md),
 > `src/plugins/gfx_backend_vk/src/internal/FrameDriver.cpp` / `DeviceCore.cpp` / `DeviceLifecycle.cpp` / `DeviceWindows.cpp` and `ContentDraw.cpp` (the per-driver frame machinery, the shared state and session lifecycle, the window half, and the recorder)
 > carry every session rule this page states; the retired reference backend's half is a record, not a comparison
 > (`vsg-backend.md`, tag `retained/vsg-final`).
@@ -139,15 +140,15 @@ recording path); what the wiring decides is "who may build and who copies".
 
 - **What it is**: vk today waits inside `executeFrame`, so "everything before the next frame can be destroyed at once" and `releaseContent` may only be called between
   frames. With two sessions "between frames" is no longer one instant, and a **device watermark** is needed.
-- **What is reused**: `backend/DeviceClock.hpp` is "a device numbers its submissions and proves them in order, and that sequence is the watermark", and
-  `backend/RetirementQueue.hpp` is "park + release when due". The device adopts both, so a session's completion has one evidence type (`G6`) instead of a second counter grown
+- **What is reused**: the module's `DeviceClock.hpp` is "a device numbers its submissions and proves them in order, and that sequence is the watermark", and
+  `RetirementQueue.hpp` is "park + release when due". The device adopts both, so a session's completion has one evidence type (`G6`) instead of a second counter grown
   beside them (`G7`). The evidence is the DEVICE'S (`ADR-2026-11-24-completion-belongs-to-the-submission`): a driver is not a witness, because a driver that stops framing
   knows nothing about another driver's submission - and a minimum over drivers freezes every release as soon as one engine idles (`G1`).
 - **What release means**: `releaseContent` / `releaseRenderTarget` record **the device's current submission number** at the time of the call, and the object is destroyed
   only once the completed watermark passes it *and* no value the device lent still names it (`ADR-2026-11-24-residency-borrowing`); so those two verbs **may be called while another session is framing**. The contract text at `RenderDevice.hpp:302`–`308` already says exactly
   this ("a device that retires asynchronously parks the free until every session is past it") — this page only makes vk such a device.
 - **Threads**: `DeviceClock` and `RetirementQueue` are contracted as "the caller serialises; a multi-threaded device supplies its own lock" (`P4`). The lock lives on the
-  **device** (`DeviceCore::clock_mutex`), not inside the two SDK value types: a single-session device supplies none, and a lock inside the values would be a mechanism with no
+  **device** (`DeviceCore::clock_mutex`), not inside the two mechanism values: a single-session device supplies none, and a lock inside the values would be a mechanism with no
   consumer (`G8`). Every place that takes a `clock.timeline()` reference is inside the lock, and the reference does not leave the critical section.
 - **Several open frames**: `FrameTimeline` is "one per driver", not "one open frame slot": `begin()` mints a new number each time and `submitted` / `abandoned` close it by token.
   Otherwise the second driver would get the first one's token and the two frames would collapse into one in the watermark comparison.
@@ -196,8 +197,8 @@ virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // de
   frame books), the frame scratch (ring / descriptor pools / set tables / `FrameSnapshot`) and its own default content program; it overrides `createFrameDriver()` /
   `releaseFrameDriver()` and nothing else.
 - **What it inherits unchanged**: the device owns the content caches, the targets and the body gate, the frame head resolves the caches into the driver's values, completion is
-  `DeviceClock` + `RetirementQueue`, and a release parks to the watermark. None of that is per-backend code, so a second implementation cannot re-derive a different answer to a
-  promise a host reads (`G5` / `G6`).
+  `DeviceClock` + `RetirementQueue`, and a release parks to the watermark. These are this backend's implementation of promises the SDK states in its headers and report
+  values (`graphics-architecture.md` 2.9); a second backend keeps the same host-visible answers through that contract, not by sharing this body.
 - **Boundary**: a backend that drives one session overrides neither method and keeps `&executor()` (§2.8); window duties (swap chain, presentation, `createSurfaceTarget`) are
   not part of a session's cost (`C9`). This is the session half of `graphics-architecture.md` 2.11's "a backend" row.
 
@@ -574,7 +575,7 @@ on the design side: release is two things (§2.6), and readback waits for the de
 ### 10.1 Code
 
 - the contract: `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp`, `RenderFrameExecutor.hpp`, `RenderBackend.hpp`
-- the mechanisms: `src/viz/graphics/sdk/vine/graphics/FrameGate.hpp`, `DeviceClock.hpp`, `RetirementQueue.hpp`, `FrameTimeline.hpp`
+- the mechanisms (this module's): `src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/FrameGate.hpp`, `DeviceClock.hpp`, `RetirementQueue.hpp`, `FrameTimeline.hpp`
 - vk's present shape: `src/plugins/gfx_backend_vk/src/internal/FrameDriver.cpp` (`FrameDriver`'s frame machinery), `DeviceCore.cpp` (shared device state), `DeviceLifecycle.cpp` (`DeviceCore::open()` / `close()`), `DeviceWindows.cpp` (the window half), `Device.cpp` (the `RenderBackend` facade),
   `src/plugins/gfx_backend_vk/src/internal/ContentDraw.cpp` (the recorder and the cache wiring)
 - the engine side: `src/viz/graphics/src/RenderEngine.cpp` (`setDevice` / `frame`), `src/viz/graphics/src/RenderPass.cpp` (the single-pass driver)

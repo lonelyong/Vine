@@ -1,6 +1,6 @@
-#include <vine/graphics/TargetPlan.hpp>
+#include <vine/backend_vk/internal/TargetPlan.hpp>
 
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 bool TargetDesc::operator==(const TargetDesc& other) const noexcept
 {
@@ -76,4 +76,4 @@ DepthPlan depthPlan(const DepthFacts& facts) noexcept
     return plan;
 }
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

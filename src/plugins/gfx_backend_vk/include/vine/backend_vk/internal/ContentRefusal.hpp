@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-#include <vine/graphics/DiagnosticDraft.hpp>
+#include <vine/backend_vk/internal/DiagnosticDraft.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -63,7 +63,7 @@ enum class ContentRefusalCause : std::uint8_t
 VN_BACKEND_VK_API const char8_t* contentRefusalCode(ContentRefusalCause cause) noexcept;
 
 /**
- * @brief The shared refusal shape (see `vine/graphics/DiagnosticDraft.hpp`): first reason wins.
+ * @brief The shared refusal shape (see `DiagnosticDraft.hpp`): first reason wins.
  *
  * @details
  * - THE BACKEND'S SPELLING OF THE SEAM'S TYPE, kept as an alias so the planner's call sites read the same
@@ -72,6 +72,6 @@ VN_BACKEND_VK_API const char8_t* contentRefusalCode(ContentRefusalCause cause) n
  * - `refuse()` always states a code, so "refused" and "has a code" are the same question; a value that is
  *   not refused carries no code at all (`code()` answers null), so a caller must ask `isRefused()` first.
  */
-using ContentRefusal = vn::graphics::DiagnosticDraft;
+using ContentRefusal = DiagnosticDraft;
 
 VN_BACKEND_VK_NS_END

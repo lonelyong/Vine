@@ -213,8 +213,14 @@
  *      `Geometry` / `Primitive` / `StateNode` / `DrawItem` move from `sptr<MaterialValues>` to `MaterialBinding`,
  *      and `RenderDevice` / `RenderEngine` add typed Material / MaterialInstance releaseContent overloads.
  *      LAYOUT AND SURFACE MOVED.
+ * 38u - the mechanism headers that implemented backend-side promises in the SDK moved out of the SDK into the
+ *      backend module that owns them: the frame gate, the device completion clock and frame timeline, the
+ *      retirement queue, the target plan, the refusal draft and the pipeline-key half of the draw-state
+ *      vocabulary are no longer in the contract's include closure, while `LoadOp` / `StoreOp` / `AttachmentOps`
+ *      moved to `AttachmentPolicy.hpp`. NO CROSSING VALUE LAYOUT OR VIRTUAL SLOT MOVED - the frozen declaration
+ *      text changed (the closure lost those types and attributes the three attachment enums to another header).
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 37u
+#define VN_RENDER_BACKEND_ABI_VERSION 38u
 
 VN_GRAPHICS_NS_BEGIN
 

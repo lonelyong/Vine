@@ -26,15 +26,15 @@
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/graphics/Capabilities.hpp>
-#include <vine/graphics/DeviceClock.hpp>
-#include <vine/graphics/FrameGate.hpp>
+#include <vine/backend_vk/internal/DeviceClock.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/FrameReport.hpp>
 #include <vine/graphics/ImageInput.hpp>
 #include <vine/graphics/RenderBackend.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/ReportOnce.hpp>
-#include <vine/graphics/RetirementQueue.hpp>
+#include <vine/backend_vk/internal/RetirementQueue.hpp>
 #include <vine/math/Matrix4x4.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -320,7 +320,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *
      * @return The driver's id, for every table that keys by `FrameDriverId`.
      */
-    [[nodiscard]] vn::graphics::FrameDriverId addFrameDriver() noexcept
+    [[nodiscard]] FrameDriverId addFrameDriver() noexcept
     {
         const std::lock_guard<std::mutex> clock_held(clock_mutex);
         return clock.addDriver();
@@ -331,7 +331,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *
      * @param driver The id @ref addFrameDriver answered.
      */
-    void removeFrameDriver(vn::graphics::FrameDriverId driver) noexcept
+    void removeFrameDriver(FrameDriverId driver) noexcept
     {
         const std::lock_guard<std::mutex> clock_held(clock_mutex);
         clock.removeDriver(driver);
@@ -342,7 +342,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *
      * @return The frame token the frame's guard spends on every exit.
      */
-    [[nodiscard]] vn::graphics::FrameToken beginFrame() noexcept
+    [[nodiscard]] FrameToken beginFrame() noexcept
     {
         const std::lock_guard<std::mutex> clock_held(clock_mutex);
         return clock.begin();
@@ -354,7 +354,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @param token     The token @ref beginFrame returned.
      * @param submitted Whether the frame's commands reached the queue (submitted) or not (abandoned).
      */
-    void finishFrame(vn::graphics::FrameToken token, bool submitted) noexcept
+    void finishFrame(FrameToken token, bool submitted) noexcept
     {
         const std::lock_guard<std::mutex> clock_held(clock_mutex);
         if (submitted) {
@@ -596,7 +596,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @param when     The device clock this window is dated against.
      * @return true when the act was parked; false when the queue cannot park at all (see parkingAvailable).
      */
-    [[nodiscard]] bool parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const vn::graphics::DeviceClock& when);
+    [[nodiscard]] bool parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const DeviceClock& when);
 
   public:
     /// The sink a built diagnostic is handed to: the `Device` installs its `RenderDiagnostic` route here.
@@ -617,7 +617,7 @@ class VN_BACKEND_VK_API DeviceCore final {
     /// - `clock_mutex` serialises the device's completion clock and park queue (P4). Both are single-threaded value
     ///   types (see DeviceClock / RetirementQueue); a device with two drivers is their lock, and every use of
     ///   `clock.timeline()` happens inside it - the reference never escapes.
-    mutable vn::graphics::FrameGate body_gate{};
+    mutable FrameGate body_gate{};
     mutable std::mutex              clock_mutex{};
     /// One report at a time at the host's sink: frames on two threads both report, and the sink is the host's.
     /// RECURSIVE because the sink itself may call back into the device (a host verb from a diagnostic sink is exactly
@@ -748,8 +748,8 @@ class VN_BACKEND_VK_API DeviceCore final {
      * - `releaseAll()` at shutdown is what makes the parked releases run at all: parking exists to wait for evidence,
      *   and a device being torn down has produced it by idling.
      */
-    vn::graphics::DeviceClock     clock{};
-    vn::graphics::RetirementQueue retirement{ 0 };
+    DeviceClock     clock{};
+    RetirementQueue retirement{ 0 };
     ///
     /// THE DEVICE'S OFF-SCREEN TARGETS, one object (see TargetTable): the map from a host target to the images it
     /// became, the per-frame leases two drivers contend for, and the release that parks what it removed. Device-level

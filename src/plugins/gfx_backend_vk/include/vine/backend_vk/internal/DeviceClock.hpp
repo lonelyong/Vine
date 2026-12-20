@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <vector>
 
-#include <vine/graphics/FrameTimeline.hpp>
-#include <vine/graphics/graphics_global.hpp>
+#include <vine/backend_vk/internal/FrameTimeline.hpp>
+#include <vine/backend_vk/backend_vk_global.hpp>
 
 /**
  * @brief The completion evidence of a DEVICE: one submission sequence, and the watermark every submission's proof folds into.
@@ -34,7 +34,7 @@
  *
  * NOT thread-safe: the device guards it with its clock lock (see `Impl::clock_mutex` in the backend).
  */
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 /**
  * @brief The identity of ONE frame driver on a device: what `DeviceClock` mints and what every id-carrying seam type
@@ -59,7 +59,7 @@ using FrameDriverId = std::uint32_t;
  * @brief One device's submission clock: the frame numbers, the driver ids, and the completion watermark (see the file
  *        note).
  */
-class VN_GRAPHICS_API DeviceClock {
+class VN_BACKEND_VK_API DeviceClock {
   public:
     /** @brief Registers a frame driver and answers its id.
      *
@@ -170,4 +170,4 @@ class VN_GRAPHICS_API DeviceClock {
     std::vector<std::uint64_t> unproven_{};       // Submitted, not yet proven; ascending (the oldest is front).
 };
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

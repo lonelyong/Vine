@@ -402,3 +402,14 @@ deleted the state-provenance fields (`BC-43`), and 3u widened the three workload
 The rule in that amendment - bump for a virtual set, a crossing value's layout or a signature, and ship a default with a
 new virtual - is unchanged; only the number moved. The current value and its changelog live in `BackendAbi.hpp`, and the
 migration entries in `graphics-rendering.md` 9.3.
+
+## Amendment 2026-12-20 - D1's placement half is superseded
+
+The placement half of D1 (the promise rule keeping the eight mechanisms in `sdk/vine/graphics/`) is superseded by
+[ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md](ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md):
+the frame gate, device clock / frame timeline, retirement queue, target plan, refusal draft and pipeline-key vocabulary
+now live in `gfx_backend_vk/internal` (the SDK keeps the contract, the host model, the readback byte layout and the
+shader ABI packing; `LoadOp` / `StoreOp` / `AttachmentOps` moved to `AttachmentPolicy.hpp`). D1's promise - a host-observable
+promise is the reason a mechanism belongs to the framework - remains the rule for what is in the contract; the
+"one implementation in the SDK" reading of it is withdrawn (`tests/BackendSeamTest.cpp`, `graphics-architecture.md` 2.9,
+`vk-backend.md` 4.3).

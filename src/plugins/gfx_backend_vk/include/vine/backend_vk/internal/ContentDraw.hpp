@@ -14,7 +14,6 @@
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
 #include <vine/graphics/DrawAbi.hpp>
-#include <vine/graphics/DrawState.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/LightAbi.hpp>
 #include <vine/graphics/MaterialAbi.hpp>

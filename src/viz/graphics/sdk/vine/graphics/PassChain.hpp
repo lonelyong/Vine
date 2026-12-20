@@ -136,7 +136,7 @@ struct VN_GRAPHICS_API ChainOutcome {
  *
  * @note
  * - This is a PASS CHAIN and its registration, not a graphics-API pipeline state object (PSO): the GPU pipeline
- *   variants are the backend's (see `VariantPool.hpp` / `PipelineKey`), and a host never builds or names one
+ *   variants are the backend's (the backend's pipeline identity), and a host never builds or names one
  *   here. The name follows the FrameGraph / RDG sense: a compiled chain of passes (the industry term, not
  *   the retired backend type).
  */

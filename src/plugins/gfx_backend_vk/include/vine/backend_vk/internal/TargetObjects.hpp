@@ -15,7 +15,7 @@
 #include <vine/backend_vk/internal/DynamicRendering.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/graphics/RenderTarget.hpp>
-#include <vine/graphics/TargetPlan.hpp>
+#include <vine/backend_vk/internal/TargetPlan.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -30,7 +30,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   not a `VkRenderPass` handle: since Vulkan 1.3 states the attachments on the command buffer, the set is named by
  *   the compatibility the key belongs to (see `ContentPrograms` and `DynamicRendering`).
  */
-inline constexpr vn::graphics::RenderPassKey kSingleSubpassRenderPass{ 1U };
+inline constexpr RenderPassKey kSingleSubpassRenderPass{ 1U };
 
 /**
  * @brief One off-screen target's Vulkan objects: the images a pass draws into and the layouts they are in.
@@ -92,7 +92,7 @@ inline constexpr vn::graphics::RenderPassKey kSingleSubpassRenderPass{ 1U };
  */
 struct TargetObjects {
     /// The extent and the shape (engine formats + device formats) these objects were built for.
-    vn::graphics::TargetDesc desc{};
+    TargetDesc desc{};
 
     /// THE PICTURE, one per colour attachment: the single-sample image a later pass samples, a readback copies and a
     /// single-sampled pass draws into - and, on a multisampled target, the RESOLVE image the rendering instance writes
@@ -208,7 +208,7 @@ struct TargetObjects {
     /** @brief Answers whether the target owns a depth attachment. */
     bool hasDepth() const noexcept
     {
-        return desc.shape.device_depth_format.code != vn::graphics::DeviceFormat::kUndefined;
+        return desc.shape.device_depth_format.code != DeviceFormat::kUndefined;
     }
 
     /** @brief Gets the depth attachment's Vulkan format (`VK_FORMAT_UNDEFINED` when there is none). */
@@ -451,7 +451,7 @@ struct TargetObjects {
     void endPass(const VolkDeviceTable& table, VkCommandBuffer commands) const noexcept;
 
     /** @brief Gets the pipeline compatibility of this target (the value its description states). */
-    vn::graphics::RenderPassCompatibility compatibility() const noexcept
+    RenderPassCompatibility compatibility() const noexcept
     {
         return desc.shape;
     }
@@ -460,7 +460,7 @@ struct TargetObjects {
     bool built() const noexcept;
 
     /** @brief Answers whether these objects were built for exactly @p wanted (extent and shape). */
-    bool matches(const vn::graphics::TargetDesc& wanted) const noexcept
+    bool matches(const TargetDesc& wanted) const noexcept
     {
         return desc == wanted;
     }

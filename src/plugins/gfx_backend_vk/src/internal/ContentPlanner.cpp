@@ -140,7 +140,7 @@ ContentPlanner::ContentPlanner(ContentCaches& caches) noexcept
 bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                                 command,
                                  const vn::graphics::PassDraw&                                 pass,
                                  const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
-                                 const vn::graphics::RenderPassCompatibility&                  compatibility,
+                                 const RenderPassCompatibility&                  compatibility,
                                  FrameHead::DrawPlan&                                          plan,
                                  ContentRefusal&                                               refusal,
                                  const ContentLock::Lock&                                      held,
@@ -284,7 +284,7 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
 
 bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&              draw,
                                     const vn::graphics::PassDraw&                pass,
-                                    const vn::graphics::RenderPassCompatibility& compatibility,
+                                    const RenderPassCompatibility& compatibility,
                                     FrameHead::DrawPlan&                         plan,
                                     ContentRefusal&                              refusal,
                                     const ContentLock::Lock&                     held,

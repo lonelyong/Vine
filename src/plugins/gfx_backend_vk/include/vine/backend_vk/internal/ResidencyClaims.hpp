@@ -7,7 +7,7 @@
 #include <unordered_map>
 
 #include <vine/graphics/ContentId.hpp>
-#include <vine/graphics/DeviceClock.hpp>
+#include <vine/backend_vk/internal/DeviceClock.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -60,7 +60,7 @@ class VN_BACKEND_VK_API ResidencyClaims final {
     using Key = vn::graphics::ContentRef;
 
     /// @brief Who is building or using an entry: a frame driver's id, as the DEVICE's clock mints it.
-    using FrameDriverId = vn::graphics::FrameDriverId;
+    using FrameDriverId = vn::backend_vk::FrameDriverId;
 
     /**
      * @brief What the table knows about a key.

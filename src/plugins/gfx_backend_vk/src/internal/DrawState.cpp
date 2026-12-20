@@ -1,8 +1,8 @@
-#include <vine/graphics/DrawState.hpp>
+#include <vine/backend_vk/internal/DrawState.hpp>
 
 #include <array>
 
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 bool VertexLayoutKey::operator==(const VertexLayoutKey& other) const noexcept
 {
@@ -138,4 +138,4 @@ std::span<const KeyAuditEntry> keyAuditTable() noexcept
 
 } // namespace detail
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

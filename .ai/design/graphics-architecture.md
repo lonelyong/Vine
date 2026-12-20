@@ -81,49 +81,41 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     and needs none: **one engine drives one surface** ([ADR-2026-11-13](ADR-2026-11-13-one-engine-one-surface.md)), `Session` only names the execution side of one engine as a design
     term. Documentation and new interfaces no longer refer to a type that does not exist.
 
-2.9 **Shared mechanisms live in the same directory and namespace as the host SDK**: in `sdk/vine/graphics/` besides the host types there are 8 mechanisms, each the family-neutral implementation of a promise a host can observe ([ADR-2026-11-23](ADR-2026-11-23-retiring-the-reference-backend.md)):
-    `FrameGate`, `DeviceClock`, `FrameTimeline`, `RetirementQueue`, `Readback`, `DrawState` (formerly `Keys`),
-    `TargetPlan`, `DiagnosticDraft`. They once had their own directory, turned "the host includes it" into a compile error through an include guard, and were installed as
-    a separate component; that whole "backend half" has been deleted (
-    [ADR-2026-11-16-no-backend-half](ADR-2026-11-16-no-backend-half.md)). Reason: the directory, the guard, the install component and the gate maintained the same boundary in four places, at a cost
-    above the errors it prevented; and the property worth keeping is the **dependency direction**, not a path.
-    Boundary: two things the gates still pin are — the graphics module (`sdk/vine/graphics` and `src/`) must not include a render API or any concrete backend
-    (`check_include_hygiene.py`, `check_vk_exposure.py` V2), and a shared mechanism's exported symbols must carry `VN_GRAPHICS_API`
-    (`check_export_annotations.py`'s file list). **The seam's membership rule is the PROMISE, not the reader count**
-    ([ADR-2026-11-23](ADR-2026-11-23-retiring-the-reference-backend.md)): a mechanism belongs here when a sentence a host
-    can read is true only because it is ONE implementation, and it moves into a plugin when its only justification is
-    "two backends happen to call it". "Both backends use it" was the EVIDENCE while two backends existed; since the
-    reference backend retired the list is measured against the SHIPPED backend (`check_include_hygiene.py`'s
-    `SEAM_SHARED_HEADERS`, re-pinned 2026-11-23). The rule itself survives the deletion and a second owner, because a promise
-    enforced twice is two answers to one host (`G6`).
-
-| Mechanism | The promise a host reads |
-|---|---|
-| `FrameGate` | One frame at a time per executor; a re-entrant host verb is REFUSED, not deadlocked (`RenderDevice.hpp`). |
-| `DeviceClock` | A frame reported complete is provably complete, and its slot is safe to record into again (`FrameProgress`). |
-| `FrameTimeline` | The same watermark, N frames wide, never going backwards (`FrameProgress`). |
-| `RetirementQueue` | A release is SCHEDULED, not synchronous, and the frame path does not idle the device (`RetentionStats::device_waits`). |
-| `Readback` | A refusal is classified before any wait: `Unsupported` ("never") versus `NotReady` ("not yet"). |
-| `DiagnosticDraft` | One refusal shape and one stable code identity per module (`RenderDiagnostic`). |
-| `DrawState` | Identity is what a pipeline is keyed by; a per-draw value never recompiles (`PipelineKey`, `RenderState.hpp`). |
-| `TargetPlan` | A resize does not recompile a pipeline, and a shape change does (`PrepareReport::pipelines`). |
-
-    The placement this table codifies was argued in ADR-2026-11-16 §2: a backend's own private types live in that plugin's
-    `core` / `internal` namespace, never in the SDK (`G13`) — the reference backend that first exercised it retired on
-    2026-11-23, and the rule is what remains. The price, honestly: the host can now include these mechanism headers and they are visible in the SDK's namespace (a residue of `G7`); what it buys is
-    a rule that does not need syncing in four places. `DrawState` / `TargetPlan`'s device format codes are now the **opaque**
-    `DeviceFormat` (0 = the device's UNDEFINED), the render-pass structure is carried by the backend-computed `RenderPassKey` — neither
-    `VkFormat` values nor subpass are on the seam, so a third backend need not learn Vulkan's formats and
-    subpass first. As of 2026-11-23 the last one is gone too: `ImageLayout` and `LoadOpVariantKey` left the
-    SDK for the backends that build pass objects (each backend owns its own; T15 closed - review 8 §4.7/§4.8),
-    so the seam carries no Vulkan SEMANTICS at all, only the neutral vocabulary. C6's "no new spellings"
-    stays the rule and `check_vk_exposure.py` V2 is its gate.
-    **The seam has no namespace of its own**
-    ([ADR-2026-11-18](ADR-2026-11-18-seam-identity-is-a-property-not-a-namespace.md)): it is the property "the shipped
-    backend reaches it", recorded once in `check_include_hygiene.py`'s `SEAM_HEADERS`, and the two pages that state it (this point and
-    `docs/guides/graphics-backends.md` 5) are checked against that list, so a mechanism cannot join or leave it without them
-    changing too. An alias group (`vn::graphics::backend`) was rejected: it gives one class two names, and the shared surface
-    is the headers `SEAM_SHARED_HEADERS` lists (not the 8 mechanisms) - a name covering 8 of that list claims a boundary that is not there (`G1`, `G4`).
+2.9 **The SDK defines the contract; the backend owns the mechanism implementations**: `sdk/vine/graphics/` holds the
+    interfaces a host drives and a backend implements (`RenderBackend` / `RenderDevice` / `RenderFrameExecutor` /
+    `PresentTarget` / `WindowPresentTarget`), the values that cross the seam, the host model and the readback layout
+    contract (`Readback.hpp`). One criterion decides every candidate: a type or function belongs to the SDK when its
+    fact is the host's or the model's (the compiled frame, `resolveRenderState`'s effective state, the bytes a readback
+    returns, the layout of the SDK's own GLSL blocks); a mechanism that computes one backend's device state belongs to the
+    backend that owns that state ([ADR-2026-12-20](ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md), superseding
+    the placement half of ADR-2026-11-23 D1). The frame gate, submission clock and timeline, retirement queue, target
+    plan, refusal draft and pipeline-key vocabulary therefore live in `gfx_backend_vk/internal` today; they once sat in
+    the SDK flat as "shared mechanisms" (ADR-2026-11-16 deleted the "backend half" directory and ADR-2026-11-23 kept
+    them by a promise rule). Why the move: sharing is not a promise a host reads (`G8`), the state they compute is the
+    backend's (`G13` / `G14`), and their policies must not be public ABI (`G5` / `G10`). The host-observable promises
+    stay in the contract headers and in host-readable report values:
+    - one frame at a time per executor, a re-entrant host verb refused rather than deadlocked (`RenderDevice.hpp`,
+      `RenderFrameExecutor.hpp`);
+    - a frame reported complete is provably complete (`FrameReport::progress`, `FrameProgress`);
+    - a release is scheduled, not synchronous, and the frame path does not idle the device (`RetentionStats::device_waits`);
+    - a refusal is classified before any wait (`ReadbackStatus`);
+    - one refusal shape and one stable code identity per module (`RenderDiagnostic`);
+    - identity is what a pipeline is keyed by, a per-draw value never recompiles, and a resize does not recompile a
+      pipeline (`PrepareReport::pipelines`, `RenderArea.hpp`).
+    Boundary: the graphics module (`sdk/vine/graphics` and `src/`) includes no render API and no concrete backend
+    (`check_include_hygiene.py`, `check_vk_exposure.py` V2); `check_include_hygiene.py`'s `SEAM_SHARED_HEADERS` records
+    the SDK contract headers the shipped backend includes directly, so a change to what a backend binds to is a
+    decision; the SDK's exported contract helpers (`Readback.hpp`) carry `VN_GRAPHICS_API` (`check_export_annotations.py`).
+    A second CONSUMER (a host reading a mechanism's fact through a public value) is what would move a candidate back
+    into the SDK — not a second backend that happens to need the same routine.
+    The seam has no namespace of its own
+    ([ADR-2026-11-18](ADR-2026-11-18-seam-identity-is-a-property-not-a-namespace.md)): the backend reaches the SDK's
+    contract headers directly and `SEAM_SHARED_HEADERS` is the measured fact; a group alias would give one contract two
+    names (`G1` / `G4`). The contract carries no Vulkan semantics: the device format a backend compares is its own opaque
+    code and its pass structure its own key (both inside the backend), so a third backend need not learn Vulkan's
+    formats and subpass first; `ImageLayout` and `LoadOpVariantKey` left the SDK for the backends that build pass
+    objects (T15 closed - review 8 §4.7/§4.8). C6's "no new spellings" stays the rule and `check_vk_exposure.py` V2 is
+    its gate.
 2.10 **The migration APIs are closed**: the `addPass` family is gone, `Plan` is the only shape of a pass declaration;
     `applyPlan` / `plan` / `bindSnapshot` / `unbindSnapshot` / `prepare` are host contracts rather than migration entries. `FrameTable` is the compiled frame table (not the
     plan), `frame()` answers only Ran / Submitted, `applyPlan` is three-state, `SessionBusy` is no longer a plan problem code.
@@ -202,8 +194,8 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
       device never will", and a host gates its feature on it); something to READ and act on (`FrameReport::retention` for
       trimming, `FrameReport`, `PrepareReport`).
     * **Three exclusions.** A resource TYPE or handle - a host never names a GPU object, and the SDK's only `void*` members
-      name content identities (`DrawState::material`, `Geometry::Facts::buffer`) or carry a window (`DeviceDesc::native_handle`, a `NativeWindowHandle`);
-      a SEMANTIC only one API family has (`DrawState::ImageLayout` used to be this example: T15 moved it into
+      name content identities (`Geometry::Facts::buffer`, a material identity) or carry a window (`DeviceDesc::native_handle`, a `NativeWindowHandle`);
+      a SEMANTIC only one API family has (an image layout used to be this example: T15 moved it into
       each backend on 2026-11-23, which is the exclusion APPLIED rather than an exception to it); an
       internal POLICY (a cache, a barrier, a table - T10).
     * **A feature is the DEVICE's answer; a report part is the BACKEND's** (`K1`, `ADR-2026-11-23`): `Features::GpuTimings`
@@ -292,8 +284,8 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     to `FrameDescription`'s shape is a refactor and goes through an ADR (2.11's criterion).
 2.18 **A public header is named after what a host writes** (`G12` / `G4`): the file takes the name of the value a host
     constructs or subclasses, not of the value the engine derives from it, and it holds one concept - unless its parts
-    are only meaningful together, in which case its name says the cluster (`DrawState` is the pipeline-key vocabulary,
-    `FrameReport` is the frame's numbers, `FrameDescription` is the frame's value).
+    are only meaningful together, in which case its name says the cluster (`RenderState` is the state-resolution
+    vocabulary, `FrameReport` is the frame's numbers, `FrameDescription` is the frame's value).
     Why: the 101 headers ARE the SDK's map, and the map is read by a host looking for a type (`G4`). A header named after
     the engine's half of a concept makes the reader learn which half the file is about: the host-written `ImageInput` used
     to live in a header named after the resolved `ImageSource` (`BC-44` moved it).

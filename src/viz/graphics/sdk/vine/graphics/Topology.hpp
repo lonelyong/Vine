@@ -13,7 +13,7 @@ VN_GRAPHICS_NS_BEGIN
  *   is why it lives on `Primitive` (see Primitive.hpp) rather than on a `StateNode`. Two draws over one
  *   vertex set may assemble differently (a triangle list and its edge line list), and only the data can
  *   answer which is which.
- * - It is IDENTITY for a pipeline (see core::PipelineKey::topology) and not merely dynamic state: the API
+ * - It is IDENTITY for a pipeline (the backend's pipeline key carries it) and not merely dynamic state: the API
  *   lets a dynamic topology move only within the pipeline's own topology CLASS, so a point cloud drawn
  *   through a triangle-baked pipeline is undefined behaviour rather than a picture.
  * - What it is NOT: `PolygonMode` (fill / line / point) is how assembled triangles RASTERISE - one mesh

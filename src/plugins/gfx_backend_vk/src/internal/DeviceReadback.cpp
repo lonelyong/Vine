@@ -18,7 +18,7 @@
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
-#include <vine/graphics/FrameGate.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/Readback.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 
@@ -110,7 +110,7 @@ vn::graphics::ColorReadback Device::readColorImage(const vn::graphics::ImageRef&
     // "between frames" is not a moment the host can see, so the gate says "no frame body runs while this verb runs" -
     // it waits for the frames in flight, not for a session. THE COMMAND MACHINERY IS THE READBACK'S OWN (see
     // ReadbackStaging): nothing here borrows a driver's command pool, fence or ring.
-    const vn::graphics::FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
     if (!device_lock) {
         return fail(ReadbackStatus::Failed); // the guard above covers this thread; a refused gate is still a refusal
     }
@@ -234,7 +234,7 @@ vn::graphics::DepthReadback Device::readDepthImage(const vn::graphics::ImageRef&
 
     // THE WAIT THE DEVICE NAMES FOR THE HOST, AND IT IS COUNTED, exactly as in readColorImage: the frames in flight are
     // what the gate waits for, and the command machinery below is the readback's own (see ReadbackStaging).
-    const vn::graphics::FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
     if (!device_lock) {
         return fail(ReadbackStatus::Failed); // the guard above covers this thread; a refused gate is still a refusal
     }

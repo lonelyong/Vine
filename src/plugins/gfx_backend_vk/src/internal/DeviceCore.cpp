@@ -409,7 +409,7 @@ void DeviceCore::releaseLater(std::weak_ptr<const void> named, std::function<voi
     // RECORDING IS WAITED OUT FIRST: a body holds a frame window from its first line, so "no window" already
     // means "no body" - the gate is how this device SAYS that, and a refusal can only mean this thread is inside
     // a body, which is the contradiction just ruled out.
-    const vn::graphics::FrameGate::Exclusive bodies = body_gate.enterExclusive();
+    const FrameGate::Exclusive bodies = body_gate.enterExclusive();
     (void)bodies;
     if (device != VK_NULL_HANDLE) {
         const std::lock_guard<std::mutex> submit_held(queue_submit);
@@ -422,9 +422,9 @@ void DeviceCore::releaseLater(std::weak_ptr<const void> named, std::function<voi
     destroy();
 }
 
-bool DeviceCore::parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const vn::graphics::DeviceClock& when)
+bool DeviceCore::parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const DeviceClock& when)
 {
-    return retirement.retire(when, [this, named, destroy](const vn::graphics::DeviceClock* at) mutable {
+    return retirement.retire(when, [this, named, destroy](const DeviceClock* at) mutable {
         if (at != nullptr && named.use_count() > 1) {
             // STILL NAMED BY A VALUE THIS DEVICE LENT (a pass handle, a frame's read, an entry a frame resolved,
             // a host verb's share): another turn. The park keeps its own share, so the object cannot die before

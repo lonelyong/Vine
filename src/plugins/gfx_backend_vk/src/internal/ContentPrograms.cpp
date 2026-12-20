@@ -85,7 +85,7 @@ struct ContentPrograms::Impl {
      * @brief What one pipeline is built for: THE PORTABLE IDENTITY, and no state at all.
      *
      * @details
-     * - COMPOSITION IS THE POINT (`G1`). @ref identity is `vn::graphics::PipelineKey` - the seam's key - so a field
+     * - COMPOSITION IS THE POINT (`G1`). @ref identity is `PipelineKey` - the seam's key - so a field
      *   added to the shared key is part of this key automatically.
      * - NO STATE IS IN IT. Cull, polygon mode, depth test/write/compare and blend are DYNAMIC (`VK_EXT_extended_dynamic_state`
      *   and `_state3`, which this backend now requires - see the device requirements in `Device::initialize`), so a
@@ -98,7 +98,7 @@ struct ContentPrograms::Impl {
      *   ORDER `planCommand` hands the streams to `vkCmdBindVertexBuffers` (binding N is slot N).
      */
     struct ContentPipelineKey {
-        vn::graphics::PipelineKey identity{};
+        PipelineKey identity{};
 
         /**
          * @brief Compares two keys (the pipeline cache's identity).
@@ -122,7 +122,7 @@ struct ContentPrograms::Impl {
          */
         std::size_t operator()(const ContentPipelineKey& key) const noexcept
         {
-            return vn::graphics::PipelineKeyHash{}(key.identity);
+            return PipelineKeyHash{}(key.identity);
         }
     };
 
@@ -136,7 +136,7 @@ struct ContentPrograms::Impl {
      * @param destination The scratch key's compatibility to overwrite.
      * @param source      The target shape the command draws into.
      */
-    static void assignCompatibility(vn::graphics::RenderPassCompatibility& destination, const vn::graphics::RenderPassCompatibility& source)
+    static void assignCompatibility(RenderPassCompatibility& destination, const RenderPassCompatibility& source)
     {
         destination.color_formats.assign(source.color_formats.begin(), source.color_formats.end());
         destination.depth_format = source.depth_format;
@@ -557,7 +557,7 @@ struct ContentPrograms::Impl {
         // entry per attachment the pass declares) AND the rendering info's colour count, because a dynamic-rendering
         // pipeline is only valid for the set its format list describes. Blend enable and the factors remain DYNAMIC, so
         // every entry carries the same neutral value and the recorder issues the per-attachment commands.
-        const std::vector<vn::graphics::DeviceFormat>&   color_formats = key.identity.compatibility.device_color_formats;
+        const std::vector<DeviceFormat>&   color_formats = key.identity.compatibility.device_color_formats;
         std::vector<VkPipelineColorBlendAttachmentState> blend_attachments(color_formats.size());
         for (VkPipelineColorBlendAttachmentState& attachment : blend_attachments) {
             attachment.blendEnable         = VK_FALSE;
@@ -616,7 +616,7 @@ struct ContentPrograms::Impl {
         // built for (see the method note). `viewMask` stays 0 - no multiview.
         std::vector<VkFormat> color_attachment_formats;
         color_attachment_formats.reserve(color_formats.size());
-        for (const vn::graphics::DeviceFormat& format : color_formats) {
+        for (const DeviceFormat& format : color_formats) {
             color_attachment_formats.push_back(static_cast<VkFormat>(format.code));
         }
         const VkFormat                depth_format = static_cast<VkFormat>(key.identity.compatibility.device_depth_format.code);
@@ -687,7 +687,7 @@ struct ContentPrograms::Impl {
                                                                         const vn::sptr<const vn::graphics::GeometryDescription>& geometry,
                                                                         const ProgramVariant&                                    variant,
                                                                         bool                                                     instanced,
-                                                                        const vn::graphics::RenderPassCompatibility&             compatibility,
+                                                                        const RenderPassCompatibility&             compatibility,
                                                                         vn::graphics::Topology                                   topology,
                                                                         vn::String&                                              why,
                                                                         PipelineFailure&                                         failure)
@@ -706,7 +706,7 @@ struct ContentPrograms::Impl {
             if (channel.channel.empty()) {
                 continue;
             }
-            key.identity.vertex_layout.attributes.push_back(vn::graphics::VertexLayoutSlot{ channel.location, channel.channel.components });
+            key.identity.vertex_layout.attributes.push_back(VertexLayoutSlot{ channel.location, channel.channel.components });
         }
         const std::size_t geometry_channels = key.identity.vertex_layout.attributes.size();
         if (instanced) {
@@ -715,7 +715,7 @@ struct ContentPrograms::Impl {
             // `VN_INSTANCED`. Putting the entries in the key's slot list is what makes two layouts different keys.
             const std::uint32_t first = vn::graphics::attributeLocation(vn::graphics::VertexAttribute::InstanceModel);
             for (std::uint32_t column = 0; column < vn::graphics::kInstanceMatrixColumns; ++column) {
-                key.identity.vertex_layout.attributes.push_back(vn::graphics::VertexLayoutSlot{ first + column, 4U });
+                key.identity.vertex_layout.attributes.push_back(VertexLayoutSlot{ first + column, 4U });
             }
         }
         // THE HIT PAYS NOTHING BUT THE LOOKUP: the key was rebuilt in the scratch's own vectors and the vertex input
@@ -734,7 +734,7 @@ struct ContentPrograms::Impl {
             // so: "attribute at location N not consumed by vertex shader") and makes a draw fetch what it never uses.
             // The binding NUMBER stays the geometry channel's index - that is the slot the draw binds the stream to -
             // so narrowing leaves the binding side alone (see ContentDraw's vkCmdBindVertexBuffers).
-            const vn::graphics::VertexLayoutSlot& slot = key.identity.vertex_layout.attributes[index];
+            const VertexLayoutSlot& slot = key.identity.vertex_layout.attributes[index];
             if (!program.vertexStageReads(slot.location)) {
                 continue;
             }
@@ -799,7 +799,7 @@ struct ContentPrograms::Impl {
     [[nodiscard]] std::shared_ptr<PipelineHandle> ensureFullscreenPipeline(const ProgramEntry&                          fragment,
                                                                            const vn::graphics::ContentRef&              identity,
                                                                            const ProgramEntry&                          vertex,
-                                                                           const vn::graphics::RenderPassCompatibility& compatibility,
+                                                                           const RenderPassCompatibility& compatibility,
                                                                            vn::String&                                  why,
                                                                            PipelineFailure&                             failure)
     {
@@ -1168,7 +1168,7 @@ std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureContentP
                                                                                         const vn::sptr<const vn::graphics::GeometryDescription>& geometry,
                                                                                         const vn::graphics::ProgramVariant&                      variant,
                                                                                         const bool                                               instanced,
-                                                                                        const vn::graphics::RenderPassCompatibility&             compatibility,
+                                                                                        const RenderPassCompatibility&             compatibility,
                                                                                         const vn::graphics::Topology                             topology,
                                                                                         vn::String&                                              why,
                                                                                         PipelineFailure&                                         failure,
@@ -1181,7 +1181,7 @@ std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureContentP
 std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureFullscreenPipeline(const ProgramEntry&                          fragment,
                                                                                            const vn::graphics::ContentRef&              identity,
                                                                                            const ProgramEntry&                          vertex,
-                                                                                           const vn::graphics::RenderPassCompatibility& compatibility,
+                                                                                           const RenderPassCompatibility& compatibility,
                                                                                            vn::String&                                  why,
                                                                                            PipelineFailure&                             failure,
                                                                                            const ContentLock::Lock&                     held)

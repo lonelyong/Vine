@@ -22,11 +22,11 @@
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/backend_vk/internal/WindowSystem.hpp>
 #include <vine/graphics/Capabilities.hpp>
-#include <vine/graphics/DeviceClock.hpp>
-#include <vine/graphics/FrameGate.hpp>
+#include <vine/backend_vk/internal/DeviceClock.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/ReportOnce.hpp>
-#include <vine/graphics/RetirementQueue.hpp>
+#include <vine/backend_vk/internal/RetirementQueue.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -653,7 +653,7 @@ bool SessionOpen::createSessionDriver()
 {
     // THE FRAME DRIVER: a session owns the command machinery a frame needs, and this device drives its frames through
     // it (see FrameDriver). Its clock window is registered here too, which is what arms the park queue.
-    core_.clock = vn::graphics::DeviceClock{};
+    core_.clock = DeviceClock{};
     switch (core_.session->create()) {
     case FrameDriver::CreateRefusal::Ok: break;
     case FrameDriver::CreateRefusal::CommandPool:
@@ -971,7 +971,7 @@ void DeviceCore::close()
     // SHUTDOWN IS THE ONE HOST VERB THAT OWNS THE WHOLE DEVICE: every frame in flight must be over before anything is
     // destroyed, so it takes the gate exclusively (see DeviceCore::body_gate). Called from inside a frame body it does
     // nothing: the device keeps what it has, which is the only safe answer (see reportHostReentry).
-    const vn::graphics::FrameGate::Exclusive device_lock = body_gate.enterExclusive();
+    const FrameGate::Exclusive device_lock = body_gate.enterExclusive();
     if (!device_lock) {
         reportHostReentry(u8"shutdown()");
         return;

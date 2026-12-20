@@ -8,13 +8,6 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-using vn::graphics::planTarget;
-using vn::graphics::RepairReason;
-using vn::graphics::TargetAction;
-using vn::graphics::TargetDecision;
-using vn::graphics::TargetDesc;
-using vn::graphics::TargetInstance;
-
 namespace
 {
 
@@ -186,18 +179,18 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     // WHAT THE HOST'S OBJECT ASKS FOR, in the value `planTarget` compares: an extent plus the attachment-set
     // compatibility - the engine's formats AND the device spelling only this backend can fill (see
     // RenderPassCompatibility).
-    vn::graphics::TargetDesc wanted;
+    TargetDesc wanted;
     wanted.width  = target.width();
     wanted.height = target.height();
     for (int index = 0; index < target.colorCount(); ++index) {
         const std::optional<vn::graphics::RenderTarget::ColorFormat> format = target.colorFormat(index);
         wanted.shape.color_formats.push_back(*format);
         wanted.shape.device_color_formats.push_back(
-            vn::graphics::DeviceFormat{ static_cast<std::uint32_t>(colorFormatOf(*format)) });
+            DeviceFormat{ static_cast<std::uint32_t>(colorFormatOf(*format)) });
     }
     if (const std::optional<vn::graphics::RenderTarget::DepthFormat> depth = target.depthFormat()) {
         wanted.shape.depth_format        = *depth;
-        wanted.shape.device_depth_format = vn::graphics::DeviceFormat{ static_cast<std::uint32_t>(depthFormatOf(*depth)) };
+        wanted.shape.device_depth_format = DeviceFormat{ static_cast<std::uint32_t>(depthFormatOf(*depth)) };
     }
     // WHETHER ANYBODY MAY READ THE DEPTH IS THE HOST'S STATEMENT, and it travels with the shape because it decides which
     // IMAGES exist: a multisampled target whose depth is read owns a single-sample picture (the resolve), one that is

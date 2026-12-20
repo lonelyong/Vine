@@ -14,7 +14,7 @@
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
-#include <vine/graphics/FrameGate.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/RenderBackend.hpp>
 #include <vine/windowing/NativeWindowHandle.hpp>
 

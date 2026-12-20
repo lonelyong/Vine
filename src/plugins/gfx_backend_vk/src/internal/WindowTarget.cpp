@@ -746,14 +746,14 @@ std::uint32_t WindowTarget::height() const noexcept
     return impl->extent.height;
 }
 
-vn::graphics::RenderPassCompatibility WindowTarget::compatibility() const noexcept
+RenderPassCompatibility WindowTarget::compatibility() const noexcept
 {
     using vn::graphics::RenderTarget;
-    vn::graphics::RenderPassCompatibility compatibility;
+    RenderPassCompatibility compatibility;
     compatibility.color_formats.push_back(RenderTarget::ColorFormat::RGBA8);
-    compatibility.device_color_formats.push_back(vn::graphics::DeviceFormat{ static_cast<std::uint32_t>(impl->format) });
+    compatibility.device_color_formats.push_back(DeviceFormat{ static_cast<std::uint32_t>(impl->format) });
     compatibility.depth_format        = RenderTarget::DepthFormat::D24;
-    compatibility.device_depth_format = vn::graphics::DeviceFormat{ static_cast<std::uint32_t>(kDepthFormat) };
+    compatibility.device_depth_format = DeviceFormat{ static_cast<std::uint32_t>(kDepthFormat) };
     compatibility.samples             = 1U;
     compatibility.render_pass_key     = kSingleSubpassRenderPass;
     return compatibility;

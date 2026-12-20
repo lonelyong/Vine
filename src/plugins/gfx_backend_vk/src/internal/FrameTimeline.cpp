@@ -1,8 +1,8 @@
-#include <vine/graphics/FrameTimeline.hpp>
+#include <vine/backend_vk/internal/FrameTimeline.hpp>
 
 #include <algorithm>
 
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 FrameToken FrameTimeline::begin() noexcept
 {
@@ -49,4 +49,4 @@ bool FrameTimeline::isOpenFrame(FrameToken token) const noexcept
     return std::find(open_.begin(), open_.end(), token.frame) != open_.end();
 }
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

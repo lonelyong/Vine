@@ -1,8 +1,8 @@
-#include <vine/graphics/RetirementQueue.hpp>
+#include <vine/backend_vk/internal/RetirementQueue.hpp>
 
 #include <utility>
 
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 RetirementQueue::RetirementQueue(std::uint32_t slots)
   : slots_(slots)
@@ -99,4 +99,4 @@ void RetirementQueue::noteDeviceWait() noexcept
     ++device_waits_;
 }
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

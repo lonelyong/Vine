@@ -4,9 +4,9 @@
 #include <optional>
 #include <vector>
 
+#include <vine/backend_vk/internal/DrawState.hpp>
+#include <vine/backend_vk/backend_vk_global.hpp>
 #include <vine/graphics/RenderTarget.hpp>
-#include <vine/graphics/DrawState.hpp>
-#include <vine/graphics/graphics_global.hpp>
 
 /**
  * @brief What has to happen to a render target this frame, as a pure function of what it is and what
@@ -36,7 +36,7 @@
  *   pass must stop being bindable as a texture. One function decides all three, so the three cannot
  *   disagree.
  */
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 /** @brief What to do with an off-screen target this frame. */
 enum class TargetAction : std::uint8_t
@@ -69,7 +69,7 @@ enum class RepairReason : std::uint8_t
  *   and only they tell two render passes apart that the engine's vocabulary calls the same thing (an
  *   sRGB surface and a linear RGBA8 image are both "RGBA8"; see RenderPassCompatibility).
  */
-struct VN_GRAPHICS_API TargetDesc {
+struct VN_BACKEND_VK_API TargetDesc {
     int         width{ 0 };  // Extent in device pixels (0 = not known yet).
     int         height{ 0 }; // Extent in device pixels (0 = not known yet).
     RenderPassCompatibility shape; // Attachment formats, depth, samples and the pass structure.
@@ -107,7 +107,7 @@ struct TargetDecision {
  * @param wanted What this frame wants.
  * @return The action to take, and its reason when it is a repair.
  */
-VN_GRAPHICS_API TargetDecision planTarget(const TargetInstance& current, const TargetDesc& wanted) noexcept;
+VN_BACKEND_VK_API TargetDecision planTarget(const TargetInstance& current, const TargetDesc& wanted) noexcept;
 
 /** @brief The depth facts a target's plan is derived from. */
 struct DepthFacts {
@@ -135,6 +135,6 @@ struct DepthPlan {
  *         lender's depth and must never clear it); an own depth is sampleable only while promotion
  *         survives - any depth-preserving pass revokes it.
  */
-VN_GRAPHICS_API DepthPlan depthPlan(const DepthFacts& facts) noexcept;
+VN_BACKEND_VK_API DepthPlan depthPlan(const DepthFacts& facts) noexcept;
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

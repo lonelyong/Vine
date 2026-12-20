@@ -8,7 +8,7 @@
 
 #include <volk.h>
 
-#include <vine/graphics/DrawState.hpp>
+#include <vine/graphics/AttachmentPolicy.hpp>
 
 #include "ImageLayout.hpp"
 

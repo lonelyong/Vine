@@ -39,7 +39,7 @@ class MaterialDescription;
  *     the stage still declares the coordinate it uses from this switch.
  *   - `instanced` - the draw packet reads an instance stream (locations 12-15), which is a fact of the COMMAND.
  * - WHERE THE VALUE IS USED. In the program cache's key (a variant is one compile of the text), in the pipeline key
- *   (@ref bits is exactly the number `PipelineKey::variant` carries), and in the draw packet's resolution - which is
+ *   (@ref bits is exactly the number the backend's key carries as its variant), and in the draw packet's resolution - which is
  *   why @ref variantOf is the one place the bits are derived: a warm-up and the frame that follows it cannot
  *   disagree about what to build.
  *
@@ -47,13 +47,13 @@ class MaterialDescription;
  *       @ref bits to the stage it picks instead. Neither may derive the bits again.
  */
 struct VN_GRAPHICS_API ProgramVariant {
-    /// Bit of `textured` in @ref bits, and in `PipelineKey::variant`.
+    /// Bit of `textured` in @ref bits, and in the backend's pipeline-variant number.
     static constexpr std::uint32_t kTexturedBit = 1U;
-    /// Bit of `vertex_color` in @ref bits, and in `PipelineKey::variant`.
+    /// Bit of `vertex_color` in @ref bits, and in the backend's pipeline-variant number.
     static constexpr std::uint32_t kVertexColorBit = 2U;
-    /// Bit of `cube_texcoord` in @ref bits, and in `PipelineKey::variant`.
+    /// Bit of `cube_texcoord` in @ref bits, and in the backend's pipeline-variant number.
     static constexpr std::uint32_t kCubeTexcoordBit = 4U;
-    /// Bit of `instanced` in @ref bits, and in `PipelineKey::variant`.
+    /// Bit of `instanced` in @ref bits, and in the backend's pipeline-variant number.
     static constexpr std::uint32_t kInstancedBit = 8U;
 
     bool textured{ false };      ///< `VN_TEXTURED`: the material carries at least one texture slot.
@@ -68,7 +68,7 @@ struct VN_GRAPHICS_API ProgramVariant {
      * - One bit per switch (see the `k*Bit` constants). A reader that compared two variants by anything else would
      *   have to know this mapping, which is what this type exists to avoid.
      *
-     * @return The bit combination (`PipelineKey::variant`'s value for this variant).
+     * @return The bit combination (the backend's pipeline-variant number for this variant).
      */
     constexpr std::uint32_t bits() const noexcept
     {

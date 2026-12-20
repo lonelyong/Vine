@@ -14,7 +14,6 @@
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
 #include <vine/backend_vk/internal/PassTarget.hpp>
-#include <vine/graphics/DrawState.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/MaterialDescription.hpp>
 #include <vine/graphics/ProgramVariant.hpp>

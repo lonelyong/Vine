@@ -950,11 +950,10 @@ target 时用 `RGBA16F`，到窗口写出那一步才由硬件编码。三个后
 
 > **名字的坑**：这个 `PassChain` **不是**图形 API 的 pipeline state（Vulkan 的 `VkPipeline`，通常叫 PSO）——它是**一条
 > pass 链条的编译产物**（帧图编译的结果：谁画、按什么顺序、读谁写谁），一个视图/一块区一份。后端那种"管线状态"在本仓另
-> 有一套：`core::VariantPool` 按 SDK 的 `PipelineKey`（draw kind、程序与其 revision、顶点槽位
-> （location + 分量数）、渲染通道兼容性、采样颜色/深度数、拓扑类…，键里还带
-> `ProgramVariant` 着色器变体）缓存 `VkPipeline`。vk 后端在同名键之外**组合**了一层
-> `ContentPipelineKey`（`RasterState`：Vulkan 1.2 无法动态化的 cull / 多边形模式 / 深度 / 混合），
-> 所以同一份可移植身份在两边是同一类型，差异只有那一个有名字的扩展。两个名字像，层次完全不同。
+> 有一套：`gfx_backend_vk` 内部按 `PipelineKey`（`DrawState.hpp`：draw kind、程序与其 revision、顶点槽位
+> （location + 分量数）、渲染通道兼容性、采样颜色/深度数、拓扑类…，键里还带 `ProgramVariant` 着色器变体）
+> 以及它的 `ContentPipelineKey` 扩展（`RasterState`：Vulkan 1.2 无法动态化的 cull / 多边形模式 / 深度 / 混合）
+> 缓存 `VkPipeline`；这些键是后端的实现词汇，不在宿主 SDK 里。两个名字像，层次完全不同。
 
 > 这一层往上的一整套（`Viewer` 管什么、一个视图的 surface 是谁、多窗口怎么办、基数关系）见
 > [`render-views.md`](render-views.md) —— 那份是**模块说明**（架构图 / 类关系图 / 简单 demo），本文是逐个入口的参考。
@@ -1752,7 +1751,7 @@ ctest --test-dir build                # CTest 视角（见下面那段的口径�
 | --- | --- | --- |
 | `RenderEngine` | 一扇窗口的帧循环 + 编译 | Filament / UE 的 `Engine`（那是设备所有者——在这里叫 `RenderDevice`） |
 | `RenderPass` | 引擎层的一个渲染**阶段**（render stage / view + target + clear policy 那一类；`RenderPass.hpp` 的类注就写了这句） | 不是 `VkRenderPass`；同一个 framebuffer 上的几条 pass 录进后端的**一个** render pass |
-| `RenderPassKey` / `RenderPassCompatibility` | 才是"Vulkan 形状"的那两个词：兼容性 = 管道 key 的 render-pass 那一半 | 不是引擎的 pass |
+| `RenderPassKey` / `RenderPassCompatibility` | 后端内部（`gfx_backend_vk`）才是"Vulkan 形状"的那两个词：兼容性 = 管道 key 的 render-pass 那一半 | 不是引擎的 pass |
 | `DrawItem` | 场景里**一个可画的项**（一个 drawable） | 不是 command buffer，也不是"一次绘制调用" |
 | `DrawPacket` | **一个 pass 对一个视图的整包请求**（里面是 N 个 `DrawItem`） | 不是一条 GPU 命令，也不是一次绘制调用（那是 `DrawItem`）；真正把命令记下去的是后端的录制 |
 | command buffer | 后端内部的录制对象 | 前端（SDK）没有这个名字 |
@@ -1794,11 +1793,11 @@ ctest --test-dir build                # CTest 视角（见下面那段的口径�
 | 宿主的画布 | `RenderTarget` | 宿主 | 一块离屏画布（颜色 / 深度附件），跨帧存在；"画到哪里"的身份就是它的地址 |
 | 窗口的出口 | `WindowPresentTarget`（`PresentTarget` 的一种） | 设备发、`RenderArea` 持有 | swapchain + present；**不是画布**。平台重建窗口时它是被"移动"而不是重建，所以管道都还在 |
 | pass 要画到哪 | `Target`（`Window` / `Explicit` / `Transient`） | pass 的声明（`PassDesc::target`） | 一份值，三种形状互斥；`Transient` 只说要什么，不说谁来建 |
-| 兼容性与想要的尺寸 | `RenderPassCompatibility`（`TargetDesc::shape`） | 值 | 重建**管道**看形状（格式 / 采样 / 通道结构），重建**图像**看尺寸 |
-| 后端手上有什么 | `TargetInstance` | 后端 | 现在这组附件是按哪个 `TargetDesc` 建的、还能用么 |
-| 该做什么 | `TargetDecision`（`planTarget()` 的返回） | 后端 | `None` / `Repair`（+ 理由）/ `ResizeInPlace` / `Rebuild` |
+| 兼容性与想要的尺寸 | `RenderPassCompatibility`（`TargetDesc::shape`，后端内部） | 值 | 重建**管道**看形状（格式 / 采样 / 通道结构），重建**图像**看尺寸 |
+| 后端手上有什么 | `TargetInstance`（后端内部） | 后端 | 现在这组附件是按哪个 `TargetDesc` 建的、还能用么 |
+| 该做什么 | `TargetDecision`（`planTarget()` 的返回，后端内部） | 后端 | `None` / `Repair`（+ 理由）/ `ResizeInPlace` / `Rebuild` |
 
-名字的三处别混：`TargetPlan.hpp` 是这块机制的**家**，`planTarget()` 是**动词**，`TargetDecision` 才是**结论**——
+名字的三处别混：`TargetPlan.hpp` 是这块实现的家（现在役后端的 `internal/`），`planTarget()` 是**动词**，`TargetDecision` 才是**结论**——
 别用"`TargetPlan`"当"结论"说。宿主看不到的还有三个同族词：`TargetObjects`（图像 / 视图 / framebuffer，也就是
 上一节说的"GPU 对象"）、`TargetTable`（一张表答 map / 形状 / 认领），以及各后端自己的 `WindowTarget`
 （`WindowPresentTarget` 的实现）。

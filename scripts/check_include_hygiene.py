@@ -32,17 +32,11 @@ dependency the compiler cannot see). The property is about DEPENDENCY, not about
 `vsg/` include under `graphics/` would tie every backend, present and future, to vsg (see
 graphics_module_findings).
 
-A third rule pins the SEAM - what the two backends share from the SDK - by the property that makes it
-a seam (both backends need it), not by a path set: the eight mechanism headers must each be reachable
-from both backends, and the set of SDK headers both backends include directly is recorded, so a header
-entering or leaving that set is a decision this check asks for. See SEAM_HEADERS.
-
-The same fact is stated twice more for two audiences - the argument in `.ai/design/graphics-architecture.md`
-2.9 and the reader's table in `docs/guides/graphics-backends.md` 5 - so the check also requires each of
-those pages to NAME every mechanism the list holds (SEAM_DOCS). The list is the decision; a page that
-stops naming one of its mechanisms is drift, and a mechanism added to the list without a page naming it
-is an undocumented decision. Coverage is checked, staleness is not: both pages name mechanisms in other
-sections too, so "a page says a mechanism the list does not hold" cannot be decided from prose.
+A third rule pins what the shipped backend reaches FROM the SDK: the set of SDK graphics headers the
+backend's own sources include directly, recorded in SEAM_SHARED_HEADERS, so a header entering or leaving
+the contract surface the backend binds to is a decision this check asks for. The backend's own mechanism
+implementations live in `gfx_backend_vk/internal` (ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md):
+the SDK keeps interfaces, contracts and values; what computes one backend's device state is the backend's.
 
 In a .cpp the FIRST include is the file's own header (the rule says so). That
 one fact IS checked - a `.cpp` whose first include is not its sibling `<stem>.hpp`
@@ -205,55 +199,26 @@ def group_of(quote, header):
 GRAPHICS_MODULE_ANCHORS = ("src/viz/graphics/sdk/vine/graphics", "src/viz/graphics/src")
 
 
-# ---- the seam: what BOTH backends share from the SDK -------------------------------
-# The seam was once a `backend/` directory with a SEAM_HEADERS list; the ADR deleted the directory and
-# the list never existed, so for a while nothing asserted the set at all (audit A3-04). A list of paths
-# cannot protect anything - the property is "both backends need it", not "it lives here" - so this
-# check records the property's RESULT and fails when it changes:
-#
-#   * the eight mechanism headers both backends need, each reachable from both (directly, or through
-#     another seam header: `FrameTimeline.hpp` reaches vk through `DeviceClock.hpp`);
-#   * the SDK headers both backends include DIRECTLY. That set is the shared surface: when it changes,
-#     the change is a decision (a new mechanism joins the seam, or a backend starts using the model
-#     API), so the check asks for SEAM_SHARED_HEADERS to be updated in the same commit.
-#
-# What this check does NOT decide: whether one of the shared headers is a mechanism or part of the
-# public model surface. That is a design judgment; the list is where it gets recorded, and the
-# docstring of `graphics-backends.md` §5 (and `graphics-architecture.md` §2.9) is where it is argued.
-SEAM_HEADERS = frozenset((
-    "DeviceClock.hpp",
-    "DiagnosticDraft.hpp",
-    "DrawState.hpp",
-    "FrameGate.hpp",
-    "FrameTimeline.hpp",
-    "Readback.hpp",
-    "RetirementQueue.hpp",
-    "TargetPlan.hpp",
-))
-# The two pages that describe the seam. Each must name every mechanism SEAM_HEADERS holds: the list is the
-# decision (see ADR-2026-11-18-seam-identity-is-a-property-not-a-namespace.md), and a page that silently stops
-# naming one of them would be the drift this rule exists to catch. Names are looked for in their backticked
-# spelling, which is how both pages list them.
-SEAM_DOCS = (
-    ".ai/design/graphics-architecture.md",  # 2.9, the argument
-    "docs/guides/graphics-backends.md",     # 5, the reader's table
-)
-# Measured 2026-11-23, after the reference backend retired (ADR-2026-11-23 D4 step 4): the SDK headers the
-# SHIPPED backend includes directly, extended by each batch that widens what it reaches. Before the retirement this set
-# was the intersection of two backends (25); with one reader it is "what the backend reaches", and the promise rule
-# still makes a change here a decision about the seam or about the model surface, not about the backend that happens to
-# need it.
+# ---- what the shipped backend reaches from the SDK -------------------------------
+# The SDK's public contract is what a host reads AND what a backend implements or is handed; the set the
+# shipped backend includes DIRECTLY is the contract surface it binds to. When it changes, the change is a
+# decision - a new value joins the contract the backend sees - so the check asks for
+# SEAM_SHARED_HEADERS to be updated in the same commit. The mechanism headers that once lived in the SDK
+# beside the host types now live in `gfx_backend_vk/internal` with the backend that owns them
+# (ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md); this list therefore records the remaining
+# SDK contract surface, not a shared implementation.
 SEAM_SHARED_HEADERS = frozenset((
+    "AttachmentPolicy.hpp",
     "BackendAbi.hpp",
     "BuiltinShaders.hpp",
+    "Capabilities.hpp",
     "ContentId.hpp",
+    "DepthPolicy.hpp",
     "DepthRange.hpp",
-    "DeviceClock.hpp",
-    "DiagnosticDraft.hpp",
     "Diagnostics.hpp",
     "DrawAbi.hpp",
-    "DrawState.hpp",
-    "FrameGate.hpp",
+    "DrawKind.hpp",
+    "FrameDescription.hpp",
     "FrameReport.hpp",
     "Geometry.hpp",
     "ImageInput.hpp",
@@ -261,31 +226,27 @@ SEAM_SHARED_HEADERS = frozenset((
     "MaterialAbi.hpp",
     "MaterialDescription.hpp",
     "MaterialParameters.hpp",
-    "Readback.hpp",
-    "RenderBackend.hpp",
-    "RenderBackendRegistry.hpp",
-    "RenderDevice.hpp",
-    "RenderState.hpp",
-    "RenderTarget.hpp",
-    "ReportOnce.hpp",
-    "RetirementQueue.hpp",
-    "Sampler.hpp",
-    "ShaderAbi.hpp",
-    "ShaderProgram.hpp",
-    "StateResolution.hpp",
-    "TargetPlan.hpp",
-    "Texture.hpp",
-    "Topology.hpp",
-    "WindowPresentTarget.hpp",
-    "Capabilities.hpp",
-    "FrameDescription.hpp",
+    "PassSelection.hpp",
     "PolygonMode.hpp",
     "PrepareReport.hpp",
     "PresentTarget.hpp",
     "Primitive.hpp",
     "ProgramVariant.hpp",
+    "Readback.hpp",
+    "RenderBackend.hpp",
+    "RenderBackendRegistry.hpp",
+    "RenderDevice.hpp",
     "RenderDiagnostic.hpp",
-    "PassSelection.hpp",
+    "RenderState.hpp",
+    "RenderTarget.hpp",
+    "ReportOnce.hpp",
+    "Sampler.hpp",
+    "ShaderAbi.hpp",
+    "ShaderProgram.hpp",
+    "StateResolution.hpp",
+    "Texture.hpp",
+    "Topology.hpp",
+    "WindowPresentTarget.hpp",
 ))
 SDK_GRAPHICS_ROOT = "src/viz/graphics/sdk/vine/graphics"
 BACKEND_ROOTS = ("src/plugins/gfx_backend_vk",)
@@ -306,7 +267,7 @@ def graphics_includes_of(root):
 
 
 def seam_findings():
-    """Return the findings that keep the seam's declared set honest (see SEAM_HEADERS)."""
+    """Return the findings that keep the backend's SDK-include set honest (see SEAM_SHARED_HEADERS)."""
     root = pathlib.Path(__file__).resolve().parent.parent
     sdk = root / SDK_GRAPHICS_ROOT
     if not sdk.is_dir():
@@ -318,61 +279,15 @@ def seam_findings():
 
     direct = {backend: graphics_includes_of(root / backend) for backend in BACKEND_ROOTS}
     shipped = direct[BACKEND_ROOTS[0]]
-
-    def with_one_hop(names):
-        """The direct includes plus what those SDK headers include (the seam is one hop deep)."""
-        reached = set(names)
-        for name in names:
-            header = sdk / name
-            if not header.is_file():
-                continue
-            for line in header.read_text(encoding="utf-8", errors="ignore").split("\n"):
-                match = GRAPHICS_INCLUDE.match(line)
-                if match:
-                    reached.add(match.group(1))
-        return reached
-
-    reached = {backend: with_one_hop(names) for backend, names in direct.items()}
     findings = []
-    for name in sorted(SEAM_HEADERS):
-        if not (sdk / name).is_file():
-            findings.append(f"{SDK_GRAPHICS_ROOT}/{name}: the seam list names a header that is gone")
-            continue
-        for backend in BACKEND_ROOTS:
-            if name not in reached[backend]:
-                findings.append(
-                    f"{name}: the seam list says the shipped backend needs it, but {backend} neither includes it"
-                    " nor includes a seam header that does")
-
     for name in sorted(shipped - SEAM_SHARED_HEADERS):
         findings.append(
-            f"{name}: the shipped backend now includes it directly, so it is part of the surface the seam"
-            " reaches - decide whether it is a mechanism (add to SEAM_HEADERS) or model surface, then add it to"
-            " SEAM_SHARED_HEADERS")
+            f"{name}: the shipped backend now includes it directly, so it is part of the SDK contract surface"
+            " it reaches - add it to SEAM_SHARED_HEADERS (a mechanism belongs in the backend, not the SDK)")
     for name in sorted(SEAM_SHARED_HEADERS - shipped):
         findings.append(
             f"{name}: SEAM_SHARED_HEADERS says the shipped backend includes it directly, but that is no longer"
-            " true - update the list (and SEAM_HEADERS if it was a mechanism)")
-    findings.extend(seam_doc_findings(root))
-    return findings
-
-
-def seam_doc_findings(root):
-    """Return the findings that keep the pages describing the seam in step with SEAM_HEADERS."""
-    findings = []
-    for relative in SEAM_DOCS:
-        page = root / relative
-        if not page.is_file():
-            findings.append(f"{relative}: the page that states the seam is gone - the doc rule would silently"
-                            " cover nothing")
-            continue
-        text = page.read_text(encoding="utf-8", errors="replace")
-        for name in sorted(SEAM_HEADERS):
-            mechanism = name[: -len(".hpp")]
-            if f"`{mechanism}`" not in text:
-                findings.append(
-                    f"{relative}: the seam list holds `{mechanism}`, and this page no longer names it -"
-                    " the list is the decision (SEAM_HEADERS), so state it or change the list")
+            " true - update the list (or restore the include)")
     return findings
 
 

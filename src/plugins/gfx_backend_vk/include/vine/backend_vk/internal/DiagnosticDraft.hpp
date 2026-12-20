@@ -2,7 +2,7 @@
 
 #include <optional>
 
-#include <vine/graphics/graphics_global.hpp>
+#include <vine/backend_vk/backend_vk_global.hpp>
 #include <vine/String.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 
@@ -16,7 +16,8 @@
  *   same fields. A backend had to pick one and a reader had to learn three. A draft is written where
  *   the cause IS KNOWN - deep in a planner that can see which stage refused - and handed on as a
  *   `RenderDiagnostic` at the report site; a new backend inherits the shape instead of inventing a
- *   fourth (G1 / G6).
+ *   fourth (G1 / G6). The `RenderDiagnostic` shape belongs to the SDK contract; this builder is this backend's
+ *   accumulator over it (ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md).
  * - ONE WRITER, FIRST REASON WINS. `refuse()` is the only way to put anything in a draft, and a second
  *   refusal on the same draft does nothing: the first reason is the one that explains the call, and a
  *   later stage failing as a CONSEQUENCE must not replace the cause. Every planner used to spell that rule
@@ -30,9 +31,9 @@
  *
  * @note Not thread-safe only in the sense every value is: it is written and read by one call's thread.
  */
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
-class VN_GRAPHICS_API DiagnosticDraft {
+class VN_BACKEND_VK_API DiagnosticDraft {
   public:
     /** @brief Builds "nothing was refused": no category, no code, no sentence. */
     DiagnosticDraft();
@@ -146,4 +147,4 @@ class VN_GRAPHICS_API DiagnosticDraft {
     vn::String                                    message_{};
 };
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

@@ -12,7 +12,7 @@
 #include <set>
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
-#include <vine/graphics/DrawState.hpp>
+#include <vine/graphics/AttachmentPolicy.hpp>
 
 using vn::backend_vk::barrierFor;
 using vn::backend_vk::BarrierBatch;

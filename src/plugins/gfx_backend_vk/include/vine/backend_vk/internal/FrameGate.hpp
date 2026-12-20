@@ -7,9 +7,9 @@
 #include <cstdint>
 #include <shared_mutex>
 
-#include <vine/graphics/graphics_global.hpp>
+#include <vine/backend_vk/backend_vk_global.hpp>
 
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 /**
  * @brief One gate, two sides: FRAME BODIES share it, HOST VERBS own it, and no caller ever waits for itself.
@@ -371,4 +371,4 @@ class FrameGate
     inline static thread_local std::size_t s_depth{ 0 };
 };
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

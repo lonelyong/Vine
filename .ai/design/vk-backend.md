@@ -77,7 +77,7 @@ and every cache has a witness a test can read.**
 - **The low-level half**: `MemoryAllocator`, `PipelineCacheFile`, `WindowSystem`, `ReadbackStaging`, `HostBuffer` and `Handles` **do not include `vine/graphics` at all**
   (~2.0k lines) — they are candidates for "a tool may use them without the seam", and E2 pins exactly that. No **external** consumer uses them today (`G8`), so they are
   **not pulled out into a library**: pulling them out would only move code, the boundary is already here; once a consumer that bypasses `graphics` exists, cutting them out
-  is a move rather than an excavation. `BarrierPlan` / `ShaderCompiler` each include one seam header (`DrawState`
+  is a move rather than an excavation. `BarrierPlan` / `ShaderCompiler` each include one seam header (`AttachmentPolicy`
   for `LoadOp` / `StoreOp` / `ShaderAbi` for `ShaderStage`), so they are not in this group - and `ImageLayout`,
   the one Vulkan-flavoured input `BarrierPlan` used to take from the SDK, is **this module's own type** since
   2026-11-23 (`internal/ImageLayout.hpp`, backlog T15 closed).
@@ -164,7 +164,7 @@ and every cache has a witness a test can read.**
 ### 2.6 Shape vs extent: a resize does not recompile a pipeline
 
 - **What it is**: the ATTACHMENT SET is decided by the **shape** (colour / depth formats, sample count); images and views by the **extent**. `planTarget`
-  therefore answers Rebuild / ResizeInPlace / Repair (the SDK's `TargetDecision`; `TargetPlan.hpp` is the unit, `planTarget` the verb).
+  therefore answers Rebuild / ResizeInPlace / Repair (`TargetDecision`; this module's `TargetPlan.hpp` is the unit, `planTarget` the verb).
 - **Why**: `G1` (shape and size are two concepts) + `G9` (a new format or sample count only extends the shape table) + `G10` (a resize pays no recompile).
 - **Boundary**: `ResizeInPlace` keeps the shape, and the shape is the WHOLE pipeline key half that describes the attachments; `Rebuild` is the only path that changes
   it. Nothing is created per attachment set any more, so a load op cannot split the set into variants (see §2.7 and `F4`).
@@ -307,13 +307,13 @@ and every cache has a witness a test can read.**
 - **The session seam**: `createFrameDriver()` builds a `FrameDriver` (allowed before `initialize()`, which then starts it; built on the spot on a started device), and
   `releaseFrameDriver()` destroys and forgets it (the device's own driver cannot be given back). The default content program belongs to `RenderFrameExecutor`: each of this
   device's `FrameDriver`s holds its own, and `Device` overrides the call to forward to its own driver.
-- **Concurrency**: the device's big lock is `graphics::FrameGate body_gate`: a (non-window) frame body takes SHARED, so two drivers on two threads record and submit at
+- **Concurrency**: the device's big lock is `FrameGate body_gate`: a (non-window) frame body takes SHARED, so two drivers on two threads record and submit at
   the same time; a frame outside a window and every host verb (readback / release / default program / release target / create window / diagnostic reads) take EXCLUSIVE
   (they may wait for a frame, they do not race it); `DeviceCore::close()` takes EXCLUSIVE too. **A host verb called from a frame-body thread gets an empty lease**: it answers its own
   refusal value (a read answers `Failed`, a target creation answers `UnsupportedSurface`, a counter answers 0) and reports **one** `vk.device.reentry` (`G4`: a refusal
   must be heard rather than silently continuing). The report sink's lock is **recursive**, because a sink may itself call back (a second report from the same thread is
-  that `vk.device.reentry`). Around it sits a set of small locks: `clock_mutex` (`DeviceClock` + `RetirementQueue`, both SDK value types still documented as not
-  thread-safe, a multi-threaded device supplying its own lock, `P4`), one for the allocator, one for the target map, one for the report sink, one for each session's default
+  that `vk.device.reentry`). Around it sits a set of small locks: `clock_mutex` (`DeviceClock` + `RetirementQueue`, both this module's types, documented as not
+  thread-safe with the device supplying their lock, `P4`), one for the allocator, one for the target map, one for the report sink, one for each session's default
   program and its books. The window half takes no lock of its own: a frame or host verb that reaches `DeviceWindows` holds `body_gate` (its bring-up is `initialize()`'s, before any frame), and `capabilities().presentation` reads `DeviceWindows::presenting()`. `FrameTimeline` supports several open frames (a number is minted when a frame opens). Texture staging and replaced images belong to
   their driver by `ContentImages::BatchId`, and a replaced image parks to the watermark. Sampled targets (a full-screen source / a pass input) also take a target lease.
   **Cases**: `VkMultiSessionTest.AFrameBodyDoesNotWaitForAnotherDriversFrame`,
@@ -400,7 +400,7 @@ and every cache has a witness a test can read.**
 ### 2.14 The cause is named where it is known: a content refusal is one value, not two out-parameters (`G1` / `G4` / `G7`)
 
 - **What it is**: a refusal on the content path (why this draw did not come out) is produced by **the recorder** — only it knows which level refused (program, stream,
-  instance stream, pipeline, ring buffer, descriptor set). It fills one `ContentRefusal` — **it is an alias of the seam's `graphics::DiagnosticDraft`** (`category` +
+  instance stream, pipeline, ring buffer, descriptor set). It fills one `ContentRefusal` — **it is an alias of this module's `DiagnosticDraft`** (`category` +
   **code** + subject + limit + sentence, with `refuse()` as the only writer and first-writer-wins); `executeFrame` / `prepareFrame` only **forward** it as a
   `RenderDiagnostic`. A readback refusal produces the same type: a refusal has one shape only (`ADR-2026-11-16` §4).
 - **Why**: this path used to be two out-parameters, `(vn::String* why, DiagnosticCategory* category)` — fill one and forget the other, and of the seven reasons for
@@ -408,7 +408,7 @@ and every cache has a witness a test can read.**
   draw has no program" rather than "some draw was skipped" (`R28`'s landing point).
 - **Boundary**: `refuse()` is the only writer and **first-writer-wins** — a second reason ("no geometry, so no pipeline either") does not overwrite the first, a rule that
   used to be repeated three times as `if (why.empty())` at the call sites. An empty sentence with a code is still a refusal: whether a sentence exists was never the
-  criterion. `ContentRefusal` is an **internal header** (`internal/ContentRefusal.hpp`) and does not enter the SDK; the shape itself lives in the SDK's backend half.
+  criterion. `ContentRefusal` is an **internal header** (`internal/ContentRefusal.hpp`) and does not enter the SDK; the shape itself (`RenderDiagnostic`) lives in the SDK.
 - **The reason is an enum and the code is one `switch` with no `default`** (`ContentRefusalCause` / `contentRefusalCode`): `refuse`'s call sites used to write string
   literals directly, so a new cause could compile without a code (D-22). Now adding an enum value fails to compile without its `case` (the same shape a readback
   refusal's mapping uses); `VkContentRefusalTest.EveryCauseNamesAStableCode…` additionally checks that every value has a code and that no two share one.
@@ -425,8 +425,8 @@ and every cache has a witness a test can read.**
 ### 2.15 Release is handed to the queue, not destroyed at once (`G4` / `G10`)
 
 - **What it is**: `releaseContent` / `releaseRenderTarget` **forget the cache entry on the spot** (the residency count drops immediately and the next frame uploads again),
-  while the Vulkan object behind it goes to `graphics/RetirementQueue.hpp` and is destroyed only once the device's completion watermark has passed that
-  submission. The evidence is `graphics/DeviceClock.hpp`'s SUBMISSION SEQUENCE (`ADR-2026-11-24-completion-belongs-to-the-submission`): every
+  while the Vulkan object behind it goes to `RetirementQueue.hpp` and is destroyed only once the device's completion watermark has passed that
+  submission. The evidence is `DeviceClock.hpp`'s SUBMISSION SEQUENCE (`ADR-2026-11-24-completion-belongs-to-the-submission`): every
   `vkQueueSubmit2` takes the next number inside the queue's lock and reports that number's proof after its fence, and the watermark is the oldest
   unproven submission minus one. Driver registration (`addDriver` / `removeDriver`) is identity only - the watermark never consults it, which is what
   keeps an idle engine from freezing every parked release.
@@ -1114,7 +1114,7 @@ and every cache has a witness a test can read.**
 ### 3.1.5 F5 Content drawing
 
 - **Behaviour**: `ShaderProgramDescription` → glslang → SPIR-V → `VkShaderModule`; the pipeline key is the
-  SEAM's `vn::graphics::PipelineKey` and NOTHING ELSE (kind, program identity + revision, the vertex layout slots,
+  this module's `PipelineKey` and NOTHING ELSE (kind, program identity + revision, the vertex layout slots,
   attachment-set compatibility, variant, topology class - see `ContentPipelineKey`); one `DrawItem` = one
   `vkCmdDrawIndexed`. Instance streams are cached by buffer address + revision, and the entry holds that buffer (§2.5). The pipeline states NO render pass: it carries
   the attachment FORMATS through `VkPipelineRenderingCreateInfo`, so its blend-array length and the rendering instance's colour
@@ -1316,6 +1316,12 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `Device` | the `RenderBackend` facade: lifecycle (`initialize()` / `shutdown()` keep only the two SDK rules and the single failure exit), host verbs, surface targets, content release, readbacks and diagnostic/test accessors; forwards frame verbs to its own driver | §2.2 / 4.1 above |
 | `DeviceCore` (`DeviceLifecycle.cpp`) | the device-level state shared by every driver and host verb: Vulkan handles, memory pool, content caches, target table, `DeviceWindows` window half, clock + park queue, locks, report episodes, the driver pool; owns `open()` / `close()` (the session bring-up and shut-down order, in `DeviceLifecycle.cpp`), `submitAndWait()`, `runStaging()`, `reportDriverMessage()`, `windowDevice()`, the clock/queue/retirement verbs and the one memory/loss classification points | §2.2 / §2.11 / §2.12 |
 | `FrameDriver` | one frame driver, a first-class unit borrowing `DeviceCore`: command pool / fence / query pool, `FrameScratch`, `ContentDraw`, `ContentPlanner`, `FrameHead`, `FrameRecording`, `FrameBooks`, `FrameBuilds`, per-driver gate and report episodes; implements `executeFrame` / `prepareFrame` / `frameReport` | F2 / §2.11 / §2.20 / §2.21 |
+| `FrameGate` | the frame gate: frame bodies share it, host verbs own it, a re-entrant caller gets an empty lease | `graphics-threading.md` C21 / §2.11 |
+| `DeviceClock` / `FrameTimeline` | the submission/completion watermark and the frame tokens: the driver id namespace and the device's completion evidence | F13 / §2.11 / §2.15 |
+| `RetirementQueue` | the park queue for deferred destruction, dated against the submission watermark | §2.15 |
+| `TargetPlan` | the target rebuild/resize/repair decision functions (`planTarget` / `depthPlan` / `TargetDesc`) | F4 / §2.6 |
+| `DiagnosticDraft` | the refusal accumulator (one shape, first reason wins) behind `ContentRefusal` | §2.14 |
+| `DrawState` | the pipeline-key identity vocabulary (`PipelineKey`, `DynamicState`, the compatibility types) and its audit table | §2.7 / `Topology.hpp` |
 | `DeviceWindows` | the window half, borrowing `DeviceCore`: the `WindowSystem`, the Probe own window, the `WindowTarget` list, the presentation state (the one source of `capabilities().presentation`) and the window report episodes; `prepare` / `createSurfaces` / `attachSurfaces` / `createTarget` / `presenter` / `pump` / `close` | §2.11 / §2.28 |
 | `FrameRecording` | one frame's mutable recording state (window hold and promise, moved layouts, lent depths, clock sample buffer, counters), cleared per frame with its capacity kept | §2.20 / §2.21 |
 | `ContentCaches` | the device coordinator: one `ContentLock` (with its acquisition / wait counters), the three units `ContentPrograms` / `ContentGeometry` / `ContentImages`, the line-width limit and the uniform alignment; forwards release, `endFrame` (batch outcome then the three sweeps) and the numbers | §2.16 |

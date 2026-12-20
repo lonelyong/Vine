@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Check that the shared graphics mechanisms' API is exported (they are part of libGraphics, not a private copy).
+"""Check that the graphics SDK contract helpers' API is exported (they are part of libGraphics, not a private copy).
 
-The mechanisms both backends use - the frame gate, the device clock and its frame timeline, retirement,
-readback, the draw-state keys, the target plan and the refusal draft - are compiled into libGraphics,
-so a backend plugin resolves their symbols across the graphics DLL boundary: every type and free
-function declared there with an OUT-OF-LINE definition needs VN_GRAPHICS_API. On Windows a missing
-macro is an unresolved external at the plugin's link; on Linux the macro expands to nothing, so the
-mistake would go unnoticed here - this script is what makes the rule checkable on every platform.
+The readback byte tables and decoder (`Readback.hpp`) are compiled into libGraphics because a host
+reads the returned bytes with them: every type and free function declared there with an OUT-OF-LINE
+definition needs VN_GRAPHICS_API. On Windows a missing macro is an unresolved external at the
+caller's link; on Linux the macro expands to nothing, so the mistake would go unnoticed here - this
+script is what makes the rule checkable on every platform. The backend's own mechanism implementations
+(frame gate, device clock, retirement queue, target plan, refusal draft, pipeline keys) live in the
+backend plugin now (ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md) and are no longer part
+of the SDK's export table.
 Data-only structs and enums need no macro (they have no symbols), and forward declarations are not
 declarations of an API.
 
@@ -33,23 +35,10 @@ import sys
 # may be a directory (scanned recursively) or a single file; this one is a FILE LIST because the
 # shared mechanisms now live beside the host half (see the module note above).
 SHARED_MECHANISM_HEADERS = (
-    "DeviceClock.hpp",
-    "DiagnosticDraft.hpp",
-    "DrawState.hpp",
-    "FrameGate.hpp",
-    "FrameTimeline.hpp",
     "Readback.hpp",
-    "RetirementQueue.hpp",
-    "TargetPlan.hpp",
 )
 SHARED_MECHANISM_SOURCES = (
-    "DeviceClock.cpp",
-    "DiagnosticDraft.cpp",
-    "DrawState.cpp",
-    "FrameTimeline.cpp",
     "Readback.cpp",
-    "RetirementQueue.cpp",
-    "TargetPlan.cpp",
 )
 HALVES = ((
     tuple(f"src/viz/graphics/sdk/vine/graphics/{name}" for name in SHARED_MECHANISM_HEADERS),

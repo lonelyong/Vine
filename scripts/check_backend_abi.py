@@ -60,7 +60,6 @@ SEEDS = (
     "FrameDescription.hpp",
     "FrameReport.hpp",
     "PrepareReport.hpp",
-    "DrawState.hpp",
     "DrawItem.hpp",
 )
 VERSION_RE = re.compile(r"#define\s+VN_RENDER_BACKEND_ABI_VERSION\s+(\d+)u")

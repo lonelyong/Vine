@@ -12,6 +12,7 @@
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
 #include <vine/backend_vk/internal/ContentCaches.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
+#include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/backend_vk/internal/FrameScratch.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
 #include <vine/graphics/DrawAbi.hpp>
@@ -274,7 +275,7 @@ void ContentDraw::recordCallState(const VkCommandBuffer                     comm
 
     // THE DYNAMIC HALF IS THE SEAM'S VALUE (`DynamicState`), so a change to it lands in one place; the device's range is
     // this layer's clamp (a width above it is an invalid command).
-    const vn::graphics::DynamicState dynamic    = vn::graphics::resolveDynamicState(resolved);
+    const DynamicState dynamic    = resolveDynamicState(resolved);
     const float                     line_width = std::clamp(dynamic.line_width, 1.0F, caches.lineWidthLimit());
     if (!recorded.line_width_set || recorded.line_width != line_width) {
         table.vkCmdSetLineWidth(commands, line_width);
@@ -576,7 +577,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         // THE STATE, ONE SHADOW DIFF (see recordCallState): the pass' rectangle, the dynamic half and the raster half are
         // each stated when they differ from what this command buffer already holds - so a pass with N draws that share a
         // state states it once, and a pass whose draws differ pays exactly for the differences.
-        const vn::graphics::DynamicState dynamic = vn::graphics::resolveDynamicState(resolved);
+        const DynamicState dynamic = resolveDynamicState(resolved);
         recordCallState(commands,
                         viewport,
                         scissor,

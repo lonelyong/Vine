@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-#include <vine/graphics/graphics_global.hpp>
+#include <vine/backend_vk/backend_vk_global.hpp>
 
 /**
  * @brief The frame clock: the number one frame body carries, for every deferred action in the backend.
@@ -26,7 +26,7 @@
  * - WHY A TOKEN IS NOT A RECEIPT: a frame that is abandoned was recorded and thrown away; its number is spent and
  *   never comes back, which is what keeps a stale token from closing another driver's frame.
  */
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 /** @brief Identity of one frame between executeFrame() and present(). */
 struct FrameToken {
@@ -46,7 +46,7 @@ struct FrameToken {
 /**
  * @brief The frame clock (see the file note for what it is shared by, and for the completion rule).
  */
-class VN_GRAPHICS_API FrameTimeline {
+class VN_BACKEND_VK_API FrameTimeline {
   public:
     /**
      * @brief Opens a frame and mints its token.
@@ -112,4 +112,4 @@ class VN_GRAPHICS_API FrameTimeline {
     std::vector<std::uint64_t> open_{};      // The numbers opened and not yet submitted/abandoned.
 };
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

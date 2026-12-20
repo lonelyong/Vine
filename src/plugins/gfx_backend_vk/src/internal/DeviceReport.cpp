@@ -4,7 +4,7 @@
 
 #include <vine/backend_vk/internal/DeviceCore.hpp>
 #include <vine/backend_vk/internal/FrameDriver.hpp>
-#include <vine/graphics/FrameGate.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/FrameReport.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -31,7 +31,7 @@ std::uint64_t Device::contentPipelines() const noexcept
 {
     // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate). Called from a frame body's thread it answers zero rather
     // than waiting for itself: no pipeline count is a better answer than a hung sink (see reportHostReentry).
-    const vn::graphics::FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
     if (!device_lock) {
         impl->reportHostReentry(u8"contentPipelines()");
         return 0U;
@@ -67,7 +67,7 @@ Device::ContentCacheCounters Device::contentCacheCounters() const noexcept
 {
     // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate). Called from a frame body's thread it answers an empty set
     // of counters rather than waiting for itself (see reportHostReentry).
-    const vn::graphics::FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
     if (!device_lock) {
         impl->reportHostReentry(u8"contentCacheCounters()");
         return ContentCacheCounters{};
@@ -87,7 +87,7 @@ MemoryStats Device::memoryStats() const noexcept
 {
     // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate). Called from a frame body's thread it answers empty stats
     // rather than waiting for itself (see reportHostReentry).
-    const vn::graphics::FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
     if (!device_lock) {
         impl->reportHostReentry(u8"memoryStats()");
         return MemoryStats{};
@@ -119,7 +119,7 @@ Device::RetirementNumbers Device::retirementNumbers() const noexcept
 {
     // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate). Called from a frame body's thread it answers zeros rather
     // than waiting for itself (see reportHostReentry).
-    const vn::graphics::FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
     if (!device_lock) {
         impl->reportHostReentry(u8"retirementNumbers()");
         return RetirementNumbers{};
@@ -134,7 +134,7 @@ Device::PipelineCacheReport Device::pipelineCacheReport() const noexcept
 {
     // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate). Called from a frame body's thread it answers an empty
     // report rather than waiting for itself (see reportHostReentry).
-    const vn::graphics::FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
     if (!device_lock) {
         impl->reportHostReentry(u8"pipelineCacheReport()");
         return PipelineCacheReport{};

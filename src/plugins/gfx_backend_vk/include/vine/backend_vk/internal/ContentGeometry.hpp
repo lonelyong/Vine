@@ -18,7 +18,6 @@
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
 #include <vine/backend_vk/internal/StreamKey.hpp>
-#include <vine/graphics/DrawState.hpp>
 #include <vine/graphics/Geometry.hpp>
 
 VN_BACKEND_VK_NS_BEGIN

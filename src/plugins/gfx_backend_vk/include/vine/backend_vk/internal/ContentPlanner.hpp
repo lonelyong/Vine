@@ -13,6 +13,7 @@
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
+#include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/ImageInput.hpp>
@@ -89,7 +90,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
     [[nodiscard]] bool planCommand(const vn::graphics::DrawItem&                                 command,
                                    const vn::graphics::PassDraw&                                 pass,
                                    const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
-                                   const vn::graphics::RenderPassCompatibility&                  compatibility,
+                                   const RenderPassCompatibility&                  compatibility,
                                    FrameHead::DrawPlan&                                          plan,
                                    ContentRefusal&                                               refusal,
                                    const ContentLock::Lock&                                      held,
@@ -115,7 +116,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
      */
     [[nodiscard]] bool planFullscreen(const vn::graphics::DrawPacket&              draw,
                                       const vn::graphics::PassDraw&                pass,
-                                      const vn::graphics::RenderPassCompatibility& compatibility,
+                                      const RenderPassCompatibility& compatibility,
                                       FrameHead::DrawPlan&                         plan,
                                       ContentRefusal&                              refusal,
                                       const ContentLock::Lock&                     held,

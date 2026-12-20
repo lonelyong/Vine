@@ -29,9 +29,9 @@
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/backend_vk/internal/WindowTarget.hpp>
 #include <vine/graphics/Capabilities.hpp>
-#include <vine/graphics/DeviceClock.hpp>
+#include <vine/backend_vk/internal/DeviceClock.hpp>
 #include <vine/graphics/FrameDescription.hpp>
-#include <vine/graphics/FrameGate.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/FrameReport.hpp>
 #include <vine/graphics/ImageInput.hpp>
 #include <vine/graphics/PrepareReport.hpp>
@@ -39,7 +39,7 @@
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/ReportOnce.hpp>
-#include <vine/graphics/RetirementQueue.hpp>
+#include <vine/backend_vk/internal/RetirementQueue.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -90,7 +90,7 @@ constexpr std::uint64_t kTimestampSampleFrames = 30U;
  */
 struct FrameDriver::FrameTokenCloser {
     DeviceCore&              owner;
-    vn::graphics::FrameToken token;
+    FrameToken token;
     bool                     submitted{ false };
 
     ~FrameTokenCloser()
@@ -786,7 +786,7 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
     // from the thread that is ALREADY driving one is refused - a re-entrant frame would corrupt this driver's command
     // buffer and fence silently. The gate is the DRIVER's, so a second driver is not serialised against this one for
     // free. The lease releases the gate on EVERY return below, which is why it is a lease and not a pair of calls.
-    const vn::graphics::FrameGate::Exclusive frame_lease = frames_.enterExclusive();
+    const FrameGate::Exclusive frame_lease = frames_.enterExclusive();
     if (!frame_lease) {
         reportReentry(u8"vk: a frame was started from the thread that is already driving one (a hook or a sink drove "
                       u8"another engine); this frame was refused - a device drives one frame at a time, so drive the "
@@ -802,8 +802,8 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
     //
     // AND A BODY ENTERED FROM INSIDE ONE IS REFUSED, NOT QUEUED (see FrameGate): a hook driving another engine of this
     // device runs on this thread, which already holds the gate - waiting there would be the thread waiting for itself.
-    std::optional<vn::graphics::FrameGate::Shared>    offscreen_body;
-    std::optional<vn::graphics::FrameGate::Exclusive> window_body;
+    std::optional<FrameGate::Shared>    offscreen_body;
+    std::optional<FrameGate::Exclusive> window_body;
     if (present_to != nullptr) {
         window_body.emplace(owner.body_gate.enterExclusive());
     }
@@ -1349,7 +1349,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // THE SAME GATE AS executeFrame, because a warm-up records and may submit a transfer batch of its own (see
     // ADR-2026-11-14): a warm-up racing a frame would share this driver's command pool. `Refused` carries no reason -
     // the report says which refusal it was (see executeFrame).
-    const vn::graphics::FrameGate::Exclusive frame_lease = frames_.enterExclusive();
+    const FrameGate::Exclusive frame_lease = frames_.enterExclusive();
     if (!frame_lease) {
         reportReentry(u8"vk: a warm-up was started from the thread that is already driving a frame (a hook or a sink drove "
                       u8"another engine); it was refused - a device drives one frame at a time");
@@ -1359,7 +1359,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // THE SAME GATE AS executeFrame, in its SHARED form: a warm-up records transfers only, so it may overlap another
     // driver's frame - but never a frame of this thread (both gates answer an empty lease for that), which is
     // `Refused` here because a warm-up records and may submit, exactly like a frame.
-    const vn::graphics::FrameGate::Shared device_body = owner.body_gate.enterShared();
+    const FrameGate::Shared device_body = owner.body_gate.enterShared();
     if (!device_body) {
         reportReentry(u8"vk: a warm-up was started from a thread that is already inside a frame of this device (a hook or "
                       u8"a sink drove another engine); it was refused - a thread drives one frame at a time");
@@ -1391,7 +1391,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // THE WARM-UP OPENS A FRAME ON THE CLOCK (see ADR-2026-11-14) so a release announced while it runs has a frame
     // body to be told apart from - and if it submits its transfer batch, that submit takes a SUBMISSION number like
     // any other (see DeviceClock). A warm-up that records nothing spends the token without becoming a submission.
-    const vn::graphics::FrameToken warmup_token = owner.beginFrame();
+    const FrameToken warmup_token = owner.beginFrame();
     FrameTokenCloser               warmup_close{ owner, warmup_token };
     // THE WARM-UP'S ADMISSIONS (F4): a warm-up may BUILD a geometry too, and it publishes on its own evidence - the
     // return of its transfer-only submit (see `ResidencyClaims` rule 2 and `FrameBuilds`). The driver's

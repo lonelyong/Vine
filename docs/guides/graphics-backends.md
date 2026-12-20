@@ -100,35 +100,28 @@
 | Win32 窗口 | ✅ | `VkWindowPresentTest`（像素断言）+ `VkProbeTest`（设备自建窗口的呈现/销毁） |
 | 点光（cube）阴影 | — | backlog `S6`（本后端还没有，触发再做） |
 
-## 5. 接缝：插件与 SDK 共享的东西
+## 5. 接缝：插件从 SDK 用的公开契约
 
-| 组 | 单元（`src/viz/graphics/sdk/vine/graphics/`） |
-| --- | --- |
-| 帧闸与时钟 | `FrameGate` / `DeviceClock` / `FrameTimeline` / `RetirementQueue` |
-| 读回与目标 | `Readback` / `TargetPlan` |
-| 键 | `DrawState` |
-| 拒绝形状 | `DiagnosticDraft`（每个后端的拒绝都产它） |
-
-* 接缝的准入规则是**它兑现的公共承诺**，不是读者的个数
-  （[ADR-2026-11-23](../../.ai/decisions/ADR-2026-11-23-retiring-the-reference-backend.md)）：一个机制进 SDK，是因为某条宿主
-  能读到的话只有“它只有一份实现”才成立；当它唯一的理由是“某个后端碰巧在用”时，它留在插件里。参考后端退役后，门禁
-  改测“**在役后端能到达**”（`SEAM_HEADERS`）；每个机制对应的承诺见
-  [`graphics-architecture.md`](../../.ai/design/graphics-architecture.md) §2.9 的表。
+* **SDK 定接口、契约与公开面，后端实现自己的设备状态机**
+  （[ADR-2026-12-20](../../.ai/decisions/ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md)）：
+  SDK 放宿主读到的值、引擎的模型规则和跨边界的契约（`RenderBackend` / `RenderDevice` / `RenderFrameExecutor` /
+  `RenderTarget` / `Readback` / `Capabilities` / `FrameReport` / `RenderDiagnostic` 等，以及读回字节布局与自带 GLSL 的
+  打包规则）；帧闸、提交时钟与时间线、退役队列、目标重建计划、拒绝草稿、pipeline 键这些“算某个后端设备状态”的机制
+  住在该后端的 `internal/`。它们的宿主可见承诺仍在契约文字与报告值里
+  （[`graphics-architecture.md`](../../.ai/design/graphics-architecture.md) §2.9）：一帧一次与重入拒绝、完成水位线、
+  释放排期不等设备、读回先分类、`PrepareReport::pipelines` 的 resize 规则。
+* **在役后端直接 include 的 SDK 头就是它绑定的契约面**：整体记在 `scripts/check_include_hygiene.py` 的
+  `SEAM_SHARED_HEADERS`——一个头第一次被后端 include、或不再被 include，门禁都会变红，要求同一提交说明它是不是契约面。
+  它不是旧 ADR 删掉的“目录文件集”：集合来自依赖事实，清单只记录那个事实。
 * **一个后端“实现了接缝”的判据**：`tests/BackendSeamTest.cpp` 对它是全绿的——这份用例编进每个链接接缝的二进制，
-  第二个开发者据此自测，不必猜。只有某一个后端读的类型住在该插件的 `internal/` 里，不进 SDK。
-* **接缝没有自己的命名空间**：它是一条性质（"在役后端用到它"）加一份被门禁钉住的清单（`scripts/check_include_hygiene.py`
-  的 `SEAM_HEADERS`），而不是 `vn::graphics::backend` 这类别名组——别名会让一个类有两个名字，而在役后端直接 include 的 SDK 头有
-  37 个、机制只有 8 个，别名反而会把清单说小（[ADR-2026-11-18](../../.ai/decisions/ADR-2026-11-18-seam-identity-is-a-property-not-a-namespace.md)）。
-  本节与 [`graphics-architecture.md`](../../.ai/design/graphics-architecture.md) §2.9 也被同一道门禁检查：`SEAM_HEADERS`
-  里的每个机制，两页都必须点名。
-* 门禁钉住的是**边界的方向**，不是接缝的清单：图形模块不得 include 任何渲染 API 或具体后端（`check_vk_exposure.py` V2）、
+  第二个开发者据此自测，不必猜。该文件只留 SDK 自己的契约值（读回字节表与深度解码）；后端机制的单元用例在
+  `tests/test_vk/BackendMechanismTest.cpp`。
+* **接缝没有自己的命名空间**：它是一条性质（“在役后端用到它”）加一份按依赖事实测出的清单（`SEAM_SHARED_HEADERS`），
+  而不是 `vn::graphics::backend` 这类别名组——别名会让一个类有两个名字
+  （[ADR-2026-11-18](../../.ai/decisions/ADR-2026-11-18-seam-identity-is-a-property-not-a-namespace.md)）。
+* 门禁钉住的是**边界的方向**：图形模块不得 include 任何渲染 API 或具体后端（`check_vk_exposure.py` V2）、
   公开头的散文不得点名后端（V5，只允许 `vk.<category>.<cause>` 这样的诊断代码前缀）、插件 `shell/` 零 `Vk*`（V4）、
   帧路径不 include `support/`（E1）、公开头也不得点名插件 `internal/` 的单元（V6，T30 的落位问题）。
-* **接缝的清单由 `scripts/check_include_hygiene.py` 按性质钉住**：`SEAM_HEADERS` 的八个机制头必须从在役后端
-  能到达（`FrameTimeline` 经 `DeviceClock` 到达），而在役后端直接 include 的 SDK 头这一集合
-  整体记在 `SEAM_SHARED_HEADERS` 里——一个头第一次被后端 include、或不再被 include，门禁都会变红，
-  要求在同一提交里说明它是机制还是模型面。它不是旧 ADR 删掉的"目录文件集"：集合来自依赖事实，清单只
-  记录那个事实；"是不是机制"仍由人判断（见 [ADR-2026-11-16-no-backend-half](../../.ai/decisions/ADR-2026-11-16-no-backend-half.md)）。
 * **加一个后端要动哪几处**是一张表，不是形容词：见
   [`graphics-architecture.md`](../../.ai/design/graphics-architecture.md) §2.11。
 

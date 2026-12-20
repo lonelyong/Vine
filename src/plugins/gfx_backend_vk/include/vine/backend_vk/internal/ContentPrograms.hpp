@@ -16,7 +16,7 @@
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentPark.hpp>
-#include <vine/graphics/DrawState.hpp>
+#include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/ProgramVariant.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
@@ -272,7 +272,7 @@ class VN_BACKEND_VK_API ContentPrograms final {
                                                                         const vn::sptr<const vn::graphics::GeometryDescription>& geometry,
                                                                         const vn::graphics::ProgramVariant&                      variant,
                                                                         bool                                                     instanced,
-                                                                        const vn::graphics::RenderPassCompatibility&             compatibility,
+                                                                        const RenderPassCompatibility&             compatibility,
                                                                         vn::graphics::Topology                                   topology,
                                                                         vn::String&                                              why,
                                                                         PipelineFailure&                                         failure,
@@ -294,7 +294,7 @@ class VN_BACKEND_VK_API ContentPrograms final {
     [[nodiscard]] std::shared_ptr<PipelineHandle> ensureFullscreenPipeline(const ProgramEntry&                          fragment,
                                                                            const vn::graphics::ContentRef&              identity,
                                                                            const ProgramEntry&                          vertex,
-                                                                           const vn::graphics::RenderPassCompatibility& compatibility,
+                                                                           const RenderPassCompatibility& compatibility,
                                                                            vn::String&                                  why,
                                                                            PipelineFailure&                             failure,
                                                                            const ContentLock::Lock&                     held);

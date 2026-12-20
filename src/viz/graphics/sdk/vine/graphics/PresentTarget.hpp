@@ -37,8 +37,8 @@ enum class PresentOutcome : std::uint8_t
     Skipped,   // There was nothing to present into (no target, or a device that presents nothing).
     Outdated,  // The surface changed under the swapchain: rebuild it and present the same picture again (no loss).
     Lost,      // There was a surface and the picture did not reach it, for a reason a rebuild cannot fix.
-    Refused,   // The device did not RECORD the frame at all: the calling thread already drives one (see
-               // `FrameGate.hpp`), so nothing was drawn and nothing was presented.
+    Refused,   // The device did not RECORD the frame at all: the calling thread already drives one, so
+               // nothing was drawn and nothing was presented.
     Failed,    // The ENGINE could not finish the frame: its engine half threw, so nothing was drawn and nothing was
                // presented. Re-attaching does not help (that is #Lost) - the diagnostic the engine reported says
                // what threw, and the frame is over.

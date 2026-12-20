@@ -1,8 +1,8 @@
-#include <vine/graphics/DiagnosticDraft.hpp>
+#include <vine/backend_vk/internal/DiagnosticDraft.hpp>
 
 #include <utility>
 
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 DiagnosticDraft::DiagnosticDraft() = default;
 
@@ -94,4 +94,4 @@ vn::graphics::RenderDiagnostic DiagnosticDraft::diagnostic(const vn::graphics::D
     return diagnostic;
 }
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

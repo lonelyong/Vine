@@ -129,3 +129,6 @@
 # 37 - material model split: MaterialValues/Object base removed, MaterialBinding added, material fields move to
 #      MaterialBinding, MaterialDescription::isTransparent removed, typed material releaseContent overloads added.
 37 2f70ea80bf099894e69b0c62521da835e2fec6f0fdef6da3292b14985b37fc10
+# 38 - backend-owned mechanism headers moved out of the SDK into gfx_backend_vk/internal; the contract closure lost
+#      them and attributes LoadOp/StoreOp/AttachmentOps to AttachmentPolicy.hpp. No crossing layout or vtable moved.
+38 81f79519aff4403f1f06a6af49e5d9325ae3e6a203b8a913ae61dff37cf94ae1

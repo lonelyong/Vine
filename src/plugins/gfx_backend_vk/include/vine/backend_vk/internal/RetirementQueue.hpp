@@ -5,8 +5,8 @@
 #include <functional>
 #include <vector>
 
-#include <vine/graphics/DeviceClock.hpp>
-#include <vine/graphics/graphics_global.hpp>
+#include <vine/backend_vk/internal/DeviceClock.hpp>
+#include <vine/backend_vk/backend_vk_global.hpp>
 
 /**
  * @brief Deferred destruction: "release this when the timeline says the GPU is past it".
@@ -34,12 +34,12 @@
  *   handed to the queue rather than when its frame body started. The two are different on a device with several
  *   drivers, which is exactly where the older frame-number dating stalled.
  */
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 /**
  * @brief The park queue (see the file note for what it owns and the two rules that order it).
  */
-class VN_GRAPHICS_API RetirementQueue {
+class VN_BACKEND_VK_API RetirementQueue {
   public:
     /**
      * @brief What the queue runs when a resource's turn comes: the release act, handed the clock it was reached at.
@@ -181,4 +181,4 @@ class VN_GRAPHICS_API RetirementQueue {
     std::size_t        device_waits_{ 0 };
 };
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

@@ -30,7 +30,7 @@ This file defines the current design of graphics rendering: targets, MSAA, image
 ## 2. Design Points
 
 2.1 **Description separated from GPU resources**: `RenderTarget` is only a description; the backend builds the image from the description.
-2.2 **The sample count is a target property**: `setSamples` → the target's `RenderPassCompatibility` → pipeline key → pass and image.
+2.2 **The sample count is a target property**: `setSamples` → the target's render-pass compatibility → pipeline key → pass and image.
 2.3 **Two image-source lifetimes, ONE declaration list**: produced (`ImageRef`) and imported (`Texture`) are not merged; `ImageSource` resolves the shape uniformly, and `PassDesc::inputs` is the one ordered list every reader of a pass walks (2.13).
 2.4 **Colour goes into types**: `Colorf` linear light, `Color` sRGB encoding, one named pair of conversions.
 2.5 **Shading is a thin interface**: GLSL source + typed entry points; `ShaderAbi` is the only contract between C++ and GLSL.
@@ -52,7 +52,7 @@ This file defines the current design of graphics rendering: targets, MSAA, image
   - **The fragment stage still CUTS A SILHOUETTE** (`G1` `G5`; review 18 `Y7`, fixed 2026-11-27): it applies the material's alpha rule (`vine_alpha.glsl`, the module the forward and G-buffer stages call) before writing no colour, so a `Mask` material's cut-out leaves the same holes in the map that it leaves in the picture - the shadow of a leaf is a leaf. A depth texel holds one DISTANCE, so this is the only alpha rule a depth pass can honour: `Blend` and a faded drawable cast nothing (see the next bullet), which is a policy rather than a texel. Cost: one base-map fetch per depth texel for a textured `Mask` caster, and nothing for an `Opaque` one (the mode is read before the fetch).
   - **What casts is the sort's own answer** (`PassDesc::selection = PassSelection::Opaque`, `G1` `G4` `G10`): a depth pass records only the commands `DrawItem::isTransparent()` leaves in the opaque queue, so the queue a drawable lands in, the blend the backend enables for it and whether a depth map records it are three readings of one value. `Mask` is opaque here (its cut-out is a shader threshold, handled by the bullet above), while `Blend` and an `Opaque` material at opacity < 1 are not: one distance cannot describe partial coverage, and a map written for such a drawable would shadow everything its colour only tints. The pass STATES it and the backend applies it per command, so the collected list stays the shared, immutable one every pass of the frame draws (`G10`).
 
-2.8 **Dynamic state is a single list, NEXT TO ITS WRITER**: the dynamic state the pipeline **declares** (`DynamicState`) and the dynamic state the commands **write** (the `vkCmdSet*` calls in `recordRasterState`) must be two faces of the same list, pinned by one test "every item the commands write is declared in the pipeline, and vice versa". Miss one declaration and the driver takes the create-info
+2.8 **Dynamic state is a single list, NEXT TO ITS WRITER**: the dynamic state the pipeline **declares** (this backend's `DynamicState`) and the dynamic state the commands **write** (the `vkCmdSet*` calls in `recordRasterState`) must be two faces of the same list, pinned by one test "every item the commands write is declared in the pipeline, and vice versa". Miss one declaration and the driver takes the create-info
 baked value — the half the commands wrote is silently dropped, and the picture is wrong without an error. This also governs the **switches** in create-info: dynamic state can only change values, not
 enables such as `depthBiasEnable`, so an enable must be fixed together with the list.
 There is **one** list, declared where the pipeline is built (`ContentCaches`'s `buildPipeline`) and issued by one recorder helper (`ContentDraw::recordRasterState`): the floor requires `VK_EXT_extended_dynamic_state3`, so every item a pipeline key used to bake is a command today (`T54`).
@@ -227,14 +227,14 @@ with `VkPipelineRenderingCreateInfo` + `renderPass = VK_NULL_HANDLE` from the at
 2.11 **The pipeline identity is one value, and a backend adds only what its device cannot move** (`G1` / `G6`;
 [`ADR-2026-11-21`](../decisions/ADR-2026-11-21-state-identity-and-vertex-format.md)):
 
-- `vn::graphics::PipelineKey` is the PORTABLE identity a backend keys a compiled pipeline by: draw kind, program
-  identity + revision, the vertex layout, render-pass compatibility, the sampled depth/colour counts, the program
-  variant and the topology class. Its `vertex_layout` is **one slot per declared attribute, in binding order, with
+- `PipelineKey` (this module's `DrawState.hpp`) is the identity a backend keys a compiled pipeline by: draw kind,
+  program identity + revision, the vertex layout, render-pass compatibility, the sampled depth/colour counts, the
+  program variant and the topology class. Its `vertex_layout` is **one slot per declared attribute, in binding order, with
   the slot's component count** - a locations-only key shared one compiled pipeline between a 2-component and a
   4-component custom channel, i.e. between two vertex FORMATS.
 - `DynamicState` is the maximum the ENGINE can move off identity (`graphics-rendering.md` 2.8 lists how it is
-  delivered). `DrawState.hpp` states the rule the two layers follow: a backend must move every item its device CAN
-  off identity and must say which ones it cannot.
+  delivered). `DrawState.hpp` (this module's) states the rule the two layers follow: a backend must move every item
+  its device CAN off identity and must say which ones it cannot.
 - **vk (the host's default)** moves every one of them too: its key is `ContentPipelineKey` and nothing else, and the
   commands live in one recorder helper (`recordRasterState`). It got there on 2026-11-23 (`T54`): the floor rose to
   `VK_EXT_extended_dynamic_state`/`_state3`, which is what makes a separate raster half disappear.

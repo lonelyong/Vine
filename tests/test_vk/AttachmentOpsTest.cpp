@@ -23,7 +23,7 @@
 #include <cstdint>
 
 #include <vine/backend_vk/internal/DynamicRendering.hpp>
-#include <vine/graphics/DrawState.hpp>
+#include <vine/graphics/AttachmentPolicy.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 
 using vn::backend_vk::PassAttachmentOps;

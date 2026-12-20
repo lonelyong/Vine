@@ -11,8 +11,9 @@ VN_GRAPHICS_NS_BEGIN
  * @details
  * - ONE FACT, THREE PLACES. The engine knows exactly two ways to put pixels on a target, and the same value
  *   names it wherever it is read: what a pass IS (`PassDesc::kind`), what one packet of that pass issues
- *   (`DrawPacket::kind`), and which descriptor ABI the pipeline recording it is compiled against
- *   (`PipelineKey::kind`). One enumeration for all three, so a pipeline cannot be compiled for one kind and
+ *   (`DrawPacket::kind`), and which descriptor ABI the pipeline recording it is compiled against (the
+ *   backend's pipeline identity carries the same value). One enumeration for all three, so a pipeline
+ *   cannot be compiled for one kind and
  *   bound for the other.
  * - WHY THE KIND IS IDENTITY. The two are not interchangeable compilations of one program: a scene draw binds
  *   the four ABI blocks at set 0 and its sampled inputs at set 1, while a full-screen draw binds the source's

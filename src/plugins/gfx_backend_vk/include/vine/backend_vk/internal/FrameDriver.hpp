@@ -22,7 +22,7 @@
 #include <vine/backend_vk/internal/FrameScratch.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/graphics/FrameDescription.hpp>
-#include <vine/graphics/FrameGate.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/FrameReport.hpp>
 #include <vine/graphics/PrepareReport.hpp>
 #include <vine/graphics/PresentTarget.hpp>
@@ -578,7 +578,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// This driver ran a frame with no pass it could serve.
     vn::graphics::ReportOnce no_targets_report_{};
     /// The ONE-FRAME-AT-A-TIME gate: one per driver, which is what will make two of them concurrent (see FrameGate).
-    vn::graphics::FrameGate frames_{};
+    FrameGate frames_{};
     /// The episode of "a frame was started from the thread that already drives one".
     vn::graphics::ReportOnce frame_reentry_report_{};
     /// Debug-utils regions this driver opened, cumulative (see Device::recordingNumbers).
@@ -588,7 +588,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// lost its target says so ONCE, and a frame/prepare that completes without a conflict ends the episode.
     std::unordered_set<const vn::graphics::RenderTarget*> claim_conflicts_{};
     /// This driver's clock window: the id its completion evidence is reported under (see DeviceClock).
-    vn::graphics::FrameDriverId clock_window_{ 0 };
+    FrameDriverId clock_window_{ 0 };
     bool                        clock_window_live_{ false };
     /// This driver's texture-upload batch (see `uploadBatch()`): minted by `createScratch()`, 0 when no scratch exists.
     ContentImages::BatchId      upload_batch_{ 0 };

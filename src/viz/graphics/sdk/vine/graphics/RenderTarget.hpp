@@ -215,8 +215,8 @@ class VN_GRAPHICS_API RenderTarget {
      *
      * @details
      * - A property of the TARGET, not of a pass or a pipeline: the images are what carry samples, and every
-     *   pass drawing into this target inherits them (its pipeline is compiled for them - see
-     *   RenderPassCompatibility). One target, one sample count.
+     *   pass drawing into this target inherits them (a pipeline's identity includes the target's shape).
+     *   One target, one sample count.
      * - WHAT IT COVERS, and what it does not:
      *   - Off-screen targets are drawn multi-sampled and RESOLVED when the pass ends, so the colour a later
      *     pass samples, and the pixels a readback answers, are the resolved picture - one colour per pixel,

@@ -117,6 +117,7 @@ One ADR records one decision: background, options, decision, consequences, evide
 replaces one whole, the replaced file is deleted and its successor states what it replaced - git
 keeps the old argument.
 
+- `ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md` — **the SDK defines the contract; the backend owns its device state**: the frame gate, device clock and frame timeline, retirement queue, target plan, refusal draft and the pipeline-key half of `DrawState` move from `sdk/vine/graphics/` into `gfx_backend_vk/internal` with their unit cases (`tests/test_vk/BackendMechanismTest.cpp`), superseding the placement half of `ADR-2026-11-23` D1; `LoadOp` / `StoreOp` / `AttachmentOps` stay in the SDK (`AttachmentPolicy.hpp`), `tests/BackendSeamTest.cpp` keeps the readback contract values, and `SEAM_HEADERS` / `SEAM_DOCS` become the measured `SEAM_SHARED_HEADERS` contract surface. `VN_RENDER_BACKEND_ABI_VERSION` moves 37u → 38u (no crossing layout or vtable moved).
 - `ADR-2026-12-20-a-material-binding-is-a-value.md` — **a material is split into one payload, one published
   value, two content nodes and one binding value**: `MaterialParameters` / `MaterialDescription` / `Material` /
   `MaterialInstance` / `MaterialBinding` replace the polymorphic `MaterialValues` read face and `MaterialItem`

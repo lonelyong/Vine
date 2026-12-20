@@ -556,7 +556,7 @@ void destroyTarget(const VolkDeviceTable& table, const VkDevice device, MemoryAl
     images.borrowed_depth_view    = VK_NULL_HANDLE;
     images.depth_lender.reset();
     images.fresh.store(true, std::memory_order_relaxed);
-    images.desc                   = vn::graphics::TargetDesc{};
+    images.desc                   = TargetDesc{};
 }
 
 VN_BACKEND_VK_NS_END

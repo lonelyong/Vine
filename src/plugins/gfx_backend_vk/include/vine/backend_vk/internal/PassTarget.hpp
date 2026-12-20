@@ -8,7 +8,7 @@
 
 #include <volk.h>
 
-#include <vine/graphics/DrawState.hpp>
+#include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/backend_vk/internal/DynamicRendering.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -97,7 +97,7 @@ class VN_BACKEND_VK_API PassTarget final {
     }
 
     /** @brief Gets the pipeline compatibility (formats, colour count, samples) a pipeline and its instance are stated from. */
-    const vn::graphics::RenderPassCompatibility& compatibility() const noexcept
+    const RenderPassCompatibility& compatibility() const noexcept
     {
         return compatibility_;
     }
@@ -182,7 +182,7 @@ class VN_BACKEND_VK_API PassTarget final {
     std::shared_ptr<TargetObjects>        images_{}; ///< The off-screen attachment set this handle keeps alive.
     WindowTarget*                        window_{ nullptr };
     VkExtent2D                           extent_{};
-    vn::graphics::RenderPassCompatibility compatibility_{};
+    RenderPassCompatibility compatibility_{};
     /// Whether a later claimed pass of this frame writes the same target (see markLaterWriter): a frame fact the claim
     /// walk settles after it has seen every pass, so it is written once per frame and read when the pass begins.
     bool has_later_writer_{ false };

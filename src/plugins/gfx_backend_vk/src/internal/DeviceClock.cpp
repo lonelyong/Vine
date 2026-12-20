@@ -1,8 +1,8 @@
-#include <vine/graphics/DeviceClock.hpp>
+#include <vine/backend_vk/internal/DeviceClock.hpp>
 
 #include <algorithm>
 
-VN_GRAPHICS_NS_BEGIN
+VN_BACKEND_VK_NS_BEGIN
 
 FrameDriverId DeviceClock::addDriver() noexcept
 {
@@ -90,4 +90,4 @@ void DeviceClock::updateWatermark() noexcept
     completed_                = std::max(completed_, floor);
 }
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

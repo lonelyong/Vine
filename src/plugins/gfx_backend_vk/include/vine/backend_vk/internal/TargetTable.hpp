@@ -17,7 +17,7 @@
 #include <vine/graphics/Diagnostics.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/ReportOnce.hpp>
-#include <vine/graphics/DeviceClock.hpp>
+#include <vine/backend_vk/internal/DeviceClock.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -60,8 +60,8 @@ class VN_BACKEND_VK_API TargetTable final {
     /// @brief Identity of a target: the address of the host's `RenderTarget` (the identity a frame names).
     using Target = const void*;
 
-    /// @brief A frame driver's id, as the DEVICE's clock mints it (see `vn::graphics::FrameDriverId`).
-    using FrameDriverId = vn::graphics::FrameDriverId;
+    /// @brief A frame driver's id, as the DEVICE's clock mints it (see `FrameDriverId`).
+    using FrameDriverId = vn::backend_vk::FrameDriverId;
 
     /**
      * @brief What the table builds through; null while no session is up.
@@ -142,7 +142,7 @@ class VN_BACKEND_VK_API TargetTable final {
         bool                                  built{ false };         ///< The attachments exist (see TargetObjects::built).
         bool                                  fresh{ true };          ///< No pass had drawn into that set when this value was taken.
         bool                                  sampled_depth{ false }; ///< The depth was declared readable (TargetDesc::sampled_depth).
-        vn::graphics::RenderPassCompatibility shape{};                ///< The shape they were built for; empty when @ref built is false.
+        RenderPassCompatibility shape{};                ///< The shape they were built for; empty when @ref built is false.
     };
 
     /**

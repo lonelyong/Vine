@@ -6,12 +6,12 @@
 #include <span>
 #include <vector>
 
+#include <vine/backend_vk/backend_vk_global.hpp>
 #include <vine/graphics/ContentId.hpp>
 #include <vine/graphics/DepthPolicy.hpp>
 #include <vine/graphics/DrawKind.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/StateResolution.hpp>
-#include <vine/graphics/graphics_global.hpp>
 #include <vine/math/Matrix4x4.hpp>
 
 /**
@@ -42,47 +42,10 @@
  *   means touching the table (and the test), which is the moment to ask the question again. That is
  *   deliberately more friction than a comment and deliberately less than a code generator.
  */
-VN_GRAPHICS_NS_BEGIN
-
-/** @brief Load operation of one attachment (backend-neutral: a backend binds it to its API's spelling). */
-enum class LoadOp : std::uint8_t
-{
-    Load,     // Keep what the attachment holds.
-    Clear,    // Clear it to the pass' clear value.
-    DontCare, // Contents are undefined and will be fully overwritten.
-};
-
-/** @brief Store operation of one attachment. */
-enum class StoreOp : std::uint8_t
-{
-    Store,    // Keep the result for later readers.
-    DontCare, // Nothing will read it back.
-};
-
-/**
- * @brief What ONE attachment does across a pass: what it loads before the first draw, what it stores afterwards.
- *
- * @details
- * - THE PAIR EVERY API FAMILY STATES PER ATTACHMENT: Vulkan's `VkRenderingAttachmentInfo`, D3D12's render-pass
- *   render-target description and Metal's attachment descriptor each carry a load and a store for ONE attachment -
- *   so the seam states the pair per attachment instead of a group boolean plus an exception list.
- * - A CLEAR VALUE IS NOT PART OF IT: what a `LoadOp::Clear` writes is stated beside the op (`AttachmentPolicy::color` /
- *   `extra_colors`), so this value stays small, copyable and comparable.
- * - `Load` on an attachment that holds nothing is not honoured as a load: the backend substitutes `Clear`, because
- *   there is no picture to keep (the rule the group spelling of `AttachmentPolicy` already follows).
- * - DEPTH AND STENCIL ARE ONE PAIR: Vulkan's dynamic rendering states one load/store for both aspects, and that is the
- *   floor this seam rests on. A family that separates them (D3D12's depth/stencil beginning access) applies this pair
- *   to both until a stencil user exists - separate stencil ops would be an extension point with no consumer (`G8`).
- */
-struct AttachmentOps {
-    /// What the attachment loads before the first draw.
-    LoadOp load{ LoadOp::Clear };
-    /// What the attachment's contents are worth after the pass.
-    StoreOp store{ StoreOp::Store };
-};
+VN_BACKEND_VK_NS_BEGIN
 
 /** @brief Identity of a vertex layout: the attributes a pipeline DECLARES, in binding order, each with its width. */
-struct VN_GRAPHICS_API VertexLayoutSlot {
+struct VN_BACKEND_VK_API VertexLayoutSlot {
     std::uint32_t location{ 0 };   // Shader location the pipeline declares this attribute at.
     std::uint32_t components{ 0 }; // Scalar components per vertex (1..4) - the attribute's FORMAT.
 
@@ -110,7 +73,7 @@ struct VN_GRAPHICS_API VertexLayoutSlot {
  *   declaration. The old name only compiled in non-Qt translation units.
  * - Canonical locations are the ABI's (see Geometry.hpp); a custom channel keeps its own location and width.
  */
-struct VN_GRAPHICS_API VertexLayoutKey {
+struct VN_BACKEND_VK_API VertexLayoutKey {
     std::vector<VertexLayoutSlot> attributes; // One entry per declared attribute, in binding order.
 
     /** @brief Compares the whole key. */
@@ -125,7 +88,7 @@ struct VN_GRAPHICS_API VertexLayoutKey {
  *   is what lets a compiled half be pinned without scanning the geometry rows.
  * - A hash is not an identity: collisions are allowed, and equality still decides.
  */
-struct VN_GRAPHICS_API VertexLayoutKeyHash {
+struct VN_BACKEND_VK_API VertexLayoutKeyHash {
     /** @brief Hashes @p key. */
     std::size_t operator()(const VertexLayoutKey& key) const noexcept;
 };
@@ -140,7 +103,7 @@ struct VN_GRAPHICS_API VertexLayoutKeyHash {
  * - `kUndefined` (0) is the device's UNDEFINED code. In a field that describes one attachment per
  *   entry it means "no such attachment"; in a field a plan may leave unstated it means "not known".
  */
-struct VN_GRAPHICS_API DeviceFormat {
+struct VN_BACKEND_VK_API DeviceFormat {
     /// The device's "undefined" format code - "no such attachment", or "not known" where a plan states it.
     static constexpr std::uint32_t kUndefined{ 0 };
 
@@ -165,7 +128,7 @@ struct VN_GRAPHICS_API DeviceFormat {
  *   not read as "the same as anything stated", the rule the device formats follow too.
  * - This layer never interprets the value; it hashes and compares it as part of the pipeline key.
  */
-struct VN_GRAPHICS_API RenderPassKey {
+struct VN_BACKEND_VK_API RenderPassKey {
     /// "The backend has not stated this class": unknown, and different from every stated class.
     static constexpr std::uint64_t kNotStated{ 0 };
 
@@ -210,7 +173,7 @@ struct VN_GRAPHICS_API RenderPassKey {
  *   another render pass is undefined behaviour, and the measured run drew the right picture anyway.
  *   The validation layer's report is the evidence (and the fix is a key, not a picture).
  */
-struct VN_GRAPHICS_API RenderPassCompatibility {
+struct VN_BACKEND_VK_API RenderPassCompatibility {
     std::vector<vn::graphics::RenderTarget::ColorFormat>   color_formats;        // One per colour attachment.
     std::optional<vn::graphics::RenderTarget::DepthFormat> depth_format;         // Absent for colour-only.
     std::vector<DeviceFormat>                              device_color_formats; // The same attachments, as opaque device codes.
@@ -225,8 +188,8 @@ struct VN_GRAPHICS_API RenderPassCompatibility {
 /**
  * @brief Identity of a compiled content pipeline. Everything in here is "changing it needs a compile".
  */
-struct VN_GRAPHICS_API PipelineKey {
-    DrawKind                kind{ DrawKind::Scene }; // Which of the engine's two draw packets this is.
+struct VN_BACKEND_VK_API PipelineKey {
+    vn::graphics::DrawKind  kind{ vn::graphics::DrawKind::Scene }; // Which of the engine's two draw packets this is.
     /// The program AND the revision its text was at (see `ContentId.hpp`): the pair is the identity a
     /// pipeline is compiled against, and the same pair the content tables answer programs by.
     vn::graphics::ContentRef program{};
@@ -269,13 +232,13 @@ struct VN_GRAPHICS_API PipelineKey {
  *   compare every key in the pool - and it is written over exactly the fields the equality reads, so
  *   the two cannot drift apart silently.
  */
-struct VN_GRAPHICS_API PipelineKeyHash {
+struct VN_BACKEND_VK_API PipelineKeyHash {
     /** @brief Hashes @p key. */
     std::size_t operator()(const PipelineKey& key) const noexcept;
 };
 
 /** @brief Per-draw state delivered with set commands: changing it must never recompile anything. */
-struct VN_GRAPHICS_API DynamicState {
+struct VN_BACKEND_VK_API DynamicState {
     vn::graphics::DepthPolicy depth{ vn::graphics::DepthPolicy::TestAndWrite };      // Depth test/write policy.
     vn::graphics::CompareOp compare{ vn::graphics::CompareOp::Less };            // Distance-semantic compare op; the
                                                                                  // reverse-Z inversion happens at the
@@ -310,7 +273,7 @@ struct VN_GRAPHICS_API DynamicState {
  * @param command The command's resolved state, origins and topology.
  * @return The state to deliver with a set command (never part of an identity - see the file note).
  */
-VN_GRAPHICS_API DynamicState resolveDynamicState(const vn::graphics::ResolvedCommandState& command) noexcept;
+VN_BACKEND_VK_API DynamicState resolveDynamicState(const vn::graphics::ResolvedCommandState& command) noexcept;
 
 /**
  * @brief The per-frame data of one draw: written into a buffer, never part of an identity.
@@ -347,8 +310,8 @@ struct KeyAuditEntry {
  *
  * @return The table, borrowed for the program's lifetime.
  */
-VN_GRAPHICS_API std::span<const KeyAuditEntry> keyAuditTable() noexcept;
+VN_BACKEND_VK_API std::span<const KeyAuditEntry> keyAuditTable() noexcept;
 
 } // namespace detail
 
-VN_GRAPHICS_NS_END
+VN_BACKEND_VK_NS_END

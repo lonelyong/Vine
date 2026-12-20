@@ -14,7 +14,6 @@
 #include "DepthRange.hpp"
 #include "DrawItem.hpp"
 #include "DrawKind.hpp"
-#include "DrawState.hpp"
 #include "ImageInput.hpp"
 #include "Light.hpp"
 #include "LightSet.hpp"
