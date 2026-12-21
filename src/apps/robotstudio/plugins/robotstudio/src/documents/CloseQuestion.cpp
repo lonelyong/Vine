@@ -18,6 +18,8 @@
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/RecentDirectories.hpp>
+#include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
@@ -103,16 +105,32 @@ vn::appfw::CloseAnswer saveNewDocument(vn::appfw::Document& document)
         patterns += QStringLiteral("*.") + productText(extension);
     }
 
-    const std::u8string suggested_text = vn::appfw::suggestedFileName(document.title(), extensions).u8string();
-    const QString       chosen         = QFileDialog::getSaveFileName(
+    // The picker starts where the product's dialogs last were, with the suggested name filled in: the same rule the
+    // framework's own pickers follow (RecentDirectories::startPath()), asked of the same service.
+    vn::appfw::Application* const app        = vn::appfw::Application::current();
+    std::filesystem::path         start_path = vn::appfw::suggestedFileName(document.title(), extensions);
+    if (auto* recents = app != nullptr ? app->recentDirectories() : nullptr; recents != nullptr) {
+        start_path = recents->startPath(start_path);
+    }
+    const QString chosen = QFileDialog::getSaveFileName(
       dialogOwner(), productText(vn::appfw::translate(u8"robotstudio", u8"Save the document as")),
-      QString::fromUtf8(reinterpret_cast<const char*>(suggested_text.data()), static_cast<int>(suggested_text.size())), patterns);
+      productText(vn::String(start_path.u8string())), patterns);
     if (chosen.isEmpty()) {
         // No file named is not a failed write: nothing changed, and nothing has to be said about it.
         return vn::appfw::CloseAnswer::cancel();
     }
 
-    if (document.saveAs(vn::appfw::fileSource(std::filesystem::path(commandText(chosen).as_std_u8str())))) {
+    const std::filesystem::path chosen_path(commandText(chosen).as_std_u8str());
+    if (auto* recents = app != nullptr ? app->recentDirectories() : nullptr; recents != nullptr) {
+        recents->remember(chosen_path);
+    }
+
+    if (document.saveAs(vn::appfw::fileSource(chosen_path))) {
+        // The document now has a source: the recent list records it here, because no manager event announces a source
+        // that appeared under a live document.
+        if (auto* recent = app != nullptr ? app->recentDocuments() : nullptr; recent != nullptr) {
+            recent->remember(document);
+        }
         return vn::appfw::CloseAnswer::allow();
     }
     return refuseSave(document);

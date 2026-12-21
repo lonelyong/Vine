@@ -1,0 +1,366 @@
+# Recent documents and the last directory
+
+> **Status**: current
+> **Last verified**: 2026-12-21
+> **Scope**: the two "recent" services an `Application` owns - `RecentDocuments` (a product's recently opened documents and how each type is reopened) and `RecentDirectories` (the directory a product's file pickers open at) - the shell's Backstage "Recent" page built from the list, and the framework file pickers that resolve their start path through the service.
+> **Sources**: `RecentDocuments.hpp`, `RecentDirectories.hpp`, `FileDialogDirectory.hpp`, `RecentPage.hpp`, `tests/test_appfw/RecentTest.cpp`, `tests/test_gui/RecentPageTest.cpp`.
+> **Backlog**: none
+
+## 1. Overview
+
+### 1.1 Problem and background
+
+A user opens the same mesh, device package or workcell again and again, and every file dialog of every product starts at
+the process's default location. Both are mechanisms rather than product vocabulary: every product that opens files wants
+them, and a product that keeps its own copy answers the same two questions twice - in one shared configuration file,
+because every product of this tree uses `AppConfig::name = "Vine"` (`ProductIdentity.cpp`), so one `dataDirectory()` and
+one `Vine.json` serve them all.
+
+Two framework facts meet here. A document records its source as a value (`DocumentSource`: scheme + address), so a list
+can outlive the documents it names. Opening a file, however, is product vocabulary: `DocumentManager` opens payloads, and
+a path becomes a document only through the product's own command (`open_mesh`, `open_device`, `open_scene`), as
+`ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md` decided. A recent entry therefore has to lead to the
+command that reopens it, or it is a row that can do nothing.
+
+### 1.2 Goals
+
+- One service `RecentDocuments`: the product's recent documents, most recent first, deduplicated by source, bounded,
+  persisted through `ConfigManager` and announced through `changed`.
+- Recording is automatic (`DocumentManager::opened`) and complete (a successful save-as states the same document).
+- Reopening is the command the product registered for the document type, carrying the source address as its argument.
+- One service `RecentDirectories`: the directory the user last picked a file in - the one rule every framework file
+  picker uses, and available to a product's own dialog.
+- The shell (`app_shell`) contributes the Backstage "Recent" page; no product builds one.
+
+### 1.3 Non-goals
+
+- No recent-commands history: the command manager's execution history (`CommandManager::historyAt`) is another subject.
+- No pruning of entries whose file disappeared: an entry that cannot be opened answers through the open command.
+- No list of recent directories and no pinning: one directory - the most recent one (G8).
+- No single-instance or launch behaviour: `meshstudio.md` 2.19 keeps a second launch a second process.
+
+### 1.4 One-paragraph conclusion
+
+**The framework owns the mechanism, the shell owns the page and the product owns the reopen command**: `RecentDocuments`
+stores the sources it observes through `DocumentManager::opened` and the save-as success path, keeps them per product in
+the shared configuration, and turns an entry into a command call through the opener the product registered;
+`RecentDirectories` is the one place every file dialog starts from; and `app_shell` shows the list as ordinary command
+items in a Backstage page that is rebuilt whenever the list changes.
+
+## 2. Design Points
+
+### 2.1 Two services, one subject each (G1, G14)
+
+- What: `RecentDocuments` answers "which documents did this product open recently, and how is each one reopened";
+  `RecentDirectories` answers "where did the user pick a file last".
+- Why: the two facts differ in subject (a document list vs one directory) and in reader (a Backstage page vs a file
+  picker); one type holding both would be two owners in one object.
+- Boundary: both are built by `Application::initialize()` after the configuration file is loaded and before any plugin
+  load, and are reached through `Application::recentDocuments()` / `Application::recentDirectories()`.
+
+### 2.2 The mechanism is the framework's; the reopen command is the product's (G2, G5, G7)
+
+- What: a product states, once per document type, which command reopens it:
+  `RecentDocuments::registerOpener(type_id, command, argument)`; `reopenFor(entry)` answers a `RecentReopen` - the
+  command name plus the `CommandArguments` carrying the entry's source address under the opener's argument name.
+- Why: the framework cannot build a document from a path (`DocumentManager` opens payloads through the type's openers),
+  and the shell cannot name `open_mesh` - that is product vocabulary (`appfw-app-hosts.md` 2.17). Between the two, the
+  service turns an entry into exactly what a command item binds (`RibbonAction::setCommand(name, arguments)`).
+- Boundary: one opener per type (a second registration is refused); the command is not looked up at registration (a
+  type may be registered before its command, and a surface binding an unknown command gets the command manager's answer).
+
+### 2.3 Recording comes from the manager's event (G1, G5)
+
+- What: the service listens to `DocumentManager::opened` and records every document that carries a valid source
+  (`RecentDocuments::remember(Document)` - source, type id, title; a document without a source is ignored).
+- Why: every opener (`open_mesh`, `open_device`, `open_scene` and a future one) enters the open set through the same
+  manager event, so no open command carries a "record me" line and no product can forget it.
+- Boundary: no manager event announces a source changing under a live document, so the save-as success paths state the
+  document again - `app_shell`'s `SaveDocumentAsCommand` and robotstudio's close-time save (`CloseQuestion.cpp`).
+
+### 2.4 The list lives per product in the shared configuration (G14, G6)
+
+- What: `RecentDocuments::configKey(product_id)` answers `files.recent.<product_id>` (`files.recent` for an empty id);
+  `RecentDirectories::configKey(product_id)` answers `files.last_directory.<product_id>` (the same rule). The list is a
+  string array of the configuration: one element per entry, a compact JSON object naming `scheme`, `address`, `type`
+  and `title`.
+- Why: one shared `Vine.json` means an unscoped key would mix meshstudio's meshes with robotstudio's packages; the
+  product-scoped key is the rule `PluginManager::productDisabledConfigKey` already sets. The configuration stores scalars
+  and their arrays only, so a record is one self-describing text per element - a field a later build adds is read by
+  name, not by position.
+- Boundary: a VALUE key only, not a `ConfigItem` registration: the list is state, not a setting to edit in the
+  `ConfigWindow` (the shape `plugins.disabled` has). An element that does not read back as a recorded entry is skipped
+  with a warning; the rest of the list stays the user's history.
+
+### 2.5 The shell builds the page; the entries are ordinary command items (G1, G12)
+
+- What: `app_shell`'s `RecentPage` builds a Backstage page (`vine.backstage.recent`, provider `app_shell.recent`) with
+  one `RibbonAction` per reopenable entry, placed after the page with role `Open` (`BackstagePlacement::after`), so the
+  file surface reads New -> Open -> Recent -> Save.
+- Why: an item bound to a command is the Backstage's one item vocabulary - its enabled state and tooltip follow the
+  command manager, and choosing it closes the Backstage before the command runs (`appfw-backstage.md` 2.10). The shell
+  owns the standard UI and the standard document vocabulary (`appfw-app-hosts.md` 2.17), so the page is the shell's.
+- Boundary: an entry whose type has no opener, or whose command the product's `CommandPolicy` does not show, is not
+  offered - a row that reopens nothing is not an entry; a page left with no row is never added.
+
+### 2.6 The page is rebuilt when the list changes (G1, G7)
+
+- What: `RecentPage` connects to `RecentDocuments::changed`; remembering an entry, clearing the list and registering an
+  opener all fire it, and the page is withdrawn by its provider and rebuilt from the list as it is now.
+- Why: the persisted list is loaded before a product plugin registers its openers (the shell loads before the products),
+  and documents are opened while the application runs - the page's rows are a projection of the list at one moment.
+- Boundary: the withdrawal is `Backstage::removePages(provider)` with the page's own provider, so a rebuild touches no
+  other shell page; the page's items are owned by `RecentPage` (the page never owns an item) and are released with it.
+
+### 2.7 One rule for where a file dialog opens (G1, G4)
+
+- What: `RecentDirectories::startPath(suggested)`: a suggestion that carries a directory stands as it is (a file path
+  in it makes the dialog select that file); a bare name (a save-as suggestion) is joined to the last directory; no
+  suggestion falls back to the last directory; an empty answer is the platform's default. `remember(picked)` stores a
+  picked directory itself, or a picked file's parent directory.
+- The framework's pickers call `fileDialogPathStart` / `rememberFileDialogPick` (`FileDialogDirectory.hpp`):
+  `CommandParameterDialog`'s Browse button and `ConsoleInputPicker` (the console line's picker, which is also what
+  `VisualUserIO`'s file reads use). A product's own dialog asks the same service - robotstudio's close-time save dialog
+  and its geometry file picker.
+- Boundary: `lastDirectory()` answers empty when the recorded directory no longer exists, so a picker falls back to the
+  platform default instead of opening at a place that is gone.
+
+## 3. Features
+
+### 3.1 Feature index
+
+| # | Feature | Behaviour | Status |
+|---|---|---|---|
+| F1 | The list | `RecentDocuments` keeps entries most recent first, one row per source, at most `kMaxEntries`, and fires `changed` only when something changed | landed |
+| F2 | Automatic recording | a document opened with a valid source enters the list; save-as states the document again | landed |
+| F3 | Reopeners | a product registers the command that reopens each document type; `reopenFor` builds the command call | landed |
+| F4 | Persistence | the list and the last directory are stored per product in the shared configuration | landed |
+| F5 | The last directory | `RecentDirectories::startPath` / `remember` / `lastDirectory` | landed |
+| F6 | The Backstage Recent page | `app_shell`'s `RecentPage`: command items from the list, rebuilt on change, absent when empty | landed |
+| F7 | The pickers' start path | the framework's file pickers resolve where they open through the last directory and record the pick | landed |
+
+### 3.1.1 F1 The list
+
+- **Behaviour**: `remember(entry)` moves the entry for the same source to the front (or inserts it), truncates to
+  `kMaxEntries`, persists and fires `changed`; an entry with no valid source is ignored; remembering the newest entry
+  unchanged does nothing; `clear()` empties a non-empty list, persists and fires `changed` once.
+- **Constraints** (C1): the list belongs to the application thread; `entries()` is borrowed and valid until the next
+  change.
+- **Requirements** (R1): one source is one row; the newest entry comes first; the list holds at most `kMaxEntries`.
+- **Acceptance** (T1): `RecentDocumentsTest.RememberingMovesToFrontDeduplicatesAndBounds`,
+  `RecentDocumentsTest.ChangedFiresOnlyWhenTheListChanged`.
+- **Caveat** (N1): deduplication is by `DocumentSource` (scheme and address), not by title - the same file opened again
+  under another title is the same row.
+
+### 3.1.2 F2 Automatic recording
+
+- **Behaviour**: a document that enters the open set with a valid source is recorded (its source, type id and title);
+  a document with no source is not; `remember(Document)` is the same verb for a host's save-as success path.
+- **Constraints** (C2): recording happens on the application thread, from the manager's `opened` event.
+- **Requirements** (R2): an opened document with a source and no opener is still recorded; the list never holds a
+  pointer to a document.
+- **Acceptance** (T2): `RecentDocumentsTest.AnOpenedDocumentWithASourceIsRecorded`,
+  `RecentDocumentsTest.RememberingADocumentRecordsItsSourceTypeAndTitle`.
+- **Caveat** (N2): a source that changes under a live document (save-as) has no manager event; the success path states
+  the document again, or the saved file does not enter the list.
+
+### 3.1.3 F3 Reopeners
+
+- **Behaviour**: `registerOpener(type_id, command, argument)` registers how a type is reopened (one per type, no empty
+  name) and fires `changed`; `openerFor(type_id)` answers the registration; `reopenFor(entry)` answers
+  `RecentReopen{command, CommandArguments{ argument = source.address }}`, or nothing when the type has no opener.
+- **Constraints** (C3): an opener is a command name plus one parameter name; no command is looked up here.
+- **Requirements** (R3): a second registration for the same type is refused; the reopened command receives the address
+  text as its declared argument.
+- **Acceptance** (T3): `RecentDocumentsTest.ReopeningIsTheRegisteredOpener`.
+- **Caveat** (N3): the command's own declaration checks the argument at dispatch; a command whose parameter is not named
+  as the opener states is refused there, not here.
+
+### 3.1.4 F4 Persistence
+
+- **Behaviour**: the list is read at construction from `files.recent.<product_id>` and written on every change as a
+  string array of compact JSON objects; `RecentDirectories` reads and writes `files.last_directory.<product_id>` as one
+  string path.
+- **Constraints** (C4): the configuration file is written by `Application::shutdown()` (the one save every value key
+  shares); `RecentDocuments` reads its list at construction, so the configuration file must be loaded before it.
+- **Requirements** (R4): a product's key holds only its own entries; an element that does not read back is skipped.
+- **Acceptance** (T4): `RecentDocumentsTest.TheListIsPersistedPerProduct`,
+  `RecentDirectoriesTest.TheDirectoryIsProductScopedAndPersisted`.
+- **Caveat** (N4): an entry beyond `kMaxEntries` in a hand-edited file is ignored (the loader stops at the bound).
+
+### 3.1.5 F5 The last directory
+
+- **Behaviour**: `lastDirectory()` answers the stored directory while it exists; `startPath(suggested)` applies the rule
+  of 2.7; `remember(picked)` stores a directory or a file's parent, and writes nothing when the directory is unchanged.
+- **Constraints** (C5): one directory per product; an empty path records nothing.
+- **Requirements** (R5): a suggestion with a parent is not overridden; a bare name lands in the last directory; an
+  empty answer means the platform default.
+- **Acceptance** (T5): `RecentDirectoriesTest.TheStartPathPrefersTheSuggestionThenTheLastDirectory`.
+- **Caveat** (N5): the existence check happens in `lastDirectory()`, so a deleted directory answers empty.
+
+### 3.1.6 F6 The Backstage Recent page
+
+- **Behaviour**: `RecentPage::install(window, policy)` builds the page from the list (`vine.backstage.recent`, provider
+  `app_shell.recent`), one item per reopenable entry (title as text, command and arguments from `reopenFor`), placed
+  after the page with role `Open`; a change to the list withdraws and rebuilds the page; a list with nothing reopenable
+  leaves no page; `uninstall()` (and the destructor) withdraws it.
+- **Constraints** (C6): the shell no longer knows any product command; the policy hides a command's rows.
+- **Requirements** (R6): the newest entry is the first row; the page is not added when it would be empty; a rebuild
+  withdraws only this page (its provider).
+- **Acceptance** (T6): `RecentPageTest.OneItemPerReopenableEntryAndAnEmptyListIsNoPage`.
+- **Caveat** (N6): the page is rebuilt from the list without a second copy; a page removed and re-added stops being the
+  Backstage's selected page (the command that changed the list closed the Backstage first).
+
+### 3.1.7 F7 The pickers' start path
+
+- **Behaviour**: `CommandParameterDialog`'s Browse button and `ConsoleInputPicker` resolve the dialog's start with
+  `fileDialogPathStart(field text)` and record the pick with `rememberFileDialogPick(chosen)`; robotstudio's own
+  dialogs (close-time save, geometry picker) call `RecentDirectories` the same way.
+- **Constraints** (C7): the rule lives in `RecentDirectories::startPath`; the pickers carry no directory state.
+- **Requirements** (R7): a picker built outside an Application falls back to the field's text as it stands.
+- **Acceptance** (T7): `RecentDirectoriesTest.TheStartPathPrefersTheSuggestionThenTheLastDirectory` pins the rule; the
+  pickers call it.
+- **Caveat** (N7): a dialog outside the framework's picker (a raw `QFileDialog` in a product) does not reach the service
+  unless it asks for it.
+
+## 4. Public Interface
+
+### 4.1 RecentDocuments
+
+| Interface | Contract | Note |
+|---|---|---|
+| `RecentDocuments::kMaxEntries` | how many entries the list keeps | 10 |
+| `RecentDocuments::changed` | fired after an entry was remembered, the list was cleared or an opener was registered | `Event<RecentDocuments, EventArgs>` |
+| `RecentDocuments::entries` | the entries, most recent first | borrowed until the next change |
+| `RecentDocuments::empty` | whether the list holds no entry | |
+| `RecentDocuments::remember` | records an entry, or a document the application holds | ignores a missing source |
+| `RecentDocuments::clear` | empties the list | fires `changed` once, only when it was non-empty |
+| `RecentDocuments::registerOpener` | registers how a type is reopened | one per type; fires `changed` |
+| `RecentDocuments::openerFor` | the registration for a type | borrowed; nullptr when none |
+| `RecentDocuments::reopenFor` | the command and arguments that reopen an entry | `std::nullopt` without an opener |
+| `RecentDocuments::configKey` | the configuration key of a product's list | `files.recent.<product_id>` |
+
+### 4.2 RecentDirectories
+
+| Interface | Contract | Note |
+|---|---|---|
+| `RecentDirectories::lastDirectory` | the directory the user last picked a file in | empty when none or gone |
+| `RecentDirectories::startPath` | where a file dialog opens for a caller's suggestion | see 2.7 |
+| `RecentDirectories::remember` | records what the user picked | a file contributes its parent directory |
+| `RecentDirectories::configKey` | the configuration key of a product's directory | `files.last_directory.<product_id>` |
+
+### 4.3 Application and the shell
+
+| Interface | Contract | Note |
+|---|---|---|
+| `Application::recentDocuments` | the application's recent-documents service | built in `initialize()` |
+| `Application::recentDirectories` | the application's last-directory service | built in `initialize()` |
+| `RecentPage::install` | installs the Backstage "Recent" page and follows the list | app_shell |
+| `RecentPage::uninstall` | withdraws the page and stops following the list | app_shell |
+| `fileDialogPathStart` | the path a framework file picker opens at | appfw GUI, private |
+| `rememberFileDialogPick` | records what a framework file picker returned | appfw GUI, private |
+
+## 5. Constraints, Requirements and Invariants
+
+- C1: the recent services are application-thread objects, like the document manager and the configuration they read.
+- C2: an entry holds a value (`DocumentSource`, type id, title), never a pointer to a document.
+- C3: one opener per document type; a reopen is a command call and nothing else.
+- C4: the list and the directory are stored per `product_id`; an unscoped key is used only by a host with an empty id.
+- C5: an entry without a valid source is never recorded; a document without a source is never recorded.
+- R1: the list is bounded by `kMaxEntries`, deduplicated by source and ordered most recent first.
+- R2: a change to the list (remember, clear, opener registered) is announced once through `changed`; an equal state is
+  not announced.
+- R3: a surface never copies the list: the shell reads `entries()` and `reopenFor()` when it builds the page.
+- N1: the stored list is skipped, entry by entry, when it does not read back; nothing throws.
+- N2: a directory the user deleted answers empty from `lastDirectory()`.
+
+## 6. Caveats and Traps
+
+### 6.1 The save-as half has no event
+
+- How it fails: a document saved to a new file never enters the recent list, because `DocumentManager` announces a
+  document entering the open set, not its source changing.
+- How to detect it: save a new document as a file, open the Backstage Recent page: the new file is absent.
+- How to prevent it: every save-as success path calls `RecentDocuments::remember(Document)`; today
+  `SaveDocumentAsCommand` and robotstudio's `CloseQuestion.cpp`.
+
+### 6.2 An opener registered after the page was built
+
+- How it fails: persisted entries exist, the shell builds the page before a product registers its opener, every entry is
+  skipped and the page never appears.
+- How to detect it: a list with entries shows no Recent page.
+- How to prevent it: `registerOpener` fires `changed`, and `RecentPage` rebuilds on it (2.6).
+
+### 6.3 A rebuild moves the selected page
+
+- How it fails: the Recent page is the Backstage's current page while it is withdrawn and re-added; the selection moves
+  to a neighbour.
+- How to detect it: opening a document from the Recent page leaves the Backstage on another page (it is closed first,
+  so the user does not see it).
+- How to prevent it: a command started from the UI closes the Backstage before it runs (`appfw-backstage.md` C16), so
+  the rebuild happens while the overlay is closed.
+
+## 7. Rejected Options
+
+| # | Option | Reason | ADR |
+|---|---|---|---|
+| D1 | Each product keeps its own recent list and last directory | the same fact in N places, in one shared file; the framework's pickers would have to ask each product (G1, G5) | — |
+| D2 | The shell (`app_shell`) owns the list and the directory memory | the configuration and the document manager are the framework's, and a product plugin cannot reach a shell service (G2, G7) | — |
+| D3 | The list records the opening command + arguments instead of the type and an opener | the command that ran is not known to `DocumentManager::opened`, and a save-as has no command to name; a mapping from type to command is needed either way (G1) | — |
+| D4 | Record every document an opener builds (payload without a source) | an entry that cannot be reopened has no use; a source is what the entry is (G8) | — |
+| D5 | Add `DocumentManager::openSource(DocumentSource)` and let the list call it | rejected by `ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md`: the framework cannot build a product payload from a path | `ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md` |
+| D6 | A recent-directories list and a per-dialog-kind split | no consumer; one directory answers where the dialog opens (G8) | — |
+| D7 | Store the list as a `ConfigItem` (visible in the `ConfigWindow`) | the list is state, not a setting a user edits by hand (G1) | — |
+| D8 | A body page widget listing the files | the Backstage's item vocabulary is a command-bound `RibbonAction`; a second list widget repeats it (`appfw-backstage.md` F7, G1) | — |
+
+## 8. Tests and Acceptance
+
+| # | Criterion | Case / command |
+|---|---|---|
+| T1 | remember moves to front, deduplicates by source, bounds the list, fires `changed` only on change | `RecentDocumentsTest.RememberingMovesToFrontDeduplicatesAndBounds`, `RecentDocumentsTest.ChangedFiresOnlyWhenTheListChanged` |
+| T2 | an opened document with a source is recorded; one without a source is not; `remember(Document)` records a saved document | `RecentDocumentsTest.AnOpenedDocumentWithASourceIsRecorded`, `RecentDocumentsTest.RememberingADocumentRecordsItsSourceTypeAndTitle` |
+| T3 | one opener per type; `reopenFor` answers the command and the address as its argument | `RecentDocumentsTest.ReopeningIsTheRegisteredOpener` |
+| T4 | the list and the directory are per product, persisted, and a malformed entry is skipped | `RecentDocumentsTest.TheListIsPersistedPerProduct`, `RecentDirectoriesTest.TheDirectoryIsProductScopedAndPersisted` |
+| T5 | the start path rule and the stored directory's existence check | `RecentDirectoriesTest.TheStartPathPrefersTheSuggestionThenTheLastDirectory` |
+| T6 | the shell's Recent page: one item per reopenable entry, newest first, after the Open page, policy-filtered, absent when empty | `RecentPageTest.OneItemPerReopenableEntryAndAnEmptyListIsNoPage` |
+
+## 9. Status and Evolution
+
+### 9.1 Current status
+
+F1-F7 are landed: `RecentDocuments` and `RecentDirectories` are built by `Application::initialize()`; meshstudio
+registers `open_mesh` for `model`, robotstudio `open_device` for `device` and `open_scene` for `scene`; the shell's
+`RecentPage` sits in `app_shell`; the framework's pickers (`CommandParameterDialog`, `ConsoleInputPicker`) and
+robotstudio's two own dialogs use the last directory.
+
+### 9.2 Known gaps / backlog
+
+- No "clear recent" command or button yet.
+- A recent entry whose file was deleted is not pruned; the open command reports the failure when it is chosen.
+- `PluginManagerDialog`'s plugin install pickers do not consult the last directory (they are not document dialogs).
+
+### 9.3 Compatibility / migration
+
+- `Application` gains `recentDocuments()` / `recentDirectories()`; additive, no layout change of existing SDK types.
+- The configuration keys `files.recent.<product_id>` and `files.last_directory.<product_id>` are new; no migration.
+
+## 10. References
+
+### 10.1 Code
+
+- `src/fw/appfw/sdk/vine/appfw/RecentDocuments.hpp`, `src/fw/appfw/src/RecentDocuments.cpp`
+- `src/fw/appfw/sdk/vine/appfw/RecentDirectories.hpp`, `src/fw/appfw/src/RecentDirectories.cpp`
+- `src/fw/appfw/src/gui/FileDialogDirectory.hpp`, `src/fw/appfw/src/gui/FileDialogDirectory.cpp`
+- `src/plugins/app_shell/src/RecentPage.hpp`, `src/plugins/app_shell/src/RecentPage.cpp`
+- `src/plugins/app_shell/src/commands/SaveDocumentAsCommand.cpp`; `src/apps/robotstudio/plugins/robotstudio/src/documents/CloseQuestion.cpp`
+
+### 10.2 Documents and ADRs
+
+- `appfw-backstage.md` (F8)
+- `appfw-document-model.md` (`DocumentSource`)
+- `appfw-config.md`
+- `ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md`
+
+### 10.3 External material
+
+- Office Backstage "Recent" page: a whole-window file surface with a recent-files column.

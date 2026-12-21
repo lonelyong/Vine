@@ -7,13 +7,13 @@
 #include <QDialog>
 #include <QDir>
 #include <QFileDialog>
-#include <QFileInfo>
 #include <QStringList>
 #include <QStyle>
 #include <QWidget>
 
 #include "ConsoleInputLine.hpp"
 #include "Convert.hpp"
+#include "FileDialogDirectory.hpp"
 #include "GuiText.hpp"
 
 VN_APPFWGUI_NS_BEGIN
@@ -62,14 +62,9 @@ void ConsoleInputPicker::open()
         return;
     }
 
-    // Where to start: the input line already points at something (the suggestion), so use it - a directory directly, a
-    // file through its folder.
-    const QString   typed = input_->text();
-    const QFileInfo typed_info(typed);
-    QString         start = typed_info.isDir() ? typed : typed_info.absolutePath();
-    if (start.isEmpty() || !QFileInfo::exists(start)) {
-        start.clear();
-    }
+    // Where to start: the line's text, resolved through the product's last directory (a directory as it is typed, a
+    // bare name in the place the user last picked) - the one rule every framework picker states.
+    const QString start = fileDialogPathStart(input_->text());
 
     const QString  filter = Convert::toQString(action_.filter);
     QWidget* const parent = input_->window();
@@ -116,6 +111,10 @@ void ConsoleInputPicker::open()
         if (one.isEmpty()) {
             continue;
         }
+
+        // Remember where the user picked before the field takes the path: the next dialog (of any kind) opens there.
+        // Several picks share one directory, so every call after the first states the directory already stored.
+        rememberFileDialogPick(one);
 
         // The dialog hands back '/' separated paths even on Windows (that is how Qt builds them): show them the way the
         // platform writes them, since this text is what the user sees in the console line. std::filesystem reads both.

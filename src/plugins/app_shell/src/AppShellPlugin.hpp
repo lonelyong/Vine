@@ -9,6 +9,7 @@ namespace vn::app_shell
 {
 
 class NavigationPreferenceLink;
+class RecentPage;
 
 /**
  * @brief The product's base application: the standard command catalogue, the standard UI and the startup beats.
@@ -68,6 +69,9 @@ class AppShellPlugin : public vn::appfw::Plugin {
   private:
     /// Keeps the stored navigation preference and the live one in step; the shell owns it for the process.
     std::unique_ptr<NavigationPreferenceLink> navigation_link_;
+
+    /// The Backstage "Recent" page: built from the recent-documents list and rebuilt whenever it changes.
+    std::unique_ptr<RecentPage> recent_page_;
 
     /// Connection from the status bar's background badge to this shell's task list command; dropped on unload.
     vn::Connection tasks_requested_;

@@ -7,6 +7,7 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/PluginLoadContext.hpp>
+#include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/DockPanel.hpp>
@@ -180,6 +181,13 @@ void RobotStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     // exactly what load() installs.
     installRobotStudioDocumentTypes(*documents);
     installRobotStudioOpeners(*documents);
+
+    // THE RECENT LIST REOPENS A DOCUMENT THROUGH THE PRODUCT'S OWN OPEN COMMANDS: the framework cannot build a document
+    // from a path, so the product states which command opens each type and which parameter takes the path.
+    if (auto* recent = app.recentDocuments(); recent != nullptr) {
+        recent->registerOpener(DeviceDocument::kTypeId, u8"open_device", u8"input");
+        recent->registerOpener(WorkcellDocument::kTypeId, u8"open_scene", u8"input");
+    }
 }
 
 void RobotStudioPlugin::installCloseQuestion(vn::appfw::Application& app)

@@ -627,5 +627,9 @@
         <source>Backface culling: drop the back faces of the viewed content (a viewing switch, no rebuild)</source>
         <translation>背面剔除：不画所看内容的背面（视图开关，不重建）</translation>
     </message>
+    <message>
+        <source>Recent</source>
+        <translation>最近</translation>
+    </message>
 </context>
 </TS>

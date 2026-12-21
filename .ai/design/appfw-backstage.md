@@ -23,7 +23,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 
 ### 1.3 Non-goals
 
-- No page content such as recent files (MRU), import / export or accounts (there is no storage and no requirement; see §9.2).
+- No page content of the Backstage's own such as import / export or accounts (there is no storage and no requirement; see §9.2); the recent-files page is `app_shell`'s contribution over `RecentDocuments` (`appfw-recent.md`).
 - No multi-section page layout (a page has one body: a command column or one widget, see F7).
 - No change to the upstream `SARibbonApplicationWidget` code.
 
@@ -112,7 +112,7 @@ SARibbon's `SARibbonApplicationWidget` is only a `QFrame` shell that follows its
 | F5 | Open / close / geometry | `open/close/isOpen`, Esc, follows the main window | landed |
 | F6 | Lifetime | `MainWindow::setBackstage()` takes ownership | landed |
 | F7 | Page body | `setBody(Control*)`; one body only (a command column or one widget) | landed |
-| F8 | Recent files / MRU | the recent-files page | not done, see backlog |
+| F8 | Recent files / MRU | the recent-files page: `app_shell`'s Recent page, built from `RecentDocuments` (`appfw-recent.md`) | landed |
 | F9 | Page visibility | `setPageVisible/isPageVisible`; the navigation row hides, the index does not change | landed |
 | F10 | Item visibility | `setItemVisible/isItemVisible`; the button leaves the layout | landed |
 | F12 | Page placement | `BackstagePlacement` / `addPage(page, placement)` / `findPage(role)`; terminal zone and role order | landed |
@@ -298,11 +298,13 @@ The first real consumer of F7 is the same shell's About page (`setBody(AboutPane
 `robotstudio` adds a `Save` page (role `Save`, between `Open` and `Info`) carrying the shell's `save_document` /
 `save_document_as`: the commands are the shell's, but a document type is the one that says whether it can be written,
 so the page that offers a write belongs to the product that has one (`robotstudio.md` §2.32).
+`app_shell`'s Recent page (F8) is the recent-files page: one item per reopenable entry of `RecentDocuments`, rebuilt when
+the list changes and placed after the `Open` role (`appfw-recent.md`).
 An item is a `RibbonAction`, so the enabled state, the tooltip and the check state follow the command (see `appfw-command-binding.md`) and the page does not write a second copy. Running an item's command closes the Backstage first (§2.10, C16), which is what makes the file pages usable: the form the command opens is no longer left under the overlay. `About` is a navigation page, not an item: its command (also on the ribbon's Help tab) opens that page, and it runs after the close, so it wins.
 
 ### 9.2 Known gaps / backlog
 
-See `../backlog/appfw-ribbon.md`: recent files / MRU (T8), a declarative manifest (T5).
+See `../backlog/appfw-ribbon.md`: a declarative manifest (T5).
 
 ### 9.3 Compatibility / migration
 

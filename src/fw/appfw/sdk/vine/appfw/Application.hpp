@@ -28,6 +28,8 @@ class ConfigRegistry;
 class DocumentManager;
 class EventBus;
 class MainThreadDispatcher;
+class RecentDirectories;
+class RecentDocuments;
 class StartupProgress;
 class UserIO;
 class ApplicationData;
@@ -380,6 +382,30 @@ class VN_APPFW_API Application : public Object {
      * @return The document manager, borrowed; it lives as long as the Application.
      */
     rptr<DocumentManager> documentManager() const;
+
+    /**
+     * @brief Returns the application's recent documents list: the product's sources opened recently, and how to reopen them.
+     *
+     * @details
+     * - The list is the PRODUCT's: the service is built for `AppConfig::product_id` and persisted under that scope
+     *   (see RecentDocuments::configKey()), because every product of this tree shares one configuration file.
+     * - The service is built in initialize(), after the configuration file is loaded and before any plugin loads, so a
+     *   plugin's load() may read the list and register its reopeners right away.
+     *
+     * @return The service, borrowed; it lives as long as the Application.
+     */
+    rptr<RecentDocuments> recentDocuments() const;
+
+    /**
+     * @brief Returns the directory the user last picked a file in, for this product.
+     *
+     * @details
+     * - The framework's file pickers resolve where they open through it and state what the user picked to it (see
+     *   RecentDirectories); a product's own dialog can ask the same service.
+     *
+     * @return The service, borrowed; it lives as long as the Application.
+     */
+    rptr<RecentDirectories> recentDirectories() const;
 
     /**
      * @brief Sets the tag registries record as the owner of what is being registered right now.

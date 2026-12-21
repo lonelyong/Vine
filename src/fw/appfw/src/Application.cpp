@@ -25,6 +25,8 @@
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/PluginManager.hpp>
 #include <vine/appfw/ProgressHost.hpp>
+#include <vine/appfw/RecentDirectories.hpp>
+#include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/ServiceManager.hpp>
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
@@ -298,6 +300,12 @@ void Application::initialize(const AppConfig& config)
             dptr()->qt_catalog.isInstalled() ? "loaded" : "absent",
             dptr()->framework_catalog.isInstalled() ? "loaded" : "absent");
     static_cast<void>(dptr()->config_registry->addItem(StandardCategory::General, StandardGroup::Language, languageConfigItem()));
+
+    // The recent lists read the configuration loaded above (the persisted list and the last directory), so they are
+    // built after it - and before any plugin loads: the shell's Backstage page reads the list, and a product registers
+    // its reopeners from its own load().
+    dptr()->recent_documents   = std::make_unique<RecentDocuments>(dptr()->config_manager.get(), dptr()->document_manager.get(), config.product_id);
+    dptr()->recent_directories = std::make_unique<RecentDirectories>(dptr()->config_manager.get(), config.product_id);
 }
 
 void Application::setupUserIO()
@@ -860,6 +868,16 @@ std::vector<String> Application::pendingRestartKeys() const
 rptr<DocumentManager> Application::documentManager() const
 {
     return dptr()->document_manager.get();
+}
+
+rptr<RecentDocuments> Application::recentDocuments() const
+{
+    return dptr()->recent_documents.get();
+}
+
+rptr<RecentDirectories> Application::recentDirectories() const
+{
+    return dptr()->recent_directories.get();
 }
 
 void Application::setRegistrationOwner(String owner)

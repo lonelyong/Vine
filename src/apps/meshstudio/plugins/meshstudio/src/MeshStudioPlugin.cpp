@@ -8,6 +8,7 @@
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/PluginLoadContext.hpp>
+#include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/DockPanel.hpp>
@@ -179,6 +180,12 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
       // The payload carries whatever source its producer read from, so this opener declares none: an empty scheme
       // means "no location" (`MeshPayload`), a `file` scheme is copied from the payload's own DocumentSource.
     });
+
+    // THE RECENT LIST REOPENS A MODEL THROUGH THE PRODUCT'S OWN OPEN DOOR: the framework cannot build a document from
+    // a path (ADR-2026-12-10), so the product states which command opens its type and which parameter takes the path.
+    if (auto* recent = app.recentDocuments(); recent != nullptr) {
+        recent->registerOpener(ModelDocument::kTypeId, u8"open_mesh", u8"input");
+    }
 }
 
 void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)

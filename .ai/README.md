@@ -64,6 +64,7 @@ related documents**.
 - `appfw-ribbon.md` — Ribbon identity/roles/placement: id, role, placement, the drop zone and order resolution, plus the `RibbonComboBox` value-picker control.
 - `appfw-command-binding.md` — a command entry's display state: enabled / target requirements / tooltip description / checked provider.
 - `appfw-backstage.md` — the application-button event, menu versus Backstage, the top-level overlay window and page navigation.
+- `appfw-recent.md` — recent documents and the last directory: the two Application services (`RecentDocuments`, `RecentDirectories`), the product-registered reopen command, the shell's Backstage "Recent" page, and the one start-path rule every file dialog uses.
 - `appfw-status-bar.md` — the status bar as a framework surface: two item zones (left message area, right indicators), the borrow/return ownership contract, the progress cluster as an ordinary left-side item, and the cluster's control-first layout (bar, cancel, badge, elided message) with flat palette styling.
 - `appfw-dock-panels.md` — dock panels as places: a pane is created at its side and joins that side's tab group, closing one hides it (identity, content and side survive), `expand()` puts it back into the group, `isOnScreen()` / `dockArea()` / `onScreenChanged` state and announce the pane's visibility, and `DockPanelToggles` is the way back.
 - `appfw-app-info.md` — app identity and app info: `AppInfo` / `AppConfig::info`, `Application::appInfo()`, the about panel and dialogs.

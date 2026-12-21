@@ -23,6 +23,8 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/RecentDirectories.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/ColorMaterial.hpp>
@@ -719,11 +721,23 @@ void LinkInfoGeometryPage::pickFile()
     filters << productText(vn::appfw::translate(u8"robotstudio", u8"Geometry files")) + QStringLiteral(" (") +
                  patterns.join(QStringLiteral(" ")) + QStringLiteral(")");
 
+    // The picker starts at the field's path when it names one, else where the product's dialogs last were: the same
+    // rule the framework's own pickers follow (RecentDirectories::startPath()), asked of the same service.
+    vn::appfw::Application* const app        = vn::appfw::Application::current();
+    const std::filesystem::path   typed_path(commandText(widgets_.file_edit->text()).as_std_u8str());
+    std::filesystem::path         start_path = typed_path;
+    if (auto* recents = app != nullptr ? app->recentDirectories() : nullptr; recents != nullptr) {
+        start_path = recents->startPath(typed_path);
+    }
+
     const QString chosen = QFileDialog::getOpenFileName(
       widgets_.file_edit, productText(vn::appfw::translate(u8"robotstudio", u8"Select a geometry file")),
-      widgets_.file_edit->text(), filters.join(QStringLiteral(";;")));
+      productText(vn::String(start_path.u8string())), filters.join(QStringLiteral(";;")));
     if (chosen.isEmpty()) {
         return;
+    }
+    if (auto* recents = app != nullptr ? app->recentDirectories() : nullptr; recents != nullptr) {
+        recents->remember(std::filesystem::path(commandText(chosen).as_std_u8str()));
     }
     widgets_.file_edit->setText(chosen);
     if (on_edited) {

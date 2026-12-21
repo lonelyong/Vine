@@ -109,6 +109,9 @@ target_sources(${TEST_NAME}
             # The shell's catalogue builder: the product command policy and the empty-group/tab rule are pinned
             # by the cases, so the same function the plugin's load() calls is what they exercise.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/AppShellUi.cpp
+            # The Backstage "Recent" page: built from the recent-documents list and rebuilt when it changes, so the
+            # cases drive the same class the plugin's load() installs.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/RecentPage.cpp
             # The navigation preference's vocabulary (`turntable` / `trackball` / `first_person`) is what the
             # View page's combo and the configuration item both name, so the cases need it here as well.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/NavigationPreference.cpp)

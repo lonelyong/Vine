@@ -1023,3 +1023,30 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   (`bad_optional_access`), `GuiTest.ConfigItem_RangeAndStep`,
   `TranslationTest.TheLanguageItemDescribesAChoiceWithTheSystemDefault`,
   `ConfigManager_UsesRegisteredItemDefaultsWithoutStoringThem`.
+
+## Recent documents and the last directory (`RecentDocuments`, `RecentDirectories`)
+
+- **`RecentDocuments`** (`RecentDocuments.hpp`): the product's recent documents - `entries()` most recent first,
+  `remember(RecentDocument)` / `remember(Document)` (the same source moves to the front, capped at `kMaxEntries` = 10,
+  persisted, fires `changed`), `clear()`, `registerOpener(type_id, command, argument)` (one per type, fires `changed`),
+  `openerFor`, `reopenFor(entry)` -> `RecentReopen{command, arguments}` with the source address as the declared
+  argument. Key `files.recent.<product_id>` (`configKey`): a String array of compact JSON objects.
+- **Recording is automatic**: the service connects `DocumentManager::opened` and calls `remember(Document)` (source +
+  type id + title; a document without a source is ignored). Save-as has no manager event: `SaveDocumentAsCommand` and
+  robotstudio's `CloseQuestion.cpp` call `remember(document)` on success.
+- **Products register reopeners** in their load: meshstudio `model -> open_mesh/input`; robotstudio
+  `device -> open_device/input`, `scene -> open_scene/input`.
+- **`RecentDirectories`** (`RecentDirectories.hpp`): `lastDirectory()` (empty when the stored directory is gone),
+  `startPath(suggested)` (a suggestion with a parent stands; a bare name joins the last directory; empty -> platform
+  default), `remember(picked)` (a directory is stored, a file contributes its parent). Key
+  `files.last_directory.<product_id>`.
+- **The pickers** (`CommandParameterDialog` Browse, `ConsoleInputPicker`) call `fileDialogPathStart` /
+  `rememberFileDialogPick` (`FileDialogDirectory.hpp`); robotstudio's close-time save dialog and geometry picker call the
+  service directly.
+- **The shell's `RecentPage`** (app_shell): page `vine.backstage.recent`, provider `app_shell.recent`, placed after role
+  `Open`, rebuilt on `changed`, absent when nothing is reopenable (no opener for the type, or the command hidden by
+  `CommandPolicy`).
+- Traps: the page is built before product plugins register openers (which is why `registerOpener` fires `changed`); the
+  configuration is shared across products (`Vine.json`), so every key is product-scoped.
+- Witnesses: `RecentDocumentsTest.*`, `RecentDirectoriesTest.*` (test_appfw),
+  `RecentPageTest.OneItemPerReopenableEntryAndAnEmptyListIsNoPage` (test_gui).

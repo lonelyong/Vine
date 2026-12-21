@@ -22,6 +22,7 @@
 #include <QVBoxLayout>
 
 #include "Convert.hpp"
+#include "FileDialogDirectory.hpp"
 #include "GuiText.hpp"
 #include "TextConstraint.hpp"
 #include "WindowData.hpp"
@@ -261,18 +262,20 @@ void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& 
                      edit,
                      [edit, kind = parameter.kind, save = !parameter.require_existing, label = rowLabel(parameter), browse] {
                          const QString filter = browse->property("vn_filter").toString();
+                         const QString start  = fileDialogPathStart(edit->text());
                          QString       chosen;
                          switch (kind) {
                          case CommandParameterKind::Directory:
-                             chosen = QFileDialog::getExistingDirectory(edit, label, edit->text());
+                             chosen = QFileDialog::getExistingDirectory(edit, label, start);
                              break;
                          case CommandParameterKind::File:
-                             chosen = save ? QFileDialog::getSaveFileName(edit, label, edit->text(), filter)
-                                           : QFileDialog::getOpenFileName(edit, label, edit->text(), filter);
+                             chosen = save ? QFileDialog::getSaveFileName(edit, label, start, filter)
+                                           : QFileDialog::getOpenFileName(edit, label, start, filter);
                              break;
                          default: break;
                          }
                          if (!chosen.isEmpty()) {
+                             rememberFileDialogPick(chosen);
                              edit->setText(chosen);
                          }
                      });

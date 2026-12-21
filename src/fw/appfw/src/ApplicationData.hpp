@@ -17,6 +17,8 @@
 #include <vine/appfw/EventBus.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/PluginManager.hpp>
+#include <vine/appfw/RecentDirectories.hpp>
+#include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/ServiceManager.hpp>
 #include <vine/appfw/UserIO.hpp>
 
@@ -68,6 +70,11 @@ struct ApplicationData {
     std::unique_ptr<ConfigRegistry>       config_registry;
     std::unique_ptr<ConfigManager>        config_manager;
     std::unique_ptr<DocumentManager>      document_manager;
+    /// Built in initialize() after the configuration file is loaded, because both read their persisted state there
+    /// (see Application::recentDocuments() / recentDirectories()); declared after the two managers they borrow, so
+    /// they are destroyed before them.
+    std::unique_ptr<RecentDocuments>      recent_documents;
+    std::unique_ptr<RecentDirectories>    recent_directories;
     std::unique_ptr<CommandManager>       command_manager;
     std::unique_ptr<ServiceManager>       service_manager;
     std::unique_ptr<PluginManager>        plugin_manager;
