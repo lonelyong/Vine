@@ -2,9 +2,9 @@
 
 #include <atomic>
 #include <cstddef>
-#include <deque>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include <vine/appfw/ConsoleProgressReporter.hpp>
 #include <vine/appfw/UserIO.hpp>
@@ -136,7 +136,7 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
      * @brief State shared with the background reader thread. Both sides hold it through a shared_ptr, so the thread may still be blocked in std::getline after
      *   the ConsoleUserIO is gone without touching it.
      */
-    struct StdinReader;
+    class StdinReader;
 
     /**
      * @brief Releases the interaction slot however the awaiting read ends, including a coroutine frame that is destroyed before it ever resumed.
@@ -169,22 +169,14 @@ class VN_APPFW_API ConsoleUserIO : public UserIO {
      */
     vn::async::Task<std::optional<String>> readLineAsync(const String& prompt);
     /**
-     * @brief Reads one line and checks it as a single path; a refusal is printed and ends the read (no re-prompt: a script has nothing to retype).
+     * @brief Asks for one line with the requirement summary woven into the prompt.
      *
-     * @param prompt   Text printed before the read.
-     * @param options  What a path must look like (extensions, existing/absent, and so on).
-     * @param directory true for a directory, false for a file.
-     * @return The accepted path, or std::nullopt when the read was refused or cancelled.
+     * @param prompt     Prompt text as the caller wrote it.
+     * @param extensions Accepted extensions for the requirement summary; empty leaves the prompt as it is.
+     * @param multiple   Whether several paths may be given in one answer.
+     * @return The line typed, or std::nullopt when the read was cancelled or the stream ended.
      */
-    vn::async::Task<std::optional<std::filesystem::path>> readPathAsync(const String& prompt, const FileReadOptions& options, bool directory);
-    /**
-     * @brief Reads one line and checks it as one or more ';'-separated paths, with the same report-and-stop behaviour.
-     *
-     * @param prompt  Text printed before the read.
-     * @param options What every path must look like (extensions, existing/absent, and so on).
-     * @return The accepted paths, or std::nullopt when the read was refused or cancelled.
-     */
-    vn::async::Task<std::optional<PathList>> readPathsAsync(const String& prompt, const FileReadOptions& options);
+    vn::async::Task<std::optional<String>> promptLine(const String& prompt, const std::vector<String>& extensions, bool multiple);
     /**
      * @brief Writes one line of output.
      *

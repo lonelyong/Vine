@@ -726,7 +726,7 @@ The width-aware layout (`2.25`) adds the private header pair `src/fw/appfw/src/T
 - `src/apps/robotstudio/plugins/robotstudio/src/forms/ProductInputForm.hpp`, `src/apps/robotstudio/plugins/robotstudio/src/forms/ProductInputForm.cpp` (the worked product form: the generated dialog plus the open document's names), `src/fw/appfw/sdk/vine/appfw/CommandAvailability.hpp`, `src/fw/appfw/src/CommandAvailability.cpp`, `src/fw/appfw/src/CommandGrammar.hpp`, `src/fw/appfw/src/CommandGrammar.cpp`, `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `src/fw/appfw/src/CommandManager.cpp`
 - `src/fw/appfw/src/cli/CliApplication.cpp` (exit-code mapping), `src/fw/appfw/src/cli/CliListingText.cpp` (the listing's usage row), `src/fw/appfw/src/gui/VisualUserIO.cpp` (console dispatch)
 - `src/fw/appfw/src/CommandResultText.hpp`, `src/fw/appfw/src/CommandResultText.cpp` (the ONE human renderer both hosts call)
-- `src/fw/appfw/sdk/vine/appfw/gui/ConsolePanel.hpp`, `src/fw/appfw/src/gui/CommandCompleter.hpp` (the popup and its declaration-driven word completion)
+- `src/fw/appfw/sdk/vine/appfw/gui/ConsolePanel.hpp`, `src/fw/appfw/src/gui/CommandCompleter.hpp`, `src/fw/appfw/src/gui/CommandCompleter.cpp` (the popup and its declaration-driven word completion)
 - `src/apps/vntest/plugins/test_plugin/src/commands/TestCreateBoxCommand.cpp` (the first consumer of a declaration)
 - `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_cli/CliApplicationTest.cpp`
 

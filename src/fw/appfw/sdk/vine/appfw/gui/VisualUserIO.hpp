@@ -29,6 +29,13 @@ class CommandInputFormRegistry;
  * do.
  */
 class VN_APPFW_API VisualUserIO : public UserIO {
+    VN_OBJECT_META_DECL;
+    VN_DISABLE_COPY_MOVE(VisualUserIO);
+
+  public:
+    VisualUserIO();
+    ~VisualUserIO() override;
+
   public:
     /**
      * @brief Reports whether this host can ask the user for input.
@@ -56,14 +63,6 @@ class VN_APPFW_API VisualUserIO : public UserIO {
      */
     void setNonInteractive(bool non_interactive);
 
-    VN_OBJECT_META_DECL;
-    VN_DISABLE_COPY_MOVE(VisualUserIO);
-
-  public:
-    VisualUserIO();
-    ~VisualUserIO() override;
-
-  public:
     /**
      * @brief Binds the panel the output and the prompts go to.
      *
@@ -111,6 +110,7 @@ class VN_APPFW_API VisualUserIO : public UserIO {
     virtual vn::async::Task<std::optional<std::filesystem::path>> askFileAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
     virtual vn::async::Task<std::optional<PathList>>              askFilesAsync(const String& prompt = {}, const FileReadOptions& options = {}) override;
     virtual vn::async::Task<std::optional<std::filesystem::path>> askDirectoryAsync(const String& prompt = {}, const DirectoryReadOptions& options = {}) override;
+    virtual vn::async::Task<std::optional<PathList>>              askDirectoriesAsync(const String& prompt = {}, const DirectoryReadOptions& options = {}) override;
 
     /**
      * @brief Collects a command's parameters in a single modeless dialog.
@@ -142,7 +142,6 @@ class VN_APPFW_API VisualUserIO : public UserIO {
      * @return The arguments to append, or `std::nullopt` when the user cancelled or the slot was busy.
      */
     virtual vn::async::Task<std::optional<vn::appfw::CommandArguments>> readInputAsync(const vn::appfw::CommandInputRequest& request) override;
-    virtual vn::async::Task<std::optional<PathList>>              askDirectoriesAsync(const String& prompt = {}, const DirectoryReadOptions& options = {}) override;
 
   private:
     struct Impl;

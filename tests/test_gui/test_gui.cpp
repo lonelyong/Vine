@@ -6551,6 +6551,19 @@ TEST_F(ConsoleUserIOReadTest, DirReadRejectsAFileAndAcceptsADirectory)
     EXPECT_FALSE(not_a_file.has_value());
     EXPECT_NE(captured_.str().find("不是文件"), std::string::npos);
 
+    // 多目录：';' 分隔的每一段都按目录校验，文件被拒为"不是目录"而不是当作文件接受。
+    scriptedStdin().feed(narrow(dir) + ";" + narrow(dir) + "\n");
+    const auto many_dirs = io->askDirectoriesAsync(u8"多个目录> ").result();
+    ASSERT_TRUE(many_dirs.has_value());
+    ASSERT_EQ(many_dirs->size(), 2u);
+    EXPECT_EQ((*many_dirs)[0], dir);
+
+    const std::size_t before = captured_.str().size();
+    scriptedStdin().feed(narrow(file) + "\n");
+    const auto list_with_file = io->askDirectoriesAsync().result();
+    EXPECT_FALSE(list_with_file.has_value());
+    EXPECT_NE(captured_.str().substr(before).find("不是目录"), std::string::npos);
+
     std::error_code error;
     std::filesystem::remove_all(dir, error);
 }
@@ -12108,8 +12121,7 @@ namespace
 /**
  * @brief 只为把基类受保护的校验摊在桌面上（测试不开生产口：子类里转一手就够了）。
  *
- * 用转发函数而不是 `using`：`using` 会把三个重载一起拉进来，而其中一个（带 directory 参数的那个）是私有的，
- * 于是"并非所有重载都可访问"。转发只挑得出的那一份。
+ * 每份受保护的检查配一个同名转发：调用方看得见它选的是哪一条重载。
  */
 struct PathCheckProbe : vn::appfw::UserIO {
     static PathCheckResult check(const vn::String& text, const vn::appfw::UserIO::FileReadOptions& options)
@@ -12123,6 +12135,11 @@ struct PathCheckProbe : vn::appfw::UserIO {
     }
 
     static PathLineCheckResult checkLine(const vn::String& text, const vn::appfw::UserIO::FileReadOptions& options)
+    {
+        return checkPathLine(text, options);
+    }
+
+    static PathLineCheckResult checkLine(const vn::String& text, const vn::appfw::UserIO::DirectoryReadOptions& options)
     {
         return checkPathLine(text, options);
     }
@@ -12203,6 +12220,12 @@ TEST(UserIOTest, PathCheckTable)
     EXPECT_TRUE(PathCheckProbe::check(pathText(dir), vn::appfw::UserIO::DirectoryReadOptions{}).path.has_value());
     EXPECT_NE(PathCheckProbe::check(pathText(stl), vn::appfw::UserIO::DirectoryReadOptions{}).message.find(u8"不是目录"), vn::String::npos);
     EXPECT_NE(PathCheckProbe::check(pathText(dir / "nope"), vn::appfw::UserIO::DirectoryReadOptions{}).message.find(u8"目录不存在"), vn::String::npos);
+
+    // 多个目录也逐条按目录规则校验：目录通过，文件被拒为"不是目录"（不按文件规则反着来）。
+    const auto dir_line = PathCheckProbe::checkLine(pathText(dir) + u8";" + pathText(dir), vn::appfw::UserIO::DirectoryReadOptions{});
+    ASSERT_TRUE(dir_line.paths.has_value());
+    ASSERT_EQ(dir_line.paths->size(), 2u);
+    EXPECT_NE(PathCheckProbe::checkLine(pathText(stl), vn::appfw::UserIO::DirectoryReadOptions{}).message.find(u8"不是目录"), vn::String::npos);
 
     // 多个：';' 切分、空段忽略、保序；一段坏则整条失败并指向那一段。
     const auto line = PathCheckProbe::checkLine(pathText(stl) + u8";;" + pathText(upper) + u8";", stl_only);
@@ -13250,6 +13273,55 @@ TEST(UserIOTest, RebindingTheConsoleReleasesAReadThatWasWaiting)
     EXPECT_FALSE(answer.has_value()) << "解绑必须让读以 nullopt 收尾，而不是挂到关机";
 }
 
+// 取消先于挂起的"显示提示"投递到达时，迟到的投递不能把面板重新放回答题模式：旧实现会在取消后把提示画上屏，
+// 之后输入的命令既不进历史也不参与补全。
+TEST(UserIOTest, AQueuedPromptFromACancelledReadDoesNotReachThePanel)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* io = vn::obj_cast<guifw::VisualUserIO>(app->userIO());
+    ASSERT_NE(io, nullptr);
+
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    auto* input  = panel.impl<QWidget>()->findChild<QLineEdit*>();
+    ASSERT_NE(output, nullptr);
+    ASSERT_NE(input, nullptr);
+
+    // 工作线程发起读：占住交互槽，"显示提示"的调用被投递到应用线程排队；应用线程还没交付它时取消。
+    std::optional<vn::String> answer;
+    std::thread               runner([&] { answer = io->askStringAsync(u8"迟到> ").result(); });
+
+    bool       claimed  = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!claimed && std::chrono::steady_clock::now() < deadline) {
+        claimed = io->hasPendingInput();
+        if (!claimed) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+    EXPECT_TRUE(claimed) << "读没有占住交互槽";
+
+    io->cancelPendingInput();
+    runner.join();
+    ASSERT_FALSE(answer.has_value()) << "取消必须让读以 nullopt 收尾";
+
+    // 交付排队的"显示提示"：它属于已经结束的读，不能再碰面板。
+    static_cast<void>(app->mainThreadDispatcher()->deliverPostedCalls());
+    EXPECT_FALSE(output->toPlainText().contains(QStringLiteral("迟到> "))) << "已取消读的提示不能上屏";
+    EXPECT_FALSE(io->hasPendingInput()) << "取消后交互槽必须空出来";
+
+    // 面板仍是命令行：补全照常弹出（答题模式下它被关掉）。
+    guifw::ConsoleCommandEntry alpha;
+    alpha.name = vn::String(u8"alpha");
+    panel.setCommandEntries({ alpha });
+    input->setText(QStringLiteral("al"));
+    EXPECT_NE(consoleSuggestPopup(), nullptr) << "迟到的提示不能把输入行留在答题模式";
+
+    bindConsole(app, nullptr);
+}
+
 // 历史有界：一个跑了很多命令的会话不能无限长（旧行为每执行一行长一条）。
 TEST(CommandHistoryTest, DropsTheOldestEntryAtTheBound)
 {
@@ -14031,6 +14103,65 @@ class FormProbeCommand : public vn::appfw::Command {
 };
 
 VN_OBJECT_META_IMPL(FormProbeCommand, vn::appfw::Command)
+
+/**
+ * @brief 表单用例的探针命令：要一个参数才能跑，并且在结果里声明并给出一个输出。
+ *
+ * 控制台的派发在表单上挂起过：结果上屏时仍要按**启动时**的声明渲染，所以输出的那一行必须出现在面板上。
+ */
+class FormOutputsProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"form_outputs_probe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"form outputs probe";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandParameterSet> parameterSets() const override
+    {
+        vn::appfw::CommandParameter label;
+        label.name     = u8"label";
+        label.kind     = vn::appfw::CommandParameterKind::String;
+        label.required = true; // 控制台的一行文本里没有它，所以必须弹出表单来收集
+
+        vn::appfw::CommandParameterSet set;
+        set.is_default  = true;
+        set.parameters  = { label };
+        return { set };
+    }
+
+    std::vector<vn::appfw::CommandOutput> outputs() const override
+    {
+        return { vn::appfw::CommandOutput{ .name  = u8"echo",
+                                           .shape = vn::appfw::CommandShape::leaf(vn::appfw::CommandParameterKind::String) } };
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        const auto label = context->arguments().value<vn::String>(u8"label");
+        vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
+        result.setOutput(u8"echo", vn::appfw::CommandValue(label.value_or(vn::String{})));
+        co_return result;
+    }
+};
+
+VN_OBJECT_META_IMPL(FormOutputsProbeCommand, vn::appfw::Command)
 
 /**
  * @brief 按下表单的默认按钮（OK），也就是“用户点了确定”。
@@ -14823,6 +14954,55 @@ TEST_F(GuiTest, AConsoleCommandIsRefusedWhileTheParameterFormIsOpen)
     bindConsole(app, nullptr);
     cm->unregisterCommand(name);
     cm->clearHistory();
+}
+
+// 控制台里敲的命令在参数表单上挂起过，结果仍按启动时的声明渲染：声明住在协程帧里（参数），
+// 而不是被立即调用后销毁的 lambda 闭包里——那一份在恢复时会读已销毁的闭包（输出丢失，或卡死）。
+TEST_F(GuiTest, AConsoleCommandThatSuspendedOnItsFormStillReportsItsOutputs)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const vn::String name(u8"form_outputs_probe");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<FormOutputsProbeCommand>(name));
+
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    if (output == nullptr) {
+        bindConsole(app, nullptr);
+        ADD_FAILURE() << "控制台面板没有输出区";
+        return;
+    }
+
+    panel.line_entered.trigger(name);
+    QDialog* form = findParameterForm();
+    if (form != nullptr) {
+        for (QLineEdit* edit : form->findChildren<QLineEdit*>()) {
+            edit->setText(QStringLiteral("typed-label"));
+        }
+        clickOk(form);
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!output->toPlainText().contains(QStringLiteral("echo: typed-label")) &&
+           std::chrono::steady_clock::now() < deadline) {
+        app->mainThreadDispatcher()->deliverPostedCalls();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    const QString shown = output->toPlainText();
+
+    // 解绑先于断言：断言提前返回时，面板不能还是 io 的悬空 console。
+    bindConsole(app, nullptr);
+    cm->clearHistory();
+    cm->unregisterCommand(name);
+
+    ASSERT_NE(form, nullptr) << "声明了参数的命令要先问";
+    EXPECT_TRUE(shown.contains(QStringLiteral("echo: typed-label")))
+        << "挂起过的命令结果没有按启动时的声明上屏: " << shown.toStdString();
 }
 
 // 第二次按钮点击不能启动命令：第一个命令还停在输入读取上，再启动只会让自己的读取被同一个槽拒绝。

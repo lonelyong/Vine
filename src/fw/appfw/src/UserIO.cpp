@@ -1,5 +1,7 @@
 ﻿#include <vine/appfw/UserIO.hpp>
 
+#include <cmath>
+#include <span>
 #include <system_error>
 
 #include <vine/appfw/Translation.hpp>
@@ -32,7 +34,7 @@ String normalizeExtension(const String& text)
 /**
  * @brief The accepted extensions as ".stl .obj" (whitespace separated, empties dropped); empty when there are none.
  */
-String extensionBody(const std::vector<String>& extensions)
+String extensionBody(std::span<const String> extensions)
 {
     String body;
     for (const String& extension : extensions) {
@@ -126,6 +128,123 @@ vn::async::Task<std::optional<CommandValue>> promptParameter(UserIO& io, const C
     }
     }
     co_return std::nullopt;
+}
+
+/**
+ * @brief The rule one path check applies: what kind of path is wanted and what it must satisfy.
+ *
+ * Both options types and both single/list checks map to this one rule, so a directory list is validated with the
+ * directory rule instead of being converted into a file read's options on the way.
+ */
+struct PathRule {
+    bool                    directory{ false };       ///< True when the answer must name a directory.
+    bool                    require_existing{ true }; ///< False is the "save as / create here" case.
+    std::span<const String> extensions{};             ///< Accepted extensions; ignored for a directory.
+};
+
+/// Outcome of checking one text as a single path, free of the protected SDK result type.
+struct CheckedPath {
+    std::optional<std::filesystem::path> path;    ///< Accepted path; std::nullopt when refused.
+    String                               message; ///< Refusal reason; empty when accepted.
+};
+
+/// Outcome of checking one text as a ';'-separated list of paths.
+struct CheckedPathLine {
+    std::optional<UserIO::PathList> paths;   ///< Accepted paths; std::nullopt when refused.
+    String                          message; ///< Refusal reason; empty when accepted.
+};
+
+/**
+ * @brief Checks one text against one path rule.
+ *
+ * @param text Text to check.
+ * @param rule Kind of path wanted and what it must satisfy.
+ * @return The path and an empty message, or a reason the user is shown.
+ */
+CheckedPath checkOnePath(const String& text, const PathRule& rule)
+{
+    // A path copied from a front end often carries one pair of quotes; surrounding whitespace does not matter, but an
+    // unpeeled pair would read as "does not exist".
+    String path_text = text.trimmed();
+    if (path_text.size() >= 2 && path_text.startsWith(u8'"') && path_text.endsWith(u8'"')) {
+        path_text = path_text.substr(1, path_text.size() - 2).trimmed();
+    }
+    if (path_text.empty()) {
+        return { std::nullopt, translate("appfw", "Enter a path") };
+    }
+
+    const std::filesystem::path path(path_text.as_std_u8str());
+    std::error_code             error;
+    const bool                  exists = std::filesystem::exists(path, error);
+
+    if (rule.require_existing && !exists) {
+        if (rule.directory)
+            return { std::nullopt, formatQt(translate("appfw", "Directory does not exist: %1"), path_text) };
+        return { std::nullopt, formatQt(translate("appfw", "File does not exist: %1"), path_text) };
+    }
+
+    // When it exists, check its type too: a "save as" naming an existing directory is equally wrong, while a path that
+    // does not exist yet is judged by its name alone (the extension step below).
+    if (exists && rule.directory != std::filesystem::is_directory(path, error)) {
+        if (rule.directory)
+            return { std::nullopt, formatQt(translate("appfw", "%1 is not a directory"), path_text) };
+        return { std::nullopt, formatQt(translate("appfw", "%1 is not a file"), path_text) };
+    }
+
+    if (!rule.directory && !rule.extensions.empty()) {
+        const String name    = String(path.filename().u8string()).toLower();
+        bool         matched = false;
+        for (const String& extension : rule.extensions) {
+            const String normalized = normalizeExtension(extension);
+            if (normalized.empty()) {
+                continue;
+            }
+            // Compare the trailing ".suffix" rather than extension(): only that spelling expresses a multi-part
+            // suffix ("tar.gz"), and a dot file such as ".stl" does not count as a match.
+            if (name.size() > normalized.size() + 1 && name.endsWith(String(u8".") + normalized)) {
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            return { std::nullopt,
+                     formatQt(translate("appfw", "Unsupported extension (only %1): %2"), extensionBody(rule.extensions), path_text) };
+        }
+    }
+
+    return { path, {} };
+}
+
+/**
+ * @brief Checks one text as one or more paths against one path rule.
+ *
+ * @param text Text to check.
+ * @param rule Kind of path wanted and what it must satisfy; applied to every entry.
+ * @return The paths in order and an empty message, or a reason the user is shown.
+ */
+CheckedPathLine checkPathList(const String& text, const PathRule& rule)
+{
+    UserIO::PathList paths;
+
+    // split(..., false) drops empty segments, so a trailing or repeated ';' is harmless; a whitespace-only segment is
+    // the same case (the middle one in "a; ;b").
+    for (const String& entry : text.split(u8';', false)) {
+        const String trimmed = entry.trimmed();
+        if (trimmed.empty()) {
+            continue;
+        }
+
+        const CheckedPath one = checkOnePath(trimmed, rule);
+        if (!one.path) {
+            return { std::nullopt, one.message }; // The first invalid entry is enough to correct
+        }
+        paths.push_back(*one.path);
+    }
+
+    if (paths.empty()) {
+        return { std::nullopt, translate("appfw", "Enter a path") };
+    }
+    return { std::move(paths), {} };
 }
 
 } // namespace
@@ -264,102 +383,26 @@ vn::async::Task<std::optional<CommandArguments>> UserIO::readInputAsync(const Co
 
 UserIO::PathCheckResult UserIO::checkPath(const String& text, const FileReadOptions& options)
 {
-    return checkPath(text, /*directory=*/false, options);
+    const CheckedPath check = checkOnePath(text, PathRule{ /*directory=*/false, options.require_existing, options.extensions });
+    return PathCheckResult{ check.path, check.message };
 }
 
 UserIO::PathCheckResult UserIO::checkPath(const String& text, const DirectoryReadOptions& options)
 {
-    FileReadOptions file_options;
-    file_options.require_existing = options.require_existing;
-    file_options.suggested_path   = options.suggested_path;
-    return checkPath(text, /*directory=*/true, file_options);
-}
-
-UserIO::PathCheckResult UserIO::checkPath(const String& text, bool directory, const FileReadOptions& options)
-{
-    // A path copied from a front end often carries one pair of quotes; surrounding whitespace does not matter, but an
-    // unpeeled pair would read as "does not exist".
-    String path_text = text.trimmed();
-    if (path_text.size() >= 2 && path_text.startsWith(u8'"') && path_text.endsWith(u8'"')) {
-        path_text = path_text.substr(1, path_text.size() - 2).trimmed();
-    }
-    if (path_text.empty()) {
-        return PathCheckResult{ std::nullopt, translate("appfw", "Enter a path") };
-    }
-
-    const std::filesystem::path path(path_text.as_std_u8str());
-    std::error_code             error;
-    const bool                  exists = std::filesystem::exists(path, error);
-
-    if (options.require_existing && !exists) {
-        if (directory)
-            return PathCheckResult{ std::nullopt, formatQt(translate("appfw", "Directory does not exist: %1"), path_text) };
-        return PathCheckResult{ std::nullopt, formatQt(translate("appfw", "File does not exist: %1"), path_text) };
-    }
-
-    // When it exists, check its type too: a "save as" naming an existing directory is equally wrong, while a path that
-    // does not exist yet is judged by its name alone (the extension step below).
-    if (exists && directory != std::filesystem::is_directory(path, error)) {
-        if (directory)
-            return PathCheckResult{ std::nullopt, formatQt(translate("appfw", "%1 is not a directory"), path_text) };
-        return PathCheckResult{ std::nullopt, formatQt(translate("appfw", "%1 is not a file"), path_text) };
-    }
-
-    if (!directory && !options.extensions.empty()) {
-        const String name    = String(path.filename().u8string()).toLower();
-        bool         matched = false;
-        for (const String& extension : options.extensions) {
-            const String normalized = normalizeExtension(extension);
-            if (normalized.empty()) {
-                continue;
-            }
-            // Compare the trailing ".suffix" rather than extension(): only that spelling expresses a multi-part
-            // suffix ("tar.gz"), and a dot file such as ".stl" does not count as a match.
-            if (name.size() > normalized.size() + 1 && name.endsWith(String(u8".") + normalized)) {
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) {
-            return PathCheckResult{ std::nullopt, formatQt(translate("appfw", "Unsupported extension (only %1): %2"), extensionBody(options.extensions), path_text) };
-        }
-    }
-
-    return PathCheckResult{ path, {} };
+    const CheckedPath check = checkOnePath(text, PathRule{ /*directory=*/true, options.require_existing, {} });
+    return PathCheckResult{ check.path, check.message };
 }
 
 UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const FileReadOptions& options)
 {
-    PathList paths;
-
-    // split(..., false) drops empty segments, so a trailing or repeated ';' is harmless; a whitespace-only segment is
-    // the same case (the middle one in "a; ;b").
-    for (const String& entry : text.split(u8';', false)) {
-        const String trimmed = entry.trimmed();
-        if (trimmed.empty()) {
-            continue;
-        }
-
-        const PathCheckResult one = checkPath(trimmed, options);
-        if (!one.path) {
-            return PathLineCheckResult{ std::nullopt, one.message }; // The first invalid entry is enough to correct
-        }
-        paths.push_back(*one.path);
-    }
-
-    if (paths.empty()) {
-        return PathLineCheckResult{ std::nullopt, translate("appfw", "Enter a path") };
-    }
-
-    return PathLineCheckResult{ std::move(paths), {} };
+    const CheckedPathLine check = checkPathList(text, PathRule{ /*directory=*/false, options.require_existing, options.extensions });
+    return PathLineCheckResult{ check.paths, check.message };
 }
 
 UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const DirectoryReadOptions& options)
 {
-    FileReadOptions file_options;
-    file_options.require_existing = options.require_existing;
-    file_options.suggested_path   = options.suggested_path;
-    return checkPathLine(text, file_options);
+    const CheckedPathLine check = checkPathList(text, PathRule{ /*directory=*/true, options.require_existing, {} });
+    return PathLineCheckResult{ check.paths, check.message };
 }
 
 std::vector<String> UserIO::filterPatterns(const FileReadOptions& options)
@@ -421,6 +464,38 @@ bool UserIO::parseInt(const String& text, int& value)
     }
 
     value = parsed;
+    return true;
+}
+
+bool UserIO::parseDouble(const String& text, double& value)
+{
+    bool         ok     = false;
+    const double parsed = text.trimmed().toDouble(&ok);
+    if (!ok || !std::isfinite(parsed)) {
+        return false;
+    }
+
+    value = parsed;
+    return true;
+}
+
+bool UserIO::parsePoint3d(const String& text, math::Point3d& value)
+{
+    const auto parts = text.split(u8',');
+    if (parts.size() != 3) {
+        return false;
+    }
+
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    if (!parseDouble(parts[0], x) || !parseDouble(parts[1], y) || !parseDouble(parts[2], z)) {
+        return false;
+    }
+
+    value.x = x;
+    value.y = y;
+    value.z = z;
     return true;
 }
 

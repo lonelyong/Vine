@@ -475,17 +475,36 @@ class VN_APPFW_API UserIO : public Object {
      */
     static bool parseInt(const String& text, int& value);
 
-  private:
     /**
-     * @brief The one check both options types go through.
+     * @brief Parses text as a finite double.
      *
-     * @param text      Text to check.
-     * @param directory Whether a directory is wanted (a file read expects the opposite).
-     * @param options   What the read accepts; extensions are ignored for a directory.
-     * @return The path and an empty message, or a reason the user is shown.
+     * @details
+     * - This is the rule both backends apply to a typed number: surrounding whitespace is ignored and `nan` / `inf` are
+     *   refused, because `toDouble()` accepts them while a non-finite value would travel into geometry as a number every
+     *   later comparison refuses.
+     * - `value` is left untouched on failure, the same contract as parseInt().
+     *
+     * @param text  Text to parse.
+     * @param value Receives the parsed value on success, and is left untouched on failure.
+     * @return true when text is a finite number.
      */
-    static PathCheckResult checkPath(const String& text, bool directory, const FileReadOptions& options);
+    static bool parseDouble(const String& text, double& value);
 
+    /**
+     * @brief Parses text as a point written `x,y,z`.
+     *
+     * @details
+     * - Every coordinate goes through parseDouble(), so the three values share the one "finite number" rule with the
+     *   single-number read; a text that does not hold exactly three coordinates is refused.
+     * - `value` is left untouched on failure.
+     *
+     * @param text  Text to parse.
+     * @param value Receives the parsed point on success, and is left untouched on failure.
+     * @return true when text holds three finite coordinates.
+     */
+    static bool parsePoint3d(const String& text, math::Point3d& value);
+
+  private:
     rptr<CommandManager> command_manager_{ nullptr };
 };
 

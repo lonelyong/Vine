@@ -63,6 +63,8 @@ APPFW_TEST_HEADERS = (
     ("src/fw/appfw/src/CommandGrammar.hpp", "src/fw/appfw/src/CommandGrammar.cpp"),
     ("src/fw/appfw/src/CommandResultText.hpp", "src/fw/appfw/src/CommandResultText.cpp"),
     ("src/fw/appfw/src/CommandLineToken.hpp", "src/fw/appfw/src/CommandLineToken.cpp"),
+    # CommandCompleter lives beside the console collaborators and is driven directly by CommandCompleterTest.cpp.
+    ("src/fw/appfw/src/gui/CommandCompleter.hpp", "src/fw/appfw/src/gui/CommandCompleter.cpp"),
     ("src/fw/appfw/src/JsonCommandOutputSerializer.hpp", "src/fw/appfw/src/JsonCommandOutputSerializer.cpp"),
     ("src/fw/appfw/src/TextTable.hpp", "src/fw/appfw/src/TextTable.cpp"),
     # One renderer per medium: the listing header's four functions are defined in two translation units, so the

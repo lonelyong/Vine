@@ -1,9 +1,9 @@
 # appfw's UserIO
 
 > **Status**: current
-> **Last verified**: 2026-10-23
+> **Last verified**: 2026-12-21
 > **Scope**: the `UserIO` contract, the console and visual backends, file reading and the input protocol.
-> **Sources**: `UserIO.hpp`, `ConsoleUserIO.hpp`, `VisualUserIO.hpp`, `tests/test_gui`.
+> **Sources**: `UserIO.hpp`, `ConsoleUserIO.cpp`, `VisualUserIO.cpp`, `ConsolePanel.hpp`, `src/fw/appfw/src/gui/Console*.hpp`, `tests/test_gui`.
 > **Backlog**: none (open items are in `../backlog/`)
 
 ## 1. Overview
@@ -52,12 +52,17 @@ Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatch
 
 - One interactive wait at a time; a second `askXxxAsync` returns `nullopt` immediately plus a warning.
 - The slot is released by `ReadScope`: on success, on cancellation, and when the coroutine frame is destroyed early.
-- Start, answer and cancellation are one serialized transition (the read mutex in `VisualUserIO`, the state lock in `ConsoleUserIO`), so a cancel that races with an answer or
+- Start, answer and cancellation are one serialized transition (the slot lock in `VisualUserIO`'s `ReadSlot`, the state lock in `ConsoleUserIO`), so a cancel that races with an answer or
   with a starting read can neither lose the wakeup nor discard the answer: the answer slot is the result - claiming the slot, emptying it and arming the wakeup happen together,
   a cancel only wakes the read (which hands back whatever the slot holds), and an answer whose read is gone, or whose slot a different read already owns, is dropped.
+- `VisualUserIO`'s slot is its own type (`Impl::ReadSlot`): `claim`, `release`, `complete`, `cancel`, `close`, `ticket` and `wait` live behind its methods under one lock, and
+  `read<T>` / `readArguments()` await `slot.wait()`. Each claim issues a `PromptTicket`; `release()` revokes it and the posted prompt show checks it when it runs - so a prompt
+  whose read was already answered or cancelled is a no-op instead of re-arming the input line (C9).
 - An implementation's destructor marks the I/O closed and then cancels: a read that the cancellation resumes cannot park again, and the wait state is never destroyed with a
   queued waiter (see `../bugs/appfw-userio-destructor-pending-read.md`).
 - `ConsoleUserIO` reads `std::cin` on a background thread; a cancellation sets shared state and wakes the waiter, and an unconsumed line is left for the next read.
+- The reader state is `ConsoleUserIO::StdinReader`'s own: the background thread, the line buffer, the cancellation flag and the wake event are reached through its methods (`beginWait`, `requestCancel`, `wake`, `stop`, `readLineAsync`), so the locking order (state lock, then reader lock, and the wake outside both) stays inside that pair.
+- `VisualUserIO` marshals every console touch through one helper (`postToConsole`): the unbound-panel no-op and the liveness guard live in one place instead of at each call site.
 - The input line has two modes, and only the caller knows which one applies: `beginInput()` starts a prompt and `endInput()` returns the line to command entry. A line submitted inside that interval is an answer, so it is not command history, opens no completion and is never rewritten into a command name; the accent underline marks the mode, which is why a text read has one too.
 - Changing the bound panel (including unbinding it) releases the read that is waiting: its prompt was shown on the old panel, and re-showing it would mean retaining the whole request for a panel that may itself be on its way out. The command sees `nullopt` and may ask again (see D6).
 - `ConsoleUserIO` keeps exactly one stdin reader per process: a read that would need a second one is refused with `nullopt` and an error, because two readers compete for the same lines and both block in `getline`. Sequential readers are ordinary - a reader ends at EOF.
@@ -65,8 +70,9 @@ Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatch
 ### 2.4 Reading a value
 
 - `askIntAsync()` yields an `int`; parsing goes through `UserIO::parseInt()` (`String::toInt()` wraps silently and must not be used on user input).
-- A `toDouble` result must be `std::isfinite`.
-- The prompt text is read and written on the application thread only; the write happens inside the marshalled "show the prompt" call, and the result field is written by the application thread and read by the waiter after `done_`.
+- `UserIO::parseDouble()` and `UserIO::parsePoint3d()` are the shared answer-text rules beside `parseInt()`: both backends call them, so the finite check and the `x,y,z` split have one home. Each leaves its out-parameter untouched on failure.
+- The prompt text is read and written on the application thread only; the write happens inside the marshalled "show the prompt" call, and the answer is written on the application thread and read by the waiter after `done`.
+- `VisualUserIO`'s waiting read owns one typed answer slot (`ReadAnswer`, a `std::variant` over the accepted kinds) claimed, emptied and filled under the slot lock. `parseAnswer()` is the pure "line to answer or refusal" step (with whether a refusal keeps the typed line); `ReadSlot::complete()` stores the answer and wakes `done`.
 
 ### 2.5 Output and completion
 
@@ -83,6 +89,20 @@ Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatch
 `ConsoleUserIO` owns a `ConsoleProgressReporter` (`start()`ed by its constructor): one line per update, in the localized form "[progress] 42% <phase name>", with a closing line when it ends; the prefix and the fixed lines are UI strings from the `appfw` catalogue, the rest is unchanged.
 Nothing is written after `stop()`.
 Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lines) / `step_percent{5}`; it subscribes to `ProgressHost::changed()` and wakes up zero times while idle, and `poll()` serves self-driven loops and tests.
+
+### 2.7 The console panel's collaborators
+
+`ConsolePanel` is coordination over four private collaborators, each with one job:
+
+| Class | File (`src/gui/`) | Responsibility |
+| --- | --- | --- |
+| `ConsoleOutputView` | `ConsoleOutputView.hpp/.cpp` | Read-only fixed-pitch output: theme colors per message type, bold command/prompt, bounded scrollback, `columns()` |
+| `ConsoleInputLine` | `ConsoleInputLine.hpp/.cpp` | Single-line input routing Tab/Escape/Up/Down/open to callbacks and keeping Tab from moving focus |
+| `ConsoleCompletion` | `ConsoleCompletion.hpp/.cpp` | Candidate rows, the frameless `Qt::Tool` popup, positioning, the outside-click filter and acceptance of a row |
+| `ConsoleInputPicker` | `ConsoleInputPicker.hpp/.cpp` | The trailing picker button, its file/directory dialog and writing picked paths into the line |
+| `CommandCompleter` | `CommandCompleter.hpp/.cpp` | Case-insensitive completion over the command entries and the declaration grammar (names/aliases, options, choice values, paths) |
+
+`ConsolePanel` keeps the two modes (`beginInput()` / `endInput()`), command history, the answering accent and the application-theme hook; every public method delegates. The panel's SDK header carries only the public vocabulary (`ConsoleCommandEntry`, `ConsoleInputKind`, `ConsoleInputAction`). `CommandCompleter` lives beside them in `src/gui/` and carries `VN_APPFW_API` only because `CommandCompleterTest` links the module's DLL (`scripts/check_export_annotations.py` lists it in `APPFW_TEST_HEADERS`).
 
 ## 3. Features
 
@@ -115,7 +135,7 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 
 ### 3.1.3 F3 File / directory reads
 
-- **Behaviour**: four separate interfaces (file / folder × single / multiple); several paths go on one line separated by `;`; the GUI offers a browse button. The browse button follows the same options the answer is checked by: `require_existing = true` opens a file dialog, `require_existing = false` opens a save dialog, so a read that names a file the caller will write is not asked to pick an existing one.
+- **Behaviour**: four separate interfaces (file / folder × single / multiple); several paths go on one line separated by `;`; the GUI offers a browse button. The browse button follows the same options the answer is checked by: `require_existing = true` opens a file dialog, `require_existing = false` opens a save dialog, so a read that names a file the caller will write is not asked to pick an existing one. Every entry of a list is checked against the read's own kind: a directory list refuses a file with the directory message, not the file one.
 - **Constraints** (C3): the options travel with the request (`FileReadOptions` / `DirectoryReadOptions`); the validation is shared in the base class.
 - **Requirements** (R3): the headless side does not re-prompt; a bad path returns `nullopt`.
 - **Acceptance** (T3): `ConsoleUserIOReadTest.*` and the GUI browse end-to-end cases.
@@ -173,12 +193,13 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | --- | --- |
 | C1 | Callable from any thread; the implementation marshals. |
 | C2 | At most one interactive wait at a time; the slot is released by `ReadScope`. |
-| C3 | The file / directory options travel with the request; the validation is shared in the base class. |
+| C3 | The file / directory options travel with the request; the validation is shared in the base class, and each entry of a list is checked against the kind the read asked for (file or directory). |
 | C4 | The completion list is a snapshot; the per-key path never touches the registry lock. |
 | C5 | Nothing is written after `stop()`; the consumer is destroyed before `output_mutex_`. |
 | C6 | An implementation's destructor releases the read that is waiting and refuses later ones; the wait state is never destroyed with a waiter queued. |
 | C7 | The panel records a line as command history only while the line is not answering a read; only `beginInput` / `endInput` set that mode. |
 | C8 | Console output and its command history are bounded (10k output blocks, 256 history entries): a session that runs for days has a fixed cost. |
+| C9 | A posted prompt show runs only while its read still owns the slot: `ReadSlot::claim()` issues a `PromptTicket` and `ReadSlot::release()` revokes it, so a prompt whose read already ended is a no-op. |
 
 ### 5.2 Requirements (R#)
 
@@ -232,13 +253,7 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 - How to detect it: Up stays empty although commands ran, and typing a command prefix shows no popup.
 - How to prevent it: end the prompt when the read ends, answered or cancelled - `VisualUserIO` does it in `endRead()`, which runs from the read's RAII scope.
 
-### 6.5 A cancelled read can re-arm the line one turn later
-
-- How it fails: `showPrompt()` is posted from the thread that started the read, while a cancellation issued on the application thread ends the read inline; the queued "show the prompt" call then runs after the end and puts the line back into answering mode for a read nobody waits on, so the next command is neither recorded in history nor completed.
-- How to detect it: start a read on a worker thread and cancel it from the application thread before the prompt appears, then type a command and press Up.
-- How to prevent it: give the read an identity the prompt state can compare (a generation counter, or posting the end through the same queue as the prompt), so the queued call skips itself when its read already ended. Not done yet: the visible cost is one lost history entry, against a second source of truth next to the answer slot (G8), and the stale call also re-installs a picker, which is the older half of the same ordering question.
-
-### 6.6 A second headless reader on stdin
+### 6.5 A second headless reader on stdin
 
 - How it fails: two `ConsoleUserIO` instances each start a reader thread; both block in `getline(std::cin)` and whichever reads first takes the line, so one instance answers a line meant for the other - or waits forever.
 - How to detect it: the second instance's read never returns, and its prompt sits above a line that the first instance consumed.
@@ -251,7 +266,7 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | D1 | A "current completion entry" getter on `ConsolePanel` | Widening the public API for a test is not worth it. | — |
 | D2 | A non-blocking `poll` for `ConsoleUserIO`'s read | High cross-platform cost; a reader thread plus a line buffer already gives cancellability without losing a line. | — |
 | D3 | TTY detection in `ConsoleUserIO::clear()` | It needs a platform branch; recorded and left as is. | — |
-| D4 | A "storage type" accessor on `UserIO` | `parseInt` is the only parsing logic that needs sharing. | — |
+| D4 | A "storage type" accessor on `UserIO` | The shared answer parsing is the `parseInt` / `parseDouble` / `parsePoint3d` helpers beside each other; exposing a storage type would hand callers a representation the answer does not own. | — |
 | D5 | Merging the two backends' pending-read state machines | Their waiting mechanisms are structurally different; only about 15 lines of slot protocol are shareable. | — |
 | D6 | Re-showing a waiting prompt on the newly bound panel | It would mean retaining the whole `ReadUi` (prompt, options, picker) for a panel that may itself be going away; the read ends with `nullopt` instead, and the command decides whether to ask again. | — |
 
@@ -261,13 +276,14 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | --- | --- | --- |
 | T1 | output marshalled across threads | `UserIOTest.OutputFromAWorkerThreadIsMarshalledToTheApplicationThread` |
 | T2 | the single slot / the `int` range | `SecondReadIsRefusedWhileOneIsPending`, `IntReadKeepsItsValueAndRepromptsOnOverflow` |
-| T3 | headless read / cancellation / parsing | `ConsoleUserIOReadTest.*` (4 cases) |
+| T3 | headless read / cancellation / parsing / directory lists | `ConsoleUserIOReadTest.*`, `UserIOTest.PathCheckTable` |
 | T4 | completion refresh / rebinding | `CommandsChangedReportsRegistryAndAliasEdits`, `RebindingTheConsoleDoesNotRunALineTwice` |
 | T5 | headless progress | `ConsoleProgressReporterTest.*` (3 cases) |
 | T6 | the `String::toInt` range | `test_core String.NumericConversions` |
 | T7 | a waiting read is released by the destructor | `UserIOTest.DestroyingTheIoWithAPendingReadReleasesIt` |
 | T8 | an answer is not a command line; the refresh lands from any thread | `UserIOTest.AnAnswerIsNotACommandLine`, `UserIOTest.CompletionRefreshFromAWorkerThreadReachesThePanel` |
 | T9 | a rebind releases the waiting read; a non-finite point is refused | `UserIOTest.RebindingTheConsoleReleasesAReadThatWasWaiting`, `UserIOTest.PointReadRefusesANonFiniteCoordinate` |
+| T10 | a prompt whose read was cancelled before the posted show ran never reaches the panel | `UserIOTest.AQueuedPromptFromACancelledReadDoesNotReachThePanel` |
 
 ## 9. Status and Evolution
 
@@ -296,6 +312,8 @@ directory read virtuals are appended at the end of the vtable.
 - `src/fw/appfw/src/ConsoleUserIO.hpp`
 - `src/fw/appfw/sdk/vine/appfw/gui/VisualUserIO.hpp`
 - `src/fw/appfw/sdk/vine/appfw/ConsoleProgressReporter.hpp`
+- `src/fw/appfw/src/gui/ConsoleOutputView.hpp`, `ConsoleInputLine.hpp`, `ConsoleCompletion.hpp`, `ConsoleInputPicker.hpp` (and their `.cpp` units)
+- `src/fw/appfw/src/gui/CommandCompleter.hpp`, `CommandCompleter.cpp`
 - `tests/test_gui/test_gui.cpp`
 
 ### 10.2 Documents and ADRs

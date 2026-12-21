@@ -1,11 +1,11 @@
 ﻿#include <vine/appfw/gui/VisualUserIO.hpp>
 
 #include <atomic>
-#include <cmath>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <QDialog>
@@ -115,17 +115,250 @@ struct VisualUserIO::Impl {
     };
 
     /**
+     * @brief What the read that is waiting accepts as its answer, one alternative per kind.
+     *
+     * @details
+     * - One answer slot instead of one optional field per kind: the read's kind and its answer cannot be updated apart,
+     *   and a new read kind adds an alternative here rather than another field and another template argument at every
+     *   call site.
+     * - std::monostate is the "nothing stored" alternative; a cancelled read leaves the slot empty anyway.
+     */
+    using ReadAnswer = std::variant<std::monostate,
+                                    String,
+                                    int,
+                                    double,
+                                    math::Point3d,
+                                    std::filesystem::path,
+                                    PathList,
+                                    CommandArguments>;
+
+    /**
+     * @brief The result of checking the line a waiting read received.
+     */
+    struct ParsedAnswer {
+        std::optional<ReadAnswer> answer;              ///< Set when the line was accepted; std::nullopt when refused.
+        String                    refusal;             ///< Why the line was refused; empty when accepted.
+        bool                      keeps_text{ false }; ///< True when a refusal leaves the typed line in the input.
+    };
+
+    /**
+     * @brief Whether one read's queued prompt may still be put on screen.
+     *
+     * @details
+     * - The prompt is shown by a call posted to the application thread, while the read may end before that call runs:
+     *   an answer or a cancellation ends it on whatever thread resumed it. A call that runs afterwards would put the
+     *   panel back into answering mode with no read waiting, and could overwrite the prompt of the read that started
+     *   since.
+     * - Shared between the read and the posted call, which is why it is a shared_ptr: the call may run after the read
+     *   (and its I/O) is gone. `ReadSlot::release()` revokes it, so a stale call is a no-op.
+     */
+    struct PromptTicket {
+        std::atomic<bool> revoked{ false };
+    };
+
+    /**
+     * @brief The single interaction slot: which read owns the user's attention, whether its prompt may be shown, and
+     *   the answer it produced.
+     *
+     * @details
+     * - One lock guards every field, so claiming the slot, storing an answer, taking it, revoking the prompt and
+     *   releasing the slot are one protocol: a cancellation that races with an answer or with a starting read can
+     *   neither lose the wakeup nor discard an answer that arrived first.
+     * - `done` is armed by `claim()` and set OUTSIDE the lock: a waiter resumes on the setting thread and takes the
+     *   lock again to take the answer.
+     * - The slot is the single answer to "is a read waiting?": callers ask it instead of keeping a parallel flag.
+     */
+    struct ReadSlot {
+        /**
+         * @brief What releasing the slot hands back: which read ended and, when it presented a form, the widget
+         *   whose close belongs to the end of that read.
+         */
+        struct Released {
+            PendingRead                        kind{ PendingRead::None }; ///< The read that just ended.
+            std::shared_ptr<QPointer<QWidget>> form_widget;               ///< Null for a read with no form.
+        };
+
+        /**
+         * @brief Claims the slot for one read; false (and a warning) when the I/O is closed or a read is waiting.
+         *
+         * @param kind Read kind that will be parsed from the answer.
+         * @return true when the slot now belongs to this read.
+         */
+        bool claim(PendingRead kind)
+        {
+            const std::lock_guard lock(mutex);
+            if (closed) {
+                VN_LOGW("A user-input read was started while the visual I/O is shutting down; refusing it");
+                return false;
+            }
+            if (pending != PendingRead::None) {
+                VN_LOGW("A user-input read is already waiting; refusing the new one");
+                return false;
+            }
+
+            // Claiming, emptying, arming and issuing a fresh prompt ticket are one step: a cancel either arrives
+            // before this read exists (and is meant for the previous one) or after it is claimable, and an answer that
+            // a previous read left behind (a frame destroyed before it was resumed) cannot be mistaken for this one's.
+            pending = kind;
+            answer.reset();
+            done.reset();
+            prompt_ticket = std::make_shared<PromptTicket>();
+            return true;
+        }
+
+        /**
+         * @brief Releases the slot and revokes the read's prompt ticket; hands back what the read left for its end.
+         *
+         * @return Which read ended and its form widget handle (if any).
+         */
+        Released release() noexcept
+        {
+            const std::lock_guard lock(mutex);
+            Released                    out;
+            out.kind        = pending;
+            out.form_widget = std::exchange(form_widget, nullptr);
+            pending         = PendingRead::None;
+            if (prompt_ticket != nullptr) {
+                prompt_ticket->revoked.store(true);
+                prompt_ticket.reset();
+            }
+            return out;
+        }
+
+        /**
+         * @brief Returns the kind of read that is waiting, or None when the line is a command line.
+         *
+         * @return The waiting read's kind.
+         */
+        PendingRead pendingRead() const
+        {
+            // Taken under the lock so a reader cannot observe a slot that is being claimed or released.
+            const std::lock_guard lock(mutex);
+            return pending;
+        }
+
+        /**
+         * @brief Returns the prompt ticket of the read that owns the slot; non-null while a read is waiting.
+         *
+         * @return The waiting read's ticket.
+         */
+        std::shared_ptr<PromptTicket> ticket() const
+        {
+            const std::lock_guard lock(mutex);
+            return prompt_ticket;
+        }
+
+        /**
+         * @brief Records the form widget a waiting form read owns, unless the read already ended.
+         *
+         * @param widget Weak handle to the form's widget, closed on demand from the thread that cancels the read.
+         * @return true when stored; false when the read is no longer waiting, so the form belongs to nobody.
+         */
+        bool setFormWidget(std::shared_ptr<QPointer<QWidget>> widget)
+        {
+            const std::lock_guard lock(mutex);
+            if (pending != PendingRead::Arguments) {
+                return false;
+            }
+            form_widget = std::move(widget);
+            return true;
+        }
+
+        /**
+         * @brief Records one answer and wakes the read that asked for it; an answer whose read is gone is dropped.
+         *
+         * @details
+         * - The store happens under the lock, so a cancellation that races with the answer either lets the store
+         *   land (the read then returns it) or has already ended the read - never both.
+         * - An answer whose read is gone, or whose slot a different read already owns, belongs to nobody: handing it
+         *   on would give another read a value it never asked for.
+         *
+         * @param kind  Read kind the answer was parsed for.
+         * @param value Answer to store.
+         */
+        void complete(PendingRead kind, ReadAnswer value)
+        {
+            {
+                const std::lock_guard lock(mutex);
+                if (pending != kind) {
+                    return;
+                }
+                answer = std::move(value);
+            }
+
+            // Outside the lock: set() resumes the waiting coroutine on this thread, and that continuation takes
+            // the lock again to take the answer.
+            done.set();
+        }
+
+        /**
+         * @brief Wakes the read that is waiting so it takes the (still empty) slot and answers nullopt.
+         *
+         * @return true when a read was waiting, false when nothing was.
+         */
+        bool cancel()
+        {
+            {
+                const std::lock_guard lock(mutex);
+                if (pending == PendingRead::None) {
+                    return false;
+                }
+            }
+
+            // Outside the lock, like complete(): the read resumes here and takes the still-empty slot, which is what
+            // turns a cancellation into std::nullopt.
+            done.set();
+            return true;
+        }
+
+        /**
+         * @brief Refuses every later claim; the owner's destructor calls this before it cancels.
+         */
+        void close()
+        {
+            const std::lock_guard lock(mutex);
+            closed = true;
+        }
+
+        /**
+         * @brief Waits for the waiting read to end and takes its answer; empty when the read was cancelled.
+         *
+         * @details
+         * - Taken while this read still owns the slot (`release()` runs when the awaiting read returns) and emptied on
+         *   the way out, so the value cannot be read twice; an empty slot at wake-up is the cancellation, which is why
+         *   no separate "was it answered?" flag exists.
+         *
+         * @return The answer, or std::nullopt when the read was cancelled.
+         */
+        vn::async::Task<std::optional<ReadAnswer>> wait()
+        {
+            co_await done;
+            const std::lock_guard lock(mutex);
+            co_return std::exchange(answer, std::nullopt);
+        }
+
+        mutable std::mutex                 mutex;         ///< Guards every field below.
+        PendingRead                        pending{ PendingRead::None }; ///< The read that is waiting, or None.
+        bool                               closed{ false };             ///< True once the owner is being destroyed.
+        std::optional<ReadAnswer>          answer;                     ///< Answer of the waiting read until taken.
+        vn::async::AsyncManualResetEvent   done;                       ///< Released by an answer or a cancellation.
+        std::shared_ptr<PromptTicket>      prompt_ticket;              ///< Ticket of the waiting read's queued prompt show.
+        std::shared_ptr<QPointer<QWidget>> form_widget;                ///< Widget handle of the waiting form read, if any.
+    };
+
+    /**
      * @brief What a read shows and what the input line offers while it waits.
      *
      * Built by the askXxxAsync() entry points, because that is where the options live; the prompt text arrives already
      * woven with the requirements so the visual and the headless implementations show the same words.
      */
     struct ReadUi {
-        ConsoleInputAction action;       // Picker the input line offers; kind == None for a plain read.
-        String             prompt;       // Prompt text to show.
-        String             initial_text; // Text to pre-fill the input line with (the caller's suggestion).
-        FileReadOptions    file_options; // What the answer has to look like; only the file kinds use it.
-        DirectoryReadOptions     dir_options;  // What the answer has to look like; only the directory kinds use it.
+        ConsoleInputAction action;       ///< Picker the input line offers; kind == None for a plain read.
+        String             prompt;       ///< Prompt text to show.
+        String             initial_text; ///< Text to pre-fill the input line with (the caller's suggestion).
+        /// Options a path read checks its answer against: FileReadOptions or DirectoryReadOptions for the path kinds,
+        /// std::monostate for every other read.
+        std::variant<std::monostate, FileReadOptions, DirectoryReadOptions> path_options{};
     };
 
     /**
@@ -159,29 +392,70 @@ struct VisualUserIO::Impl {
     void cancelPendingInput();
 
     /**
-     * @brief Claims the single interaction slot and empties it; false when another read is already waiting.
+     * @brief Runs fn with the bound panel on the application thread, or does nothing while unbound or once it is gone.
      *
-     * The prompt itself is shown by showPrompt(), so this never touches application-thread state: it may
-     * run on the thread the reading command resumed on.
+     * @details
+     * - The one path every console touch goes through: the panel is a QWidget while the I/O entries may be called from
+     *   any thread, so the call is marshalled, and a panel destroyed before the posted call runs turns it into a no-op
+     *   (`onConsolePanel`).
      *
-     * @param kind Read kind that will be parsed from the answer.
-     * @param slot Answer slot of that kind; emptied here, so an answer a previous read left behind can
-     *             never be mistaken for this one's.
-     * @return true when the slot now belongs to this read.
+     * @param fn Callable taking the ConsolePanel to touch; copied into the posted call.
      */
-    template <typename TValue>
-    bool beginRead(PendingRead kind, std::optional<TValue> Impl::* slot);
+    template <typename TFn>
+    void postToConsole(TFn&& fn)
+    {
+        if (console == nullptr) {
+            return;
+        }
+        auto* panel = console;
+        onConsolePanel(panel, std::forward<TFn>(fn));
+    }
+
     /**
-     * @brief Releases the interaction slot.
+     * @brief Releases the interaction slot, revokes the read's prompt ticket and takes down what the read showed.
      */
     void endRead() noexcept;
 
     /**
      * @brief Shows the prompt and the picker of one read on the application thread.
      *
+     * @details
+     * - Requires the slot to be claimed by this read (read() and the form path claim it before calling), so the
+     *   ticket it reads is the one that claim issued.
+     * - A posted show checks the ticket when it runs: the read may already have ended, and a prompt shown after that
+     *   would leave the line answering with nobody waiting.
+     *
      * @param ui What the read shows; copied into the posted call, so it may be a temporary.
      */
     void showPrompt(const ReadUi& ui);
+
+    /**
+     * @brief Builds the prompt and picker of one path read: the shape every file and directory read shares.
+     *
+     * @details
+     * - The prompt and tooltip arrive final: the caller weaves the requirement summary in, because that is where the
+     *   options live (the summary is a protected UserIO helper the Impl cannot reach).
+     *
+     * @param kind    Picker the line offers.
+     * @param prompt  Prompt text to show.
+     * @param filter  Picker name filter; empty for a directory read.
+     * @param tooltip Picker tooltip and accessible name.
+     * @param options What the read accepts: its suggested_path pre-fills the line and the options check the answer.
+     * @return The read's UI.
+     */
+    template <typename TOptions>
+    static ReadUi pathReadUi(ConsoleInputKind kind, const String& prompt, const String& filter, const String& tooltip,
+                             const TOptions& options)
+    {
+        ReadUi ui;
+        ui.action.kind    = kind;
+        ui.action.filter  = filter;
+        ui.action.tooltip = tooltip;
+        ui.prompt         = prompt;
+        ui.initial_text   = String(options.suggested_path.u8string());
+        ui.path_options   = options;
+        return ui;
+    }
 
     /**
      * @brief Releases the form of the previous read: the wrapper and, while it is still alive, the widget it presents.
@@ -201,16 +475,28 @@ struct VisualUserIO::Impl {
      * - Claiming the slot, showing the prompt, waiting, taking the answer and releasing the slot happen
      *   here, in that order, and the answer is taken while this read still owns the slot - so the read
      *   that starts next cannot overwrite it in between.
-     * - The answer is the slot itself: an empty slot at wake-up is the cancellation, which is why no
+     * - The answer slot itself is the result: an empty slot at wake-up is the cancellation, which is why no
      *   separate "was it answered?" flag exists.
      *
      * @param kind Read kind, used by the console side to parse the line it hands back.
      * @param ui   What the read shows; owned by the returned task, so it outlives every suspension.
-     * @param slot Answer slot of that kind, emptied when the answer is taken.
      * @return The answer, or std::nullopt when the read was cancelled.
      */
     template <typename TValue>
-    vn::async::Task<std::optional<TValue>> read(PendingRead kind, ReadUi ui, std::optional<TValue> Impl::* slot);
+    vn::async::Task<std::optional<TValue>> read(PendingRead kind, ReadUi ui);
+
+    /**
+     * @brief Checks the line a waiting read received and builds its answer.
+     *
+     * @details
+     * - Pure parsing: it reports the answer or the refusal (and whether the line should stay in the input), and the
+     *   caller decides what to do with it. A parameter set is collected by the form, never by this line.
+     *
+     * @param kind Read kind that is waiting.
+     * @param text Line the user submitted.
+     * @return The accepted answer or the refusal text.
+     */
+    ParsedAnswer parseAnswer(PendingRead kind, const String& text) const;
 
     /**
      * @brief Collects one command's parameters through a form, preferring a registered product form over the generated one.
@@ -246,25 +532,28 @@ struct VisualUserIO::Impl {
                               CommandTarget target);
 
     /**
-     * @brief Returns the kind of read that is waiting, or None when the line is a command line.
-     */
-    PendingRead pendingRead() const;
-
-    /**
-     * @brief Releases the read that is waiting, if there is one.
-     *
-     * @return true when a read was waiting and has been released.
-     */
-    bool cancelInteraction();
-
-    /**
      * @brief Refuses every later read and releases the one that is waiting; called by the destructor.
      */
     void close();
 
     void onLineEntered(const String& text);
     void onEscape();
-    void parseAndComplete(PendingRead kind, const String& text);
+
+    /**
+     * @brief Runs one command line to completion and writes its outcome to the console.
+     *
+     * @details
+     * - A named coroutine function, not an immediately invoked capturing lambda: a lambda's captures are members of
+     *   the closure object, which a temporary destroys at the end of the full expression while this detached run is
+     *   still suspended at its first co_await (the coroutine-lambda caveat in async_global.hpp). A parameter is copied
+     *   into the coroutine frame and lives as long as the run.
+     *
+     * @param self     The I/O state; borrowed, outlived by the command manager's drain of the run.
+     * @param declared The declaration the line was started under; the table that gives shaped outputs their headers.
+     * @param task     The command execution to await.
+     */
+    static vn::async::DetachedTask reportCommandResult(Impl* self, std::vector<CommandOutput> declared,
+                                                       vn::async::Task<CommandResult> task);
 
     /**
      * @brief Shows why an answer was refused and asks again.
@@ -287,70 +576,11 @@ struct VisualUserIO::Impl {
      */
     void appendOnApplicationThread(const String& message, ConsoleMessageType type);
 
-    /**
-     * @brief Renders a command's result into the console once the run finishes.
-     *
-     * A named coroutine function rather than a coroutine lambda: an immediately invoked lambda's
-     * closure is a temporary destroyed at the end of the full-expression while the frame keeps
-     * only a pointer to it (async_global.hpp's coroutine-lambda caveat).
-     *
-     * @param self Visual I/O to report through; must outlive the run.
-     * @param declared Output declarations the command was started under.
-     * @param task Command run whose result is rendered.
-     * @return A detached task completing once the outcome has been queued for the console.
-     */
-    static vn::async::DetachedTask reportCommandResult(Impl* self, std::vector<CommandOutput> declared,
-                                                       vn::async::Task<CommandResult> task);
-
-    /**
-     * @brief Records one answer and releases the read that asked for it.
-     *
-     * @details
-     * - The store happens under read_mutex, so a cancellation that races with the answer either lets
-     *   the store land (the read then returns it) or has already ended the read - never both.
-     * - An answer whose read is gone, or whose slot a different read already owns, is dropped: it
-     *   belongs to nobody, and handing it on would give another read a value it never asked for.
-     *
-     * @param kind  Read kind the answer was parsed for.
-     * @param slot  Answer slot of that kind.
-     * @param value Answer to store.
-     */
-    template <typename TValue>
-    void complete(PendingRead kind, std::optional<TValue> Impl::* slot, TValue value);
-
     /// The I/O this state belongs to: the command manager and the number parser are its API.
     VisualUserIO* owner{ nullptr };
 
-    /// Releases the read that is waiting: set by an answer or by a cancellation.
-    vn::async::AsyncManualResetEvent done;
-
-    /// Guards the transition into and out of one read: claiming `pending`, arming `done`, storing and
-    /// taking the answer. Readers on the console's own thread ask pendingRead(); only the transitions take
-    /// the lock, and none of them calls out while holding it.
-    mutable std::mutex read_mutex;
-
-    /// The read that is waiting, or None; guarded by read_mutex.
-    ///
-    /// Only one may wait for the user at a time, because the console shows a single prompt and two
-    /// waiting reads would share done and the answer slots.
-    PendingRead pending{ PendingRead::None };
-
-    /// True once the owner is being destroyed; guarded by read_mutex.
-    ///
-    /// A read started by a command that the destructor's cancellation just resumed is refused instead of
-    /// parking on an event that is about to die.
-    bool closed{ false };
-
-    /// Answer of the read that is waiting, one slot per kind, empty until the console side stores it;
-    /// guarded by read_mutex. The slot IS the answer: an empty one at wake-up means the read was
-    /// cancelled, so nothing else tracks that.
-    std::optional<String>                string_result;
-    std::optional<int>                   int_result;
-    std::optional<double>                double_result;
-    std::optional<math::Point3d>         point_result;
-    std::optional<std::filesystem::path> path_result;
-    std::optional<PathList>              paths_result;
-    std::optional<CommandArguments>      arguments_result;
+    /// The one interaction slot: the waiting read, its prompt ticket, its answer and its form-widget handle.
+    ReadSlot slot;
 
     /// The input form of the read being collected (a registered product form or the generated dialog). One per read,
     /// released when the NEXT read starts or when the IO is destroyed - a cancellation may end a read on a worker
@@ -364,10 +594,6 @@ struct VisualUserIO::Impl {
     /// Liveness of `arguments_form`: the wrapper and the widget it presents die together, so this is valid exactly
     /// while the pointer above may be used. Application thread only.
     QPointer<QWidget> arguments_form_alive;
-
-    /// Weak handle to the form's widget for a close posted from the thread that cancelled the read. Shared so the
-    /// posted call can check it after this object is gone; guarded by read_mutex.
-    std::shared_ptr<QPointer<QWidget>> arguments_widget;
 
     /// The host's table of product-supplied forms (GuiApplication owns it); borrowed, null until bound. Read only while
     /// a form is resolved, on the application thread.
@@ -455,7 +681,7 @@ void VisualUserIO::Impl::setConsolePanel(ConsolePanel* console)
     // The question was asked on the panel that is being replaced, so it cannot be answered any more: withdraw it and
     // let the command see nullopt, which it can act on - re-showing the prompt would mean retaining the whole request
     // and replaying it on a panel that may itself be on its way out. Unbinding is the same situation, so one path.
-    if (cancelInteraction()) {
+    if (slot.cancel()) {
         VN_LOGW("The console panel changed while a user-input read was waiting; releasing the read");
     }
 
@@ -535,8 +761,7 @@ void VisualUserIO::Impl::refreshCompletion()
         entries.push_back(ConsoleCommandEntry{ info.name, info.description, info.aliases, source, info.parameter_sets });
     }
 
-    auto* panel = console;
-    onConsolePanel(panel, [entries = std::move(entries)](ConsolePanel* target) { target->setCommandEntries(entries); });
+    postToConsole([entries = std::move(entries)](ConsolePanel* target) { target->setCommandEntries(entries); });
 }
 
 void VisualUserIO::putString(const String& str)
@@ -546,15 +771,10 @@ void VisualUserIO::putString(const String& str)
 
 void VisualUserIO::Impl::putString(const String& str)
 {
-    if (console == nullptr) {
-        return;
-    }
-
     // Commands print from whatever thread they resumed on, so the panel write is
     // marshalled: the panel is a QWidget and only the application thread may touch
     // it. Calling this from any thread is therefore safe.
-    auto* panel = console;
-    onConsolePanel(panel, [str](ConsolePanel* target) { target->append(ConsoleMessageType::Normal, str); });
+    postToConsole([str](ConsolePanel* target) { target->append(ConsoleMessageType::Normal, str); });
 }
 
 void VisualUserIO::clear()
@@ -564,12 +784,7 @@ void VisualUserIO::clear()
 
 void VisualUserIO::Impl::clear()
 {
-    if (console == nullptr) {
-        return;
-    }
-
-    auto* panel = console;
-    onConsolePanel(panel, [](ConsolePanel* target) { target->clear(); });
+    postToConsole([](ConsolePanel* target) { target->clear(); });
 }
 
 void VisualUserIO::cancelPendingInput()
@@ -583,68 +798,30 @@ void VisualUserIO::Impl::cancelPendingInput()
     // instead of holding the shutdown drain for its whole bound. Application::shutdown() calls this
     // while the event loop is already stopped, and it may be called from another thread, so nothing
     // here may end up touching the panel.
-    static_cast<void>(cancelInteraction());
-}
-
-VisualUserIO::Impl::PendingRead VisualUserIO::Impl::pendingRead() const
-{
-    // Taken under the lock so a reader cannot observe a slot that is being claimed or released.
-    const std::lock_guard lock(read_mutex);
-    return pending;
+    static_cast<void>(slot.cancel());
 }
 
 bool VisualUserIO::hasPendingInput() const
 {
     // `d` is created by the constructor and lives as long as this object, so the slot is always askable.
-    return d->pendingRead() != Impl::PendingRead::None;
-}
-
-template <typename TValue>
-bool VisualUserIO::Impl::beginRead(PendingRead kind, std::optional<TValue> VisualUserIO::Impl::* slot)
-{
-    const std::lock_guard lock(read_mutex);
-    if (closed) {
-        VN_LOGW("A user-input read was started while the visual I/O is shutting down; refusing it");
-        return false;
-    }
-    if (pending != PendingRead::None) {
-        VN_LOGW("A user-input read is already waiting; refusing the new one");
-        return false;
-    }
-
-    // Claiming, emptying and arming are one step: a cancel either arrives before this read exists (and
-    // is meant for the previous one) or after it is claimable, and an answer that a previous read left
-    // behind (a frame destroyed before it was resumed) cannot be mistaken for this one's.
-    pending     = kind;
-    this->*slot = std::nullopt;
-    done.reset();
-    return true;
+    return d->slot.pendingRead() != Impl::PendingRead::None;
 }
 
 void VisualUserIO::Impl::endRead() noexcept
 {
-    PendingRead                     finished;
-    std::shared_ptr<QPointer<QWidget>> form_widget;
-    {
-        const std::lock_guard lock(read_mutex);
-        finished     = pending;
-        pending      = PendingRead::None;
-        form_widget  = std::exchange(arguments_widget, nullptr);
-    }
+    const ReadSlot::Released finished = slot.release();
 
     // The prompt belongs to the read that asked for it: ending it here returns the line to command entry and drops the
     // picker, so neither the button nor an answer left behind can outlive its prompt. Reads end on the thread that
     // completed them - for a console read that is the application thread, where this call runs inline - so this cannot
     // overtake the next read's own setup.
-    if (console != nullptr) {
-        auto* panel = console;
-        onConsolePanel(panel, [](ConsolePanel* target) { target->endInput(); });
-    }
+    postToConsole([](ConsolePanel* target) { target->endInput(); });
 
     // A form has no console prompt to take down: dismiss it here instead. Cancellation may come from any thread, so the
     // widget is only touched on the application thread; the QPointer turns a form already destroyed by its owner into a
-    // no-op. Taking the handle above also drops the read's reference to the form.
-    if (finished == PendingRead::Arguments && form_widget != nullptr) {
+    // no-op. release() took the handle, which also drops the read's reference to the form.
+    const auto form_widget = finished.form_widget;
+    if (finished.kind == PendingRead::Arguments && form_widget != nullptr) {
         if (MainThreadDispatcher::isMainThread()) {
             if (*form_widget) {
                 (*form_widget)->close();
@@ -662,15 +839,16 @@ void VisualUserIO::Impl::endRead() noexcept
 
 void VisualUserIO::Impl::showPrompt(const ReadUi& ui)
 {
-    if (console == nullptr) {
-        return;
-    }
-
     // The prompt is recorded inside the marshalled call, so the member it lives in is only ever touched on
     // the application thread (reprompt() reads it there when the user enters something invalid).
-    auto* panel = console;
-    auto  state = prompt_state;
-    onConsolePanel(panel, [state, ui](ConsolePanel* target) {
+    const std::shared_ptr<PromptTicket> ticket = slot.ticket();
+    auto                                state  = prompt_state;
+    postToConsole([state, ui, ticket](ConsolePanel* target) {
+        if (ticket->revoked.load()) {
+            // The read ended while this call was queued: showing its prompt now would leave the line answering with
+            // nobody waiting, and could overwrite the prompt of a read that started since.
+            return;
+        }
         *state = ui;
         target->setInputAction(ui.action);
         target->beginInput(ui.prompt, ui.initial_text);
@@ -678,32 +856,28 @@ void VisualUserIO::Impl::showPrompt(const ReadUi& ui)
 }
 
 template <typename TValue>
-vn::async::Task<std::optional<TValue>>
-VisualUserIO::Impl::read(PendingRead kind, ReadUi ui, std::optional<TValue> VisualUserIO::Impl::* slot)
+vn::async::Task<std::optional<TValue>> VisualUserIO::Impl::read(PendingRead kind, ReadUi ui)
 {
-    if (!beginRead(kind, slot)) {
+    if (!slot.claim(kind)) {
         co_return std::nullopt;
     }
     const ReadScope scope{ this }; // frees the interaction slot however this ends
 
     showPrompt(ui);
 
-    co_await done;
-
-    // Taken while this read still owns the slot (endRead() runs when this returns) and emptied on the way
-    // out, so the value cannot be read twice, and an empty slot is exactly "the read was cancelled".
-    std::optional<TValue> answer;
-    {
-        const std::lock_guard lock(read_mutex);
-        answer = std::exchange(this->*slot, std::nullopt);
+    // wait() takes the answer while this read still owns the slot (release() runs when this returns), and an
+    // empty slot is exactly "the read was cancelled".
+    std::optional<ReadAnswer> stored = co_await slot.wait();
+    if (!stored) {
+        co_return std::nullopt;
     }
-    co_return answer;
+    co_return std::get<TValue>(std::move(*stored));
 }
 
 vn::async::Task<std::optional<CommandArguments>>
 VisualUserIO::Impl::readArguments(const CommandInputRequest& request)
 {
-    if (!beginRead(PendingRead::Arguments, &Impl::arguments_result)) {
+    if (!slot.claim(PendingRead::Arguments)) {
         co_return std::nullopt;
     }
     const ReadScope scope{ this }; // releases the slot and dismisses the form however this ends
@@ -715,14 +889,11 @@ VisualUserIO::Impl::readArguments(const CommandInputRequest& request)
         co_return std::nullopt;
     }
 
-    co_await done;
-
-    std::optional<CommandArguments> answer;
-    {
-        const std::lock_guard lock(read_mutex);
-        answer = std::exchange(arguments_result, std::nullopt);
+    std::optional<ReadAnswer> stored = co_await slot.wait();
+    if (!stored) {
+        co_return std::nullopt;
     }
-    co_return answer;
+    co_return std::get<CommandArguments>(std::move(*stored));
 }
 
 bool VisualUserIO::Impl::showArgumentsForm(const CommandInputRequest& request)
@@ -764,11 +935,8 @@ void VisualUserIO::Impl::showArgumentsFormNow(const String& command, const Strin
 {
     // A show that was queued from another thread may arrive after the read was cancelled: then there is nothing to ask,
     // so nothing is built and the form the previous read left behind is released by the next read, not by this call.
-    {
-        const std::lock_guard lock(read_mutex);
-        if (pending != PendingRead::Arguments) {
-            return;
-        }
+    if (slot.pendingRead() != PendingRead::Arguments) {
+        return;
     }
 
     // A form is per read: the one the previous read left behind is released here, on the application thread, before the
@@ -790,7 +958,7 @@ void VisualUserIO::Impl::showArgumentsFormNow(const String& command, const Strin
     if (!form) {
         if (sets.empty()) {
             // Nothing to ask and no product form: answer an empty record so a command with no declaration still runs.
-            complete(PendingRead::Arguments, &Impl::arguments_result, CommandArguments{});
+            slot.complete(PendingRead::Arguments, ReadAnswer{ CommandArguments{} });
             return;
         }
         // The generated form is an OWNED WINDOW of the main window that showed it: it stays above that window and is
@@ -810,7 +978,7 @@ void VisualUserIO::Impl::showArgumentsFormNow(const String& command, const Strin
     QWidget*          native = active->impl<QWidget>();
 
     // A parameter form is a secondary window whatever its owner: closing the last PRIMARY window ends the application,
-    // and the shutdown then cancels this read and releases the form (`cancelInteraction()`). Without the attribute a
+    // and the shutdown then cancels this read and releases the form (cancelPendingInput()). Without the attribute a
     // parentless form (no current window) would keep the process alive after its window is gone.
     if (native != nullptr) {
         native->setAttribute(Qt::WA_QuitOnClose, false);
@@ -818,14 +986,10 @@ void VisualUserIO::Impl::showArgumentsFormNow(const String& command, const Strin
     arguments_form_alive = native;
 
     auto widget = std::make_shared<QPointer<QWidget>>(native);
-    {
-        const std::lock_guard lock(read_mutex);
-        if (pending != PendingRead::Arguments) {
-            // Cancelled while the form was being built: no one is waiting for it any more, so it is never shown and the
-            // next read releases it.
-            return;
-        }
-        arguments_widget = widget;
+    if (!slot.setFormWidget(widget)) {
+        // Cancelled while the form was being built: no one is waiting for it any more, so it is never shown and the
+        // next read releases it.
+        return;
     }
 
     const std::weak_ptr<Lifetime> alive = lifetime;
@@ -834,25 +998,21 @@ void VisualUserIO::Impl::showArgumentsFormNow(const String& command, const Strin
             return;
         }
         if (answer.has_value()) {
-            complete(PendingRead::Arguments, &Impl::arguments_result, std::move(*answer));
+            slot.complete(PendingRead::Arguments, ReadAnswer{ std::move(*answer) });
         }
         else {
             // Closing the form is a cancellation, the same event that releases a console read on Escape.
-            static_cast<void>(cancelInteraction());
+            static_cast<void>(slot.cancel());
         }
     });
 }
 
 void VisualUserIO::Impl::close()
 {
-    {
-        const std::lock_guard lock(read_mutex);
-        closed = true;
-    }
+    slot.close();
+    slot.cancel();
 
-    cancelInteraction();
-
-    if (pendingRead() != PendingRead::None) {
+    if (slot.pendingRead() != PendingRead::None) {
         // The resumed command started another read; close() already refused it, so reaching this point
         // means a read was still waiting while the owner went away.
         VN_LOGW("VisualUserIO destroyed while a user-input read was still pending: drain the command first");
@@ -861,22 +1021,22 @@ void VisualUserIO::Impl::close()
 
 vn::async::Task<std::optional<String>> VisualUserIO::askStringAsync(const String& prompt)
 {
-    return d->read(Impl::PendingRead::String, Impl::ReadUi{ .prompt = prompt }, &Impl::string_result);
+    return d->read<String>(Impl::PendingRead::String, Impl::ReadUi{ .prompt = prompt });
 }
 
 vn::async::Task<std::optional<int>> VisualUserIO::askIntAsync(const String& prompt)
 {
-    return d->read(Impl::PendingRead::Int, Impl::ReadUi{ .prompt = prompt }, &Impl::int_result);
+    return d->read<int>(Impl::PendingRead::Int, Impl::ReadUi{ .prompt = prompt });
 }
 
 vn::async::Task<std::optional<double>> VisualUserIO::askDoubleAsync(const String& prompt)
 {
-    return d->read(Impl::PendingRead::Double, Impl::ReadUi{ .prompt = prompt }, &Impl::double_result);
+    return d->read<double>(Impl::PendingRead::Double, Impl::ReadUi{ .prompt = prompt });
 }
 
 vn::async::Task<std::optional<math::Point3d>> VisualUserIO::askPoint3dAsync(const String& prompt)
 {
-    return d->read(Impl::PendingRead::Point, Impl::ReadUi{ .prompt = prompt }, &Impl::point_result);
+    return d->read<math::Point3d>(Impl::PendingRead::Point, Impl::ReadUi{ .prompt = prompt });
 }
 
 namespace
@@ -914,61 +1074,45 @@ vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::askFileAsync
 {
     const String requirements = requirementSummary(options.extensions, /*multiple=*/false);
 
-    Impl::ReadUi ui;
     // The picker follows the same rule the answer is checked by: a path that need not exist yet is a SAVE, so the
     // dialog asks for a name instead of an existing file.
-    ui.action.kind    = options.require_existing ? ConsoleInputKind::File : ConsoleInputKind::SaveFile;
-    ui.action.filter  = pickerFilter(filterPatterns(options));
-    ui.action.tooltip = (options.require_existing ? vn::appfw::translate("appfw", "Choose a file…")
-                                                  : vn::appfw::translate("appfw", "Save file…")) + requirements;
-    ui.prompt         = promptWithRequirements(prompt, requirements);
-    ui.initial_text   = String(options.suggested_path.u8string());
-    ui.file_options   = options;
+    const ConsoleInputKind kind    = options.require_existing ? ConsoleInputKind::File : ConsoleInputKind::SaveFile;
+    const String           tooltip = (options.require_existing ? vn::appfw::translate("appfw", "Choose a file…")
+                                                               : vn::appfw::translate("appfw", "Save file…")) + requirements;
 
-    return d->read(Impl::PendingRead::File, std::move(ui), &Impl::path_result);
+    return d->read<std::filesystem::path>(
+      Impl::PendingRead::File,
+      Impl::pathReadUi(kind, promptWithRequirements(prompt, requirements), pickerFilter(filterPatterns(options)), tooltip, options));
 }
 
 vn::async::Task<std::optional<UserIO::PathList>> VisualUserIO::askFilesAsync(const String& prompt, const FileReadOptions& options)
 {
     const String requirements = requirementSummary(options.extensions, /*multiple=*/true);
 
-    Impl::ReadUi ui;
-    ui.action.kind    = ConsoleInputKind::Files;
-    ui.action.filter  = pickerFilter(filterPatterns(options));
-    ui.action.tooltip = vn::appfw::translate("appfw", "Choose a file…") + requirements;
-    ui.prompt         = promptWithRequirements(prompt, requirements);
-    ui.initial_text   = String(options.suggested_path.u8string());
-    ui.file_options   = options;
-
-    return d->read(Impl::PendingRead::Files, std::move(ui), &Impl::paths_result);
+    return d->read<PathList>(Impl::PendingRead::Files,
+                             Impl::pathReadUi(ConsoleInputKind::Files, promptWithRequirements(prompt, requirements),
+                                              pickerFilter(filterPatterns(options)),
+                                              vn::appfw::translate("appfw", "Choose a file…") + requirements, options));
 }
 
 vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::askDirectoryAsync(const String& prompt, const DirectoryReadOptions& options)
 {
     const String requirements = requirementSummary({}, /*multiple=*/false);
 
-    Impl::ReadUi ui;
-    ui.action.kind    = ConsoleInputKind::Directory;
-    ui.action.tooltip = vn::appfw::translate("appfw", "Choose a directory…") + requirements;
-    ui.prompt         = promptWithRequirements(prompt, requirements);
-    ui.initial_text   = String(options.suggested_path.u8string());
-    ui.dir_options    = options;
-
-    return d->read(Impl::PendingRead::Dir, std::move(ui), &Impl::path_result);
+    return d->read<std::filesystem::path>(
+      Impl::PendingRead::Dir,
+      Impl::pathReadUi(ConsoleInputKind::Directory, promptWithRequirements(prompt, requirements), String{},
+                       vn::appfw::translate("appfw", "Choose a directory…") + requirements, options));
 }
 
 vn::async::Task<std::optional<UserIO::PathList>> VisualUserIO::askDirectoriesAsync(const String& prompt, const DirectoryReadOptions& options)
 {
     const String requirements = requirementSummary({}, /*multiple=*/true);
 
-    Impl::ReadUi ui;
-    ui.action.kind    = ConsoleInputKind::Directories;
-    ui.action.tooltip = vn::appfw::translate("appfw", "Choose a directory…") + requirements;
-    ui.prompt         = promptWithRequirements(prompt, requirements);
-    ui.initial_text   = String(options.suggested_path.u8string());
-    ui.dir_options    = options;
-
-    return d->read(Impl::PendingRead::Dirs, std::move(ui), &Impl::paths_result);
+    return d->read<PathList>(Impl::PendingRead::Dirs,
+                             Impl::pathReadUi(ConsoleInputKind::Directories, promptWithRequirements(prompt, requirements),
+                                              String{}, vn::appfw::translate("appfw", "Choose a directory…") + requirements,
+                                              options));
 }
 
 vn::async::Task<std::optional<vn::appfw::CommandArguments>>
@@ -998,44 +1142,26 @@ VisualUserIO::readInputAsync(const vn::appfw::CommandInputRequest& request)
     co_return co_await d->readArguments(request);
 }
 
-vn::async::DetachedTask VisualUserIO::Impl::reportCommandResult(Impl* self, std::vector<CommandOutput> declared,
-                                                                vn::async::Task<CommandResult> task)
-{
-    const auto result = co_await std::move(task);
-
-    // The console shows the SAME block the CLI prints (message, then every declared output by its
-    // shape), in the panel's colours. This host's own chrome is the one sentence a script does not
-    // need: a GUI must say that something failed, where a shell reads the exit code. The panel IS
-    // the medium, so it states the width.
-    const std::size_t columns =
-        self->console != nullptr ? self->console->columns() : vn::appfw::detail::kDefaultTextColumns;
-    String text = commandResultText(result, declared, columns);
-    const ConsoleMessageType type = result.succeeded() ? ConsoleMessageType::Normal
-                                  : result.status() == CommandStatus::NotApplicable ? ConsoleMessageType::Warning
-                                                                                   : ConsoleMessageType::Error;
-    if (text.empty()) {
-        if (result.succeeded() || result.status() == CommandStatus::NotApplicable) {
-            co_return;
-        }
-        text = vn::appfw::translate("appfw", "The command failed");
-    }
-    self->appendOnApplicationThread(text, type);
-}
-
 void VisualUserIO::Impl::onLineEntered(const String& text)
 {
     // One snapshot of the slot decides what this line is: an answer to the pending read, or a command. A generated
     // form answers through its own widget, not this input line, so the line cannot be parsed as its answer. Dispatching
     // it anyway would start a command whose own read is then refused by this same slot - a failure three steps away
     // from the cause. Say so here instead, and let the user finish the form.
-    const PendingRead kind = pendingRead();
+    const PendingRead kind = slot.pendingRead();
     if (kind != PendingRead::None) {
         if (kind == PendingRead::Arguments) {
             appendOnApplicationThread(vn::appfw::translate("appfw", "Finish the parameter form before entering a command"),
                                       ConsoleMessageType::Warning);
             return;
         }
-        parseAndComplete(kind, text);
+        ParsedAnswer parsed = parseAnswer(kind, text);
+        if (parsed.answer) {
+            slot.complete(kind, std::move(*parsed.answer));
+        }
+        else {
+            reprompt(parsed.refusal, parsed.keeps_text ? text : String{});
+        }
         return;
     }
 
@@ -1068,19 +1194,37 @@ void VisualUserIO::Impl::onLineEntered(const String& text)
     }
 }
 
+vn::async::DetachedTask VisualUserIO::Impl::reportCommandResult(Impl* self, std::vector<CommandOutput> declared,
+                                                                 vn::async::Task<CommandResult> task)
+{
+    const auto result = co_await std::move(task);
+
+    // The console shows the SAME block the CLI prints (message, then every declared output by its shape), in the
+    // panel's colours. This host's own chrome is the one sentence a script does not need: a GUI must say that
+    // something failed, where a shell reads the exit code. The panel IS the medium, so it states the width.
+    const std::size_t columns =
+        self->console != nullptr ? self->console->columns() : vn::appfw::detail::kDefaultTextColumns;
+    String text = commandResultText(result, declared, columns);
+    const ConsoleMessageType type = result.succeeded() ? ConsoleMessageType::Normal
+                                  : result.status() == CommandStatus::NotApplicable ? ConsoleMessageType::Warning
+                                                                                    : ConsoleMessageType::Error;
+    if (text.empty()) {
+        if (result.succeeded() || result.status() == CommandStatus::NotApplicable) {
+            co_return;
+        }
+        text = vn::appfw::translate("appfw", "The command failed");
+    }
+    self->appendOnApplicationThread(text, type);
+}
+
 void VisualUserIO::Impl::appendOnApplicationThread(const String& message, ConsoleMessageType type)
 {
-    if (!console) {
-        return;
-    }
-
-    auto* panel = console;
-    onConsolePanel(panel, [message, type](ConsolePanel* target) { target->append(type, message); });
+    postToConsole([message, type](ConsolePanel* target) { target->append(type, message); });
 }
 
 void VisualUserIO::Impl::onEscape()
 {
-    if (cancelInteraction()) {
+    if (slot.cancel()) {
         return;
     }
 
@@ -1095,105 +1239,72 @@ void VisualUserIO::Impl::onEscape()
     }
 }
 
-void VisualUserIO::Impl::parseAndComplete(PendingRead kind, const String& text)
+VisualUserIO::Impl::ParsedAnswer VisualUserIO::Impl::parseAnswer(PendingRead kind, const String& text) const
 {
     switch (kind) {
-    case PendingRead::String: complete(kind, &Impl::string_result, text); break;
+    case PendingRead::String: return ParsedAnswer{ ReadAnswer{ text }, {}, false };
 
     case PendingRead::Int:
     {
         int value = 0;
         if (VisualUserIO::parseInt(text, value)) {
-            complete(kind, &Impl::int_result, value);
+            return ParsedAnswer{ ReadAnswer{ value }, {}, false };
         }
-        else {
-            reprompt(vn::appfw::translate("appfw", "Enter an integer"), {});
-        }
-        break;
+        return ParsedAnswer{ std::nullopt, vn::appfw::translate("appfw", "Enter an integer"), false };
     }
 
     case PendingRead::Double:
     {
-        bool         ok    = false;
-        const double value = text.trimmed().toDouble(&ok);
-        if (ok && std::isfinite(value)) {
-            complete(kind, &Impl::double_result, value);
+        double value = 0.0;
+        if (VisualUserIO::parseDouble(text, value)) {
+            return ParsedAnswer{ ReadAnswer{ value }, {}, false };
         }
-        else {
-            reprompt(vn::appfw::translate("appfw", "Enter a number"), {});
-        }
-        break;
+        return ParsedAnswer{ std::nullopt, vn::appfw::translate("appfw", "Enter a number"), false };
     }
 
     case PendingRead::Point:
     {
-        const auto parts = text.split(u8',');
-        if (parts.size() == 3) {
-            bool   x_ok = false;
-            bool   y_ok = false;
-            bool   z_ok = false;
-            double x    = parts[0].trimmed().toDouble(&x_ok);
-            double y    = parts[1].trimmed().toDouble(&y_ok);
-            double z    = parts[2].trimmed().toDouble(&z_ok);
-            if (x_ok && y_ok && z_ok && std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) {
-                math::Point3d point;
-                point.x = x;
-                point.y = y;
-                point.z = z;
-                complete(kind, &Impl::point_result, point);
-                break;
-            }
+        math::Point3d point;
+        if (VisualUserIO::parsePoint3d(text, point)) {
+            return ParsedAnswer{ ReadAnswer{ point }, {}, false };
         }
-        reprompt(vn::appfw::translate("appfw", "Enter a point as x,y,z"), {});
-        break;
+        return ParsedAnswer{ std::nullopt, vn::appfw::translate("appfw", "Enter a point as x,y,z"), false };
     }
 
     case PendingRead::File:
     {
-        const PathCheckResult check = checkPath(text, prompt_state->file_options);
+        const PathCheckResult check = checkPath(text, std::get<FileReadOptions>(prompt_state->path_options));
         if (check.path) {
-            complete(kind, &Impl::path_result, *check.path);
+            return ParsedAnswer{ ReadAnswer{ *check.path }, {}, false };
         }
-        else {
-            reprompt(check.message, text);
-        }
-        break;
+        return ParsedAnswer{ std::nullopt, check.message, true };
     }
 
     case PendingRead::Files:
     {
-        const PathLineCheckResult check = checkPathLine(text, prompt_state->file_options);
+        const PathLineCheckResult check = checkPathLine(text, std::get<FileReadOptions>(prompt_state->path_options));
         if (check.paths) {
-            complete(kind, &Impl::paths_result, *check.paths);
+            return ParsedAnswer{ ReadAnswer{ *check.paths }, {}, false };
         }
-        else {
-            reprompt(check.message, text);
-        }
-        break;
+        return ParsedAnswer{ std::nullopt, check.message, true };
     }
 
     case PendingRead::Dir:
     {
-        const PathCheckResult check = checkPath(text, prompt_state->dir_options);
+        const PathCheckResult check = checkPath(text, std::get<DirectoryReadOptions>(prompt_state->path_options));
         if (check.path) {
-            complete(kind, &Impl::path_result, *check.path);
+            return ParsedAnswer{ ReadAnswer{ *check.path }, {}, false };
         }
-        else {
-            reprompt(check.message, text);
-        }
-        break;
+        return ParsedAnswer{ std::nullopt, check.message, true };
     }
 
     case PendingRead::Dirs:
     {
-        const PathLineCheckResult check = checkPathLine(text, prompt_state->dir_options);
+        const PathLineCheckResult check = checkPathLine(text, std::get<DirectoryReadOptions>(prompt_state->path_options));
         if (check.paths) {
-            complete(kind, &Impl::paths_result, *check.paths);
+            return ParsedAnswer{ ReadAnswer{ *check.paths }, {}, false };
         }
-        else {
-            reprompt(check.message, text);
-        }
-        break;
+        return ParsedAnswer{ std::nullopt, check.message, true };
     }
 
     case PendingRead::Arguments:
@@ -1204,53 +1315,16 @@ void VisualUserIO::Impl::parseAndComplete(PendingRead kind, const String& text)
 
     case PendingRead::None: break;
     }
+    return ParsedAnswer{ std::nullopt, {}, false };
 }
 
 void VisualUserIO::Impl::reprompt(const String& message, const String& text)
 {
-    if (!console) {
-        return;
-    }
-
-    auto*        panel  = console;
     const String prompt = prompt_state->prompt;
-    onConsolePanel(panel, [message, prompt, text](ConsolePanel* target) {
+    postToConsole([message, prompt, text](ConsolePanel* target) {
         target->append(ConsoleMessageType::Error, message);
         target->beginInput(prompt, text);
     });
-}
-
-template <typename TValue>
-void VisualUserIO::Impl::complete(PendingRead kind, std::optional<TValue> VisualUserIO::Impl::* slot, TValue value)
-{
-    {
-        const std::lock_guard lock(read_mutex);
-        if (pending != kind) {
-            // The read that asked is gone (cancelled), or a different one already owns the slot: the
-            // answer belongs to nobody.
-            return;
-        }
-        this->*slot = std::move(value);
-    }
-
-    // Outside the lock: set() resumes the waiting coroutine on this thread, and that continuation takes
-    // read_mutex again to take the answer.
-    done.set();
-}
-
-bool VisualUserIO::Impl::cancelInteraction()
-{
-    {
-        const std::lock_guard lock(read_mutex);
-        if (pending == PendingRead::None) {
-            return false;
-        }
-    }
-
-    // Outside the lock, like complete(): the read resumes here and takes the (still empty) slot, which is
-    // what turns a cancellation into std::nullopt.
-    done.set();
-    return true;
 }
 
 VN_APPFWGUI_NS_END
