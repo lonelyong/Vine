@@ -876,12 +876,15 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `ConsoleOutputView` (theme colors, scrollback, `columns()`), `ConsoleInputLine` (key routing), `ConsoleCompletion`
   (candidate rows + frameless Qt::Tool popup + outside-click filter), `ConsoleInputPicker` (trailing button, dialog,
   path insertion). `CommandCompleter` is the fifth private collaborator (`CommandCompleter.hpp/.cpp`, `VN_APPFW_API` for `CommandCompleterTest`).
-- `VisualUserIO::Impl::ReadSlot` owns the interaction slot (`pending / answer / done / closed / form widget`) under one lock (`claim / release /
-  complete / cancel / close / ticket / wait`); `read<T>` and `readArguments()` await `slot.wait()`. `claim()` issues a `PromptTicket`; `release()` revokes it; the
-  posted prompt show checks `revoked`, so a show queued before a cancel/answer no longer re-arms the line (`UserIOTest.AQueuedPromptFromACancelledReadDoesNotReachThePanel`).
+- `VisualUserIO::Impl::ReadSlot` owns the interaction slot (`pending / ui / answer / done / closed / form widget`) under one lock (`claim / release /
+  waiting / complete / cancel / close / ticket / wait`); `read<T>` and `readArguments()` await `slot.wait()`. `claim(kind, ui)` stores the read's `ReadUi`, so `waiting()` hands
+  kind + ticket + UI out as one snapshot and a line answered before the queued prompt show runs is parsed against THAT read's options (not a stale `prompt_state`; a shared
+  one threw `std::bad_variant_access` on the first read). `claim()` issues a `PromptTicket`, `release()` revokes it; the posted prompt show, the queued form show
+  (`showArgumentsFormNow`) and `complete(ticket, ...)` / `cancel(ticket)` from stored callbacks all check the ticket, so a stale call cannot re-arm, answer or cancel the next
+  read (`UserIOTest.AQueuedPromptFromACancelledReadDoesNotReachThePanel`, `UserIOTest.ALineEnteredBeforeTheQueuedPromptShowsIsCheckedAgainstItsOwnRead`).
 - `VisualUserIO`'s waiting read owns one typed answer: `ReadAnswer` (`std::variant<monostate, String, int, double,
-  Point3d, path, PathList, CommandArguments>`) held in `ReadSlot`; `parseAnswer()` is pure and returns answer or
-  refusal (+ keeps_text), `ReadSlot::complete(kind, ReadAnswer)` stores and wakes `done`, `read<T>` takes `std::get<T>`.
+  Point3d, path, PathList, CommandArguments>`) held in `ReadSlot`; `parseAnswer(kind, ui, text)` is pure and returns answer or
+  refusal (+ keeps_text), `ReadSlot::complete(ticket, ReadAnswer)` stores and wakes `done`, `read<T>` takes `std::get<T>`.
   Every console touch goes through `Impl::postToConsole(fn)` (unbound no-op + QPointer guard).
 - `UserIO::parseInt() / parseDouble() / parsePoint3d()` are the shared answer-text rules for both backends.
   `checkPath()` / `checkPathLine()` map both option types onto one internal `PathRule` (directory flag,
@@ -890,6 +893,11 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - `ConsoleUserIO::StdinReader` owns the reader thread, buffer, cancellation and wake event behind methods
   (`beginWait / requestCancel / wake / stop / readLineAsync`); lock order stays state mutex then reader mutex, and
   `wake()` runs outside both.
+- `VisualUserIO::Impl::console` is `std::atomic<ConsolePanel*>` (bound on the application thread, posted to from any
+  thread); `reportCommandResult` renders inside `postToConsole` on the application thread and reads `target->columns()`
+  there, never from the thread the command resumed on.
+- `ConsoleInputPicker` bumps `action_generation_` on every `setAction()`; `open()` compares it after the dialog's nested
+  loop, so a stale pick is dropped even when a same-kind read replaced the action.
 ## Plugin install/uninstall answer with an outcome (2026-12-14)
 
 - **`installPlugin()` returns `PluginInstallResult`**, not a `String` whose emptiness means failure:

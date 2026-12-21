@@ -145,7 +145,8 @@ ConsoleCompletion::~ConsoleCompletion()
 
 void ConsoleCompletion::setEntries(std::vector<ConsoleCommandEntry> entries)
 {
-    // Drop the rows first: they borrow the entry set the completer is about to replace.
+    // A popup still showing rows built from the previous entry set goes away with it; the next keystroke completes
+    // from the new set.
     dismiss();
     completer_.setEntries(std::move(entries));
 }

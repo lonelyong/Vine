@@ -55,7 +55,7 @@ struct ConsoleWordCompletion {
 class VN_APPFW_API CommandCompleter {
   public:
     /**
-     * @brief Replaces the candidate set and sorts it by name for stable order.
+     * @brief Replaces the candidate set and sorts it by source, then name, for a stable order.
      *
      * @param entries Candidate commands.
      */

@@ -11981,6 +11981,44 @@ class WorkerThreadReadCommand : public vn::appfw::Command {
 
 VN_OBJECT_META_IMPL(WorkerThreadReadCommand, vn::appfw::Command)
 
+// 在非应用线程上结束的命令：结果（连同面板宽度）必须在应用线程上渲染进面板，不能在恢复线程上碰 QWidget。
+class WorkerThreadFinishCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"workerFinish";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::String description() const override
+    {
+        return u8"finishes on a worker thread";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        co_await vn::async::sleepFor(std::chrono::milliseconds(1));
+        s_finish_thread = std::this_thread::get_id();
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, u8"worker done");
+    }
+
+    /// 命令真正返回时所在的线程，用于断言这条路径确实不在应用线程上。
+    inline static std::thread::id s_finish_thread;
+};
+
+VN_OBJECT_META_IMPL(WorkerThreadFinishCommand, vn::appfw::Command)
+
 // 在命令内部调用"取消并排空"。
 class DrainFromInsideCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -13322,6 +13360,75 @@ TEST(UserIOTest, AQueuedPromptFromACancelledReadDoesNotReachThePanel)
     bindConsole(app, nullptr);
 }
 
+// 提示还没上屏（"显示提示"的调用还在应用线程队列里）就回车：这一行必须按**这次读**自己的选项判定。
+// 旧实现把选项随"显示提示"的投递才写进共享成员，此刻装的还是上一次读的选项（或空的 monostate），
+// 路径读直接 std::get 抛异常，或者按上一次读的选项错判。
+TEST(UserIOTest, ALineEnteredBeforeTheQueuedPromptShowsIsCheckedAgainstItsOwnRead)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* io = vn::obj_cast<guifw::VisualUserIO>(app->userIO());
+    ASSERT_NE(io, nullptr);
+
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    ASSERT_NE(output, nullptr);
+
+    const auto dir = makeTempCaseDir("queuedopts");
+    const auto stl = dir / "mesh.stl";
+    touchFile(stl);
+
+    const auto deadline     = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const auto wait_pending = [&] {
+        while (!io->hasPendingInput() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return io->hasPendingInput();
+    };
+
+    // 先做一次目录读并让提示真正上屏：共享的提示状态里留下的是"目录读"的选项。
+    std::optional<std::filesystem::path> directory_picked;
+    std::thread                          dir_runner([&] { directory_picked = io->askDirectoryAsync(u8"目录> ").result(); });
+    ASSERT_TRUE(wait_pending());
+    while (!output->toPlainText().contains(QStringLiteral("目录> ")) && std::chrono::steady_clock::now() < deadline) {
+        static_cast<void>(app->mainThreadDispatcher()->deliverPostedCalls());
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    panel.line_entered.trigger(pathText(dir));
+    dir_runner.join();
+    ASSERT_TRUE(directory_picked.has_value());
+
+    // 文件读从工作线程发起：交互槽已归它，但"显示提示"的调用还没交付。
+    std::optional<std::filesystem::path> picked;
+    std::thread                          runner([&] {
+        picked = io->askFileAsync(u8"网格> ", vn::appfw::UserIO::FileReadOptions{ { u8"stl" } }).result();
+    });
+    ASSERT_TRUE(wait_pending());
+
+    // 提示未上屏就回车：按这次读的 .stl 选项校验，合法即成为答案（不抛异常、也不按上一次的目录选项判）。
+    EXPECT_NO_THROW(panel.line_entered.trigger(pathText(stl)));
+
+    // 被错判时读会一直挂着：先取消再 join，避免用例卡死。
+    const auto answered = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!picked.has_value() && std::chrono::steady_clock::now() < answered) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if (!picked.has_value()) {
+        io->cancelPendingInput();
+    }
+    runner.join();
+
+    ASSERT_TRUE(picked.has_value()) << "排队中的提示未上屏时，回车也要按这次读自己的选项判定";
+    EXPECT_EQ(*picked, stl);
+
+    static_cast<void>(app->mainThreadDispatcher()->deliverPostedCalls());
+    bindConsole(app, nullptr);
+
+    std::error_code error;
+    std::filesystem::remove_all(dir, error);
+}
+
 // 历史有界：一个跑了很多命令的会话不能无限长（旧行为每执行一行长一条）。
 TEST(CommandHistoryTest, DropsTheOldestEntryAtTheBound)
 {
@@ -13589,8 +13696,48 @@ TEST(UserIOTest, ReadStartedOnAWorkerThreadIsMarshalledAndReprompts)
     cm->clearHistory();
 }
 
+// 命令在非应用线程上结束（sleepFor 在定时器线程上恢复）时，结果仍在应用线程上渲染进面板：
+// 面板是 QWidget，宽度（columns()）也只能在那里量。旧实现在恢复线程上读 console->columns()
+// 并把渲染放在那里做。
+TEST(UserIOTest, ACommandFinishingOnAWorkerThreadRendersItsResultOnTheApplicationThread)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+    auto* cm = app->commandManager();
+    ASSERT_NE(cm, nullptr);
+
+    const auto name = vn::String(u8"workerFinish");
+    cm->unregisterCommand(name);
+    ASSERT_TRUE(cm->registerCommand<WorkerThreadFinishCommand>(name));
+
+    guifw::ConsolePanel panel;
+    bindConsole(app, &panel);
+    auto* output = panel.impl<QWidget>()->findChild<QPlainTextEdit*>();
+    ASSERT_NE(output, nullptr);
+
+    const auto app_thread = std::this_thread::get_id();
+    const auto deadline   = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    cm->clearHistory();
+    WorkerThreadFinishCommand::s_finish_thread = {};
+    panel.line_entered.trigger(name);
+
+    while (!output->toPlainText().contains(QStringLiteral("worker done")) && std::chrono::steady_clock::now() < deadline) {
+        EXPECT_TRUE(app->mainThreadDispatcher()->deliverPostedCalls());
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    const bool rendered = output->toPlainText().contains(QStringLiteral("worker done"));
+
+    bindConsole(app, nullptr);
+    cm->unregisterCommand(name);
+    cm->clearHistory();
+
+    EXPECT_NE(WorkerThreadFinishCommand::s_finish_thread, std::thread::id{}) << "用例前提：命令必须真的跑完";
+    EXPECT_NE(WorkerThreadFinishCommand::s_finish_thread, app_thread) << "用例前提：命令必须在非应用线程上结束";
+    EXPECT_TRUE(rendered) << "工作线程上结束的命令，结果没有按面板在上屏";
+}
+
 // 命令不能在自己身上"取消并排空"：它自己所在的链正是要排空的对象，只有它返回
-// 之后那条链才会结束。文档里给出了正确做法（Application::quit() + 宿主收尾），
+// 之后那条链才会结束。文档里给出了正确做法（`Application::quit()` + 宿主收尾），
 // 这里把"必定失败"这个事实钉住，避免被误当成可用路径。
 TEST_F(GuiTest, CommandManager_CancelAllAndWaitFromInsideCommandCannotSucceed)
 {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -64,6 +65,8 @@ class ConsoleInputPicker {
     ReportFn           report_;
     ConsoleInputAction action_{};
     QAction*           button_{ nullptr };
+    /// Every setAction() bumps it, so a dialog still open when the action changes drops what was picked.
+    std::uint64_t      action_generation_{ 0 };
 };
 
 VN_APPFWGUI_NS_END

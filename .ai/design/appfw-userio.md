@@ -55,14 +55,17 @@ Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatch
 - Start, answer and cancellation are one serialized transition (the slot lock in `VisualUserIO`'s `ReadSlot`, the state lock in `ConsoleUserIO`), so a cancel that races with an answer or
   with a starting read can neither lose the wakeup nor discard the answer: the answer slot is the result - claiming the slot, emptying it and arming the wakeup happen together,
   a cancel only wakes the read (which hands back whatever the slot holds), and an answer whose read is gone, or whose slot a different read already owns, is dropped.
-- `VisualUserIO`'s slot is its own type (`Impl::ReadSlot`): `claim`, `release`, `complete`, `cancel`, `close`, `ticket` and `wait` live behind its methods under one lock, and
-  `read<T>` / `readArguments()` await `slot.wait()`. Each claim issues a `PromptTicket`; `release()` revokes it and the posted prompt show checks it when it runs - so a prompt
-  whose read was already answered or cancelled is a no-op instead of re-arming the input line (C9).
+- `VisualUserIO`'s slot is its own type (`Impl::ReadSlot`): `claim`, `release`, `waiting`, `complete`, `cancel`, `close`, `ticket` and `wait` live behind its methods under one lock, and
+  `read<T>` / `readArguments()` await `slot.wait()`. The claim also stores the read's `ReadUi` (prompt, picker, path options), so `waiting()` hands kind, ticket and UI out
+  as one snapshot: a line answered before the queued prompt show runs is parsed against that read's own options and re-prompted with its own prompt. Each claim issues a
+  `PromptTicket`; `release()` revokes it. The posted prompt show and the queued form show check it, and answers/cancellations that arrive through stored callbacks (the
+  parsed line, a form's OK/close handler) name the ticket of the read that asked - so a stale call is a no-op instead of re-arming the line, answering or cancelling the
+  read that took the slot since (C9).
 - An implementation's destructor marks the I/O closed and then cancels: a read that the cancellation resumes cannot park again, and the wait state is never destroyed with a
   queued waiter (see `../bugs/appfw-userio-destructor-pending-read.md`).
 - `ConsoleUserIO` reads `std::cin` on a background thread; a cancellation sets shared state and wakes the waiter, and an unconsumed line is left for the next read.
 - The reader state is `ConsoleUserIO::StdinReader`'s own: the background thread, the line buffer, the cancellation flag and the wake event are reached through its methods (`beginWait`, `requestCancel`, `wake`, `stop`, `readLineAsync`), so the locking order (state lock, then reader lock, and the wake outside both) stays inside that pair.
-- `VisualUserIO` marshals every console touch through one helper (`postToConsole`): the unbound-panel no-op and the liveness guard live in one place instead of at each call site.
+- `VisualUserIO` marshals every console touch through one helper (`postToConsole`): the unbound-panel no-op and the liveness guard live in one place instead of at each call site. The bound-panel pointer is atomic (written on the application thread by `setConsolePanel()`, read by any posting thread), and a command's result is rendered inside the posted call, on the application thread, where the panel and the width it reports (`columns()`) live - the command may have finished on a worker thread.
 - The input line has two modes, and only the caller knows which one applies: `beginInput()` starts a prompt and `endInput()` returns the line to command entry. A line submitted inside that interval is an answer, so it is not command history, opens no completion and is never rewritten into a command name; the accent underline marks the mode, which is why a text read has one too.
 - Changing the bound panel (including unbinding it) releases the read that is waiting: its prompt was shown on the old panel, and re-showing it would mean retaining the whole request for a panel that may itself be on its way out. The command sees `nullopt` and may ask again (see D6).
 - `ConsoleUserIO` keeps exactly one stdin reader per process: a read that would need a second one is refused with `nullopt` and an error, because two readers compete for the same lines and both block in `getline`. Sequential readers are ordinary - a reader ends at EOF.
@@ -71,8 +74,8 @@ Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatch
 
 - `askIntAsync()` yields an `int`; parsing goes through `UserIO::parseInt()` (`String::toInt()` wraps silently and must not be used on user input).
 - `UserIO::parseDouble()` and `UserIO::parsePoint3d()` are the shared answer-text rules beside `parseInt()`: both backends call them, so the finite check and the `x,y,z` split have one home. Each leaves its out-parameter untouched on failure.
-- The prompt text is read and written on the application thread only; the write happens inside the marshalled "show the prompt" call, and the answer is written on the application thread and read by the waiter after `done`.
-- `VisualUserIO`'s waiting read owns one typed answer slot (`ReadAnswer`, a `std::variant` over the accepted kinds) claimed, emptied and filled under the slot lock. `parseAnswer()` is the pure "line to answer or refusal" step (with whether a refusal keeps the typed line); `ReadSlot::complete()` stores the answer and wakes `done`.
+- The prompt, picker and path options of the waiting read live in the slot's `ReadUi` from the claim; the marshalled "show the prompt" call only displays them on the application thread, and the application thread reads the same snapshot when it parses a line or re-prompts. The answer is written on the application thread and read by the waiter after `done`.
+- `VisualUserIO`'s waiting read owns one typed answer slot (`ReadAnswer`, a `std::variant` over the accepted kinds) claimed, emptied and filled under the slot lock. `parseAnswer()` is the pure "line to answer or refusal" step (with whether a refusal keeps the typed line); `ReadSlot::complete(ticket, answer)` stores the answer and wakes `done`.
 
 ### 2.5 Output and completion
 
@@ -103,6 +106,8 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | `CommandCompleter` | `CommandCompleter.hpp/.cpp` | Case-insensitive completion over the command entries and the declaration grammar (names/aliases, options, choice values, paths) |
 
 `ConsolePanel` keeps the two modes (`beginInput()` / `endInput()`), command history, the answering accent and the application-theme hook; every public method delegates. The panel's SDK header carries only the public vocabulary (`ConsoleCommandEntry`, `ConsoleInputKind`, `ConsoleInputAction`). `CommandCompleter` lives beside them in `src/gui/` and carries `VN_APPFW_API` only because `CommandCompleterTest` links the module's DLL (`scripts/check_export_annotations.py` lists it in `APPFW_TEST_HEADERS`).
+
+`ConsoleInputPicker` counts its `setAction()` calls (a generation): a dialog that returns after the action changed drops what it picked, so a path picked for a finished read - even one replaced by another read of the same kind - never lands in the new input line.
 
 ## 3. Features
 
@@ -199,7 +204,7 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | C6 | An implementation's destructor releases the read that is waiting and refuses later ones; the wait state is never destroyed with a waiter queued. |
 | C7 | The panel records a line as command history only while the line is not answering a read; only `beginInput` / `endInput` set that mode. |
 | C8 | Console output and its command history are bounded (10k output blocks, 256 history entries): a session that runs for days has a fixed cost. |
-| C9 | A posted prompt show runs only while its read still owns the slot: `ReadSlot::claim()` issues a `PromptTicket` and `ReadSlot::release()` revokes it, so a prompt whose read already ended is a no-op. |
+| C9 | A queued show or a stored answer/cancellation acts only on the read it was issued for: `ReadSlot::claim()` issues a `PromptTicket` and `ReadSlot::release()` revokes it; the posted prompt show and the queued form show check it, and `complete` / `cancel` from a stored callback require the ticket of the read that asked, so a stale call is a no-op rather than touching the read that took the slot since. |
 
 ### 5.2 Requirements (R#)
 
@@ -284,6 +289,8 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | T8 | an answer is not a command line; the refresh lands from any thread | `UserIOTest.AnAnswerIsNotACommandLine`, `UserIOTest.CompletionRefreshFromAWorkerThreadReachesThePanel` |
 | T9 | a rebind releases the waiting read; a non-finite point is refused | `UserIOTest.RebindingTheConsoleReleasesAReadThatWasWaiting`, `UserIOTest.PointReadRefusesANonFiniteCoordinate` |
 | T10 | a prompt whose read was cancelled before the posted show ran never reaches the panel | `UserIOTest.AQueuedPromptFromACancelledReadDoesNotReachThePanel` |
+| T11 | a line answered before the queued prompt show runs is checked against that read's own options | `UserIOTest.ALineEnteredBeforeTheQueuedPromptShowsIsCheckedAgainstItsOwnRead` |
+| T12 | a command that finishes on a worker thread renders its result on the application thread | `UserIOTest.ACommandFinishingOnAWorkerThreadRendersItsResultOnTheApplicationThread` |
 
 ## 9. Status and Evolution
 

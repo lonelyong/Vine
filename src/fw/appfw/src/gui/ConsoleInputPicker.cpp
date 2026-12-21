@@ -25,6 +25,7 @@ ConsoleInputPicker::ConsoleInputPicker(ConsoleInputLine* input, ReportFn report)
 
 void ConsoleInputPicker::setAction(const ConsoleInputAction& action)
 {
+    ++action_generation_;
     action_ = action;
 
     if (button_ != nullptr) {
@@ -55,7 +56,8 @@ void ConsoleInputPicker::setAction(const ConsoleInputAction& action)
 
 void ConsoleInputPicker::open()
 {
-    const ConsoleInputKind opened_for = action_.kind;
+    const ConsoleInputKind opened_for        = action_.kind;
+    const std::uint64_t    opened_generation = action_generation_;
     if (opened_for == ConsoleInputKind::None) {
         return;
     }
@@ -101,9 +103,10 @@ void ConsoleInputPicker::open()
     }
 
     // The dialog ran a nested event loop, and calls posted from other threads keep running inside it: the read may be
-    // over by now (even replaced by an idle command line). "Is this still the kind I opened for?" is exactly the
-    // question, and a stale answer is dropped rather than written into a line that no longer asks for it.
-    if (action_.kind != opened_for) {
+    // over by now (even replaced by an idle command line, or by another read of the same kind). The generation, bumped
+    // by every setAction(), answers "is this still the action I opened for?" exactly - comparing only the kind would let
+    // a path picked for a finished read land in the next read of the same kind.
+    if (action_generation_ != opened_generation) {
         return;
     }
 
@@ -131,7 +134,7 @@ void ConsoleInputPicker::open()
         return;
     }
 
-    const bool append = action_.kind == ConsoleInputKind::Files || action_.kind == ConsoleInputKind::Directories;
+    const bool append = opened_for == ConsoleInputKind::Files || opened_for == ConsoleInputKind::Directories;
     insertPaths(paths, append);
     input_->setFocus();
 }
