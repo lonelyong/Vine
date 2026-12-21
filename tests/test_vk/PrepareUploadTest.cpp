@@ -373,10 +373,10 @@ TEST(VkPrepareUploadTest, APrepareWhoseSubmitFailsPublishesNothingAndTheNextFram
     ASSERT_EQ(backend->executeFrame(scene.frame, nullptr), PresentOutcome::Skipped);
     const FrameReport ran = backend->frameReport();
     ASSERT_TRUE(ran.uploads.has_value()) << "a frame ran, so this device has numbers for it";
-    // A GEOMETRY STREAM IS FILLED BY THE HOST (host-visible coherent memory), so its bytes are there whether or not a
-    // submission ran - the fence decides who may RELY on them, not whether they exist. A TEXTURE is the other kind: its
-    // image is filled by a copy the GPU records, so a batch that never ran leaves nothing to sample.
-    EXPECT_EQ(ran.uploads->stream_uploads, 0U) << "a host-filled stream does not wait for a submission";
+    // A STREAM IS PENDING UNTIL ITS BATCH COMPLETES, like a texture (T67): whether its bytes were host-written
+    // (integrated / ReBAR) or copied, a batch that never reached the queue publishes nothing - so the frame that
+    // follows owns every upload, its two streams included. Only the texture's promotion is visible separately here.
+    EXPECT_EQ(ran.uploads->stream_uploads, 2U) << "a stream the failed batch prepared was published as resident";
     EXPECT_EQ(ran.uploads->texture_uploads, 1U) << "a texture the failed batch never filled was published as resident";
 
     // AND THE PICTURE IS THE TEXTURE'S: the upload the frame recorded itself ran.

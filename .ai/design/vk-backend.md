@@ -650,13 +650,15 @@ and every cache has a witness a test can read.**
 
 ### 2.21 Content becomes resident when its fill is PROVEN (`G6` / `G10`)
 
-- **What it is**: this backend fills content from two sources, and only one of them used to follow the rule. A geometry
-  stream is written by the HOST into host-visible memory, so its bytes exist the moment they are copied - the fence
-  decides who may RELY on them (`FrameBuilds`, §2.17). A texture's image is filled by a COPY THE GPU
-  records, so between "recorded" and "the fence reported" it is in `UNDEFINED` and no descriptor may claim it.
-  `ContentImages` therefore keeps a recorded copy PENDING in the batch that recorded it and promotes it into the table in
-  `batchCompleted`, which runs exactly where the fence was waited; `batchAbandoned` parks it instead, so a frame that
-  never reached the queue leaves the LAST PROVEN revision in place. A batch is a DRIVER (`BatchId`, minted by
+- **What it is**: this backend fills content from two sources, and both follow ONE publication rule (`G6`). A texture's
+  image is filled by a COPY THE GPU records, so between "recorded" and "the fence reported" it is in `UNDEFINED` and no
+  descriptor may claim it. A geometry stream lives in DEVICE-LOCAL memory (`T67`, §2.30): host-written through the
+  persistent mapping where the device offers a type that is both device-local and host-visible (integrated, ReBAR), and
+  otherwise filled by a `vkCmdCopyBuffer` from a host-visible staging buffer, recorded on the frame's command buffer at
+  the frame head - so a stream is PENDING in its driver's batch until that batch completes, like a texture.
+  `ContentImages` and `ContentGeometry` therefore keep a recorded copy PENDING in the batch that recorded it and promote
+  it into the table in `batchCompleted`, which runs exactly where the fence was waited; `batchAbandoned` parks it
+  instead, so a frame that never reached the queue leaves the LAST PROVEN revision in place. A batch is a DRIVER (`BatchId`, minted by
   `ContentImages::openBatch()` when the driver creates its scratch), because a frame and its warm-up share one command
   buffer and one fence. PROMOTION KEEPS ONE RESIDENT ROW PER TEXTURE (`TextureId`): a newer
   revision parks the row it supersedes, and an older copy completing after a newer one is parked instead of resurrecting
@@ -1003,6 +1005,32 @@ and every cache has a witness a test can read.**
 - **Cases**: `VkDeviceChoiceTest`'s four clock cases (0 bits answer no clock whatever the device reports, 36/64 are a
   usable clock, 20 bits is not a clock, a zero period is not a clock; the `>= 36` → `> 0` mutation reddens exactly the
   20-bit case) plus `VkPassTimingTest` on a real device (`T23`).
+
+### 2.30 Content streams live in device-local memory (`G1` / `G6` / `G10`)
+
+- **What it is**: `MemoryUsage::Stream` resolves a content stream to a type in the device's LARGEST device-local
+  heap (`MemoryAllocator`) - a small BAR-exposed host-visible window beside a much larger VRAM heap (GeForce RTX 3050:
+  224 MiB beside 8 GiB) is never preferred - and within that heap a `HOST_VISIBLE | HOST_COHERENT` type is preferred
+  (integrated / unified memory). `ContentGeometry::upload` writes the bytes through the pool's persistent mapping when `map()` answers
+  an address, and otherwise fills a host-visible staging buffer and records two buffer barriers around one
+  `vkCmdCopyBuffer` on the frame's command buffer at the frame head (`recordCopy`; the `ContentImages` shape, with
+  `BarrierPlan`'s buffer state rows). A stream is PENDING in its driver's upload batch in either case, and
+  `ContentGeometry::batchCompleted` promotes it when the fence was waited - so a frame whose submission failed publishes
+  nothing and the next frame uploads again (`G6`, the texture rule of §2.21 applied to streams);
+  `ContentCaches::hasPendingUploads` ORs the two units, so a warm-up whose only work was a stream copy submits its
+  transfer batch.
+- **Why**: `T67` - streams used to live in host-visible coherent memory, which on a discrete GPU is system memory the
+  vertex fetch reads across PCIe on EVERY draw. Measured in MeshStudio with a 2.1M-triangle STL (6,315,108 per-corner
+  vertices): `RTX 3050` + `UHD 770`, ~50 fps with the GPU at 90% against MeshLab's 120 fps at 15% GPU on the same file.
+- **Boundary**: the stream buffers carry `TRANSFER_DST` (one creation site for the direct and the staged paths); `map()`
+  admits only types that are `HOST_VISIBLE | HOST_COHERENT`, because the pool never flushes and a device-local type that
+  is host-visible but not coherent takes the staged path instead. A stream's staging buffer is its batch's:
+  `batchCompleted` destroys it and `batchAbandoned` parks it. A host-written stream adds no staging buffer, only its
+  pending entry.
+- **Cases**: `VkMemoryAllocatorTest.AStreamLandsInTheLargestDeviceLocalHeapAndIsWritableOnlyWhereThatHeapIsHostVisible`,
+  `VkResidenceWireTest.ARefusedBuildIsWithdrawnInsteadOfPublished`,
+  `VkResidenceWireTest.ARefusedInstanceUploadIsRememberedInsteadOfRetriedEveryFrame`,
+  `VkPrepareUploadTest.APrepareWhoseSubmitFailsPublishesNothingAndTheNextFrameUploadsAgain`.
 
 ## 3. Features
 
@@ -1826,9 +1854,8 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **`T60` (the retirement) landed 2026-11-23**: this backend is the one the retirement leaves in place. The floor is Vulkan 1.3 with `synchronization2` +
   `dynamicRendering`, the pipeline key has no state half, and the backend has no render-pass or framebuffer object left; the retired plugin's codes and the comparison
   documents went with it ([ADR-2026-11-23](../decisions/ADR-2026-11-23-retiring-the-reference-backend.md)).
-- **Review 9's remaining findings are backlog items**: `T67` - content STREAMS still live in host-visible memory while images and targets are device-local
-  (`K1`; the trigger is a measurement on a device whose memory types differ, which a software rasteriser cannot be); `T68` - the shader-variant RULE has no SDK
-  owner until a second API family starts (`K2`); `T69` - the descriptor-set cache's ceiling is combinatorial and its trigger is unstated (`K8`). `T17`'s text now
+- **Review 9's remaining findings are backlog items**: `T68` - the shader-variant RULE has no SDK owner until a second API family starts (`K2`); `T69` - the
+  descriptor-set cache's ceiling is combinatorial and its trigger is unstated (`K8`). (`T67`, device-local content streams, landed 2026-12-21: §2.30.) `T17`'s text now
   names the cross-driver stall a cold build causes under the device-wide cache lock (`K5`), and `K4`'s one build-admission vocabulary rides with that batch.
 
 ### 9.3 Compatibility / migration

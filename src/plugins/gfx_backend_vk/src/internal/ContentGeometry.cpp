@@ -14,6 +14,7 @@
 
 #include <volk.h>
 
+#include <vine/backend_vk/internal/BarrierPlan.hpp>
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/FrameBuilds.hpp>
 #include <vine/backend_vk/internal/HostBuffer.hpp>
@@ -38,18 +39,32 @@ using detail::vertexFormatOf;
  *   a second answer to a question the signature already answers (`G1` / `G4`).
  * - VULKAN DECIDES THIS AT CREATION ONLY, which is why it can never be ORed in later: one buffer is one entry, built for
  *   one usage.
+ * - `TRANSFER_DST` IS CARRIED BECAUSE A STREAM IS FILLED THROUGH A COPY ON A DEVICE WHOSE STREAM MEMORY IS NOT
+ *   HOST-VISIBLE (see `upload`): a usage flag costs nothing and keeps one creation site for the direct-write and the
+ *   staged paths alike.
  */
 template <typename T>
 struct StreamUsage;
 
 template <>
 struct StreamUsage<float> {
-    static constexpr VkBufferUsageFlags value = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    static constexpr VkBufferUsageFlags value = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 };
 
 template <>
 struct StreamUsage<std::uint32_t> {
-    static constexpr VkBufferUsageFlags value = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+    static constexpr VkBufferUsageFlags value = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+};
+
+/**
+ * @brief Where one upload's bytes went: written through the mapping (host-visible stream memory) or recorded to be
+ *        copied (a device-local buffer a transfer fills).
+ */
+enum class UploadState : std::uint8_t
+{
+    Failed, ///< Nothing was created.
+    Mapped, ///< The host wrote the stream directly: the bytes exist now.
+    Copied, ///< A copy was recorded on the frame's command buffer: the bytes exist when that batch completed.
 };
 
 } // namespace
@@ -95,6 +110,23 @@ struct ContentGeometry::Impl {
      */
     using StreamTable = std::unordered_map<StreamKey, std::shared_ptr<StreamEntry>, StreamKeyHash>;
     StreamTable streams;
+
+    /**
+     * @brief ONE DRIVER'S STREAM UPLOADS NOT YET PROVEN: the entries a copy was recorded for, and the staging buffers
+     *        that copy reads (see `batchCompleted` / `batchAbandoned`).
+     *
+     * @details
+     * - THE `ContentImages::Batch` SHAPE, for streams (`G6`): a device-local stream is filled by a copy the GPU runs,
+     *   so between "recorded" and "the fence reported" its bytes are not there and no draw may rely on them. The entry
+     *   lives here until its batch completes, and a failed batch discards it.
+     * - THE STAGING BUFFERS GO WITH THE BATCH that recorded them: a frame and its warm-up are one driver, and another
+     *   driver's command buffer never named them - so the driver that completes frees only its own.
+     */
+    struct StreamBatch {
+        std::vector<std::shared_ptr<StreamEntry>>     pending;
+        std::vector<std::pair<VkBuffer, MemorySlice>> staging;
+    };
+    std::unordered_map<std::uint64_t, StreamBatch> batches;
     /**
      * @brief WHO MAY BUILD a geometry: the device table two frame drivers share (F4, see `ResidencyClaims`).
      *
@@ -112,11 +144,6 @@ struct ContentGeometry::Impl {
     std::uint64_t stream_builds_{ 0 };
     std::uint64_t stream_bytes_{ 0 };
     std::uint64_t stream_releases_{ 0 };
-
-    [[nodiscard]] bool createHostBuffer(const VkDeviceSize size, const VkBufferUsageFlags usage, VkBuffer& buffer, MemorySlice& memory) const
-    {
-        return detail::createHostBuffer(*table, device, *allocator, size, usage, buffer, memory);
-    }
 
     void destroyBuffer(VkBuffer& buffer, MemorySlice& memory) const noexcept
     {
@@ -149,31 +176,92 @@ struct ContentGeometry::Impl {
     }
 
     /**
-     * @brief Creates a buffer and copies @p bytes into it (host-visible coherent memory).
+     * @brief Records the copy of a staging buffer into a stream buffer (see @ref upload): two buffer barriers around
+     *        one `vkCmdCopyBuffer`, the copy written by the transfer stage and read from the vertex-input stage.
      *
-     * @param bytes  Bytes to upload (must be non-empty).
-     * @param usage  Buffer usage flags.
-     * @param buffer Receives the buffer.
-     * @param memory Receives the pool range the buffer is bound into.
-     * @return true when the bytes are in the buffer.
+     * @param staging  The host-visible source.
+     * @param target   The device-local destination.
+     * @param bytes    How many bytes the copy moves.
+     * @param commands The frame's command buffer (recording, outside any rendering instance).
+     * @param tally    Receives the barriers this records, or null.
      */
-    [[nodiscard]] bool upload(std::span<const std::byte> bytes, VkBufferUsageFlags usage, VkBuffer& buffer, MemorySlice& memory) const
+    void recordCopy(const VkBuffer staging, const VkBuffer target, const VkDeviceSize bytes, const VkCommandBuffer commands, RecordingTally* tally) const noexcept
+    {
+        const BufferState no_access{ VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0 };
+        recordBufferBarrier(*table, commands, bufferBarrierBetween(target, 0U, VK_WHOLE_SIZE, no_access, bufferWriteAfterTransfer()), tally);
+        VkBufferCopy region{};
+        region.srcOffset = 0U;
+        region.dstOffset = 0U;
+        region.size      = bytes;
+        table->vkCmdCopyBuffer(commands, staging, target, 1U, &region);
+        recordBufferBarrier(*table, commands, bufferBarrierBetween(target, 0U, VK_WHOLE_SIZE, bufferWriteAfterTransfer(), bufferVertexInputRead()), tally);
+    }
+
+    /**
+     * @brief Creates a stream's buffer and fills it: through `map()` when the stream's memory type is host-visible
+     *        (integrated / ReBAR), otherwise through a host-visible staging buffer and a copy RECORDED on @p commands.
+     *
+     * @details
+     * - THE MEMORY IS `MemoryUsage::Stream` (DEVICE_LOCAL, host-writable where the device offers one type that is
+     *   both): on a discrete GPU a host-visible stream is system memory the vertex fetch crosses PCIe for on every draw
+     *   (`T67`). The direct write is tried first because on an integrated device the mapped type IS the device-local
+     *   one, so no copy is owed at all.
+     * - PREPARED, THEN RECORDED (the `ContentImages` rule): every allocation happens before the first command, so a
+     *   refusal destroys only objects no command buffer names yet.
+     * - THE STAGING BUFFER BECOMES THE BATCH'S HERE: only the driver recording @p commands will name it, so
+     *   `batchCompleted` destroys it and `batchAbandoned` parks it.
+     *
+     * @param bytes    Bytes to upload (must be non-empty).
+     * @param usage    Buffer usage flags (carries TRANSFER_DST for the copy path).
+     * @param commands The frame's command buffer the copy is recorded on; null refuses the copy path.
+     * @param batch    The driver recording the copy (see ContentImages::BatchId).
+     * @param tally    Receives the barriers the copy recorded, or null.
+     * @param buffer   Receives the stream buffer.
+     * @param memory   Receives the pool range it is bound into.
+     * @return Whether the bytes were written directly, copied, or not placed.
+     */
+    [[nodiscard]] UploadState upload(std::span<const std::byte> bytes,
+                                     const VkBufferUsageFlags  usage,
+                                     const VkCommandBuffer     commands,
+                                     const std::uint64_t       batch,
+                                     RecordingTally*           tally,
+                                     VkBuffer&                 buffer,
+                                     MemorySlice&              memory)
     {
         if (bytes.empty()) {
-            return false;
+            return UploadState::Failed;
         }
-        if (!createHostBuffer(static_cast<VkDeviceSize>(bytes.size()), usage, buffer, memory)) {
-            return false;
+        if (!detail::createBuffer(*table, device, *allocator, static_cast<VkDeviceSize>(bytes.size()), usage, MemoryUsage::Stream, buffer, memory)) {
+            return UploadState::Failed;
         }
-        // THE POOL'S MAPPING IS PERSISTENT (see MemoryAllocator::map): coherent memory needs no flush, so the bytes are
-        // written and forgotten instead of mapped and unmapped around one memcpy.
-        void* const mapped = allocator->map(memory);
-        if (mapped == nullptr) {
+        // A HOST-WRITABLE STREAM IS THE WHOLE UPLOAD: the mapping IS the device-local memory on an integrated or ReBAR
+        // device, and the pool's mapping is persistent (coherent memory needs no flush).
+        if (void* const mapped = allocator->map(memory); mapped != nullptr) {
+            std::memcpy(mapped, bytes.data(), bytes.size());
+            return UploadState::Mapped;
+        }
+        // A PLAIN DEVICE-LOCAL STREAM CANNOT BE MAPPED: its bytes come from a staging buffer, copied by the frame's own
+        // command buffer at its head (a copy may not be recorded inside a rendering instance).
+        if (commands == VK_NULL_HANDLE) {
             destroyBuffer(buffer, memory);
-            return false;
+            return UploadState::Failed;
+        }
+        VkBuffer    staging_buffer = VK_NULL_HANDLE;
+        MemorySlice staging_memory{};
+        if (!detail::createHostBuffer(*table, device, *allocator, static_cast<VkDeviceSize>(bytes.size()), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging_buffer, staging_memory)) {
+            destroyBuffer(buffer, memory);
+            return UploadState::Failed;
+        }
+        void* const mapped = allocator->map(staging_memory);
+        if (mapped == nullptr) {
+            destroyBuffer(staging_buffer, staging_memory);
+            destroyBuffer(buffer, memory);
+            return UploadState::Failed;
         }
         std::memcpy(mapped, bytes.data(), bytes.size());
-        return true;
+        recordCopy(staging_buffer, buffer, static_cast<VkDeviceSize>(bytes.size()), commands, tally);
+        batches[batch].staging.emplace_back(staging_buffer, staging_memory);
+        return UploadState::Copied;
     }
 
     /**
@@ -193,11 +281,17 @@ struct ContentGeometry::Impl {
      *   one allocation attempt, one copy and one report - not one per frame (`G11`, review 19 `Z13`). A new revision is
      *   new bytes and therefore a new key: it retries.
      *
-     * @param source The buffer whose bytes are read (its lease is captured when an entry is created).
+     * @param source   The buffer whose bytes are read (its lease is captured when an entry is created).
+     * @param commands The frame's command buffer a non-mappable stream is copied on (see `upload`).
+     * @param batch    The driver recording the uploads (see ContentImages::BatchId).
+     * @param tally    Receives the barriers the copy recorded, or null.
      * @return The shared upload, or null when there are no bytes or the bytes could not be uploaded.
      */
     template <typename T>
-    [[nodiscard]] std::shared_ptr<const StreamEntry> ensureStream(const vn::sptr<const vn::Buffer<T>>& source)
+    [[nodiscard]] std::shared_ptr<const StreamEntry> ensureStream(const vn::sptr<const vn::Buffer<T>>& source,
+                                                                  const VkCommandBuffer                 commands,
+                                                                  const std::uint64_t                   batch,
+                                                                  RecordingTally*                       tally)
     {
         if (source == nullptr) {
             return nullptr;
@@ -219,13 +313,23 @@ struct ContentGeometry::Impl {
                 return found->second->failed ? nullptr : found->second;
             }
         }
+        // A COPY THIS BATCH ALREADY RECORDED IS ITS OWN, though it is not yet anyone else's (see batchCompleted): a
+        // frame that reads one buffer twice must not copy it twice, and another driver must not see it before the
+        // copy is proven.
+        StreamBatch& book = batches[batch];
+        for (const std::shared_ptr<StreamEntry>& pending : book.pending) {
+            if (pending != nullptr && !pending->sourceIsStale() && pending->key() == key) {
+                return pending;
+            }
+        }
         // THE ENTRY IS PUBLISHED EVEN WHEN THE UPLOAD FAILS: remembering the refusal is what makes the next frame pay
         // nothing, and `failed` is what keeps it from being handed to a reader.
-        auto entry            = std::make_shared<StreamEntry>();
-        entry->source         = vn::wptr<const vn::Buffer<T>>(source);
-        entry->source_address = source.get();
-        entry->revision       = key.revision;
-        if (!upload(bytes, StreamUsage<T>::value, entry->buffer, entry->memory)) {
+        auto              entry  = std::make_shared<StreamEntry>();
+        entry->source            = vn::wptr<const vn::Buffer<T>>(source);
+        entry->source_address    = source.get();
+        entry->revision          = key.revision;
+        const UploadState state  = upload(bytes, StreamUsage<T>::value, commands, batch, tally, entry->buffer, entry->memory);
+        if (state == UploadState::Failed) {
             entry->failed = true;
             streams.emplace(key, std::move(entry));
             return nullptr;
@@ -233,9 +337,11 @@ struct ContentGeometry::Impl {
         entry->bytes = static_cast<std::uint64_t>(bytes.size());
         ++stream_builds_;
         stream_bytes_ += entry->bytes;
-        const std::shared_ptr<StreamEntry> published = std::move(entry);
-        streams.emplace(key, published);
-        return published;
+        // PENDING IN THIS BATCH UNTIL ITS FENCE WAS WAITED (see batchCompleted / batchAbandoned): ONE publication rule
+        // for a host-written stream and a copied one alike (`G6`) - a frame whose submission failed publishes nothing,
+        // and the next frame uploads again. A mapped stream adds no staging buffer to the batch, only this entry.
+        book.pending.push_back(std::move(entry));
+        return book.pending.back();
     }
 
     /**
@@ -271,6 +377,119 @@ struct ContentGeometry::Impl {
         const std::weak_ptr<const void> named = doomed;
         releaseLater(named, [target = this, entry = std::move(doomed)]() { target->destroyBuffer(entry->buffer, entry->memory); });
         return true;
+    }
+
+    /**
+     * @brief Retires one PENDING stream entry that will not enter the table: its bindings become holes and its buffer
+     *        is parked (fence waited or not - a failed submit may still have run part of the command buffer).
+     *
+     * @details
+     * - THE BINDINGS GO FIRST (`clearBindings`): the geometry entry that named this pending entry must re-resolve it on
+     *   the next frame, or a draw would name a buffer this call is retiring. A copy-on-write replacement, like
+     *   `withdrawStream`, because another frame may still be recording from the entry it resolved.
+     * - NOT A RELEASE ANNOUNCEMENT, so `stream_releases_` does not move: the host released nothing, the copy never
+     *   became resident.
+     *
+     * @param doomed The pending entry (null is ignored).
+     */
+    void discardPending(const std::shared_ptr<StreamEntry>& doomed)
+    {
+        if (doomed == nullptr) {
+            return;
+        }
+        clearBindings([&doomed](const std::shared_ptr<const StreamEntry>& named) { return named == doomed; });
+        if (doomed->buffer == VK_NULL_HANDLE) {
+            return;
+        }
+        const std::weak_ptr<const void> named = doomed;
+        releaseLater(named, [target = this, entry = doomed]() { target->destroyBuffer(entry->buffer, entry->memory); });
+    }
+
+    /**
+     * @brief Marks one driver's stream-upload batch COMPLETE: the copies its command buffer recorded are provable now.
+     *
+     * @details
+     * - THE SAME PUBLICATION RULE AS `ContentImages::batchCompleted` (`G6`): a copied stream enters the table HERE, not
+     *   when the copy was recorded. An entry whose buffer ended or moved past its revision is discarded instead; a key
+     *   that already has a live row (a competitor's copy, or a host-written one - equal keys are equal bytes) keeps it
+     *   and this copy is retired.
+     * - THE STAGING BUFFERS MAY GO NOW: only THIS driver's command buffer named them and its fence has been waited.
+     *
+     * @param batch The driver whose submission completed (see ContentImages::BatchId).
+     */
+    void batchCompleted(const std::uint64_t batch) noexcept
+    {
+        const auto found = batches.find(batch);
+        if (found == batches.end()) {
+            return;
+        }
+        StreamBatch& book = found->second;
+        for (std::shared_ptr<StreamEntry>& entry : book.pending) {
+            if (entry == nullptr) {
+                continue;
+            }
+            if (entry->sourceIsStale()) {
+                discardPending(entry);
+                continue;
+            }
+            const StreamKey key      = entry->key();
+            const auto      existing = streams.find(key);
+            if (existing != streams.end()) {
+                if (existing->second != nullptr && !existing->second->failed && !existing->second->sourceIsStale()) {
+                    discardPending(entry); // a live row with these bytes is there already
+                    continue;
+                }
+                (void)withdrawStream(existing); // a stale or failed row: this copy replaces it
+            }
+            const std::shared_ptr<StreamEntry> published = entry;
+            streams.emplace(key, published);
+        }
+        book.pending.clear();
+        for (auto& [buffer, memory] : book.staging) {
+            destroyBuffer(buffer, memory);
+        }
+        book.staging.clear();
+        batches.erase(found);
+    }
+
+    /**
+     * @brief Marks one driver's stream-upload batch ABANDONED: nothing its command buffer copied is published.
+     *
+     * @details
+     * - THE PENDING ENTRIES ARE DISCARDED (bindings become holes, buffers parked) so the next frame uploads again: a
+     *   frame that never reached the queue left its device-local streams unwritten (`T66`'s rule, for streams).
+     * - THE STAGING IS PARKED, NOT DESTROYED: a submit that failed may still have executed part of the command buffer.
+     *
+     * @param batch The driver whose submission did not complete (see ContentImages::BatchId).
+     */
+    void batchAbandoned(const std::uint64_t batch) noexcept
+    {
+        const auto found = batches.find(batch);
+        if (found == batches.end()) {
+            return;
+        }
+        StreamBatch& book = found->second;
+        for (std::shared_ptr<StreamEntry>& entry : book.pending) {
+            discardPending(entry);
+        }
+        book.pending.clear();
+        for (auto& [buffer, memory] : book.staging) {
+            releaseLater(std::weak_ptr<const void>{}, [target = this, buffer, memory]() mutable { target->destroyBuffer(buffer, memory); });
+        }
+        book.staging.clear();
+        batches.erase(found);
+    }
+
+    /**
+     * @brief Whether @p batch has a stream copy recorded and not proven yet.
+     *
+     * @param batch The driver to ask about (see ContentImages::BatchId).
+     * @return true when a pending copy or its staging buffer is alive in this batch.
+     */
+    bool hasPendingUploads(const std::uint64_t batch) const noexcept
+    {
+        const auto found = batches.find(batch);
+        return found != batches.end() && (!found->second.pending.empty() || !found->second.staging.empty());
     }
 
     /**
@@ -398,16 +617,23 @@ struct ContentGeometry::Impl {
      *
      * @param transforms The instance segment the command reads (its buffer is not null: only an instanced command
      *                   reaches this, see `ContentPlanner::planCommand`).
+     * @param commands   The frame's command buffer the copy is recorded on (see @ref upload).
+     * @param batch      The driver recording the uploads (see ContentImages::BatchId).
+     * @param tally      Receives the barriers the copy recorded, or null.
      * @param why        Receives the reason when the bytes could not be uploaded.
      * @return The shared upload, or null when it could not be built.
      */
-    [[nodiscard]] std::shared_ptr<const StreamEntry> resolveInstanceStream(const vn::BufferSlice<float>& transforms, vn::String& why)
+    [[nodiscard]] std::shared_ptr<const StreamEntry> resolveInstanceStream(const vn::BufferSlice<float>& transforms,
+                                                                           const VkCommandBuffer         commands,
+                                                                           const std::uint64_t           batch,
+                                                                           RecordingTally*               tally,
+                                                                           vn::String&                   why)
     {
         if (transforms.values == nullptr || transforms.values->empty()) {
             why = vn::String(u8"vk: an instance stream carries no transforms");
             return nullptr;
         }
-        const std::shared_ptr<const StreamEntry> upload = ensureStream(transforms.values);
+        const std::shared_ptr<const StreamEntry> upload = ensureStream(transforms.values, commands, batch, tally);
         if (upload == nullptr) {
             why = vn::String(u8"vk: an instance stream could not be uploaded");
         }
@@ -477,6 +703,14 @@ struct ContentGeometry::Impl {
         return withdrawn;
     }
 
+    /// The stream uploads are made inside a geometry fill, and every one of them needs the same three things: the
+    /// frame's command buffer (a device-local stream is copied on it), the driver's batch and the recording tally.
+    struct StreamRecord {
+        VkCommandBuffer commands{ VK_NULL_HANDLE }; ///< The frame's command buffer (see `upload`).
+        std::uint64_t   batch{ 0 };                 ///< The driver's upload batch (see ContentImages::BatchId).
+        RecordingTally* tally{ nullptr };           ///< Receives the barriers the copies recorded, or null.
+    };
+
     /**
      * @brief Gets (or uploads) one geometry revision's streams, ASKING THE RESIDENCE TABLE WHO MAY BUILD IT (F4).
      *
@@ -501,7 +735,10 @@ struct ContentGeometry::Impl {
      * @return The entry this frame names (the cache's, or this frame's temporary copy), or null when a stream could not
      *         be uploaded.
      */
-    [[nodiscard]] GeometryEntry* ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description, FrameBuilds& builds, vn::String& why)
+    [[nodiscard]] GeometryEntry* ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description,
+                                                FrameBuilds&                                             builds,
+                                                const StreamRecord&                                      record,
+                                                vn::String&                                              why)
     {
         // ONE IDENTITY FOR THE WHOLE CALL (`ref()`): the frame's memo, the residence table and this cache's table are
         // asked the same key, so no two of them can disagree about which value is being resolved (`G1`).
@@ -523,7 +760,7 @@ struct ContentGeometry::Impl {
                 // stopped naming the upload of the bytes it reads (a byte edit, an announced release, a segment that
                 // filled), or a SHAPE the row was not built for. One comparison per binding, nothing allocated, so a
                 // steady frame pays nothing here (see `bindingsCurrent`).
-                if (!bindingsCurrent(*found->second, description) && republish(found->second, description, why) == nullptr) {
+                if (!bindingsCurrent(*found->second, description) && republish(found->second, description, record, why) == nullptr) {
                     return nullptr;
                 }
                 builds.noteUsed(ref, *found->second);
@@ -534,7 +771,7 @@ struct ContentGeometry::Impl {
             // used, and refusing the draw would charge the host for a bookkeeping slip. The cache is the truth, so
             // the key is forgotten and asked again - one turn, which answers Build and builds it.
             (void)residence.forget(ref);
-            return ensureGeometry(description, builds, why);
+            return ensureGeometry(description, builds, record, why);
         }
 
         if (decision.kind == ResidencyClaims::Decision::Kind::Build) {
@@ -553,7 +790,7 @@ struct ContentGeometry::Impl {
             std::shared_ptr<GeometryEntry>& slot = found->second;
             // THE FILL IS THE CLAIM'S. A failure here leaves `decision` owning the ticket, so the key returns to
             // Absent at once - the next frame may try again instead of finding it Uploading forever (`P1`, `R4`).
-            if (republish(slot, description, why) == nullptr) {
+            if (republish(slot, description, record, why) == nullptr) {
                 return nullptr;
             }
             builds.noteUsed(ref, *slot);
@@ -567,7 +804,7 @@ struct ContentGeometry::Impl {
         // would be a second thing every later frame could find. ITS UPLOADS ARE THE TABLE'S, though (see `ensureStream`),
         // so a copy that fills a missing upload hands every later reader the same bytes.
         GeometryEntry copy = shapedFor(description);
-        if (!fillStreams(copy, description, why)) {
+        if (!fillStreams(copy, description, record, why)) {
             return nullptr; // the copy dies with this call: no table row remembers a frame-owned refusal
         }
         return builds.noteCopy(ref, std::move(copy));
@@ -650,10 +887,13 @@ struct ContentGeometry::Impl {
      * @return The entry this frame may use, or null when a stream could not be resolved (the slot is then a shaped,
      *         failed entry so the refusal is remembered rather than paid again).
      */
-    GeometryEntry* republish(std::shared_ptr<GeometryEntry>& slot, const vn::sptr<const vn::graphics::GeometryDescription>& description, vn::String& why)
+    GeometryEntry* republish(std::shared_ptr<GeometryEntry>& slot,
+                             const vn::sptr<const vn::graphics::GeometryDescription>& description,
+                             const StreamRecord&                                      record,
+                             vn::String&                                              why)
     {
         auto replacement = std::make_shared<GeometryEntry>(shapedFor(description));
-        if (!fillStreams(*replacement, description, why)) {
+        if (!fillStreams(*replacement, description, record, why)) {
             return failGeometry(slot, description);
         }
         slot = std::move(replacement);
@@ -704,7 +944,10 @@ struct ContentGeometry::Impl {
      * @param why         Receives the first failure's reason.
      * @return true when every named binding is resolved.
      */
-    [[nodiscard]] bool fillStreams(GeometryEntry& entry, const vn::sptr<const vn::graphics::GeometryDescription>& description, vn::String& why)
+    [[nodiscard]] bool fillStreams(GeometryEntry&                                           entry,
+                                   const vn::sptr<const vn::graphics::GeometryDescription>& description,
+                                   const StreamRecord&                                      record,
+                                   vn::String&                                              why)
     {
         std::size_t   slot     = 0;
         std::uint32_t smallest = std::numeric_limits<std::uint32_t>::max();
@@ -724,7 +967,7 @@ struct ContentGeometry::Impl {
                 binding = ChannelBinding{}; // a hole: the segment covers nothing yet
                 continue;
             }
-            const std::shared_ptr<const StreamEntry> upload = ensureStream(source.values);
+            const std::shared_ptr<const StreamEntry> upload = ensureStream(source.values, record.commands, record.batch, record.tally);
             if (upload == nullptr) {
                 why = vn::String(u8"vk: a vertex channel's buffer could not be uploaded");
                 return false;
@@ -746,7 +989,7 @@ struct ContentGeometry::Impl {
                 binding = IndexBinding{}; // a hole: the segment covers nothing yet
                 continue;
             }
-            const std::shared_ptr<const StreamEntry> upload = ensureStream(slice.values);
+            const std::shared_ptr<const StreamEntry> upload = ensureStream(slice.values, record.commands, record.batch, record.tally);
             if (upload == nullptr) {
                 why = vn::String(u8"vk: an index stream could not be uploaded");
                 return false;
@@ -803,6 +1046,23 @@ struct ContentGeometry::Impl {
         streams.clear();
     }
 
+    /** @brief Destroys every unproven stream copy and its staging buffer (teardown only: the device is idle). */
+    void destroyBatches() noexcept
+    {
+        for (auto& [batch, book] : batches) {
+            (void)batch;
+            for (std::shared_ptr<StreamEntry>& entry : book.pending) {
+                if (entry != nullptr) {
+                    destroyBuffer(entry->buffer, entry->memory);
+                }
+            }
+            for (auto& [buffer, memory] : book.staging) {
+                destroyBuffer(buffer, memory);
+            }
+        }
+        batches.clear();
+    }
+
     /**
      * @brief The uploaded-bytes numbers, computed WITH the lock held (the caller owns it).
      *
@@ -846,6 +1106,7 @@ struct ContentGeometry::Impl {
         residence.clear();
         if (device != VK_NULL_HANDLE && table != nullptr) {
             destroyGeometries();
+            destroyBatches();
             destroyStreams();
         }
         table            = nullptr;
@@ -892,18 +1153,51 @@ void ContentGeometry::setRetirement(ContentParkFn park, const ContentLock::Lock&
 
 ContentGeometry::GeometryEntry* ContentGeometry::ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description,
                                                                 FrameBuilds&                                             builds,
+                                                                const VkCommandBuffer                                    commands,
+                                                                const std::uint64_t                                      batch,
                                                                 vn::String&                                              why,
-                                                                const ContentLock::Lock&                                 held)
+                                                                const ContentLock::Lock&                                 held,
+                                                                RecordingTally* const                                    tally)
 {
     (void)held;
-    return impl->ensureGeometry(description, builds, why);
+    const Impl::StreamRecord record{ commands, batch, tally };
+    return impl->ensureGeometry(description, builds, record, why);
 }
 
 std::shared_ptr<const ContentGeometry::StreamEntry>
-ContentGeometry::resolveInstanceStream(const vn::BufferSlice<float>& transforms, vn::String& why, const ContentLock::Lock& held)
+ContentGeometry::resolveInstanceStream(const vn::BufferSlice<float>& transforms,
+                                       const VkCommandBuffer         commands,
+                                       const std::uint64_t           batch,
+                                       vn::String&                   why,
+                                       const ContentLock::Lock&      held,
+                                       RecordingTally* const         tally)
 {
     (void)held;
-    return impl->resolveInstanceStream(transforms, why);
+    return impl->resolveInstanceStream(transforms, commands, batch, tally, why);
+}
+
+void ContentGeometry::batchCompleted(const std::uint64_t batch, const ContentLock::Lock& held) noexcept
+{
+    (void)held;
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
+        return;
+    }
+    impl->batchCompleted(batch);
+}
+
+void ContentGeometry::batchAbandoned(const std::uint64_t batch, const ContentLock::Lock& held) noexcept
+{
+    (void)held;
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
+        return;
+    }
+    impl->batchAbandoned(batch);
+}
+
+bool ContentGeometry::hasPendingUploads(const std::uint64_t batch, const ContentLock::Lock& held) const noexcept
+{
+    (void)held;
+    return impl->hasPendingUploads(batch);
 }
 
 std::size_t ContentGeometry::releaseGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description, const ContentLock::Lock& held)

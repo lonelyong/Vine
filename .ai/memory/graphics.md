@@ -5293,3 +5293,23 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   refs in `graphics-rendering.md` 2.8 and `vk-backend.md` §10.1.
 - **Verified**: build `vn_plugin_gfx_backend_vk` + `test_vk` clean; `ctest -R test_vk` green (316 cases, 49 suites);
   the 22 `scripts/check_*.py` gates green; doc gates 0 findings. No public API; ABI stays 38u.
+
+
+## 2026-12-21 — T67: content streams moved to device-local memory (MeshStudio STL measurement)
+
+- **Trigger (measurement)**: MeshStudio on `F:\parts\dvsxcv.stl` (ASCII STL, 2,105,036 facets = 2.1M triangles,
+  6,315,108 per-corner vertices: 151 MB positions+normals + 25 MB indices) ran ~50 fps with the GPU at 90% (forward and
+  deferred alike; wireframe + no lighting 90 fps, GPU still 90%), MeshLab 120 fps at 15% GPU on the same file. Host:
+  RTX 3050 + Intel UHD 770. The streams lived in HOST_VISIBLE memory (system RAM over PCIe): ~176 MB read per frame.
+- **Change**: `MemoryUsage::Stream` (the device's LARGEST device-local heap - not a small BAR-exposed host-visible
+  window such as the RTX 3050's 224 MiB one beside its 8 GiB heap - preferring a HOST_VISIBLE|HOST_COHERENT type inside
+  that heap: integrated / unified devices write directly, no copy; a discrete GPU takes the staged copy). Otherwise a host-visible staging buffer + two `BarrierPlan` buffer barriers
+  (transfer-write -> vertex-input read) around one `vkCmdCopyBuffer` recorded on the frame command buffer at the frame
+  head (`ContentGeometry::upload` / `recordCopy`), PENDING per driver batch until `batchCompleted`
+  (`ContentGeometry::batchCompleted` / `batchAbandoned`; `ContentCaches::hasPendingUploads` ORs both units).
+  `MemoryAllocator::hostVisible(slice)` says whether `map()` may write a slice; `map()` now requires
+  HOST_VISIBLE|HOST_COHERENT (it never flushes).
+- **Tests updated**: `VkResidenceWireTest` block-size lever 20 MiB -> 80 MiB (a device-local first-fill block is 64 MiB);
+  `VkPrepareUploadTest` failed-prepare expects `stream_uploads == 2` (streams are pending now). New:
+  `VkMemoryAllocatorTest.AStreamLandsInDeviceLocalMemoryAndIsWritableOnlyWhereATypeIsBoth`.
+- **Verified**: `test_vk` 316 cases, 314 passed + 2 pre-existing skips; `vn_plugin_gfx_backend_vk` and MeshStudio built.

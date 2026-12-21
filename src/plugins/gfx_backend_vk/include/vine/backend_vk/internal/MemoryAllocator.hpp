@@ -25,8 +25,10 @@ VN_BACKEND_VK_NS_BEGIN
  */
 enum class MemoryUsage : std::uint8_t
 {
-    DeviceLocal, ///< Read and written by the GPU: render-target attachments, texture images, vertex/index/uniform buffers.
+    DeviceLocal, ///< Read and written by the GPU: render-target attachments, texture images, uniform buffers.
     HostVisible, ///< Also written (or read) by the host: staging buffers, the uniform ring, a readback's bytes.
+    Stream,      ///< Vertex and index bytes the GPU reads every draw: in the device's LARGEST device-local heap, and
+                 ///< host-writable when that heap offers a HOST_VISIBLE | HOST_COHERENT type (integrated / unified).
 };
 
 /**
@@ -316,6 +318,21 @@ class VN_BACKEND_VK_API MemoryAllocator final
     bool supportsHostVisible() const noexcept;
 
     /**
+     * @brief Answers whether @p slice's memory type is `HOST_VISIBLE | HOST_COHERENT`, i.e. whether @ref map can write it.
+     *
+     * @details
+     * - THE QUESTION A `Stream` ALLOCATION ASKS (see MemoryUsage): a type that is both device-local and host-visible
+     *   (integrated, ReBAR) lets the host write the stream directly; any other host-visible type is a staging buffer for
+     *   a copy; a plain device-local type is the copy's destination and cannot be mapped.
+     * - A slice the allocator does not own, or one it cannot answer for, is `false`: a caller reading `true` may map,
+     *   and a caller reading `false` must not.
+     *
+     * @param slice The slice to ask about.
+     * @return true when @ref map may be handed @p slice.
+     */
+    bool hostVisible(const MemorySlice& slice) const noexcept;
+
+    /**
      * @brief Answers whether one buffer of @p bytes can be CREATED here, reporting the answer when it cannot.
      *
      * @details
@@ -389,8 +406,9 @@ class VN_BACKEND_VK_API MemoryAllocator final
      * - A mapping that fails is answered as null and not retried on this call path: the next call tries again, because
      *   "the driver was busy" is a real answer and a permanently poisoned block would be worse.
      *
-     * @param slice The slice to reach (must be memory this allocator owns, of a `HOST_VISIBLE` memory type).
-     * @return The address of the slice's first byte, or null when the slice is not host-visible or the map failed.
+     * @param slice The slice to reach (must be memory this allocator owns, of a `HOST_VISIBLE | HOST_COHERENT` type).
+     * @return The address of the slice's first byte, or null when the slice's type is not coherently host-visible or the
+     *         map failed.
      */
     void* map(const MemorySlice& slice) noexcept;
 

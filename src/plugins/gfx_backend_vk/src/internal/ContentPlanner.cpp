@@ -144,7 +144,10 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
                                  FrameHead::DrawPlan&                                          plan,
                                  ContentRefusal&                                               refusal,
                                  const ContentLock::Lock&                                      held,
-                                 FrameBuilds&                                                  builds)
+                                 FrameBuilds&                                                  builds,
+                                 const VkCommandBuffer                                         commands,
+                                 const ContentImages::BatchId                                  batch,
+                                 RecordingTally* const                                         tally)
 {
     // A FAILURE LEAVES AN EMPTY PLAN (`pipeline == VK_NULL_HANDLE` is what the recorder skips) - via `clear()`, NOT
     // a fresh DrawPlan: the plan's stream vector lives in the frame head's reused storage, and assigning over it
@@ -202,7 +205,7 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
                        build_why.empty() ? vn::String(u8"vk: the content program could not be compiled") : std::move(build_why));
         return false;
     }
-    ContentGeometry::GeometryEntry* const streams = geometry_.ensureGeometry(geometry, builds, build_why, held);
+    ContentGeometry::GeometryEntry* const streams = geometry_.ensureGeometry(geometry, builds, commands, batch, build_why, held, tally);
     if (streams == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                        contentRefusalCode(ContentRefusalCause::GeometryRefused),
@@ -211,7 +214,7 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
     }
     std::shared_ptr<const ContentGeometry::StreamEntry> instances;
     if (instanced) {
-        instances = geometry_.resolveInstanceStream(command.instance_transforms, build_why, held);
+        instances = geometry_.resolveInstanceStream(command.instance_transforms, commands, batch, build_why, held, tally);
         if (instances == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                            contentRefusalCode(ContentRefusalCause::InstanceStreamRefused),

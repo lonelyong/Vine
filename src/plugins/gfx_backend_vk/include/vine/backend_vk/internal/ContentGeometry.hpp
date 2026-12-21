@@ -23,6 +23,7 @@
 VN_BACKEND_VK_NS_BEGIN
 
 class FrameBuilds;
+struct RecordingTally;
 
 /**
  * @brief THE DEVICE'S GEOMETRY RESIDENCY: geometry revisions, the uploaded stream bytes their channels and
@@ -42,13 +43,14 @@ class FrameBuilds;
  * - THE TABLE AGREES WITH `geometries` AT ALL TIMES: an entry exists there while its key is `Resident`, and a
  *   key leaves the table when its entry does (`releaseGeometry` forgets, `destroy` clears). The map stays the
  *   TRUTH - a table that names a key this map does not hold is repaired, never trusted (see `ensureGeometry`).
- * - MEMORY MODEL, AS IT IS TODAY. Streams and staging copies live in HOST-VISIBLE coherent memory (`upload` asks
- *   `detail::createHostBuffer`, and the allocator takes the first host-visible type it finds). The other two kinds
- *   of resource already do what streams will: `ContentImages` allocates an image device-local and fills it through
- *   a host staging copy, and a target's attachments are device-local. Moving streams behind one staging copy is a
- *   KNOWN GAP, not a mechanism this unit has: it is backlog `T67`, whose trigger is a measurement on a device whose
- *   memory types actually differ - on a software rasteriser the host-visible and device-local type is the same one,
- *   so no number in this tree can see the difference either way.
+ * - MEMORY MODEL (`T67`). Streams live in DEVICE-LOCAL memory (`MemoryUsage::Stream`): on a discrete GPU a
+ *   host-visible type is system memory the vertex fetch would cross PCIe for on EVERY draw, which is the measured
+ *   bottleneck a 2.1M-triangle STL hit in MeshStudio. Where the device's device-local type is also host-visible
+ *   (integrated, ReBAR) the host writes the stream through `map()` directly; otherwise the bytes go through a
+ *   host-visible staging buffer and a `vkCmdCopyBuffer` RECORDED ON THE FRAME'S COMMAND BUFFER at the frame head
+ *   (the `ContentImages` shape). A stream is PENDING in its driver's batch until that batch completes
+ *   (`batchCompleted`), exactly as a texture is: a frame whose submission failed publishes nothing and the next
+ *   frame uploads again. A host-written stream simply records no copy in the batch (no staging buffer, no barrier).
  * - RELEASE IS A TWO-PART ANSWER. An announced release forgets the entry NOW (so residency numbers answer the
  *   question they are asked and the next frame uploads again) while the Vulkan objects park on the device's
  *   completion watermark (`setRetirement`) AND on the entry's own share count: every frame that resolved the entry
@@ -258,13 +260,24 @@ class VN_BACKEND_VK_API ContentGeometry final {
      *
      * @param description The geometry's shape as a value (the entry only NAMES it: see `GeometryEntry`).
      * @param builds      This frame's admissions (see `FrameBuilds`).
+     * @param commands    The frame's command buffer: a stream that is not host-writable is copied here, at the frame
+     *                    head (outside any rendering instance). Null refuses a stream that would need a copy.
+     * @param batch       The driver recording the uploads (see `ContentImages::BatchId`): the pending copies and the
+     *                    staging buffers are this batch's.
      * @param why         Receives the first failure's reason.
      * @param held        The content lock proof (the caller holds the caches' lock).
+     * @param tally       Receives the barriers the copies recorded (see `RecordingTally`), or null.
      * @return The entry this frame names (the cache's, or this frame's temporary copy), or null when a stream could
      *         not be uploaded.
      */
     [[nodiscard]] GeometryEntry*
-    ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description, FrameBuilds& builds, vn::String& why, const ContentLock::Lock& held);
+    ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description,
+                   FrameBuilds&                                             builds,
+                   VkCommandBuffer                                          commands,
+                   std::uint64_t                                            batch,
+                   vn::String&                                              why,
+                   const ContentLock::Lock&                                 held,
+                   RecordingTally*                                          tally = nullptr);
 
     /**
      * @brief Resolves an INSTANCE stream: the per-instance model matrices a command reads at locations 12-15.
@@ -280,12 +293,62 @@ class VN_BACKEND_VK_API ContentGeometry final {
      *
      * @param transforms The instance segment the command reads (its buffer is not null: only an instanced command
      *                   reaches this, see `ContentPlanner::planCommand`).
+     * @param commands   The frame's command buffer the copy is recorded on (see @ref ensureGeometry).
+     * @param batch      The driver recording the uploads (see `ContentImages::BatchId`).
      * @param why        Receives the reason when the bytes could not be uploaded.
      * @param held       The content lock proof (the caller holds the caches' lock).
+     * @param tally      Receives the barriers the copy recorded, or null.
      * @return The shared upload, or null when it could not be built.
      */
     [[nodiscard]] std::shared_ptr<const StreamEntry>
-    resolveInstanceStream(const vn::BufferSlice<float>& transforms, vn::String& why, const ContentLock::Lock& held);
+    resolveInstanceStream(const vn::BufferSlice<float>& transforms,
+                          VkCommandBuffer               commands,
+                          std::uint64_t                 batch,
+                          vn::String&                   why,
+                          const ContentLock::Lock&      held,
+                          RecordingTally*               tally = nullptr);
+
+    /**
+     * @brief Marks one driver's stream-upload batch COMPLETE: its pending copies are provable now (the fence was waited).
+     *
+     * @details
+     * - THE SAME PUBLICATION RULE AS `ContentImages::batchCompleted` (`G6`): a copied stream enters the table here, not
+     *   when its copy was recorded. An entry whose `Buffer` ended or moved past its revision in the meantime is not
+     *   published; a key another driver (or a host-written copy) filled first keeps the row it has, since equal keys
+     *   are equal bytes.
+     * - THE STAGING BUFFERS MAY GO NOW: only THIS driver's command buffer named them and its fence has been waited.
+     *
+     * @param batch The driver whose submission completed (see `ContentImages::BatchId`).
+     * @param held  The content lock proof (the caller holds the caches' lock).
+     */
+    void batchCompleted(std::uint64_t batch, const ContentLock::Lock& held) noexcept;
+
+    /**
+     * @brief Marks one driver's stream-upload batch ABANDONED: nothing it copied is published.
+     *
+     * @details
+     * - A FRAME THAT NEVER REACHED THE QUEUE COPIED NOTHING: its pending entries are discarded (bindings naming them
+     *   become holes, the buffers are parked) so the next frame uploads again - the geometry counterpart of
+     *   `ContentImages::batchAbandoned`.
+     * - THE STAGING IS PARKED, NOT DESTROYED: a submit that failed may still have executed part of the command buffer.
+     *
+     * @param batch The driver whose submission did not complete (see `ContentImages::BatchId`).
+     * @param held  The content lock proof (the caller holds the caches' lock).
+     */
+    void batchAbandoned(std::uint64_t batch, const ContentLock::Lock& held) noexcept;
+
+    /**
+     * @brief Gets whether this unit has a stream copy recorded into a command buffer that has not been waited for yet.
+     *
+     * @details
+     * - THE COMPLEMENT OF `ContentImages::hasPendingUploads`, for the frame head: a warm-up whose only work was a
+     *   stream copy has to submit its transfer batch too.
+     *
+     * @param batch The driver to ask about (see `ContentImages::BatchId`).
+     * @param held  The content lock proof (the caller holds the caches' lock).
+     * @return true when a recorded stream copy has not been published yet.
+     */
+    bool hasPendingUploads(std::uint64_t batch, const ContentLock::Lock& held) const noexcept;
 
     /**
      * @brief Drops @p description's entry, and every upload nothing else names, so a later frame resolves them again.

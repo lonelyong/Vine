@@ -83,8 +83,8 @@ inline constexpr VkPipelineStageFlags2 kFrameClockStartStage = VK_PIPELINE_STAGE
  *   around a frame, exactly as it does for the ring and the set cache.
  */
 struct RecordingTally {
-    std::uint64_t dependencies{ 0 }; ///< `vkCmdPipelineBarrier2` calls recorded.
-    std::uint64_t barriers{ 0 };     ///< Image barriers those calls carried.
+    std::uint64_t dependencies{ 0 }; ///< `vkCmdPipelineBarrier2` calls recorded (image and buffer barriers alike).
+    std::uint64_t barriers{ 0 };     ///< The barriers those calls carried (image and buffer barriers alike).
 };
 
 /**
@@ -252,6 +252,79 @@ void recordBarrier(const VolkDeviceTable& table,
                    VkCommandBuffer        commands,
                    const VkImageMemoryBarrier2& barrier,
                    RecordingTally*        tally = nullptr) noexcept;
+
+/**
+ * @brief A BUFFER's synchronisation state: the stages that must wait for the access, and the access they see.
+ *
+ * @details
+ * - THE BUFFER FORM OF `ImageState`: a buffer has no layout, so the three-spelling row is two (see the `ImageState`
+ *   note). The transfer row itself is never respelled here - `bufferWriteAfterTransfer` reads the stage and access off
+ *   `transferWriteState()`, so a copy's two ends and an image upload's barrier cannot drift apart.
+ */
+struct BufferState {
+    VkPipelineStageFlags2 stages{ VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT }; ///< What must complete before the next access.
+    VkAccessFlags2        access{ 0 };                                   ///< The access the next stage sees.
+};
+
+/**
+ * @brief Gets the state a buffer is in once a TRANSFER wrote it: the transfer row's stage and write access.
+ *
+ * @details
+ * - It is the buffer half of `transferWriteState()` - a copy writes under the transfer stage with TRANSFER_WRITE, and
+ *   the consumer (the vertex-input stage) has to wait for both the stage and the visibility of those writes.
+ *
+ * @return The transfer-write buffer state.
+ */
+BufferState bufferWriteAfterTransfer() noexcept;
+
+/**
+ * @brief Gets the state a buffer is in when the VERTEX-INPUT stage reads it: vertex attributes and index fetches.
+ *
+ * @details
+ * - ONE ROW FOR BOTH READERS of a stream: the vertex attribute fetch and the index fetch are both the vertex-input
+ *   stage (`VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT`), and the two access bits name both reads, so a copied stream needs
+ *   one barrier for a vertex channel and an index buffer alike.
+ *
+ * @return The vertex-input read state.
+ */
+BufferState bufferVertexInputRead() noexcept;
+
+/**
+ * @brief Builds the barrier that moves @p buffer from @p from to @p to.
+ *
+ * @details
+ * - Queue-family ownership is ignored, like the image form: every command this backend records is on one family.
+ * - @p size may be `VK_WHOLE_SIZE` to name the whole buffer.
+ *
+ * @param buffer Buffer to synchronise.
+ * @param offset First byte the barrier covers.
+ * @param size   How many bytes it covers (`VK_WHOLE_SIZE` for all of them).
+ * @param from   State the buffer is in now.
+ * @param to     State the buffer is about to be in.
+ * @return The barrier, ready to be recorded (see recordBufferBarrier).
+ */
+VkBufferMemoryBarrier2 bufferBarrierBetween(VkBuffer           buffer,
+                                            VkDeviceSize       offset,
+                                            VkDeviceSize       size,
+                                            const BufferState& from,
+                                            const BufferState& to) noexcept;
+
+/**
+ * @brief Records one BUFFER barrier through synchronisation 2: the buffer form of @ref recordBarrier.
+ *
+ * @details
+ * - It is the one place the 1.3 command is named for a buffer too, so a copy's barriers are the same kind of command
+ *   the image uploads record - and `RecordingTally` counts them the same way (one dependency, one barrier).
+ *
+ * @param table    The device table to record through.
+ * @param commands The command buffer being recorded.
+ * @param barrier  The barrier to record.
+ * @param tally    Receives the dependency and its barrier count, or null when the caller keeps no number.
+ */
+void recordBufferBarrier(const VolkDeviceTable&        table,
+                         VkCommandBuffer               commands,
+                         const VkBufferMemoryBarrier2& barrier,
+                         RecordingTally*               tally = nullptr) noexcept;
 
 /**
  * @brief Gets the attachment load operation for @p op.

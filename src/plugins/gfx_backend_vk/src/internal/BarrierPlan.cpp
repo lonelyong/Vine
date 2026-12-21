@@ -134,6 +134,57 @@ void recordBarrier(const VolkDeviceTable&       table,
     recordBarriers(table, commands, std::span<const VkImageMemoryBarrier2>(&barrier, 1U), tally);
 }
 
+BufferState bufferWriteAfterTransfer() noexcept
+{
+    // THE TRANSFER ROW, NOT A COPY OF IT (see the header): an image copy's write end and a buffer copy's write end are
+    // the same stage and the same access, so the buffer state reads them off the one row that states them.
+    const ImageState transfer_write = transferWriteState();
+    return BufferState{ transfer_write.stages, transfer_write.access };
+}
+
+BufferState bufferVertexInputRead() noexcept
+{
+    return BufferState{ VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT,
+                        VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT };
+}
+
+VkBufferMemoryBarrier2 bufferBarrierBetween(const VkBuffer     buffer,
+                                            const VkDeviceSize offset,
+                                            const VkDeviceSize size,
+                                            const BufferState& from,
+                                            const BufferState& to) noexcept
+{
+    VkBufferMemoryBarrier2 barrier{};
+    barrier.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+    barrier.srcStageMask        = from.stages;
+    barrier.srcAccessMask       = from.access;
+    barrier.dstStageMask        = to.stages;
+    barrier.dstAccessMask       = to.access;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer              = buffer;
+    barrier.offset              = offset;
+    barrier.size                = size;
+    return barrier;
+}
+
+void recordBufferBarrier(const VolkDeviceTable&       table,
+                         const VkCommandBuffer        commands,
+                         const VkBufferMemoryBarrier2& barrier,
+                         RecordingTally* const        tally) noexcept
+{
+    // ONE DEPENDENCY, ONE BARRIER - the buffer twin of recordBarriers (see there), through the same 1.3 command.
+    VkDependencyInfo dependency{};
+    dependency.sType                    = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dependency.bufferMemoryBarrierCount = 1U;
+    dependency.pBufferMemoryBarriers    = &barrier;
+    table.vkCmdPipelineBarrier2(commands, &dependency);
+    if (tally != nullptr) {
+        ++tally->dependencies;
+        ++tally->barriers;
+    }
+}
+
 BarrierBatch::BarrierBatch(const VolkDeviceTable&              table,
                            const VkCommandBuffer               commands,
                            const std::span<VkImageMemoryBarrier2> storage,

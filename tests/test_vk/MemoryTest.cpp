@@ -512,6 +512,48 @@ TEST(VkMemoryAllocatorTest, FreeNeighboursMergeSoThePoolIsReused)
     EXPECT_EQ(fixture.allocator.stats().used_bytes, 0U) << "released slices still count as used";
 }
 
+TEST(VkMemoryAllocatorTest, AStreamLandsInTheLargestDeviceLocalHeapAndIsWritableOnlyWhereThatHeapIsHostVisible)
+{
+    // T67: a content stream lives in the device's LARGEST device-local heap - a small BAR-exposed host-visible window
+    // beside a big VRAM heap (an RTX 3050 exposes a 224 MiB one) must not have a model's streams allocated in it - and
+    // it is host-writable exactly when that heap has a HOST_VISIBLE | HOST_COHERENT device-local type (integrated /
+    // unified memory). The case asks the device which of the two it has and reads the pool's answer; `map()` is the
+    // direct-write path's test and admits only coherently host-visible memory, because the pool never flushes.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+    constexpr VkMemoryPropertyFlags kLocal    = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    constexpr VkMemoryPropertyFlags kCoherent = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    const auto heap_size = [&fixture](const std::uint32_t type) -> VkDeviceSize {
+        const std::uint32_t heap = fixture.memory.memoryTypes[type].heapIndex;
+        return heap < fixture.memory.memoryHeapCount ? fixture.memory.memoryHeaps[heap].size : 0U;
+    };
+    VkDeviceSize largest_local = 0U;
+    for (std::uint32_t type = 0U; type < fixture.memory.memoryTypeCount; ++type) {
+        if ((fixture.memory.memoryTypes[type].propertyFlags & kLocal) == kLocal) {
+            largest_local = std::max(largest_local, heap_size(type));
+        }
+    }
+    if (largest_local == 0U) {
+        GTEST_SKIP() << "this device has no device-local memory type, so a stream cannot be device-local";
+    }
+    bool host_writable = false;
+    for (std::uint32_t type = 0U; type < fixture.memory.memoryTypeCount; ++type) {
+        const VkMemoryPropertyFlags flags = fixture.memory.memoryTypes[type].propertyFlags;
+        host_writable = host_writable || ((flags & kLocal) == kLocal && (flags & kCoherent) == kCoherent && heap_size(type) == largest_local);
+    }
+    vn::backend_vk::MemorySlice stream = fixture.allocator.allocate(AllocationDevice::requirement(4096U, 256U),
+                                                                    vn::backend_vk::MemoryUsage::Stream,
+                                                                    vn::backend_vk::MemoryKind::Linear);
+    ASSERT_TRUE(stream.valid()) << "a stream allocation did not resolve to device-local memory";
+    EXPECT_EQ(fixture.allocator.hostVisible(stream), host_writable)
+        << "a stream is host-writable exactly when its device-local heap offers a coherent host-visible type (T67)";
+    EXPECT_EQ(fixture.allocator.map(stream) != nullptr, host_writable)
+        << "map() admitted a slice whose memory type cannot be written coherently through a persistent mapping";
+    fixture.allocator.release(stream);
+}
+
 TEST(VkMemoryAllocatorTest, LinearAndOptimalDoNotShareAGranularityPage)
 {
     // THE DEVICE'S OWN RULE (`bufferImageGranularity`): a buffer and an optimally tiled image may not share one

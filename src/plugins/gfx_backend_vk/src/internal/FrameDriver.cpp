@@ -770,7 +770,10 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameBuilds& frame_builds) n
                                          plan,
                                          packet.refusal,
                                          cache_lock,
-                                         frame_builds))
+                                         frame_builds,
+                                         commands_,
+                                         uploadBatch(),
+                                         &barrier_tally_))
                 {
                     continue; // the plan stays empty and `record` skips exactly this command
                 }

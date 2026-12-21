@@ -31,41 +31,45 @@ VN_BACKEND_VK_NS_BEGIN
 namespace detail {
 
 /**
- * @brief Creates a buffer and binds a host-visible coherent slice of @p allocator to it: THE ONE PLACE A `VkBuffer` IS
- *        CREATED in this backend.
+ * @brief Creates a buffer and binds a slice of @p allocator of the memory TYPE @p memory_usage asks for: THE ONE PLACE
+ *        A `VkBuffer` IS CREATED in this backend.
  *
  * @details
  * - THE SIZE IS ASKED BEFORE THE DRIVER (see MemoryAllocator::acceptsBufferSize): a size above the device's
  *   `maxBufferSize` and a size of zero are both INVALID `vkCreateBuffer` calls (`VUID-VkBufferCreateInfo-size-06409`
  *   / `-00912`), not failed ones, so the pool refuses them first - and reports the refusal through its one sink, where
  *   it carries the ceiling, so a host can tell "shrink it" from "the device is full".
- * - THE POOL'S MAPPING IS PERSISTENT (see MemoryAllocator::map): coherent memory needs no flush, so a caller writes
- *   through the address the pool answers instead of mapping and unmapping around one memcpy.
+ * - THE MEMORY TYPE IS THE CALLER'S PURPOSE (see MemoryUsage): `HostVisible` for a staging buffer or host-written
+ *   ring, `Stream` for vertex/index bytes (device-local, host-writable where the device offers one type that is both).
+ *   A host-visible block's mapping is PERSISTENT (see MemoryAllocator::map): coherent memory needs no flush, so a
+ *   caller writes through the address the pool answers instead of mapping and unmapping around one memcpy.
  * - A failure leaves nothing behind: the buffer is destroyed before this answers false.
  *
- * @param table     The device's entry points.
- * @param device    The logical device.
- * @param allocator The memory pool the slice comes from.
- * @param size      Bytes to allocate; must be > 0 (a zero is refused here, not by the driver).
- * @param usage     Buffer usage flags.
- * @param buffer    Receives the buffer.
- * @param memory    Receives the pool range the buffer is bound into.
- * @param refusal   Receives the pool's answer when IT refused (`BeyondBufferLimit` / `InvalidRequest`); stays `Ok`
- *                  when a driver call failed instead, which is the caller's cue to classify that as a plain failure.
+ * @param table        The device's entry points.
+ * @param device       The logical device.
+ * @param allocator    The memory pool the slice comes from.
+ * @param size         Bytes to allocate; must be > 0 (a zero is refused here, not by the driver).
+ * @param usage        Buffer usage flags.
+ * @param memory_usage What the buffer is FOR (decides the memory type; see MemoryUsage).
+ * @param buffer       Receives the buffer.
+ * @param memory       Receives the pool range the buffer is bound into.
+ * @param refusal      Receives the pool's answer when IT refused (`BeyondBufferLimit` / `InvalidRequest`); stays `Ok`
+ *                     when a driver call failed instead, which is the caller's cue to classify that as a plain failure.
  * @return true when both exist.
  */
-[[nodiscard]] inline bool createHostBuffer(const VolkDeviceTable& table,
-                                           const VkDevice         device,
-                                           MemoryAllocator&       allocator,
-                                           const VkDeviceSize     size,
-                                           const VkBufferUsageFlags usage,
-                                           VkBuffer&              buffer,
-                                           MemorySlice&           memory,
-                                           MemoryRefusal*         refusal = nullptr)
+[[nodiscard]] inline bool createBuffer(const VolkDeviceTable& table,
+                                       const VkDevice         device,
+                                       MemoryAllocator&       allocator,
+                                       const VkDeviceSize     size,
+                                       const VkBufferUsageFlags usage,
+                                       const MemoryUsage      memory_usage,
+                                       VkBuffer&              buffer,
+                                       MemorySlice&           memory,
+                                       MemoryRefusal*         refusal = nullptr)
 {
     buffer = VK_NULL_HANDLE;
     memory = MemorySlice{};
-    if (!allocator.acceptsBufferSize(size, MemoryUsage::HostVisible, refusal)) {
+    if (!allocator.acceptsBufferSize(size, memory_usage, refusal)) {
         return false;
     }
     VkBufferCreateInfo info{};
@@ -81,7 +85,7 @@ namespace detail {
     VkMemoryRequirements requirements{};
     table.vkGetBufferMemoryRequirements(device, buffer, &requirements);
 
-    memory = allocator.allocate(requirements, MemoryUsage::HostVisible, MemoryKind::Linear);
+    memory = allocator.allocate(requirements, memory_usage, MemoryKind::Linear);
     if (!memory.valid()) {
         table.vkDestroyBuffer(device, buffer, nullptr);
         buffer = VK_NULL_HANDLE;
@@ -94,6 +98,32 @@ namespace detail {
         return false;
     }
     return true;
+}
+
+/**
+ * @brief Creates a buffer in HOST-VISIBLE coherent memory (a staging buffer, the uniform ring, a readback): the
+ *        `HostVisible` spelling of @ref createBuffer.
+ *
+ * @param table     The device's entry points.
+ * @param device    The logical device.
+ * @param allocator The memory pool the slice comes from.
+ * @param size      Bytes to allocate; must be > 0.
+ * @param usage     Buffer usage flags.
+ * @param buffer    Receives the buffer.
+ * @param memory    Receives the pool range the buffer is bound into.
+ * @param refusal   Receives the pool's answer when IT refused (see @ref createBuffer).
+ * @return true when both exist.
+ */
+[[nodiscard]] inline bool createHostBuffer(const VolkDeviceTable& table,
+                                           const VkDevice         device,
+                                           MemoryAllocator&       allocator,
+                                           const VkDeviceSize     size,
+                                           const VkBufferUsageFlags usage,
+                                           VkBuffer&              buffer,
+                                           MemorySlice&           memory,
+                                           MemoryRefusal*         refusal = nullptr)
+{
+    return createBuffer(table, device, allocator, size, usage, MemoryUsage::HostVisible, buffer, memory, refusal);
 }
 
 /**

@@ -320,7 +320,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     void closeUploadBatch(ContentImages::BatchId batch) noexcept;
 
-    /** @brief Gets whether @p batch recorded a texture copy into a command buffer that has not been waited for yet. */
+    /** @brief Gets whether @p batch recorded a texture OR stream copy into a command buffer not yet waited for. */
     bool hasPendingUploads(ContentImages::BatchId batch) const;
 
     /**
@@ -332,12 +332,13 @@ class VN_BACKEND_VK_API ContentCaches final {
     [[nodiscard]] std::size_t releaseTexture(const vn::graphics::Texture& texture);
 
     /**
-     * @brief Closes one driver's texture-upload batch, then runs the three frame-end ownership sweeps.
+     * @brief Closes one driver's upload batch (textures and streams), then runs the frame-end ownership sweeps.
      *
      * @details
-     * - THE ONE PLACE THE TWO OUTCOMES MEET (see `ContentImages::batchCompleted` / `batchAbandoned`): a batch whose
-     *   submission completed publishes what it copied; a batch that never reached the queue publishes nothing and its
-     *   pending entries are parked. Both take the cache's lock, because the image table is part of it.
+     * - THE ONE PLACE THE TWO OUTCOMES MEET (see `ContentImages::batchCompleted` / `batchAbandoned` and
+     *   `ContentGeometry::batchCompleted` / `batchAbandoned`): a batch whose submission completed publishes what it
+     *   copied (textures and device-local streams alike); a batch that never reached the queue publishes nothing and
+     *   its pending entries are parked. Both take the cache's lock, because both tables are part of it.
      * - A FRAME'S END IS ALSO WHERE OWNERSHIP IS SETTLED, in order: the geometry sweep (which ends geometry entries,
      *   then the streams their bindings named), the program sweep (which ends program revisions with their pipelines),
      *   and the image sweep (textures nobody names any more). Geometries go before streams because withdrawing a

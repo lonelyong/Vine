@@ -85,6 +85,10 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param held              The content lock (see `ContentLock::Lock`).
      * @param builds            This frame's admissions (see `FrameBuilds`): the geometry is admitted once per frame
      *                          and a key another driver is building is copied instead of waited for.
+     * @param commands          The frame's command buffer: a stream that is not host-writable is copied here, at the
+     *                          frame head (outside any rendering instance).
+     * @param batch             The driver recording the uploads (see `ContentImages::BatchId`).
+     * @param tally             Receives the barriers the stream and texture copies recorded, or null.
      * @return true when the command can be recorded.
      */
     [[nodiscard]] bool planCommand(const vn::graphics::DrawItem&                                 command,
@@ -94,7 +98,10 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                    FrameHead::DrawPlan&                                          plan,
                                    ContentRefusal&                                               refusal,
                                    const ContentLock::Lock&                                      held,
-                                   FrameBuilds&                                                  builds);
+                                   FrameBuilds&                                                  builds,
+                                   VkCommandBuffer                                               commands,
+                                   ContentImages::BatchId                                        batch,
+                                   RecordingTally*                                               tally = nullptr);
 
     /**
      * @brief Resolves ONE FULL-SCREEN DRAW into @p plan: its fragment program, pipeline and resolved state.

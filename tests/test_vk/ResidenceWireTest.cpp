@@ -418,9 +418,10 @@ TEST(VkResidenceWireTest, ARefusedBuildIsWithdrawnInsteadOfPublished)
     const sptr<RenderTarget>  target  = makeTarget(u8"residence_refused");
 
     // A GEOMETRY WHOSE STREAMS NEED A NEW POOL BLOCK: `vkAllocateMemory` runs when the pool creates a BLOCK, not when
-    // it carves a slice, so the injected refusal has to ask for something the open host-visible block cannot hold
-    // (the same lever `VkMemoryFailureTest` uses for a target). 20 MiB is above the pool's 16 MiB first fill.
-    constexpr std::size_t         kBigVertexCount = (20U * 1024U * 1024U) / (3U * sizeof(float));
+    // it carves a slice, so the injected refusal has to ask for something the open block cannot hold (the same lever
+    // `VkMemoryFailureTest` uses for a target). Streams live in device-local memory (T67), whose first-fill block is
+    // 64 MiB - 80 MiB is above it, so the upload asks the device for a block of its own.
+    constexpr std::size_t         kBigVertexCount = (80U * 1024U * 1024U) / (3U * sizeof(float));
     const sptr<Geometry> big_geometry    = makeTriangle(kBigVertexCount);
 
     // THE RING, THE TARGET AND THE STAND-IN COME FIRST, so the refusal below is the geometry's own and nothing else.
@@ -608,8 +609,8 @@ TEST(VkResidenceWireTest, ARefusedInstanceUploadIsRememberedInsteadOfRetriedEver
     ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
 
     // A STREAM BIGGER THAN THE POOL'S FIRST FILL, so its upload really asks the device for a block the injected creator
-    // can refuse (the same 20 MiB lever the refused-geometry case above uses).
-    constexpr std::size_t kBigBytes = 20U * 1024U * 1024U;
+    // can refuse (the same 80 MiB lever the refused-geometry case above uses: a device-local first-fill block is 64 MiB).
+    constexpr std::size_t kBigBytes = 80U * 1024U * 1024U;
     const auto big = vn::make_shared<vn::Buffer<float>>(std::vector<float>(kBigBytes / sizeof(float), 0.0F));
     const std::uint32_t big_count = static_cast<std::uint32_t>(kBigBytes / (16U * sizeof(float)));
 

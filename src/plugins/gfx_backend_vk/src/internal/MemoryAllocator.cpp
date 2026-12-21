@@ -54,14 +54,41 @@ std::optional<std::uint32_t> findMemoryType(const VkPhysicalDeviceMemoryProperti
     constexpr VkMemoryPropertyFlags kDeviceLocal = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     constexpr VkMemoryPropertyFlags kHostVisible =
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    const VkMemoryPropertyFlags wanted = usage == MemoryUsage::DeviceLocal ? kDeviceLocal : kHostVisible;
-
-    for (std::uint32_t index = 0; index < memory.memoryTypeCount; ++index) {
-        if ((bits & (1U << index)) != 0U && (memory.memoryTypes[index].propertyFlags & wanted) == wanted) {
-            return index;
+    const auto firstWith = [&memory, bits](const VkMemoryPropertyFlags wanted) -> std::optional<std::uint32_t> {
+        for (std::uint32_t index = 0; index < memory.memoryTypeCount; ++index) {
+            if ((bits & (1U << index)) != 0U && (memory.memoryTypes[index].propertyFlags & wanted) == wanted) {
+                return index;
+            }
         }
+        return std::nullopt;
+    };
+    if (usage == MemoryUsage::Stream) {
+        // A STREAM IS READ BY THE GPU EVERY DRAW, so its home is the device-local heap (a host-visible type on a discrete
+        // device is system memory the vertex fetch crosses PCIe to read - backlog T67). THE LARGEST device-local heap
+        // wins: a device that exposes a small BAR window as a device-local, host-visible type (an RTX 3050 exposes a
+        // 224 MiB one beside its 8 GiB heap) must not have a whole model's streams allocated in that window. WITHIN that
+        // heap a HOST_VISIBLE | HOST_COHERENT type is preferred, because a unified-memory device (integrated, lavapipe)
+        // then takes the direct write and owes no copy.
+        std::optional<std::uint32_t> best;
+        VkDeviceSize                 best_heap = 0;
+        bool                         best_host = false;
+        for (std::uint32_t index = 0; index < memory.memoryTypeCount; ++index) {
+            if ((bits & (1U << index)) == 0U || (memory.memoryTypes[index].propertyFlags & kDeviceLocal) == 0U) {
+                continue;
+            }
+            const std::uint32_t heap_index = memory.memoryTypes[index].heapIndex;
+            const VkDeviceSize  heap       = heap_index < memory.memoryHeapCount ? memory.memoryHeaps[heap_index].size : 0U;
+            const bool          host       = (memory.memoryTypes[index].propertyFlags & kHostVisible) == kHostVisible;
+            if (!best.has_value() || heap > best_heap || (heap == best_heap && host && !best_host)) {
+                best      = index;
+                best_heap = heap;
+                best_host = host;
+            }
+        }
+        return best;
     }
-    return std::nullopt;
+    const VkMemoryPropertyFlags wanted = usage == MemoryUsage::DeviceLocal ? kDeviceLocal : kHostVisible;
+    return firstWith(wanted);
 }
 
 /**
@@ -462,6 +489,23 @@ bool MemoryAllocator::supportsHostVisible() const noexcept
     return impl->openedLocked() && findMemoryType(impl->memory, ~0U, MemoryUsage::HostVisible).has_value();
 }
 
+bool MemoryAllocator::hostVisible(const MemorySlice& slice) const noexcept
+{
+    const std::lock_guard<std::mutex> held(impl->lock);
+    if (!slice.valid() || impl->table == nullptr) {
+        return false;
+    }
+    const Impl::Block* const block = impl->blockOf(slice.block);
+    if (block == nullptr || block->type_index >= impl->memory.memoryTypeCount) {
+        return false;
+    }
+    // THE SAME TEST map() MAKES (see there): the type's own property flags, not the purpose the block was made for -
+    // a Block created to serve a device-local type that happens to be host-visible answers true for both.
+    const VkMemoryPropertyFlags flags = impl->memory.memoryTypes[block->type_index].propertyFlags;
+    return (flags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
+           (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+}
+
 bool MemoryAllocator::acceptsBufferSize(const VkDeviceSize bytes, const MemoryUsage usage, MemoryRefusal* refusal) noexcept
 {
     const std::lock_guard<std::mutex> held(impl->lock);
@@ -689,12 +733,14 @@ void* MemoryAllocator::map(const MemorySlice& slice) noexcept
     if (block == nullptr) {
         return nullptr;
     }
-    // HOST-VISIBLE IS A PROPERTY OF THE MEMORY TYPE, not of the purpose a block was first used for: a device whose
-    // device-local type is also host-visible (a ReBAR GPU, lavapipe) serves both usages from ONE type, so a block
-    // created for an attachment can legitimately hold a staging slice - and the only question that decides whether a
-    // mapping exists is whether the memory itself can be mapped.
+    // THE COHERENCE RULE (see MemoryUsage): a block is mapped once and NEVER flushed, so only a type that is
+    // HOST_VISIBLE | HOST_COHERENT may be handed out here. A device-local type that is host-visible but needs a flush
+    // answers null, which is what makes a `Stream` allocation take the staged-copy path instead of writing through a
+    // mapping nobody would flush (T67).
+    constexpr VkMemoryPropertyFlags kMappable =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     if (block->type_index >= impl->memory.memoryTypeCount ||
-        (impl->memory.memoryTypes[block->type_index].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0U) {
+        (impl->memory.memoryTypes[block->type_index].propertyFlags & kMappable) != kMappable) {
         return nullptr;
     }
     if (block->mapped == nullptr) {

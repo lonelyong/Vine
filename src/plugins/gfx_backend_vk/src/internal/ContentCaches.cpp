@@ -288,7 +288,9 @@ void ContentCaches::closeUploadBatch(const ContentImages::BatchId batch) noexcep
 bool ContentCaches::hasPendingUploads(const ContentImages::BatchId batch) const
 {
     const ContentLock::Lock held = lock();
-    return images_.hasPendingUploads(batch, held);
+    // BOTH KINDS OF UPLOAD: a texture copy and a device-local stream copy are recorded on the same driver's command
+    // buffer, and a warm-up whose only work was a stream copy has to submit its batch as well.
+    return images_.hasPendingUploads(batch, held) || geometry_.hasPendingUploads(batch, held);
 }
 
 std::size_t ContentCaches::releaseTexture(const vn::graphics::Texture& texture)
@@ -307,9 +309,11 @@ void ContentCaches::endFrame(const ContentImages::BatchId batch, const bool comp
     // a batch that never reached the queue publishes nothing.
     if (completed) {
         images_.batchCompleted(batch, held);
+        geometry_.batchCompleted(batch, held);
     }
     else {
         images_.batchAbandoned(batch, held);
+        geometry_.batchAbandoned(batch, held);
     }
     // AND THE OWNERSHIP A FRAME'S END SETTLES, in the order the header states: geometry entries (which drop the
     // bindings that keep uploads alive), the uploads themselves, then programs with their pipelines, then textures.
