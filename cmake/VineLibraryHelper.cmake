@@ -177,7 +177,17 @@ function(vn_add_library target_name_var short_name)
     set(lib_compile_def ${owner_short_upper}_LIB)
 
     if(src_file_list)
-        target_compile_definitions(${compiling_target} PRIVATE ${lib_compile_def})
+        if(object_set)
+            # Every consumer of the object set is another image of the module (the module's own test), not an SDK
+            # consumer: the objects are linked into it, so its API is defined in the same binary and must not be
+            # declared VN_IMPORT. A PRIVATE definition left the test's own translation units reading dllimport while
+            # the definitions sat in the same link - 2063 LNK4217/LNK4286 warnings on Windows. PUBLIC reaches the
+            # test through the object set; the shell's links of it are PRIVATE, so installed consumers still read
+            # VN_IMPORT.
+            target_compile_definitions(${compiling_target} PUBLIC ${lib_compile_def})
+        else()
+            target_compile_definitions(${compiling_target} PRIVATE ${lib_compile_def})
+        endif()
         _vn_module_interface(${compiling_target} PUBLIC)
         _vn_module_private_includes(${compiling_target})
         if(object_set)

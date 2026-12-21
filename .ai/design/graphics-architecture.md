@@ -304,6 +304,10 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     `vnGraphicsObjects` (a build-tree target, never installed, never `vn::`), never a file list, and the helper stops the
     configure if a setting on the shipping image is missing from the compiling one
     ([ADR-2026-11-27](../decisions/ADR-2026-11-27-a-module-test-links-the-modules-objects.md)).
+    The module's export definition (`VN_GRAPHICS_LIB`) is PUBLIC on the object set, because its only consumer is
+    another image of the module rather than an SDK consumer: a PRIVATE definition left the test's own translation
+    units reading the API as `dllimport` while its definitions sat in the same link - 2063 LNK4217/LNK4286 warnings
+    on Windows (measured 2026-12-21).
 
 2.20 **A derived value names its input's IDENTITY, never a stand-in** (`G1` / `G10`): a cache, a baked table or a
     mirror may answer a later question from an older answer only while it can name the thing that answer was computed
